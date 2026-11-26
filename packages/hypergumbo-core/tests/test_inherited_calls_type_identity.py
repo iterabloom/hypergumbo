@@ -698,6 +698,23 @@ def test_a_bare_call_names_a_type_of_the_callers_package_or_an_imported_one() ->
     assert _named_link([own, other, caller], stub, None, caller.path) == []
 
 
+def test_a_swift_bare_call_names_a_type_of_the_callers_module() -> None:
+    """Swift writes a construction as a call too. ``Store(..)`` in the module
+    ``App`` is ``App.Store``, not the ``Store`` another module declares; in a
+    language that constructs with ``new`` (Java) a bare call names no type."""
+    own = _decl("struct", "App", "Store", "Sources/App/Store.swift", language="swift")
+    other = _decl("class", "Demo", "Store", "Sources/Demo/Store.swift", language="swift")
+    caller = _decl("function", "App", "run", "Sources/App/Main.swift", language="swift", lines=(10, 20))
+    stub = make_unresolved_edge("swift", caller.id, "Store", 12, "test-pass", "test-run")
+    (edge,) = _named_link([own, other, caller], stub, ImportScope(own_namespace="App"), caller.path)
+    assert (edge.dst, edge.meta["resolved_by"]) == (own.id, "same_module")
+    java = [_decl(kind, package, "Store", path, language="java")
+            for kind, package, path in (("class", "app", "app/Store.java"),)]
+    java_caller = _decl("method", "app", "Main.run", "app/Main.java", language="java", lines=(10, 20))
+    java_stub = make_unresolved_edge("java", java_caller.id, "Store", 12, "test-pass", "test-run")
+    assert _named_link([*java, java_caller], java_stub, ImportScope(own_namespace="app"), java_caller.path) == []
+
+
 def test_a_bare_call_names_a_function_through_the_table() -> None:
     """A top-level function of the caller's package, or an imported one;
     two wildcard packages that both declare it are a tie; a name nothing in
