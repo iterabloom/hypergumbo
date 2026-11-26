@@ -186,9 +186,8 @@ def test_a_send_to_self_the_file_does_not_answer_names_its_class(tmp_path: Path)
 
 def test_a_keyword_selector_keeps_its_colons_where_the_id_cannot(tmp_path: Path) -> None:
     """The id's name slot folds ``:`` to ``.`` (``make_symbol_id``): the
-    selector's lossless home is ``meta["callee_name"]``. The inherited-calls
-    linker reads the id, so such a stub finds no method (the pipeline test
-    below pins it)."""
+    selector's lossless home is ``meta["callee_name"]``, which the
+    inherited-calls linker reads (the pipeline tests below)."""
     _, edges = _calls(tmp_path, {"a.m": (
         "@implementation K\n"
         "- (void)go {\n"
@@ -568,10 +567,35 @@ def test_each_send_reaches_its_class_not_a_namesake(tmp_path: Path) -> None:
     }
 
 
-def test_a_keyword_selector_stub_stays_open(tmp_path: Path) -> None:
-    """``[s setX:1 y:2]`` on a typed receiver whose class declares
-    ``setX:y:``: unresolved, because the linker reads the callee from the id,
-    whose name slot is ``setX.y.``. Pinned so that a shared fix shows here."""
+def test_a_keyword_selector_reaches_its_class_s_method(tmp_path: Path) -> None:
+    """``[s setX:1 y:2]`` on a receiver typed ``Store``, whose class declares
+    ``setX:y:``, beside a namesake ``setX:y:`` on ``Stray``: bound to Store's.
+    The stub's id folds the selector to ``setX.y.``; the linker reads the
+    callee from ``meta["callee_name"]``, where it is kept whole."""
     store = _CLASSES["Store.h"].replace("- (void)flush;\n", "- (void)flush;\n- (void)setX:(int)x y:(int)y;\n")
     got = _map(tmp_path, {**_CLASSES, "Store.h": store, "Calls.m": _CALLER})
+    assert [row for row in got if row[1] == 20] == [
+        ("Store.viaKeyword:", 20, "Store.setX:y:", "receiver_type"),
+    ]
+
+
+def test_a_keyword_selector_only_an_ancestor_declares_reaches_the_ancestor(tmp_path: Path) -> None:
+    """``setX:y:`` declared on ``Base`` only (``Store : Base``): the walk over
+    Store's ancestors finds Base's, not the namesake on ``Stray``."""
+    base = _CLASSES["Base.h"].replace("- (void)ping;\n", "- (void)ping;\n- (void)setX:(int)x y:(int)y;\n")
+    got = _map(tmp_path, {**_CLASSES, "Base.h": base, "Calls.m": _CALLER})
+    assert [row for row in got if row[1] == 20] == [
+        ("Store.viaKeyword:", 20, "Base.setX:y:", "receiver_type"),
+    ]
+
+
+def test_a_selector_only_an_ancestor_s_implementation_defines_stays_open(tmp_path: Path) -> None:
+    """``setX:y:`` defined only in Base's ``@implementation`` (no ``@interface``
+    line): the ``extends`` edge names Base's ``@interface``, the method index
+    files the method under the ``@implementation``, and the ancestor walk
+    visits only the declaration the edge names. Unresolved, the namesake on
+    ``Stray`` not bound either. Pinned so that the walk taking a type's every
+    declaration shows here."""
+    base_m = _CLASSES["Base.m"].replace("+ (void)make {\n}\n", "+ (void)make {\n}\n- (void)setX:(int)x y:(int)y {\n}\n")
+    got = _map(tmp_path, {**_CLASSES, "Base.m": base_m, "Calls.m": _CALLER})
     assert not [row for row in got if row[1] == 20]

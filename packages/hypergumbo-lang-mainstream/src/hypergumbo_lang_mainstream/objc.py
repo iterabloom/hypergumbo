@@ -73,11 +73,11 @@ keyword selector so that ``[self y:1]`` reached ``setX:y:``).
 A send outside every method (a C function, a file-scope initialiser) is
 anchored on the class whose ``@implementation`` holds it, else on the file.
 
-What the linkers cannot read, measured on the trees of batch 5d: the stub's id
-folds a keyword selector's ``:`` to ``.`` (``make_symbol_id``), and the
-inherited-calls linker takes the callee's name from the id, not from
-``meta["callee_name"]``, so a keyword-selector stub (``setX:y:``) finds no
-method of that name; a unary one (``count``) does.
+A keyword selector: the stub's id folds its ``:`` to ``.`` (``make_symbol_id``),
+so ``setX:y:`` is whole only in ``meta["callee_name"]``, which is where the
+inherited-calls linker reads a stub's callee (``stub_callee_name``). Of a type
+declared several times the linker binds the first declaration holding the
+method: the ``@interface``'s, not the ``@implementation``'s definition.
 
 Declared names: Objective-C has no package or namespace. ``qualified_name`` is
 the name each kind already carries (``Foo``, ``Foo.setX:y:``, ``Foo.prop``),
