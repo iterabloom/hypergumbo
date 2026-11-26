@@ -1288,8 +1288,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 #: Swift measured before it joined (batch 5d, two trees): of 2,350 bare
 #: calls its analyzer had bound to a type by a run-wide name, this lookup
 #: gives 2,151 the same type, 108 another (10 read: the other module's type
-#: before, the caller's own module's now) and leaves 91 open.
-_BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "swift"})
+#: before, the caller's own module's now) and leaves 91 open. Scala's
+#: ``Foo(x)`` is a case class's or a companion object's ``apply``.
+_BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 
 
 def _declaration_named(
