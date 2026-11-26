@@ -165,10 +165,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      superclass; ``T.U`` through ``T``'s body; a ``U`` that a LOCAL ``T``'s
      body does not declare names no type, since no extension can add one). A
      bare ``T(...)`` naming a type this file does not declare in view is
-     still found by the resolver's name lookup (only a TYPE it answers is
-     bound; a LOCAL type of another function never is): the shared lookup
-     binds a bare call to a type for Kotlin only, so this route was left as
-     it was (ADR-0064, batch 5d's results).
+     reported as a bare call, and the shared lookup binds it to the type its
+     name means through the file's table (``inherited_calls``'
+     ``_BARE_CALL_MAY_NAME_A_TYPE``), as Kotlin's; no init is chosen there.
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Swift-specific extraction
@@ -224,7 +223,6 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     labelled_parameter,
     layout_free,
-    defer_unresolved_tie,
     file_anchor_symbol,
     enclosing_declared_symbol,
     make_file_id,
@@ -1943,10 +1941,55 @@ def _extract_symbols_from_file(
     """
     with resolving_type_names(_swift_type_names(tree, source)):
         analysis = _extract_parsed_symbols(tree, source, file_path, run_id)
-    if module:
-        for symbol in analysis.symbols:
-            symbol.qualified_name = f"{module}.{symbol.qualified_name or symbol.name}"
+    for symbol in analysis.symbols:
+        node = analysis.node_for_symbol.get(symbol.id)
+        qualified = symbol.qualified_name or symbol.name
+        if node is not None:
+            qualified = _swift_local_chain(node, source, qualified)
+        symbol.qualified_name = f"{module}.{qualified}" if module else qualified
     return analysis
+
+
+#: The declarations that own a body a LOCAL declaration can sit in, by the
+#: name they give the scope (a closure has none, and adds nothing).
+_SWIFT_NAMED_BODY_NODES: frozenset[str] = frozenset({
+    "function_declaration", "init_declaration", "deinit_declaration", "subscript_declaration",
+})
+
+
+def _swift_local_chain(node: "tree_sitter.Node", source: bytes, qualified: str) -> str:
+    """``qualified`` (the type chain and the name) with the functions,
+    initialisers and subscripts that enclose the declaration put in their
+    places (``shadowing.Shadow`` for a ``struct Shadow`` declared in ``func
+    shadowing()``, ``Outer.run.helper`` for a local ``func helper`` of
+    ``Outer.run``). Swift makes a local declaration visible inside that body
+    only, and the shared lookup reads the scopes of a name from its qualified
+    name: without the function, a local ``Shadow`` would be the module's
+    ``Shadow`` to every file. A declaration in no body keeps ``qualified``."""
+    labels: list[tuple[bool, str]] = []
+    current = node.parent
+    while current is not None:
+        if current.type in ("class_declaration", "protocol_declaration"):
+            name = current.child_by_field_name("name")
+            if name is not None:
+                labels.append((False, node_text(name, source)))
+        elif current.type in _SWIFT_NAMED_BODY_NODES:
+            if current.type == "init_declaration":
+                labels.append((True, "init"))
+            elif current.type == "deinit_declaration":
+                labels.append((True, "deinit"))
+            elif current.type == "subscript_declaration":
+                labels.append((True, _subscript_name(current, source)))
+            else:
+                name = current.child_by_field_name("name")
+                labels.append((True, node_text(name, source) if name is not None else ""))
+        current = current.parent
+    if not any(is_body for is_body, _ in labels):
+        return qualified
+    labels.reverse()
+    types = ".".join(text for is_body, text in labels if not is_body)
+    own = qualified[len(types) + 1:] if types and qualified.startswith(f"{types}.") else qualified
+    return ".".join([*(text for _, text in labels if text), own])
 
 
 def _extract_parsed_symbols(
@@ -3546,7 +3589,10 @@ def _extract_edges_from_file(
                 while decl is not None and decl.type not in _SWIFT_ID_TYPE_SCOPE_NODES:
                     decl = decl.parent
                 built = _lexical_type(owner, decl) if decl is not None else None
-            return owner, built
+            # The type's own chain when its declaration is known: a LOCAL
+            # type's holds its function (``Host.f.K``), which the type
+            # ancestors (``Host.K``) do not.
+            return (_swift_type_chain(built, module_of) if built is not None else owner), built
         if receiver.type == "super_expression":
             decl = call.parent
             while decl is not None and decl.type != "class_declaration":
@@ -3571,23 +3617,21 @@ def _extract_edges_from_file(
         return None, None
 
     def _constructed(
-        callee: Symbol, call: "tree_sitter.Node", score: float | None,
+        callee: Symbol, call: "tree_sitter.Node",
     ) -> tuple[Symbol, float | None, bool]:
-        # WI-sogof: a bare call that resolved to a TYPE (both callers pass
-        # one) is a construction; land it on the init that runs, else keep the
-        # type. Returns the callee, the
-        # edge's ADR-0039 ``resolution_score`` (the resolver's match quality
-        # times an ambiguous choice's 1/sqrt(N); ``None`` = the pathway base)
-        # and whether the init choice was ambiguous. The caller builds the meta
-        # dict itself, with literal keys, so the meta-key gate can enumerate
-        # them (a dict returned through a tuple is opaque to it).
+        # WI-sogof: a bare call whose position gives a TYPE is a construction;
+        # land it on the init that runs, else keep the type. Returns the
+        # callee, the edge's ADR-0039 ``resolution_score`` (an ambiguous
+        # choice's 1/sqrt(N); ``None`` = the pathway base) and whether the
+        # init choice was ambiguous. The caller builds the meta dict itself,
+        # with literal keys, so the meta-key gate can enumerate them (a dict
+        # returned through a tuple is opaque to it).
         choice = _choose_init(_swift_type_chain(callee, module_of), call, callee)
         if choice is None or choice.symbol is None:
-            return callee, score, False
+            return callee, None, False
         if not choice.ambiguous:
-            return choice.symbol, score, False
-        base = score if score is not None else 1.0
-        return choice.symbol, base * choice.confidence, True
+            return choice.symbol, None, False
+        return choice.symbol, choice.confidence, True
 
     # WI-kipof: this file's nominal types by name, then by the node that
     # HOLDS each declaration (a block, a type body, the file), and each type's
@@ -3626,20 +3670,6 @@ def _extract_edges_from_file(
 
     def _lexical_type(spelled: str, at: "tree_sitter.Node") -> Symbol | None:
         return _lexical_walk(spelled, at)[0]
-
-    def _visible_global_type(sym: Symbol | None, name: str) -> Symbol | None:
-        # WI-kipof: a name lookup's answer, unless it is a LOCAL type -- which
-        # the lexical lookup did not reach, so it is out of scope here. Then the
-        # last registered TOP-LEVEL type of that name (the registry's own
-        # last-writer rule, among the types a bare name reaches from any
-        # file; a nested type is not one), else nothing.
-        if sym is None or sym.id not in local_types:
-            return sym
-        visible = [
-            t for t in type_decls.get(name, ())
-            if t.id not in local_types and _swift_type_chain(t, module_of) == t.name
-        ]
-        return visible[-1] if visible else None
 
     for node in iter_tree(tree.root_node):
         if node.type == "class_declaration" and node.parent is not None:
@@ -3950,7 +3980,7 @@ def _extract_edges_from_file(
                     if not resolved:
                         _lexical = _lexical_type(callee_name, node)
                         if _lexical is not None:
-                            callee, _score, _ambiguous = _constructed(_lexical, node, None)
+                            callee, _score, _ambiguous = _constructed(_lexical, node)
                             _meta: dict[str, str] = {"call_construct": "function"}
                             if _ambiguous:
                                 _meta["resolution_quality"] = "ambiguous"
@@ -3969,66 +3999,28 @@ def _extract_edges_from_file(
                             resolved = True
 
                     if not resolved:
-                        # A bare ``T(...)`` naming a type this file does not
-                        # declare in view. NOT ADOPTED (ADR-0064, batch 5d):
-                        # the shared lookup binds a bare call to a TYPE only
-                        # for the languages in ``inherited_calls``'
-                        # ``_BARE_CALL_MAY_NAME_A_TYPE`` (Kotlin), so the
-                        # construction is still found by the resolver's name
-                        # lookup, as before the pass, and only a TYPE it finds
-                        # is bound here. A function or method it finds is not:
-                        # the call is reported below.
-                        lookup_result = resolver.lookup(callee_name, caller_path=_caller_path)
-                        # WI-kipof: never another function's local type.
-                        _sym = _visible_global_type(lookup_result.symbol, callee_name)
-                        if (
-                            lookup_result.found and _sym is not None
-                            and _sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS
-                            and not defer_unresolved_tie(lookup_result)
-                        ):
-                            _callee, _score, _ambiguous = _constructed(
-                                _sym, node, lookup_result.confidence,
-                            )
-                            _meta = {"call_construct": "function"}
-                            if _ambiguous:
-                                _meta["resolution_quality"] = "ambiguous"
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=_callee.id,
-                                edge_type="calls",
-                                line=_line,
-                                evidence_type="ast_call",
-                                resolution_score=_score,
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta=_meta,
-                                # A local type the lookup found is swapped for
-                                # the last top-level type of the name: ``name``.
-                                resolved_by=(
-                                    lookup_result.resolved_by
-                                    if _sym is lookup_result.symbol
-                                    else resolved_by.NAME
-                                ),
-                            ))
-                        else:
-                            # ADR-0064: a bare call is reported; the linkers
-                            # look it up from the caller's place -- the
-                            # enclosing type's members and its ancestors
-                            # (``enclosing_class``), then the module's and the
-                            # imported modules' functions (the file's table).
-                            # A call of a LOCAL value (``{ send in send(.a) }``,
-                            # a closure parameter or a ``let``) is no member's
-                            # call: the local shadows every member, and the
-                            # stub says nothing of the enclosing type.
-                            edges.append(make_unresolved_edge(
-                                "swift", current_function.id, callee_name,
-                                _line, PASS_ID, run_id,
-                                enclosing_class=(
-                                    None if _local_binding(callee_name, node) is not None
-                                    else _owner_type
-                                ),
-                                argument_count=_arg_count,
-                            ))
+                        # ADR-0064: a bare call is reported; the linkers
+                        # look it up from the caller's place -- the
+                        # enclosing type's members and its ancestors
+                        # (``enclosing_class``), then the functions and TYPES
+                        # of the caller's module and of the modules it
+                        # imports (the file's table): a bare ``T(...)`` naming
+                        # a type this file does not declare in view is a
+                        # construction the shared lookup binds to that type,
+                        # as Kotlin's (``_BARE_CALL_MAY_NAME_A_TYPE``).
+                        # A call of a LOCAL value (``{ send in send(.a) }``,
+                        # a closure parameter or a ``let``) is no member's
+                        # call: the local shadows every member, and the
+                        # stub says nothing of the enclosing type.
+                        edges.append(make_unresolved_edge(
+                            "swift", current_function.id, callee_name,
+                            _line, PASS_ID, run_id,
+                            enclosing_class=(
+                                None if _local_binding(callee_name, node) is not None
+                                else _owner_type
+                            ),
+                            argument_count=_arg_count,
+                        ))
 
         # Function references in non-call contexts (INV-dinur).
         # Pattern 1: value_argument with bare simple_identifier — map(process)

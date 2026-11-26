@@ -13,9 +13,8 @@ the analyzer's call facts (``_swift_linked.analyze_and_link``):
 - ``w.draw()`` on a typed receiver (this file's or another's): ``receiver_type``;
   ``Tool.helper()`` on a type the call names: ``qualified`` (the linkers);
 - a bare ``Widget(...)`` the call's position sees: ``lexical_scope`` (the
-  analyzer); a bare ``Gadget()`` it does not see: ``name`` (the resolver's
-  lookup, kept for constructions: the shared lookup does not bind a bare call
-  to a Swift type);
+  analyzer); a bare ``Gadget()`` of another file: ``same_module`` (the shared
+  lookup, to the type);
 - a bare function of the caller's module: ``same_module``; a bare call of a
   method of the enclosing type (Swift's implicit ``self``): ``own_type`` (the
   linkers).
@@ -87,7 +86,7 @@ def analysis(tmp_path_factory: pytest.TempPathFactory):
     ("callConstruct", "Widget.init", "lexical_scope"),
     ("callBare", "helper", "same_module"),
     ("callFar", "farFunction", "same_module"),
-    ("callTypedFar", "Gadget", "name"),
+    ("callTypedFar", "Gadget", "same_module"),
     ("Widget.redraw", "Widget.draw", "own_type"),
     ("Widget.farOwn", "Widget.polish", "own_type"),
 ])
