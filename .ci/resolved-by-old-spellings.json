@@ -64,7 +64,7 @@
       "receiver=typed_var": 1
     },
     "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py": {
-      "resolution_quality=ambiguous": 3
+      "resolution_quality=ambiguous": 2
     }
   },
   "description": "Shrink-only pins for scripts/check-resolved-by-sites (audit-findings 0030, WI-gilip): how many places each source file writes an old spelling of 'how a call target was chosen'. A count may only go down."
