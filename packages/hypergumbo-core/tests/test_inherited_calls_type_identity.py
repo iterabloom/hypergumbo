@@ -715,6 +715,22 @@ def test_a_swift_bare_call_names_a_type_of_the_callers_module() -> None:
     assert _named_link([*java, java_caller], java_stub, ImportScope(own_namespace="app"), java_caller.path) == []
 
 
+def test_a_scala_bare_call_names_a_type_of_the_callers_package() -> None:
+    """Scala: ``Request(url)`` is a case class's or a companion's ``apply``.
+    In package ``http`` it is ``http.Request``, not the ``Request`` a test
+    package declares; with ``import fake.Request`` it is that one."""
+    own = _decl("class", "http", "Request", "http/Request.scala", language="scala")
+    other = _decl("class", "fake", "Request", "fake/Request.scala", language="scala")
+    caller = _decl("method", "http", "Client.run", "http/Client.scala", language="scala", lines=(10, 20))
+    stub = make_unresolved_edge("scala", caller.id, "Request", 12, "test-pass", "test-run")
+    (edge,) = _named_link([own, other, caller], stub, ImportScope(own_namespace="http"), caller.path)
+    assert (edge.dst, edge.meta["resolved_by"]) == (own.id, "same_module")
+    imported = ImportScope(own_namespace="http")
+    imported.add_named("fake", "Request")
+    (edge,) = _named_link([own, other, caller], stub, imported, caller.path)
+    assert (edge.dst, edge.meta["resolved_by"]) == (other.id, "import")
+
+
 def test_a_bare_call_names_a_function_through_the_table() -> None:
     """A top-level function of the caller's package, or an imported one;
     two wildcard packages that both declare it are a tie; a name nothing in
