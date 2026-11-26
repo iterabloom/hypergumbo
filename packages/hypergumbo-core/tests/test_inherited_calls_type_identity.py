@@ -1114,3 +1114,40 @@ def test_a_call_to_its_own_name_from_an_overload_goes_to_the_sibling_that_fits_a
         )
         (edge,) = _named_link(symbols, stub, ImportScope(own_namespace="net"), caller.path)
         assert edge.dst == other.id
+
+
+# --- the callee's name is read from where it is kept whole ---------------------------
+
+
+def test_a_keyword_selector_is_read_from_the_stubs_callee_name() -> None:
+    """Objective-C ``[s setX:1 y:2]``: the selector is ``setX:y:``. An id's name
+    slot cannot hold a colon (ADR-0036 ruling 1), so the stub's dst says
+    ``setX.y.`` and ``meta["callee_name"]`` keeps the selector whole. The
+    method index holds the method under its real name; the call is found only
+    when the linker reads the lossless one."""
+    def objc(kind: str, name: str, path: str, lines: tuple[int, int]) -> Symbol:
+        return Symbol(
+            id=f"objc:{path}:{lines[0]}-{lines[1]}:{name.replace(':', '.')}:{kind}", name=name,
+            kind=kind, language="objc", path=path,
+            span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run", qualified_name=name,
+        )
+
+    store = objc("class", "Store", "Store.m", (1, 20))
+    setter = objc("method", "Store.setX:y:", "Store.m", (3, 5))
+    unary = objc("method", "Store.flush", "Store.m", (7, 9))
+    caller = objc("method", "Main.run", "Main.m", (2, 9))
+    keyword = make_unresolved_edge(
+        "objc", caller.id, "setX:y:", 4, "test-pass", "test-run", receiver_type_hint="Store",
+    )
+    assert keyword.dst.endswith(":setX.y.:unresolved") and keyword.meta["callee_name"] == "setX:y:"
+    plain = make_unresolved_edge(
+        "objc", caller.id, "flush", 5, "test-pass", "test-run", receiver_type_hint="Store",
+    )
+    ctx = LinkerContext(
+        repo_root=Path("/"), symbols=[store, setter, unary, caller], edges=[keyword, plain],
+        import_scopes={"Main.m": ImportScope(), "Store.m": ImportScope()},
+    )
+    bound = {edge.derived_from[0]: edge.dst for edge in link_inherited_calls(ctx).edges}
+    assert bound == {keyword.id: setter.id, plain.id: unary.id}
+

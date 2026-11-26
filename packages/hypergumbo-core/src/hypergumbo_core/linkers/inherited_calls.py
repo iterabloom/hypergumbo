@@ -191,7 +191,7 @@ from ..type_visibility import (
     call_language, declaring_files, dotted, module_keys, visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
-from .method_call_recovery import parse_unresolved_name, short_name
+from .method_call_recovery import short_name, stub_callee_name
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -931,12 +931,12 @@ def _extract_method_short_name(callee_name: str) -> str:
 
     Site-1 edges emit just the method name (``"foo"``). Site-2/3 emit
     ``"receiver.method"`` (e.g., ``"owners.save"``, ``"log.info"``). We
-    want just ``"method"`` so we can index into ``method_index``.
-    Returns the input unchanged when no dot is present (Site-1 shape).
+    want just ``"method"`` so we can index into ``method_index``. The split
+    is ``member_names``' (the last owner / member separator: ``.``, ``::``,
+    ``#``), so a name with none is returned unchanged (Site-1 shape), and so
+    is an Objective-C selector, whose single colons separate nothing.
     """
-    if "." in callee_name:
-        return callee_name.rsplit(".", 1)[-1]
-    return callee_name
+    return short_name(callee_name)
 
 
 # ---------------------------------------------------------------------------
@@ -1095,7 +1095,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         constructs = stub.edge_type == "instantiates"
         language = caller.language or ""
         answer = _declaration_named(
-            str((stub.meta or {}).get("callee_name") or parse_unresolved_name(stub.dst) or ""),
+            stub_callee_name(stub) or "",
             caller, table, ctx.import_scopes, functions_by_name, members_by_name,
             types_by_last_name, class_symbols,
             functions=not constructs,
@@ -1175,7 +1175,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             and (qualifier or (edge.meta or {}).get("call_construct") != "method")
         ):
             imported = _imported_function(
-                parse_unresolved_name(edge.dst) or "", qualifier, scope,
+                stub_callee_name(edge) or "", qualifier, scope,
                 functions_in_file, src_lang, ctx.import_scopes,
             )
             if imported is not None:
@@ -1241,7 +1241,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if not (receiver_type_hint or inherited_field_receiver or enclosing_class):
             continue
 
-        callee_short = parse_unresolved_name(edge.dst)
+        callee_short = stub_callee_name(edge)
         if not callee_short:
             continue
 

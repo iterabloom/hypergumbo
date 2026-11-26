@@ -139,6 +139,20 @@ def parse_unresolved_name(dst: str) -> str | None:
     return parts[-2]
 
 
+def stub_callee_name(edge: Edge) -> str | None:
+    """The callee an unresolved call names, as the source wrote it.
+
+    ``meta["callee_name"]`` is the name's lossless home (ADR-0036 ruling 1):
+    an id's name slot cannot hold a colon, so an Objective-C keyword selector
+    ``setX:y:`` reads ``setX.y.`` there, and no method is called that. The id's
+    slot answers only for a stub written without the key.
+    """
+    written = (edge.meta or {}).get("callee_name")
+    if isinstance(written, str) and written:
+        return written
+    return parse_unresolved_name(edge.dst)
+
+
 # Private aliases of the names WI-gifar (PR-1 of INV-nilud) made public for
 # inherited_calls and receiver_type_dispatch. Only
 # test_method_call_recovery_linker.py still imports them.
