@@ -1285,7 +1285,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 #: Languages that write a construction as a call (``Request(url)``): a bare
 #: call there may name a TYPE. Elsewhere a type is constructed with ``new``,
 #: reported as an ``instantiates`` stub, and a bare call names a function only.
-_BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin"})
+#: Swift measured before it joined (batch 5d, two trees): of 2,350 bare
+#: calls its analyzer had bound to a type by a run-wide name, this lookup
+#: gives 2,151 the same type, 108 another (10 read: the other module's type
+#: before, the caller's own module's now) and leaves 91 open.
+_BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "swift"})
 
 
 def _declaration_named(
