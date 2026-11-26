@@ -133,8 +133,9 @@ class TestAClassMessageToAProjectClassIsHintOnly:
 
     ``Svc`` in the module slot for ``[Svc alloc]`` would assert an external
     module that does not exist. A project class is a symbol, not a module, so
-    it rides in ``receiver_type_hint`` only, exactly as a declared ``(Svc *)s``
-    receiver does in the test above.
+    it rides in a call fact only: ``qualifier`` for a class message (ADR-0064,
+    batch 5d: the call site names the class; it was ``receiver_type_hint``),
+    ``receiver_type_hint`` for a declared ``(Svc *)s`` receiver as above.
     """
 
     def _project(self, root: Path, body: str) -> list[Edge]:
@@ -152,31 +153,36 @@ class TestAClassMessageToAProjectClassIsHintOnly:
         e = _send(edges, "alloc")
         assert e.dst == "objc:external:0-0:alloc:unresolved", e.dst
         assert e.dst_ref is None
-        assert (e.meta or {}).get("receiver_type_hint") == "Svc"
+        assert (e.meta or {}).get("qualifier") == "Svc"
+        assert "receiver_type_hint" not in (e.meta or {})
         assert (e.meta or {}).get("call_construct") == "method"
 
-    def test_a_project_class_method_found_by_selector_but_deferred(self, tmp_path: Path) -> None:
-        """``+[Svc log:]`` exists, but a cross-class selector hit is deferred
-        (INV-fahub), so the send reaches the unresolved arm -- the shape of
-        a logging call such as ``[DDLog log:...]``."""
+    def test_a_project_class_method_of_another_file_is_reported(self, tmp_path: Path) -> None:
+        """``+[Svc log:]`` exists in another file, so the send reaches the
+        unresolved arm -- the shape of a logging call such as ``[DDLog
+        log:...]``. The analyzer binds only a class method of the caller's
+        own file (ADR-0064, batch 5d)."""
         edges = self._project(tmp_path / "b", "- (void)run {\n    [Svc log:@\"x\"];\n}")
         e = _send(edges, "log:")
         assert e.dst == "objc:external:0-0:log.:unresolved", e.dst
         assert e.dst_ref is None
-        assert (e.meta or {}).get("receiver_type_hint") == "Svc"
+        assert (e.meta or {}).get("qualifier") == "Svc"
 
-    def test_a_class_message_to_the_callers_own_class_keeps_the_self_route(
+    def test_a_class_message_to_the_callers_own_class_names_it(
         self, tmp_path: Path,
     ) -> None:
-        """``[Main make]`` inside Main is the lookup a ``self`` send makes
-        (inherited_calls Site 1 over Main's own chain), so it carries
-        ``enclosing_class`` and NO hint -- never the module slot either."""
+        """``[Main make]`` inside Main, with no ``+make`` in the file, names
+        Main as any class message names its class (``qualifier``; ADR-0064,
+        batch 5d) -- never the module slot. It carried ``enclosing_class``,
+        which sent it to the caller's chain the way a ``self`` send goes, with
+        no word that the class side was meant."""
         edges = self._project(tmp_path / "own", "- (void)run {\n    [Main make];\n}")
         e = _send(edges, "make")
         assert e.dst == "objc:external:0-0:make:unresolved", e.dst
         assert e.dst_ref is None
         assert "receiver_type_hint" not in (e.meta or {})
-        assert (e.meta or {}).get("enclosing_class") == "Main"
+        assert "enclosing_class" not in (e.meta or {})
+        assert (e.meta or {}).get("qualifier") == "Main"
 
     def test_CONTROL_a_framework_class_message_keeps_the_slot(self, tmp_path: Path) -> None:
         edges = self._project(tmp_path / "c", (

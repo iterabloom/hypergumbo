@@ -102,7 +102,6 @@ class TestLibraryRowsFeedTheSameDict:
         """``[[NSFileManager alloc] init]`` needs Foundation rows WI-lalot supplies;
         fed by hand here, the same path types the outer send."""
         from hypergumbo_core.ir import AnalysisRun
-        from hypergumbo_core.symbol_resolution import NameResolver
         from hypergumbo_lang_mainstream import objc as m
         _check_grammar_or_skip(is_objc_tree_sitter_available, "objc")
         root = tmp_path / "lib"
@@ -117,7 +116,7 @@ class TestLibraryRowsFeedTheSameDict:
         parser = m.ObjCAnalyzer()._create_parser()
         analysis = m._extract_symbols_from_file(f, parser, run, "Main.m")
         edges = m._extract_edges_from_file(
-            f, parser, analysis.methods_by_name, NameResolver({}), run,
+            f, parser, analysis, run,
             method_return_types={"NSFileManager.alloc": "NSFileManager", "NSFileManager.init": "NSFileManager"},
         )
         assert _send(edges, "fileExistsAtPath:").dst == "objc:NSFileManager:0-0:fileExistsAtPath.:unresolved"
