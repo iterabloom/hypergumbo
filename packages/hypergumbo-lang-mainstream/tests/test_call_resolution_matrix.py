@@ -40,11 +40,14 @@ Their one-file guesses were real, and a tree laid out one class per file did
 not reach them. C# did the same until it handed its calls to the shared pass
 (ADR-0064): it binds only its own file's declarations on C#'s own evidence and
 reports the rest with facts, and its rows are now one row in both layouts.
-Objective-C did the same in batch 5d. Its ``?`` cells are the RIGHT class's
-method, bound by the inherited-calls linker to its ``@interface`` DECLARATION
-(``- (int)execute;``, which returns no digit), not to the ``@implementation``'s
-definition: of a type declared several times, the linker takes the first
-declaration that holds the method.
+Objective-C reports its sends with facts since batch 5d. Its ``?`` cells are the RIGHT class's
+method bound to its ``@interface`` DECLARATION (``- (int)execute;``, which
+returns no digit), not to the ``@implementation``'s definition. The linker asks
+a type's source-file declarations before its header's, so where the
+``@interface`` is in a header (one class per file) the definition answers; in
+one file both are in the same ``.m`` and the first one answers, and the walk to
+an ANCESTOR (``inherited``) visits only the declaration the ``extends`` edge
+names, the ``@interface``.
 
 HOW TO CHANGE IT. A fix moves a cell: the test for that language and layout
 fails and shows the measured row. Edit the row, its marks, and when a guess is
@@ -137,7 +140,7 @@ MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
                "unresolved", "unresolved"),
     "lua": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right", "right",
             "unresolved", "n/a"),
-    "objc": ("?", "?", "?", "?", "unresolved", "unresolved", "no_edge", "?", "unresolved", "n/a"),
+    "objc": ("right", "right", "right", "?", "unresolved", "unresolved", "no_edge", "right", "unresolved", "n/a"),
     "perl": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right",
              "right", "unresolved", "right"),
     "php": ("right", "right", "right", "right", "unresolved", "unresolved", "right", "right", "unresolved",
