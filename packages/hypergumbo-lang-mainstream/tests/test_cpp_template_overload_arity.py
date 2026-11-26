@@ -13,12 +13,43 @@ whole overload set.
 Every fixture puts the WRONG overload last, where a name-keyed view (which
 keeps the last same-named definition) would pick it, and the order test runs
 the same set in both orders.
+
+Since ADR-0064 a construction and a free function's call are reported with
+their argument count and bound by the shared linkers, which bind a
+construction to its CLASS and choose no constructor (the batch's results
+report the constructor edges this removes); the analyzer still chooses among
+its own class's members (``own_member``).
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+
+def _linked(repo: Path, line: int, edge_type: str) -> list[tuple[str, str, int]]:
+    """(kind, name, start line) per resolved ``edge_type`` target at ``line``
+    once the shared linkers have run."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return sorted(
+        (nodes[e["dst"]]["kind"], nodes[e["dst"]]["name"], nodes[e["dst"]]["span"]["start_line"])
+        for e in data["edges"]
+        if e["type"] == edge_type and e.get("is_resolved") and e.get("line") == line
+        and e["dst"] in nodes
+    )
+
+
+def _counts(result) -> dict[int, object]:
+    """The argument count each ``instantiates`` stub states, by line."""
+    return {
+        e.line: (e.meta or {}).get("argument_count")
+        for e in result.edges if e.edge_type == "instantiates" and not e.is_resolved
+    }
 
 
 def _targets(result, line: int, edge_type: str = "calls") -> list[tuple[str, int, object]]:
@@ -121,8 +152,7 @@ void g() {}
 template <class T> void g(T t) {}
 void use() { g(); }
 """)
-    result = analyze_cpp(tmp_path)
-    assert _targets(result, 3) == [("g", 1, None)]
+    assert _linked(tmp_path, 3, "calls") == [("function", "g", 1)]
 
 
 NEWS = """\
@@ -142,14 +172,13 @@ void user() {
 
 
 def test_new_lands_on_the_constructor_its_arguments_select(tmp_path: Path) -> None:
-    """``new Tc(..)`` lands its instantiates edge on a constructor; which one
-    is chosen by the argument count, as a call's callee is: ``new Tc`` and
-    ``new Tc[3]`` default-construct, ``new Tc{}`` passes none."""
+    """``new Tc(..)`` is reported with the argument count that would choose
+    its constructor (``new Tc`` and ``new Tc[3]`` default-construct, ``new
+    Tc{}`` passes none); the shared linkers bind the class."""
     (tmp_path / "a.cpp").write_text(NEWS)
-    result = analyze_cpp(tmp_path)
-    expected = {7: 4, 8: 2, 9: 3, 10: 2, 11: 2}
-    for line, ctor_line in expected.items():
-        assert _targets(result, line, "instantiates") == [("Tc::Tc", ctor_line, None)], line
+    assert _counts(analyze_cpp(tmp_path)) == {7: 1, 8: 0, 9: 2, 10: 0, 11: 0}
+    # One edge per caller and class (the shared linkers draw one): the first.
+    assert _linked(tmp_path, 7, "instantiates") == [("struct", "Tc", 1)]
 
 
 TWO_ORDERS = (
@@ -170,22 +199,17 @@ def test_new_among_same_arity_constructors_lands_on_the_class(tmp_path: Path) ->
         (root / "a.cpp").write_text(
             "struct Two {\n" + body + "};\nvoid user() { Two* t = new Two(1); }\n"
         )
-        result = analyze_cpp(root)
-        by_id = {s.id: s for s in result.symbols}
-        edges = [
-            e for e in result.edges
-            if e.edge_type == "instantiates" and e.line == 5 and e.dst in by_id
-        ]
-        assert {by_id[e.dst].kind for e in edges} == {"struct"}, n
-        assert all((e.meta or {}).get("resolution_quality") is None for e in edges)
+        assert _linked(root, 5, "instantiates") == [("struct", "Two", 1)], n
 
 
 def test_an_ambiguous_new_of_a_class_without_a_symbol_stays_ambiguous(
     tmp_path: Path,
 ) -> None:
     """The class is defined in a header outside the tree; only its
-    out-of-line constructors are. The edge goes to the pick -- the
-    non-template ``Two(int)``, in either order -- and stays ambiguous."""
+    out-of-line constructors are. A construction names a TYPE, and no
+    declaration of ``Two`` is in the tree: the shared lookup binds nothing
+    (this analyzer drew an ambiguous edge to a constructor it found by the
+    name; a constructor is not the type)."""
     lines = (
         "Two::Two(int x) {}\ntemplate <typename T> Two::Two(T* p) {}\n",
         "template <typename T> Two::Two(T* p) {}\nTwo::Two(int x) {}\n",
@@ -196,17 +220,8 @@ def test_an_ambiguous_new_of_a_class_without_a_symbol_stays_ambiguous(
         (root / "a.cpp").write_text(
             '#include "two.h"\n' + body + "void use() { Two* t = new Two(1); }\n"
         )
-        result = analyze_cpp(root)
-        by_id = {s.id: s for s in result.symbols}
-        edges = [
-            e for e in result.edges
-            if e.edge_type == "instantiates" and e.line == 4 and e.dst in by_id
-            and by_id[e.dst].kind == "method"
-        ]
-        assert [(e.meta or {}).get("resolution_quality") for e in edges] == ["ambiguous"]
-        assert edges[0].confidence < 0.95
-        pick = by_id[edges[0].dst]
-        assert "template" not in body.splitlines()[pick.span.start_line - 2], n
+        assert _counts(analyze_cpp(root)) == {4: 1}, n
+        assert _linked(root, 4, "instantiates") == [], n
 
 
 CONSTRUCTIONS = """\
@@ -229,26 +244,16 @@ void build() {
 
 
 def test_each_construction_also_lands_on_the_constructor_it_calls(tmp_path: Path) -> None:
-    """The class edge stays (consumers key on it); the constructor the
-    argument count chose gets its own edge at the same line."""
+    """Every form of construction is reported with the argument count its
+    constructor would be chosen by, and bound to the class (consumers key on
+    it); no edge is drawn to the constructor (ADR-0064: the shared linkers
+    choose none)."""
     (tmp_path / "a.cpp").write_text(CONSTRUCTIONS)
-    result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-
-    def at(line: int) -> set[tuple[str, int]]:
-        return {
-            (by_id[e.dst].kind, by_id[e.dst].span.start_line) for e in result.edges
-            if e.edge_type == "instantiates" and e.line == line and e.dst in by_id
-        }
-
-    assert at(9) == {("struct", 2), ("method", 3)}
-    assert at(10) == {("struct", 2), ("method", 4)}
-    assert at(11) == {("struct", 2), ("method", 5)}
-    # ``Box d(1), *e``: the pointer constructs nothing.
-    assert at(12) == {("struct", 2), ("method", 4)}
-    # std::make_unique<Box>(1, 2) constructs Box(1, 2).
-    assert ("method", 5) in at(13)
-    assert at(14) == {("struct", 2), ("method", 3)}
+    # ``Box d(1), *e``: the first declarator's count; the pointer constructs
+    # nothing. std::make_unique<Box>(1, 2) constructs Box(1, 2).
+    assert _counts(analyze_cpp(tmp_path)) == {9: 0, 10: 1, 11: 2, 12: 1, 13: 2, 14: 0}
+    # One edge per caller and class (the shared linkers draw one): the first.
+    assert _linked(tmp_path, 9, "instantiates") == [("struct", "Box", 2)]
 
 
 def test_a_make_function_with_no_type_argument_constructs_nothing(tmp_path: Path) -> None:

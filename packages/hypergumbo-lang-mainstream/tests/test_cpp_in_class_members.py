@@ -17,9 +17,25 @@ body, a free function template) stay ``function``.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+
+def _linked_targets(repo: Path, edge_type: str, line: int) -> list[str]:
+    """The names of the resolved ``edge_type`` edges at ``line`` once the
+    shared linkers have run (ADR-0064: the analyzer reports, they bind)."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    names = {n["id"]: n["name"] for n in data["nodes"]}
+    return [
+        names[e["dst"]] for e in data["edges"]
+        if e["type"] == edge_type and e.get("is_resolved") and e.get("line") == line
+        and e["dst"] in names
+    ]
 
 FORMS = """\
 struct C {
@@ -156,17 +172,17 @@ void use() {
 }
 """)
     result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    targets = [
-        by_id[e.dst].name for e in result.edges
-        if e.edge_type == "calls" and e.line == 6 and e.dst in by_id
-    ]
-    assert targets == ["C::f"]
+    (stub,) = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
+    assert (stub.meta or {}).get("receiver_type_hint") == "C"
+    assert _linked_targets(tmp_path, "calls", 6) == ["C::f"]
 
 
 def test_new_lands_on_the_in_class_constructor_method(tmp_path: Path) -> None:
-    """``new W(1)`` keeps its instantiates edge to the constructor definition,
-    now a method, as ``new`` of an out-of-class constructor already does."""
+    """``new W(1)`` is reported with its argument count and bound to the class
+    ``W`` by the shared linkers (ADR-0064); the in-class constructor is the
+    method ``W::W``. No edge is drawn to the constructor any more: choosing
+    it by the argument count was the analyzer's, on a class it had found by
+    its name among everything."""
     (tmp_path / "n.cpp").write_text("""\
 struct W {
   W(int x) {}
@@ -176,13 +192,14 @@ void use() {
 }
 """)
     result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    targets = {
-        (by_id[e.dst].kind, by_id[e.dst].name, by_id[e.dst].span.start_line)
-        for e in result.edges
-        if e.edge_type == "instantiates" and e.line == 5 and e.dst in by_id
+    assert ("method", "W::W", 2) in {
+        (s.kind, s.name, s.span.start_line) for s in result.symbols if s.span
     }
-    assert ("method", "W::W", 2) in targets
+    (stub,) = [e for e in result.edges if e.edge_type == "instantiates" and e.line == 5]
+    assert (stub.is_resolved, stub.meta["callee_name"], stub.meta["argument_count"]) == (
+        False, "W", 1,
+    )
+    assert _linked_targets(tmp_path, "instantiates", 5) == ["W"]
 
 
 def test_members_inside_a_preprocessor_block_of_the_body_are_methods(tmp_path: Path) -> None:

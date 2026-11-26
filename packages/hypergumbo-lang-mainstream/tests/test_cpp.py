@@ -4,9 +4,14 @@
 Tests for the tree-sitter-based C++ analyzer, verifying symbol extraction,
 edge detection, and graceful degradation when tree-sitter is unavailable.
 """
+import json
+
 import pytest
 from pathlib import Path
+from typing import Optional
 from unittest.mock import patch
+
+from hypergumbo_core.cli import run_behavior_map
 
 from hypergumbo_lang_mainstream.cpp import (
     _extract_field_types_cpp,
@@ -18,6 +23,23 @@ from hypergumbo_lang_mainstream.cpp import (
     PASS_ID,
 )
 from hypergumbo_core.identity_schemes import SHAPE_ID_PREFIX, STABLE_ID_PREFIX
+
+
+def _linked(repo: Path) -> list[tuple[str, str, str, str, Optional[str]]]:
+    """(edge type, caller, callee, callee's file, ``resolved_by``) of every
+    resolved ``calls`` / ``instantiates`` edge once the shared linkers have
+    run: the analyzer reports what it cannot bind (ADR-0064)."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return [
+        (e["type"], nodes[e["src"]]["name"], nodes[e["dst"]]["name"],
+         Path(nodes[e["dst"]]["path"]).name, (e.get("meta") or {}).get("resolved_by"))
+        for e in data["edges"]
+        if e["type"] in ("calls", "instantiates") and e.get("is_resolved")
+        and e["src"] in nodes and e["dst"] in nodes
+    ]
 
 
 @pytest.fixture
@@ -569,18 +591,12 @@ void test_process() {
 }
 """)
 
-        result = analyze_cpp(tmp_path)
-
-        # Find the edge from test_process -> process
-        test_to_process_edge = None
-        for e in result.edges:
-            if "test_process" in e.src and "process" in e.dst:
-                test_to_process_edge = e
-                break
-
-        assert test_to_process_edge is not None
-        assert "impl.cpp" in test_to_process_edge.dst
-        assert "header.h" not in test_to_process_edge.dst
+        # The analyzer reports the call; the shared linkers bind it to the
+        # one definition (a prototype is no symbol), in impl.cpp.
+        assert [
+            (callee, path) for kind, caller, callee, path, _ in _linked(tmp_path)
+            if kind == "calls" and caller == "test_process"
+        ] == [("process", "impl.cpp")]
 
 
 class TestCppSignatureExtraction:
@@ -1012,10 +1028,14 @@ void caller() {
 
         result = analyze_cpp(tmp_path)
 
+        # Reported by its name without the template arguments; the shared
+        # linkers bind it to the template.
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        assert len(call_edges) == 1
-        assert "process" in call_edges[0].dst
-        assert call_edges[0].confidence >= 0.80
+        assert [e.meta["callee_name"] for e in call_edges] == ["process"]
+        assert [
+            callee for kind, caller, callee, _, _ in _linked(tmp_path)
+            if kind == "calls" and caller == "caller"
+        ] == ["process"]
 
     def test_template_method_on_object(self, tmp_path: Path) -> None:
         """c.get<int>() should create a call edge to get.
@@ -1156,10 +1176,15 @@ void caller() {
 
         result = analyze_cpp(tmp_path)
 
+        # Reported as an ``instantiates`` stub of the type as written; the
+        # shared linkers bind it to the class the name means.
         inst_edges = [e for e in result.edges if e.edge_type == "instantiates"]
-        assert len(inst_edges) == 1
-        assert "Widget" in inst_edges[0].dst
-        assert inst_edges[0].evidence_type == "stack_construction"
+        assert [(e.is_resolved, e.meta["callee_name"], e.meta["argument_count"])
+                for e in inst_edges] == [(False, "Widget", 0)]
+        assert [
+            callee for kind, caller, callee, _, _ in _linked(tmp_path)
+            if kind == "instantiates" and caller == "caller"
+        ] == ["Widget"]
 
     def test_direct_construction_with_args(self, tmp_path: Path) -> None:
         """``Config c(1, 2);`` should create an instantiates edge."""
@@ -1176,14 +1201,20 @@ void caller() {
 
         result = analyze_cpp(tmp_path)
 
-        # The class edge, and one to the constructor the two arguments
-        # select (construction.py reaches it alone).
+        # One stub with the argument count; the linkers bind the class (the
+        # constructor the count selects is no longer chosen: ADR-0064 moved
+        # the class's identity to the linkers, which choose no constructor).
         inst_edges = [e for e in result.edges if e.edge_type == "instantiates"]
-        assert sorted(e.dst.rsplit(":", 2)[-2:][1] for e in inst_edges) == [
-            "class", "method",
+        assert [(e.meta["callee_name"], e.meta["argument_count"]) for e in inst_edges] == [
+            ("Config", 2),
         ]
-        assert all("Config" in e.dst for e in inst_edges)
-        assert {e.evidence_type for e in inst_edges} == {"stack_construction"}
+        assert [
+            callee for kind, caller, callee, _, _ in _linked(tmp_path)
+            if kind == "instantiates" and caller == "caller"
+        ] == ["Config"]
+        # The stub is an ``instantiates`` stub (``make_unresolved_edge``),
+        # whose evidence is ``ast_new`` for every form of construction.
+        assert {e.evidence_type for e in inst_edges} == {"ast_new"}
 
     def test_brace_initialization(self, tmp_path: Path) -> None:
         """``Widget w{};`` should create an instantiates edge."""
@@ -1752,12 +1783,16 @@ class TestCallbackArgDetection:
             "}\n"
         )
         result = analyze_cpp(tmp_path)
+        # Reported as a call of ``worker`` (a bare stub); the shared linkers
+        # bind it to the function the name means.
         cb_edges = [
             e for e in result.edges
-            if "run" in e.src and "worker" in e.dst
-            and e.evidence_type == "function_pointer_arg"
+            if "run" in e.src and (e.meta or {}).get("callee_name") == "worker"
         ]
-        assert len(cb_edges) == 1
+        assert [(e.is_resolved, e.meta.get("call_construct")) for e in cb_edges] == [
+            (False, None),
+        ]
+        assert ("calls", "run", "worker", "main.cpp", "same_module") in _linked(tmp_path)
 
     def test_no_false_positive_for_variables(self, tmp_path: Path) -> None:
         """Variable args should NOT create callback edges."""
@@ -1821,7 +1856,9 @@ class Ctrl {
         class_node = tree.root_node.children[0]
         fields = _extract_field_types_cpp(class_node, code)
         assert fields["_db"] == "Db"
-        assert fields["_items"] == "Item"
+        # A vector's members are its own, not an element's: the field is a
+        # ``std::vector<Item>`` (it was recorded as ``Item``).
+        assert fields["_items"] == "std::vector<Item>"
 
     def test_this_field_method_call(self, tmp_path: Path) -> None:
         """this->_repo->save() resolves through field type registry."""
@@ -1847,12 +1884,18 @@ class Ctrl {
         result = analyze_cpp(tmp_path)
 
         # Should resolve this->_repo->save() to Repo::save, not Service::save
+        # The chain types the receiver; the call is reported with that type
+        # and the shared linkers bind ``Repo::save``.
         chain_edges = [
             e for e in result.edges
-            if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("receiver") == "field_chain")
+            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
         ]
-        assert len(chain_edges) == 1
-        assert "save" in chain_edges[0].dst
+        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
+            ("save", "Repo"),
+        ]
+        assert ("calls", "Controller::run", "Repo::save", "main.cpp", "receiver_type") in (
+            _linked(tmp_path)
+        )
 
     def test_chained_field_resolution(self, tmp_path: Path) -> None:
         """this->_inner->_db->query() resolves through multiple field hops."""
@@ -1878,10 +1921,15 @@ class Ctrl {
 
         chain_edges = [
             e for e in result.edges
-            if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("receiver") == "field_chain")
+            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
         ]
-        assert len(chain_edges) == 1
-        assert "query" in chain_edges[0].dst
+        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
+            ("query", "Db"),
+        ]
+        assert any(
+            kind == "calls" and callee == "Db::query" and mark == "receiver_type"
+            for kind, _, callee, _, mark in _linked(tmp_path)
+        )
 
     def test_non_this_receiver_falls_through(self, tmp_path: Path) -> None:
         """Non-this receivers use normal resolution, not field chain."""
@@ -1945,10 +1993,15 @@ class Ctrl {
 
         chain_edges = [
             e for e in result.edges
-            if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("receiver") == "field_chain")
+            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
         ]
-        assert len(chain_edges) == 1
-        assert "query" in chain_edges[0].dst
+        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
+            ("query", "Db"),
+        ]
+        assert any(
+            kind == "calls" and callee == "Db::query" and mark == "receiver_type"
+            for kind, _, callee, _, mark in _linked(tmp_path)
+        )
 
     def test_extract_field_types_qualified_no_template(self, tmp_path: Path) -> None:
         """Qualified type without template args uses last type_identifier."""
@@ -1964,10 +2017,10 @@ class Ctrl {
         tree = parser.parse(code)
         class_node = tree.root_node.children[0]
         fields = _extract_field_types_cpp(class_node, code)
-        # MyNs::MyClass has a type_identifier "MyClass" as direct child
-        # of the qualified_identifier — exercises lines 180-183.
+        # The type as written, namespace kept: the linkers read it from the
+        # caller's place (ADR-0064).
         assert "_obj" in fields
-        assert fields["_obj"] == "MyClass"
+        assert fields["_obj"] == "MyNs::MyClass"
 
     def test_resolve_chain_no_enclosing_class(self, tmp_path: Path) -> None:
         """_resolve_cpp_field_chain returns None when no enclosing class."""
@@ -1995,7 +2048,7 @@ void freeFunc() {
         assert receiver is not None
 
         result = _resolve_cpp_field_chain(
-            receiver, code, {"SomeClass": {"_x": "Foo"}}, call,
+            receiver, code, {"SomeClass": {"_x": "Foo"}}, None,
         )
         assert result is None  # no enclosing class
 
@@ -2037,7 +2090,7 @@ class Ctrl {
         assert receiver is not None
 
         result = _resolve_cpp_field_chain(
-            receiver, code, {"Ctrl": {"_x": "Foo"}}, call,
+            receiver, code, {"Ctrl": {"_x": "Foo"}}, "Ctrl",
         )
         assert result is None  # root is "obj", not "this"
 
@@ -2080,7 +2133,7 @@ class Ctrl {
         assert receiver is not None
 
         # Empty registry — Ctrl not found
-        result = _resolve_cpp_field_chain(receiver, code, {}, call)
+        result = _resolve_cpp_field_chain(receiver, code, {}, "Ctrl")
         assert result is None
 
     def test_resolve_chain_unknown_field_in_registry(
@@ -2123,7 +2176,7 @@ class Ctrl {
 
         # Ctrl exists but _x field not registered
         result = _resolve_cpp_field_chain(
-            receiver, code, {"Ctrl": {"_y": "Other"}}, call,
+            receiver, code, {"Ctrl": {"_y": "Other"}}, "Ctrl",
         )
         assert result is None
 
@@ -2289,19 +2342,13 @@ class TestCppBareMethodMagnetGate:
             "    }\n"
             "};\n"
         )
-        result = analyze_cpp(tmp_path)
-        compute_fn = next(
-            s for s in result.symbols
-            if s.name == "compute" and s.kind == "function"
-        )
-        resolved = [
-            e for e in result.edges
-            if e.edge_type == "calls" and e.dst == compute_fn.id
-            and "run" in e.src and e.is_resolved
-        ]
-        assert len(resolved) == 1, [
-            (e.dst, e.is_resolved) for e in result.edges if "run" in e.src
-        ]
+        # The analyzer reports it with its class (``enclosing_class``); the
+        # shared linkers find no ``compute`` on ``Worker`` and bind the free
+        # function the name means from the caller's place.
+        assert [
+            (callee, mark) for kind, caller, callee, _, mark in _linked(tmp_path)
+            if kind == "calls" and caller == "Worker::run"
+        ] == [("compute", "same_module")]
 
 
 class TestCppStableId:
@@ -2390,13 +2437,12 @@ int helper() { return 42; }
 int main() { return helper(); }
 """)
 
-        result = analyze_cpp(tmp_path)
-
-        unresolved_helper = [
-            e for e in result.edges
-            if not e.is_resolved and "helper" in e.dst
-        ]
-        assert len(unresolved_helper) == 0
+        # The analyzer reports the call (ADR-0064); once the shared linkers
+        # have run it is resolved, to the function of the caller's file.
+        assert [
+            (callee, mark) for kind, caller, callee, _, mark in _linked(tmp_path)
+            if kind == "calls" and caller == "main"
+        ] == [("helper", "same_module")]
 
 
 class TestCppComplexityAndLoc:

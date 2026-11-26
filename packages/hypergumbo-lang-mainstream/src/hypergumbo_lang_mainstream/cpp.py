@@ -209,12 +209,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional, TypeAlias
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.module_sets import module_slot
 from hypergumbo_core.ir import (
-    AnalysisRun, Edge, ExternalRef, NodeId, Span, Symbol, UsageContext, make_pass_id,
+    AnalysisRun, Edge, NodeId, Span, Symbol, UsageContext, make_pass_id,
 )
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, OverloadChoice, choose_overload, declared_arity,
@@ -222,6 +222,7 @@ from hypergumbo_core.overload_arity import (
     nested_qualified_name, node_declared_arity_stable_id,
 )
 from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
@@ -237,9 +238,6 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
-    defer_bare_method_call,
-    resolved_by_for_bare_call,
-    defer_unresolved_tie,
     emit_module_attribute_refs,
     find_child_by_type as _find_child_by_type,
     iter_tree,
@@ -262,35 +260,93 @@ if TYPE_CHECKING:
 
 PASS_ID = make_pass_id("cpp")
 
-# Common C++ STL container/iterator method names.  When a call like
-# ``v.clear()`` is parsed, tree-sitter yields a ``field_expression``
-# wrapping the method name.  If field-chain resolution fails (the
-# receiver type is unknown), we must NOT fall through to global symbol
-# resolution — otherwise a project-level ``clear()`` function would
-# erroneously become the callee.  This set enumerates names that are
-# almost certainly STL member calls when invoked via ``.``.
-_CPP_STL_METHODS: frozenset[str] = frozenset({
-    # Container modifiers
-    "clear", "push_back", "push_front", "pop_back", "pop_front",
-    "emplace_back", "emplace_front", "emplace", "insert", "erase",
-    "resize", "reserve", "shrink_to_fit", "swap", "assign",
-    # Element access
-    "at", "front", "back", "data", "top",
-    # Capacity / observers
-    "size", "empty", "capacity", "max_size", "length",
-    # Iterators
-    "begin", "end", "cbegin", "cend", "rbegin", "rend",
-    # Lookup (associative containers)
-    "find", "count", "contains", "lower_bound", "upper_bound",
-    "equal_range",
-    # String operations
-    "substr", "append", "replace", "c_str", "str",
-    # Stream
-    "flush", "close", "open", "read", "write", "seekg", "seekp",
-    "tellg", "tellp",
-    # Smart pointers (excluding "get" — too commonly user-defined)
-    "reset", "release", "use_count",
-})
+#: The member functions the C++ standard library declares on its types, by
+#: the class templates that declare them (ADR-0064's screen of library names).
+#: An untyped receiver's call of one of these names is reported with
+#: ``stdlib_member_name``: the library is a second holder of the name, so the
+#: shared name step (``single_holder_name``) does not bind it to the
+#: repository's one method of that name. A typed receiver is not screened: its
+#: type decides. Sourced from the standard library reference (cppreference.com,
+#: the "Member functions" tables of each class template named below) and
+#: WRITTEN FROM MEMORY, WITHOUT THE DOCUMENTATION AT HAND: not checked against
+#: it. Operators (``operator[]``, ``operator()``) are not names a call writes.
+_CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
+    # Containers library: vector, deque, list, forward_list, array, the
+    # (multi)set / (multi)map and their unordered forms, span, and the
+    # adaptors stack, queue, priority_queue.
+    "containers": frozenset({
+        "assign", "assign_range", "get_allocator", "at", "front", "back", "data",
+        "begin", "cbegin", "end", "cend", "rbegin", "crbegin", "rend", "crend",
+        "empty", "size", "max_size", "reserve", "capacity", "shrink_to_fit",
+        "clear", "insert", "insert_range", "insert_or_assign", "emplace",
+        "emplace_hint", "try_emplace", "erase", "push_back", "emplace_back",
+        "append_range", "pop_back", "push_front", "emplace_front",
+        "prepend_range", "pop_front", "resize", "swap", "extract", "merge",
+        "splice", "remove", "remove_if", "reverse", "unique", "sort",
+        "before_begin", "cbefore_begin", "insert_after", "emplace_after",
+        "insert_range_after", "erase_after", "splice_after", "fill", "count",
+        "find", "contains", "equal_range", "lower_bound", "upper_bound",
+        "key_comp", "value_comp", "bucket_count", "max_bucket_count",
+        "bucket_size", "bucket", "load_factor", "max_load_factor", "rehash",
+        "hash_function", "key_eq", "top", "push", "push_range", "pop",
+        "first", "last", "subspan", "size_bytes",
+    }),
+    # Strings library: basic_string, basic_string_view.
+    "strings": frozenset({
+        "c_str", "length", "substr", "append", "replace",
+        "replace_with_range", "rfind", "find_first_of", "find_first_not_of",
+        "find_last_of", "find_last_not_of", "compare", "starts_with",
+        "ends_with", "copy", "resize_and_overwrite", "remove_prefix",
+        "remove_suffix",
+    }),
+    # Input/output library: ios_base, basic_ios, basic_istream,
+    # basic_ostream, the file and string streams, basic_streambuf.
+    "streams": frozenset({
+        "flags", "setf", "unsetf", "precision", "width", "imbue", "getloc",
+        "good", "eof", "fail", "bad", "rdstate", "setstate", "copyfmt",
+        "exceptions", "tie", "rdbuf", "narrow", "widen", "get", "peek",
+        "unget", "putback", "getline", "ignore", "read", "readsome", "gcount",
+        "tellg", "seekg", "sync", "put", "write", "tellp", "seekp", "flush",
+        "is_open", "open", "close", "str", "view", "pubsetbuf", "pubseekoff",
+        "pubseekpos", "pubsync", "in_avail", "snextc", "sbumpc", "sgetc",
+        "sgetn", "sputbackc", "sungetc", "sputc", "sputn",
+    }),
+    # Memory library: unique_ptr, shared_ptr, weak_ptr, allocator.
+    "smart_pointers": frozenset({
+        "release", "reset", "get", "get_deleter", "use_count", "owner_before",
+        "expired", "lock", "allocate", "deallocate",
+    }),
+    # Utilities: optional, variant, any, function, bitset, pair / tuple,
+    # error_code, exception, type_info, chrono durations and time points.
+    "utilities": frozenset({
+        "has_value", "value", "value_or", "and_then", "transform", "or_else",
+        "index", "valueless_by_exception", "type", "target", "target_type",
+        "test", "set", "flip", "all", "any", "none", "to_string", "to_ulong",
+        "to_ullong", "category", "message", "default_error_condition", "what",
+        "name", "hash_code", "time_since_epoch",
+    }),
+    # Concurrency support library: thread, jthread, the mutexes and locks,
+    # condition_variable, future / shared_future / promise / packaged_task,
+    # atomic, atomic_flag.
+    "concurrency": frozenset({
+        "join", "detach", "joinable", "get_id", "native_handle",
+        "request_stop", "get_stop_source", "get_stop_token", "unlock",
+        "try_lock", "try_lock_for", "try_lock_until", "lock_shared",
+        "unlock_shared", "try_lock_shared", "owns_lock", "mutex", "notify_one",
+        "notify_all", "wait", "wait_for", "wait_until", "valid", "share",
+        "get_future", "set_value", "set_exception", "make_ready_at_thread_exit",
+        "load", "store", "exchange", "compare_exchange_weak",
+        "compare_exchange_strong", "fetch_add", "fetch_sub", "fetch_and",
+        "fetch_or", "fetch_xor", "is_lock_free", "test_and_set",
+    }),
+}
+_CPP_STL_METHODS: frozenset[str] = frozenset().union(*_CPP_STL_METHODS_BY_FAMILY.values())
+
+#: ``ImportScope.library_names_screened`` for every C++ file's table: the
+#: analyzer marks the library's member names (``_CPP_STL_METHODS``), so the
+#: shared name step may bind an untyped receiver's call to the repository's
+#: one method of its name (ADR-0064).
+LIBRARY_NAMES_SCREENED = True
 
 # Backwards compatibility alias
 CppAnalysisResult: TypeAlias = AnalysisResult
@@ -447,6 +503,7 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
 
 def _cpp_scope_chain(
     node: "tree_sitter.Node", source: bytes, *, guards: bool = False, functions: bool = False,
+    anonymous: Optional[str] = None,
 ) -> list[str]:
     """``c_family_scope_chain`` for C++, with each enclosing class declared
     under a qualified name contributing every part of it (``A::B`` is ``A``,
@@ -454,7 +511,9 @@ def _cpp_scope_chain(
     a nested ``B`` in ``A`` has. Every other scope is read as
     ``c_family_scope_chain`` reads it, ``guards`` included; ``functions``
     adds the enclosing functions and bound lambdas, each labelled by
-    ``c_family_callable_label`` (``h(int)``, ``a = []``; WI-finam)."""
+    ``c_family_callable_label`` (``h(int)``, ``a = []``; WI-finam).
+    ``anonymous``, when given, is what an unnamed namespace contributes
+    (``_cpp_unit``); without it, nothing (the stable-id slot's reading)."""
     chain: list[tuple[int, str]] = []
     child, current = node, node.parent
     while current is not None:
@@ -471,6 +530,8 @@ def _cpp_scope_chain(
             )
             if ns is not None:
                 chain.append((current.start_byte, _node_text(ns, source)))
+            elif anonymous is not None:
+                chain.append((current.start_byte, anonymous))
         elif functions and current.type in ("function_definition", "lambda_expression"):
             label = c_family_callable_label(current, child, source)
             if label is not None:
@@ -479,6 +540,72 @@ def _cpp_scope_chain(
     if guards:
         return c_family_with_guards(node, source, chain)
     return [label for _start, label in reversed(chain)]
+
+
+#: Suffixes of the files that are included, not compiled.
+_CPP_HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp")
+
+
+def _cpp_unit(rel_path: str) -> Optional[str]:
+    """The name ``_cpp_full_name`` gives the unnamed namespace of the file
+    ``rel_path``: C++ gives each translation unit's unnamed namespace a name
+    unique to it, and makes its members visible in that unit only
+    ([namespace.unnamed]); a ``static`` function or variable at namespace
+    scope has the same internal linkage. Naming it keeps two files' internal
+    ``helper`` two declarations, and out of every other file's lookup.
+
+    None for a HEADER: it is part of every unit that includes it, where its
+    internal declarations are visible (``static inline`` shims), and which
+    units those are is not read (``_cpp_import_scope``); its unnamed
+    namespace and statics are named as if they were not."""
+    if rel_path.lower().endswith(_CPP_HEADER_SUFFIXES):
+        return None
+    return f"(anonymous namespace of {rel_path})"
+
+
+def _cpp_internal(node: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether ``node`` declares a ``static`` function or variable at
+    namespace scope (internal linkage; a ``static`` member is not, nor is a
+    function's ``static`` local)."""
+    if not _cpp_is_static(node, source):
+        return False
+    parent = node.parent
+    while parent is not None:
+        if parent.type in _CPP_CLASS_SPECIFIERS or parent.type == "compound_statement":
+            return False
+        parent = parent.parent
+    return True
+
+
+def _cpp_full_name(
+    node: "tree_sitter.Node", source: bytes, name: str, unit: Optional[str],
+) -> str:
+    """The full declared name of the declaration ``name`` at ``node``, for
+    ``Symbol.qualified_name`` (ADR-0064): the enclosing namespaces and
+    classes, then ``name`` as the analyzer spells it, template arguments and
+    whitespace dropped. ``Symbol.name`` keeps the spelling (it is an id and
+    stable-id input); this field is neither.
+
+    A member defined in its class body is spelled ``C::f`` and its chain
+    already ends in ``C``; a member defined out of class is spelled with the
+    qualifier it was written with (``C::k`` inside ``namespace N``, or
+    ``N::C::h`` at file scope), which is looked up from the enclosing
+    namespaces. Either way the full name is the chain with the trailing
+    entries the spelling repeats dropped, then the spelling: ``N::C::f``,
+    ``N::C::k``, ``N::C::h``. An unnamed namespace, and a ``static`` function
+    or variable at namespace scope, are the file's own (``unit``,
+    ``_cpp_unit``). An enclosing function contributes nothing: a local class
+    is named as it is spelled."""
+    spelled = _cpp_strip_template_args(name)
+    chain = _cpp_scope_chain(node, source, anonymous=unit)
+    if unit is not None and unit not in chain and _cpp_internal(node, source):
+        chain.append(unit)
+    leading = spelled.split("::")[:-1]
+    for overlap in range(min(len(leading), len(chain)), 0, -1):
+        if chain[-overlap:] == leading[:overlap]:
+            chain = chain[:-overlap]
+            break
+    return "::".join([*chain, spelled])
 
 
 def _emit_cpp_pure_virtual(
@@ -491,6 +618,7 @@ def _emit_cpp_pure_virtual(
     source: bytes,
     analysis: "AnalysisResult",
     run: AnalysisRun,
+    unit: Optional[str],
 ) -> None:
     """Emit a ``kind="method"`` Symbol for one pure virtual declaration.
 
@@ -522,6 +650,7 @@ def _emit_cpp_pure_virtual(
     analysis.symbols.append(Symbol(
         id=_make_symbol_id(str(file_path), start_line, end_line, full_name, "method"),
         name=full_name,
+        qualified_name=_cpp_full_name(field_decl, source, full_name, unit),
         kind="method",
         language="cpp",
         path=str(file_path),
@@ -586,59 +715,30 @@ def _extract_field_types_cpp(
     class_node: "tree_sitter.Node",
     source: bytes,
 ) -> dict[str, str]:
-    """Extract field name → type name mappings from a class/struct body.
+    """Field name -> its declared type AS WRITTEN, for a class/struct body.
 
-    Parses ``field_declaration`` nodes inside a ``field_declaration_list``.
-    For pointer/reference types (``Repo* _repo``), extracts the base type
-    (``Repo``).  For template types (``unique_ptr<Db>``), extracts the
-    template argument type (``Db``) since that's what chained member access
-    resolves through.  Skips primitive types (``int``, ``float``, etc.)
-    since they don't have member methods.
+    The type is what ``_cpp_class_of_type`` reads for a call made with
+    ``->``: ``Repo`` for ``Repo* _repo``, ``MyNs::MyClass`` (the namespace
+    kept: the linkers read the name from the caller's place, ADR-0064),
+    ``Db`` for ``std::unique_ptr<Db>`` / ``unique_ptr<Db>`` (the pointee a
+    member call reaches), ``std::vector<Item>`` for a vector (its own
+    members, not an element's). Primitive types and ``auto`` have no
+    members and are skipped. The field's name is a direct
+    ``field_identifier`` or one inside a pointer / reference declarator.
     """
     fields: dict[str, str] = {}
     body = _find_child_by_type(class_node, "field_declaration_list")
     if body is None:
         return fields
-
     for field_decl in body.children:
         if field_decl.type != "field_declaration":
             continue
-
-        # Extract type name — prefer type_identifier, fall back to
-        # qualified_identifier.  Skip primitive types.
-        type_name: str | None = None
-        type_node = _find_child_by_type(field_decl, "type_identifier")
-        if type_node:
-            type_name = _node_text(type_node, source)
-        else:
-            qual_node = _find_child_by_type(field_decl, "qualified_identifier")
-            if qual_node:
-                # For qualified types like std::unique_ptr<Db>, extract the
-                # template argument if present; otherwise use the last
-                # type_identifier in the qualified name.
-                tmpl = _find_child_by_type(qual_node, "template_type")
-                if tmpl:
-                    # Template: extract first type argument (e.g. Db from
-                    # unique_ptr<Db>).
-                    arg_list = _find_child_by_type(tmpl, "template_argument_list")
-                    if arg_list:
-                        desc = _find_child_by_type(arg_list, "type_descriptor")
-                        if desc:
-                            inner = _find_child_by_type(desc, "type_identifier")
-                            if inner:
-                                type_name = _node_text(inner, source)
-                if type_name is None:
-                    # No template — use last type_identifier
-                    for c in reversed(qual_node.children):
-                        if c.type == "type_identifier":
-                            type_name = _node_text(c, source)
-                            break
-
+        type_node = field_decl.child_by_field_name("type")
+        type_name = (
+            _cpp_class_of_type(type_node, source, arrow=True) if type_node is not None else None
+        )
         if type_name is None:
             continue
-
-        # Extract field name — either direct field_identifier or inside
-        # pointer_declarator / reference_declarator.
         field_name: str | None = None
         for child in field_decl.children:
             if child.type == "field_identifier":
@@ -649,10 +749,8 @@ def _extract_field_types_cpp(
                 if fid:
                     field_name = _node_text(fid, source)
                     break
-
         if field_name:
             fields[field_name] = type_name
-
     return fields
 
 
@@ -738,16 +836,27 @@ _CPP_PROTOTYPE_SCOPES = frozenset({
     "translation_unit", "declaration_list", "field_declaration_list",
     "template_declaration",
 })
+#: Blocks a prototype can sit in at any of those scopes: a header's include
+#: guard holds every prototype it declares, and a region tree-sitter could not
+#: parse (an ``ERROR``, often a macro the grammar cannot expand) still holds
+#: the prototypes it was able to read.
+_CPP_PREPROC_BLOCKS = frozenset({
+    "preproc_ifdef", "preproc_if", "preproc_else", "preproc_elif", "preproc_elifdef",
+    "ERROR",
+})
 
 
-def _explicit_receiver(call_node: "tree_sitter.Node") -> bool:
-    """True for ``obj.f()`` / ``ptr->f()``: a member call on a receiver other
-    than ``this``, whose class the analyzer does not know."""
-    function = call_node.child_by_field_name("function")
-    if function is None or function.type != "field_expression":
-        return False
-    receiver = function.child_by_field_name("argument")
-    return receiver is None or receiver.type != "this"
+def _cpp_prototype_scope(node: "tree_sitter.Node") -> bool:
+    """Whether ``node`` stands where a prototype can: one of
+    ``_CPP_PROTOTYPE_SCOPES``, through any ``#if`` blocks and unparsed
+    regions around it. Without them, a default written on a header's prototype
+    (``void setup(int timeout = 60);`` inside the include guard) never reached
+    the definition, and a call ``setup()`` could take no definition by its
+    argument count (ADR-0064's stubs carry it)."""
+    parent = node.parent
+    while parent is not None and parent.type in _CPP_PREPROC_BLOCKS:
+        parent = parent.parent
+    return parent is not None and parent.type in _CPP_PROTOTYPE_SCOPES
 
 
 def _alternatives_of_one_function(candidates: tuple[Symbol, ...]) -> bool:
@@ -1186,6 +1295,7 @@ def _emit_cpp_field_symbols(
     file_stable_id: str,
     source: bytes,
     run: AnalysisRun,
+    unit: Optional[str],
 ) -> None:
     """Emit kind="field" Symbols for a class/struct body's data members (WI-jusus).
 
@@ -1213,7 +1323,7 @@ def _emit_cpp_field_symbols(
         if pure_virtual is not None:
             _emit_cpp_pure_virtual(
                 child, pure_virtual, owner_name, current_visibility,
-                file_path, file_stable_id, source, analysis, run,
+                file_path, file_stable_id, source, analysis, run, unit,
             )
             continue
         names, is_function, has_nested_type = _cpp_data_declarators(child, source)
@@ -1232,6 +1342,7 @@ def _emit_cpp_field_symbols(
                     str(file_path), start_line, end_line, full_name, "field",
                 ),
                 name=full_name,
+                qualified_name=_cpp_full_name(child, source, full_name, unit),
                 kind="field",
                 language="cpp",
                 path=str(file_path),
@@ -1280,6 +1391,7 @@ def _extract_symbols_from_tree(
     # Reuses the base helper so the value byte-matches the file Symbol's own
     # stable_id (both use make_file_stable_id("cpp", normalize_path(rel_path))).
     file_stable_id = _analyzer._file_anchor(rel_path)
+    unit = _cpp_unit(rel_path)
 
     # Extract namespace aliases for ADR-0007
     analysis.import_aliases = _extract_namespace_aliases(tree.root_node, source)
@@ -1289,8 +1401,7 @@ def _extract_symbols_from_tree(
         if (
             prototypes is not None
             and node.type in ("declaration", "field_declaration")
-            and node.parent is not None
-            and node.parent.type in _CPP_PROTOTYPE_SCOPES
+            and _cpp_prototype_scope(node)
         ):
             _record_cpp_prototype(node, source, prototypes)
 
@@ -1351,7 +1462,7 @@ def _extract_symbols_from_tree(
                 # default visibility is private).
                 _emit_cpp_field_symbols(
                     analysis, node, name, "private",
-                    file_path, file_stable_id, source, run,
+                    file_path, file_stable_id, source, run, unit,
                 )
 
         # Struct definition (with body only — skip references and
@@ -1403,7 +1514,7 @@ def _extract_symbols_from_tree(
                 # default visibility is public).
                 _emit_cpp_field_symbols(
                     analysis, node, name, "public",
-                    file_path, file_stable_id, source, run,
+                    file_path, file_stable_id, source, run, unit,
                 )
 
         # Enum definition (with body only — skip references and
@@ -1427,6 +1538,7 @@ def _extract_symbols_from_tree(
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), start_line, end_line, name, "enum"),
                     name=name,
+                    qualified_name=_cpp_full_name(node, source, name, unit),
                     kind="enum",
                     language="cpp",
                     path=str(file_path),
@@ -1480,6 +1592,7 @@ def _extract_symbols_from_tree(
                             str(file_path), m_start, m_end, m_full, "field",
                         ),
                         name=m_full,
+                        qualified_name=_cpp_full_name(node, source, m_full, unit),
                         kind="field",
                         language="cpp",
                         path=str(file_path),
@@ -1532,6 +1645,7 @@ def _extract_symbols_from_tree(
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
                     name=name,
+                    qualified_name=_cpp_full_name(node, source, name, unit),
                     kind=kind,
                     language="cpp",
                     path=str(file_path),
@@ -1607,6 +1721,7 @@ def _extract_symbols_from_tree(
                                 var_name, "variable",
                             ),
                             name=var_name,
+                            qualified_name=_cpp_full_name(node, source, var_name, unit),
                             kind="variable",
                             language="cpp",
                             path=str(file_path),
@@ -1660,110 +1775,93 @@ def _extract_namespace_aliases(
     return aliases
 
 
-def _find_class_or_struct(
-    type_name: str,
-    local_symbols: dict[str, Symbol],
-    global_symbols: dict[str, Symbol],
-    resolver: NameResolver,
-) -> Symbol | None:
-    """Find a class or struct symbol by name.
-
-    In C++, constructors share the class name (``Config::Config()``) and may
-    overwrite the class in the ``symbol_by_name`` dict.  This helper checks
-    local symbols first, then global, and finally the resolver -- returning
-    the first match whose ``kind`` is ``class`` or ``struct``.
-    """
-    for pool in (local_symbols, global_symbols):
-        candidate = pool.get(type_name)
-        if candidate and candidate.kind in ("class", "struct"):
-            return candidate
-    # Resolver fallback for cross-file types not in the simple dicts.
-    # In practice, global_symbols already includes all class/struct names,
-    # so the resolver is only needed for edge cases (e.g., suffix matching).
-    lookup_result = resolver.lookup(type_name)  # pragma: no cover
-    if (  # pragma: no cover
-        lookup_result.found
-        and lookup_result.symbol is not None
-        and lookup_result.symbol.kind in ("class", "struct")
-    ):
-        return lookup_result.symbol  # pragma: no cover
-    return None  # pragma: no cover
+def _cpp_namespace_names(root: "tree_sitter.Node", source: bytes) -> set[str]:
+    """Every segment of every namespace a file defines (``namespace a::b {``
+    is ``a`` and ``b``)."""
+    names: set[str] = set()
+    for node in iter_tree(root):
+        if node.type == "namespace_definition":
+            name = node.child_by_field_name("name")
+            if name is not None:
+                names.update(_node_text(name, source).split("::"))
+    return names
 
 
-def _try_instantiation_edge(
-    type_name: str,
-    current_function: Symbol,
-    node: "tree_sitter.Node",
-    evidence_type: str,
-    local_symbols: dict[str, Symbol],
-    resolver: NameResolver,
-    edges: list[Edge],
-    run: AnalysisRun,
-    choose: Callable[[Symbol, "tree_sitter.Node"], Optional[OverloadChoice]],
-) -> Optional[tuple[Symbol, str]]:
-    """Emit an instantiates edge if type_name resolves to a known symbol.
+def _cpp_import_scope(
+    root: "tree_sitter.Node", source: bytes, unit: Optional[str],
+) -> tuple[ImportScope, frozenset[str]]:
+    """The file's import table (ADR-0064) and the namespace names it declares.
 
-    Checks local symbols first (an exact match: the pathway base), then
-    falls back to the NameResolver, whose grade interpolates in the pathway
-    band (ADR-0039 ruling 6).
+    A table of NAMESPACES with ``own_namespace=None``: C++ namespaces nest and
+    reopen, and a name is looked up from the innermost enclosing scope out
+    (C#'s rule, ``type_visibility``). What fills it:
 
-    A constructor shares its class's short name, so the name can pick one
-    of the class's constructors -- the last one defined, whatever its
-    parameters. ``choose`` (the edge pass's ``overload_choice``) re-chooses
-    it among the class's constructors by the argument count of the ``new``,
-    as a call's callee is (WI-jidot); a class it picks is left alone. When
-    several constructors take the count, the edge lands on their class, so
-    the walk reaches all of them; an ambiguous record on the name's pick is
-    kept only when the class has no symbol.
-    Returns the symbol the edge lands on and the edge's ``resolved_by``
-    (what scoped the choice of the class: ``ns::T`` names its owner, a bare
-    name is the file's table or the repository's), None when it draws none.
-    """
-    score: Optional[float] = None
-    if type_name in local_symbols:
-        target = local_symbols[type_name]
-        _by = resolved_by.SAME_FILE
-    else:
-        lookup_result = resolver.lookup(type_name)
-        if not lookup_result.found or lookup_result.symbol is None:
-            return None
-        target, score = lookup_result.symbol, lookup_result.confidence
-        _by = lookup_result.resolved_by
-    if "::" in type_name:
-        _by = resolved_by.QUALIFIED
-    meta: Optional[dict[str, Any]] = None
-    choice = choose(target, node)
-    if choice is not None and choice.symbol is not None:
-        target = choice.symbol
-        if choice.ambiguous:
-            # Several constructors take the argument count: the construction
-            # is of the CLASS, certainly, and of one of them, unknown which.
-            # Landing on the class lets the walk reach every one of them
-            # (construction.py) instead of a guessed one.
-            owner = target.name.rsplit("::", 1)[0]
-            cls = local_symbols.get(owner)
-            if cls is None or cls.kind not in ("class", "struct"):
-                # The short-name key may hold a constructor, not the class.
-                found = resolver.lookup(owner)
-                cls = found.symbol if found.found else None
-            if cls is not None and cls.kind in ("class", "struct"):
-                target = cls
-            else:
-                meta = {"resolution_quality": "ambiguous"}
-                score = (1.0 if score is None else score) * choice.confidence
-    edges.append(Edge.create(
-        src=current_function.id,
-        dst=target.id,
-        edge_type="instantiates",
-        line=node.start_point[0] + 1,
-        evidence_type=evidence_type,
-        resolution_score=score,
-        origin=PASS_ID,
-        origin_run_id=run.execution_id,
-        meta=meta,
-        resolved_by=_by,
-    ))
-    return target, _by
+    - ``using namespace N;`` / ``using namespace a::b;`` brings every name of
+      the namespace into scope: ``add_open_wildcard``;
+    - ``using N::f;`` (a using-declaration at file or namespace scope) binds
+      one name: ``add_named(module="N", name="f")``; one inside a class body
+      is a member's (``using Base::m;``), not an import, and is left out;
+    - ``namespace X = A::B;`` (and ``namespace x = y;``) aliases a namespace:
+      ``add_named(module="A", name="B", alias="X")``, which the declared-name
+      rule expands where ``X`` is written as an owner;
+    - an unnamed namespace, and a ``static`` function or variable at
+      namespace scope, are the file's own (``_cpp_unit``): C++ makes the
+      unnamed namespace's members visible in its enclosing namespace by an
+      implied using-directive, ``add_open_wildcard("<enclosing>::<unit>")``.
+
+    The table is the file's own: a using-directive or -declaration in a
+    HEADER the file includes is in scope in the file too, and is not added
+    (the trees measured have none). A directive is read file-wide, where C++
+    scopes one inside a namespace or function body to that block. A leading
+    ``::`` is dropped. Type aliases (``using T = X;``, ``typedef``) name a
+    type, not a namespace, and are not read.
+
+    The second answer is every namespace name this file declares (each
+    segment of a namespace definition, an alias, a using-directive's target):
+    a qualifier made only of them names a namespace (``report_call`` in the
+    edge pass)."""
+    scope = ImportScope(library_names_screened=LIBRARY_NAMES_SCREENED)
+    namespaces = _cpp_namespace_names(root, source)
+    for node in iter_tree(root):
+        if node.type == "namespace_definition":
+            if node.child_by_field_name("name") is None and unit is not None:
+                scope.add_open_wildcard("::".join(
+                    [*_cpp_scope_chain(node, source, anonymous=unit), unit],
+                ))
+        elif (
+            unit is not None and node.type in ("function_definition", "declaration")
+            and _cpp_internal(node, source)
+        ):
+            chain = _cpp_scope_chain(node, source, anonymous=unit)
+            if unit not in chain:
+                scope.add_open_wildcard("::".join([*chain, unit]))
+        elif node.type == "namespace_alias_definition":
+            alias = node.child_by_field_name("name")
+            target = next((
+                c for c in node.children[2:]
+                if c.type in ("namespace_identifier", "nested_namespace_specifier")
+            ), None)
+            if alias is not None and target is not None:
+                module, _, name = _cpp_strip_template_args(
+                    _node_text(target, source),
+                ).rpartition("::")
+                scope.add_named(module=module, name=name, alias=_node_text(alias, source))
+                namespaces.add(_node_text(alias, source))
+        elif node.type == "using_declaration":
+            target = next((
+                c for c in node.children
+                if c.type in ("identifier", "qualified_identifier")
+            ), None)
+            if target is None:  # pragma: no cover - the grammar always names one
+                continue
+            written = _cpp_strip_template_args(_node_text(target, source))
+            if any(c.type == "namespace" for c in node.children):
+                scope.add_open_wildcard(written)
+                namespaces.update(written.split("::"))
+            elif node.parent is not None and node.parent.type != "field_declaration_list":
+                module, _, name = written.rpartition("::")
+                scope.add_named(module=module, name=name)
+    return scope, frozenset(namespaces)
 
 
 def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
@@ -1788,16 +1886,18 @@ def _resolve_cpp_field_chain(
     receiver_node: "tree_sitter.Node",
     source: bytes,
     registry: dict[str, dict[str, str]],
-    call_node: "tree_sitter.Node",
+    owner: Optional[str],
 ) -> str | None:
     """Walk a ``this->field->field`` chain and resolve to the final type.
 
     Decomposes nested ``field_expression`` nodes leaf-to-root, validates
-    the root is ``this``, then walks root-to-leaf through the registry.
-    The enclosing class is found by walking up the AST from the call node.
+    the root is ``this``, then walks root-to-leaf through the registry from
+    the caller's class (``_cpp_owner_class``: its class body, or the
+    qualifier of an out-of-class definition), read against the registry's
+    classes by ``_cpp_class_key``. The result is a TYPE NAME as the field
+    declaration wrote it, which the caller reports as ``receiver_type_hint``.
     """
-    # Determine enclosing class from AST
-    enclosing_type = _get_enclosing_class(call_node, source)
+    enclosing_type = _cpp_class_key(owner, registry) if owner else None
     if enclosing_type is None:
         return None
 
@@ -1809,9 +1909,10 @@ def _resolve_cpp_field_chain(
         if field_node is None:  # pragma: no cover — tree-sitter guarantees field
             return None
         segments.append(_node_text(field_node, source))
-        node = node.child_by_field_name("argument")
-        if node is None:  # pragma: no cover — tree-sitter guarantees argument
+        argument = node.child_by_field_name("argument")
+        if argument is None:  # pragma: no cover — tree-sitter guarantees argument
             return None
+        node = argument
 
     # Root must be "this"
     if node.type != "this":
@@ -1823,7 +1924,8 @@ def _resolve_cpp_field_chain(
     # Walk through registry
     current_type = enclosing_type
     for field_name in segments:
-        fields = registry.get(current_type)
+        key = _cpp_class_key(_cpp_strip_template_args(current_type), registry)
+        fields = registry.get(key) if key is not None else None
         if fields is None:
             return None
         next_type = fields.get(field_name)
@@ -1979,28 +2081,37 @@ _CPP_SMART_POINTERS = frozenset({"unique_ptr", "shared_ptr", "weak_ptr", "auto_p
 def _cpp_class_of_type(
     type_node: "tree_sitter.Node", source: bytes, *, arrow: bool,
 ) -> Optional[str]:
-    """The class a declared type names for a member call made with ``->``
-    (``arrow``) or ``.`` (WI-lamij): ``Model`` for ``Model`` / ``ns::Model`` /
-    ``Model*``; the pointee of a smart pointer reached by ``->``; None for a
-    smart pointer's own ``.`` member, ``auto`` or a primitive."""
-    if type_node.type == "type_identifier":
-        return _node_text(type_node, source)
-    if type_node.type == "qualified_identifier":
+    """The type a declared type names for a member call made with ``->``
+    (``arrow``) or ``.`` (WI-lamij), AS WRITTEN: ``Model``, ``ns::Model``,
+    ``Box<int>`` (``Model*`` is ``Model``; the pointer is in the declarator;
+    ``class ns::Model *m`` is ``ns::Model``).
+    The pointee of a smart pointer reached by ``->``; the smart pointer itself
+    for its own ``.`` member (``p.reset()`` is ``std::unique_ptr``'s, a library
+    type); None for ``auto`` or a primitive. Which declaration the written
+    name means is the linkers' question (ADR-0064): the namespace written is
+    kept for it."""
+    if type_node.type in _CPP_CLASS_SPECIFIERS and not any(
+        c.type == "field_declaration_list" for c in type_node.children
+    ):
+        # An elaborated type specifier (``class zmq::socket_base_t *s``):
+        # the name it writes.
         name = type_node.child_by_field_name("name")
         return _cpp_class_of_type(name, source, arrow=arrow) if name is not None else None
-    if type_node.type == "template_type":
-        outer = type_node.child_by_field_name("name")
-        outer_name = _node_text(outer, source) if outer is not None else ""
-        if outer_name not in _CPP_SMART_POINTERS:
-            return outer_name or None
-        args = type_node.child_by_field_name("arguments")
+    if type_node.type not in ("type_identifier", "qualified_identifier", "template_type"):
+        return None
+    last = type_node
+    while last.type == "qualified_identifier":
+        inner = last.child_by_field_name("name")
+        if inner is None:  # pragma: no cover - a qualified name always names one
+            break
+        last = inner
+    outer = last.child_by_field_name("name") if last.type == "template_type" else None
+    if arrow and outer is not None and _node_text(outer, source) in _CPP_SMART_POINTERS:
+        args = last.child_by_field_name("arguments")
         desc = _find_child_by_type(args, "type_descriptor") if args is not None else None
         pointee = desc.child_by_field_name("type") if desc is not None else None
-        return (
-            _cpp_class_of_type(pointee, source, arrow=False)
-            if arrow and pointee is not None else None
-        )
-    return None
+        return _cpp_class_of_type(pointee, source, arrow=False) if pointee is not None else None
+    return "".join(_node_text(type_node, source).split())
 
 
 def _cpp_owner_class(
@@ -2030,39 +2141,20 @@ def _cpp_class_key(owner: str, known: Any) -> Optional[str]:
     return None
 
 
-def _cpp_nested_class(
-    type_name: str, owner: Optional[str], global_symbols: dict[str, Symbol],
-) -> str:
-    """``type_name`` as C++ looks it up from a member of ``owner``: a class
-    nested in the owner (or an owner of the owner) first, then the name as
-    written. ``unique_ptr<Impl> impl_`` in ``OnlineStream`` is
-    ``OnlineStream::Impl`` when the run defines that class (INV-tohuj)."""
-    if owner:
-        parts = owner.split("::")
-        for end in range(len(parts), 0, -1):
-            nested = global_symbols.get("::".join([*parts[:end], type_name]))
-            if nested is not None and nested.kind in ("class", "struct"):
-                return nested.name
-    return type_name
-
-
 def _cpp_receiver_class(
     call: "tree_sitter.Node",
+    receiver: "tree_sitter.Node",
     source: bytes,
     owner_class: Optional[str],
     field_types: dict[str, dict[str, str]],
 ) -> Optional[str]:
-    """The class an explicit receiver is declared as, or None (WI-lamij).
-
-    A local or parameter of the enclosing function first (C++'s own scoping),
-    then a field of the caller's class from ``class_field_types``, which
-    already unwraps ``unique_ptr<T>`` / ``T*`` to ``T``.
-    """
+    """The type an explicit identifier receiver is declared as, or None
+    (WI-lamij): a local or parameter of the enclosing function first (C++'s
+    own scoping), as written (``_cpp_class_of_type``), then a field of the
+    caller's class from ``class_field_types``, which already unwraps
+    ``unique_ptr<T>`` / ``T*`` to ``T``."""
     function = call.child_by_field_name("function")
-    receiver = function.child_by_field_name("argument") if function is not None else None
-    if function is None or receiver is None or receiver.type != "identifier":
-        return None
-    operator = function.child_by_field_name("operator")
+    operator = function.child_by_field_name("operator") if function is not None else None
     arrow = operator is not None and _node_text(operator, source) == "->"
     name = _node_text(receiver, source)
     declared = _cpp_declared_type_node(call, source, name, parameters=True)
@@ -2207,8 +2299,9 @@ def _extract_edges_from_tree(
     field_type_registry: dict[str, dict[str, str]] | None = None,
     *,
     file_symbols: list[Symbol],
-    callables_by_name: dict[str, list[Symbol]],
+    import_scopes: dict[str, ImportScope] | None = None,
     include_closure: IncludeClosure | None = None,
+    run_namespaces: "frozenset[str] | set[str]" = frozenset(),
     table_symbols: list[Symbol] | None = None,
     template_ids: "frozenset[str] | set[str]" = frozenset(),
 ) -> list[Edge]:
@@ -2225,11 +2318,10 @@ def _extract_edges_from_tree(
             so of ``P::run``/``Q::run`` or two overloads it would draw every
             edge from the last. Required, so no caller can fall back to that
             view.
-        callables_by_name: Every callable definition of the run by name
-            (``CppAnalyzer._callables_by_name``), the overload set a call's
-            name-picked callee is re-chosen from by arity (WI-hilum). Required;
-            outside ``analyze()`` there is no run index and the caller passes
-            ``{}``, which leaves every name's pick as it is.
+        import_scopes: Where the file's import table (``_cpp_import_scope``)
+            is put, keyed by the file's path as ``Symbol.path`` spells it.
+        run_namespaces: Every namespace name the run's files define
+            (``CppAnalyzer._namespaces``).
         include_closure: The run's include graph
             (``CppAnalyzer._include_closure``). Without one the file's own
             directory stands in for the repository.
@@ -2266,87 +2358,119 @@ def _extract_edges_from_tree(
     if include_closure is None:
         include_closure = IncludeClosure(file_path.parent)
     visible_headers = include_closure.stamp(file_path, source, transitive_in_repo=False)
-    from hypergumbo_core.io_boundary import declared_by_an_included_header
-    # WI-bapuk: `using namespace std;` makes an UNQUALIFIED `getline(cin, s)`
-    # resolvable in std, which is the spelling teaching code and competitive
-    # C++ actually use. Collected file-wide, exactly as the includes are.
-    using_namespaces: list[str] = []
-    for _n in iter_tree(tree.root_node):
-        if _n.type == "using_declaration":
-            _kids = [c.type for c in _n.children]
-            if "namespace" in _kids:
-                _ident = _find_child_by_type(_n, "identifier")
-                if _ident is not None:
-                    using_namespaces.append(_node_text(_ident, source))
+    # The file's import table (ADR-0064): its using-directives, using-
+    # declarations and namespace aliases (``_cpp_import_scope``), handed to
+    # the linkers by ``CppAnalyzer.analyze``. A using-directive also names
+    # the module slot of an unresolved call (WI-bapuk: `using namespace std;`
+    # makes an UNQUALIFIED `getline(cin, s)` resolvable in std).
+    unit = _cpp_unit(rel_path)
+    scope, file_namespaces = _cpp_import_scope(tree.root_node, source, unit)
+    if import_scopes is not None:
+        import_scopes[str(file_path)] = scope
+    using_namespaces = [
+        n for n in scope.wildcard_modules if n in _CPP_CATALOGUE_NAMESPACES
+    ]
+    # The definitions of this file by their declared name, for a member
+    # function's call of its own class's member (``own_member``).
+    own_definitions: dict[str, list[Symbol]] = {}
+    for _s in file_symbols:
+        if _s.kind in ("function", "method") and _s.qualified_name:
+            own_definitions.setdefault(_s.qualified_name, []).append(_s)
 
-    def overload_choice(pick: Symbol, call: "tree_sitter.Node") -> Optional[OverloadChoice]:
-        """Re-choose ``pick`` among its same-named definitions by the call's
-        arity (WI-hilum); None leaves the name's pick as it was.
-
-        The pick's own file is the first tier, so a choice the name lookup
-        made by proximity or class survives whenever an overload there can
-        take the call; the run's other same-named definitions are consulted
-        only when none can (overloads split across translation units). When
-        no definition anywhere can take the argument count, the arity model
-        has failed (a default only a header outside the repo declares, a
-        macro-built argument list) and the pick stands.
-
-        NOT re-chosen: a pick that is not a callable (a struct named by its
-        constructor call), and a call on an explicit receiver other than
-        ``this`` (``impl_->Generate(..)``). Overloads are chosen within the
-        RIGHT overload set, and with no receiver type the name lookup picked
-        a class by name alone: in the pimpl idiom, ``X::Generate(a, b)``
-        forwarding to ``impl_->Generate(a, b)``, the arity-matching overload
-        of the wrongly picked class IS the caller, so choosing by arity there
-        turned a wrong edge into a false self-call (13 sites on sherpa-onnx).
-
-        Identical parameter types in ONE file are not overloads -- C++ cannot
-        overload on an identical signature -- but ``#if`` alternatives of one
-        function; the choice among them is not ambiguous.
-        """
-        if pick.kind not in ("function", "method") or _explicit_receiver(call):
-            return None
-        group = callables_by_name.get(pick.name, [])
-        if len(group) < 2:
-            return None
-        same_file = [s for s in group if s.path == pick.path]
-        choice = _prefer_non_template(choose_overload(
-            [same_file, group], _cpp_call_arity(call), preferred=pick,
-        ), template_ids)
+    def choose(
+        group: list[Symbol], call: "tree_sitter.Node",
+    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+        """One of ``group`` (definitions of one declared name in this file)
+        by the call's argument count. Several the count cannot separate: the
+        pick is the first by position and the choice is returned for the
+        edge's ambiguity record (WI-hilum); none that takes the count: one
+        definition stands, several are not chosen among."""
+        choice = _prefer_non_template(
+            choose_overload([group], _cpp_call_arity(call)), template_ids,
+        )
         if choice.symbol is None:
-            return None
+            return (group[0], None) if len(group) == 1 else None
         if choice.ambiguous and _alternatives_of_one_function(choice.admitted):
-            return OverloadChoice(choice.symbol, 1.0, False, choice.admitted)
-        return choice
+            return choice.symbol, None
+        return choice.symbol, choice if choice.ambiguous else None
 
-    def construct(
-        caller: Symbol, cls: Symbol, arity: Optional[int],
-        node: "tree_sitter.Node", evidence_type: str, by: str,
+    def own_member(
+        caller: Symbol, call: "tree_sitter.Node", short: str,
+    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+        """The member ``short`` of the caller's own class that THIS file
+        defines (``choose``). C++ looks a bare name up in the class of the
+        member function it is written in before any namespace
+        ([basic.lookup.unqual]); the class is the one the caller is declared
+        in, which the caller's own declared name gives (its class body, or
+        the qualifier of an out-of-class definition). A member another file
+        defines, or an inherited one, is the linkers' (``enclosing_class``)."""
+        if caller.kind != "method" or not caller.qualified_name:
+            return None
+        owner = caller.qualified_name.rpartition("::")[0]
+        group = own_definitions.get(f"{owner}::{short}", []) if owner else []
+        return choose(group, call) if group else None
+
+    def own_internal(
+        caller: Symbol, call: "tree_sitter.Node", short: str,
+    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+        """The function ``short`` of internal linkage (a ``static`` or an
+        unnamed namespace's, ``_cpp_unit``) that THIS file defines in a
+        namespace around the caller. Only this file sees it, and C++ forbids
+        another declaration of that name and signature beside it, so it is
+        the callee where it is the nearest: the caller's namespaces are
+        searched from the innermost out, and a scope where this file defines
+        the name with external linkage ends the search (that call is the
+        linkers'). A nearer declaration in ANOTHER file is not seen here."""
+        if unit is None or not caller.qualified_name:
+            return None
+        parts = caller.qualified_name.split("::")[:-1]
+        for end in range(len(parts), -1, -1):
+            prefix = "::".join(parts[:end])
+            plain = f"{prefix}::{short}" if prefix else short
+            hidden = f"{prefix}::{unit}::{short}" if prefix else f"{unit}::{short}"
+            found = own_definitions.get(plain, []) + own_definitions.get(hidden, [])
+            if found:
+                return choose(found, call) if all(unit in (f.qualified_name or "") for f in found) else None
+        return None
+
+    def stub(
+        caller: Symbol, call: "tree_sitter.Node", written: str, name: str, *,
+        method: bool = False, **facts: Any,
     ) -> None:
-        """A construction of ``cls`` passing ``arity`` arguments also gets an
-        ``instantiates`` edge to the ONE constructor that count admits, at the
-        same line, so it reaches that constructor rather than every one
-        (``construction._CHOSEN_INITIALIZER_LANGUAGES``). None or several
-        admitting it: no edge, and the construction reaches them all. ``by``
-        is what chose ``cls``: the constructor is chosen within it."""
-        if cls.kind not in ("class", "struct") or arity is None:
-            return
-        short = cls.name.rsplit("::", 1)[-1]
-        choice = _prefer_non_template(choose_overload(
-            [callables_by_name.get(f"{cls.name}::{short}", [])], arity,
-        ), template_ids)
-        if choice.symbol is None or choice.ambiguous:
-            return
-        edges.append(Edge.create(
-            src=caller.id,
-            dst=choice.symbol.id,
-            edge_type="instantiates",
-            line=node.start_point[0] + 1,
-            evidence_type=evidence_type,
-            origin=PASS_ID,
-            origin_run_id=run.execution_id,
-            resolved_by=by,
-        ))
+        """Report a call with its facts (ADR-0064): the linkers decide. An
+        untyped call on a receiver (``method``) names no module: its home is
+        the receiver's type, which no header names. Any other call carries
+        the headers the file can see (WI-rupik / INV-zikul), with ``std``
+        when the call or a using-directive names it (WI-bapuk), as before."""
+        namespace = written.split("::")[0] if "::" in written else ""
+        _slots: list[str] = []
+        if namespace in _CPP_CATALOGUE_NAMESPACES:
+            _slots.append(namespace)
+        elif not namespace:
+            _slots.extend(using_namespaces)
+        # ONLY when the file HAS includes. With none, the slot stays the
+        # `external` SENTINEL, and that sentinel is load-bearing: it is what
+        # enables `lookup_with_module`'s SHORT-NAME FALLBACK. Naming `std`
+        # there asserts a module the catalogue keys nothing under -- cpp.yaml
+        # files chrono under `std::chrono::system_clock`, not `std` -- so the
+        # fallback would switch off and the classification be DELETED.
+        _slots = _slots + list(visible_headers) if visible_headers and not method else []
+        # Two or more homes are stored once and named by a handle, so a long
+        # list is not repeated in every id, label and dst (INV-jahuf).
+        module_hint = module_slot(_slots) if _slots else "external"
+        edge = make_unresolved_edge(
+            "cpp", caller.id, name, call.start_point[0] + 1, PASS_ID, run.execution_id,
+            module_hint=module_hint,
+            call_construct="method" if method else None,
+            argument_count=_cpp_call_arity(call),
+            **facts,
+        )
+        target_kind = _cpp_stream_target_kind(call, source, written)
+        if target_kind is not None:
+            # Rebuilt, not indexed: Edge.meta is Optional and `meta[k] = v` on
+            # it is the mypy ratchet's `index` code.
+            edge.meta = {**(edge.meta or {}), "io_target_kind": target_kind}
+        edges.append(edge)
 
     def get_callee_name(node: "tree_sitter.Node") -> Optional[str]:
         """Extract the function name being called from a call_expression.
@@ -2399,6 +2523,142 @@ def _extract_edges_from_tree(
             return _node_text(ident, source)
 
         return None  # pragma: no cover - defensive
+
+    def report_call(
+        node: "tree_sitter.Node", callee_name: str, caller: Symbol,
+        file_scope_vars: frozenset[str],
+    ) -> None:
+        """One call: bound here only to the caller's own class's member this
+        file defines (``own_member``), or to a function of internal linkage
+        this file defines around the caller (``own_internal``); every other
+        call is reported with its facts and decided by the linkers through
+        the file's table (ADR-0064):
+
+        - ``x.m()`` / ``p->m()`` on a receiver whose type the source declares
+          (a local or parameter of the enclosing function, a field of the
+          caller's class, a ``this->a->b`` chain of fields): the type as
+          written (``receiver_type_hint``);
+        - on any other receiver: the bare name, ``call_construct="method"``,
+          and ``stdlib_member_name`` when the standard library defines a
+          member of that name (``_CPP_STL_METHODS``);
+        - ``N::f()`` whose every qualifier segment names a namespace (one
+          this file declares, aliases or uses, or one the run's files
+          define) and whose last one names no class of the run: the name as
+          written, a function the linker finds by its declared name; any
+          other ``X::f()``: ``qualifier=X``, a type's member (a static
+          member, ``Base::f()``). The run's names choose which of the two
+          FORMS the call is reported in; neither binds it (the linkers'
+          table and scope walk do). ``std::`` is the library's: qualified;
+        - a bare ``f()`` / ``this->f()`` in a member function: its class
+          (``enclosing_class``); outside one: the bare name. A bare name the
+          caller declares as a local value (a parameter, a local, a lambda, a
+          file-scope variable) is not a function's and is not reported;
+        - ``T(a)`` / ``ns::T(a)`` where the run declares a class or struct
+          ``T`` (asked as a filter on what is reported, not to bind): an
+          ``instantiates`` stub of the type as written.
+        Every stub says how many arguments the call writes."""
+        written = _cpp_strip_template_args(callee_name)
+        short = written.rsplit("::", 1)[-1]
+        function = node.child_by_field_name("function")
+        receiver = (
+            function.child_by_field_name("argument")
+            if function is not None and function.type == "field_expression" else None
+        )
+        owner = _get_enclosing_class(node, source) or (
+            caller.qualified_name.rpartition("::")[0].rpartition("::")[2]
+            if caller.kind == "method" and caller.qualified_name else None
+        )
+        if receiver is not None and receiver.type != "this":
+            hint = None
+            if receiver.type == "field_expression" and field_type_registry:
+                hint = _resolve_cpp_field_chain(
+                    receiver, source, field_type_registry,
+                    _cpp_owner_class(node, source, caller),
+                )
+            elif receiver.type == "identifier":
+                hint = _cpp_receiver_class(
+                    node, receiver, source, _cpp_owner_class(node, source, caller),
+                    field_type_registry or {},
+                )
+            if hint:
+                stub(caller, node, short, short, method=True, receiver_type_hint=hint)
+            else:
+                stub(
+                    caller, node, short, short, method=True,
+                    stdlib_member_name=short in _CPP_STL_METHODS,
+                )
+            return
+        if receiver is None and "::" not in written and c_family_declares_local(
+            node, short, source, file_scope_vars,
+        ):
+            return
+        constructed = global_symbols.get(short) if receiver is None else None
+        if constructed is not None and constructed.kind in ("class", "struct"):
+            # ``T(a)`` / ``ns::T{..}`` written as a call: a construction of
+            # ``T``, which the linkers bind to the class the name means.
+            stub(caller, node, written, written, instantiates=True)
+            return
+        if "::" in written:
+            qualifier = written.rpartition("::")[0]
+            parts = qualifier.split("::")
+            named = global_symbols.get(parts[-1])
+            if parts[0] not in _CPP_CATALOGUE_NAMESPACES and all(
+                part in file_namespaces or part in run_namespaces for part in parts
+            ) and (named is None or named.kind not in ("class", "struct")):
+                stub(caller, node, written, written)
+            else:
+                stub(caller, node, written, short, qualifier=qualifier)
+            return
+        mine = own_member(caller, node, short)
+        found = mine if mine is not None or receiver is not None else own_internal(
+            caller, node, short,
+        )
+        if found is not None:
+            callee, choice = found
+            edges.append(Edge.create(
+                src=caller.id,
+                dst=callee.id,
+                edge_type="calls",
+                line=node.start_point[0] + 1,
+                evidence_type="ast_call",
+                resolution_score=choice.confidence if choice is not None else 1.0,
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                meta={
+                    # ``this->f()`` is written on a receiver; ``f()`` is not.
+                    "call_construct": "method" if receiver is not None else "function",
+                    **({"resolution_quality": "ambiguous"} if choice is not None else {}),
+                },
+                resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
+            ))
+        elif receiver is not None:
+            stub(caller, node, short, short, method=True, enclosing_class=owner)
+        else:
+            stub(caller, node, short, short, enclosing_class=owner)
+
+    def report_callback_arguments(
+        node: "tree_sitter.Node", caller: Symbol, file_scope_vars: frozenset[str],
+    ) -> None:
+        """A bare identifier argument that names a function, not a variable of
+        the caller (``c_family_declares_local``), is reported as a call of
+        that function: a callback the callee will make. The run's functions
+        are asked only whether the name is one (a filter); which function it
+        is, is the linkers' question."""
+        arg_list = node.child_by_field_name("arguments")
+        for arg in arg_list.children if arg_list is not None else ():
+            if arg.type != "identifier":
+                continue
+            arg_name = _node_text(arg, source)
+            named = resolver.lookup(arg_name, caller_path=_caller_path).symbol
+            if (
+                named is None or named.kind != "function" or named.id == caller.id
+                or c_family_declares_local(arg, arg_name, source, file_scope_vars)
+            ):
+                continue
+            edges.append(make_unresolved_edge(
+                "cpp", caller.id, arg_name, node.start_point[0] + 1,
+                PASS_ID, run.execution_id,
+            ))
 
     # Stack entries: (node, current_function_context)
     # Stack entries: (node, the symbol its edges are drawn from, whether that
@@ -2477,501 +2737,63 @@ def _extract_edges_from_tree(
                 # ``std::make_unique<T>(a, b)`` constructs ``T(a, b)``: a
                 # construction of ``T`` (as ``new T(a, b)`` is), besides the
                 # call of the factory itself.
-                _made_target = _try_instantiation_edge(
-                    _made, current_function, node, "ast_new",
-                    local_symbols, resolver, edges, run, overload_choice,
-                )
-                if _made_target is not None:
-                    construct(
-                        current_function, _made_target[0], _cpp_call_arity(node),
-                        node, "ast_new", _made_target[1],
-                    )
+                stub(current_function, node, _made, _made, instantiates=True)
             if current_function is not None and not (
                 current_function is file_anchor and c_family_is_not_a_call(node)
             ):
                 callee_name = get_callee_name(node)
-                if callee_name:
-                    # Try field chain resolution (this->field->method())
-                    chain_resolved = False
-                    # Detect member calls (obj.method() / ptr->method())
-                    top_field = _find_child_by_type(node, "field_expression")
-                    is_member_call = top_field is not None
-                    if field_type_registry and top_field:
-                        # Walk inner field_expression chain to find receiver
-                        receiver = top_field.child_by_field_name("argument")
-                        if receiver and receiver.type == "field_expression":
-                            resolved_type = _resolve_cpp_field_chain(
-                                receiver, source, field_type_registry,
-                                node,
-                            )
-                            if resolved_type:
-                                lookup = resolver.lookup(callee_name, path_hint=resolved_type, caller_path=_caller_path)
-                                if lookup.found and lookup.symbol is not None:
-                                    edges.append(Edge.create(
-                                        src=current_function.id,
-                                        dst=lookup.symbol.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        origin=PASS_ID,
-                                        origin_run_id=run.execution_id,
-                                        meta={"call_construct": "method", "receiver": "field_chain"},
-                                        # The hint is the receiver's resolved
-                                        # TYPE: a hint match is that type's.
-                                        resolved_by=(
-                                            resolved_by.RECEIVER_TYPE
-                                            if lookup.resolved_by == resolved_by.IMPORT
-                                            else lookup.resolved_by
-                                        ),
-                                    ))
-                                    chain_resolved = True
-
-                    # WI-lamij: ``impl_->Generate()`` / ``model_.Forward()`` is
-                    # a call on a VALUE, not on implicit ``this``: it must not
-                    # take the enclosing class as its path hint, a same-file
-                    # short-name hit, or an ``enclosing_class`` stamp.
-                    explicit = _explicit_receiver(node)
-                    if chain_resolved:
-                        pass  # Skip normal resolution
-                    else:
-                        # Try to resolve: look for short name first
-                        short_name = callee_name.split("::")[-1] if "::" in callee_name else callee_name
-
-                        # WI-lamij: a receiver whose declaration names a class
-                        # resolves on that class -- its own member, or, for a
-                        # project class that does not declare it, an
-                        # unresolved edge the inherited_calls linker walks
-                        # the bases from (receiver_type_hint).
-                        _owner = (
-                            _cpp_owner_class(node, source, current_function)
-                            if explicit else None
-                        )
-                        _receiver_class = (
-                            _cpp_receiver_class(
-                                node, source, _owner, field_type_registry or {},
-                            )
-                            if explicit else None
-                        )
-                        if _receiver_class:
-                            _receiver_class = _cpp_nested_class(
-                                _receiver_class, _owner, global_symbols,
-                            )
-                        _member = (
-                            global_symbols.get(f"{_receiver_class}::{short_name}")
-                            if _receiver_class else None
-                        )
-                        _receiver_sym = global_symbols.get(_receiver_class) if _receiver_class else None
-                        if _member is not None and _member.kind in ("function", "method"):
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=_member.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run.execution_id,
-                                meta={"call_construct": "method", "receiver": "declared_type"},
-                                resolved_by=resolved_by.RECEIVER_TYPE,
-                            ))
-                            chain_resolved = True
-                        elif _receiver_sym is not None and _receiver_sym.kind in ("class", "struct"):
-                            edges.append(make_unresolved_edge(
-                                "cpp", current_function.id, short_name,
-                                node.start_point[0] + 1, PASS_ID, run.execution_id,
-                                receiver_type_hint=_receiver_class,
-                                call_construct="method",
-                            ))
-                            chain_resolved = True
-
-                        # STL method guard: when the call is a member call
-                        # (obj.method()) and the method name is a common STL
-                        # method, do NOT fall through to local/global resolution.
-                        # Without this, v.clear() would resolve to a project-level
-                        # clear() function.
-                        if is_member_call and short_name in _CPP_STL_METHODS:
-                            chain_resolved = True  # suppress fallback
-
-                        # Extract namespace prefix for path_hint (ADR-0007)
-                        path_hint = None
-                        if "::" in callee_name:
-                            ns_prefix = callee_name.split("::")[0]
-                            # Check if namespace prefix is an alias
-                            if ns_prefix in namespace_aliases:
-                                # Resolve alias: fs::func -> std::filesystem as path_hint
-                                path_hint = namespace_aliases[ns_prefix]
-                            else:
-                                # Use explicit namespace as path_hint
-                                path_hint = ns_prefix
-                        elif current_function.kind == "method" and not explicit:
-                            # Same-class preference: bare call like Initialize()
-                            # inside a class method — use the enclosing class
-                            # as path_hint so the resolver prefers same-class
-                            # symbols (e.g., Parser::Initialize over Packager::Initialize).
-                            enclosing_cls = _get_enclosing_class(node, source)
-                            if enclosing_cls:
-                                path_hint = enclosing_cls
-
-                    # Check local symbols first (skip if chain already resolved).
-                    # Same-class preference: try qualified name (Class::method)
-                    # before short name to avoid collisions when multiple classes
-                    # define the same method name.
-                    _local_callee = None
-                    _local_by = resolved_by.SAME_FILE
-                    if not chain_resolved and not explicit:
-                        if path_hint and f"{path_hint}::{short_name}" in local_symbols:
-                            _local_callee = local_symbols[f"{path_hint}::{short_name}"]
-                            # ``ns::f()`` names its owner; a bare call's
-                            # hint is the enclosing class.
-                            _local_by = (
-                                resolved_by.QUALIFIED if "::" in callee_name
-                                else resolved_by.OWN_TYPE
-                            )
-                        elif short_name in local_symbols:
-                            _local_callee = local_symbols[short_name]
-                    if _local_callee is not None:
-                        callee = _local_callee
-                        _local_meta = {"call_construct": "function"}
-                        # ADR-0039 ruling 6: a local bind is exact; an
-                        # ambiguous overload choice grades it.
-                        _local_score = 1.0
-                        _choice = overload_choice(callee, node)
-                        if _choice is not None:
-                            callee = _choice.symbol or callee
-                            if _choice.ambiguous:
-                                _local_meta["resolution_quality"] = "ambiguous"
-                                _local_score = _choice.confidence
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=callee.id,
-                            edge_type="calls",
-                            line=node.start_point[0] + 1,
-                            evidence_type="ast_call",
-                            resolution_score=_local_score,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            meta=_local_meta,
-                            resolved_by=_local_by,
-                        ))
-                    # Check global symbols via resolver
-                    elif not chain_resolved:
-                        lookup_result = resolver.lookup(short_name, path_hint=path_hint, caller_path=_caller_path)
-                        # INV-fahub: a BARE call (bare short name, implicit-this,
-                        # or a chained receiver whose token was dropped) that only
-                        # weak-suffix-matches a DIFFERENT class's method is the
-                        # cross-class magnet (dozens of call sites -> one arbitrary
-                        # def, e.g. purge() -> ActivityPubClient::purge). C++
-                        # method symbol names are ``Owner::method`` (separator
-                        # "::"), so parse the owner with that separator. Same-class
-                        # implicit-this (owner == enclosing) and free
-                        # functions/objects still bind directly; a cross-class
-                        # magnet defers to the inherited_calls Site-1 walker via an
-                        # unresolved edge stamped with ``enclosing_class`` (INV-nogof
-                        # withhold-not-pick-first + INV-nilud linker-owns-resolution).
-                        _enclosing_type = (
-                            None if explicit else _get_enclosing_class(node, source))
-                        # INV-nizom: the ONE fact that separates a real POSIX
-                        # ``wait()`` from ``std::future::wait()`` once the
-                        # receiver type is unknown. ``is_member_call`` is
-                        # already computed above (to suppress the STL
-                        # fallback) and is carried onto the edge here, so
-                        # ``gate_named_entry``'s ``call_construct == "method"``
-                        # refusal — the whole of io-boundary:F3's precision
-                        # half — is reachable for C++.
-                        #
-                        # ``None``, not ``"function"``, for the negative case.
-                        # The gate falls through on any value that is not
-                        # literally ``"method"``, so the two are equivalent to
-                        # it; but a bare call whose receiver we never saw is not
-                        # KNOWN to be a free function, and saying so would put a
-                        # claim in the meta that no consumer can audit. Absent
-                        # means unknown, which is what this branch actually has.
-                        _unresolved_construct = "method" if is_member_call else None
-                        # The hint is the namespace the call names, matched
-                        # in a key or (nearness) a path, or the enclosing
-                        # class of a bare call, which the bare-call rule below
-                        # turns into own_type when the pick is its method.
-                        _resolver_by = (
-                            lookup_result.resolved_by
-                            if lookup_result.resolved_by != resolved_by.IMPORT
-                            # resolved_by: closest fit, see report
-                            else resolved_by.QUALIFIED if "::" in callee_name
-                            else resolved_by.NAME
-                        )
-                        _sym = lookup_result.symbol
-                        _arity_factor = 1.0
-                        _arity_meta: dict[str, str] = {}
-                        if _sym is not None:
-                            _choice = overload_choice(_sym, node)
-                            if _choice is not None:
-                                _sym = _choice.symbol
-                                _arity_factor = _choice.confidence
-                                if _choice.ambiguous:
-                                    _arity_meta["resolution_quality"] = "ambiguous"
-                        _defer = (_sym is not None and defer_bare_method_call(
-                            _sym.kind, _sym.name,
-                            lookup_result.match_type, _enclosing_type,
-                            separator="::",
-                        )) or defer_unresolved_tie(lookup_result)
-                        # WI-rimon, C's twin (io_boundary's
-                        # declared_by_an_included_header): a FREE call whose
-                        # declaring header this file includes is the declared
-                        # primitive, not a same-named definition elsewhere.
-                        _shimmed = (
-                            _sym is not None
-                            and not is_member_call
-                            and "::" not in callee_name
-                            and _sym.path != _caller_path
-                            and declared_by_an_included_header(
-                                "cpp", short_name, visible_headers,
-                            )
-                        )
-                        if (
-                            lookup_result.found and _sym is not None
-                            and not _defer and not _shimmed
-                        ):
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=_sym.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                resolution_score=lookup_result.confidence * _arity_factor,
-                                origin=PASS_ID,
-                                origin_run_id=run.execution_id,
-                                meta={"call_construct": "function", **_arity_meta},
-                                resolved_by=resolved_by_for_bare_call(
-                                    _sym.kind, _sym.name, _resolver_by,
-                                    _enclosing_type, separator="::",
-                                ) if "::" not in callee_name else _resolver_by,
-                            ))
-                        else:
-                            # WI-rupik / WI-mafik: associate the unresolved
-                            # call with the file's #include set so cross-
-                            # language linkers and io-boundaries see the
-                            # header context. The semantics is "this call
-                            # could be from any of the included headers";
-                            # downstream consumers may split the module_hint
-                            # on commas if they need per-header resolution,
-                            # after expanding a module-set handle
-                            # (module_sets.expand_module_slot, INV-jahuf).
-                            # The namespace the call NAMES is a module home,
-                            # and without it every `std::` row is unreachable
-                            # (WI-bapuk). ADDED to the
-                            # disjunction, never replacing it: classification
-                            # asks whether ANY disjunct names a primitive, so
-                            # adding one can only add matches, whereas
-                            # replacing would delete `std::printf`'s match
-                            # against c.yaml's inherited `stdio` row.
-                            _ns = (
-                                callee_name.split("::")[0]
-                                if "::" in callee_name else ""
-                            )
-                            _slots: list[str] = []
-                            if _ns in _CPP_CATALOGUE_NAMESPACES:
-                                _slots.append(_ns)
-                            elif not _ns:
-                                _slots.extend(
-                                    n for n in using_namespaces
-                                    if n in _CPP_CATALOGUE_NAMESPACES
-                                )
-                            # ONLY when the file HAS includes. With none,
-                            # the slot stays the `external` SENTINEL, and that
-                            # sentinel is load-bearing: it is what enables
-                            # `lookup_with_module`'s SHORT-NAME FALLBACK. Naming
-                            # `std` there asserts a module the catalogue keys
-                            # nothing under -- cpp.yaml files chrono under
-                            # `std::chrono::system_clock`, not `std` -- so the
-                            # fallback would switch off and the classification
-                            # be DELETED: `std::chrono::system_clock::now()` in
-                            # a file with no system includes would lose its
-                            # host_info_read.
-                            _slots = (
-                                _slots + list(visible_headers)
-                                if visible_headers else []
-                            )
-                            _target_kind = _cpp_stream_target_kind(
-                                node, source, callee_name,
-                            )
-                            if _slots:
-                                # Two or more homes are stored once and named
-                                # by a handle, so a long list is not repeated
-                                # in every id, label and dst (INV-jahuf).
-                                module_hint = module_slot(_slots)
-                                ext_ref = ExternalRef(
-                                    lang="cpp",
-                                    module_path=module_hint,
-                                    name=short_name,
-                                )
-                                _e = make_unresolved_edge(
-                                    "cpp", current_function.id, short_name,
-                                    node.start_point[0] + 1, PASS_ID,
-                                    run.execution_id,
-                                    module_hint=module_hint,
-                                    dst_ref=ext_ref,
-                                    enclosing_class=_enclosing_type,
-                                    call_construct=_unresolved_construct,
-                                )
-                                if _target_kind is not None:
-                                    # Rebuilt, not indexed: Edge.meta is
-                                    # Optional and `meta[k] = v` on it is the
-                                    # mypy ratchet's `index` code.
-                                    _e.meta = {
-                                        **(_e.meta or {}),
-                                        "io_target_kind": _target_kind,
-                                    }
-                                edges.append(_e)
-                            else:
-                                edges.append(make_unresolved_edge(
-                                    "cpp", current_function.id, short_name,
-                                    node.start_point[0] + 1, PASS_ID,
-                                    run.execution_id,
-                                    enclosing_class=_enclosing_type,
-                                    call_construct=_unresolved_construct,
-                                ))
-
-                    # Callback argument detection: bare identifiers in the
-                    # argument list that resolve to known functions are likely
-                    # function pointer callbacks.
-                    arg_list = node.child_by_field_name("arguments")
-                    if arg_list:
-                        for arg in arg_list.children:
-                            if arg.type != "identifier":
-                                continue
-                            arg_name = _node_text(arg, source)
-                            cb_lookup = resolver.lookup(arg_name, caller_path=_caller_path)
-                            if (
-                                cb_lookup.found
-                                and cb_lookup.symbol is not None
-                                and cb_lookup.symbol.kind == "function"
-                                and cb_lookup.symbol.id != current_function.id
-                            ):
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=cb_lookup.symbol.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    resolution_score=cb_lookup.confidence,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="function_pointer_arg",
-                                    resolved_by=cb_lookup.resolved_by,
-                                ))
-
+                if callee_name is not None:
+                    # ``(*fp)(1)``, ``f()(x)``, ``[]{..}()`` have no name to report.
+                    if file_scope_vars is None:
+                        file_scope_vars = c_family_file_scope_variables(tree.root_node, source)
+                    report_call(node, callee_name, current_function, file_scope_vars)
+                    report_callback_arguments(node, current_function, file_scope_vars)
             stamp_io_mode_from_call(
                 edges, _edges_before_call, node, source, "cpp",
             )
 
-        # new expression
+        # Constructions: ``new T(..)`` always names a type; a declaration
+        # ``T x(..);`` / ``T x;`` in a function and a compound literal
+        # ``T{..}`` construct a class only when ``T`` is one, which the run's
+        # class names are asked (a filter on what is reported, not a bind:
+        # which ``T`` is meant is the linkers' question, ADR-0064).
         elif node.type == "new_expression":
-            if current_function is not None:
-                type_name = None
-                type_node = _find_child_by_type(node, "type_identifier")
-                if type_node:
-                    type_name = _node_text(type_node, source)
-                else:
-                    # Check for qualified_identifier (new Namespace::Class())
-                    qualified = _find_child_by_type(node, "qualified_identifier")
-                    if qualified:
-                        # Get the type_identifier from within the qualified name
-                        inner_type = _find_child_by_type(qualified, "type_identifier")
-                        if inner_type:
-                            type_name = _node_text(inner_type, source)
-                if type_name:
-                    # WI-dagih: emit the REGISTERED evidence_type 'ast_new' (the
-                    # value js_ts/java already use for the identical heap-`new`
-                    # instantiation), not the raw tree-sitter node-type string
-                    # 'new_expression' (absent from the evidence-type catalog —
-                    # an axis_conformance leak). Stack-construction paths keep
-                    # their own registered 'stack_construction' pathway.
-                    _new_target = _try_instantiation_edge(
-                        type_name, current_function, node, "ast_new",
-                        local_symbols, resolver, edges, run, overload_choice,
-                    )
-                    if _new_target is not None:
-                        construct(
-                            current_function, _new_target[0], _cpp_call_arity(node),
-                            node, "ast_new", _new_target[1],
-                        )
+            _type = node.child_by_field_name("type")
+            if current_function is not None and _type is not None:
+                _written = _cpp_strip_template_args(_node_text(_type, source))
+                stub(current_function, node, _written, _written, instantiates=True)
 
-        # Stack object construction: Widget w; / Widget w(args); / Widget w{};
-        elif node.type == "declaration":
+        elif node.type in ("declaration", "compound_literal_expression"):
             # Function scope only, unlike the call arm (INV-bamij): at file
             # scope a declaration is as often ``extern Widget w;`` or a member
             # prototype ``static Widget Create();`` as a construction.
-            if current_function is not None and current_function is not file_anchor:
-                type_name = None
-                type_node = _find_child_by_type(node, "type_identifier")
-                if type_node:
-                    type_name = _node_text(type_node, source)
-                else:
-                    # Namespace-qualified type: ui::Button btn;
-                    qual_node = _find_child_by_type(node, "qualified_identifier")
-                    if qual_node:
-                        inner_type = _find_child_by_type(qual_node, "type_identifier")
-                        if inner_type:
-                            type_name = _node_text(inner_type, source)
-                if type_name:
-                    # Only emit for known class/struct types, not primitives.
-                    # symbol_by_name may map to the constructor instead of the
-                    # class, so check kind of both local and global candidates.
-                    target = _find_class_or_struct(
-                        type_name, local_symbols, global_symbols, resolver,
+            _type = node.child_by_field_name("type")
+            if (
+                current_function is not None and current_function is not file_anchor
+                and _type is not None
+                and _type.type in ("type_identifier", "qualified_identifier", "template_type")
+            ):
+                _written = _cpp_strip_template_args(_node_text(_type, source))
+                _class = global_symbols.get(_written.rsplit("::", 1)[-1])
+                if _class is not None and _class.kind in ("class", "struct"):
+                    # A declarator constructs when it is the object itself
+                    # (``T x;``, ``T x(a)``, ``T x{a}``): a pointer or a
+                    # reference constructs nothing, and ``T x = T(a)`` is the
+                    # call's construction. One stub per declaration.
+                    _value = node.child_by_field_name("value")
+                    _arities = (
+                        [a for a in map(
+                            _cpp_declarator_arity, node.children_by_field_name("declarator"),
+                        ) if a is not None]
+                        if node.type == "declaration"
+                        else [_cpp_argument_count(_value) if _value is not None else None]
                     )
-                    if target is not None:
-                        # The file's table first, then the repository's.
-                        _by = (
-                            resolved_by.SAME_FILE
-                            if local_symbols.get(type_name) is target
-                            else resolved_by.NAME
-                        )
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=target.id,
-                            edge_type="instantiates",
-                            line=node.start_point[0] + 1,
-                            evidence_type="stack_construction",
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            resolved_by=_by,
+                    for _arity in _arities[:1]:
+                        edges.append(make_unresolved_edge(
+                            "cpp", current_function.id, _written,
+                            node.start_point[0] + 1, PASS_ID, run.execution_id,
+                            instantiates=True, argument_count=_arity,
                         ))
-                        for _declarator in node.children_by_field_name("declarator"):
-                            construct(
-                                current_function, target,
-                                _cpp_declarator_arity(_declarator),
-                                node, "stack_construction", _by,
-                            )
-
-        # Compound literal expression: Widget{42} as expression
-        elif node.type == "compound_literal_expression":
-            if current_function is not None:
-                type_node = _find_child_by_type(node, "type_identifier")
-                if type_node:
-                    type_name = _node_text(type_node, source)
-                    target = _find_class_or_struct(
-                        type_name, local_symbols, global_symbols, resolver,
-                    )
-                    if target is not None:
-                        _by = (
-                            resolved_by.SAME_FILE
-                            if local_symbols.get(type_name) is target
-                            else resolved_by.NAME
-                        )
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=target.id,
-                            edge_type="instantiates",
-                            line=node.start_point[0] + 1,
-                            evidence_type="stack_construction",
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            resolved_by=_by,
-                        ))
-                        _literal = node.child_by_field_name("value")
-                        construct(
-                            current_function, target,
-                            _cpp_argument_count(_literal) if _literal is not None else None,
-                            node, "stack_construction", _by,
-                        )
 
         # Explicit function pointer: &process or &Class::method
         elif node.type == "pointer_expression":
@@ -3089,6 +2911,8 @@ def _extract_edges_from_tree(
         table_symbols.append(Symbol(
             id=table_id,
             name=name,
+            # The declaration around the declarator says ``static``.
+            qualified_name=_cpp_full_name(declaration.parent or declaration, source, name, unit),
             kind="variable",
             language="cpp",
             path=str(file_path),
@@ -3337,9 +3161,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: defaults at registration; and every callable definition by its name, so
     #: Pass 2 sees an overload set where ``global_symbols`` keeps one per name.
     _prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None
-    _callables_by_name: Optional[dict[str, list[Symbol]]] = None
+    #: Every file's import table (``_cpp_import_scope``), live only inside
+    #: ``analyze()``, handed over in ``AnalysisResult.import_scopes``.
+    _import_scopes: Optional[dict[str, ImportScope]] = None
     #: The run's function templates by symbol id (``_prefer_non_template``).
     _template_ids: Optional[set[str]] = None
+    #: Every namespace name the run's files define (each segment), live only
+    #: inside ``analyze()``: which form a qualified call is reported in
+    #: (``report_call``).
+    _namespaces: Optional[set[str]] = None
     #: INV-zikul: the run's include graph, live only inside ``analyze()``.
     _include_closure: Optional[IncludeClosure] = None
     #: Dispatch-table variables the edge pass emits, added in ``post_process``.
@@ -3350,16 +3180,20 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> AnalysisResult:
         """Run the base two-pass analysis with fresh overload indexes."""
         self._prototypes = {}
-        self._callables_by_name = {}
+        self._import_scopes = {}
         self._template_ids = set()
+        self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
         try:
-            return super().analyze(repo_root, max_files)
+            result = super().analyze(repo_root, max_files)
+            result.import_scopes = dict(self._import_scopes)
+            return result
         finally:
             self._prototypes = None
-            self._callables_by_name = None
+            self._import_scopes = None
             self._template_ids = None
+            self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
 
@@ -3388,6 +3222,8 @@ class CppAnalyzer(TreeSitterAnalyzer):
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
         )
+        if self._namespaces is not None:
+            self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
         if self._template_ids is not None:
             self._template_ids.update(
                 sid for sid, node in analysis.node_for_symbol.items()
@@ -3420,8 +3256,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
             return
         if symbol.kind in ("function", "method"):
             _merge_prototype_defaults(symbol, self._prototypes or {})
-            if self._callables_by_name is not None:
-                self._callables_by_name.setdefault(symbol.name, []).append(symbol)
         existing = global_symbols.get(symbol.name)
         if existing is None:
             global_symbols[symbol.name] = symbol
@@ -3453,8 +3287,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
             namespace_aliases=import_aliases,
             field_type_registry=getattr(self, "_field_type_registry", None),
             file_symbols=self.file_symbols(local_symbols),
-            callables_by_name=self._callables_by_name or {},
+            import_scopes=self._import_scopes,
             template_ids=self._template_ids or frozenset(),
+            run_namespaces=self._namespaces or frozenset(),
             include_closure=self._include_closure,
             table_symbols=self._table_symbols,
         )

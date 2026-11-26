@@ -25,8 +25,7 @@
       "receiver=qualified": 1
     },
     "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py": {
-      "receiver=declared_type": 1,
-      "resolution_quality=ambiguous": 3
+      "resolution_quality=ambiguous": 1
     },
     "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py": {
       "resolution_quality=type_inferred": 1

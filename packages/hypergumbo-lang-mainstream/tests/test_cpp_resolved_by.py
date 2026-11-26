@@ -1,28 +1,34 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""WI-hirol: every route by which cpp.py binds a call-family edge states its mark.
+"""WI-hirol: every route by which a C++ call-family edge is bound states its mark.
 
 ``Edge.meta["resolved_by"]`` names what scoped the choice of the target
 (:mod:`hypergumbo_core.resolved_by`). One fixture tree holds one caller per
-route; each test finds that caller's edge (it must exist) and pins the value:
+route; each test finds that caller's edge (it must exist) and pins the value.
+Since ADR-0064 the analyzer binds only its own class's member that its file
+defines (``own_type``) and REPORTS every other call; the shared linkers bind
+the rest through the file's import table and the caller's declared name, so
+the fixture is mapped whole (``run_behavior_map``):
 
-- a bare call found in the file's table: ``same_file``; under the enclosing
-  class (``init()`` / ``this->init()``, in this file or through the resolver):
-  ``own_type``; ``Tool::helper()`` matched by the owner it names:
+- a bare call to a function the caller's namespaces declare: ``same_module``;
+- ``init()`` / ``this->init()`` on the caller's own class: ``own_type``
+  (this file's member, the analyzer; another file's, the hierarchy walk);
+- ``ns::f()`` / ``Tool::helper()``, a call that names its owner:
   ``qualified``;
-- a receiver whose declaration names its class: ``receiver_type``;
-- a name looked up repository-wide (a callee, a callback argument, a field
-  chain's method found by its name alone, a class in the single-valued global
-  table): ``name``;
-- ``instantiates``: what chose the class (``std::make_unique<Box::Nested>``
-  names its owner: ``qualified``), and the constructor chosen within that
-  class carries the same value.
+- a receiver whose declaration names its class (a local, a field chain):
+  ``receiver_type``;
+- ``instantiates``: what scoped the class (``std::make_unique<Box::Nested>``
+  names its owner: ``qualified``; a bare type name: ``same_module``). No
+  edge goes to a constructor (the shared linkers choose none).
 """
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
-from hypergumbo_lang_mainstream.cpp import analyze_cpp
+from hypergumbo_core.cli import run_behavior_map
 
 _FILES = {
     'src/a.cpp': (
@@ -109,6 +115,12 @@ _FILES = {
 }
 
 
+def _map(repo: Path) -> dict:
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    return json.loads(out.read_text())
+
+
 @pytest.fixture(scope="module")
 def analysis(tmp_path_factory: pytest.TempPathFactory):
     repo = tmp_path_factory.mktemp("cpp_mark") / "proj"
@@ -116,67 +128,74 @@ def analysis(tmp_path_factory: pytest.TempPathFactory):
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    return analyze_cpp(repo)
+    return _map(repo)
 
 
-def _edge(analysis, caller: str, callee: str, edge_type: str, evidence: str):
+def _edge(analysis, caller: str, callee: str, edge_type: str):
     """The one resolved edge of ``edge_type`` from ``caller`` to ``callee``."""
-    by_id = {s.id: s for s in analysis.symbols}
+    names = {n["id"]: n["name"] for n in analysis["nodes"]}
     found = [
-        e for e in analysis.edges
-        if e.edge_type == edge_type and e.is_resolved
-        and e.evidence_type == evidence
-        and e.src in by_id and by_id[e.src].name == caller
-        and e.dst in by_id and by_id[e.dst].name == callee
+        e for e in analysis["edges"]
+        if e["type"] == edge_type and e.get("is_resolved")
+        and names.get(e["src"]) == caller and names.get(e["dst"]) == callee
     ]
     assert len(found) == 1, (caller, callee, [
-        (e.edge_type, e.dst, e.evidence_type) for e in analysis.edges
-        if e.src in by_id and by_id[e.src].name == caller
+        (e["type"], e["dst"], e.get("is_resolved")) for e in analysis["edges"]
+        if names.get(e["src"]) == caller
     ])
     return found[0]
 
 
-@pytest.mark.parametrize(("caller", "callee", "evidence", "mark"), [
-    ("call_free_local", "free_local", "ast_call", "same_file"),
-    ("call_ns_local", "helper_ns", "ast_call", "same_file"),
-    ("Parser::bare_own", "Parser::init", "ast_call", "own_type"),
-    ("Parser::this_own", "Parser::init", "ast_call", "own_type"),
-    ("Parser::bare_own_far", "Parser::setup_far", "ast_call", "own_type"),
-    ("call_static_local", "Tool::helper", "ast_call", "qualified"),
-    ("call_static_far", "Gadget::reset", "ast_call", "qualified"),
-    ("call_far", "far_function", "ast_call", "name"),
-    ("call_ns_far", "far_ns_fn", "ast_call", "name"),
-    ("call_declared", "Widget::draw", "ast_call", "receiver_type"),
-    ("Outer::go", "Inner::run", "ast_call", "name"),
-    ("call_cb", "far_function", "function_pointer_arg", "name"),
+@pytest.mark.parametrize(("caller", "callee", "mark"), [
+    ("call_free_local", "free_local", "same_module"),
+    ("call_ns_local", "helper_ns", "qualified"),
+    ("Parser::bare_own", "Parser::init", "own_type"),
+    ("Parser::this_own", "Parser::init", "own_type"),
+    ("Parser::bare_own_far", "Parser::setup_far", "own_type"),
+    ("call_static_local", "Tool::helper", "qualified"),
+    ("call_static_far", "Gadget::reset", "qualified"),
+    ("call_far", "far_function", "same_module"),
+    ("call_ns_far", "far_ns_fn", "qualified"),
+    ("call_declared", "Widget::draw", "receiver_type"),
+    ("Outer::go", "Inner::run", "receiver_type"),
+    ("call_cb", "far_function", "same_module"),
 ])
-def test_call_route_states_its_mark(analysis, caller, callee, evidence, mark) -> None:
-    edge = _edge(analysis, caller, callee, "calls", evidence)
-    assert edge.meta["resolved_by"] == mark
+def test_call_route_states_its_mark(analysis, caller, callee, mark) -> None:
+    edge = _edge(analysis, caller, callee, "calls")
+    assert edge["meta"]["resolved_by"] == mark
 
 
-@pytest.mark.parametrize(("caller", "callee", "evidence", "mark"), [
-    ("new_local", "Widget::Widget", "ast_new", "same_file"),
-    ("new_far", "Far", "ast_new", "name"),
-    ("new_far", "Far::Far", "ast_new", "name"),
-    ("make_plain", "Inner", "ast_new", "same_file"),
-    ("make_nested", "Box::Nested", "ast_new", "qualified"),
-    ("make_nested", "Box::Nested::Nested", "ast_new", "qualified"),
-    ("stack_far", "Far", "stack_construction", "name"),
-    ("stack_far", "Far::Far", "stack_construction", "name"),
-    ("literal_local", "Widget", "stack_construction", "name"),
-    ("literal_local", "Widget::Widget", "stack_construction", "name"),
+@pytest.mark.parametrize(("caller", "callee", "mark"), [
+    ("new_local", "Widget", "same_module"),
+    ("new_far", "Far", "same_module"),
+    ("make_plain", "Inner", "same_module"),
+    ("make_qualified", "Thing", "qualified"),
+    ("stack_local", "Widget", "same_module"),
+    ("stack_far", "Far", "same_module"),
+    ("literal_local", "Widget", "same_module"),
 ])
-def test_instantiates_route_states_its_mark(analysis, caller, callee, evidence, mark) -> None:
-    edge = _edge(analysis, caller, callee, "instantiates", evidence)
-    assert edge.meta["resolved_by"] == mark
+def test_instantiates_route_states_its_mark(analysis, caller, callee, mark) -> None:
+    edge = _edge(analysis, caller, callee, "instantiates")
+    assert edge["meta"]["resolved_by"] == mark
+
+
+def test_a_type_declared_twice_is_one_type(analysis) -> None:
+    """``class Nested;`` in ``Box`` and ``class Box::Nested { .. }`` are two
+    class symbols with one declared name, ``Box::Nested``: one type to the
+    shared lookup, which binds the first declaration (the forward one)."""
+    nodes = {n["id"]: n for n in analysis["nodes"]}
+    edge = _edge(analysis, "make_nested", "Nested", "instantiates")
+    assert nodes[edge["dst"]]["qualified_name"] == "Box::Nested"
+    assert edge["meta"]["resolved_by"] == "qualified"
 
 
 def test_a_class_the_file_table_holds_is_same_file(tmp_path) -> None:
-    """``Plain p;`` of a class with no constructor: the file's own table keeps
-    the class itself (no constructor overwrote its short name)."""
-    (tmp_path / "p.cpp").write_text(
+    """``Plain p;`` of a class with no constructor, in the caller's own
+    (global) namespace: the class the caller's scope sees."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "p.cpp").write_text(
         "class Plain { public: int x; };\nvoid f() { Plain p; }\n",
     )
-    edge = _edge(analyze_cpp(tmp_path), "f", "Plain", "instantiates", "stack_construction")
-    assert edge.meta["resolved_by"] == "same_file"
+    edge = _edge(_map(repo), "f", "Plain", "instantiates")
+    assert edge["meta"]["resolved_by"] == "same_module"

@@ -17,9 +17,26 @@ union is a class for this purpose: its constructor and methods are
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+
+def _linked(repo: Path, line: int) -> list[tuple[str, str]]:
+    """(caller, callee) of each resolved ``calls`` edge at ``line`` once the
+    shared linkers have run: a typed receiver's call is reported with its
+    type and bound there (ADR-0064)."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    names = {n["id"]: n["name"] for n in data["nodes"]}
+    return [
+        (names[e["src"]], names[e["dst"]]) for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved") and e.get("line") == line
+        and e["src"] in names and e["dst"] in names
+    ]
 
 SOURCE = """\
 #include <memory>
@@ -122,25 +139,19 @@ def test_out_of_class_members_keep_their_name_and_id(tmp_path: Path) -> None:
 
 
 def test_a_member_forward_binds_the_field_type_not_itself(tmp_path: Path) -> None:
-    result = _analyze(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    at19 = [
-        (by_id[e.src].name, by_id[e.dst].name) for e in result.edges
-        if e.edge_type == "calls" and e.line == 19 and e.dst in by_id
+    _analyze(tmp_path)
+    assert _linked(tmp_path, 19) == [
+        ("OnlineStream::Impl::AcceptWaveform", "FeatureExtractor::AcceptWaveform"),
     ]
-    assert at19 == [("OnlineStream::Impl::AcceptWaveform", "FeatureExtractor::AcceptWaveform")]
 
 
 def test_the_pimpl_forward_reaches_the_impl_member(tmp_path: Path) -> None:
     """``impl_`` is declared ``unique_ptr<Impl>`` inside ``OnlineStream``, so
     ``Impl`` is looked up in ``OnlineStream``'s scope first, as C++ does."""
-    result = _analyze(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    at28 = [
-        by_id[e.dst].name for e in result.edges
-        if e.edge_type == "calls" and e.line == 28 and e.dst in by_id
+    _analyze(tmp_path)
+    assert [callee for _, callee in _linked(tmp_path, 28)] == [
+        "OnlineStream::Impl::AcceptWaveform",
     ]
-    assert at28 == ["OnlineStream::Impl::AcceptWaveform"]
 
 
 def test_a_bare_call_in_a_qualified_struct_binds_its_own_member(tmp_path: Path) -> None:
@@ -165,12 +176,11 @@ struct Tts { Engine engine_; void Run(); };
 void ns::Tts::Run() { engine_.Go(); }
 struct Z { void m() { other.Go(); } };
 """)
-    result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    def dst(line: int) -> list[str]:
-        return [
-            by_id[e.dst].name for e in result.edges
-            if e.edge_type == "calls" and e.line == line and e.dst in by_id
-        ]
-    assert dst(5) == ["Engine::Go"]
-    assert dst(6) == []
+    assert [callee for _, callee in _linked(tmp_path, 5)] == ["Engine::Go"]
+    # ``other`` is declared nowhere: the analyzer reports the call untyped,
+    # and only the shared name step binds it (``Go`` has one holder).
+    (stub,) = [
+        e for e in analyze_cpp(tmp_path).edges
+        if e.edge_type == "calls" and e.line == 6
+    ]
+    assert "receiver_type_hint" not in stub.meta and stub.meta["call_construct"] == "method"
