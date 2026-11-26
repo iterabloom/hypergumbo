@@ -197,6 +197,7 @@ from .io_boundary_types import (
 from .ir import NodeId, symbol_name_slot, symbol_path_slot
 from .module_sets import expand_module_slot
 from .owner_ancestry import ancestor_retry_hints
+from .paths import HEADER_SUFFIXES
 from .yaml_catalogs import (
     PROVENANCE_COMMUNITY,
     CatalogueError,
@@ -4661,7 +4662,7 @@ def compute_leaf_rollups(
 # C++ spelling is NOT -- stripping a leading ``c`` from an arbitrary module
 # slot would maul ``crypto``, ``cmark`` and every other module that
 # legitimately starts with one -- so it is carried by the CLOSED table below.
-_HEADER_SUFFIXES = (".hpp", ".hxx", ".hh", ".h")
+_HEADER_SUFFIXES = HEADER_SUFFIXES
 
 #: The C++ standard library's own name for each C library header, mapped to
 #: the C header STEM ``c.yaml`` keys its rows under (WI-hilot). A CLOSED list,
