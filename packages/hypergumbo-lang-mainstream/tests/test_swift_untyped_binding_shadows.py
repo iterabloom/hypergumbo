@@ -360,8 +360,8 @@ class TestABlockIsAScope:
             "    a.invalidateAndCancel()\n"
             "}\n"
         ))
-        mgr = [e for e in edges if e.edge_type == "calls" and "mgr" in e.dst]
-        assert [e.dst for e in mgr] == ["swift:a.swift:4-4:Store.mgr:method"]
+        # ADR-0064 (batch 5d): reported with the CLAUSE's type, ``Store``.
+        assert _hint(edges, "mgr") == "Store"
         assert _hint(edges, "fileExists") == "FileManager"
         assert _hint(edges, "invalidateAndCancel") == "URLSession"
 

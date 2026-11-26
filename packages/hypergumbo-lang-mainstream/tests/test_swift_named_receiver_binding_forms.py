@@ -340,8 +340,10 @@ class TestABindingIsVisibleOnlyAfterItIsDeclared:
             "    s.dataTask(with: u)\n"
             "}\n"
         ))
+        # ADR-0064 (batch 5d): the call is reported with the PARAMETER's type
+        # (the linkers find ``Store.session`` on it), not the local's.
         session = [e for e in edges if e.edge_type == "calls" and "session" in e.dst]
-        assert [e.dst for e in session] == ["swift:a.swift:3-3:Store.session:method"]
+        assert [(e.meta or {}).get("receiver_type_hint") for e in session] == ["Store"]
         assert _one(edges, "dataTask").dst == "swift:URLSession:0-0:dataTask:unresolved"
 
     def test_the_latest_preceding_binding_wins(self, tmp_path: Path) -> None:
@@ -415,11 +417,12 @@ class TestEveryCallableBodyIsAScope:
 
 
 class TestAGenericReceiverTypeResolvesByItsBareName:
-    """``let result: Box<Int>`` names the type ``Box``: the in-repo bind looks up
-    ``Box.open``, not ``Box<Int>.open``. The field registry keeps the spelling,
-    so without stripping it ``result.tryMap`` against the field
-    ``let result: Result<Success, Failure>`` would miss the in-repo
-    ``Result.tryMap`` extension."""
+    """``let result: Box<Int>`` names the type ``Box``. The field registry
+    keeps the spelling, and so does the stub's ``receiver_type_hint`` (ADR-0064:
+    the type as written); the linkers read it without its type arguments
+    (``type_visibility.without_type_arguments``), so ``result.tryMap`` against
+    the field ``let result: Result<Success, Failure>`` is looked up on
+    ``Result``."""
 
     def test_a_generic_field_type_resolves_in_repo(self, tmp_path: Path) -> None:
         edges = _edges(tmp_path / "g", (
@@ -433,5 +436,5 @@ class TestAGenericReceiverTypeResolvesByItsBareName:
             "    }\n"
             "}\n"
         ))
-        opens = [e.dst for e in edges if e.edge_type == "calls" and "open" in e.dst]
-        assert opens == ["swift:a.swift:2-2:Box.open:method"], opens
+        opens = [e for e in edges if e.edge_type == "calls" and "open" in e.dst]
+        assert [(e.meta or {}).get("receiver_type_hint") for e in opens] == ["Box<Int>"], opens

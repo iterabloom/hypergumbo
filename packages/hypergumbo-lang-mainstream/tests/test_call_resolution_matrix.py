@@ -118,7 +118,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
              "right"),
     "scala": ("right", "right", "right", "right", "unresolved", "n/a", "unresolved", "right", "unresolved",
               "right"),
-    "swift": ("right", "right", "right", "right", "unresolved", "n/a", "order:decoy/right", "right",
+    "swift": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right",
               "unresolved", "unresolved"),
     "typescript": ("right", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
                    "unresolved", "right"),
@@ -153,7 +153,7 @@ MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
              "right"),
     "scala": ("right", "right", "right", "right", "unresolved", "n/a", "unresolved", "right", "unresolved",
               "right"),
-    "swift": ("right", "right", "right", "right", "unresolved", "n/a", "order:decoy/right", "right",
+    "swift": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right",
               "unresolved", "unresolved"),
     "typescript": ("right", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
                    "unresolved", "right"),
@@ -186,7 +186,7 @@ MARKS: dict[str, tuple[str, ...]] = {
              "receiver_type", "-", "import"),
     "scala": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "-",
               "receiver_type", "-", "qualified"),
-    "swift": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "name",
+    "swift": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import",
               "receiver_type", "-", "-"),
     "typescript": ("receiver_type", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type",
                    "-", "import"),
@@ -218,7 +218,7 @@ MARKS_SPLIT: dict[str, tuple[str, ...]] = {
              "receiver_type", "-", "import"),
     "scala": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "-",
               "receiver_type", "-", "qualified"),
-    "swift": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "name",
+    "swift": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import",
               "receiver_type", "-", "-"),
     "typescript": ("receiver_type", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type",
                    "-", "import"),
@@ -240,7 +240,6 @@ TABLES = {"one_file": (MATRIX, MARKS), "split": (MATRIX_SPLIT, MARKS_SPLIT)}
 #: crosses functions there: ``test_var_types_per_function.py`` does.
 GUESSES: dict[tuple[str, str], str] = {
     **{("cpp", shape): "WI-joniz" for shape in ("import", "qual")},
-    ("swift", "import"): "WI-nuvov",
 }
 
 #: Declarations of the program an analyzer emits no symbol for. Objective-C: a

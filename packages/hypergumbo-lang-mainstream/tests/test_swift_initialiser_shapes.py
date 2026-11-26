@@ -92,8 +92,10 @@ class TestAnInheritedMethodTypesItsCallResult:
             "    }\n"
             "}\n"
         )})
-        assert any(e.dst.endswith(":Session.request:method") for e in _calls_to(edges, "request"))
-        assert any(e.dst.endswith(":DataRequest.validate:method") for e in _calls_to(edges, "validate"))
+        # ADR-0064 (batch 5d): the typed receiver is reported with its type,
+        # and the shared linkers find the method on it.
+        assert _hint(edges, "request") == "Session"
+        assert _hint(edges, "validate") == "DataRequest"
 
     def test_a_type_outside_the_hierarchy_does_not_reach_the_base_method(
         self, tmp_path: Path,
@@ -314,7 +316,7 @@ class TestCoalescingAndConditionalExpressions:
             "    }\n"
             "}\n"
         ))
-        assert any(e.dst.endswith(":Downloader.download:method") for e in _calls_to(edges, "download"))
+        assert _hint(edges, "download") == "Downloader"
         assert _hint(edges, "dropSlash") == "String"
 
     def test_disagreeing_or_unknown_operands_name_nothing(self, tmp_path: Path) -> None:
@@ -354,8 +356,8 @@ class TestConstructorSpellings:
         ))
         hits = _calls_to(edges, "unbox")
         assert len(hits) == 2 and all(
-            e.dst.endswith(":_URLEncodedFormDecoder.unbox:method") for e in hits
-        ), [e.dst for e in hits]
+            (e.meta or {}).get("receiver_type_hint") == "_URLEncodedFormDecoder" for e in hits
+        ), [e.meta for e in hits]
 
     def test_an_underscored_value_head_is_a_value_chain(self, tmp_path: Path) -> None:
         """The sibling test: ``_storage.p.m()`` is a VALUE chain (WI-sulas), so

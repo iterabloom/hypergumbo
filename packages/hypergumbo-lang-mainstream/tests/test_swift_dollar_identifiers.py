@@ -73,16 +73,18 @@ def test_spans_and_signatures_point_at_the_real_text(tmp_path: Path) -> None:
     assert line[f.span.start_col:f.span.end_col] == line
 
 
-def test_a_call_to_a_dollar_name_binds_to_it(tmp_path: Path) -> None:
+def test_a_call_to_a_dollar_name_is_reported_by_its_whole_name(tmp_path: Path) -> None:
+    # ADR-0064 (batch 5d): the analyzer reports both calls, by their whole
+    # names, and the shared linkers bind them (the enclosing type's member;
+    # the module's function).
     res = _analyze(tmp_path)
     by_id = {s.id: s for s in res.symbols}
-    calls = {(by_id[e.src].name, e.dst) for e in res.edges
+    calls = {(by_id[e.src].name, (e.meta or {}).get("callee_name"), e.dst) for e in res.edges
              if e.edge_type == "calls" and e.src in by_id}
-    target = {s.name: s.id for s in res.symbols}
-    assert ("S.run", target["S._$m"]) in calls, calls
-    assert ("caller", target["_$willModify"]) in calls, calls
-    # nothing binds to a truncated ``_`` any more
-    assert not any(d.endswith(":_:unresolved") or d.endswith(":_:function") for _, d in calls), calls
+    assert ("S.run", "_$m", "swift:external:0-0:_$m:unresolved") in calls, calls
+    assert ("caller", "_$willModify", "swift:external:0-0:_$willModify:unresolved") in calls, calls
+    # nothing names a truncated ``_`` any more
+    assert not any(d.endswith(":_:unresolved") or d.endswith(":_:function") for _, _, d in calls), calls
 
 
 def test_a_dollar_in_a_string_or_at_a_name_start_is_left_alone(tmp_path: Path) -> None:
@@ -108,4 +110,7 @@ def test_a_file_with_a_raw_identifier_and_a_dollar_name(tmp_path: Path) -> None:
     res = analyze_swift(tmp_path)
     syms = {s.name: s for s in res.symbols}
     assert {"T.`a_b`", "T._$m"} <= set(syms), sorted(syms)
-    assert any(e.edge_type == "calls" and e.dst == syms["T._$m"].id for e in res.edges)
+    assert any(
+        e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "_$m"
+        and (e.meta or {}).get("enclosing_class") == "T" for e in res.edges
+    )

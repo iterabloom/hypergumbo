@@ -1,0 +1,479 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py
+"""What the Swift analyzer binds itself, and what it hands the shared pass (ADR-0064, batch 5d).
+
+A Swift module is the files of one build target, and it is written nowhere in
+the source: ``_SwiftModules`` finds it (a SwiftPM manifest's targets, the
+``Sources/<T>`` / ``Tests/<T>`` layout, an Xcode project's target folder, else
+the tree's one unnamed module). Every symbol's ``qualified_name`` is its full
+declared name with the module first, and no symbol id or stable id moves for
+it. Each file hands over a table of namespaces whose own namespace is its
+module; ``import Other`` is an open wildcard when ``Other`` is a module of the
+tree.
+
+The analyzer binds a call only on what Swift's scoping puts in its hand (a
+construction of a type this file declares in view, and the init its labels
+choose; ``self.init`` / ``super.init``). Every other call is emitted
+unresolved with the facts the shared linkers read:
+
+* ``receiver_type_hint``: a typed receiver's type as written;
+* ``qualifier``: a receiver that names a type or a module (``Kid.make()``);
+* ``enclosing_class`` for ``self.m()``, ``Self.m()`` and a bare ``m()``, with
+  ``super_receiver`` for ``super.m()``; none for a call of a local value;
+* ``stdlib_member_name`` on an untyped receiver's call whose name the
+  standard library defines on its types;
+* ``argument_count`` on every stub, and ``meta["parameters"]`` on every
+  function and method.
+
+The first half pins what the analyzer emits, route by route. The second half
+runs the whole pipeline for the cases the shared pass exists for, each with a
+namesake in another module that a bind by name would reach or tie with.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_core.ir import Edge
+from hypergumbo_lang_mainstream import swift as m
+from hypergumbo_lang_mainstream.swift import _SWIFT_LIBRARY_MEMBER_NAMES, analyze_swift
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def _analyze(tmp_path: Path, files: dict[str, str]) -> AnalysisResult:
+    return analyze_swift(_write(tmp_path, files))
+
+
+def _calls(result: AnalysisResult, caller: str) -> list[Edge]:
+    """The ``calls`` edges the analyzer emits from the symbol named ``caller``."""
+    src = next(s.id for s in result.symbols if s.name == caller)
+    return [e for e in result.edges if e.edge_type == "calls" and e.src == src]
+
+
+def _one(edges: list[Edge], callee: str) -> Edge:
+    found = [e for e in edges if (e.meta or {}).get("callee_name") == callee]
+    assert len(found) == 1, (callee, [(e.dst, e.meta) for e in edges])
+    return found[0]
+
+
+_FACTS = ("receiver_type_hint", "qualifier", "enclosing_class", "super_receiver",
+          "call_construct", "stdlib_member_name", "argument_count")
+
+
+def _facts(edge: Edge) -> dict[str, Any]:
+    assert not edge.is_resolved, edge.dst
+    meta = edge.meta or {}
+    return {k: meta[k] for k in _FACTS if k in meta}
+
+
+# ------------------------------------------------------------ the module
+
+
+def test_the_module_of_a_file_by_each_rule(tmp_path: Path) -> None:
+    root = _write(tmp_path, {
+        "Package.swift": (
+            "let package = Package(name: \"p\", targets: [\n"
+            "    .target(name: \"Core\", path: \"Lib/Core\"),\n"
+            "    .target(name: \"App\", dependencies: [.product(name: \"X\", package: \"x\")]),\n"
+            "    .testTarget(name: \"AppTests\"),\n"
+            "])\n"
+        ),
+        "Lib/Core/a.swift": "",
+        "Sources/App/b.swift": "",
+        "Tests/AppTests/c.swift": "",
+        "Sources/Unlisted/d.swift": "",
+        "Demo/Demo.xcodeproj/project.pbxproj": (
+            "/* Begin PBXNativeTarget section */\n"
+            "\t\tAAA /* Demo */ = {\n\t\t\tisa = PBXNativeTarget;\n"
+            "\t\t\tbuildPhases = (\n\t\t\t);\n\t\t\tname = Demo;\n\t\t};\n"
+            "\t\tBBB /* \"Demo Tests\" */ = {\n\t\t\tisa = PBXNativeTarget;\n"
+            "\t\t\tname = \"Demo Tests\";\n\t\t};\n"
+        ),
+        "Demo/Demo/e.swift": "",
+        "Demo/Other/f.swift": "",
+        "Demo/g.swift": "",
+    })
+    modules = m._SwiftModules(root)
+    for rel, module, rule in [
+        ("Lib/Core/a.swift", "Core", m.MODULE_RULE_MANIFEST_PATH),
+        ("Sources/App/b.swift", "App", m.MODULE_RULE_MANIFEST_TARGET),
+        ("Tests/AppTests/c.swift", "AppTests", m.MODULE_RULE_MANIFEST_TARGET),
+        ("Sources/Unlisted/d.swift", "Unlisted", m.MODULE_RULE_LAYOUT),
+        ("Demo/Demo/e.swift", "Demo", m.MODULE_RULE_XCODE),
+        # A folder no target is named after, and a file beside the project.
+        ("Demo/Other/f.swift", "", m.MODULE_RULE_NONE),
+        ("Demo/g.swift", "", m.MODULE_RULE_NONE),
+        ("Package.swift", "", m.MODULE_RULE_NONE),
+    ]:
+        assert (modules.module(rel), modules.rule_of[rel]) == (module, rule), rel
+
+
+def test_a_tree_inside_one_target_and_a_layout_without_a_manifest(tmp_path: Path) -> None:
+    """``Alamofire/Source`` analysed from inside: no layout, one unnamed
+    module. ``Sources/<T>`` at the tree's root names ``T`` with no manifest."""
+    inside = m._SwiftModules(_write(tmp_path / "in", {"Core/a.swift": ""}))
+    assert (inside.module("Core/a.swift"), inside.rule_of["Core/a.swift"]) == ("", m.MODULE_RULE_NONE)
+    bare = m._SwiftModules(_write(tmp_path / "bare", {"Sources/Util/u.swift": ""}))
+    assert bare.module("Sources/Util/u.swift") == "Util"
+
+
+def test_a_manifest_target_name_in_a_string_or_a_call_is_read_whole() -> None:
+    """The target call's text is read to its closing parenthesis, strings
+    (with an escaped quote and a parenthesis) skipped."""
+    manifest = (
+        '.target(name: "A", exclude: ["x)\\"y"], path: "Src/A")\n'
+        '.executableTarget(\n  name: "Tool"\n'
+    )
+    assert m._swiftpm_targets(manifest) == [
+        ("A", ("Src/A",), m.MODULE_RULE_MANIFEST_PATH),
+        ("Tool", tuple(f"{d}/Tool" for d in m._SWIFTPM_SOURCE_DIRS), m.MODULE_RULE_MANIFEST_TARGET),
+    ]
+    assert m._swiftpm_targets('.target(path: "x")') == []
+
+
+def test_the_module_leads_every_qualified_name_and_moves_no_id(tmp_path: Path) -> None:
+    files = {"Sources/App/a.swift": (
+        "struct Outer {\n"
+        "    struct Inner { init(x: Int) {} func go() {} }\n"
+        "    var count: Int = 0\n"
+        "}\n"
+        "extension Outer.Inner { func more() {} }\n"
+        "func free() {}\n"
+        "enum E { case one }\n"
+        "protocol P { func req() }\n"
+    )}
+    result = _analyze(tmp_path / "mod", files)
+    qualified = {s.name: s.qualified_name for s in result.symbols if s.kind != "file"}
+    assert qualified == {
+        "Outer": "App.Outer", "Inner": "App.Outer.Inner", "Inner.init": "App.Outer.Inner.init",
+        "Inner.go": "App.Outer.Inner.go", "Outer.count": "App.Outer.count",
+        "Outer.Inner.more": "App.Outer.Inner.more", "free": "App.free", "E": "App.E",
+        "E.one": "App.E.one", "P": "App.P", "P.req": "App.P.req",
+    }
+    # The same file read with no module: the same ids and stable ids.
+    parser = m._analyzer._create_parser()
+    source = files["Sources/App/a.swift"].encode()
+    plain = m._extract_symbols_from_file(parser.parse(source), source, "Sources/App/a.swift", "r")
+    assert {(s.id, s.stable_id) for s in plain.symbols} == {
+        (s.id, s.stable_id) for s in result.symbols if s.kind != "file"
+    }
+    assert {s.name: s.qualified_name for s in plain.symbols}["Inner.go"] == "Outer.Inner.go"
+
+
+def test_functions_and_methods_record_their_parameters(tmp_path: Path) -> None:
+    result = _analyze(tmp_path, {"a.swift": (
+        "func f(_ a: Int, b: String = \"\", c: Int...) {}\n"
+        "class K { func m(x: Int) {} }\n"
+    )})
+    by_name = {s.name: s for s in result.symbols}
+    assert by_name["f"].meta["parameters"] == [
+        {"name": "a", "type": "Int", "default": False},
+        {"name": "b", "type": "String", "default": True},
+        {"name": "c", "type": "Int", "default": False, "variadic": True},
+    ]
+    assert by_name["K.m"].meta["parameters"] == [{"name": "x", "type": "Int", "default": False}]
+
+
+# ------------------------------------------------------------- the table
+
+
+def test_every_file_hands_over_its_import_table(tmp_path: Path) -> None:
+    result = _analyze(tmp_path, {
+        "Sources/App/main.swift": (
+            "import Foundation\n"
+            "@testable import Util\n"
+            "import struct Util.Gadget\n"
+            "import func Util.helper\n"
+            "import Darwin.C\n"
+            "import App\n"
+        ),
+        "Sources/App/empty.swift": "",
+        "Sources/Util/u.swift": "public func helper() {}\n",
+    })
+    main = result.import_scopes["Sources/App/main.swift"]
+    assert main.own_namespace == "App"
+    assert main.library_names_screened is True
+    assert main.wildcard_modules == ("Util",)
+    assert (main.named("Gadget").module, main.named("Gadget").name) == ("Util", "Gadget")
+    assert (main.named("helper").module, main.named("helper").name) == ("Util", "helper")
+    assert main.named("C") is None and main.named("Foundation") is None
+    # A file with no import still hands over a table: it has adopted the pass.
+    empty = result.import_scopes["Sources/App/empty.swift"]
+    assert (empty.own_namespace, empty.wildcard_modules) == ("App", ())
+    assert result.import_scopes["Sources/Util/u.swift"].own_namespace == "Util"
+
+
+# ------------------------------------------------- what the analyzer binds
+
+
+def test_a_construction_its_position_sees_is_bound_to_the_init_its_labels_choose(
+    tmp_path: Path,
+) -> None:
+    result = _analyze(tmp_path, {"Sources/App/a.swift": (
+        "struct Box {\n"
+        "    init(x: Int) {}\n"
+        "    init(y: Int) {}\n"
+        "    init(z: Int) { self.init(x: z) }\n"
+        "}\n"
+        "func make() { _ = Box(y: 1) }\n"
+    )})
+    by_id = {s.id: s for s in result.symbols}
+    made = [e for e in _calls(result, "make") if e.is_resolved]
+    assert [(by_id[e.dst].span.start_line, e.meta["resolved_by"]) for e in made] == [(3, "lexical_scope")]
+    delegating = [e for e in result.edges if e.edge_type == "calls" and e.line == 4 and e.is_resolved]
+    assert [(by_id[e.dst].span.start_line, e.meta["resolved_by"]) for e in delegating] == [(2, "own_type")]
+
+
+def test_an_extension_init_of_the_same_module_is_a_candidate_and_of_another_is_not(
+    tmp_path: Path,
+) -> None:
+    """The owner test compares the type chains without their modules: the
+    extension's ``App.Inner`` is ``Inner``, a suffix of ``Outer.Inner``. An
+    extension in a module that neither imports nor is imported by ``App``
+    extends some other ``Inner``."""
+    result = _analyze(tmp_path, {
+        "Sources/App/a.swift": (
+            "struct Outer {\n"
+            "    struct Inner { init(x: Int) {} }\n"
+            "    func near() { _ = Inner(w: 1) }\n"
+            "    func far() { _ = Inner(v: 2) }\n"
+            "}\n"
+        ),
+        "Sources/App/ext.swift": "extension Inner { init(w: Int) { self.init(x: w) } }\n",
+        "Sources/Far/ext.swift": "extension Inner { init(v: Int) { self.init(x: v) } }\n",
+    })
+    by_id = {s.id: s for s in result.symbols}
+    [near] = [e for e in _calls(result, "Outer.near") if e.is_resolved]
+    assert (by_id[near.dst].kind, by_id[near.dst].path) == ("constructor", "Sources/App/ext.swift")
+    # ``Inner(v:)``: no init of ``Outer.Inner`` this module sees takes it, so
+    # the construction lands on the type.
+    [far] = [e for e in _calls(result, "Outer.far") if e.is_resolved]
+    assert (by_id[far.dst].kind, by_id[far.dst].path) == ("struct", "Sources/App/a.swift")
+
+
+def test_the_edge_pass_alone_reads_every_file_as_the_unnamed_module() -> None:
+    """Called with no module of any file (no tree analysed), a construction
+    still finds its init: every qualified name is then its type chain."""
+    from hypergumbo_core.symbol_resolution import NameResolver
+
+    source = b"struct Box { init(x: Int) {} }\nfunc make() { _ = Box(x: 1) }\n"
+    tree = m._analyzer._create_parser().parse(source)
+    analysis = m._extract_symbols_from_file(tree, source, "a.swift", "run")
+    initializers = {"Box": [s for s in analysis.symbols if s.kind == "constructor"]}
+    edges = m._extract_edges_from_file(
+        tree, source, "a.swift", analysis.symbol_by_name, {}, "run", NameResolver({}),
+        file_symbols=analysis.symbols, initializers=initializers,
+        type_decls={"Box": [s for s in analysis.symbols if s.kind == "struct"]},
+    )
+    [made] = [e for e in edges if e.edge_type == "calls"]
+    assert made.dst == initializers["Box"][0].id
+
+
+def test_a_library_types_extension_init_takes_only_an_exact_binding(tmp_path: Path) -> None:
+    result = _analyze(tmp_path, {"Sources/App/q.swift": (
+        "extension OperationQueue {\n"
+        "    convenience init(name: String) { self.init() }\n"
+        "    convenience init(label: String) { self.init(name: label) }\n"
+        "}\n"
+    )})
+    by_id = {s.id: s for s in result.symbols}
+    at = {e.line: e for e in result.edges if e.edge_type == "calls"}
+    assert at[2].is_resolved is False
+    assert by_id[at[3].dst].span.start_line == 2
+
+
+def test_a_local_type_is_never_the_name_lookups_answer_in_a_module(tmp_path: Path) -> None:
+    """The top-level test reads the type chain without the module: a top-level
+    ``Shadow`` of ``App`` is ``App.Shadow``, whose chain is its name."""
+    result = _analyze(tmp_path, {
+        "Sources/App/m.swift": (
+            "func shadowing() { struct Shadow { init(x: Int) {} }; _ = Shadow(x: 1) }\n"
+            "func elsewhere() { _ = Shadow(x: 2) }\n"
+        ),
+        "Sources/App/top.swift": "struct Shadow { init(x: Int) {} }\n",
+    })
+    by_id = {s.id: s for s in result.symbols}
+    [edge] = [e for e in _calls(result, "elsewhere") if e.is_resolved]
+    assert by_id[edge.dst].path == "Sources/App/top.swift"
+
+
+# ------------------------------------------------- what the analyzer reports
+
+
+def test_every_call_on_a_receiver_is_reported_with_its_facts(tmp_path: Path) -> None:
+    result = _analyze(tmp_path, {"Sources/App/a.swift": (
+        "class Base { func up() {} }\n"
+        "class Kid: Base {\n"
+        "    static func make() -> Kid { Kid() }\n"
+        "    func own() {}\n"
+        "    func go(g: Gadget, items: [Int], thing: Thing) {\n"
+        "        g.spin(1, 2)\n"
+        "        Kid.make()\n"
+        "        self.own()\n"
+        "        Self.make()\n"
+        "        super.up()\n"
+        "        items.append(3)\n"
+        "        thing.frob { }\n"
+        "        let v: Kid = .make()\n"
+        "        own()\n"
+        "    }\n"
+        "}\n"
+    )})
+    calls = _calls(result, "Kid.go")
+    assert _facts(_one(calls, "spin")) == {
+        "receiver_type_hint": "Gadget", "call_construct": "method", "argument_count": 2,
+    }
+    made = [_facts(e) for e in calls if (e.meta or {}).get("callee_name") == "make"]
+    assert {"qualifier": "Kid", "call_construct": "method", "argument_count": 0} in made
+    assert {"enclosing_class": "Kid", "call_construct": "method", "argument_count": 0} in made
+    # The implicit member ``.make()``: its owner is written nowhere.
+    assert {"call_construct": "method", "argument_count": 0} in made
+    assert _facts(_one(calls, "up")) == {
+        "enclosing_class": "Kid", "super_receiver": True, "call_construct": "method",
+        "argument_count": 0,
+    }
+    # An array parameter is not typed (the reader takes a named type only):
+    # the screen marks the library's name.
+    assert "append" in _SWIFT_LIBRARY_MEMBER_NAMES
+    assert _facts(_one(calls, "append")) == {
+        "stdlib_member_name": True, "call_construct": "method", "argument_count": 1,
+    }
+    # A trailing closure is an argument.
+    assert _facts(_one(calls, "frob")) == {
+        "receiver_type_hint": "Thing", "call_construct": "method", "argument_count": 1,
+    }
+    owns = [_facts(e) for e in calls if (e.meta or {}).get("callee_name") == "own"]
+    assert {"enclosing_class": "Kid", "argument_count": 0} in owns
+
+
+def test_an_untyped_receiver_carries_the_screen_and_nothing_else(tmp_path: Path) -> None:
+    result = _analyze(tmp_path, {"a.swift": (
+        "func go() {\n"
+        "    let a = make()\n"
+        "    a.append(1)\n"
+        "    a.frob()\n"
+        "}\n"
+    )})
+    calls = _calls(result, "go")
+    assert _facts(_one(calls, "append")) == {
+        "stdlib_member_name": True, "call_construct": "method", "argument_count": 1,
+    }
+    assert _facts(_one(calls, "frob")) == {"call_construct": "method", "argument_count": 0}
+
+
+def test_a_bare_call_names_its_enclosing_type_unless_it_calls_a_local_value(
+    tmp_path: Path,
+) -> None:
+    """``{ send in send(1) }``: the closure parameter shadows every member."""
+    result = _analyze(tmp_path, {"a.swift": (
+        "extension Outer.Inner {\n"
+        "    func go(run: (Int) -> Void) {\n"
+        "        helper(1)\n"
+        "        run(2)\n"
+        "        let f = { (send: (Int) -> Void) in send(3) }\n"
+        "    }\n"
+        "}\n"
+        "func top() { helper(4) }\n"
+    )})
+    calls = _calls(result, "Outer.Inner.go")
+    assert _facts(_one(calls, "helper")) == {"enclosing_class": "Inner", "argument_count": 1}
+    assert _facts(_one(calls, "run")) == {"argument_count": 1}
+    assert _facts(_one(calls, "send")) == {"argument_count": 1}
+    assert _facts(_one(_calls(result, "top"), "helper")) == {"argument_count": 1}
+
+
+# ---------------------------------------------- through the shared pass
+
+
+def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
+    repo = _write(tmp_path / "repo", files)
+    out = tmp_path / "map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    return json.loads(out.read_text())
+
+
+def _resolved(data: dict[str, Any], caller: str, callee: str) -> list[tuple[str, str]]:
+    """(target's qualified name, mark) of each resolved call from ``caller``
+    to a declaration whose short name is ``callee``."""
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return sorted(
+        (nodes[e["dst"]].get("qualified_name") or "", (e.get("meta") or {}).get("resolved_by"))
+        for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved")
+        and e["src"] in nodes and nodes[e["src"]].get("name") == caller
+        and e["dst"] in nodes and nodes[e["dst"]]["name"].rsplit(".", 1)[-1] == callee
+    )
+
+
+_LIBS = {
+    "Sources/Util/util.swift": (
+        "public func helper() {}\n"
+        "public struct Gadget { public func spin() {} }\n"
+        "public struct Kid { public static func make() {} }\n"
+    ),
+    "Sources/ADecoy/decoy.swift": (
+        "public func helper() {}\n"
+        "public func frob() {}\n"
+        "public struct Gadget { public func spin() {} }\n"
+        "public struct Kid { public static func make() {} }\n"
+        "public struct Lone { public func append(_ x: Int) {} }\n"
+    ),
+}
+
+
+def test_the_shared_pass_binds_through_the_module_and_its_imports(tmp_path: Path) -> None:
+    data = _map(tmp_path, {**_LIBS, "Sources/App/main.swift": (
+        "import Util\n\n"
+        "func frob() {}\n"
+        "func viaImport() { helper() }\n"
+        "func viaOwnModule() { frob() }\n"
+        "func viaQualified() { Kid.make() }\n"
+        "func viaTyped(g: Gadget) { g.spin() }\n"
+        "func viaUntyped() { let x = make(); x.append(1) }\n"
+    )})
+    assert _resolved(data, "viaImport", "helper") == [("Util.helper", "import")]
+    assert _resolved(data, "viaOwnModule", "frob") == [("App.frob", "same_module")]
+    assert _resolved(data, "viaQualified", "make") == [("Util.Kid.make", "qualified")]
+    assert _resolved(data, "viaTyped", "spin") == [("Util.Gadget.spin", "receiver_type")]
+    # The library's ``append`` is a second holder of the name: unresolved,
+    # though the tree's one ``append`` is ``ADecoy.Lone.append``.
+    assert _resolved(data, "viaUntyped", "append") == []
+
+
+def test_a_name_nothing_imports_is_bound_to_no_namesake(tmp_path: Path) -> None:
+    """Without ``import Util`` none of the tree's ``helper`` / ``Kid`` /
+    ``Gadget`` is in scope: two modules declare each, neither is visible."""
+    data = _map(tmp_path, {**_LIBS, "Sources/App/main.swift": (
+        "func viaImport() { helper() }\n"
+        "func viaQualified() { Kid.make() }\n"
+        "func viaTyped(g: Gadget) { g.spin() }\n"
+    )})
+    assert _resolved(data, "viaImport", "helper") == []
+    assert _resolved(data, "viaQualified", "make") == []
+    assert _resolved(data, "viaTyped", "spin") == []
+
+
+def test_one_holder_on_an_untyped_receiver_is_the_name_steps(tmp_path: Path) -> None:
+    data = _map(tmp_path, {
+        "Sources/App/main.swift": "func go() { let x = make(); x.tumble() }\n",
+        "Sources/App/t.swift": "struct T { func tumble() {} }\n",
+        "Sources/Far/u.swift": "struct U { func tumble() {} }\n",
+        "Sources/Far/v.swift": "struct V { func twirl() {} }\n",
+    })
+    # Two holders of ``tumble``: a bind by name would be a guess.
+    assert _resolved(data, "go", "tumble") == []
+    one = _map(tmp_path / "one", {
+        "Sources/App/main.swift": "func go() { let x = make(); x.twirl() }\n",
+        "Sources/Far/v.swift": "struct V { func twirl() {} }\n",
+    })
+    assert _resolved(one, "go", "twirl") == [("Far.V.twirl", "name")]
