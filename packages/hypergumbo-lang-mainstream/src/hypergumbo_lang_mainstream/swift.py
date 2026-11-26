@@ -84,9 +84,19 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    Each function's declared return type feeds the base return-type registry
    (``_swift_return_type_name``), each class-level property's type the
    field-type registry (``_register_swift_field_type``), and each
-   declaration's argument labels ``meta["arg_labels"]``.
-2. Pass 2: Extract call, import and ``references`` edges using NameResolver.
-   A receiver is typed before resolution: locals, parameters (a closure's
+   declaration's argument labels ``meta["arg_labels"]`` and parameters
+   ``meta["parameters"]`` (ADR-0058's arity home). Every symbol's
+   ``qualified_name`` is its FULL declared name, the module first
+   (``App.Outer.Inner.go``): the module is the build target the file belongs
+   to (:class:`_SwiftModules`: a SwiftPM target by its manifest or the
+   ``Sources/<T>`` / ``Tests/<T>`` layout, an Xcode target's folder, else the
+   tree's one unnamed module, which adds nothing). The module is in no
+   symbol id and no stable id (ADR-0064, batch 5d: no id moved).
+2. Pass 2: Extract call, import and ``references`` edges, and each file's
+   import table (:func:`_swift_import_scope`, ADR-0064): a table of
+   NAMESPACES whose own namespace is the file's module, with ``import Other``
+   an open wildcard when ``Other`` is a module of the tree.
+   A receiver is typed before anything else: locals, parameters (a closure's
    annotated ones too) and every ``let`` / ``var`` clause of an ``if`` /
    ``guard`` / ``while`` condition from a scope map per callable body --
    function, closure, initialiser, subscript, accessor, protocol requirement
@@ -108,56 +118,57 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    member; a literal by its default type; ``??`` and ``?:`` by the type every
    operand agrees on; a cast, a force unwrap or a constructor (``_T()``,
    ``Self()``, ``T.init()``) by the type it names (WI-hojib).
-   - A ``Type.method`` bind is refused when the call supplies a label no
-     overload declares (``_swift_labels_admit_call``, INV-fatap), or when a
-     ``static`` / ``class`` member is called on an instance
-     (``_static_member_on_instance``).
-   - A receiver call that does not resolve becomes an unresolved edge rather
-     than a short-name guess: an EXTERNAL receiver type (``FileManager``)
-     fills the ``ExternalRef`` module slot, a project type rides only in
-     ``meta["receiver_type_hint"]``.
-   - A bare call to a different type's method on short-name evidence is
-     deferred with ``enclosing_class`` for the ``inherited_calls`` linker;
-     a call in no function is anchored on its enclosing class or protocol
-     body, else the file (INV-bamij).
+   - ADR-0064: the analyzer BINDS a call only on what Swift's own scoping
+     puts in its hand -- a construction whose type this file declares in view
+     (below), and ``self.init`` / ``super.init``. Every other call is
+     REPORTED (``make_unresolved_edge``) with what the call site says, and
+     the shared linkers bind it through the file's table: a typed receiver's
+     type (``receiver_type_hint``), the owner a call names (``qualifier``:
+     ``Kid.make()``, ``Util.helper()``), the enclosing type of a ``self.m()``,
+     ``Self.m()``, ``super.m()`` (``super_receiver``) or bare ``m()``
+     (``enclosing_class``; not for a call of a local value, which shadows
+     every member), and how many arguments it writes (``argument_count``). A
+     call on a receiver nobody types carries ``stdlib_member_name`` when the
+     standard library defines that name on its types
+     (:data:`_SWIFT_LIBRARY_MEMBER_NAMES`), and the table says so
+     (``library_names_screened``): the single-holder name linker binds the
+     rest by their one holder. An EXTERNAL receiver type (``FileManager``)
+     fills the stub's module slot, a project type rides only in the facts.
+     An implicit member call (``.make()``) is reported with its name.
    - A call's source is the declaration whose body holds it, found by
      POSITION (INV-midag): a function, subscript, ``init`` or ``deinit``, or
      the property owning a computed accessor or a ``willSet`` / ``didSet``
      observer -- not the property's initialiser, which stays on the type
-     (WI-sogof).
+     (WI-sogof); a call in no function is anchored on its enclosing class or
+     protocol body, else the file (INV-bamij).
    - A construction lands on the ``init`` it runs (WI-sogof): ``T(...)`` once
      ``T`` resolves to a type, and ``T.init`` / ``self.init`` / ``Self.init`` /
-     ``super.init``. The init is chosen among every init of the run by
-     argument labels in Swift's order (defaults may be omitted, a variadic
-     absorbs, a trailing closure binds a function-typed parameter), an exact
-     binding before a defaulted one. When the construction's type declaration
-     is known -- ``T(...)`` resolved to a type, ``self.init`` /
-     ``Self.init`` in that type's own body, or ``T.init`` / ``super.init``
-     naming a type this file declares where the call can see it (the lexical
-     lookup below) -- an init in the body of another same-named type is not
-     a candidate; otherwise (``self.init`` in an extension, or a ``T.init`` /
-     ``super.init`` whose type this file does not declare in view) only the
-     dotted-owner suffix check (``_swift_owner_matches``) filters. An init
-     declared in an extension always stays a candidate. A delegating ``self.init`` never runs its own
-     init. Several in the deciding tier is core
-     ``overload_arity.choose_overload``'s ambiguous record
+     ``super.init`` where the call's POSITION gives the type: the enclosing
+     type's declaration (in an extension, the extended type where this file
+     declares it in view), the class's superclass, a ``T`` this file declares
+     in view. The init is chosen among that type's inits by argument labels
+     in Swift's order (defaults may be omitted, a variadic absorbs, a
+     trailing closure binds a function-typed parameter), an exact binding
+     before a defaulted one; an init in the body of another same-named type
+     is not a candidate, one in an extension is when the extension's module
+     can see the type (``_swift_extension_reaches``). A delegating
+     ``self.init`` never runs its own init. Several in the deciding tier is
+     core ``overload_arity.choose_overload``'s ambiguous record
      (``resolution_quality="ambiguous"``, confidence 1/sqrt(N)). None -- a
-     memberwise, inherited or library init, which has no symbol -- lands
-     on the type for ``T(...)``, and is an unresolved edge for ``.init``.
-     A type the run does not declare (an extension of ``OperationQueue``)
-     takes only an exact binding, since its own inits are unseen.
+     memberwise, inherited or library init, which has no symbol -- lands on
+     the type for ``T(...)``, and is reported for ``.init``. A type the run
+     does not declare (an extension of ``OperationQueue``) takes only an
+     exact binding among its extensions' inits, since its own are unseen.
    - The type a construction names is found by Swift's lexical scoping
      (WI-kipof): the innermost block, type body or file around the call that
      declares it in this file (``T`` for ``T(...)``, ``T.init`` and a
      superclass; ``T.U`` through ``T``'s body; a ``U`` that a LOCAL ``T``'s
-     body does not declare names no type, since no extension can add one),
-     before any name-keyed registry, which keeps one ``T`` per name. A LOCAL type -- declared in a
-     function, closure or accessor -- is visible only inside that body: no
-     registry or resolver answer outside it is a local type, and with the
-     type unknown no local type's init is a candidate. Not done this way:
-     a call on a VALUE of a local type (``v.go()``), a static member
-     (``Local.make()``) and a local function, which still resolve by the
-     name-keyed registries.
+     body does not declare names no type, since no extension can add one). A
+     bare ``T(...)`` naming a type this file does not declare in view is
+     still found by the resolver's name lookup (only a TYPE it answers is
+     bound; a LOCAL type of another function never is): the shared lookup
+     binds a bare call to a type for Kotlin only, so this route was left as
+     it was (ADR-0064, batch 5d's results).
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the Swift-specific extraction
@@ -198,7 +209,8 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional
 
-from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.ir import Edge, Span, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
@@ -212,8 +224,6 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     labelled_parameter,
     layout_free,
-    defer_bare_method_call,
-    resolved_by_for_bare_call,
     defer_unresolved_tie,
     file_anchor_symbol,
     enclosing_declared_symbol,
@@ -239,6 +249,7 @@ from hypergumbo_core.overload_arity import (
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.symbol_kinds import type_like_kind_names
+from hypergumbo_core.type_visibility import without_type_arguments
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
@@ -324,36 +335,322 @@ def find_swift_files(repo_root: Path) -> Iterator[Path]:
     yield from _analyzer._find_source_files(repo_root)
 
 
-def _extract_import_hints(
-    tree: "tree_sitter.Tree",
-    source: bytes,
-) -> dict[str, str]:
-    """Extract import statements for disambiguation.
+#: SwiftPM's directories of a target that names no ``path:`` (``Sources/<T>``
+#: for a target, ``Tests/<T>`` for a test target, ``Plugins/<T>`` for a plugin),
+#: with the alternative spellings SwiftPM also accepts for sources (``Source``,
+#: ``src``, ``srcs``). Written from SwiftPM's package-layout rules as
+#: remembered (``PackageBuilder``'s predefined directories), not checked
+#: against its source here.
+_SWIFTPM_SOURCE_DIRS: tuple[str, ...] = ("Sources", "Source", "src", "srcs")
+_SWIFTPM_TEST_DIRS: tuple[str, ...] = ("Tests", *_SWIFTPM_SOURCE_DIRS)
+_SWIFTPM_PLUGIN_DIRS: tuple[str, ...] = ("Plugins",)
 
-    In Swift:
-        import Foundation -> Foundation as hint
-        import MyModule -> MyModule as hint
+#: The target declarations of a ``Package.swift`` and the directories each
+#: kind's sources live in by default.
+_SWIFTPM_TARGET_RE = re.compile(
+    r"\.(target|testTarget|executableTarget|macro|plugin|systemLibrary)\s*\(",
+)
+_SWIFTPM_DEFAULT_DIRS: dict[str, tuple[str, ...]] = {
+    "testTarget": _SWIFTPM_TEST_DIRS, "plugin": _SWIFTPM_PLUGIN_DIRS,
+}
+_SWIFTPM_ARGUMENT_RE = {
+    key: re.compile(rf"\b{key}\s*:\s*\"([^\"]+)\"") for key in ("name", "path")
+}
+#: A native target of an Xcode project (``project.pbxproj``): its name.
+_PBX_TARGET_RE = re.compile(r"isa = PBXNativeTarget;[^}]*?\n\s*name = (\"[^\"]*\"|[^;]*);")
 
-    Returns a dict mapping module names to their import paths.
-    """
-    hints: dict[str, str] = {}
+#: How a file's module was found (``_SwiftModules.rule_of``), for the counts
+#: the adapter reports.
+MODULE_RULE_MANIFEST_PATH = "manifest_path"
+MODULE_RULE_MANIFEST_TARGET = "manifest_target"
+MODULE_RULE_LAYOUT = "swiftpm_layout"
+MODULE_RULE_XCODE = "xcode_folder"
+MODULE_RULE_NONE = "unnamed"
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "import_declaration":
+
+def _swift_call_text(text: str, start: int) -> str:
+    """The text of the call whose ``(`` is at ``start``, up to its matching
+    ``)``, string literals skipped."""
+    depth, i, quoted = 0, start, False
+    while i < len(text):
+        char = text[i]
+        if quoted:
+            if char == "\\":
+                i += 1
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+        i += 1
+    return text[start:]
+
+
+def _swiftpm_targets(manifest: str) -> list[tuple[str, tuple[str, ...], str]]:
+    """The targets a ``Package.swift`` declares, each with the directories
+    (relative to the package) its sources may be in: its ``path:``, else its
+    kind's default directories followed by its name. A target is read only
+    where the manifest writes it as a literal call (``.target(name: "X",
+    ...)``); a target built in a loop or from a variable is not read."""
+    targets: list[tuple[str, tuple[str, ...], str]] = []
+    for match in _SWIFTPM_TARGET_RE.finditer(manifest):
+        call = _swift_call_text(manifest, match.end() - 1)
+        name = _SWIFTPM_ARGUMENT_RE["name"].search(call)
+        if name is None:
             continue
+        path = _SWIFTPM_ARGUMENT_RE["path"].search(call)
+        if path is not None:
+            targets.append((name.group(1), (path.group(1).strip("/"),), MODULE_RULE_MANIFEST_PATH))
+            continue
+        targets.append((name.group(1), tuple(
+            f"{d}/{name.group(1)}"
+            for d in _SWIFTPM_DEFAULT_DIRS.get(match.group(1), _SWIFTPM_SOURCE_DIRS)
+        ), MODULE_RULE_MANIFEST_TARGET))
+    return targets
 
-        # Get the module being imported
-        id_node = find_child_by_type(node, "identifier")
-        if id_node:
-            module_name = node_text(id_node, source)
-            if module_name:
-                hints[module_name] = module_name
 
-    return hints
+class _SwiftModules:
+    """Which module (build target) each Swift file of a tree is compiled
+    into: the name every declaration of the file is qualified by, and the
+    scope its bare names are looked up in (every file of a module sees the
+    others' declarations with no import).
+
+    Swift writes no module in the source: it is the target the build puts
+    the file in. The rule, first that applies:
+
+    1. SwiftPM. The nearest directory at or above the file (inside the
+       tree) holding a ``Package.swift`` is the package. A target of its
+       manifest with a ``path:`` takes the files under that path (the longest
+       path that holds the file); a target without one takes
+       ``Sources/<name>`` (``Tests/<name>`` for a test target, ``Plugins/<name>``
+       for a plugin; ``_SWIFTPM_SOURCE_DIRS``) — ``manifest_path`` /
+       ``manifest_target``.
+    2. The SwiftPM layout without a target the manifest names (a target the
+       regex cannot read, or no manifest in the tree):
+       ``<package>/Sources/<T>/..`` or ``<package>/Tests/<T>/..`` is module
+       ``T``, the package being the tree's root when no ``Package.swift`` is
+       found — ``swiftpm_layout``.
+    3. Xcode. The nearest directory above the file holding a ``.xcodeproj``:
+       the folder directly below it that holds the file is the module when one
+       of the project's native targets has that name, Xcode's layout for a
+       target's sources. Which files a target compiles is the project file's
+       build phases, which are not read — ``xcode_folder``.
+    4. Otherwise the file is in the tree's one UNNAMED module (``""``): its
+       declarations keep their type chain alone as their qualified name, and
+       every file of it sees the others. A tree analysed from inside one
+       target's source directory (``Alamofire/Source``) is this case, and it
+       is one module — ``unnamed``.
+
+    Nothing above the analysed tree is read.
+    """
+
+    def __init__(self, repo_root: Path) -> None:
+        self._root = repo_root
+        self._packages: dict[Path, Optional[list[tuple[str, tuple[str, ...], str]]]] = {}
+        self._projects: dict[Path, Optional[set[str]]] = {}
+        self.rule_of: dict[str, str] = {}
+        self.module_of: dict[str, str] = {}
+
+    def _ancestors(self, rel_path: str) -> list[Path]:
+        """The file's directories, nearest first, up to the tree's root."""
+        parts = Path(rel_path).parts[:-1]
+        return [self._root.joinpath(*parts[:n]) for n in range(len(parts), -1, -1)]
+
+    def _package(self, directory: Path) -> Optional[list[tuple[str, tuple[str, ...], str]]]:
+        if directory not in self._packages:
+            manifest = directory / "Package.swift"
+            self._packages[directory] = (
+                _swiftpm_targets(manifest.read_text(encoding="utf-8", errors="replace"))
+                if manifest.is_file() else None
+            )
+        return self._packages[directory]
+
+    def _project_targets(self, directory: Path) -> Optional[set[str]]:
+        if directory not in self._projects:
+            projects = sorted(directory.glob("*.xcodeproj/project.pbxproj"))
+            self._projects[directory] = {
+                match.group(1).strip().strip('"')
+                for project in projects
+                for match in _PBX_TARGET_RE.finditer(
+                    project.read_text(encoding="utf-8", errors="replace"),
+                )
+            } if projects else None
+        return self._projects[directory]
+
+    def module(self, rel_path: str) -> str:
+        """The module of the file at ``rel_path`` (relative to the tree's
+        root), by the rule of the class docstring; ``""`` is the unnamed one."""
+        if rel_path not in self.module_of:
+            rule, module = self._find(rel_path)
+            self.rule_of[rel_path], self.module_of[rel_path] = rule, module
+        return self.module_of[rel_path]
+
+    def _find(self, rel_path: str) -> tuple[str, str]:
+        absolute = self._root / rel_path
+        ancestors = self._ancestors(rel_path)
+        package = next((d for d in ancestors if self._package(d) is not None), None)
+        inside = absolute.relative_to(package or self._root).as_posix()
+        best: tuple[int, str, str] | None = None
+        for name, dirs, rule in (self._package(package) or ()) if package is not None else ():
+            for d in dirs:
+                if inside.startswith(f"{d}/") and (best is None or len(d) > best[0]):
+                    best = (len(d), rule, name)
+        if best is not None:
+            return best[1], best[2]
+        head, _, rest = inside.partition("/")
+        if head in ("Sources", "Tests") and "/" in rest:
+            return MODULE_RULE_LAYOUT, rest.partition("/")[0]
+        for directory in ancestors[1:]:
+            targets = self._project_targets(directory)
+            if targets is None:
+                continue
+            folder = absolute.relative_to(directory).parts[0]
+            if folder in targets:
+                return MODULE_RULE_XCODE, folder
+            break
+        return MODULE_RULE_NONE, ""
 
 
 #: The import keywords that name a type (``import struct Foundation.URL``).
 _SWIFT_TYPE_IMPORT_KEYWORDS = frozenset({"struct", "class", "enum", "protocol", "typealias"})
+#: ... and every keyword that makes an import name ONE declaration of a
+#: module (``import func Lib.helper``) rather than the whole module.
+_SWIFT_KIND_IMPORT_KEYWORDS = _SWIFT_TYPE_IMPORT_KEYWORDS | {"func", "var", "let"}
+
+
+def _swift_imports(tree: "tree_sitter.Tree", source: bytes) -> list[tuple[str, Optional[str]]]:
+    """The file's imports, in order: the path as written (``Foundation``,
+    ``Foundation.URL``) and the kind keyword of an import of one declaration
+    (``struct`` in ``import struct Foundation.URL``), ``None`` for a module.
+    ``@testable`` and ``@_exported`` are not read: they change what is
+    visible, not what is named."""
+    found: list[tuple[str, Optional[str]]] = []
+    for node in iter_tree(tree.root_node):
+        if node.type != "import_declaration":
+            continue
+        path = find_child_by_type(node, "identifier")
+        if path is not None:
+            kind = next(
+                (c.type for c in node.children if c.type in _SWIFT_KIND_IMPORT_KEYWORDS), None,
+            )
+            found.append((node_text(path, source), kind))
+    return found
+
+
+#: THE SCREEN OF LIBRARY NAMES (ADR-0064): methods the Swift standard library
+#: defines on its own types, so a call of one on a receiver this analyzer
+#: cannot type (``items.append(x)``, ``s.hasPrefix("a")``, ``r.get()``) is the
+#: library's at least as likely as the repository's one method of that name.
+#: Such a call is handed over with ``stdlib_member_name`` and the
+#: single-holder name linker does not bind it by its name. A typed, qualified
+#: or ``self`` call is decided through its type whatever its name.
+#:
+#: WRITTEN FROM MEMORY of the standard library's reference (the "Swift
+#: Standard Library" documentation, type by type, as grouped below), without
+#: the documentation at hand; NOT checked against it, and NOT taken from the
+#: repositories measured. Methods only: a property is not called. Not
+#: screened: Foundation, Dispatch, Combine, SwiftUI and UIKit members (their
+#: modules are libraries of the platform, not the standard library), and the
+#: standard library's global functions (``print``, ``min``, ``zip``): a bare
+#: call is never bound by its name in a language of declared names.
+_SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
+    # Sequence (and LazySequenceProtocol, AsyncSequence, which repeat these)
+    "makeIterator", "next", "map", "compactMap", "flatMap", "filter", "forEach",
+    "reduce", "contains", "allSatisfy", "first", "min", "max", "sorted",
+    "reversed", "enumerated", "joined", "split", "prefix", "suffix",
+    "dropFirst", "dropLast", "drop", "starts", "elementsEqual",
+    "lexicographicallyPrecedes", "shuffled", "withContiguousStorageIfAvailable",
+    "makeAsyncIterator",
+    # Collection, BidirectionalCollection, RandomAccessCollection
+    "index", "formIndex", "distance", "firstIndex", "lastIndex", "last",
+    "randomElement", "popFirst", "popLast",
+    # MutableCollection, RangeReplaceableCollection
+    "append", "insert", "remove", "removeAll", "removeFirst", "removeLast",
+    "removeSubrange", "replaceSubrange", "reserveCapacity", "swapAt", "sort",
+    "reverse", "partition", "shuffle",
+    # Array / ContiguousArray: unsafe buffer access
+    "withUnsafeBufferPointer", "withUnsafeMutableBufferPointer",
+    "withUnsafeBytes", "withUnsafeMutableBytes",
+    # Dictionary
+    "updateValue", "removeValue", "merge", "merging", "mapValues",
+    "compactMapValues",
+    # Set, SetAlgebra, OptionSet
+    "union", "formUnion", "intersection", "formIntersection", "subtracting",
+    "subtract", "symmetricDifference", "formSymmetricDifference", "isSubset",
+    "isSuperset", "isDisjoint", "isStrictSubset", "isStrictSuperset", "update",
+    # String, Substring, StringProtocol, Character (and the string processing
+    # algorithms of Swift 5.7)
+    "hasPrefix", "hasSuffix", "lowercased", "uppercased", "write",
+    "replacing", "ranges", "firstRange", "firstMatch", "wholeMatch",
+    "prefixMatch", "matches", "trimmingPrefix",
+    # Optional, Result
+    "get", "mapError", "flatMapError", "take",
+    # Equatable, Hashable, Hasher
+    "hash", "combine", "finalize",
+    # Numeric, BinaryInteger, FloatingPoint, Strideable
+    "advanced", "addingReportingOverflow", "subtractingReportingOverflow",
+    "multipliedReportingOverflow", "dividedReportingOverflow",
+    "quotientAndRemainder", "isMultiple", "signum", "negate", "squareRoot",
+    "rounded", "round", "truncatingRemainder", "remainder", "formRemainder",
+    "formSquareRoot", "addProduct", "addingProduct", "isEqual", "isLess",
+    "isLessThanOrEqualTo", "isTotallyOrdered",
+    # Encoder / Decoder and their containers (Codable)
+    "encode", "decode", "encodeIfPresent", "decodeIfPresent", "encodeNil",
+    "decodeNil", "container", "nestedContainer", "unkeyedContainer",
+    "singleValueContainer", "nestedUnkeyedContainer", "superEncoder",
+    "superDecoder",
+    # Unsafe pointers and raw buffers
+    "withMemoryRebound", "load", "storeBytes", "copyMemory", "initialize",
+    "deinitialize", "deallocate", "allocate", "assumingMemoryBound",
+    "bindMemory", "move", "moveInitialize", "copyBytes",
+    # Concurrency (shipped with the standard library): Task, TaskGroup,
+    # AsyncStream / AsyncThrowingStream and their continuations,
+    # CheckedContinuation / UnsafeContinuation
+    "cancel", "addTask", "addTaskUnlessCancelled", "waitForAll", "cancelAll",
+    "yield", "finish", "resume", "makeStream",
+    # KeyPath
+    "appending",
+})
+
+#: ADR-0064: whether this analyzer's tables say it screens the standard
+#: library's member names (``ImportScope.library_names_screened``), which lets
+#: the single-holder name linker bind an untyped receiver's call by its name.
+_LIBRARY_NAMES_SCREENED = True
+
+
+def _swift_import_scope(
+    tree: "tree_sitter.Tree", source: bytes, module: str, tree_modules: set[str],
+) -> ImportScope:
+    """The file's import table for the shared call resolution (ADR-0064).
+
+    A table of NAMESPACES whose own namespace is the file's module
+    (:class:`_SwiftModules`): every file of a module sees the others'
+    declarations with no import, and a module is no scope of another.
+    ``import Other`` brings in every name of ``Other`` (``add_open_wildcard``)
+    and ``import struct Other.T`` / ``import func Other.f`` the one
+    declaration (``add_named``), when ``Other`` is a module of the analysed
+    tree. An import of a library (``Foundation``, ``SwiftUI``, a package
+    dependency) is not recorded: nothing it names is declared in the tree; nor
+    is an import of a submodule (``import Darwin.C``), which no rule of
+    :class:`_SwiftModules` names. The standard library's ``Swift`` module,
+    imported implicitly, is not either.
+    """
+    scope = ImportScope(own_namespace=module, library_names_screened=_LIBRARY_NAMES_SCREENED)
+    for path, kind in _swift_imports(tree, source):
+        head, _, rest = path.partition(".")
+        if head not in tree_modules or head == module:
+            continue
+        if kind is not None and rest:
+            owner, _, name = path.rpartition(".")
+            scope.add_named(owner, name)
+        elif kind is None and not rest:
+            scope.add_open_wildcard(head)
+    return scope
 
 
 #: A name qualified by the standard library's module, ``Swift.Int``. A match
@@ -378,15 +675,13 @@ def _swift_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     and typealias the file declares, which keeps its name. No labels: a name
     before ``:`` in a Swift type is a dictionary's key type.
     """
-    bindings: list[tuple[str, str]] = []
+    bindings = [
+        (full.rsplit(".", 1)[-1], full) for full, kind in _swift_imports(tree, source)
+        if kind in _SWIFT_TYPE_IMPORT_KEYWORDS
+    ]
     declared = set()
     for node in iter_tree(tree.root_node):
-        if node.type == "import_declaration":
-            path = find_child_by_type(node, "identifier")
-            if path is not None and any(c.type in _SWIFT_TYPE_IMPORT_KEYWORDS for c in node.children):
-                full = node_text(path, source)
-                bindings.append((full.rsplit(".", 1)[-1], full))
-        elif node.type in ("class_declaration", "protocol_declaration", "typealias_declaration"):
+        if node.type in ("class_declaration", "protocol_declaration", "typealias_declaration"):
             name = node.child_by_field_name("name")
             if name is not None and name.type == "type_identifier":
                 declared.add(node_text(name, source))
@@ -724,8 +1019,9 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     The full chain is needed because a nearest-owner name (``Inner.go``) is
     shared by two nested ``class Inner`` in ``A`` and ``B``, a bare type name
     by every same-named type, and a type-only chain by two function-local
-    ``struct Inner``. The emitted ``qualified_name`` stays the type chain
-    (:func:`_make_swift_qualified_name`). An ``init`` / ``deinit`` hashes this
+    ``struct Inner``. The emitted ``qualified_name`` is the module and the
+    type chain (:func:`_make_swift_qualified_name`), and no stable id reads
+    it. An ``init`` / ``deinit`` hashes this
     chain too (:func:`_swift_lifecycle_symbol`).
 
     Every declaration that owns code is a label, by what identifies it among
@@ -851,11 +1147,12 @@ def _swift_chain(node: "tree_sitter.Node", source: bytes, name: str) -> str:
 def _make_swift_qualified_name(
     ancestors: list[str], name: str
 ) -> str:
-    """Build a Swift qualified name: ``Type1.Type2.symbol_name``.
+    """Build a Swift qualified name within its module: ``Type1.Type2.symbol_name``.
 
-    Swift has no source-level package concept (modules are at build level,
-    not in source), so qualified_name comprises only the type-ancestor
-    chain plus the symbol name.
+    Swift writes no module in the source (it is the build target), so this is
+    the type-ancestor chain plus the symbol name; the module the file belongs
+    to (:class:`_SwiftModules`) is put in front by
+    :func:`_extract_symbols_from_file`.
     """
     sep = separator_for_language("swift")  # "."
     parts: list[str] = list(ancestors)
@@ -1281,20 +1578,52 @@ def _swift_init_binding(
     return exact and not rest
 
 
-def _swift_owner_matches(init: Symbol, owner: str) -> bool:
-    """Whether ``init`` may belong to the type spelled ``owner`` (dotted, outermost first).
+def _no_module(path: str) -> str:
+    """The module of every file when no tree's modules are known: the unnamed one."""
+    return ""
+
+
+def _swift_type_chain(symbol: Symbol, module_of: Callable[[str], str]) -> str:
+    """``symbol``'s qualified name without its module (``Outer.Inner.go`` for
+    ``App.Outer.Inner.go``): the chain of types the source writes."""
+    qualified = symbol.qualified_name or symbol.name
+    module = module_of(symbol.path)
+    return qualified[len(module) + 1:] if module and qualified.startswith(f"{module}.") else qualified
+
+
+def _swift_owner_matches(init: Symbol, owner: str, module_of: Callable[[str], str]) -> bool:
+    """Whether ``init`` may belong to the type spelled ``owner`` (dotted, outermost
+    first, no module).
 
     WI-sogof. Inits are gathered by their owner's LAST name segment, so
     ``Outer.Inner`` and ``Other.Inner`` share a bucket. One is excluded when
     neither dotted owner is a suffix of the other: an ``extension Inner``
     (owner ``Inner``) may extend either, an init declared inside
-    ``Other.Inner`` is not ``Outer.Inner``'s.
+    ``Other.Inner`` is not ``Outer.Inner``'s. The init's module is not part of
+    the comparison (``module_of``): ``App.Inner`` written in an ``extension
+    Inner`` is not a suffix of ``Outer.Inner``, while ``Inner`` is.
     """
-    declared = (init.qualified_name or init.name).rsplit(".", 1)[0]
+    declared = _swift_type_chain(init, module_of).rsplit(".", 1)[0]
     return (
         declared == owner
         or declared.endswith("." + owner)
         or owner.endswith("." + declared)
+    )
+
+
+def _swift_extension_reaches(
+    init: Symbol, path: str, module_of: Callable[[str], str],
+    file_imports: dict[str, set[str]],
+) -> bool:
+    """Whether an ``init`` declared in an EXTENSION is seen from the file at
+    ``path`` (the type's own declaration, or, for a library type, the call):
+    the extension is in that file's module, or the extension's file imports
+    that module, or that file imports the extension's. An extension elsewhere
+    names some other type of that name, or one that file cannot see."""
+    module, own = module_of(path), module_of(init.path)
+    return (
+        own == module or module in file_imports.get(init.path, ())
+        or own in file_imports.get(path, ())
     )
 
 
@@ -1318,35 +1647,6 @@ def _swift_declaring_type(
         ):
             best = decl
     return best
-
-
-def _swift_labels_admit_call(
-    qualified_name: str,
-    call_labels: list[str | None],
-    label_sets: dict[str, list[tuple[str | None, ...]]],
-) -> bool:
-    """Whether ANY declaration of ``qualified_name`` admits a call with these labels.
-
-    INV-fatap. Swift identifies a method by its labels, so ``removeItem(at:)`` and
-    ``removeItem(atPath:)`` are different methods and a bare-name match is not
-    evidence of the callee. The question is asked of every OVERLOAD, not of the one
-    that survived ``local_symbols[Type.method]``: keyed by ``Type.method``
-    without labels, a second declaration overwrites the first, and refusing on
-    the survivor alone would withdraw the true binds to every other overload.
-
-    Refuses only on positive evidence -- a label the call supplies that no
-    declaration has. Everything else is admitted deliberately, because the
-    alternatives all lose true binds: a declaration with DEFAULTED parameters is
-    called with a subset of its labels, a trailing-closure call supplies no
-    ``value_arguments`` at all, and a name with no recorded labels has nothing to
-    compare.
-    """
-    declared = label_sets.get(qualified_name)
-    if not declared or not call_labels:
-        return True
-    return any(
-        all(label in candidate for label in call_labels) for candidate in declared
-    )
 
 
 def _extract_swift_signature(
@@ -1623,11 +1923,23 @@ def _extract_symbols_from_file(
     source: bytes,
     file_path: str,
     run_id: str,
+    module: str = "",
 ) -> FileAnalysis:
     """Extract symbols from a single Swift file, each type a stable id hashes
-    written through the file's imports (:func:`_swift_type_names`)."""
+    written through the file's imports (:func:`_swift_type_names`).
+
+    ``module``: the module the file is compiled into (:class:`_SwiftModules`),
+    written in front of every symbol's ``qualified_name`` (ADR-0064, batch 5d:
+    ``App.Outer.Inner.go``). It is in no stable id and no symbol id (both hash
+    ``Symbol.name`` and :func:`_swift_scope`), so it moves neither; ``""``, the
+    unnamed module, adds nothing.
+    """
     with resolving_type_names(_swift_type_names(tree, source)):
-        return _extract_parsed_symbols(tree, source, file_path, run_id)
+        analysis = _extract_parsed_symbols(tree, source, file_path, run_id)
+    if module:
+        for symbol in analysis.symbols:
+            symbol.qualified_name = f"{module}.{symbol.qualified_name or symbol.name}"
+    return analysis
 
 
 def _extract_parsed_symbols(
@@ -1721,7 +2033,13 @@ def _extract_parsed_symbols(
                     # INV-fatap: the labels a call must supply to reach THIS
                     # declaration. Carried as data rather than re-parsed from
                     # ``signature``, whose parameter types contain commas.
-                    meta={"arg_labels": _swift_parameter_labels(node, source)},
+                    # ADR-0064: and its parameters (ADR-0058's arity home),
+                    # by which the linkers keep the overloads that can take
+                    # the number of arguments a call writes.
+                    meta={
+                        "arg_labels": _swift_parameter_labels(node, source),
+                        "parameters": _swift_parameter_entries(node, source),
+                    },
                 )
                 analysis.add_symbol(symbol, node)
                 # Register by qualified name only (AMB-METHOD invariant).
@@ -2277,25 +2595,6 @@ def _swift_lifecycle_symbol(
     )
 
 
-def _static_member_on_instance(
-    receiver_hint: str, callee: Symbol, declared_names: set[str],
-) -> bool:
-    """True when ``callee`` is a ``static`` / ``class`` member but the receiver is an INSTANCE.
-
-    With ``let fileManager = FileManager.default`` typed,
-    ``fileManager.removeItem(at:)`` could bind by bare name to a test-only
-    ``static func removeItem(at:)`` in an extension of ``FileManager`` -- a
-    member an instance cannot call -- hiding the catalogued Foundation boundary
-    behind a resolved edge (INV-kotob). The receiver is an instance when it is a
-    declared variable or parameter, or spelled lowercase; a capitalised head
-    that is not declared (``FileManager.removeItem(atPath:)``) is the type
-    itself and may bind the static member.
-    """
-    if not any(m in ("static", "class") for m in (callee.modifiers or [])):
-        return False
-    return receiver_hint in declared_names or _swift_is_value_spelling(receiver_hint)
-
-
 def _swift_call_is_value_chain(call_node: "tree_sitter.Node", source: bytes) -> bool:
     """Is this call ``v.p.m()`` -- a member chain of 2+ hops on a VALUE head?
 
@@ -2399,6 +2698,18 @@ def _extract_call_target(
         return (receiver_parts[0], None, False)
 
     return ("", None, False)  # pragma: no cover
+
+
+def _swift_implicit_member(call: "tree_sitter.Node", source: bytes) -> str | None:
+    """The member an IMPLICIT member call names (``.make()``, ``.run { }``,
+    ``.init(x: 1)``: a ``prefix_expression`` of a ``.`` and a name), or
+    ``None`` for any other call. Its owner is the type the context expects,
+    which the call does not write."""
+    prefix = find_child_by_type(call, "prefix_expression")
+    if prefix is None or not prefix.children or prefix.children[0].type != ".":
+        return None
+    name = find_child_by_type(prefix, "simple_identifier")
+    return node_text(name, source) if name is not None else None
 
 
 def _swift_nav_receiver(
@@ -2862,14 +3173,14 @@ def _extract_edges_from_file(
     global_symbols: dict[str, Symbol],
     run_id: str,
     resolver: "NameResolver",
-    import_aliases: dict[str, str],
     method_return_type_registry: dict[str, str] | None = None,
     field_type_registry: dict[str, dict[str, str]] | None = None,
-    arg_label_sets: dict[str, list[tuple[str | None, ...]]] | None = None,
     file_symbols: "list[Symbol] | None" = None,
     initializers: dict[str, list[Symbol]] | None = None,
     type_decls: dict[str, list[Symbol]] | None = None,
     local_types: "set[str] | frozenset[str] | None" = None,
+    module_of: "Callable[[str], str] | None" = None,
+    file_imports: "dict[str, set[str]] | None" = None,
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -2888,7 +3199,11 @@ def _extract_edges_from_file(
     same-named types' inits apart. ``local_types`` (WI-kipof): the ids of every
     type of the run declared inside a function, closure or accessor -- never
     visible by name outside it, so never a construction's type unless this
-    file's lexical lookup reaches it.
+    file's lexical lookup reaches it. ``module_of``: the module of a file by
+    its path (:class:`_SwiftModules`; ``""`` for every file when not given),
+    and ``file_imports`` the modules each file imports: an ``init`` declared
+    in an extension is a candidate for a type of its own module or of a module
+    its file imports (:func:`_swift_extension_reaches`).
     """
     # Every declaration of this file, by position (INV-midag): ``local_symbols``
     # keeps ONE symbol per qualified name, and overloads share one.
@@ -2897,8 +3212,6 @@ def _extract_edges_from_file(
         else list({s.id: s for s in local_symbols.values()}.values()))
     if method_return_type_registry is None:
         method_return_type_registry = {}
-    if arg_label_sets is None:
-        arg_label_sets = {}
     if field_type_registry is None:
         field_type_registry = {}
     if initializers is None:
@@ -2907,6 +3220,10 @@ def _extract_edges_from_file(
         type_decls = {}
     if local_types is None:
         local_types = frozenset()
+    if module_of is None:
+        module_of = _no_module
+    if file_imports is None:
+        file_imports = {}
     _caller_path = str(file_path)
     edges: list[Edge] = []
     file_id = make_file_id("swift", str(file_path))
@@ -3088,11 +3405,11 @@ def _extract_edges_from_file(
                 return hit
         return None
 
-    def _type_of(name: str, n: "tree_sitter.Node") -> str | None:
-        # Swift's unqualified lookup order: the innermost visible local, then
-        # the enclosing type's members (and its bases'), then the file's
-        # globals. Members are kept apart from globals and looked up by the
-        # enclosing type, so type A's ``store`` never types B's (WI-tagir).
+    def _local_binding(name: str, n: "tree_sitter.Node") -> tuple[int, int, str | None] | None:
+        # The innermost LOCAL declaration of ``name`` visible at ``n`` (a
+        # local, a parameter, a closure parameter, a condition binding), or
+        # ``None``. WI-silos: the innermost visible binding DECIDES, typed or
+        # not.
         at = n.start_byte
         for key in _function_ancestors(n, through_errors=True):
             visible = [
@@ -3100,9 +3417,18 @@ def _extract_edges_from_file(
                 if b[0] <= at < b[1]
             ]
             if visible:
-                # WI-silos: the innermost visible binding DECIDES, and an
-                # untyped one answers "unknown" -- never the outer name's type.
-                return max(visible, key=lambda b: b[0])[2]
+                return max(visible, key=lambda b: b[0])
+        return None
+
+    def _type_of(name: str, n: "tree_sitter.Node") -> str | None:
+        # Swift's unqualified lookup order: the innermost visible local, then
+        # the enclosing type's members (and its bases'), then the file's
+        # globals. Members are kept apart from globals and looked up by the
+        # enclosing type, so type A's ``store`` never types B's (WI-tagir).
+        local = _local_binding(name, n)
+        if local is not None:
+            # An untyped local answers "unknown" -- never the outer name's type.
+            return local[2]
         enclosing = _enclosing_decl(n)
         if enclosing is not None:
             found, vtype = _member_lookup(enclosing[0], name, enclosing[1])
@@ -3141,59 +3467,59 @@ def _extract_edges_from_file(
         owner: str, call: "tree_sitter.Node", built: Symbol | None,
         delegating_from: Symbol | None = None,
     ) -> OverloadChoice | None:
-        # WI-sogof: the init of ``owner`` (dotted, outermost first) a
-        # construction runs, chosen by argument labels among EVERY init of
-        # the run (``initializers``).
-        # * When the TYPE is known (``built``), an init in the body of a
-        #   different declaration of that name is not its: a project may
-        #   declare many same-named types (vapor nests a ``Storage`` class in
-        #   each extension of ``Application``; a test target may declare a
-        #   ``Foo`` per file). An init in an extension
-        #   cannot be told apart that way and stays a candidate.
-        # * When it is not, an init in the body of a LOCAL type is not a
-        #   candidate: its type is visible only where the lexical lookup
-        #   would have found it (WI-kipof).
+        # WI-sogof: the init of the type ``built`` (spelled ``owner``, dotted,
+        # outermost first, no module) a construction runs, chosen by argument
+        # labels among that type's inits (``initializers``).
+        # * An init in the body of a different declaration of that name is
+        #   not its: a project may declare many same-named types (vapor nests
+        #   a ``Storage`` class in each extension of ``Application``; a test
+        #   target may declare a ``Foo`` per file). An init in an extension
+        #   is a candidate when the extension can reach the type
+        #   (``_swift_extension_reaches``: its module, or a module it imports).
+        # * ``built`` is ``None`` for a type the run does not DECLARE (Alamofire's
+        #   ``extension OperationQueue``): its candidates are the inits of the
+        #   extensions of it that the CALLER's module declares or imports, and
+        #   only an exact binding is evidence, since its own inits are unseen.
         # * A delegating ``self.init`` never runs the init it is in.
         # * An exact binding outranks one that needs defaults, as in Swift
-        #   (``_swift_init_binding``). A type the run does not DECLARE (an
-        #   extension of ``OperationQueue``) has initialisers nobody sees, so
-        #   only an exact binding is evidence there.
+        #   (``_swift_init_binding``).
         # Several in the deciding tier is core's ambiguous record
         # (``choose_overload``: the first by position, confidence 1/sqrt(N));
         # none -- a memberwise, inherited or library init, which has no
         # symbol -- is ``None`` and the caller falls back to its default
         # landing (the type, or an unresolved edge).
         args = _swift_call_arguments(call, source)
-        short = owner.rsplit(".", 1)[-1]
         exact: list[Symbol] = []
         loose: list[Symbol] = []
-        for init in initializers.get(short, ()):
-            if init is delegating_from or not _swift_owner_matches(init, owner):
+        for init in initializers.get(owner.rsplit(".", 1)[-1], ()):
+            if init is delegating_from or not _swift_owner_matches(init, owner, module_of):
                 continue
-            declared_in = (
-                _swift_declaring_type(init, type_decls)
-                if built is not None or local_types else None
-            )
-            if declared_in is not None and built is not None and declared_in.id != built.id:
+            declared_in = _swift_declaring_type(init, type_decls)
+            if declared_in is not None and (built is None or declared_in.id != built.id):
                 continue
-            # WI-kipof: with the type unknown, a LOCAL type's init is out of
-            # scope -- the lexical lookup would have named that type.
-            if declared_in is not None and built is None and declared_in.id in local_types:
+            if declared_in is None and not _swift_extension_reaches(
+                init, built.path if built is not None else _caller_path,
+                module_of, file_imports,
+            ):
                 continue
             binding = _swift_init_binding(init, args)
             if binding is not None:
                 (exact if binding else loose).append(init)
-        if short not in type_decls:
+        if built is None:
             loose = []
         if not exact and not loose:
             return None
         return choose_overload([exact, loose], None)
 
+    def _undeclared(owner: str) -> bool:
+        # A type the run declares no symbol for: a library's.
+        return owner.rsplit(".", 1)[-1] not in type_decls
+
     def _init_owner(call: "tree_sitter.Node") -> tuple[str | None, Symbol | None]:
         # WI-sogof: the type an explicit ``.init(...)`` constructs, and its
         # symbol when its POSITION gives one -- ``self.init`` / ``Self.init``
-        # the enclosing type (no symbol inside an extension: a name lookup
-        # there could be a different type of that name), ``super.init`` the
+        # the enclosing type (inside an extension, the extended type where
+        # this file declares it in view, ``_lexical_type``), ``super.init`` the
         # class's superclass (Swift writes it first), ``T.init`` /
         # ``Outer.T.init`` the type named -- with its symbol when this file
         # declares it where the call can see it (WI-kipof). A receiver that is
@@ -3204,10 +3530,16 @@ def _extract_edges_from_file(
             return None, None
         spelled = node_text(receiver, source)
         if receiver.type == "self_expression" or spelled == "Self":
-            return (
-                ".".join(_get_swift_type_ancestors(call, source)) or None,
-                enclosing_declared_symbol(call, decl_index, _SWIFT_TYPE_DECL_NODES),
-            )
+            owner = ".".join(_get_swift_type_ancestors(call, source)) or None
+            built = enclosing_declared_symbol(call, decl_index, _SWIFT_TYPE_DECL_NODES)
+            if built is None and owner is not None:
+                # In an ``extension``, which has no symbol: the type it
+                # extends, where this file declares it in view.
+                decl = call.parent
+                while decl is not None and decl.type not in _SWIFT_ID_TYPE_SCOPE_NODES:
+                    decl = decl.parent
+                built = _lexical_type(owner, decl) if decl is not None else None
+            return owner, built
         if receiver.type == "super_expression":
             decl = call.parent
             while decl is not None and decl.type != "class_declaration":
@@ -3234,16 +3566,15 @@ def _extract_edges_from_file(
     def _constructed(
         callee: Symbol, call: "tree_sitter.Node", score: float | None,
     ) -> tuple[Symbol, float | None, bool]:
-        # WI-sogof: a bare call that resolved to a TYPE is a construction; land
-        # it on the init that runs, else keep the type. Returns the callee, the
+        # WI-sogof: a bare call that resolved to a TYPE (both callers pass
+        # one) is a construction; land it on the init that runs, else keep the
+        # type. Returns the callee, the
         # edge's ADR-0039 ``resolution_score`` (the resolver's match quality
         # times an ambiguous choice's 1/sqrt(N); ``None`` = the pathway base)
         # and whether the init choice was ambiguous. The caller builds the meta
         # dict itself, with literal keys, so the meta-key gate can enumerate
         # them (a dict returned through a tuple is opaque to it).
-        if callee.kind not in _SWIFT_CONSTRUCTIBLE_KINDS:
-            return callee, score, False
-        choice = _choose_init(callee.qualified_name or callee.name, call, callee)
+        choice = _choose_init(_swift_type_chain(callee, module_of), call, callee)
         if choice is None or choice.symbol is None:
             return callee, score, False
         if not choice.ambiguous:
@@ -3299,7 +3630,7 @@ def _extract_edges_from_file(
             return sym
         visible = [
             t for t in type_decls.get(name, ())
-            if t.id not in local_types and (t.qualified_name or t.name) == t.name
+            if t.id not in local_types and _swift_type_chain(t, module_of) == t.name
         ]
         return visible[-1] if visible else None
 
@@ -3440,21 +3771,41 @@ def _extract_edges_from_file(
                 callee_name, receiver_hint, has_receiver = _extract_call_target(
                     node, source,
                 )
+                # ``.make()`` / ``.run { }``: a member of the type the context
+                # expects, which nothing here names.
+                _implicit = _swift_implicit_member(node, source)
+                if _implicit is not None:
+                    callee_name, has_receiver = _implicit, True
                 if callee_name:
                     resolved = False
+                    _line = node.start_point[0] + 1
+                    # Every stub says how many arguments the call writes, a
+                    # trailing closure one each (``overload_arity``: the
+                    # linkers keep the overloads that can take that many).
+                    _arg_count = len(_swift_call_arguments(node, source))
+                    # The type the call is written in, as the index of types
+                    # names it: an extension's ``Outer.Inner`` (or
+                    # ``Array<Int>``) is the type ``Inner`` (``Array``).
+                    _owner_type = (
+                        without_type_arguments(_enclosing_type).rsplit(".", 1)[-1]
+                        if _enclosing_type else None
+                    )
+                    _receiver = (
+                        _swift_nav_receiver(node, source)
+                        if has_receiver and _implicit is None else None
+                    )
 
                     # WI-sogof: ``T.init(...)`` / ``self.init(...)`` /
                     # ``super.init(...)`` run an init, chosen among the
-                    # type's by labels. ``T.init`` is never bound by its NAME
-                    # below: every init of ``T`` shares it, and the registry
-                    # keeps one. Unchosen, the receiver path's unresolved edge
-                    # stands.
-                    _is_init_call = has_receiver and callee_name == "init"
+                    # type's by labels -- where the call's POSITION gives the
+                    # type (``_init_owner``: the enclosing type's declaration,
+                    # its superclass or a ``T`` this file declares in view).
+                    # Any other ``.init`` is reported below.
+                    _is_init_call = has_receiver and callee_name == "init" and _implicit is None
                     _init_choice = None
                     _init_by = resolved_by.QUALIFIED  # ``T.init``: the type named
                     if _is_init_call:
                         _owner, _built = _init_owner(node)
-                        _receiver = _swift_nav_receiver(node, source)
                         if _receiver is not None and (
                             _receiver.type in ("self_expression", "super_expression")
                             or node_text(_receiver, source) == "Self"
@@ -3468,7 +3819,7 @@ def _extract_edges_from_file(
                                 if _receiver is not None and _receiver.type == "self_expression"
                                 else None
                             ),
-                        ) if _owner else None
+                        ) if _owner and (_built is not None or _undeclared(_owner)) else None
                     if _init_choice is not None and _init_choice.symbol is not None:
                         _init_meta: dict[str, str] = {"call_construct": "function"}
                         _init_score: float | None = None
@@ -3479,7 +3830,7 @@ def _extract_edges_from_file(
                             src=current_function.id,
                             dst=_init_choice.symbol.id,
                             edge_type="calls",
-                            line=node.start_point[0] + 1,
+                            line=_line,
                             evidence_type="ast_call",
                             resolution_score=_init_score,
                             origin=PASS_ID,
@@ -3489,150 +3840,70 @@ def _extract_edges_from_file(
                         ))
                         resolved = True
 
-                    # Try type-qualified resolution (receiver type tracking)
-                    if receiver_hint and not resolved and not _is_init_call:
-                        _hint_type = _type_of(receiver_hint, node)
-                        type_name = _hint_type or receiver_hint
-                        # A typed receiver; else the hint is the type named.
-                        _typed_by = (
-                            resolved_by.RECEIVER_TYPE if _hint_type
-                            else resolved_by.QUALIFIED
-                        )
-                        # WI-mofil: a declared type keeps its spelling
-                        # (``Result<Success, Failure>``); symbols are keyed by
-                        # the bare name, as the module slot strips it.
-                        qualified_name = f"{type_name.split('<', 1)[0]}.{callee_name}"
-                        # INV-fatap: a bare-name match is not evidence of the
-                        # callee. A project extension declaring
-                        # ``removeItem(atPath:)`` would capture
-                        # ``fileManager.removeItem(at:)`` -- a call it cannot
-                        # compile against -- hiding the catalogued Foundation
-                        # boundary behind a resolved edge.
-                        _labels_ok = _swift_labels_admit_call(
-                            qualified_name,
-                            _swift_call_argument_labels(node, source),
-                            arg_label_sets,
-                        )
-                        if (
-                            qualified_name in local_symbols
-                            and _labels_ok
-                            and not _static_member_on_instance(
-                                receiver_hint, local_symbols[qualified_name], declared_names,
-                            )
-                        ):
-                            callee = local_symbols[qualified_name]
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=_typed_by,
-                            ))
-                            resolved = True
-                        elif (
-                            qualified_name in global_symbols
-                            and _labels_ok
-                            and not _static_member_on_instance(
-                                receiver_hint, global_symbols[qualified_name], declared_names,
-                            )
-                        ):
-                            callee = global_symbols[qualified_name]
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=_typed_by,
-                            ))
-                            resolved = True
-
                     if not resolved and has_receiver:
-                        # INV-fahub (WI-votar): a method call `recv.m()` whose
-                        # receiver type could not be resolved MUST NOT fall
-                        # through to the bare short-name binds below and bind to
-                        # an arbitrary same-named internal def (``create``,
-                        # ``delete``, ``run``). Emit an honest
-                        # unresolved external edge instead, mirroring py.py:
-                        # `calls` / external-unresolved dst / `is_resolved=False`
-                        # / `evidence_type="ast_call"` (→ 0.40) /
-                        # `call_construct="method"`. Stamp `receiver_type_hint`
-                        # when the receiver's TYPE is known (its method just was
-                        # not found in-repo) so the shared inherited_calls linker
-                        # can recover it (Site-2 Step-1); an untyped/duck
-                        # receiver gets no hint (bias to unresolved). The linker
-                        # is the sole minter of the resolved edge (INV-nilud).
-                        # The guard is "there is a receiver", not "the
-                        # receiver has a NAME", so a nameless receiver
-                        # expression reaches this branch too -- which is the
-                        # branch's own purpose, and more true of a nameless
-                        # receiver rather than less: ``make().m()`` cannot be
-                        # a call on the enclosing type (INV-pirot).
-                        gate_meta: dict = {"call_construct": "method"}
-                        # WI-sulas: say the receiver is a member chain, so the
-                        # method-call-recovery linker does not read a class the
-                        # caller instantiates as this call's receiver (it would
-                        # guess ``router.middlewares.add`` into ``Router.add``).
-                        if receiver_hint is None and _swift_call_is_value_chain(node, source):
-                            gate_meta["receiver"] = "field_chain"
-                        receiver_type = (
-                            _type_of(receiver_hint, node) if receiver_hint else None
+                        # ADR-0064: a call on a receiver is REPORTED, with what
+                        # the call site says, and the linkers bind it (the
+                        # receiver's type through the caller's file's table,
+                        # the method on that type through its hierarchy):
+                        # * ``self.m()`` / ``Self.m()`` / ``super.m()``: the
+                        #   enclosing type (``enclosing_class``; the parent for
+                        #   ``super``, ``super_receiver``);
+                        # * ``T.m()`` with ``T`` a type's spelling and no
+                        #   variable of that name: the owner as written
+                        #   (``qualifier``) -- a type, or a module;
+                        # * a typed receiver -- a local, parameter or member
+                        #   (``_type_of``), the head of ``T.x.m()``, an
+                        #   expression the walker types -- its type
+                        #   (``receiver_type_hint``);
+                        # * anything else: nothing but the name, and
+                        #   ``stdlib_member_name`` when the standard library
+                        #   defines that name on its types (the screen).
+                        # INV-fahub (WI-votar): a method call never falls
+                        # through to a bare-name bind. ``call_construct`` is
+                        # ``"method"``: both taint gates read it (an untyped
+                        # method call matches no catalogued entry).
+                        _self_like = _receiver is not None and (
+                            _receiver.type in ("self_expression", "super_expression")
+                            or (receiver_hint == "Self" and _receiver.type == "simple_identifier")
                         )
+                        receiver_type = (
+                            _type_of(receiver_hint, node)
+                            if receiver_hint and not _self_like else None
+                        )
+                        _qualifier: str | None = None
                         # INV-kotob: the chain head ``FileManager`` in
                         # ``FileManager.default.fileExists(...)`` is the TYPE
                         # itself -- unless the file declares a variable of
-                        # that spelling (``let AF = Session.default``).
+                        # that spelling (``let AF = Session.default``). One
+                        # hop (``Kid.make()``) names the callee's OWNER.
                         if (
                             receiver_type is None
                             and receiver_hint
+                            and not _self_like
                             and _swift_is_type_spelling(receiver_hint)
                             and receiver_hint not in declared_names
                         ):
-                            receiver_type = receiver_hint
+                            if _receiver is not None and _receiver.type == "simple_identifier":
+                                _qualifier = receiver_hint
+                            else:
+                                receiver_type = receiver_hint
                         # WI-higob: the receiver is an EXPRESSION and names
                         # nothing -- ``store.session().resume()``,
                         # ``Store().session()``, ``(o as! FileManager).x()``,
                         # any of them under ``try`` / ``await``. The walker
-                        # types it as the SAME call one binding apart (``let s
-                        # = store.session(); s.resume()``) is typed, so a
-                        # catalogued sink matches in either spelling.
-                        # ``receiver_hint`` is None for exactly this family (a
-                        # nameless receiver still HAS a receiver, INV-pirot),
-                        # which is the gate.
-                        if receiver_type is None and receiver_hint is None:
+                        # types it as the SAME call one binding apart is.
+                        if receiver_type is None and receiver_hint is None and not (
+                            _self_like or _implicit is not None
+                        ):
                             receiver_type = _swift_receiver_expr_type(
-                                _swift_nav_receiver(node, source), source,
-                                _typing_at(node),
+                                _receiver, source, _typing_at(node),
                             )
-                        if receiver_type:
-                            gate_meta["receiver_type_hint"] = receiver_type
-                        # The structured dst_ref (WI-huzuv) survives suppression
-                        # (a module-qualified `HelpersModule.doWork()` keeps its
-                        # import-alias module); an untyped receiver yields no
-                        # module candidate at all, so taint's refusal to match
-                        # an untyped receiver against a catalogued entry
-                        # (INV-finoh) is preserved rather than widened
-                        # (INV-pirot: a receiver
-                        # EXPRESSION has no spelling and lands here too).
-                        # INV-kotob. The module is never ``receiver_hint`` --
-                        # the receiver's VARIABLE NAME: ``fm.fileExists`` would
-                        # ship ``dst_ref.module_path == "fm"``, a
-                        # present-but-wrong hint that every consumer refuses
-                        # outright, disagreeing with the dst id's ``external``
-                        # at the same site. One answer, written to both: the
-                        # receiver's TYPE when it is external (the catalogue keys
-                        # swift rows by bare type, ``FileManager``), an import
-                        # alias for a module-qualified call, else the ``external``
-                        # placeholder. A PROJECT type is a symbol, not a module;
-                        # it rides in ``receiver_type_hint`` only.
-                        _bare_type = receiver_type.split("<", 1)[0] if receiver_type else None
+                        # The stub's module slot (WI-huzuv, INV-kotob): the
+                        # receiver's TYPE when the run declares no type of
+                        # that name (the catalogue keys swift rows by bare
+                        # type, ``FileManager``), else ``external``. A PROJECT
+                        # type rides in the facts only.
+                        _bare_type = without_type_arguments(receiver_type or _qualifier or "")
                         _external_type = (
                             _bare_type
                             if _bare_type
@@ -3640,85 +3911,74 @@ def _extract_edges_from_file(
                             and _bare_type not in global_symbols
                             else None
                         )
-                        _module = _external_type or import_aliases.get(callee_name)
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=f"swift:{_module or 'external'}:0-0:{callee_name}:unresolved",
-                            edge_type="calls",
-                            line=node.start_point[0] + 1,
-                            evidence_type="ast_call",
-                            is_resolved=False,
-                            origin=PASS_ID,
-                            origin_run_id=run_id,
-                            meta=gate_meta,
-                            dst_ref=ExternalRef(
-                                lang="swift",
-                                module_path=_module,
-                                name=callee_name,
-                            ) if _module else None,
-                        ))
+                        _stub = make_unresolved_edge(
+                            "swift", current_function.id, callee_name, _line,
+                            PASS_ID, run_id,
+                            module_hint=_external_type or "external",
+                            call_construct="method",
+                            receiver_type_hint=receiver_type or None,
+                            qualifier=_qualifier,
+                            enclosing_class=_owner_type if _self_like else None,
+                            super_receiver=_self_like and _receiver is not None
+                            and _receiver.type == "super_expression",
+                            stdlib_member_name=(
+                                not (receiver_type or _qualifier or _self_like)
+                                and callee_name in _SWIFT_LIBRARY_MEMBER_NAMES
+                            ),
+                            argument_count=_arg_count,
+                        )
+                        # WI-sulas: say the receiver is a member chain, so the
+                        # method-call-recovery linker does not read a class the
+                        # caller instantiates as this call's receiver (it would
+                        # guess ``router.middlewares.add`` into ``Router.add``).
+                        if receiver_hint is None and _swift_call_is_value_chain(node, source):
+                            (_stub.meta or {})["receiver"] = "field_chain"
+                        edges.append(_stub)
                         resolved = True
 
                     # WI-kipof: a bare ``T(...)`` names the type its position
                     # sees -- the innermost block, type body or file of this
-                    # file declaring ``T`` -- before any name-keyed registry,
-                    # which keeps one ``T`` per name. A type local to a
-                    # function the call is not in is out of scope.
-                    _local_callee: Symbol | None = None
-                    _local_by = resolved_by.SAME_FILE
+                    # file declaring ``T`` -- and runs the init its labels
+                    # choose (``_constructed``).
                     if not resolved:
-                        _local_callee = local_symbols.get(callee_name)
-                        if _local_callee is not None and _local_callee.id in local_types:
-                            _local_callee = None
-                        _local_callee = (
-                            _lexical := _lexical_type(callee_name, node)
-                        ) or _local_callee
+                        _lexical = _lexical_type(callee_name, node)
                         if _lexical is not None:
-                            # The type the call's position sees.
-                            _local_by = resolved_by.LEXICAL_SCOPE
-                    if _local_callee is not None:
-                        # Swift keys ``local_symbols`` by full name (``Type.method``),
-                        # so a bare short name resolves here only to a same-file
-                        # top-level FUNCTION — never a class-member method (those go
-                        # through the resolver path below, which is INV-fahub-gated).
-                        # A free-function bind is legitimate (callable bare), so no
-                        # magnet gate is needed on this branch.
-                        callee, _score, _ambiguous = _constructed(
-                            _local_callee, node, None,
-                        )
-                        _meta: dict[str, str] = {"call_construct": "function"}
-                        if _ambiguous:
-                            _meta["resolution_quality"] = "ambiguous"
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=callee.id,
-                            edge_type="calls",
-                            line=node.start_point[0] + 1,
-                            evidence_type="ast_call",
-                            resolution_score=_score,
-                            origin=PASS_ID,
-                            origin_run_id=run_id,
-                            meta=_meta,
-                            resolved_by=_local_by,
-                        ))
-                        resolved = True
+                            callee, _score, _ambiguous = _constructed(_lexical, node, None)
+                            _meta: dict[str, str] = {"call_construct": "function"}
+                            if _ambiguous:
+                                _meta["resolution_quality"] = "ambiguous"
+                            edges.append(Edge.create(
+                                src=current_function.id,
+                                dst=callee.id,
+                                edge_type="calls",
+                                line=_line,
+                                evidence_type="ast_call",
+                                resolution_score=_score,
+                                origin=PASS_ID,
+                                origin_run_id=run_id,
+                                meta=_meta,
+                                resolved_by=resolved_by.LEXICAL_SCOPE,
+                            ))
+                            resolved = True
 
                     if not resolved:
-                        # Bare call only — a receiver call is gated above (which
-                        # sets resolved=True), so receiver_hint is None here.
-                        # Resolve by short name via the resolver, else emit an
-                        # honest external edge. INV-fahub: a bare call resolving
-                        # only to a DIFFERENT type's method on weak short-name
-                        # evidence is a magnet — defer to Site-1 (enclosing_class).
-                        path_hint = import_aliases.get(callee_name)
-                        lookup_result = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
+                        # A bare ``T(...)`` naming a type this file does not
+                        # declare in view. NOT ADOPTED (ADR-0064, batch 5d):
+                        # the shared lookup binds a bare call to a TYPE only
+                        # for the languages in ``inherited_calls``'
+                        # ``_BARE_CALL_MAY_NAME_A_TYPE`` (Kotlin), so the
+                        # construction is still found by the resolver's name
+                        # lookup, as before the pass, and only a TYPE it finds
+                        # is bound here. A function or method it finds is not:
+                        # the call is reported below.
+                        lookup_result = resolver.lookup(callee_name, caller_path=_caller_path)
                         # WI-kipof: never another function's local type.
                         _sym = _visible_global_type(lookup_result.symbol, callee_name)
-                        _defer = (_sym is not None and defer_bare_method_call(
-                            _sym.kind, _sym.name,
-                            lookup_result.match_type, _enclosing_type,
-                        )) or defer_unresolved_tie(lookup_result)
-                        if lookup_result.found and _sym is not None and not _defer:
+                        if (
+                            lookup_result.found and _sym is not None
+                            and _sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS
+                            and not defer_unresolved_tie(lookup_result)
+                        ):
                             _callee, _score, _ambiguous = _constructed(
                                 _sym, node, lookup_result.confidence,
                             )
@@ -3729,7 +3989,7 @@ def _extract_edges_from_file(
                                 src=current_function.id,
                                 dst=_callee.id,
                                 edge_type="calls",
-                                line=node.start_point[0] + 1,
+                                line=_line,
                                 evidence_type="ast_call",
                                 resolution_score=_score,
                                 origin=PASS_ID,
@@ -3737,24 +3997,30 @@ def _extract_edges_from_file(
                                 meta=_meta,
                                 # A local type the lookup found is swapped for
                                 # the last top-level type of the name: ``name``.
-                                resolved_by=resolved_by_for_bare_call(
-                                    _sym.kind, _sym.name,
+                                resolved_by=(
                                     lookup_result.resolved_by
                                     if _sym is lookup_result.symbol
-                                    else resolved_by.NAME,
-                                    _enclosing_type,
+                                    else resolved_by.NAME
                                 ),
                             ))
                         else:
+                            # ADR-0064: a bare call is reported; the linkers
+                            # look it up from the caller's place -- the
+                            # enclosing type's members and its ancestors
+                            # (``enclosing_class``), then the module's and the
+                            # imported modules' functions (the file's table).
+                            # A call of a LOCAL value (``{ send in send(.a) }``,
+                            # a closure parameter or a ``let``) is no member's
+                            # call: the local shadows every member, and the
+                            # stub says nothing of the enclosing type.
                             edges.append(make_unresolved_edge(
                                 "swift", current_function.id, callee_name,
-                                node.start_point[0] + 1, PASS_ID, run_id,
-                                module_hint=path_hint or "external",
-                                dst_ref=(
-                                    ExternalRef(lang="swift", module_path=path_hint, name=callee_name)
-                                    if path_hint else None
+                                _line, PASS_ID, run_id,
+                                enclosing_class=(
+                                    None if _local_binding(callee_name, node) is not None
+                                    else _owner_type
                                 ),
-                                enclosing_class=_enclosing_type,
+                                argument_count=_arg_count,
                             ))
 
         # Function references in non-call contexts (INV-dinur).
@@ -4456,17 +4722,14 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     def __init__(self) -> None:
         super().__init__()
         self._pending_route_symbols: list[Symbol] = []
-        #: INV-fatap: ``Type.method`` -> every overload's argument-label tuple.
-        #: Filled in :meth:`register_symbol`, read in Pass 2, and cleared in
-        #: :meth:`post_process` so a second analysis in the same process does not
-        #: inherit the first one's declarations (the base clears its own
-        #: registries for the same reason).
-        self._arg_label_sets: dict[str, list[tuple[str | None, ...]]] = {}
         #: WI-sogof: every ``init`` of the run, by its owner's LAST name segment
         #: (``Inner`` for ``Outer.Inner.init``). ``global_symbols`` keeps one
         #: symbol per name and every init of a type is named ``Type.init``, so
-        #: the construction chooser needs them all from here. Same lifecycle as
-        #: ``_arg_label_sets``.
+        #: the construction chooser needs them all from here. Filled in
+        #: :meth:`register_symbol`, read in Pass 2, and cleared in
+        #: :meth:`post_process` so a second analysis in the same process does
+        #: not inherit the first one's declarations (the base clears its own
+        #: registries for the same reason).
         self._initializers: dict[str, list[Symbol]] = {}
         #: ... and every nominal TYPE, by name, so an init can be traced to the
         #: declaration whose body holds it (``_swift_declaring_type``).
@@ -4475,13 +4738,45 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         #: closure or accessor), which no name lookup outside that body may
         #: answer with. Filled in Pass 1, where the declaration nodes are.
         self._local_types: set[str] = set()
+        #: ADR-0064: the module of every file (``_SwiftModules``, set by
+        #: :meth:`analyze` for its tree), each file's import table, and the
+        #: modules each file imports (read in Pass 1, for an ``init`` declared
+        #: in an extension). Cleared by :meth:`analyze` when the run ends.
+        self._modules: _SwiftModules | None = None
+        self._import_scopes: dict[str, ImportScope] = {}
+        self._file_imports: dict[str, set[str]] = {}
+
+    def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
+        """The base two-pass analysis, with each file's module found by
+        :class:`_SwiftModules` and every file's import table in the result
+        (``AnalysisResult.import_scopes``): a file with no ``import`` has an
+        empty one, which still tells the linkers that this file's calls are
+        reported for them to resolve."""
+        self._modules = _SwiftModules(repo_root)
+        try:
+            result = super().analyze(repo_root, max_files)
+            result.import_scopes = dict(self._import_scopes)
+        finally:
+            self._modules = None
+            self._import_scopes = {}
+            self._file_imports = {}
+        return result
+
+    def _module(self, rel_path: str) -> str:
+        """The module of the file at ``rel_path``; ``""`` outside :meth:`analyze`."""
+        return self._modules.module(rel_path) if self._modules is not None else ""
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract functions, classes, structs, protocols, enums from a Swift file."""
-        analysis = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        analysis = _extract_symbols_from_file(
+            tree, source, rel_path, run.execution_id, self._module(rel_path),
+        )
+        self._file_imports[rel_path] = {
+            path for path, kind in _swift_imports(tree, source) if kind is None
+        }
         for sym in analysis.symbols:
             node = analysis.node_for_symbol.get(sym.id)
             if (
@@ -4492,30 +4787,16 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
                 self._local_types.add(sym.id)
         return analysis
 
-    def get_import_aliases(
-        self, tree: "tree_sitter.Tree", source: bytes,
-    ) -> dict[str, str]:
-        """Extract Swift import hints for disambiguation."""
-        return _extract_import_hints(tree, source)
-
     def register_symbol(
         self, symbol: Symbol, global_symbols: dict,
     ) -> None:
-        """Register symbol by qualified name only.
+        """Register symbol by its name (``Type.method``; a type by its bare name).
 
-        The ``NameResolver`` suffix index handles short-name lookups.
-
-        INV-fatap: this is also the one place every OVERLOAD is still visible.
-        The base calls it for every symbol of every file before Pass 2, and the
-        line below then overwrites by ``Type.method`` -- so by Pass 2 the label
-        sets of all but one declaration are gone. Accumulating them here lets the
-        label check ask "does ANY overload admit this call" rather than only
-        asking about whichever one survived, which would withdraw the true
-        binds to every other overload.
+        The ``NameResolver`` suffix index handles short-name lookups. This is
+        also the one place every init and every type of the run is still
+        visible: the line below overwrites by name, so the construction
+        chooser's tables are filled here.
         """
-        labels = (symbol.meta or {}).get("arg_labels")
-        if labels is not None:
-            self._arg_label_sets.setdefault(symbol.name, []).append(tuple(labels))
         if symbol.kind == "constructor":
             owner = symbol.name.rsplit(".", 1)[0]
             self._initializers.setdefault(owner.rsplit(".", 1)[-1], []).append(symbol)
@@ -4530,13 +4811,19 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         run: "AnalysisRun", import_aliases: dict[str, str],
         resolver: "NameResolver",
     ) -> list[Edge]:
-        """Extract call and import edges from a Swift file."""
+        """Extract call and import edges from a Swift file, and its import
+        table (:func:`_swift_import_scope`) for the linkers."""
+        modules = self._modules.module_of if self._modules is not None else {}
+        self._import_scopes[rel_path] = _swift_import_scope(
+            tree, source, self._module(rel_path), {m for m in modules.values() if m},
+        )
         return _extract_edges_from_file(
             tree, source, rel_path,
             local_symbols, global_symbols,
-            run.execution_id, resolver, import_aliases,
+            run.execution_id, resolver,
+            module_of=self._module,
+            file_imports=self._file_imports,
             method_return_type_registry=self._method_return_type_registry,
-            arg_label_sets=self._arg_label_sets,
             field_type_registry=self._field_type_registry,
             file_symbols=self.file_symbols(local_symbols),
             initializers=self._initializers,
@@ -4567,7 +4854,6 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         # must not survive into the next repository's analysis (the base clears
         # its field / return-type registries at the same point, for the same
         # reason).
-        self._arg_label_sets = {}
         self._initializers = {}
         self._type_decls = {}
         self._local_types = set()

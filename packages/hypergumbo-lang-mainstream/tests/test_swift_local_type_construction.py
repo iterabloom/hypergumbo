@@ -193,7 +193,12 @@ def test_a_local_type_never_answers_for_a_type_of_another_file(
     calls = _calls(symbols, edges)
     assert calls[("shadowing", 3)] == ["Shadow.init@m.swift:2"]
     assert calls[("elsewhere", 6)] == [f"Shadow.init@{other_file}:2"]
-    assert calls[("elsewhere", 7)] == [f"Shadow.init@{other_file}:2"]
+    # ADR-0064 (batch 5d): ``Shadow.init`` names a type no position of this
+    # file gives, so the analyzer chooses no init among the run's; it reports
+    # the call with its owner as written, and no linker chooses an init.
+    assert calls[("elsewhere", 7)] == ["swift:external:0-0:init:unresolved"]
+    stub = next(e for e in edges if e.line == 7 and e.edge_type == "calls")
+    assert (stub.meta or {}).get("qualifier") == "Shadow"
 
 
 def test_a_local_type_is_not_reached_from_outside_its_function(tmp_path: Path) -> None:

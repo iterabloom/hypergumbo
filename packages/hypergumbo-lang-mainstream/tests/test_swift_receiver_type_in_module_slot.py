@@ -197,4 +197,11 @@ class TestInstanceNeverBindsAStaticMember:
         assert len(hits) == 2, [e.dst for e in hits]
         by_line = {e.line: e for e in hits}
         assert by_line[4].dst == "swift:FileManager:0-0:removeItem:unresolved", by_line[4].dst
-        assert by_line[5].is_resolved and by_line[5].dst.endswith(":FileManager.removeItem:method")
+        # ADR-0064 (batch 5d): ``FileManager.removeItem(at:)`` names its owner,
+        # and is reported so; the linkers know no owner for a member of an
+        # extension of a type the repository does not declare, so it stays
+        # open (before the batch the analyzer bound it by the key
+        # ``FileManager.removeItem``).
+        assert by_line[5].is_resolved is False
+        assert by_line[5].dst == "swift:FileManager:0-0:removeItem:unresolved"
+        assert (by_line[5].meta or {}).get("qualifier") == "FileManager"

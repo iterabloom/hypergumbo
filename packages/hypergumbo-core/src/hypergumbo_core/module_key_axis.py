@@ -164,20 +164,6 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
             EmissionSite(
                 path=(
                     "packages/hypergumbo-lang-mainstream/src/"
-                    "hypergumbo_lang_mainstream/swift.py"
-                ),
-                line=3754,
-                anchor="module_path=path_hint",
-                note=(
-                    "The CORRECT shape, kept as the contrast case: the hint "
-                    "is an import alias alone, and the ExternalRef is "
-                    "withheld entirely when it is absent rather than being "
-                    "filled with something else."
-                ),
-            ),
-            EmissionSite(
-                path=(
-                    "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/bash.py"
                 ),
                 line=1591,
@@ -257,8 +243,8 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/swift.py"
                 ),
-                line=3643,
-                anchor="_module = _external_type or import_aliases.get(callee_name)",
+                line=3917,
+                anchor='module_hint=_external_type or "external",',
                 note=(
                     "WAS the conflation in its purest form, and the single "
                     "best evidence for this axis: until PR #757 one fallback "
@@ -269,8 +255,10 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "one produced it. INV-kotob (satisfied 2026-09-04) cut "
                     "the variable clause: the slot now carries an external "
                     "TYPE or an import alias, else the sentinel, and a "
-                    "project type rides in receiver_type_hint only. The site "
-                    "is kept as the historical anchor of the notion."
+                    "project type rides in receiver_type_hint only. ADR-0064 "
+                    "(batch 5d) cut the import alias: an external TYPE, else "
+                    "the sentinel. The site is kept as the historical anchor "
+                    "of the notion."
                 ),
             ),
         ),

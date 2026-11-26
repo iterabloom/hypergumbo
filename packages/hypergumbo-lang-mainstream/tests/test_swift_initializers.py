@@ -106,6 +106,11 @@ def _calls(result, by_id) -> list[tuple[int, str, str, int | None]]:
     return sorted(out)
 
 
+def _stub(name: str) -> str:
+    """The dst of the stub a reported call to ``name`` makes."""
+    return f"swift:external:0-0:{name}:unresolved"
+
+
 def _at(calls, line: int) -> list[tuple[int, str, str, int | None]]:
     return [c for c in calls if c[0] == line]
 
@@ -174,12 +179,14 @@ class TestBodiesAnchorOnTheirDeclaration:
     def test_init_deinit_and_observer_calls(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": _NODE})
         calls = _calls(result, by_id)
-        assert _at(calls, 8) == [(8, "Node.init", "helper", 1)]
-        assert _at(calls, 17) == [(17, "Node.deinit", "helper2", 2)]
-        assert _at(calls, 20) == [(20, "Node.watched", "helper", 1)]
-        assert _at(calls, 21) == [(21, "Node.watched", "helper2", 2)]
+        # ADR-0064 (batch 5d): a bare call is reported (the shared linkers
+        # bind it to the module's function); what is pinned here is its SOURCE.
+        assert _at(calls, 8) == [(8, "Node.init", _stub("helper"), None)]
+        assert _at(calls, 17) == [(17, "Node.deinit", _stub("helper2"), None)]
+        assert _at(calls, 20) == [(20, "Node.watched", _stub("helper"), None)]
+        assert _at(calls, 21) == [(21, "Node.watched", _stub("helper2"), None)]
         # INV-bamij's choice stands for the property's INITIALISER.
-        assert _at(calls, 19) == [(19, "Node", "helper", 1)]
+        assert _at(calls, 19) == [(19, "Node", _stub("helper"), None)]
         # And the source really holds the call (INV-midag): containment.
         for e in result.edges:
             if e.edge_type == "calls" and e.src in by_id:
@@ -189,7 +196,7 @@ class TestBodiesAnchorOnTheirDeclaration:
     def test_no_call_is_anchored_on_the_class(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": _NODE})
         on_class = [c for c in _calls(result, by_id) if c[1] in ("Node", "Sub")]
-        assert on_class == [(19, "Node", "helper", 1)]
+        assert on_class == [(19, "Node", _stub("helper"), None)]
 
     def test_top_level_observer_anchors_on_the_variable(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
@@ -198,7 +205,7 @@ var level: Int = 0 {
     didSet { ping() }
 }
 """})
-        assert _at(_calls(result, by_id), 3) == [(3, "level", "ping", 1)]
+        assert _at(_calls(result, by_id), 3) == [(3, "level", _stub("ping"), None)]
 
 
 class TestConstructionLandsOnTheInit:

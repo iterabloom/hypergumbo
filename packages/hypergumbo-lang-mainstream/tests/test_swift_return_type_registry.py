@@ -133,7 +133,7 @@ class TestLibraryRowsFeedTheSameDict:
         analysis = m._extract_symbols_from_file(tree, source, "app.swift", "run")
         edges = m._extract_edges_from_file(
             tree, source, "app.swift", analysis.symbol_by_name, {}, "run",
-            NameResolver({}), {},
+            NameResolver({}),
             method_return_type_registry={"Foo.build": "URLSession"},
         )
         assert _call(edges, "dataTask").dst == "swift:URLSession:0-0:dataTask:unresolved"
@@ -322,7 +322,7 @@ class TestRegistryEdges:
         tree = parser.parse(source)
         analysis = m._extract_symbols_from_file(tree, source, "app.swift", "run")
         edges = m._extract_edges_from_file(
-            tree, source, "app.swift", analysis.symbol_by_name, {}, "run", NameResolver({}), {},
+            tree, source, "app.swift", analysis.symbol_by_name, {}, "run", NameResolver({}),
         )
         assert _call(edges, "dataTask").dst == "swift:external:0-0:dataTask:unresolved"
 

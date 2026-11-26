@@ -1,25 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""WI-hirol: every route by which swift.py binds a ``calls`` edge states its mark.
+"""WI-hirol: every route by which a Swift ``calls`` edge is bound states its mark.
 
 ``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). One fixture tree holds one caller per
-route; each test finds that caller's edge (it must exist) and pins the value:
+route; each test finds that caller's edge (it must exist) and pins the value.
+Since ADR-0064's batch 5d most of them are bound by the shared linkers from
+the analyzer's call facts (``_swift_linked.analyze_and_link``):
 
-- ``Widget.init(...)`` chosen within the type the call names: ``qualified``;
-  ``self.init`` / ``super.init``: ``own_type``;
+- ``Widget.init(...)`` chosen within the type the call names, which this file
+  declares in view: ``qualified``; ``self.init`` / ``super.init``: ``own_type``
+  (the analyzer);
 - ``w.draw()`` on a typed receiver (this file's or another's): ``receiver_type``;
-  ``Tool.helper()`` on a type the call names: ``qualified``;
-- a bare ``Widget(...)`` the call's position sees: ``lexical_scope``; a bare
-  free function in the file's table: ``same_file``;
-- a bare name through the resolver: ``name``, or ``own_type`` when it is a
-  method of the enclosing type (Swift's implicit ``self``).
+  ``Tool.helper()`` on a type the call names: ``qualified`` (the linkers);
+- a bare ``Widget(...)`` the call's position sees: ``lexical_scope`` (the
+  analyzer); a bare ``Gadget()`` it does not see: ``name`` (the resolver's
+  lookup, kept for constructions: the shared lookup does not bind a bare call
+  to a Swift type);
+- a bare function of the caller's module: ``same_module``; a bare call of a
+  method of the enclosing type (Swift's implicit ``self``): ``own_type`` (the
+  linkers).
 """
 
 from __future__ import annotations
 
 import pytest
 
-from hypergumbo_lang_mainstream.swift import analyze_swift
+from _swift_linked import analyze_and_link
 
 _FILES = {
     'Sources/a.swift': (
@@ -68,7 +74,7 @@ def analysis(tmp_path_factory: pytest.TempPathFactory):
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    return analyze_swift(repo)
+    return analyze_and_link(repo)
 
 
 @pytest.mark.parametrize(("caller", "callee", "mark"), [
@@ -79,8 +85,8 @@ def analysis(tmp_path_factory: pytest.TempPathFactory):
     ("callTypedFar", "Gadget.spin", "receiver_type"),
     ("callStatic", "Tool.helper", "qualified"),
     ("callConstruct", "Widget.init", "lexical_scope"),
-    ("callBare", "helper", "same_file"),
-    ("callFar", "farFunction", "name"),
+    ("callBare", "helper", "same_module"),
+    ("callFar", "farFunction", "same_module"),
     ("callTypedFar", "Gadget", "name"),
     ("Widget.redraw", "Widget.draw", "own_type"),
     ("Widget.farOwn", "Widget.polish", "own_type"),
