@@ -91,8 +91,8 @@ SHAPES = [shape for shape, _, _ in fx.SHAPES]
 #: THE ONE-FILE LAYOUT. language -> cells, in the order of ``SHAPES``:
 #: var, chain, ctor, inherited, amb_ext, amb_param, import, scope_own, scope_ext, qual.
 MATRIX: dict[str, tuple[str, ...]] = {
-    "cpp": ("unresolved", "unresolved", "right", "right", "unresolved", "n/a", "order:right/decoy", "right",
-            "unresolved", "order:right/decoy"),
+    "cpp": ("unresolved", "unresolved", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
+            "right"),
     "csharp": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "go": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
            "n/a"),
@@ -126,8 +126,8 @@ MATRIX: dict[str, tuple[str, ...]] = {
 
 #: ONE CLASS PER FILE, the same shapes.
 MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
-    "cpp": ("unresolved", "unresolved", "right", "right", "unresolved", "n/a", "order:right/decoy", "right",
-            "unresolved", "order:right/decoy"),
+    "cpp": ("unresolved", "unresolved", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
+            "right"),
     "csharp": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "go": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
            "n/a"),
@@ -162,7 +162,8 @@ MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
 #: The resolution marks (``meta["resolved_by"]``) on the resolved edges behind each cell of ``MATRIX``,
 #: over its four arms; ``-`` where no edge was resolved.
 MARKS: dict[str, tuple[str, ...]] = {
-    "cpp": ("-", "-", "receiver_type", "receiver_type", "-", "-", "name", "receiver_type", "-", "name"),
+    "cpp": ("-", "-", "receiver_type", "receiver_type", "-", "-", "same_module", "receiver_type", "-",
+            "same_module"),
     "csharp": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
                "receiver_type", "-", "qualified"),
     "go": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
@@ -194,7 +195,8 @@ MARKS: dict[str, tuple[str, ...]] = {
 
 #: The same for ``MATRIX_SPLIT``.
 MARKS_SPLIT: dict[str, tuple[str, ...]] = {
-    "cpp": ("-", "-", "receiver_type", "receiver_type", "-", "-", "name", "receiver_type", "-", "name"),
+    "cpp": ("-", "-", "receiver_type", "receiver_type", "-", "-", "same_module", "receiver_type", "-",
+            "same_module"),
     "csharp": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
                "receiver_type", "-", "qualified"),
     "go": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
@@ -239,7 +241,6 @@ TABLES = {"one_file": (MATRIX, MARKS), "split": (MATRIX_SPLIT, MARKS_SPLIT)}
 #: they do ``amb_ext``, so that cell cannot show whether a variable's type
 #: crosses functions there: ``test_var_types_per_function.py`` does.
 GUESSES: dict[tuple[str, str], str] = {
-    **{("cpp", shape): "WI-joniz" for shape in ("import", "qual")},
 }
 
 #: Declarations of the program an analyzer emits no symbol for. Objective-C: a
