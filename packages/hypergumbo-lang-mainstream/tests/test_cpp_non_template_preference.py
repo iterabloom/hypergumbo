@@ -17,9 +17,26 @@ Reduced from sherpa-onnx's keyword-spotter-transducer-impl.h, where
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+
+def _linked_lines(repo: Path, edge_type: str, line: int) -> list[tuple[str, int]]:
+    """(kind, first line) of each resolved ``edge_type`` target at ``line``
+    once the shared linkers have run (ADR-0064)."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return sorted(
+        (nodes[e["dst"]]["kind"], nodes[e["dst"]]["span"]["start_line"])
+        for e in data["edges"]
+        if e["type"] == edge_type and e.get("is_resolved") and e.get("line") == line
+        and e["dst"] in nodes
+    )
 
 
 def _targets(result, line: int) -> list[tuple[int, object]]:
@@ -165,13 +182,21 @@ def _walk(node):
 
 
 def test_free_functions_follow_the_same_rule(tmp_path: Path) -> None:
+    """A free call is no longer chosen here: it is reported with its argument
+    count (ADR-0064) and the shared lookup binds the function its name means,
+    taking overloads of one declared name as one (the first by position: the
+    tie-breaker for a non-template is not the shared layer's)."""
     (tmp_path / "a.cpp").write_text("""\
 void put(double d) {}
 template <class T> void put(T t) {}
 void use() { put(1); }
 """)
     result = analyze_cpp(tmp_path)
-    assert _targets(result, 3) == [(1, "ambiguous")]
+    (stub,) = [e for e in result.edges if e.edge_type == "calls" and e.line == 3]
+    assert (stub.is_resolved, stub.meta["callee_name"], stub.meta["argument_count"]) == (
+        False, "put", 1,
+    )
+    assert _linked_lines(tmp_path, "calls", 3) == [("function", 1)]
 
 
 def test_an_ambiguous_constructor_choice_reaches_every_constructor(
@@ -187,9 +212,4 @@ struct Box {
 };
 void build() { Box b(1); }
 """)
-    result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    assert {
-        (by_id[e.dst].kind, by_id[e.dst].span.start_line) for e in result.edges
-        if e.edge_type == "instantiates" and e.line == 5 and e.dst in by_id
-    } == {("struct", 1)}
+    assert _linked_lines(tmp_path, "instantiates", 5) == [("struct", 1)]

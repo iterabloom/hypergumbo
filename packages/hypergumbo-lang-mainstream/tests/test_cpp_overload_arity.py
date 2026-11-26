@@ -11,13 +11,45 @@ Each test asserts REACH (an edge exists at the call line) before asserting
 which definition it reaches, and every fixture puts the WRONG overload where
 the name-keyed view would pick it (registered last), so a name-keyed choice
 fails.
+
+Since ADR-0064 a FREE function's call is reported with its argument count
+(``argument_count``) and the shared lookup chooses among the overloads of the
+declared name it means (``overload_arity.best_by_arity``); the analyzer still
+chooses among its own class's members it defines (``own_member``). The free
+cases run the whole pipeline (``_linked_at``).
 """
 from __future__ import annotations
 
-import math
+import json
 from pathlib import Path
 
+from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+
+def _linked_at(repo: Path, line: int, edge_type: str = "calls") -> list[tuple[str, int, str]]:
+    """(dst name, dst start line, dst file) per resolved ``edge_type`` edge at
+    ``line`` once the shared linkers have run."""
+    out = repo.parent / f"{repo.name}.map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return sorted(
+        (nodes[e["dst"]]["name"], nodes[e["dst"]]["span"]["start_line"],
+         Path(nodes[e["dst"]]["path"]).name)
+        for e in data["edges"]
+        if e["type"] == edge_type and e.get("is_resolved") and e.get("line") == line
+        and e["dst"] in nodes
+    )
+
+
+def _stub_at(result, line: int):
+    """The one unresolved ``calls`` edge the analyzer reports at ``line``."""
+    (stub,) = [
+        e for e in result.edges
+        if e.edge_type == "calls" and e.line == line and not e.is_resolved
+    ]
+    return stub
 
 
 def _calls_at(result, line: int) -> list[tuple[str, int, object, float]]:
@@ -101,7 +133,9 @@ void T::h() {
 
 def test_same_arity_overloads_are_an_ambiguous_record(tmp_path: Path) -> None:
     """``put(int)`` and ``put(double)`` both take one argument: arity cannot
-    decide, and the edge says so instead of reading as a certain bind."""
+    decide. The call is reported with its count; the shared lookup takes the
+    overloads of one declared name as one and binds the first that takes it
+    (no ambiguity record: that was this analyzer's own choice)."""
     (tmp_path / "a.cpp").write_text("""\
 void put(int x) { }
 void put(double x) { }
@@ -110,14 +144,8 @@ void run() {
   put(1);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 5)
-    assert len(calls) == 1, calls  # reach, and one record
-    name, start, quality, confidence = calls[0]
-    assert name == "put" and start in (1, 2), calls
-    assert quality == "ambiguous", calls
-    # ADR-0039 ruling 6: the 1/sqrt(2) choice grade interpolates in the
-    # ast_call band [0.40, 0.85].
-    assert abs(confidence - (0.40 + 0.45 / math.sqrt(2))) < 1e-6, calls
+    assert _stub_at(analyze_cpp(tmp_path), 5).meta["argument_count"] == 1
+    assert _linked_at(tmp_path, 5) == [("put", 1, "a.cpp")]
 
 
 def test_a_variadic_overload_admits_any_longer_call(tmp_path: Path) -> None:
@@ -130,8 +158,9 @@ void run() {
 }
 """)
     result = analyze_cpp(tmp_path)
-    assert [(n, s) for n, s, _, _ in _calls_at(result, 4)] == [("log", 1)]
-    assert [(n, s) for n, s, _, _ in _calls_at(result, 5)] == [("log", 2)]
+    assert [_stub_at(result, line).meta["argument_count"] for line in (4, 5)] == [3, 0]
+    assert _linked_at(tmp_path, 4) == [("log", 1, "a.cpp")]
+    assert _linked_at(tmp_path, 5) == [("log", 2, "a.cpp")]
     assert _params(result, "log", 1)[-1] == {
         "name": "...", "type": None, "default": False, "variadic": True,
     }
@@ -139,7 +168,8 @@ void run() {
 
 def test_a_parameter_pack_call_has_no_known_arity(tmp_path: Path) -> None:
     """``f(args...)`` passes an unknown number of arguments, so arity decides
-    nothing: both overloads stay candidates and the record says ambiguous."""
+    nothing: the stub states no count, and every overload stays a candidate
+    of the shared lookup."""
     (tmp_path / "a.cpp").write_text("""\
 void f(int a) { }
 void f(int a, int b) { }
@@ -147,8 +177,9 @@ template <typename... Args> void fwd(Args... args) {
   f(args...);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 4)
-    assert len(calls) == 1 and calls[0][2] == "ambiguous", calls
+    stub = _stub_at(analyze_cpp(tmp_path), 4)
+    assert "argument_count" not in stub.meta, stub.meta
+    assert [name for name, _, _ in _linked_at(tmp_path, 4)] == ["f"]
 
 
 def test_parameters_meta_is_written_for_every_definition(tmp_path: Path) -> None:
@@ -188,25 +219,17 @@ void load(void *mgr) {
   ReadFile("y");
 }
 """)
-    result = analyze_cpp(tmp_path)
-    by_line = {
-        line: [(n, s) for n, s, _, _ in _calls_at(result, line)]
-        for line in (2, 3)
-    }
-    assert all(by_line.values()), by_line  # reach
-    paths = {
-        e.line: next(s.path for s in result.symbols if s.id == e.dst)
-        for e in result.edges if e.edge_type == "calls" and e.line in (2, 3)
-    }
-    assert paths[2].endswith("read_a.cpp"), paths
-    assert paths[3].endswith("read_b.cpp"), paths
+    assert _linked_at(tmp_path, 2) == [("ReadFile", 1, "read_a.cpp")]
+    assert _linked_at(tmp_path, 3) == [("ReadFile", 1, "read_b.cpp")]
 
 
 def test_a_call_no_overload_can_take_keeps_the_name_pick(tmp_path: Path) -> None:
     """Arity is a model: a definition whose defaults live in a header outside
     the repository, or an argument list a macro builds, can make every
-    overload look unable to bind. Then arity has decided nothing, and the edge
-    is the one the name gave, unchanged."""
+    overload look unable to bind. This analyzer kept the name's pick then; the
+    shared lookup (ADR-0064) leaves out every overload that cannot take the
+    count, so the call stays unresolved (reported in the batch's results as
+    what the shared layer lacks for C++)."""
     (tmp_path / "a.cpp").write_text("""\
 void f(int a, int b) { }
 void f(int a, int b, int c) { }
@@ -214,8 +237,8 @@ void run() {
   f(1);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 4)
-    assert len(calls) == 1 and calls[0][2] is None, calls
+    assert _stub_at(analyze_cpp(tmp_path), 4).meta["argument_count"] == 1
+    assert _linked_at(tmp_path, 4) == []
 
 
 def test_a_call_on_another_object_is_not_rechosen(tmp_path: Path) -> None:
@@ -256,7 +279,8 @@ def test_a_struct_named_by_its_constructor_call_stays_the_struct(
 ) -> None:
     """sherpa-onnx's ``EndpointRule(true, 1.2, 0)`` from another file: the name
     gives the struct, and overload choice is not a licence to swap it for a
-    same-named constructor."""
+    same-named constructor. A construction written as a call is reported as
+    one (an ``instantiates`` stub) and the shared linkers bind the struct."""
     (tmp_path / "rule.hpp").write_text("""\
 struct Rule {
   Rule() = default;
@@ -269,13 +293,8 @@ void make() {
   Rule(true, 1.0, 2.0);
 }
 """)
-    result = analyze_cpp(tmp_path)
-    by_id = {s.id: s for s in result.symbols}
-    kinds = [
-        by_id[e.dst].kind for e in result.edges
-        if e.edge_type == "calls" and e.line == 3 and e.dst in by_id
-    ]
-    assert kinds == ["struct"], kinds
+    assert _linked_at(tmp_path, 3, "instantiates") == [("Rule", 1, "rule.hpp")]
+    assert _linked_at(tmp_path, 3) == []
 
 
 def test_if_alternatives_of_one_function_are_not_ambiguous(tmp_path: Path) -> None:
@@ -292,9 +311,7 @@ void run(void *p) {
   Destroy(p);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 8)
-    assert len(calls) == 1 and calls[0][2] is None and calls[0][1] in (2, 4), calls
-    assert calls[0][3] == 0.85, calls
+    assert _linked_at(tmp_path, 8) == [("Destroy", 2, "a.cpp")]
 
 
 def test_a_comment_between_arguments_is_not_an_argument(tmp_path: Path) -> None:
@@ -305,8 +322,8 @@ void run() {
   f(1, /* the second */ 2);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 4)
-    assert [(n, s, q) for n, s, q, _ in calls] == [("f", 2, None)], calls
+    assert _stub_at(analyze_cpp(tmp_path), 4).meta["argument_count"] == 2
+    assert _linked_at(tmp_path, 4) == [("f", 2, "a.cpp")]
 
 
 def test_an_unknown_signature_is_not_an_if_alternative(tmp_path: Path) -> None:
@@ -345,8 +362,10 @@ class Base {
 
 
 def test_an_ambiguous_choice_through_the_resolver_says_so(tmp_path: Path) -> None:
-    """Overloads defined in ANOTHER file are reached through the global
-    resolver, whose edge carries the same ambiguous record."""
+    """Overloads defined in ANOTHER file are reached through the shared
+    lookup, which takes the overloads of one declared name as one: the first
+    that takes the count, with no ambiguity record (that was this analyzer's
+    own choice)."""
     (tmp_path / "put.cpp").write_text("""\
 void put(int x) { }
 void put(double x) { }
@@ -356,10 +375,4 @@ void run() {
   put(1);
 }
 """)
-    calls = _calls_at(analyze_cpp(tmp_path), 2)
-    assert len(calls) == 1, calls  # reach
-    name, start, quality, confidence = calls[0]
-    assert (name, start, quality) == ("put", 1, "ambiguous"), calls
-    # Resolver grade 1.0 x choice grade 1/sqrt(2), interpolated in the
-    # ast_call band (ADR-0039 ruling 6).
-    assert abs(confidence - (0.40 + 0.45 / math.sqrt(2))) < 1e-6, calls
+    assert _linked_at(tmp_path, 2) == [("put", 1, "put.cpp")]
