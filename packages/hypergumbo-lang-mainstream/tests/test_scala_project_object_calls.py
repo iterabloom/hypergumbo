@@ -30,7 +30,9 @@ def _calls(tmp_path: Path, files: dict[str, str]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for e in data["edges"]:
         src = nodes.get(e["src"])
-        if e["type"] == "calls" and src is not None:
+        # A stub a linker answered stays in the map, marked superseded.
+        if e["type"] == "calls" and src is not None and not (
+            e.get("meta") or {}).get("superseded_by"):
             dst = nodes.get(e["dst"])
             label = f'{dst["path"]}:{dst["name"]}' if dst else e["dst"]
             found.setdefault(src["name"], []).append(label)

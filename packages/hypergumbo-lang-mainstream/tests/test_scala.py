@@ -273,7 +273,7 @@ def helper(): Unit = {
         Scala method calls like svc.process() produce a field_expression
         AST node. The method name is the last identifier in the expression.
         """
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         scala_file = tmp_path / "App.scala"
         scala_file.write_text("""
@@ -1144,7 +1144,7 @@ class TestScalaParamTypeInference:
 
     def test_param_type_disambiguates_method_call(self, tmp_path: Path) -> None:
         """Type info from parameter resolves ambiguous method name."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class Client {\n"
@@ -1164,7 +1164,7 @@ class TestScalaParamTypeInference:
         result = analyze_scala(tmp_path)
         call_edges = [
             e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst and e.is_resolved
         ]
         assert len(call_edges) == 1
         # Should resolve to Client.send, not Server.send
@@ -1172,7 +1172,7 @@ class TestScalaParamTypeInference:
 
     def test_param_type_resolves_cross_file(self, tmp_path: Path) -> None:
         """Type info resolves method call across files via resolver."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "Client.scala").write_text(
             "class Client {\n"
@@ -1189,14 +1189,14 @@ class TestScalaParamTypeInference:
         result = analyze_scala(tmp_path)
         call_edges = [
             e for e in result.edges
-            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst
+            if e.edge_type == "calls" and "process" in e.src and "send" in e.dst and e.is_resolved
         ]
         assert len(call_edges) == 1
         assert "Client" in call_edges[0].dst
 
     def test_constructor_type_disambiguates_method_call(self, tmp_path: Path) -> None:
         """Type info from val assignment resolves ambiguous method name."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class UserRepository {\n"
@@ -1218,6 +1218,7 @@ class TestScalaParamTypeInference:
         call_edges = [
             e for e in result.edges
             if e.edge_type == "calls" and "run" in e.src and "findAll" in e.dst
+            and e.is_resolved
         ]
         assert len(call_edges) == 1
         # Should resolve to UserRepository.findAll, not OrderRepository.findAll
@@ -1537,8 +1538,9 @@ class TestScalaInvFahubReceiverGating:
         self, tmp_path: Path
     ) -> None:
         """The suppressed call emits the py.py-canonical shape: is_resolved=False,
-        dst ``scala:external:...:unresolved``, evidence_type=ast_call (→ 0.40),
-        meta ``call_construct=method``, and NO ``receiver_type_hint`` (untyped)."""
+        dst ``scala:external:...:unresolved``, meta ``call_construct=method``, and NO
+        ``receiver_type_hint`` (untyped). Since ADR-0064 every Scala stub is the
+        shared ``make_unresolved_edge``'s: evidence ``ast_call_direct`` (0.50)."""
         from hypergumbo_lang_mainstream.scala import analyze_scala
 
         (tmp_path / "models.scala").write_text(
@@ -1564,15 +1566,15 @@ class TestScalaInvFahubReceiverGating:
         e = copy_edges[0]
         assert e.is_resolved is False
         assert "external" in e.dst
-        assert e.evidence_type == "ast_call"
-        assert abs(e.confidence - 0.40) < 1e-9, e.confidence
+        assert e.evidence_type == "ast_call_direct"
+        assert abs(e.confidence - 0.50) < 1e-9, e.confidence
         assert (e.meta or {}).get("call_construct") == "method"
         assert "receiver_type_hint" not in (e.meta or {})
 
     def test_annotated_val_receiver_resolves(self, tmp_path: Path) -> None:
         """Recall recovery: a receiver typed by annotation (``val f: Foo = …``)
         resolves — the annotated-val type is threaded into the receiver map."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind it
 
         (tmp_path / "App.scala").write_text(
             "class Foo {\n  def bar(): Unit = {}\n}\n"

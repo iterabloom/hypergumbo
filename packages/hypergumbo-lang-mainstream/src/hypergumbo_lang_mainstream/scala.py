@@ -43,7 +43,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    registry (``_extract_scala_return_type_name``), qualified through the
    declaring file's imports; the element of a container it returns
    (``Seq[File]`` -> ``File``) feeds a scala-local element registry.
-2. Pass 2: Extract call edges, import edges, and eta-expansion references edges using NameResolver
+2. Pass 2: Extract call edges, import edges, each file's import table, and
+   eta-expansion references edges
    - A name passed as a call argument (``handleWith(createItem)``,
      ``handleExceptions(handler)``, ``mapping(..)(Data.fromForm)``,
      ``f(this.handler)``, ``f(x = handler)``) gets a ``references`` edge from
@@ -52,7 +53,7 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      that name. A name a parameter, lambda, pattern or local ``val`` binds is
      that local value. Evidence ``eta_expansion`` for a function or method
      (with parameters or none: whether it has any is not read off the
-     rendered signature, ADR-0058, and scala records no parameter meta),
+     rendered signature, ADR-0058),
      ``ast_name_read`` for a field (its value).
      The explicit ``f _`` has its own emitter; both are anchored as calls are.
    - A method call's receiver is typed by :class:`_ScalaReceiverTyper`: the
@@ -61,38 +62,59 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      receiver, a parameterless member, ``this`` and ``asInstanceOf[T]`` are
      typed through the registry, and a ``for`` generator, a one-parameter
      lambda / ``case`` / ``_`` of an element-passing call and a ``.get`` /
-     ``.head`` projection through the element registry. A qualified project
-     type binds only where its path allows (the import check below). The
+     ``.head`` projection through the element registry. The
      registry also carries java.yaml's library-signature rows, read through
      ``library_signatures.ROW_PARENTS`` and keyed by the owner's qualified
      path, so a LIBRARY owner (its import, an inline path, or java.lang) is
      asked under that path first: ``Runtime.getRuntime().exec(c)`` reaches
      the ``subprocess`` row (WI-jubim).
-   - A call on a bare PROJECT object or companion (``Factory.make()``) is
-     looked up as ``Name.member`` where Scala binds the name -- the same
-     file, an explicit import that fits the symbol, or the caller's own
-     package (``_project_object_binding``, WI-kipol) -- among every symbol
-     of that name (``_symbols_by_name``), not the name-keyed registry's one.
-     A visible object without the member stamps ``receiver_type_hint`` for
-     the inherited-calls linker; anything else stays unresolved.
-   - An explicit import outranks a same-named project symbol in another
-     package: the bind is refused when no reading of the import (absolute
-     or relative to a package or object in scope) can name that symbol.
-     Imports inside a block or body apply only within it.
-   - A method call not resolved in-file becomes an unresolved edge rather
-     than a short-name guess; the ``ExternalRef`` module slot carries the
+   - WHICH DECLARATION A CALL MEANS (ADR-0064). The analyzer binds a call
+     only on Scala's own scoping, read by POSITION: a bare ``f(..)`` is the
+     ``def`` of that name the nearest block or type around the call declares
+     (the type the call is written in: ``own_type``; a local ``def``, an
+     enclosing type, the file's top: ``lexical_scope``), of its overloads the
+     ones the argument count fits best, the last declared among equals; a
+     member a one-name import of an object THIS file declares around the call
+     brings in (``import Companion._`` in a class body: ``import``);
+     ``this.m()`` the type's own ``def m``; ``this(..)`` in a secondary
+     constructor another ``def this`` the count fits. A name a parameter, a
+     lambda, a ``case`` or ``for`` binder or a local ``val`` binds is a call
+     of that value: no edge and no stub. A ``val`` is never a call's target
+     (WI-jusus). Every other call is REPORTED with facts
+     (``make_unresolved_edge``) and the shared linkers decide through each
+     file's import table (:func:`_scala_import_scope`, handed over in
+     ``AnalysisResult.import_scopes``): ``receiver_type_hint`` (the type the
+     file establishes for the receiver; a return-type registry entry its
+     declaring file wrote bare is written as the one declaration it can be
+     there, :func:`_qualified_in_context`), ``qualifier`` (an untyped receiver
+     path ending in a capitalised name: ``Factory.make()``, ``a.b.Util.f()``),
+     ``enclosing_class`` with ``enclosing_class_id`` (the type found by
+     position: a class and its companion share a name and a qualified name)
+     for a bare call and ``this.m()``, ``super_receiver`` for ``super.m()``,
+     and ``argument_count`` on every stub (``meta["parameters"]`` of a ``def``
+     is its FIRST clause: a call writes one clause at a time). ``new Foo(x)``
+     is an unresolved ``instantiates`` stub of the type as written. ``xs map
+     f`` (an alphanumeric infix operator) and ``f[T](x)`` are calls like
+     ``xs.map(f)`` and ``f(x)``. KEPT AS IT WAS, because the shared pass looks
+     a bare Scala call up among functions only: a capitalised ``Foo(x)`` that
+     names a TYPE (a case class's or a companion's ``apply``) binds the
+     file's own type of that name, else the run's one by the shared resolver,
+     unless the file's import of the name names another package
+     (``_type_named_call``). Nothing else looks a callee up by its name among
+     the run's declarations: the first-visible-candidate pick and its
+     same-package arm, the resolver over every ``Type.m``, the bare call by
+     the resolver and the file-wide table of short names are gone. The name
+     step is off (``library_names_screened`` false): no screen of the
+     standard library's member names is kept.
+   - A reported method call's ``ExternalRef`` module slot carries the
      receiver's type when the file qualifies it (an import, or an inline
      ``java.io.File``), else the owner of a static call: the file's import
      (``Files.readAllBytes``), java.lang's closed list (``System.getenv``),
      ``scala._``'s implicit ``Console`` / ``Predef`` unless a project type or
      an import binds the name, or a fully-qualified inline path under
      ``scala`` / ``java`` / ``javax``. One- and two-letter callee
-     names (usually lambda parameters) take a confidence penalty on
-     short-name binds.
-   - A bare call that matches a DIFFERENT class's method only by short name
-     is not bound: it becomes an unresolved edge stamped with the enclosing
-     class (``defer_bare_method_call``), which the ``inherited_calls`` linker
-     resolves when the method is inherited (INV-fahub).
+     names (usually lambda parameters) take a confidence penalty on the
+     kept ``Foo(x)`` bind by the resolver.
    - A call in no function is anchored on the class/object/trait/enum whose
      body holds it (``_TYPE_BODY_NODES``), else on the file (INV-bamij).
      That type is then the enclosing class of its bare calls, so a ``val``
@@ -133,6 +155,14 @@ the bare name) and a ``val`` / ``var`` by ``val p``, so the locals of two
 overloads, two secondary constructors or two vals do not tie (they did
 until scheme v19, WI-finam).
 
+Declared names (ADR-0064, batch 5d). Every symbol but the file's records its
+full declared name in ``qualified_name``: the header package, then the names
+of the scopes around it (a braced package, a type, a ``def``, a package
+object), then its own (``a.b.Obj.Deferred.go``, ``a.util.f`` for a member of
+``package object util``, ``a.b.C.this``). No stable id hashes it, nor the
+header package, so writing it moves no id (measured on cats and sbt, and
+pinned by a test); ``Symbol.name`` is unchanged.
+
 The typed tier hashes a ``def``'s signature text (``_extract_scala_signature``,
 normalized by ``normalize_scala_signature``) and a member ``val`` / ``var``'s
 declared type. Every type is written as its source text whatever its node
@@ -170,11 +200,13 @@ binds, or the file declares, is hashed as written.
 """
 from __future__ import annotations
 
-from collections.abc import Container
+from collections import Counter
+from collections.abc import Callable, Container
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Final, Iterator, NamedTuple, Optional
+from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, NamedTuple, Optional
 
 from hypergumbo_core import resolved_by
+from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
@@ -185,8 +217,6 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     ancestor_labels,
     layout_free,
-    defer_bare_method_call,
-    resolved_by_for_bare_call,
     defer_unresolved_tie,
     emit_module_attribute_refs,
     find_child_by_type,
@@ -208,7 +238,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.overload_arity import scoped_table_stable_id
+from hypergumbo_core.overload_arity import best_by_arity, parameter_entry, scoped_table_stable_id
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
@@ -593,66 +623,6 @@ def _is_project_type(
     return _import_names_project_path(imported, project_packages)
 
 
-def _scala_package_of(path: str, file_packages: "dict[str, _ScalaFile] | None") -> "str | None":
-    """The package an analysed file declares, ``None`` when unknown."""
-    info = file_packages.get(path) if file_packages else None
-    return info.package if info is not None else None
-
-
-def _visible_from(
-    sym: Symbol,
-    caller_path: str,
-    imported: "str | None",
-    file_packages: "dict[str, _ScalaFile] | None",
-    import_aliases: "dict[str, str]",
-) -> bool:
-    """Whether Scala binds a bare type name at ``caller_path`` to ``sym``
-    (WI-kipol): the same file; an explicit import whose path fits the symbol
-    (WI-tipoh's reading); or, with no import, the caller's own package. A
-    wildcard import is not recorded, so a symbol only it would bring in is not
-    shown visible -- the bias is to leave a call unresolved, not misbound."""
-    if sym.path == caller_path:
-        return True
-    if imported:
-        return not _import_names_elsewhere(sym, imported, file_packages, import_aliases)
-    caller_package = _scala_package_of(caller_path, file_packages)
-    return caller_package is not None and _scala_package_of(sym.path, file_packages) == caller_package
-
-
-def _project_object_binding(
-    name: str,
-    member: str,
-    caller_path: str,
-    local_symbols: dict[str, Symbol],
-    symbols_by_name: "dict[str, list[Symbol]] | None",
-    imported: "str | None",
-    file_packages: "dict[str, _ScalaFile] | None",
-    import_aliases: "dict[str, str]",
-) -> "tuple[bool, Symbol | None]":
-    """``(visible, member)`` for ``Name.member()`` on a bare project object or
-    companion (WI-kipol).
-
-    Every symbol of the qualified name is a candidate (``symbols_by_name``, so
-    a same-named ``Name.member`` in another package does not hide the right
-    one, as it would in the name-keyed registry); the first Scala would bind
-    wins. With no visible member but a visible ``Name``, the member may be
-    inherited: ``visible`` lets the caller hint the type for the linker.
-    """
-    local = local_symbols.get(f"{name}.{member}")
-    if local is not None:
-        return True, local
-    index = symbols_by_name or {}
-    for candidate in index.get(f"{name}.{member}", ()):
-        if _visible_from(candidate, caller_path, imported, file_packages, import_aliases):
-            return True, candidate
-    visible = any(
-        t.kind in ("class", "object", "trait")
-        and _visible_from(t, caller_path, imported, file_packages, import_aliases)
-        for t in index.get(name, ())
-    )
-    return visible, None
-
-
 def _package_readings(file_packages: "dict[str, _ScalaFile]") -> "frozenset[str]":
     """Every package the project declares, and every trailing run of its segments,
     which is what a RELATIVE import may start with."""
@@ -696,6 +666,301 @@ def _scala_file_package(root: "tree_sitter.Node", source: bytes) -> "str | None"
     if braced and (braced > 1 or others):
         return None
     return ".".join(parts)
+
+
+def _scala_header_package(root: "tree_sitter.Node", source: bytes) -> str:
+    """The package the file's HEADER clauses name, ``""`` for none: ``package
+    a.b`` is ``a.b``, and chained ``package a`` / ``package b`` is ``a.b``. A
+    braced ``package c { ... }`` is not part of it: it is a scope of its own,
+    and :func:`_scala_scope` labels it (counting it here as well is what
+    named a file's only class ``a.a.C``)."""
+    return ".".join(
+        node_text(ident, source)
+        for child in root.children
+        if child.type == "package_clause" and find_child_by_type(child, "template_body") is None
+        and (ident := find_child_by_type(child, "package_identifier")) is not None
+    )
+
+
+#: How a file states its package, by the form of its package clauses
+#: (:func:`_scala_package_form`).
+_FORM_NONE: Final = "none"
+_FORM_SINGLE: Final = "single"
+_FORM_SINGLE_BRACED: Final = "single_braced"
+_FORM_CHAINED: Final = "chained"
+
+
+def _scala_package_form(root: "tree_sitter.Node", source: bytes) -> "tuple[str, str | None]":
+    """The form of the file's package clauses, and the table's
+    ``own_namespace`` that form gives (``ImportScope.own_namespace``).
+
+    Scala makes visible the members of each package a clause OPENS, and not
+    those of the packages it passes through: in a file headed ``package
+    a.b`` the members of ``a.b`` are in scope and those of ``a`` are not; in
+    a file headed ``package a`` then ``package b`` (chained clauses) both
+    ``a`` and ``a.b`` are; a braced ``package c { }`` opens ``c`` inside it.
+    So a file whose package is opened by ONE clause (``single``, or one
+    braced package holding everything, ``single_braced``) names that package:
+    the scope walk ends there. A file with no clause is in the unnamed
+    package (``""``, ``none``). Any other form (``chained``: several
+    clauses, chained or nested or side by side) opens several scopes, and
+    the table names none (``None``): every enclosing package of a caller is
+    then a scope, the prefixes a clause passed through included, which is
+    more than Scala opens (``a`` of a chained ``package a.b`` / ``package
+    c``).
+    """
+    header: list[str] = []
+    braced: list["tree_sitter.Node"] = []
+    others = 0
+    for child in root.children:
+        if child.type == "package_clause":
+            ident = find_child_by_type(child, "package_identifier")
+            if ident is None:  # pragma: no cover - the grammar always names it
+                continue
+            if find_child_by_type(child, "template_body") is None:
+                header.append(node_text(ident, source))
+            else:
+                braced.append(child)
+        elif child.type not in ("import_declaration", "comment", "block_comment"):
+            others += 1
+    if not header and not braced:
+        return _FORM_NONE, ""
+    if len(header) == 1 and not braced:
+        return _FORM_SINGLE, header[0]
+    if not header and len(braced) == 1 and not others and not any(
+        n.type == "package_clause" for n in iter_tree(braced[0]) if n is not braced[0]
+    ):
+        ident = find_child_by_type(braced[0], "package_identifier")
+        return _FORM_SINGLE_BRACED, node_text(ident, source) if ident is not None else ""
+    return _FORM_CHAINED, None
+
+
+def _scala_opened_packages(root: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The packages the file's HEADER clauses open, innermost first: ``package
+    a.b`` opens ``a.b``; ``package a`` then ``package b.c`` opens ``a.b.c``
+    and ``a`` (not ``a.b``, which a clause passes through); none opens the
+    unnamed package, ``""``."""
+    opened: list[str] = []
+    for child in root.children:
+        if child.type == "package_clause" and find_child_by_type(child, "template_body") is None:
+            ident = find_child_by_type(child, "package_identifier")
+            if ident is not None:
+                opened.append(".".join(p for p in (opened[-1] if opened else "",
+                                                   node_text(ident, source)) if p))
+    return opened[::-1] or [""]
+
+
+def _declared_at(symbol: Symbol) -> "tuple[int, int]":
+    """Where a symbol's declaration starts, to take the last of several."""
+    return (symbol.span.start_line, symbol.span.start_col) if symbol.span else (0, 0)
+
+
+def _encloses(outer: "tree_sitter.Node", inner: "tree_sitter.Node") -> bool:
+    """Whether ``inner`` lies strictly inside ``outer``."""
+    return outer.start_byte <= inner.start_byte and inner.end_byte <= outer.end_byte and (
+        outer.start_byte, outer.end_byte) != (inner.start_byte, inner.end_byte)
+
+
+def _imported_original(imp: "tree_sitter.Node", local: str, source: bytes) -> "str | None":
+    """The member name an import declaration binds to the local name
+    ``local`` through its selectors: ``local`` itself for a wildcard (``_``,
+    ``*``) or a plain selector, the original of a rename (``{f => local}``,
+    ``f as local``); ``None`` when it does not bind ``local``. An import with
+    no selector binds its last name, never a member of what precedes it."""
+    selectors = [
+        s for c in imp.children
+        for s in (c.named_children if c.type == "namespace_selectors" else
+                  [c] if c.type in ("namespace_wildcard", "as_renamed_identifier") else [])
+    ]
+    for selector in selectors:
+        if selector.type == "namespace_wildcard" and node_text(selector, source) != "given":
+            return local
+        if selector.type == "identifier" and node_text(selector, source) == local:
+            return local
+        if selector.type in ("arrow_renamed_identifier", "as_renamed_identifier"):
+            parts = selector.named_children
+            if len(parts) == 2 and node_text(parts[1], source) == local:
+                return node_text(parts[0], source)
+    return None
+
+
+class _TypeContext(NamedTuple):
+    """Where a type a file writes bare may be declared: the packages the
+    file opens (:func:`_scala_opened_packages`) and the modules its wildcard
+    imports name, as written (``import sbt.internal.*``)."""
+
+    opened: "tuple[str, ...]"
+    wildcards: "tuple[str, ...]"
+
+
+def _scala_type_context(root: "tree_sitter.Node", source: bytes) -> _TypeContext:
+    """The :class:`_TypeContext` of one file."""
+    wildcards: list[str] = []
+    for node in iter_tree(root):
+        if node.type == "import_declaration" and any(
+            c.type == "namespace_wildcard" and node_text(c, source) != "given"
+            for c in (*node.children, *(
+                s for c in node.children if c.type == "namespace_selectors" for s in c.children))
+        ):
+            wildcards.append(".".join(
+                node_text(c, source) for c in node.children if c.type == "identifier"))
+    return _TypeContext(tuple(_scala_opened_packages(root, source)), tuple(wildcards))
+
+
+def _qualified_in_context(
+    written: str, context: _TypeContext, declared: "Container[str]",
+) -> str:
+    """A type the declaring file wrote BARE (its own package's, or one of
+    its wildcard imports'), written as the one declaration of the
+    repository it can be, so that another file reads it as the same type:
+    the return-type registry hands it to every caller, and a caller whose
+    imports differ would otherwise mean another type by that name, or none.
+    A dotted name whose first name the declaring file means so
+    (``Outer.Inner``, ``Outer`` a type of its package) is written from that
+    declaration (``demo.lib.Outer.Inner``). Unchanged when it is a full name
+    already, or when no declaration or two fit (a library's type stays as
+    written)."""
+    if "." in written:
+        head, rest = written.split(".", 1)
+        placed = f"{_qualified_in_context(head, context, declared)}.{rest}"
+        return placed if written not in declared and placed in declared else written
+    fits = {
+        f"{module}.{written}"
+        for module in (
+            *context.opened,
+            *context.wildcards,
+            *(f"{p}.{w}" for p in context.opened if p for w in context.wildcards),
+        )
+        if module and f"{module}.{written}" in declared
+    }
+    return fits.pop() if len(fits) == 1 else written
+
+
+def _scala_import_scope(
+    root: "tree_sitter.Node",
+    source: bytes,
+    declared: "Container[str]",
+    is_value: "Callable[[str, tree_sitter.Node], bool]",
+    tally: "Counter[str] | None" = None,
+) -> ImportScope:
+    """The file's imports as the table the shared call resolution reads
+    (ADR-0064, piece b), modules being namespaces (packages, objects).
+
+    - ``import a.b.C``: ``add_named("a.b", "C")``; ``import a.b.{C, D => E}``
+      binds ``C`` and ``E`` (to ``a.b.D``); Scala 3 ``import a.b.T as U``
+      binds ``U``. ``{D => _}`` / ``T as _`` hide a name: nothing.
+    - ``import a.b._``, ``a.b.*`` and a ``_`` / ``*`` selector bring every
+      member of ``a.b`` (a package or an object): ``add_open_wildcard``.
+      A ``given`` selector brings the givens: nothing recorded.
+    - The path is PLACED first (Scala resolves an import's first name like
+      any other): ``_root_.a.b`` is absolute; a first name an earlier import
+      of the file binds (``import scala.collection.{mutable => cm}`` then
+      ``import cm.AnyRefMap``) is what that import names; else the first
+      name is looked for in the scopes around the import, innermost out (an
+      enclosing object or type, a braced package, then the packages the
+      header opens: :func:`_scala_opened_packages`), then in the members an
+      earlier wildcard import brought, among the names the repository
+      declares (``declared``: every prefix of every qualified name); else the
+      path is absolute as written (a top-level package of the repository or
+      a library's). A first name that is a local VALUE (``import ctx._``,
+      ``is_value``) imports the members of a value, which no declaration
+      holds: not recorded.
+    - An import inside a block, a class or an object body applies there
+      only; the table has one scope per file, so it is recorded for the
+      file. A name two imports bind to different declarations is left out.
+    - ``own_namespace`` by the form of the package clauses
+      (:func:`_scala_package_form`). Scala's default imports (``java.lang._``,
+      ``scala._``, ``Predef._``) declare nothing of a repository and are not
+      recorded.
+
+    ``tally`` counts, by reason, what was placed how and what was left out.
+    """
+    form, own = _scala_package_form(root, source)
+    scope = ImportScope(own_namespace=own)
+    count = tally if tally is not None else Counter()
+    count[f"form:{form}"] += 1
+    opened = _scala_opened_packages(root, source)
+    header = opened[0]
+    bound: dict[str, str] = {}
+    wildcards: list[str] = []
+    named: dict[str, set[tuple[str, str]]] = {}
+
+    def place(segments: list[str], at: "tree_sitter.Node") -> "str | None":
+        head, rest = segments[0], segments[1:]
+        if head == "_root_":
+            count["placed:absolute_root"] += 1
+            return ".".join(rest)
+        if is_value(head, at):
+            count["left_out:import_of_a_value"] += 1
+            return None
+        if head in bound:
+            count["placed:through_an_import"] += 1
+            return ".".join([bound[head], *rest])
+        chain = [part for part in _scala_scope(at, source, names_only=True) if part]
+        around = [".".join(p for p in (header, *chain[:k]) if p) for k in range(len(chain), 0, -1)]
+        for enclosing in [*around, *opened]:
+            if enclosing and f"{enclosing}.{head}" in declared:
+                count["placed:relative_to_an_enclosing_scope"] += 1
+                return ".".join([enclosing, *segments])
+        for module in wildcards:
+            if f"{module}.{head}" in declared:
+                count["placed:through_a_wildcard_import"] += 1
+                return ".".join([module, *segments])
+        count["placed:absolute_repository" if head in declared else "placed:absolute_library"] += 1
+        return ".".join(segments)
+
+    for node in iter_tree(root):
+        if node.type != "import_declaration":
+            continue
+        segments: list[str] = []
+        selectors: list["tree_sitter.Node"] = []
+        for child in node.children:
+            if child.type == "identifier":
+                segments.append(node_text(child, source))
+            elif child.type in ("namespace_selectors", "namespace_wildcard", "as_renamed_identifier"):
+                selectors.extend(child.named_children if child.type == "namespace_selectors" else [child])
+        if not segments:  # pragma: no cover - the grammar names what is imported
+            continue
+        if not selectors:  # ``import a.b.C``: the last name is the one bound
+            selectors_named = [(segments[-1], segments[-1])]
+            segments = segments[:-1]
+        else:
+            selectors_named = []
+        if not segments:
+            # ``import scala``, ``import util``: a package or object by itself.
+            count["left_out:import_of_one_name"] += 1
+            continue
+        module = place(segments, node)
+        if module is None:
+            continue
+        for selector in selectors:
+            if selector.type == "namespace_wildcard":
+                if node_text(selector, source) == "given":
+                    count["left_out:given_selector"] += 1
+                    continue
+                scope.add_open_wildcard(module)
+                if module not in wildcards:
+                    wildcards.append(module)
+                count["wildcard"] += 1
+            elif selector.type == "identifier":
+                selectors_named.append((node_text(selector, source),) * 2)
+            elif selector.type in ("arrow_renamed_identifier", "as_renamed_identifier"):
+                parts = selector.named_children
+                if len(parts) == 2 and parts[1].type == "identifier":
+                    selectors_named.append((node_text(parts[0], source), node_text(parts[1], source)))
+                else:
+                    count["left_out:hidden_name"] += 1
+        for name, alias in selectors_named:
+            named.setdefault(alias, set()).add((module, name))
+            bound[alias] = f"{module}.{name}"
+    for alias, targets in named.items():
+        if len(targets) > 1:
+            count["left_out:one_name_two_imports"] += 1
+            continue
+        (module, name), = targets
+        scope.add_named(module, name, alias=alias if alias != name else None)
+        count["named" if alias == name else "aliased"] += 1
+    return scope
 
 
 def _import_names_elsewhere(
@@ -1092,11 +1357,12 @@ def _scala_scope(
     binds a pattern adds nothing.
 
     ``names_only`` gives the chain a reader sees instead of the one an id
-    hashes: a ``def`` is its bare name and a ``val`` / ``var`` is no part of
-    it. ``Symbol.qualified_name`` of a type is built from that chain
-    (``pkg.Obj.Deferred``): the labels above are hash inputs, and a name
-    such as ``pkg.Obj.val cache.Deferred`` or ``pkg.Obj.f[$0]()T.Local`` is
-    not one a reader or a name lookup can use.
+    hashes: a ``def`` is its bare name, a ``val`` / ``var`` is no part of
+    it, and a ``package object`` is (its members are the package's:
+    ``a.util.f``). ``Symbol.qualified_name`` of every kind is built from
+    that chain (:func:`_scala_declared_name`): the labels above are hash
+    inputs, and a name such as ``pkg.Obj.val cache.Deferred`` or
+    ``pkg.Obj.f[$0]()T.Local`` is not one a reader or a name lookup can use.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if not names_only and n.type in ("function_definition", "function_declaration"):
@@ -1111,6 +1377,11 @@ def _scala_scope(
         if n.type == "package_clause" and find_child_by_type(n, "template_body") is not None:
             pkg = find_child_by_type(n, "package_identifier")
             return node_text(pkg, source) if pkg is not None else None
+        if names_only and n.type == "package_object":
+            # ``package object util`` in package ``a``: its members are
+            # ``a.util.f``. Not a hash label: ids hash what they did.
+            name_node = find_child_by_type(n, "identifier")
+            return node_text(name_node, source) if name_node is not None else None
         return None
     return ancestor_labels(node, label)
 
@@ -1244,6 +1515,98 @@ def _render_scala_param_clause(
             items.append(node_text(child, source))
     body = ", ".join(items)
     return f"{keyword} {body}" if keyword else body
+
+
+def _scala_parameters_meta(
+    node: "tree_sitter.Node", source: bytes,
+) -> "list[dict[str, object]] | None":
+    """``meta["parameters"]`` of a ``def`` (``overload_arity.parameter_entry``
+    per parameter of its FIRST clause), or ``None`` (no key: the arity is
+    not known).
+
+    A call site writes one clause at a time: ``f(1)(2)`` is a call of ``f``
+    with one argument, whose result is applied to the next, so the count a
+    call stub carries (:func:`_scala_argument_count`) is compared with the
+    first clause only. ``p: Int = 0`` has a default and ``xs: Int*`` takes
+    any number. No key for a ``def`` with no clause (``def f: A => B`` is
+    called ``f(x)``, an application of what it returns) or whose first clause
+    is ``implicit`` / ``using`` (filled by the compiler, written by no
+    caller), or a clause that does not parse.
+    """
+    clause = find_child_by_type(node, "parameters")
+    if clause is None or clause.has_error or any(
+        c.type in _SCALA_CLAUSE_KEYWORDS for c in clause.children
+    ):
+        return None
+    entries: list[dict[str, object]] = []
+    for param in clause.named_children:
+        if param.type != "parameter":
+            continue
+        name = param.child_by_field_name("name")
+        ptype = param.child_by_field_name("type")
+        entries.append(parameter_entry(
+            node_text(name, source) if name is not None else "",
+            node_text(ptype, source) if ptype is not None else None,
+            default=param.child_by_field_name("default_value") is not None,
+            variadic=ptype is not None and ptype.type == "repeated_parameter_type",
+        ))
+    return entries
+
+
+def _scala_callable_meta(
+    node: "tree_sitter.Node", source: bytes, annotations: "list[dict[str, object]]",
+) -> "dict[str, object] | None":
+    """A ``def``'s meta: its ``decorators`` and its ``parameters``
+    (:func:`_scala_parameters_meta`), each when it has one."""
+    meta: dict[str, object] = {"decorators": annotations} if annotations else {}
+    parameters = _scala_parameters_meta(node, source)
+    if parameters is not None:
+        meta["parameters"] = parameters
+    return meta or None
+
+
+def _scala_argument_count(call: "tree_sitter.Node", source: bytes) -> "int | None":
+    """How many arguments a ``call_expression`` writes in its one clause
+    (:func:`_arguments_count`); a block argument (``f { .. }``) is one."""
+    arguments = call.child_by_field_name("arguments")
+    if arguments is None:  # pragma: no cover - the grammar gives every call its argument
+        return None
+    return _arguments_count(arguments, source) if arguments.type == "arguments" else 1
+
+
+def _arguments_count(arguments: "tree_sitter.Node", source: bytes) -> "int | None":
+    """How many arguments an ``arguments`` node holds, or ``None`` when that
+    is not what the callee receives: a sequence passed whole (``xs: _*``,
+    Scala 3 ``xs*``) fills a repeated parameter with any number."""
+    count = 0
+    for argument in arguments.named_children:
+        if argument.type in _SCALA_COMMENT_NODES:
+            continue
+        if (argument.type == "ascription_expression" and find_child_by_type(
+            argument, "repeated_parameter_type") is not None) or (
+            argument.type == "postfix_expression"
+            and node_text(argument.children[-1], source) == "*"
+        ):
+            return None
+        count += 1
+    return count
+
+
+#: What a bare call ``Foo(x)`` binds when it names a type (``_type_named_call``).
+_SCALA_CONSTRUCTED_KINDS: Final = frozenset({"class", "object", "trait", "enum", "instance"})
+
+
+def _scala_created_type(node: "tree_sitter.Node", source: bytes) -> "str | None":
+    """The type ``new T(..)`` constructs, as written with its type arguments
+    removed (``a.b.Foo`` of ``new a.b.Foo[Int](1)``), the first of a
+    ``new A with B``. ``None`` for a structural ``new { .. }``."""
+    written = next((c for c in node.named_children if c.type in _SCALA_TYPE_NODES
+                    or c.type == "compound_type"), None)
+    while written is not None and written.type in ("generic_type", "compound_type"):
+        written = written.named_children[0] if written.named_children else None
+    if written is None or written.type not in ("type_identifier", "stable_type_identifier"):
+        return None
+    return "".join(node_text(written, source).split())
 
 
 def _extract_scala_signature(
@@ -1420,13 +1783,18 @@ def _extract_parsed_symbols(
     # apart, and looks a member up by the simple name
     # (:meth:`_ScalaReceiverTyper.symbol_type_name`).
     import_hints = _extract_import_hints(tree, source)
-    # WI-pivap: the package-qualified name of a class / trait / enum, which the
-    # inheritance linker checks an imported or qualified base against.
-    file_package = _scala_file_package(tree.root_node, source) or ""
+    # WI-pivap, ADR-0064: the full declared name of every symbol, which the
+    # inheritance linker checks an imported or qualified base against and the
+    # shared call resolution finds a declaration by. The header package is
+    # not hashed by any stable id, and neither is this name.
+    file_package = _scala_header_package(tree.root_node, source)
 
-    def _type_qualified_name(node: "tree_sitter.Node", name: str) -> str:
-        """``Symbol.qualified_name`` of a type: the file's package and the
-        NAMES of its enclosing scopes, not the labels its id hashes."""
+    def _declared(node: "tree_sitter.Node", name: str) -> str:
+        """``Symbol.qualified_name``: the file's header package and the NAMES
+        of the scopes around ``node`` (a braced package, a type, a ``def``,
+        a package object), not the labels its id hashes, then ``name``:
+        ``a.b.Obj.Deferred.go``, ``a.b.f``, ``a.util.f`` for a member of
+        ``package object util``, ``a.b.C.this`` for a secondary constructor."""
         chain = ".".join((*_scala_scope(node, source, names_only=True), name))
         return ".".join(p for p in (file_package, chain) if p)
 
@@ -1490,7 +1858,7 @@ def _extract_parsed_symbols(
                 signature = _extract_scala_signature(node, source)
                 modifiers = _extract_modifiers_scala(node)
                 annotations = _extract_annotations_scala(node, source)
-                meta = {"decorators": annotations} if annotations else None
+                meta = _scala_callable_meta(node, source, annotations)
 
                 # Typed stable_id (spec §6 typed tier)
                 norm_sig = _scala_callable_hashed(node, source)
@@ -1514,6 +1882,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind=kind,
                     language="scala",
+                    qualified_name=_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1554,7 +1923,7 @@ def _extract_parsed_symbols(
                 signature = _extract_scala_signature(node, source)
                 modifiers = _extract_modifiers_scala(node)
                 annotations = _extract_annotations_scala(node, source)
-                meta = {"decorators": annotations} if annotations else None
+                meta = _scala_callable_meta(node, source, annotations)
 
                 # Typed stable_id (spec §6 typed tier)
                 norm_sig = _scala_callable_hashed(node, source)
@@ -1570,6 +1939,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind="method",
                     language="scala",
+                    qualified_name=_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1625,7 +1995,7 @@ def _extract_parsed_symbols(
                     name=type_name,
                     kind="class",
                     language="scala",
-                    qualified_name=_type_qualified_name(node, type_name),
+                    qualified_name=_declared(node, type_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1664,6 +2034,7 @@ def _extract_parsed_symbols(
                     name=type_name,
                     kind="object",
                     language="scala",
+                    qualified_name=_declared(node, type_name),
                     meta=_inheritance_meta(node) or None,
                     path=str(file_path),
                     span=Span(
@@ -1697,7 +2068,7 @@ def _extract_parsed_symbols(
                     name=type_name,
                     kind="trait",
                     language="scala",
-                    qualified_name=_type_qualified_name(node, type_name),
+                    qualified_name=_declared(node, type_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1739,7 +2110,7 @@ def _extract_parsed_symbols(
                     name=type_name,
                     kind="enum",
                     language="scala",
-                    qualified_name=_type_qualified_name(node, type_name),
+                    qualified_name=_declared(node, type_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1806,6 +2177,7 @@ def _extract_parsed_symbols(
                             name=case_full,
                             kind="field",
                             language="scala",
+                            qualified_name=_declared(case_node, case_name),
                             path=str(file_path),
                             span=Span(
                                 start_line=c_start,
@@ -1862,6 +2234,7 @@ def _extract_parsed_symbols(
                     name=type_name,
                     kind="instance",
                     language="scala",
+                    qualified_name=_declared(node, type_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -1935,6 +2308,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind=scope,
                     language="scala",
+                    qualified_name=_declared(node, prop_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -2109,6 +2483,25 @@ def _pattern_binds(pattern: "tree_sitter.Node", name: str, source: bytes) -> "_B
     return None
 
 
+#: The node types of a ``def`` a bare name can call.
+_SCALA_DEF_NODES: Final = frozenset({"function_definition", "function_declaration"})
+
+
+def _def_name(node: "tree_sitter.Node", source: bytes) -> "str | None":
+    """The name a ``def`` declares (an operator's too), or ``None``."""
+    name = node.child_by_field_name("name")
+    return node_text(name, source) if name is not None else None
+
+
+class _Binding(NamedTuple):
+    """What :meth:`_ScalaReceiverTyper.nearest_binding` found: the scope node
+    that binds the name, and either the value binder or the ``def`` nodes."""
+
+    scope: "tree_sitter.Node"
+    value: "_Binder | None"
+    defs: "tuple[tree_sitter.Node, ...]"
+
+
 class _Binder(NamedTuple):
     """What the binder of a name says about its value (WI-gokop).
 
@@ -2151,6 +2544,23 @@ def _element_passing_receiver(
     if field is None or node_text(field, source) not in _SCALA_ELEMENT_PASSING:
         return None
     return function.child_by_field_name("value")
+
+
+def _this_owner(at: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The class, object or trait ``this`` is at ``at``, by position: the
+    nearest one around it. ``None`` outside any, and in an enum, a given or
+    an anonymous class, whose ``this`` this file cannot name."""
+    cur = at.parent
+    while cur is not None:
+        if cur.type in _SCALA_OWNER_DEFS:
+            return cur
+        if cur.type in ("enum_definition", "given_definition") or (
+            cur.type == "instance_expression"
+            and find_child_by_type(cur, "template_body") is not None
+        ):
+            return None
+        cur = cur.parent
+    return None
 
 
 class _ScalaReceiverTyper:
@@ -2268,6 +2678,18 @@ class _ScalaReceiverTyper:
         return None  # an element's own element is not tracked
 
     def _lexical(self, name: str, at: "tree_sitter.Node") -> "_Binder | None":
+        hit = self.nearest_binding(name, at, defs=False)
+        return hit.value if hit is not None else None
+
+    def nearest_binding(
+        self, name: str, at: "tree_sitter.Node", *, defs: bool,
+    ) -> "_Binding | None":
+        """The nearest declaration of ``name`` around ``at``, walking out:
+        a VALUE binder (a lambda, ``case`` or ``for`` binder, a parameter, a
+        class parameter, a ``val`` / ``var`` of a block or a template) or,
+        with ``defs``, the ``def`` s of that name a block or a template
+        declares (a block's anywhere in it: a local ``def`` may be called
+        before it). ``None``: nothing in the file binds it here."""
         cur = at.parent
         while cur is not None:
             kind = cur.type
@@ -2283,15 +2705,21 @@ class _ScalaReceiverTyper:
             elif kind == "class_definition":
                 hit = self._params_bind(cur, "class_parameters", "class_parameter", name)
             if hit is not None:
-                return hit
+                return _Binding(cur, hit, ())
             if kind in _SCALA_BLOCK_SCOPES or kind in _SCALA_TEMPLATE_SCOPES:
+                declared = tuple(
+                    c for c in cur.children
+                    if c.type in _SCALA_DEF_NODES and _def_name(c, self._source) == name
+                ) if defs else ()
+                if declared:
+                    return _Binding(cur, None, declared)
                 found = self._scope_value_def(cur, name, at)
                 if found is not None:
                     pattern = found.child_by_field_name("pattern")
                     # A destructuring pattern states no per-name type.
                     if pattern is not None and pattern.type == "identifier":
-                        return _Binder(value_def=found)
-                    return _Binder()
+                        return _Binding(cur, _Binder(value_def=found), ())
+                    return _Binding(cur, _Binder(), ())
             cur = cur.parent
         return None
 
@@ -2421,18 +2849,9 @@ class _ScalaReceiverTyper:
         return found
 
     def _this_type(self, at: "tree_sitter.Node") -> "str | None":
-        cur = at.parent
-        while cur is not None:
-            if cur.type in _SCALA_OWNER_DEFS:
-                ident = find_child_by_type(cur, "identifier")
-                return node_text(ident, self._source) if ident is not None else None
-            if cur.type in ("enum_definition", "given_definition") or (
-                cur.type == "instance_expression"
-                and find_child_by_type(cur, "template_body") is not None
-            ):
-                return None  # ``this`` is an enum, a given or an anonymous class
-            cur = cur.parent
-        return None
+        owner = _this_owner(at)
+        ident = find_child_by_type(owner, "identifier") if owner is not None else None
+        return node_text(ident, self._source) if ident is not None else None
 
     # -- expressions -------------------------------------------------------------
 
@@ -2653,33 +3072,6 @@ class _ScalaReceiverTyper:
                 self._file_packages, self._project_packages),
         )
 
-    def symbol_type_name(self, type_name: str) -> str:
-        """The name a type's MEMBERS are registered and resolved under: a
-        qualified PROJECT type by its simple name, anything else unchanged.
-
-        A project symbol is named ``<Type>.<member>`` with the type's simple name,
-        and the ``inherited_calls`` linker looks a ``receiver_type_hint`` up by
-        it; the qualified path still decides WHICH same-named type a bind may
-        land on (see the call site) and fills the module slot.
-        """
-        if "." not in type_name:
-            return type_name
-        simple = type_name.rsplit(".", 1)[1]
-        if not self._is_project_type_name(simple):
-            return type_name
-        # A project PACKAGE path (``lila.user.UserApi``), or a type member of a
-        # project type or object (``NetworkClient.Arguments``, sbt: the declared
-        # return of ``parseArgs``). Either way the leaf is the type.
-        if _import_names_project_path(type_name, self._project_packages) or (
-            self._is_project_type_name(type_name.split(".", 1)[0])
-        ):
-            return simple
-        return type_name
-
-    def _is_project_type_name(self, name: str) -> bool:
-        sym = self._global_symbols.get(name)
-        return sym is not None and sym.kind in ("class", "object", "trait")
-
 
 def _pattern_names(pattern: "tree_sitter.Node", source: bytes) -> "list[str]":
     """Every name a value-definition PATTERN binds (``val (a, b) = ..`` binds two)."""
@@ -2707,6 +3099,8 @@ def _extract_edges_from_file(
     method_return_type_registry: "dict[str, str] | None" = None,
     element_registry: "dict[str, str] | None" = None,
     symbols_by_name: "dict[str, list[Symbol]] | None" = None,
+    import_scopes: "dict[str, ImportScope] | None" = None,
+    declared_names: "Container[str]" = frozenset(),
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -2745,6 +3139,13 @@ def _extract_edges_from_file(
         source, method_return_type_registry or {}, element_registry or {}, var_types,
         global_symbols, import_aliases, file_packages, project_packages,
     )
+
+    # ADR-0064: the file's import table, for the shared call resolution.
+    if import_scopes is not None:
+        import_scopes[_caller_path] = _scala_import_scope(
+            tree.root_node, source, declared_names,
+            lambda name, at: typer._lexical(name, at) is not None,
+        )
 
     def _applies(name: str, at: "tree_sitter.Node") -> bool:
         """Whether the file's import of ``name`` is in force at ``at``: always
@@ -2858,6 +3259,278 @@ def _extract_edges_from_file(
             return None
         return target
 
+    def _resolved(caller: Symbol, target: Symbol, at: "tree_sitter.Node", scoped: str) -> Edge:
+        """A call this analyzer binds itself, on Scala's scoping by position."""
+        return Edge.create(
+            src=caller.id,
+            dst=target.id,
+            edge_type="calls",
+            line=at.start_point[0] + 1,
+            evidence_type="ast_call",
+            origin=PASS_ID,
+            origin_run_id=run_id,
+            meta={"call_construct": "function"},
+            resolved_by=scoped,
+        )
+
+    def _member_named(
+        defs: "Iterable[tree_sitter.Node]", caller: Symbol, argument_count: "int | None",
+    ) -> "Symbol | None":
+        """The ``def`` a name means among the ``def`` s of that name one scope
+        declares, by position: the ones the argument count fits best
+        (``overload_arity.best_by_arity``), the caller itself left out when
+        another remains, and of those the one declared last. A ``val`` is
+        never a call's target (WI-jusus): ``defs`` holds ``def`` s only."""
+        declared = [s for d in defs if (s := symbol_declared_by(d, decl_index)) is not None]
+        if not declared:
+            return None  # pragma: no cover - every ``def`` with a name has a symbol
+        fitting = best_by_arity(declared, argument_count, caller_id=caller.id) or declared
+        return max(fitting, key=_declared_at)
+
+    def _own_member(
+        owner: "tree_sitter.Node", name: str, caller: Symbol, argument_count: "int | None",
+    ) -> "Symbol | None":
+        """``this.name(..)``: the member ``name`` the type ``owner`` itself
+        declares in its body, found by position (:func:`_member_named`)."""
+        body = next((c for c in owner.children if c.type in _SCALA_TEMPLATE_SCOPES), None)
+        defs = [c for c in body.children
+                if c.type in _SCALA_DEF_NODES and _def_name(c, source) == name] if body else []
+        return _member_named(defs, caller, argument_count) if defs else None
+
+    def _class_id_stamped(stub: Edge, owner: "tree_sitter.Node | None", name: "str | None") -> Edge:
+        """``stub`` with the id of the type it is written in (``enclosing_class_id``),
+        found by position, when that type is the ``enclosing_class`` named on
+        it: a class and its companion object share a name AND a qualified
+        name, and only the position says which one's body holds the call."""
+        declared = symbol_declared_by(owner, decl_index) if owner is not None else None
+        if declared is not None and declared.name.split(".")[-1] == name and stub.meta is not None:
+            stub.meta["enclosing_class_id"] = declared.id  # java.py stamps it so too
+        return stub
+
+    def _same_file_object(name: str, at: "tree_sitter.Node") -> "tree_sitter.Node | None":
+        """The ``object name`` a one-name path written at ``at`` means, when
+        this file declares it in a scope around ``at`` (by position)."""
+        cur = at.parent
+        while cur is not None:
+            if cur.type in _SCALA_BLOCK_SCOPES or cur.type in _SCALA_TEMPLATE_SCOPES:
+                for child in cur.children:
+                    if child.type == "object_definition" and (
+                        (ident := find_child_by_type(child, "identifier")) is not None
+                        and node_text(ident, source) == name
+                    ):
+                        return child
+            cur = cur.parent
+        return None
+
+    def _imported_member(
+        call: "tree_sitter.Node", callee_name: str, caller: Symbol,
+        argument_count: "int | None",
+    ) -> "tuple[Symbol, tree_sitter.Node] | None":
+        """``f(..)`` where an import in a scope around the call, written
+        before it, brings ``f`` from an object THIS file declares around it
+        (``import Companion._`` in a class's body; ``import Obj.{f => g}``):
+        the object's member, found by position, and the scope the import is
+        in. Only a one-name path, so that the object is read off the file
+        and not looked up."""
+        cur = call.parent
+        while cur is not None:
+            if cur.type in _SCALA_BLOCK_SCOPES or cur.type in _SCALA_TEMPLATE_SCOPES:
+                for imp in cur.children:
+                    if imp.type != "import_declaration" or imp.end_byte > call.start_byte:
+                        continue
+                    path = [c for c in imp.children if c.type == "identifier"]
+                    original = _imported_original(imp, callee_name, source)
+                    if len(path) != 1 or original is None:
+                        continue
+                    owner = _same_file_object(node_text(path[0], source), imp)
+                    if owner is None:
+                        continue
+                    member = _own_member(owner, original, caller, argument_count)
+                    if member is not None:
+                        return member, cur
+            cur = cur.parent
+        return None
+
+    def _type_named_call(
+        callee_name: str, at: "tree_sitter.Node", caller: Symbol, path_hint: "str | None",
+    ) -> bool:
+        """``Foo(x)`` binds a TYPE ``Foo`` (a case class's synthesised
+        ``apply``, a companion's ``apply``) as before ADR-0064's adapter: the
+        file's own declaration of that name, else the run's by the shared
+        resolver, refused when the file's import of it names another package.
+        Kept because the shared pass cannot be told: a bare call of a Scala
+        file is looked up among functions only
+        (``inherited_calls._BARE_CALL_MAY_NAME_A_TYPE``). True when bound."""
+        local = local_symbols.get(callee_name)
+        target: "Symbol | None" = None
+        scoped = resolved_by.SAME_FILE
+        score: "float | None" = None
+        if local is not None:
+            target = local if local.kind in _SCALA_CONSTRUCTED_KINDS else None
+        else:
+            lookup = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
+            found = lookup.symbol
+            if (
+                lookup.found and found is not None and found.kind in _SCALA_CONSTRUCTED_KINDS
+                and not defer_unresolved_tie(lookup)
+                and not (_applies(callee_name, at) and _import_names_elsewhere(
+                    found, path_hint, file_packages, import_aliases))
+            ):
+                target, scoped = found, lookup.resolved_by
+                score = lookup.confidence * _short_name_penalty(callee_name)
+        if target is None:
+            return False
+        edges.append(Edge.create(
+            src=caller.id, dst=target.id, edge_type="calls",
+            line=at.start_point[0] + 1, evidence_type="ast_call",
+            resolution_score=score, origin=PASS_ID, origin_run_id=run_id,
+            meta={"call_construct": "function"}, resolved_by=scoped,
+        ))
+        return True
+
+    def _bare_call(
+        call: "tree_sitter.Node", callee_name: str, caller: Symbol,
+        enclosing_type: "str | None", argument_count: "int | None",
+    ) -> None:
+        """``f(..)``: the declaration Scala's scoping gives the name around
+        the call, by position (a local ``def``, a member of the type the call
+        is in or of one around it, a ``def`` at the top of the file), else a
+        stub the linkers resolve through the enclosing type's ancestors and
+        the file's table. A name a parameter or a local value binds is a call
+        of that value: no declaration, and no stub (no stub fact says "the
+        callee is a local value")."""
+        binding = typer.nearest_binding(callee_name, call, defs=True)
+        if callee_name == "this":
+            # ``this(..)`` in a secondary constructor calls another
+            # constructor of its class: another ``def this`` the count fits,
+            # else the primary one, which has no symbol.
+            others = [s for d in (binding.defs if binding is not None else ())
+                      if (s := symbol_declared_by(d, decl_index)) is not None and s != caller]
+            fitting = best_by_arity(others, argument_count)
+            if fitting:
+                edges.append(_resolved(
+                    caller, max(fitting, key=_declared_at), call, resolved_by.OWN_TYPE))
+            return
+        imported = _imported_member(call, callee_name, caller, argument_count)
+        if binding is not None and imported is not None and _encloses(binding.scope, imported[1]):
+            binding = None  # the import is in a nearer scope than the declaration
+        if binding is not None and not binding.defs and binding.scope.type not in (
+            _SCALA_TEMPLATE_SCOPES
+        ):
+            return  # a local value: no declaration, and no stub
+        if binding is not None and binding.defs:
+            target = _member_named(binding.defs, caller, argument_count)
+            if target is None:
+                return  # pragma: no cover - see _member_named
+            owner = _this_owner(call)
+            own_body = owner is not None and binding.scope.parent == owner
+            edges.append(_resolved(
+                caller, target, call,
+                resolved_by.OWN_TYPE if own_body else resolved_by.LEXICAL_SCOPE))
+            return
+        if imported is not None:
+            edges.append(_resolved(caller, imported[0], call, resolved_by.IMPORT))
+            return
+        path_hint = import_aliases.get(callee_name)
+        if callee_name[:1].isupper() and _type_named_call(callee_name, call, caller, path_hint):
+            return
+        edges.append(_class_id_stamped(make_unresolved_edge(
+            "scala", caller.id, callee_name, call.start_point[0] + 1, PASS_ID, run_id,
+            module_hint=path_hint or "external",
+            dst_ref=(
+                ExternalRef(lang="scala", module_path=path_hint, name=callee_name)
+                if path_hint else None
+            ),
+            enclosing_class=enclosing_type,
+            argument_count=argument_count,
+        ), _this_owner(call), enclosing_type))
+
+    def _receiver_call(
+        call: "tree_sitter.Node", value: "tree_sitter.Node", callee_name: str,
+        caller: Symbol, argument_count: "int | None",
+    ) -> None:
+        """``recv.m(..)`` (or the infix ``recv m arg``): bound here only when
+        the receiver is ``this`` and its type declares ``m`` (position);
+        otherwise reported with the facts the site has. ``super.m()``:
+        ``enclosing_class`` and ``super_receiver``; ``this.m()``:
+        ``enclosing_class``; a receiver whose type the file establishes:
+        ``receiver_type_hint``, the type as the file names it; an untyped
+        capitalised receiver (``Factory.make()``, ``a.b.Util.f()``):
+        ``qualifier``, the owner as written."""
+        line = call.start_point[0] + 1
+        receiver_name: "str | None" = None
+        inline_path: "str | None" = None
+        receiver_type: "str | None" = None
+        stdio_receiver = False
+        if value.type == "identifier":
+            receiver_name = node_text(value, source)
+            if receiver_name in ("this", "super"):
+                owner = _this_owner(call)
+                if receiver_name == "this" and owner is not None:
+                    member = _own_member(owner, callee_name, caller, argument_count)
+                    if member is not None:
+                        edges.append(_resolved(caller, member, call, resolved_by.OWN_TYPE))
+                        return
+                name_node = find_child_by_type(owner, "identifier") if owner is not None else None
+                owner_name = node_text(name_node, source) if name_node is not None else None
+                edges.append(_class_id_stamped(make_unresolved_edge(
+                    "scala", caller.id, callee_name, line, PASS_ID, run_id,
+                    enclosing_class=owner_name, super_receiver=receiver_name == "super",
+                    call_construct="method", argument_count=argument_count,
+                ), owner, owner_name))
+                return
+            receiver_type = typer.receiver_type(receiver_name, call)
+        elif _std_output_at(node_text(value, source), call):
+            receiver_type = PRINT_STREAM_TYPE
+            stdio_receiver = True
+        else:
+            inline_path = _inline_path(value, source)
+            # WI-gokop: a call result, a member, a cast.
+            receiver_type = typer.expr_type(value)
+        qualifier: "str | None" = None
+        written = receiver_name or inline_path
+        if receiver_type is None and written:
+            head = written.split(".", 1)[0]
+            if (
+                written.rsplit(".", 1)[-1][:1].isupper() and head not in var_types
+                and typer._lexical(head, call) is None
+            ):
+                qualifier = written
+        # The module slot carries only a path THE FILE ITSELF DECLARES
+        # (WI-sigog, INV-linub L3): the receiver type's import or inline path
+        # (java's ``_qualify_receiver_type``), else the owner of a static call
+        # (WI-kilap: the file's import, java.lang's closed list, ``scala._``'s
+        # objects; INV-dibij), else a fully qualified inline path (INV-vokut).
+        # ``call_construct="method"`` is what both taint gates read: an untyped
+        # method call matches no catalogued entry and registers no barrier.
+        typed_module = (
+            _qualify_scala_receiver(receiver_type, import_aliases)
+            if receiver_type else None
+        )
+        owner_name = receiver_type or receiver_name or ""
+        if typed_module is None and "." not in owner_name:
+            typed_module = _scala_static_owner(
+                owner_name, import_aliases,
+                is_project_type=_is_project_type(
+                    owner_name, global_symbols,
+                    import_aliases if _applies(owner_name, call) else None,
+                    file_packages, project_packages),
+            )
+        if typed_module is None and inline_path is not None:
+            typed_module = _inline_qualified_owner(
+                inline_path, callee_name,
+                bound=set(var_types) | set(import_aliases),
+            )
+        stub = make_unresolved_edge(
+            "scala", caller.id, callee_name, line, PASS_ID, run_id,
+            module_hint=typed_module or "external",
+            receiver_type_hint=receiver_type, qualifier=qualifier,
+            call_construct="method", argument_count=argument_count,
+        )
+        if stdio_receiver:
+            stub.meta = {**(stub.meta or {}), "io_target_kind": STD_STREAM_TARGET_KIND}
+        edges.append(stub)
+
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
         if node.type == "import_declaration":
@@ -2915,383 +3588,49 @@ def _extract_edges_from_file(
         elif node.type == "call_expression":
             # INV-bamij: a call in no function is anchored on the template that
             # holds it (an ``object``'s ``val`` initialiser), else the file.
-            # INV-fahub Site-1: the enclosing class short name for a bare /
-            # implicit-``this`` call, so a deferred bare→method call can be
-            # recovered by the inherited_calls MRO walker when the method is
-            # on the enclosing class's linearization (inherited), and left
-            # external when it is a cross-class magnet (:func:`_anchor`).
+            # ADR-0064: bound here only on Scala's scoping by position
+            # (``_bare_call``, ``this.m()``); every other call is reported.
             anchored, enclosing_type = _anchor(node)
-            current_function: Optional[Symbol] = anchored
-            if current_function is not None:
-                callee_node = find_child_by_type(node, "identifier")
-                receiver_name = None
-                # INV-pirot: DOES THIS CALL HAVE A RECEIVER, separately from
-                # whether the receiver can be NAMED. A ``field_expression``
-                # callee is ``<something>.<name>`` -- a method call by
-                # construction -- but only a bare-identifier receiver yields a
-                # ``receiver_name``. ``new File(x).createNewFile()``,
-                # ``get().createNewFile()`` and
-                # ``o.asInstanceOf[File].createNewFile()`` all land in the
-                # one-identifier arm below, where the receiver is real and
-                # nameless, so ``receiver_name`` cannot answer "was there a
-                # receiver" (LIVE.md rule 7: one variable, two questions).
-                has_receiver = False
-                inline_path: "str | None" = None
-                receiver_type: "str | None" = None
-                # WI-rabum, java's WI-dorus: ``System.err.println(k)`` is a
-                # call on the PrintStream the field declares, writing the
-                # process's own stream (``requires_target_kind: std_stream``).
-                stdio_receiver = False
-                if not callee_node:
-                    field_node = find_child_by_type(node, "field_expression")
-                    if field_node:
-                        has_receiver = True
-                        ids = [c for c in field_node.children if c.type == "identifier"]
-                        if len(ids) >= 2:
-                            receiver_name = node_text(ids[0], source)
-                            callee_node = ids[-1]
-                            receiver_type = typer.receiver_type(receiver_name, node)
-                        elif ids:
-                            # The receiver is an EXPRESSION, so it contributed
-                            # no identifier of its own and the single id is the
-                            # method. This is the production path for every
-                            # complex-receiver call in Scala.
-                            callee_node = ids[0]
-                            _value = field_node.child_by_field_name("value")
-                            if _value is not None and _std_output_at(
-                                node_text(_value, source), node,
-                            ):
-                                receiver_type = PRINT_STREAM_TYPE
-                                stdio_receiver = True
-                            elif _value is not None:
-                                inline_path = _inline_path(_value, source)
-                                # WI-gokop: a call result, a member, a cast.
-                                receiver_type = typer.expr_type(_value)
+            function = node.child_by_field_name("function")
+            if function is not None and function.type == "generic_function":
+                function = function.child_by_field_name("function")  # ``f[T](x)``
+            argument_count = _scala_argument_count(node, source)
+            if function is not None and function.type == "identifier":
+                _bare_call(node, node_text(function, source), anchored, enclosing_type,
+                           argument_count)
+            elif function is not None and function.type == "field_expression":
+                value = function.child_by_field_name("value")
+                field = function.child_by_field_name("field")
+                if value is not None and field is not None:
+                    _receiver_call(node, value, node_text(field, source), anchored,
+                                   argument_count)
 
-                if callee_node:
-                    callee_name = node_text(callee_node, source)
+        # ``xs map f``: a call of ``map`` on ``xs`` with one argument (a tuple
+        # on the right is several). An operator (``a + b``) is not read.
+        elif node.type == "infix_expression":
+            operator = node.child_by_field_name("operator")
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if operator is not None and operator.type == "identifier" and left is not None:
+                _receiver_call(
+                    node, left, node_text(operator, source), _anchor(node)[0],
+                    len(right.named_children)
+                    if right is not None and right.type == "tuple_expression" else 1,
+                )
 
-                    # Type-qualified resolution: receiver.method() → Type.method
-                    edge_added = False
-                    # A call on a bare PROJECT object or companion
-                    # (``Factory.make()``): a capitalised receiver that no local
-                    # binds and that is a project type is looked up as
-                    # ``Name.member`` -- only where Scala binds the name
-                    # (_project_object_binding; WI-kipol).
-                    object_hint: "str | None" = None
-                    if (
-                        receiver_type is None and receiver_name
-                        and receiver_name[:1].isupper()
-                        and receiver_name not in var_types
-                        and _is_project_type(
-                            receiver_name, global_symbols,
-                            import_aliases if _applies(receiver_name, node) else None,
-                            file_packages, project_packages)
-                    ):
-                        visible, member = _project_object_binding(
-                            receiver_name, callee_name, file_path, local_symbols,
-                            symbols_by_name,
-                            import_aliases.get(receiver_name) if _applies(receiver_name, node) else None,
-                            file_packages, import_aliases,
-                        )
-                        if member is not None:
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=member.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=resolved_by.QUALIFIED,
-                            ))
-                            edge_added = True
-                        elif visible:
-                            object_hint = receiver_name
-                    # A stdio receiver's type is the JDK's, never a project
-                    # type's that happens to share its simple name.
-                    if receiver_type and not stdio_receiver:
-                        # WI-gokop: a QUALIFIED project type (from the registry,
-                        # or written inline) looks its member up by the simple
-                        # name, and the qualified path must not contradict the
-                        # symbol found -- the same WI-tipoh check an explicit
-                        # import gets. Without it a same-named type in another
-                        # package could take the bind (lila declares many
-                        # ``Env`` classes).
-                        type_name = typer.symbol_type_name(receiver_type)
-                        stated = receiver_type if type_name != receiver_type else None
-                        qualified = f"{type_name}.{callee_name}"
-                        target = local_symbols.get(qualified)
-                        if target is None:
-                            lookup = resolver.lookup(
-                                qualified,
-                                path_hint=import_aliases.get(type_name),
-                                caller_path=_caller_path,
-                            )
-                            if lookup.found and lookup.symbol is not None and not (
-                                stated is None and _applies(type_name, node)
-                                and _import_names_elsewhere(
-                                    lookup.symbol, import_aliases.get(type_name), file_packages,
-                                    import_aliases)
-                            ):
-                                target = lookup.symbol
-                        if target is not None and stated is not None and _import_names_elsewhere(
-                            target, stated, file_packages, import_aliases,
-                        ):
-                            target = None
-                        if target is not None:
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=target.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=resolved_by.RECEIVER_TYPE,
-                            ))
-                            edge_added = True
-
-                    if not edge_added and has_receiver:
-                        # INV-fahub (WI-bihit): a method call `recv.m()` whose
-                        # receiver type could not be resolved in-file MUST NOT
-                        # fall through to the bare short-name binds below and
-                        # confidently bind to an arbitrary same-named internal
-                        # def (the copy/setTo @0.68 funnel). Emit an honest
-                        # unresolved external edge instead, mirroring py.py's
-                        # unknown-receiver branch: `calls` / external-unresolved
-                        # dst / `is_resolved=False` / `evidence_type="ast_call"`
-                        # (→ 0.40) / `call_construct="method"`. When the
-                        # receiver's TYPE is known (its method just wasn't found
-                        # here), stamp `receiver_type_hint` so the shared
-                        # inherited_calls linker can recover the edge (Site-2
-                        # Step-1); an untyped/duck receiver gets no hint (bias to
-                        # unresolved). The linker is the sole minter of the
-                        # resolved edge (INV-nilud; taint-safe by construction).
-                        # The guard above asks "is there a receiver", not "does
-                        # the receiver have a NAME" (INV-pirot), so a nameless
-                        # receiver reaches this branch too. The branch's purpose
-                        # -- an unresolvable receiver MUST NOT fall through to
-                        # the bare short-name binds below -- applies MORE to a
-                        # nameless receiver, not less:
-                        # ``new Untyped(x).createNewFile()`` cannot be a call on
-                        # the enclosing class under any reading.
-                        gate_meta: dict = {"call_construct": "method"}
-                        if stdio_receiver:
-                            gate_meta["receiver_type_hint"] = PRINT_STREAM_TYPE
-                            gate_meta["io_target_kind"] = STD_STREAM_TARGET_KIND
-                        elif receiver_type:
-                            gate_meta["receiver_type_hint"] = typer.symbol_type_name(receiver_type)
-                        elif object_hint:
-                            # WI-kipol: the object is visible but declares no such
-                            # member; the inherited-calls linker walks its parents.
-                            gate_meta["receiver_type_hint"] = object_hint
-                        # The receiver TYPE this branch has just inferred must
-                        # also reach the MODULE SLOT, not only ``meta`` (WI-sigog,
-                        # INV-linub L3). The two slots answer different questions
-                        # and both need an answer: ``receiver_type_hint`` is read
-                        # by the Tier-2 ``inherited_calls`` linker, which resolves
-                        # PROJECT-INTERNAL symbols, while the module segment of
-                        # the dst is what ``_lookup_named_entry`` /
-                        # ``gate_named_entry`` read on the EXTERNAL surface.
-                        # A constant ``external`` there would leave the second
-                        # one unanswered, and that is fatal rather than lossy:
-                        # the F3 gate opens with
-                        # ``if call_construct == "method": return None``, so with
-                        # no module hint a method call matches NOTHING — not a
-                        # method-kind entry, not even a function-kind one.
-                        #
-                        # This is java's rule (:func:`java._qualify_receiver_type`),
-                        # with its discipline: the slot
-                        # only ever carries a path THE FILE ITSELF DECLARES. An
-                        # unqualifiable type is left alone rather than written in
-                        # bare, because a simple name in the module slot asserts a
-                        # module that does not exist and can collide with a
-                        # catalogued entry of the same short name (INV-fazim).
-                        # A project class needs no special case: it reaches
-                        # ``import_aliases`` only when the file imports it by
-                        # path, and that path IS its static owner path
-                        # (ADR-0050/0051); a bare one misses and keeps the
-                        # sentinel.
-                        #
-                        # ``call_construct="method"`` above is NOT decoration and
-                        # must not be dropped though the slot is filled.
-                        # ``_register_sanitizer_callers`` refuses an unresolved
-                        # call unless it carries receiver evidence and reads that
-                        # evidence from THIS slot -- its docstring notes the
-                        # placeholder "still yields no module, and is still
-                        # refused" -- so filling it is what makes barrier
-                        # registration reachable for Scala. A registered
-                        # barrier earns ``sanitized`` and DROPS the flow, so the
-                        # flag is what stops a first-party
-                        # ``doFinal`` from binding ``javax.crypto.Cipher.doFinal``
-                        # and deleting a real one.
-                        #
-                        # WILDCARDS ARE OUT OF SCOPE HERE, NOT OVERLOOKED.
-                        # ``import java.io._`` parses to ``namespace_wildcard``,
-                        # which ``_extract_import_hints`` does not record as a
-                        # type hint, so such a receiver keeps the sentinel. Java
-                        # writes the comma-joined disjunction of its wildcard
-                        # packages into the slot; that is not free, because an
-                        # UNENUMERATED disjunct withholds every verdict under
-                        # INV-zimud's ALL-gate. The shape is also uncommon in
-                        # Scala imports (a few percent of import lines on sbt,
-                        # near zero on lila), so the explicit-import path below
-                        # carries the population.
-                        typed_module = (
-                            _qualify_scala_receiver(receiver_type, import_aliases)
-                            if receiver_type else None
-                        )
-                        # WI-kilap: an untyped receiver spelled as a TYPE
-                        # (``Files.readAllBytes(p)``, ``System.getenv(k)``,
-                        # ``Properties.envOrElse(...)``) is a static / object
-                        # call, and its owner is the module. Only the file's
-                        # import or java.lang's closed list names one, so
-                        # WI-sigog's "a path the file declares" still holds.
-                        # A bare DECLARED type the file never imports
-                        # (``pb: ProcessBuilder``) takes the same list -- there is
-                        # no import to forget (JLS 7.3) -- as the parameterless
-                        # arm's ``_library_owner`` does, so the two arms agree on
-                        # one receiver (INV-dibij).
-                        owner_name = receiver_type or receiver_name or ""
-                        if typed_module is None and "." not in owner_name:
-                            typed_module = _scala_static_owner(
-                                owner_name, import_aliases,
-                                is_project_type=_is_project_type(
-                                    owner_name, global_symbols,
-                                    import_aliases if _applies(owner_name, node) else None,
-                                    file_packages, project_packages),
-                            )
-                        if typed_module is None and inline_path is not None:
-                            typed_module = _inline_qualified_owner(
-                                inline_path, callee_name,
-                                bound=set(var_types) | set(import_aliases),
-                            )
-                        edges.append(Edge.create(
-                            src=current_function.id,
-                            dst=(
-                                f"scala:{typed_module or 'external'}"
-                                f":0-0:{callee_name}:unresolved"
-                            ),
-                            edge_type="calls",
-                            line=node.start_point[0] + 1,
-                            evidence_type="ast_call",
-                            is_resolved=False,
-                            origin=PASS_ID,
-                            origin_run_id=run_id,
-                            dst_ref=(
-                                ExternalRef(
-                                    lang="scala",
-                                    module_path=typed_module,
-                                    name=callee_name,
-                                )
-                                if typed_module else None
-                            ),
-                            meta=gate_meta,
-                        ))
-                    elif not edge_added and callee_name in local_symbols:
-                        callee = local_symbols[callee_name]
-                        # INV-fahub: a bare same-file hit binds directly only to a
-                        # same-enclosing-class method (implicit ``this``) or a
-                        # non-method (free def / object); a DIFFERENT class's
-                        # method is a magnet — defer to the inherited_calls Site-1
-                        # walker (shared ``defer_bare_method_call`` decision;
-                        # "suffix" flags the weak short-name evidence of a bare
-                        # ``local_symbols`` hit).
-                        if defer_bare_method_call(
-                            callee.kind, callee.name, "suffix", enclosing_type,
-                        ):
-                            edges.append(make_unresolved_edge(
-                                "scala", current_function.id, callee_name,
-                                node.start_point[0] + 1, PASS_ID, run_id,
-                                enclosing_class=enclosing_type,
-                            ))
-                        else:
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                # The file's bare-name table.
-                                resolved_by=resolved_by_for_bare_call(
-                                    callee.kind, callee.name,
-                                    resolved_by.SAME_FILE, enclosing_type,
-                                ),
-                            ))
-                    elif not edge_added:
-                        path_hint = import_aliases.get(callee_name)
-                        lookup_result = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
-                        # WI-jusus: a call must never resolve to a field/variable
-                        # — the resolver's suffix index contains the
-                        # emitted field/variable symbols, and a same-short-name
-                        # field would otherwise become a confidently-wrong call
-                        # target (a call-graph corruption). Fall through to the
-                        # honest unresolved edge instead.
-                        # INV-fahub (WI-bihit): the DOMINANT Scala funnel is a
-                        # BARE call —
-                        # implicit-``this`` (case-class ``copy``) or a chained
-                        # receiver whose receiver token was dropped — that
-                        # suffix-matches an unrelated class's ``method`` @0.68
-                        # (magnet: dozens of files → one arbitrary
-                        # ``FileCopyTask.copy`` / ``ColumnOps.setTo`` / ``.map``).
-                        # A class-member method needs a receiver/scope; a weak
-                        # short-name *suffix* guess is not resolution evidence, so
-                        # withhold it → honest unresolved edge (INV-nogof
-                        # withhold-not-pick-first). Exact / path-hint matches and
-                        # free-function / object targets are unaffected.
-                        _sym = lookup_result.symbol
-                        _defer = (_sym is not None and defer_bare_method_call(
-                            _sym.kind, _sym.name,
-                            lookup_result.match_type, enclosing_type,
-                        )) or defer_unresolved_tie(lookup_result)
-                        if (
-                            lookup_result.found
-                            and _sym is not None
-                            and _sym.kind not in ("field", "variable")
-                            and not _defer
-                            # WI-tipoh: the file's explicit import outranks a
-                            # same-named project symbol in another package.
-                            and not (_applies(callee_name, node) and _import_names_elsewhere(
-                                _sym, path_hint, file_packages, import_aliases))
-                        ):
-                            edges.append(Edge.create(
-                                src=current_function.id,
-                                dst=_sym.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                evidence_type="ast_call",
-                                resolution_score=lookup_result.confidence * _short_name_penalty(callee_name),
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                meta={"call_construct": "function"},
-                                resolved_by=resolved_by_for_bare_call(
-                                    _sym.kind, _sym.name,
-                                    lookup_result.resolved_by, enclosing_type,
-                                ),
-                            ))
-                        else:
-                            # INV-fahub: stamp the enclosing class so the
-                            # inherited_calls Site-1 walker can recover a bare
-                            # *inherited* implicit-``this`` call withheld as a
-                            # suffix-method magnet, while a
-                            # true cross-class magnet stays external (its method
-                            # is not on the enclosing class's MRO).
-                            edges.append(make_unresolved_edge(
-                                "scala", current_function.id, callee_name,
-                                node.start_point[0] + 1, PASS_ID, run_id,
-                                module_hint=path_hint or "external",
-                                dst_ref=(
-                                    ExternalRef(lang="scala", module_path=path_hint, name=callee_name)
-                                    if path_hint else None
-                                ),
-                                enclosing_class=enclosing_type,
-                            ))
+        # ``new Foo(x)``: a construction of the type as written, which the
+        # shared pass binds through the file's table (ADR-0064).
+        elif node.type == "instance_expression":
+            created = _scala_created_type(node, source)
+            if created is not None:
+                arguments = node.child_by_field_name("arguments")
+                edges.append(make_unresolved_edge(
+                    "scala", _anchor(node)[0].id, created, node.start_point[0] + 1,
+                    PASS_ID, run_id, instantiates=True,
+                    argument_count=(
+                        _arguments_count(arguments, source) if arguments is not None else 0
+                    ),
+                ))
 
         # WI-bojud-sator: a parameterless call written without parentheses
         # (``Runtime.getRuntime.availableProcessors``, ``System.currentTimeMillis``)
@@ -3426,14 +3765,30 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
     #: ``<Owner>.<member>`` -> the element type of the container it returns, for
     #: this run only (WI-gokop). Reset by :meth:`analyze`.
     _element_types: "Optional[dict[str, str]]" = None
+    #: Every name the run's declarations make: each prefix of each qualified
+    #: name (``a``, ``a.b``, ``a.b.C``, ``a.b.C.m``), which places a relative
+    #: import (:func:`_scala_import_scope`). Reset by :meth:`analyze`.
+    _declared_names: "Optional[set[str]]" = None
+    #: Each file's import table (ADR-0064), for the run's result.
+    _import_scopes: "Optional[dict[str, ImportScope]]" = None
+    #: The declaring file's :class:`_TypeContext` of each registry entry,
+    #: (``"returns"`` / ``"elements"``, key), until :meth:`_qualify_registries`.
+    _type_contexts: "Optional[dict[tuple[str, str], _TypeContext]]" = None
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract functions, classes, objects, traits from a Scala file."""
+        known_elements = len(self._element_types or {})
         analysis = _extract_symbols_from_file(
             tree, source, rel_path, run.execution_id, element_types=self._element_types)
+        if self._type_contexts is not None:
+            context = _scala_type_context(tree.root_node, source)
+            for key in analysis.method_return_types:
+                self._type_contexts.setdefault(("returns", key), context)
+            for key in list(self._element_types or {})[known_elements:]:
+                self._type_contexts.setdefault(("elements", key), context)
         if self._file_packages is not None:
             self._file_packages[rel_path] = _ScalaFile(
                 _scala_file_package(tree.root_node, source),
@@ -3460,6 +3815,9 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         global_symbols[symbol.name] = symbol
         if self._symbols_by_name is not None:
             self._symbols_by_name.setdefault(symbol.name, []).append(symbol)
+        if self._declared_names is not None and symbol.qualified_name:
+            parts = symbol.qualified_name.split(".")
+            self._declared_names.update(".".join(parts[:k]) for k in range(1, len(parts) + 1))
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -3469,6 +3827,7 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         resolver: "NameResolver",
     ) -> list[Edge]:
         """Extract call and import edges from a Scala file."""
+        self._qualify_registries()
         return _extract_edges_from_file(
             tree, source, rel_path,
             local_symbols, global_symbols,
@@ -3479,7 +3838,26 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
             method_return_type_registry=self._method_return_type_registry,
             element_registry=self._element_types,
             symbols_by_name=self._symbols_by_name,
+            import_scopes=self._import_scopes,
+            declared_names=self._declared_names or frozenset(),
         )
+
+    def _qualify_registries(self) -> None:
+        """Once every declaration is known (the first file of Pass 2): each
+        registered type its declaring file wrote bare is written as the one
+        declaration it can be there (:func:`_qualified_in_context`). The
+        registries are the first writer's, keyed as the contexts are."""
+        if self._type_contexts is None or not self._type_contexts:
+            return
+        declared: "Container[str]" = self._declared_names or frozenset()
+        for kind, registry in (
+            ("returns", self._method_return_type_registry), ("elements", self._element_types or {}),
+        ):
+            for key, written in registry.items():
+                context = self._type_contexts.get((kind, key))
+                if context is not None:
+                    registry[key] = _qualified_in_context(written, context, declared)
+        self._type_contexts = {}
 
     def _project_package_readings(self) -> "frozenset[str]":
         if self._project_packages is None:
@@ -3496,7 +3874,14 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         self._project_packages = None
         self._symbols_by_name = {}
         self._element_types = {}
-        return super().analyze(repo_root, max_files)
+        self._declared_names = set()
+        self._import_scopes = {}
+        self._type_contexts = {}
+        result = super().analyze(repo_root, max_files)
+        # A file with no import has an empty table, which still tells the
+        # linkers that its calls are reported for them to resolve.
+        result.import_scopes = dict(self._import_scopes)
+        return result
 
 
 _analyzer = ScalaAnalyzer()

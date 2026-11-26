@@ -192,12 +192,13 @@ class TestTheSanitizerGuardSurvives:
     def test_evidence_type_and_confidence_are_unchanged(
         self, tmp_path: Path,
     ) -> None:
-        """This branch is ``ast_call`` (→ 0.40) deliberately, as
-        bias-to-unresolved (INV-fahub). Filling the module slot does not
-        re-price the edge."""
+        """Filling the module slot does not re-price the edge: it is the
+        shared ``make_unresolved_edge`` stub every adapted analyzer emits
+        (ADR-0064), ``ast_call_direct`` at 0.50. (Before ADR-0064 this branch
+        built its own stub, ``ast_call`` at 0.40.)"""
         edge = _method_edges(tmp_path)[LINE_ANNOTATED_VAL]
-        assert edge.evidence_type == "ast_call"
-        assert abs(edge.confidence - 0.40) < 1e-9, edge.confidence
+        assert edge.evidence_type == "ast_call_direct"
+        assert abs(edge.confidence - 0.50) < 1e-9, edge.confidence
 
 
 class TestTheSentinelIsKeptWhereNoPathIsEstablished:
