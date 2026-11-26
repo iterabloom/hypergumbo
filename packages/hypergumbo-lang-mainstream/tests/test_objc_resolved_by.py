@@ -5,11 +5,17 @@
 (:mod:`hypergumbo_core.resolved_by`). Each test finds the edge first (it must
 exist) and pins the value:
 
-- a selector found in the caller's file table (one entry per selector,
-  whatever the receiver): ``same_file``;
-- a selector looked up among every class of the repository: ``name``, also
-  when the hit is the enclosing class's method on a receiver other than
-  ``self``; ``[self m]`` bound to the enclosing class's ``m``: ``own_type``.
+- ``[self m]`` bound to the enclosing class's ``m`` declared in the caller's
+  file: ``own_type``;
+- ``[Foo m]`` bound to the class method ``+m`` of ``Foo`` declared in the
+  caller's file: ``qualified`` (the call site names the class).
+
+ADR-0064 (batch 5d) deleted the two other routes: a selector found in the
+caller's file table whatever the receiver (``same_file``) and a selector
+looked up among every class (``name``; ``own_type`` when it was the enclosing
+class's). ``[self polish]``, whose method another file defines, and ``[f
+polish]`` on a typed receiver are now unresolved stubs, which
+``test_objc_call_facts.py`` pins.
 """
 
 from __future__ import annotations
@@ -39,6 +45,11 @@ _FILES = {
         '}\n'
         '- (void)callOtherReceiver:(Foo *)f {\n'
         '    [f polish];\n'
+        '}\n'
+        '+ (void)make {\n'
+        '}\n'
+        '- (void)callClass {\n'
+        '    [Foo make];\n'
         '}\n'
         '@end\n'
         '\n'
@@ -73,9 +84,8 @@ def analysis(tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.mark.parametrize(("caller", "callee", "mark"), [
-    ("Foo.callLocal", "Foo.helper", "same_file"),
-    ("Foo.callOwnFar", "Foo.polish", "own_type"),
-    ("Foo.callOtherReceiver:", "Foo.polish", "name"),
+    ("Foo.callLocal", "Foo.helper", "own_type"),
+    ("Foo.callClass", "Foo.make", "qualified"),
 ])
 def test_route_states_its_mark(analysis, caller, callee, mark) -> None:
     by_id = {s.id: s for s in analysis.symbols}
@@ -88,3 +98,13 @@ def test_route_states_its_mark(analysis, caller, callee, mark) -> None:
     ]
     assert len(found) == 1, (caller, callee)
     assert found[0].meta["resolved_by"] == mark
+
+
+@pytest.mark.parametrize("caller", ["Foo.callOwnFar", "Foo.callOtherReceiver:"])
+def test_a_method_of_another_file_is_not_bound_here(analysis, caller) -> None:
+    by_id = {s.id: s for s in analysis.symbols}
+    assert not [
+        e for e in analysis.edges
+        if e.edge_type == "calls" and e.is_resolved
+        and e.src in by_id and by_id[e.src].name == caller
+    ]

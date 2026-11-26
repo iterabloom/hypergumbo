@@ -301,6 +301,10 @@ class TestObjCCallEdges:
         INV-fahub gate this is deferred to an honest unresolved edge that
         carries ``enclosing_class`` for the inherited_calls Site-1 walker,
         rather than a resolved cross_file bind to an arbitrary same-named def.
+
+        ADR-0064 (batch 5d): ``h`` is declared ``Helper *``, so the stub says
+        so (``receiver_type_hint``) and carries no ``enclosing_class``: the
+        caller's class is not where a typed receiver's method is looked up.
         """
         from hypergumbo_lang_mainstream.objc import analyze_objc
 
@@ -345,7 +349,8 @@ class TestObjCCallEdges:
             if not e.is_resolved and e.dst.endswith(":help:unresolved")
         ]
         assert len(help_calls) == 1
-        assert (help_calls[0].meta or {}).get("enclosing_class") == "MyClass"
+        assert (help_calls[0].meta or {}).get("receiver_type_hint") == "Helper"
+        assert "enclosing_class" not in (help_calls[0].meta or {})
 
 class TestObjCSymbolProperties:
     """Tests for symbol property correctness."""
@@ -431,7 +436,8 @@ class TestObjCFahubMagnetGate:
         ``Beta.run`` sends ``process`` to a non-Alpha receiver; the only
         ``process`` in the registry is ``Alpha.process`` (an UNRELATED class).
         Pre-gate this bound is_resolved=True @0.75 to ``Alpha.process``; the
-        gate defers it to an unresolved edge carrying ``enclosing_class``.
+        gate defers it to an unresolved edge. ADR-0064 (batch 5d): the edge
+        carries the receiver's declared class, not the caller's.
         """
         from hypergumbo_lang_mainstream.objc import analyze_objc
 
@@ -467,14 +473,18 @@ class TestObjCFahubMagnetGate:
             if not e.is_resolved and e.dst.endswith(":process:unresolved")
         ]
         assert len(process_calls) == 1
-        assert (process_calls[0].meta or {}).get("enclosing_class") == "Beta"
+        assert (process_calls[0].meta or {}).get("receiver_type_hint") == "Widget"
+        assert "enclosing_class" not in (process_calls[0].meta or {})
 
-    def test_same_class_message_send_still_resolves(self, tmp_path: Path) -> None:
-        """A same-class implicit-``self`` cross-file hit still binds directly.
+    def test_same_class_message_send_is_reported_with_its_class(self, tmp_path: Path) -> None:
+        """A send to ``self`` whose method another FILE declares is reported.
 
         ``Store.save`` (in Store.m) sends ``flush`` to ``self``; ``flush`` is
-        declared on ``Store`` in Store.h. Owner == enclosing class, so the gate
-        binds it (is_resolved=True, cross_file) rather than deferring.
+        declared on ``Store`` in Store.h. ADR-0064 (batch 5d): the analyzer
+        binds only the class's method declared in the caller's own file; this
+        one goes out with ``enclosing_class`` and the inherited-calls linker
+        binds it (``test_objc_call_facts.py`` runs the pipeline). It was bound
+        here by selector among every file's methods.
         """
         from hypergumbo_lang_mainstream.objc import analyze_objc
 
@@ -496,11 +506,10 @@ class TestObjCFahubMagnetGate:
 
         store_flush = next(s for s in result.symbols if s.name == "Store.flush")
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        resolved = [
-            e for e in call_edges if e.is_resolved and e.dst == store_flush.id
-        ]
-        assert len(resolved) == 1
-        assert (resolved[0].meta or {}).get("call_locality") == "cross_file"
+        assert not any(e.is_resolved and e.dst == store_flush.id for e in call_edges)
+        flush = [e for e in call_edges if e.dst.endswith(":flush:unresolved")]
+        assert len(flush) == 1
+        assert (flush[0].meta or {}).get("enclosing_class") == "Store"
 
 
 class TestObjCParserFailure:
