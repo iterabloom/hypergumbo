@@ -197,17 +197,20 @@ object T {{
             self, tmp_path: Path, target: str, imports: str, call: str) -> None:
         """The symbol's name omits its enclosing object, or its package omits
         the package object. Comparing the import to an exact
-        ``<package>.<name>`` would withhold correct edges in both shapes."""
-        from hypergumbo_lang_mainstream.scala import analyze_scala
+        ``<package>.<name>`` would withhold correct edges in both shapes.
+        (ADR-0064: a call the analyzer reports, the linkers bind through the
+        file's table; its stub stays beside the bound edge.)"""
+        from _scala_linked import analyze_and_link
 
-        result = analyze_scala(_write(tmp_path, {
+        result = analyze_and_link(_write(tmp_path, {
             "a/Target.scala": target,
             "b/T.scala": f"package dotty.tools.dotc.printing\n\n{imports}\n\n"
                          f"object T {{\n  def run(c: String, d: SymDenotation): Unit = {{ {call} }}\n}}\n",
         }))
         name = call.rsplit(";", 1)[-1].split("(")[0].split(".")[-1]
         calls = _calls(result, name)
-        assert calls and all(resolved for _, resolved in calls), [e.dst for e, _ in calls]
+        bound = [e.dst for e, resolved in calls if resolved]
+        assert bound and all(":a/Target.scala:" in dst for dst in bound), [e.dst for e, _ in calls]
 
     def test_a_block_scoped_import_applies_only_inside_its_block(self, tmp_path: Path) -> None:
         """An import inside ONE block (``import scala.concurrent.Promise`` in a

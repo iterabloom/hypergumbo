@@ -4,12 +4,13 @@
 ``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture line per route:
 
-* a bare ``helper()`` found in the file's table, a method of the enclosing
-  class, is ``own_type``; a top-level def of the same file is ``same_file``;
-* ``s.run()`` on a typed local is ``receiver_type``;
-* ``Factory.make()`` on a project object the call site names is
-  ``qualified``;
-* a bare call the resolver found by name across the repository is ``name``.
+* a bare ``helper()`` the enclosing class declares, found by position, is
+  ``own_type``; a top-level def of the same file, found by position, is
+  ``lexical_scope``;
+* (ADR-0064: the shared pass's, through the file's table) a top-level def of
+  another file of the caller's package is ``same_module``; ``s.run()`` on a
+  typed local is ``receiver_type``; ``Factory.make()`` on a project object
+  the call site names is ``qualified``.
 """
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/scala.py
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from hypergumbo_core.ir import Edge
-from hypergumbo_lang_mainstream.scala import analyze_scala
+from _scala_linked import analyze_and_link
 
 _FILES = {
     "Helper.scala": "def greet(): Int = 1\n",
@@ -45,7 +46,7 @@ class Main {
 def _edges(root: Path) -> list[Edge]:
     for rel, text in _FILES.items():
         (root / rel).write_text(text)
-    return analyze_scala(root).edges
+    return analyze_and_link(root).edges
 
 
 def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
@@ -61,7 +62,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
 def test_every_route_of_one_file(tmp_path: Path) -> None:
     edges = _edges(tmp_path)
     assert _mark(edges, 6, "Main.helper") == "own_type"
-    assert _mark(edges, 7, "local") == "same_file"
-    assert _mark(edges, 8, "greet") == "name"
+    assert _mark(edges, 7, "local") == "lexical_scope"
+    assert _mark(edges, 8, "greet") == "same_module"
     assert _mark(edges, 10, "Svc.run") == "receiver_type"
     assert _mark(edges, 11, "Factory.make") == "qualified"
