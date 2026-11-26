@@ -244,17 +244,25 @@ func use() {
         assert _at(calls, 9) == [(9, "use", "S.init", 5)]
 
     def test_cross_file_construction(self, tmp_path: Path) -> None:
-        result, by_id = _analyze(tmp_path, {
+        # ADR-0064 (batch 5d): a type of another file is no position's: the
+        # call is reported, and the shared lookup binds it to the TYPE (it
+        # chooses no init).
+        from _swift_linked import analyze_and_link
+
+        for name, text in {
             "A.swift": "class Store {\n    init(path: String) {}\n    init(url: Int) {}\n}\n",
             "B.swift": "func open() {\n    _ = Store(url: 1)\n}\n",
-        })
+        }.items():
+            (tmp_path / name).write_text(text)
+        result = analyze_and_link(tmp_path)
+        by_id = {s.id: s for s in result.symbols}
         hits = [
-            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.confidence)
+            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.meta["resolved_by"])
             for e in result.edges
             if e.edge_type == "calls" and e.dst in by_id and e.line == 2
             and by_id[e.src].path == "B.swift"
         ]
-        assert [h[:3] for h in hits] == [("open", "Store.init", 3)]
+        assert hits == [("open", "Store", 1, "same_module")]
 
     def test_trailing_closure_and_variadic(self, tmp_path: Path) -> None:
         result, by_id = _analyze(tmp_path, {"A.swift": """\
@@ -365,9 +373,12 @@ func use() {
         assert "resolution_quality" not in sure.meta
         assert amb.confidence < sure.confidence
 
-    def test_several_that_admit_is_ambiguous_across_files(self, tmp_path: Path) -> None:
-        # The type lives in another file, so the call resolves through the
-        # resolver rather than the same-file table; the record is the same.
+    def test_a_construction_in_another_file_is_reported_with_its_count(
+        self, tmp_path: Path,
+    ) -> None:
+        # The type lives in another file: no position of this file gives it,
+        # so no init is chosen here (two admit ``T(1)`` by labels); the call
+        # is a bare stub, which the shared lookup binds to the type.
         result, by_id = _analyze(tmp_path, {
             "B.swift": """\
 struct T {
@@ -381,17 +392,13 @@ func use() {
 }
 """,
         })
-        (amb,) = [
+        (stub,) = [
             e for e in result.edges
             if e.edge_type == "calls" and e.line == 2
             and by_id.get(e.src) is not None and by_id[e.src].name == "use"
         ]
-        assert by_id[amb.dst].name == "T.init"
-        assert by_id[amb.dst].span.start_line == 2
-        assert amb.meta == {
-            "call_construct": "function", "resolution_quality": "ambiguous",
-            "resolved_by": "name",
-        }
+        assert stub.is_resolved is False
+        assert stub.meta == {"callee_name": "T", "argument_count": 1}
 
     def test_an_unknown_super_keeps_the_old_edge(self, tmp_path: Path) -> None:
         # An EXTERNAL superclass: nothing to land on, the edge stays unresolved.

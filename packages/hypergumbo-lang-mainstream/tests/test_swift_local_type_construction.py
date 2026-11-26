@@ -24,11 +24,13 @@ from hypergumbo_core.ir import Edge, Symbol
 from hypergumbo_lang_mainstream.swift import analyze_swift
 
 
-def _run(root: Path, files: dict[str, str]) -> tuple[list[Symbol], list[Edge]]:
+def _run(
+    root: Path, files: dict[str, str], analyze=analyze_swift,
+) -> tuple[list[Symbol], list[Edge]]:
     root.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
         (root / name).write_text(text)
-    result = analyze_swift(root)
+    result = analyze(root)
     return list(result.symbols), list(result.edges)
 
 
@@ -174,9 +176,12 @@ def test_a_local_type_shadows_a_top_level_one_only_inside_its_function(
 def test_a_local_type_never_answers_for_a_type_of_another_file(
     tmp_path: Path, other_file: str,
 ) -> None:
-    """The run-wide registry keeps one symbol per name, the last registered.
-    When that is a function-local type, a call outside its function reaches
-    the other file's top-level type instead."""
+    from _swift_linked import analyze_and_link
+    """A function-local type is visible only in its function. Since ADR-0064's
+    batch 5d a construction of a type another file declares is bound by the
+    shared lookup, to the TYPE (no init is chosen there), and a local type's
+    qualified name holds its function (``shadowing.Shadow``), so the lookup
+    from ``elsewhere`` never reaches it, in either file order."""
     symbols, edges = _run(tmp_path, {
         "m.swift": (
             "func shadowing() {\n"
@@ -189,10 +194,11 @@ def test_a_local_type_never_answers_for_a_type_of_another_file(
             "}\n"
         ),
         other_file: "struct Shadow {\n    init(x: Int) {}\n}\n",
-    })
+    }, analyze_and_link)
     calls = _calls(symbols, edges)
     assert calls[("shadowing", 3)] == ["Shadow.init@m.swift:2"]
-    assert calls[("elsewhere", 6)] == [f"Shadow.init@{other_file}:2"]
+    assert f"Shadow@{other_file}:1" in calls[("elsewhere", 6)]
+    assert not any("@m.swift" in t for t in calls[("elsewhere", 6)]), calls[("elsewhere", 6)]
     # ADR-0064 (batch 5d): ``Shadow.init`` names a type no position of this
     # file gives, so the analyzer chooses no init among the run's; it reports
     # the call with its owner as written, and no linker chooses an init.

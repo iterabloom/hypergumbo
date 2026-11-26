@@ -295,19 +295,30 @@ def test_a_library_types_extension_init_takes_only_an_exact_binding(tmp_path: Pa
     assert by_id[at[3].dst].span.start_line == 2
 
 
-def test_a_local_type_is_never_the_name_lookups_answer_in_a_module(tmp_path: Path) -> None:
-    """The top-level test reads the type chain without the module: a top-level
-    ``Shadow`` of ``App`` is ``App.Shadow``, whose chain is its name."""
-    result = _analyze(tmp_path, {
+def test_a_local_type_is_named_by_its_function_and_never_answers_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """A local type's qualified name holds its function (``App.shadowing.Shadow``),
+    so the shared lookup from ``elsewhere`` finds the module's top-level
+    ``Shadow`` alone; inside ``shadowing`` the position gives the local one."""
+    from _swift_linked import analyze_and_link
+
+    _write(tmp_path, {
         "Sources/App/m.swift": (
             "func shadowing() { struct Shadow { init(x: Int) {} }; _ = Shadow(x: 1) }\n"
             "func elsewhere() { _ = Shadow(x: 2) }\n"
         ),
         "Sources/App/top.swift": "struct Shadow { init(x: Int) {} }\n",
     })
+    result = analyze_and_link(tmp_path)
     by_id = {s.id: s for s in result.symbols}
+    assert sorted(s.qualified_name for s in result.symbols if "Shadow" in s.name) == [
+        "App.Shadow", "App.Shadow.init", "App.shadowing.Shadow", "App.shadowing.Shadow.init",
+    ]
     [edge] = [e for e in _calls(result, "elsewhere") if e.is_resolved]
-    assert by_id[edge.dst].path == "Sources/App/top.swift"
+    assert (by_id[edge.dst].path, by_id[edge.dst].kind) == ("Sources/App/top.swift", "struct")
+    [own] = [e for e in _calls(result, "shadowing") if e.is_resolved]
+    assert by_id[own.dst].qualified_name == "App.shadowing.Shadow.init"
 
 
 # ------------------------------------------------- what the analyzer reports
