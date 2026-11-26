@@ -102,6 +102,7 @@ def test_the_module_of_a_file_by_each_rule(tmp_path: Path) -> None:
         "Demo/Demo/e.swift": "",
         "Demo/Other/f.swift": "",
         "Demo/g.swift": "",
+        "Sources/App/Documentation.docc/Tutorials/step-01.swift": "",
     })
     modules = m._SwiftModules(root)
     for rel, module, rule in [
@@ -114,6 +115,8 @@ def test_the_module_of_a_file_by_each_rule(tmp_path: Path) -> None:
         ("Demo/Other/f.swift", "", m.MODULE_RULE_NONE),
         ("Demo/g.swift", "", m.MODULE_RULE_NONE),
         ("Package.swift", "", m.MODULE_RULE_NONE),
+        # A documentation catalog's snapshot is compiled into no target.
+        ("Sources/App/Documentation.docc/Tutorials/step-01.swift", "", m.MODULE_RULE_DOCC),
     ]:
         assert (modules.module(rel), modules.rule_of[rel]) == (module, rule), rel
 

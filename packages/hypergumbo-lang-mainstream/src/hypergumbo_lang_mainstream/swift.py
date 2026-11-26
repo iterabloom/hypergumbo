@@ -365,6 +365,7 @@ MODULE_RULE_MANIFEST_PATH = "manifest_path"
 MODULE_RULE_MANIFEST_TARGET = "manifest_target"
 MODULE_RULE_LAYOUT = "swiftpm_layout"
 MODULE_RULE_XCODE = "xcode_folder"
+MODULE_RULE_DOCC = "docc_catalog"
 MODULE_RULE_NONE = "unnamed"
 
 
@@ -440,6 +441,10 @@ class _SwiftModules:
        of the project's native targets has that name, Xcode's layout for a
        target's sources. Which files a target compiles is the project file's
        build phases, which are not read — ``xcode_folder``.
+    0. A file inside a documentation catalog (a directory ``<name>.docc``)
+       is compiled into no target: a catalog is a resource, and its Swift
+       files are tutorial snapshots, each a copy of the code at one step. It
+       goes to the unnamed module (4) — ``docc_catalog``.
     4. Otherwise the file is in the tree's one UNNAMED module (``""``): its
        declarations keep their type chain alone as their qualified name, and
        every file of it sees the others. A tree analysed from inside one
@@ -491,6 +496,8 @@ class _SwiftModules:
         return self.module_of[rel_path]
 
     def _find(self, rel_path: str) -> tuple[str, str]:
+        if any(part.endswith(".docc") for part in Path(rel_path).parts[:-1]):
+            return MODULE_RULE_DOCC, ""
         absolute = self._root / rel_path
         ancestors = self._ancestors(rel_path)
         package = next((d for d in ancestors if self._package(d) is not None), None)
