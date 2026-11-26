@@ -36,10 +36,15 @@ Kotlin, Scala, JavaScript, TypeScript, Python, Ruby, PHP, Lua and Perl answer
 the same in both layouts. Groovy and Objective-C do not: every bind they
 made through a same-file name table (marked ``same_file``) is ``unresolved``
 across files, and Objective-C resolves no method call across files at all.
-Their one-file guesses are real, and a tree laid out one class per file does
+Their one-file guesses were real, and a tree laid out one class per file did
 not reach them. C# did the same until it handed its calls to the shared pass
 (ADR-0064): it binds only its own file's declarations on C#'s own evidence and
 reports the rest with facts, and its rows are now one row in both layouts.
+Objective-C did the same in batch 5d. Its ``?`` cells are the RIGHT class's
+method, bound by the inherited-calls linker to its ``@interface`` DECLARATION
+(``- (int)execute;``, which returns no digit), not to the ``@implementation``'s
+definition: of a type declared several times, the linker takes the first
+declaration that holds the method.
 
 HOW TO CHANGE IT. A fix moves a cell: the test for that language and layout
 fails and shows the measured row. Edit the row, its marks, and when a guess is
@@ -97,8 +102,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
                "unresolved", "unresolved"),
     "lua": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right", "right",
             "unresolved", "n/a"),
-    "objc": ("order:decoy/right", "order:decoy/right", "order:decoy/right", "order:decoy/right", "picked",
-             "picked", "no_edge", "order:decoy/right", "picked", "n/a"),
+    "objc": ("?", "?", "?", "?", "unresolved", "unresolved", "no_edge", "?", "unresolved", "n/a"),
     "perl": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right",
              "right", "unresolved", "right"),
     "php": ("right", "right", "right", "right", "unresolved", "unresolved", "right", "right", "unresolved",
@@ -133,8 +137,7 @@ MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
                "unresolved", "unresolved"),
     "lua": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right", "right",
             "unresolved", "n/a"),
-    "objc": ("unresolved", "unresolved", "unresolved", "unresolved", "unresolved", "unresolved", "no_edge",
-             "unresolved", "unresolved", "n/a"),
+    "objc": ("?", "?", "?", "?", "unresolved", "unresolved", "no_edge", "?", "unresolved", "n/a"),
     "perl": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right",
              "right", "unresolved", "right"),
     "php": ("right", "right", "right", "right", "unresolved", "unresolved", "right", "right", "unresolved",
@@ -168,8 +171,8 @@ MARKS: dict[str, tuple[str, ...]] = {
                    "import"),
     "kotlin": ("receiver_type", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
     "lua": ("-", "-", "receiver_type", "-", "-", "-", "import", "receiver_type", "-", "-"),
-    "objc": ("same_file", "same_file", "same_file", "same_file", "same_file", "same_file", "-", "same_file",
-             "same_file", "-"),
+    "objc": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "-", "receiver_type",
+             "-", "-"),
     "perl": ("-", "-", "receiver_type", "-", "-", "-", "import", "receiver_type", "-", "qualified"),
     "php": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import",
             "receiver_type", "-", "qualified"),
@@ -200,7 +203,8 @@ MARKS_SPLIT: dict[str, tuple[str, ...]] = {
                    "import"),
     "kotlin": ("receiver_type", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
     "lua": ("-", "-", "receiver_type", "-", "-", "-", "import", "receiver_type", "-", "-"),
-    "objc": ("-", "-", "-", "-", "-", "-", "-", "-", "-", "-"),
+    "objc": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "-", "receiver_type",
+             "-", "-"),
     "perl": ("-", "-", "receiver_type", "-", "-", "-", "import", "receiver_type", "-", "qualified"),
     "php": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import",
             "receiver_type", "-", "qualified"),
@@ -233,8 +237,6 @@ TABLES = {"one_file": (MATRIX, MARKS), "split": (MATRIX_SPLIT, MARKS_SPLIT)}
 #: crosses functions there: ``test_var_types_per_function.py`` does.
 GUESSES: dict[tuple[str, str], str] = {
     **{("cpp", shape): "WI-joniz" for shape in ("import", "qual")},
-    **{("objc", shape): "WI-mokul" for shape in ("var", "chain", "ctor", "inherited", "amb_ext", "amb_param",
-       "scope_own", "scope_ext")},
     ("swift", "import"): "WI-nuvov",
 }
 
@@ -328,9 +330,11 @@ def test_an_ambiguous_call_is_never_reported_right() -> None:
 
 
 def test_a_mark_stands_only_behind_a_bound_edge() -> None:
-    """A cell has a mark exactly when some arm bound a declaration of the repository."""
+    """A cell has a mark exactly when some arm bound a declaration of the repository.
+    ``?`` is one too: a declaration whose span shows neither digit (Objective-C's
+    ``@interface`` declaration of the method)."""
     for cells, marks in TABLES.values():
         for lang, row in cells.items():
             for cell, mark in zip(row, marks[lang], strict=True):
-                bound = any(word in cell for word in ("right", "decoy", "picked"))
+                bound = any(word in cell for word in ("right", "decoy", "picked", "?"))
                 assert (mark != "-") == bound, (lang, cell, mark)
