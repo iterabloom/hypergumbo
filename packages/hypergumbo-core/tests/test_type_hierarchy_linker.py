@@ -741,6 +741,45 @@ class TestResolveMethodClassId:
         ids = {"Handler": [other.id, wanted.id]}
         assert _resolve_method_class_id(method, ids, class_symbols) == wanted.id
 
+    def test_an_owner_spelled_with_its_namespace_is_the_class_of_that_declared_name(self) -> None:
+        """C++: a member defined out of class is named as its definition spells
+        it, ``zmq::socket_t::bind``, and classes are indexed by their own name,
+        ``socket_t``. On libzmq 1,370 of 1,702 methods are spelled so and
+        belonged to no class. The owner's last segment finds the candidates and
+        the method's declared name says which one."""
+        from hypergumbo_core.linkers.type_hierarchy import (
+            _resolve_method_class_id,
+        )
+
+        def cpp(kind: str, name: str, path: str, qualified: str) -> Symbol:
+            return Symbol(
+                id=f"cpp:{path}:1-5:{name.replace(':', '.')}:{kind}", name=name, kind=kind,
+                language="cpp", path=path, origin="cpp", origin_run_id="test",
+                span=Span(start_line=1, end_line=5, start_col=0, end_col=0), qualified_name=qualified,
+            )
+
+        other = cpp("class", "socket_t", "other/socket.hpp", "other::socket_t")
+        wanted = cpp("class", "socket_t", "src/socket.hpp", "zmq::socket_t")
+        method = cpp("method", "zmq::socket_t::bind", "src/socket.cpp", "zmq::socket_t::bind")
+        nested = cpp("class", "part_t", "src/socket.hpp", "zmq::socket_t::part_t")
+        nested_method = cpp(
+            "method", "zmq::socket_t::part_t::spin", "src/socket.cpp", "zmq::socket_t::part_t::spin",
+        )
+        class_symbols = {s.id: s for s in (other, wanted, nested)}
+        ids = {"socket_t": [other.id, wanted.id], "part_t": [nested.id]}
+        assert _resolve_method_class_id(method, ids, class_symbols) == wanted.id
+        assert _resolve_method_class_id(nested_method, ids, class_symbols) == nested.id
+        # No class has that last segment: the method belongs to none.
+        stray = cpp("method", "zmq::gone_t::f", "src/socket.cpp", "zmq::gone_t::f")
+        assert _resolve_method_class_id(stray, ids, class_symbols) is None
+        # Two classes of that last segment, neither declared under the owner
+        # the method spells: none. One such class (a misparsed declaration
+        # that lost its namespace): that one.
+        elsewhere = cpp("method", "third::socket_t::poll", "third/socket.cpp", "third::socket_t::poll")
+        assert _resolve_method_class_id(elsewhere, ids, class_symbols) is None
+        lone = cpp("method", "third::part_t::poll", "third/part.cpp", "third::part_t::poll")
+        assert _resolve_method_class_id(lone, ids, class_symbols) == nested.id
+
     def test_two_packages_of_one_declared_name_are_told_apart_by_directory(self) -> None:
         """Two directories both say ``package util``: their types share a
         declared name, and the method's type is the one in its directory."""
