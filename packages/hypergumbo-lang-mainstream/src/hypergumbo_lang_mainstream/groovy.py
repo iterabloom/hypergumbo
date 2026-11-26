@@ -38,8 +38,16 @@ the grammar is updated.
 The same grammar ends an enum's body after its constants unless a ``;``
 follows them (``RED, GREEN;``): without it the enum closes early and its
 methods parse as top-level ``function_definition`` nodes, which are emitted
-as unqualified ``function`` symbols. With the ``;`` they are the enum's
-``method``s.
+as ``function`` symbols whose declared name is the script class's (the enum
+is not in hand). With the ``;`` they are the enum's ``method``s. The grammar
+loses a class in other places too, on constructs not traced one by one (on
+gradle's ``TestNGClassIntegrationTest.groovy`` the class from its annotation
+to its first string-named Spock method is one ``ERROR`` node): the methods
+it then finds at the top of the file are emitted as functions or class-less
+methods, and the calls outside them have the file for caller. A Spock
+feature method named by a string (``def "it works"() {..}``) parses as a
+constructor with an error in its name and gets no symbol: its calls have the
+class for caller.
 
 It also handles Gradle build files (.gradle) which use Groovy DSL.
 
@@ -49,30 +57,57 @@ gracefully degrades and returns an empty result.
 How It Works
 ------------
 Uses the TreeSitterAnalyzer base class for two-pass orchestration:
-1. extract_symbols_from_file: extracts classes, interfaces, enums, methods, functions
-2. get_import_aliases: extracts 'import X as Y' aliases for path_hint disambiguation
-3. register_symbol: registers each symbol under its own name (``Foo``, or ``Foo.bar`` for a method), not a type's package-qualified ``qualified_name`` (the NameResolver suffix index handles short-name lookups for cross-file resolution)
-4. extract_edges_from_file: resolves import statements and function/method calls
+1. extract_symbols_from_file: extracts classes, interfaces, enums, methods,
+   functions. Every symbol carries its declared name in ``qualified_name``:
+   ``package.Outer.Inner`` for a type, ``package.Outer.Inner.m`` for a
+   method, and for a method or ``def`` function outside every type the class
+   its script compiles to, named after the file (``package.Build.f``,
+   ``_groovy_script_class``). ``Symbol.name`` is unchanged (``Inner.m``,
+   ``f``): it is a stable-id hash input and ``qualified_name`` is not (ADR-0064,
+   batch 5d, "no id moves"). Methods and functions carry
+   ``meta["parameters"]`` (``_groovy_parameters``) when the grammar parsed
+   their parameter list.
+2. get_import_aliases: extracts 'import X as Y' aliases (a stub's module hint)
+3. extract_edges_from_file: import edges, calls and constructions, and the
+   file's import table (``_groovy_import_scope``), handed to the linkers in
+   ``AnalysisResult.import_scopes``
 
-Call resolution in ``extract_edges_from_file`` adds three guards:
-- Receiver-type inference: typed parameters and ``def x = new T()``
-  assignments populate ``var_types``, so ``x.m()`` is tried as ``T.m``
-  first. A local or a parameter closes with the method or closure that binds
-  it (``ScopedVarTypes``, INV-zabud); a field is bound for the file.
-- AMB-METHOD suppression: when 3+ classes define the called method
-  name (``ListNameResolver`` with ``ambiguity_threshold=3``), no edge
-  is emitted.
-- INV-fahub deferral: a bare (receiver-less) call that resolves only to
-  another class's method on weak suffix evidence is withheld
-  (``defer_bare_method_call``) and emitted as an unresolved edge
-  stamped with the enclosing class, for the inherited-calls linker to
-  recover.
+Calls (ADR-0064: the analyzer binds on the language's own evidence in hand
+and reports every other call with facts; the ``inherited_calls`` linker
+decides through the caller's file's table):
+
+- Bound here, ``own_type``: a bare ``m()`` or ``this.m()`` whose method the
+  type around the call declares, that type found by POSITION and its methods
+  among the declarations inside its span; outside every type, a ``def``
+  function (or method) the script itself declares. Of several overloads, the
+  ones that take the arguments written (``overload_arity.best_by_arity``),
+  the last declared.
+- Reported: a bare call the type does not declare (``enclosing_class``: the
+  hierarchy walk, then a function or a statically imported member the name
+  means from the file); ``super.m()`` (``super_receiver``); a receiver whose
+  declaration writes a type, a parameter, a local, a field, a ``for`` or
+  ``catch`` variable, a typed closure parameter, ``def x = new T()`` or
+  ``new T().m()`` (``receiver_type_hint``, the type as written); a receiver
+  that names a type, ``Util.m()`` or ``a.b.Util.m()``
+  (``qualifier``); ``new T()`` (an unresolved ``instantiates`` stub, the type
+  as written); anything else, an untyped receiver, with no fact. Every stub
+  says how many arguments it writes (``argument_count``).
+- The caller is found by position: the method or function around the call,
+  else the type whose body holds it (a field initialiser, a constructor, an
+  initializer block), else the file (a script's top level, every ``.gradle``
+  DSL call).
+- Not bound by name: no call is looked up in a run-wide table, and no
+  library names are screened (``ImportScope.library_names_screened`` is
+  False: the name step does not run for Groovy).
+- Not a call: a "call" named by a reserved word (``trait T {`` and
+  ``extends B`` as this grammar reads them) and ``{ Item i -> ..}``, which
+  it reads as the call ``Item i``.
 
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-groovy package for grammar
-- Two-pass allows cross-file call resolution
+- Two passes: every file's symbols exist before any file's calls are read
 - Same pattern as Kotlin/Java/Scala analyzers for consistency
 - Gradle build files are analyzed as Groovy code
 
@@ -88,20 +123,22 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, Span, Symbol, make_pass_id
-from hypergumbo_core.overload_arity import scoped_table_stable_id
+from hypergumbo_core.overload_arity import (
+    PARAMETERS_KEY, best_by_arity, declared_around, parameter_entry, scoped_table_stable_id,
+)
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core import resolved_by
-from hypergumbo_core.symbol_resolution import ListNameResolver, NameResolver
+from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     ancestor_labels,
-    defer_bare_method_call,
-    resolved_by_for_bare_call,
-    defer_unresolved_tie,
+    enclosing_declared_symbol,
+    file_anchor_symbol,
     find_child_by_type,
     iter_tree,
     make_file_id,
@@ -295,7 +332,7 @@ def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> Optional[st
             if name_node:
                 return node_text(name_node, source)
         current = current.parent
-    return None  # pragma: no cover - defensive
+    return None
 
 
 #: Groovy type declarations a member or nested type can sit in.
@@ -339,7 +376,7 @@ def _get_enclosing_function_groovy(
             if sym is not None:
                 return sym
         current = current.parent
-    return None  # pragma: no cover - defensive
+    return None
 
 
 def _groovy_parameter_text(
@@ -528,6 +565,20 @@ def _groovy_qualified_name(
     return ".".join(p for p in (package, *_groovy_scope(node, source), name) if p)
 
 
+def _groovy_member_qualified_name(
+    package: str, node: "tree_sitter.Node", source: bytes, name: str, file_path: Path,
+) -> str:
+    """The declared name of a method or function: ``package.Outer.Inner.m``,
+    and for one declared outside every type, a member of the class its script
+    compiles to (``package.Build.f``, :func:`_groovy_script_class`): a
+    script's ``def f()`` and ``void g()`` are that class's methods. The
+    member's own name is kept even when empty (this grammar reads ``default
+    m(..) {..}`` in an interface as a method with no name, ``Symbol.name``
+    ``Owner.``): dropping it would give the method its owner's declared name."""
+    scope = _groovy_scope(node, source) or [_groovy_script_class(file_path)]
+    return ".".join([*(p for p in (package, *scope) if p), name])
+
+
 def _extract_import_aliases(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -565,6 +616,194 @@ def _extract_import_aliases(
     return aliases
 
 
+def _groovy_script_class(file_path: Path) -> str:
+    """The class a Groovy script compiles to: named after its file
+    (``Build.groovy`` holds ``class Build``; Groovy reference, "Program
+    structure", section "Scripts versus classes"). A top-level ``def f()`` is a
+    method of that class, so its declared name is ``package.Build.f``. A dot
+    in the file's stem (``a.b.gradle``) would split the name, and is written
+    ``_``. In a file where the grammar closed a class early (a ``def`` method
+    of a class parsed as a top-level function, see the module docstring) the
+    file is named after that class, and the name is the method's own."""
+    return file_path.stem.replace(".", "_")
+
+
+def _groovy_parameters(
+    node: "tree_sitter.Node", source: bytes,
+) -> Optional[list[dict[str, object]]]:
+    """``meta["parameters"]`` of a method or function: one
+    ``overload_arity.parameter_entry`` per declared parameter, in order, the
+    type as written. A parameter with a default value (``int b = 2``) has
+    ``default=True``. A varargs parameter (``T... xs``) is variadic, and so is
+    a LAST parameter of an array type: Groovy calls such a method with any
+    number of trailing arguments (Groovy reference, "Object orientation",
+    section "Varargs"). ``None`` (no key: the arity is unknown, never
+    ``[]``) when the grammar did not parse the list: tree-sitter-groovy
+    0.1.2 reads an untyped ``def f(x)`` as an error, and a count taken from
+    what it did parse would exclude the method from calls that reach it."""
+    params_node = node.child_by_field_name("parameters")
+    if params_node is None or params_node.has_error:
+        return None
+    declared = [c for c in params_node.named_children if c.type in ("formal_parameter", "spread_parameter")]
+    entries: list[dict[str, object]] = []
+    for index, param in enumerate(declared):
+        last = index == len(declared) - 1
+        if param.type == "spread_parameter":
+            declarator = find_child_by_type(param, "variable_declarator")
+            name_node = declarator.child_by_field_name("name") if declarator is not None else None
+            type_node = next((c for c in param.named_children if c.type != "modifiers"), None)
+            entries.append(parameter_entry(
+                node_text(name_node, source) if name_node is not None else "",
+                node_text(type_node, source) if type_node is not None else None,
+                variadic=True,
+            ))
+            continue
+        name_node = param.child_by_field_name("name")
+        type_node = param.child_by_field_name("type")
+        type_text = node_text(type_node, source) if type_node is not None else None
+        dims = param.child_by_field_name("dimensions")
+        if type_text is not None and dims is not None:
+            type_text += node_text(dims, source)
+        entries.append(parameter_entry(
+            node_text(name_node, source) if name_node is not None else "",
+            type_text,
+            default=any(c.type == "=" for c in param.children),
+            variadic=last and bool(type_text) and type_text.endswith("[]"),
+        ))
+    return entries
+
+
+def _groovy_argument_count(call: "tree_sitter.Node") -> Optional[int]:
+    """How many arguments a call or a ``new`` writes, as Groovy passes them:
+    the named nodes of its argument list, where every ``name: value`` pair
+    together is ONE argument (Groovy collects named arguments into a ``Map``
+    passed first), plus each closure written after the list (a trailing
+    closure is the last argument). ``None`` when the site does not say: a
+    spread ``*list`` (an ``ERROR`` node in this grammar) or an argument list
+    the grammar did not parse."""
+    count = 0
+    named = False
+    for child in call.children:
+        if child.type == "closure":
+            count += 1
+        elif child.type == "argument_list":
+            for arg in child.named_children:
+                if arg.type == "ERROR" or arg.is_missing:
+                    return None
+                if arg.type == "map_item":
+                    named = True
+                elif arg.type not in ("comment", "line_comment", "block_comment"):
+                    count += 1
+    return count + (1 if named else 0)
+
+
+def _groovy_import_scope(tree: "tree_sitter.Tree", source: bytes) -> ImportScope:
+    """The file's imports as the table the shared call resolution reads
+    (ADR-0064, piece b), in Java's shape: a Groovy name is a declared name
+    (``package a.b`` declares ``a.b.C``), and packages do not nest, so the
+    file's package is the table's ``own_namespace`` (``""``: the unnamed
+    package).
+
+    - ``import a.b.C`` binds ``C``: ``add_named("a.b", "C")``;
+      ``import a.b.C as D`` binds ``D`` to it (``alias``).
+    - ``import a.b.*`` brings every type of a package: ``add_open_wildcard``.
+    - ``import static a.b.C.m`` (``as n``) brings C's static members named
+      ``m``, a static nested type among them: ``add_named("a.b.C", "m")``,
+      as Java's adapter records it; ``import static a.b.C.*`` is
+      ``add_open_wildcard("a.b.C")``.
+
+    Not recorded: Groovy's default imports (``java.lang``, ``java.util``,
+    ``java.io``, ``java.net``, ``java.math``' two types, ``groovy.lang``,
+    ``groovy.util``), which name libraries; ``import C`` of a type of the
+    unnamed package (one segment: no module to bind it in; counted by the
+    batch report). Imports stand at the top of a file only: the root's
+    children are all that is read.
+    """
+    scope = ImportScope(own_namespace=_groovy_package(tree, source))
+    for node in tree.root_node.children:
+        if node.type != "import_declaration":
+            continue
+        star = find_child_by_type(node, "asterisk") is not None
+        written = find_child_by_type(node, "scoped_identifier") or (
+            # ``import util.*``: a one-segment package is an identifier.
+            find_child_by_type(node, "identifier") if star else None
+        )
+        if written is None:
+            continue
+        path = node_text(written, source)
+        if star:
+            scope.add_open_wildcard(path)
+            continue
+        alias = None
+        seen_as = False
+        for child in node.children:
+            if child.type == "as":
+                seen_as = True
+            elif seen_as and child.type == "identifier":
+                alias = node_text(child, source)
+        module, _, name = path.rpartition(".")
+        scope.add_named(module=module, name=name, alias=alias)
+    return scope
+
+
+#: Groovy's reserved words (Groovy reference, "Syntax", section "Keywords";
+#: written from that table as remembered, not checked against the page). A
+#: bare call can have none of them for its name: where tree-sitter-groovy 0.1.2
+#: reads one as a call it is a declaration or a statement it did not parse
+#: (``trait T {`` is the call ``trait T``, ``extends B`` the call ``extends``,
+#: an ``if`` after an error the call ``if``), and no stub is made.
+_GROOVY_KEYWORDS = frozenset({
+    "abstract", "as", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
+    "const", "continue", "def", "default", "do", "double", "else", "enum", "extends", "false",
+    "final", "finally", "float", "for", "goto", "if", "implements", "import", "in",
+    "instanceof", "int", "interface", "long", "native", "new", "null", "non-sealed",
+    "package", "permits", "private", "protected", "public", "record", "return", "sealed",
+    "short", "static", "strictfp", "super", "switch", "synchronized", "this", "threadsafe",
+    "throw", "throws", "trait", "transient", "true", "try", "var", "void", "volatile",
+    "while", "yield",
+})
+
+
+def _dotted_names(node: "tree_sitter.Node", source: bytes) -> Optional[list[str]]:
+    """The names of ``a`` or ``a.b.C`` (an identifier, or a field access of
+    identifiers only), or ``None`` for any other expression (``this.x``,
+    ``f().x``, ``xs[0]``)."""
+    if node.type == "identifier":
+        return [node_text(node, source)]
+    if node.type != "field_access":
+        return None
+    *owner, last = node.named_children
+    head = _dotted_names(owner[0], source) if len(owner) == 1 and last.type == "identifier" else None
+    return None if head is None else [*head, node_text(last, source)]
+
+
+def _written_after_a_dot(call: "tree_sitter.Node") -> bool:
+    """Whether a receiver-less ``method_invocation`` comes right after a
+    ``.``, itself alone or at the end of an error node: tree-sitter-groovy
+    0.1.2 does not parse ``a?.b()`` or ``a*.b()``, and leaves ``b()`` after
+    the dot with its receiver in the error. Such a call has a receiver."""
+    before = call.prev_sibling
+    while before is not None and before.type == "ERROR" and before.children:
+        before = before.children[-1]
+    return before is not None and before.type == "."
+
+
+#: Node kinds that write a TYPE a receiver can be typed by (a class name, a
+#: qualified one, a generic one). A primitive, an array or ``def`` types
+#: nothing a method of the repository can be looked up on.
+_GROOVY_TYPE_NODES = frozenset({"type_identifier", "scoped_type_identifier", "generic_type"})
+
+
+def _groovy_written_type(type_node: Optional["tree_sitter.Node"], source: bytes) -> str:
+    """The type a declaration writes, as written (``Foo``, ``a.b.Foo``,
+    ``List<Foo>``), or ``""`` when it writes none a call could be looked up
+    on (``def``, a primitive, an array)."""
+    if type_node is None or type_node.type not in _GROOVY_TYPE_NODES:
+        return ""
+    text = node_text(type_node, source)
+    return "" if text == "def" else text
+
+
 class GroovyAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Groovy analyzer.
 
@@ -572,16 +811,20 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
     Extracts classes, interfaces, enums, methods, top-level functions,
     import statements, and call edges.
 
-    Overrides ``register_symbol`` to register each symbol under its own
-    name only (e.g., "Utils.doSomething" for a method); the
-    ``NameResolver`` suffix index handles short-name lookups.
-
-    Overrides ``get_import_aliases`` for Groovy's 'import X as Y' syntax.
+    Overrides ``get_import_aliases`` for Groovy's 'import X as Y' syntax,
+    and ``analyze`` to hand over each file's import table.
     """
 
     lang = "groovy"
     file_patterns: ClassVar[list[str]] = ["*.groovy", "*.gradle"]
     grammar_module = "tree_sitter_groovy"
+    #: Each file's import table, filled in Pass 2 and handed over by
+    #: :meth:`analyze` (``AnalysisResult.import_scopes``).
+    _import_scopes: "dict[str, ImportScope]"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._import_scopes = {}
 
     def extract_symbols_from_file(
         self,
@@ -786,7 +1029,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     current_class = _get_enclosing_class(node, source)
                     if current_class:
                         full_name = f"{current_class}.{method_name}"
-                    else:  # pragma: no cover - defensive: methods always in classes
+                    else:  # a script's method, or one whose class the grammar closed early
                         full_name = method_name
 
                     start_line = node.start_point[0] + 1
@@ -794,9 +1037,12 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     signature = _extract_groovy_signature(node, source)
                     modifiers = _extract_modifiers_groovy(node)
                     annotations = _extract_annotations_groovy(node, source)
-                    method_meta = (
-                        {"decorators": annotations} if annotations else None
-                    )
+                    method_meta: dict[str, object] = {}
+                    if annotations:
+                        method_meta["decorators"] = annotations
+                    parameters = _groovy_parameters(node, source)
+                    if parameters is not None:
+                        method_meta[PARAMETERS_KEY] = parameters
 
                     # Typed stable_id (spec §6 typed tier)
                     norm_sig = normalize_with_type_parameters(
@@ -813,6 +1059,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         name=full_name,
                         kind="method",
                         language="groovy",
+                        qualified_name=_groovy_member_qualified_name(package, node, source, method_name, file_path),
                         path=str(file_path),
                         span=Span(
                             start_line=start_line,
@@ -825,13 +1072,12 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         stable_id=stable_id,
                         signature=signature,
                         modifiers=modifiers,
-                        meta=method_meta,
+                        meta=method_meta or None,
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
                         line_span=end_line - start_line + 1,
                     )
                     analysis.symbols.append(symbol)
                     analysis.node_for_symbol[symbol.id] = node
-                    analysis.symbol_by_name[method_name] = symbol
                     analysis.symbol_by_name[full_name] = symbol
 
             # Function definition (def keyword at top level)
@@ -860,6 +1106,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         name=func_name,
                         kind="function",
                         language="groovy",
+                        qualified_name=_groovy_member_qualified_name(package, node, source, func_name, file_path),
                         path=str(file_path),
                         span=Span(
                             start_line=start_line,
@@ -872,6 +1119,10 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         stable_id=stable_id,
                         signature=signature,
                         modifiers=modifiers,
+                        meta=(
+                            {PARAMETERS_KEY: parameters}
+                            if (parameters := _groovy_parameters(node, source)) is not None else None
+                        ),
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
                         line_span=end_line - start_line + 1,
                     )
@@ -888,20 +1139,21 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
     ) -> dict[str, str]:
         """Extract import alias to module path mappings.
 
-        Handles Groovy's 'import X as Y' syntax for call disambiguation.
+        Handles Groovy's 'import X as Y' syntax: a call written on the alias
+        (``Y.m()``) says which module its callee lives in (the stub's
+        ``module_hint``).
         """
         return _extract_import_aliases(tree, source)
 
-    def register_symbol(
-        self,
-        symbol: Symbol,
-        global_symbols: dict,
-    ) -> None:
-        """Register symbol under its own name only.
-
-        The ``NameResolver`` suffix index handles short-name lookups.
-        """
-        global_symbols[symbol.name] = symbol
+    def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
+        """The base two-pass analysis, with every file's import table in the
+        result (``_groovy_import_scope``; ADR-0064): a file with no import has
+        an empty one, which still tells the linkers that this file's calls are
+        reported for them to resolve."""
+        self._import_scopes = {}
+        result = super().analyze(repo_root, max_files)
+        result.import_scopes = dict(self._import_scopes)
+        return result
 
     def extract_edges_from_file(
         self,
@@ -915,60 +1167,230 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
         import_aliases: dict[str, str],
         resolver: NameResolver,
     ) -> list[Edge]:
-        """Extract call and import edges from a file.
+        """Extract call, construction and import edges from a file, and keep
+        its import table for the run's result.
 
-        Detects import statements and function/method calls (both
-        method_invocation and juxt_function_call forms).
-        Uses import aliases as path_hint for resolver disambiguation.
+        The module docstring ("Calls") says which calls are bound here and
+        which are reported, with what. ``global_symbols`` and ``resolver`` are
+        the base class's run-wide name tables: no call is looked up in them.
         """
-        # Every declaration of this file, by position (INV-midag): ``local_symbols``
-        # keeps ONE symbol per name.
-        decl_index = symbols_at(self.file_symbols(local_symbols))
-        # AMB-METHOD: build method resolver for ambiguity guard
-        global_methods: dict[str, list[Symbol]] = {}
-        seen_ids: set[str] = set()
-        for sym in global_symbols.values():
-            if sym.id in seen_ids:  # pragma: no cover
-                continue  # pragma: no cover
-            seen_ids.add(sym.id)
-            if sym.kind == "method":
-                short = sym.name.split(".")[-1] if "." in sym.name else sym.name
-                global_methods.setdefault(short, []).append(sym)
-        method_resolver = ListNameResolver(global_methods, ambiguity_threshold=3)
+        self._import_scopes[str(file_path)] = _groovy_import_scope(tree, source)
+        file_symbols = self.file_symbols(local_symbols)
+        # Every declaration of this file, by position (INV-midag).
+        decl_index = symbols_at(file_symbols)
+        # A type's own methods by ``Owner.m`` and a script's functions by
+        # name: the candidates of the two binds this analyzer makes, each
+        # then narrowed by POSITION (``own_member``) and arity.
+        methods_named: dict[str, list[Symbol]] = {}
+        script_functions: dict[str, list[Symbol]] = {}
+        for sym in file_symbols:
+            if sym.kind == "function" or (sym.kind == "method" and "." not in sym.name):
+                # Declared outside every type: a method of the script class
+                # (a method's name is ``Owner.m`` inside a type).
+                script_functions.setdefault(sym.name, []).append(sym)
+            elif sym.kind == "method":
+                methods_named.setdefault(sym.name, []).append(sym)
 
         edges: list[Edge] = []
-        _caller_path = str(file_path)
-        file_id = make_file_id("groovy", str(file_path))
-        # A local or a parameter closes with the method or closure that binds
-        # it (``ScopedVarTypes``, INV-zabud).
+        caller_path = str(file_path)
+        file_id = make_file_id("groovy", caller_path)
+        # A call outside every method, function and type (a script's top
+        # level, every ``.gradle`` DSL call) is the file's (INV-bamij).
+        file_anchor = file_anchor_symbol("groovy", caller_path, PASS_ID, run.execution_id)
+        # The variables in scope: name -> the type its declaration writes, or
+        # ``""`` for one declared with no type a method could be looked up on
+        # (``def x``, an untyped closure parameter, a primitive). A local or a
+        # parameter closes with the method or closure that binds it
+        # (``ScopedVarTypes``, INV-zabud); a field is bound for the file.
         var_types = ScopedVarTypes()
+
+        def caller_of(node: "tree_sitter.Node") -> Symbol:
+            """The method or function holding ``node``, by position; else the
+            type whose body holds it (a field initialiser, a constructor or an
+            initializer block: no symbol of their own); else the file."""
+            return (
+                _get_enclosing_function_groovy(node, decl_index)
+                or enclosing_declared_symbol(node, decl_index, _GROOVY_TYPE_DECLS)
+                or file_anchor
+            )
+
+        def last_fitting(candidates: list[Symbol], call: "tree_sitter.Node") -> Optional[Symbol]:
+            """Of ``candidates``, the ones that take the arguments ``call``
+            writes with the least help (``overload_arity.best_by_arity``), the
+            LAST declared of them: overloads of one arity are told apart by
+            their argument types, which are not read (WI-tosut), and the
+            hierarchy linker's method index keeps the last one too. ``None``
+            when none can take the call."""
+            ordered = sorted(
+                candidates,
+                key=lambda s: (s.span.start_line, s.span.start_col) if s.span else (0, 0),
+            )
+            fitting = best_by_arity(
+                ordered, _groovy_argument_count(call),
+                caller_id=declared_around(ordered, caller_path, call.start_point[0] + 1),
+            )
+            return fitting[-1] if fitting else None
+
+        def own_member(call: "tree_sitter.Node", callee: str) -> Optional[Symbol]:
+            """The method ``callee`` of the type whose body holds ``call``, or
+            of the SCRIPT when no type does: the type found by POSITION, its
+            methods among the declarations inside its span (``Owner.m`` is the
+            nearest owner's simple name, so a nested type's methods are not
+            the outer type's). A script's ``def`` functions are methods of the
+            class the script compiles to. Groovy declares both in the file
+            itself: this is the language's own evidence. A member the type
+            inherits is the linker's walk."""
+            owner = enclosing_declared_symbol(call, decl_index, _GROOVY_TYPE_DECLS)
+            if owner is None:
+                if _get_enclosing_class(call, source) is not None:
+                    return None  # pragma: no cover - every parsed type declaration with a name has a symbol
+                return last_fitting(script_functions.get(callee, []), call)
+            span = owner.span
+            inside = [
+                s for s in methods_named.get(f"{owner.name}.{callee}", ())
+                if span is not None and s.span is not None
+                and span.start_line <= s.span.start_line <= span.end_line
+            ]
+            return last_fitting(inside, call)
+
+        def bind(caller: Symbol, target: Symbol, node: "tree_sitter.Node", construct: str) -> None:
+            edges.append(Edge.create(
+                src=caller.id,
+                dst=target.id,
+                edge_type="calls",
+                line=node.start_point[0] + 1,
+                evidence_type="ast_call",
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                meta={"call_construct": construct},
+                resolved_by=resolved_by.OWN_TYPE,
+            ))
+
+        def report(
+            caller: Symbol, callee: str, node: "tree_sitter.Node", *,
+            construct: Optional[str], receiver: Optional[str] = None,
+            enclosing_class: Optional[str] = None, super_receiver: bool = False,
+            receiver_type_hint: Optional[str] = None, qualifier: Optional[str] = None,
+            instantiates: bool = False,
+        ) -> None:
+            """The call as a stub with what the site says (ADR-0064). A
+            receiver written as an import alias (``import a.b.C as D;
+            D.m()``) names the module the callee lives in."""
+            hint = import_aliases.get(receiver) if receiver else None
+            edges.append(make_unresolved_edge(
+                "groovy", caller.id, callee, node.start_point[0] + 1, PASS_ID, run.execution_id,
+                module_hint=hint or "external",
+                dst_ref=ExternalRef(lang="groovy", module_path=hint, name=callee) if hint else None,
+                call_construct=construct,
+                argument_count=_groovy_argument_count(node),
+                enclosing_class=enclosing_class,
+                super_receiver=super_receiver,
+                receiver_type_hint=receiver_type_hint,
+                qualifier=qualifier,
+                instantiates=instantiates,
+            ))
+
+        def bare_call(node: "tree_sitter.Node", callee: str, caller: Symbol) -> None:
+            """``m(..)`` with no receiver: the enclosing type's own method (or
+            the script's own function) when the file declares one that takes
+            the call; else a stub with the enclosing type's simple name, for
+            the hierarchy walk and, failing it, the function or statically
+            imported member the name means from the file (the linker)."""
+            if callee in _GROOVY_KEYWORDS:
+                return
+            target = own_member(node, callee)
+            if target is not None:
+                bind(caller, target, node, "function")
+            else:
+                report(caller, callee, node, construct="function",
+                       enclosing_class=_get_enclosing_class(node, source))
+
+        def owner_written(receiver: "tree_sitter.Node") -> Optional[str]:
+            """``Util`` in ``Util.m()``, ``a.b.Util`` in ``a.b.Util.m()``: an
+            owner the call names, when the receiver is a name or a dotted path
+            of names whose first is no variable in scope and whose last is
+            spelled as a type (Groovy and Java name a type with an upper-case
+            initial and a variable, a property or a package with a lower-case
+            one: Groovy style guide, Java naming conventions, JLS 6.1). The
+            linker decides which declaration it means from the file's table;
+            ``None`` for anything else (a variable, a property, an expression):
+            a receiver nobody here can type."""
+            parts = _dotted_names(receiver, source)
+            if not parts or parts[0] in var_types or parts[0] == "it" or not parts[-1][:1].isupper():
+                return None
+            return ".".join(parts)
+
+        def bind_variable(name_node: Optional["tree_sitter.Node"], type_text: str) -> None:
+            if name_node is not None:
+                name = node_text(name_node, source)
+                if name:
+                    var_types[name] = type_text
 
         for node in iter_tree(tree.root_node):
             var_types.close_scopes_before(node)
             if node.type in _GROOVY_VARIABLE_SCOPE_NODES:
                 var_types.open_scope(node)
-            # Track param types: formal_parameter → type_identifier + identifier
+
+            # The variables a declaration brings into scope, with the type it
+            # writes (``""``: declared, no type). A parameter whose type the
+            # grammar read as its name (an untyped ``f(x)``) is still a variable.
             if node.type == "formal_parameter":
-                type_node = find_child_by_type(node, "type_identifier")
-                name_node = find_child_by_type(node, "identifier")
-                if type_node and name_node:
-                    ptype = node_text(type_node, source)
-                    pname = node_text(name_node, source)
-                    if ptype != "def":  # 'def' is parsed as type_identifier
-                        var_types[pname] = ptype
+                type_node = node.child_by_field_name("type")
+                name_node = node.child_by_field_name("name")
+                if name_node is not None and node_text(name_node, source):
+                    bind_variable(name_node, _groovy_written_type(type_node, source))
+                else:
+                    bind_variable(type_node, "")
+            elif node.type == "spread_parameter":
+                declarator = find_child_by_type(node, "variable_declarator")
+                if declarator is not None:
+                    bind_variable(declarator.child_by_field_name("name"), "")
+            elif node.type == "variable_declarator" and node.parent is not None and (
+                node.parent.type in ("local_variable_declaration", "field_declaration")
+            ):
+                # ``Foo f = ..`` writes its type; ``def g = new G()`` takes the
+                # constructed one.
+                declared = next(
+                    (c for c in node.parent.named_children if c.type in _GROOVY_TYPE_NODES), None,
+                )
+                written = _groovy_written_type(declared, source)
+                ctor = find_child_by_type(node, "object_creation_expression")
+                if not written and ctor is not None:
+                    written = _groovy_written_type(
+                        next((c for c in ctor.named_children if c.type in _GROOVY_TYPE_NODES), None),
+                        source,
+                    )
+                bind_variable(find_child_by_type(node, "identifier"), written)
+            elif node.type == "enhanced_for_statement":
+                bind_variable(
+                    find_child_by_type(node, "identifier"),
+                    _groovy_written_type(
+                        next((c for c in node.named_children if c.type in _GROOVY_TYPE_NODES), None),
+                        source,
+                    ),
+                )
+            elif node.type == "catch_formal_parameter":
+                catch_type = find_child_by_type(node, "catch_type")
+                bind_variable(
+                    find_child_by_type(node, "identifier"),
+                    _groovy_written_type(
+                        catch_type.named_children[0] if catch_type is not None and catch_type.named_children
+                        else None,
+                        source,
+                    ),
+                )
+            elif node.type == "lambda_expression" and not (
+                node.prev_sibling is not None and node.prev_sibling.type == "juxt_function_call"
+            ):
+                # ``{ x -> ..}``: the name before the arrow. (``{ a, b -> ..}``
+                # parses as a declaration of ``a`` and ``b``, read above; typed
+                # parameters, with the call before the arrow, below.)
+                for child in node.children:
+                    if child.type == "->":
+                        break
+                    if child.type == "identifier":
+                        bind_variable(child, "")
 
-            # Track constructor assignments: def repo = new UserRepository()
-            elif node.type == "variable_declarator":
-                var_node = find_child_by_type(node, "identifier")
-                ctor_node = find_child_by_type(node, "object_creation_expression")
-                if var_node and ctor_node:
-                    type_node = find_child_by_type(ctor_node, "type_identifier")
-                    if type_node:
-                        var_types[node_text(var_node, source)] = node_text(
-                            type_node, source,
-                        )
-
-            # Detect import statements
             elif node.type == "import_declaration":
                 # Get the scoped identifier being imported
                 id_node = find_child_by_type(node, "scoped_identifier")
@@ -986,177 +1408,107 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         origin_run_id=run.execution_id,
                     ))
 
-            # Detect function calls (various forms in Groovy)
-            # method_invocation: helper() inside a method, or Receiver.method()
-            # juxt_function_call: println "hello" (Groovy's operator-less call syntax)
-            elif node.type in ("method_invocation", "juxt_function_call"):
-                current_function = _get_enclosing_function_groovy(node, decl_index)
-                if current_function is not None:
-                    # Extract receiver and method name from method_invocation
-                    # Pattern: identifier.identifier(args) or just identifier(args)
-                    receiver = None
-                    callee_name = None
+            elif node.type == "object_creation_expression":
+                # ``new T(..)``: the type as written, its type arguments
+                # removed, for the linker to name through the file's table.
+                type_node = next((c for c in node.named_children if c.type in _GROOVY_TYPE_NODES), None)
+                if type_node is not None:
+                    report(
+                        caller_of(node), node_text(type_node, source).split("<", 1)[0].strip(), node,
+                        construct=None, instantiates=True,
+                    )
 
-                    if node.type == "method_invocation":
-                        # Check structure: receiver.method(args)
-                        # Identifiers appear in order: receiver (optional), then method
-                        identifiers = [c for c in node.children if c.type == "identifier"]
-                        has_dot = any(c.type == "." for c in node.children)
+            elif node.type == "juxt_function_call":
+                # ``println "x"``, ``apply plugin: 'java'``: a bare call with no
+                # parentheses. A closure's typed parameters are not one:
+                # ``{ Item i -> ..}`` parses as the call ``Item i`` followed by
+                # the arrow, ``{ Conn c, Row r -> ..}`` as ``Conn c, Row`` and
+                # then ``r ->``. Read as ``Type name`` pairs.
+                callee_node = find_child_by_type(node, "identifier")
+                after = node.next_sibling
+                if after is not None and after.type == "lambda_expression" and (
+                    node.parent is not None and node.parent.type == "closure"
+                ):
+                    arguments = find_child_by_type(node, "argument_list")
+                    words = [callee_node] if callee_node is not None else []
+                    words += [c for c in (arguments.named_children if arguments else ()) if c.type == "identifier"]
+                    for child in after.children:
+                        if child.type == "->":
+                            break
+                        if child.type == "identifier":
+                            words.append(child)
+                    for type_node, name_node in zip(words[0::2], words[1::2], strict=False):
+                        bind_variable(name_node, node_text(type_node, source))
+                    if len(words) % 2:
+                        bind_variable(words[-1], "")
+                    continue
+                if callee_node is not None:
+                    bare_call(node, node_text(callee_node, source), caller_of(node))
 
-                        if has_dot and len(identifiers) >= 2:
-                            # Qualified call: Receiver.method()
-                            receiver = node_text(identifiers[0], source)
-                            callee_name = node_text(identifiers[1], source)
-                        elif len(identifiers) >= 1:
-                            # Simple call: method()
-                            callee_name = node_text(identifiers[0], source)
+            elif node.type == "method_invocation":
+                caller = caller_of(node)
+                head = node.children[0] if node.children else None
+                dot = next((i for i, c in enumerate(node.children) if c.type == "."), None)
+                callee_node = (
+                    next((c for c in node.children[dot + 1:] if c.type == "identifier"), None)
+                    if dot is not None else head if head is not None and head.type == "identifier" else None
+                )
+                if callee_node is None:  # pragma: no cover - the grammar names the method with an identifier
+                    # (``obj."$name"()`` parses as a template expression, no call)
+                    continue
+                callee = node_text(callee_node, source)
+                if dot is None and _written_after_a_dot(node):
+                    # ``a?.b()``, ``a*.b()``: the grammar lost the receiver to
+                    # an error node and left ``b()`` after a dot. A call on a
+                    # receiver nobody here can type.
+                    report(caller, callee, node, construct="method")
+                    continue
+                if dot is None:
+                    bare_call(node, callee, caller)
+                    continue
+                receiver = node.children[0]
+                enclosing = _get_enclosing_class(node, source)
+                if receiver.type == "this":
+                    # ``this.m()``: the enclosing type's (or the script's) own
+                    # member; else the hierarchy walk from that type.
+                    target = own_member(node, callee)
+                    if target is not None:
+                        bind(caller, target, node, "method")
                     else:
-                        # juxt_function_call: println "hello"
-                        callee_node = find_child_by_type(node, "identifier")
-                        if callee_node:
-                            callee_name = node_text(callee_node, source)
-
-                    if callee_name:
-                        # Get path hint from import aliases if receiver is aliased
-                        path_hint: Optional[str] = None
-                        if receiver and receiver in import_aliases:
-                            path_hint = import_aliases[receiver]
-
-                        # Type-qualified resolution: receiver.method() → Type.method
-                        edge_added = False
-                        if receiver and receiver in var_types:
-                            type_name = var_types[receiver]
-                            qualified = f"{type_name}.{callee_name}"
-                            target = local_symbols.get(qualified)
-                            if target is None:
-                                lookup = resolver.lookup(
-                                    qualified,
-                                    path_hint=import_aliases.get(type_name),
-                                    caller_path=_caller_path,
-                                )
-                                if lookup.found and lookup.symbol is not None:
-                                    target = lookup.symbol
-                            if target is not None:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=target.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="ast_call",
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    meta={"call_construct": "function"},
-                                    resolved_by=resolved_by.RECEIVER_TYPE,
-                                ))
-                                edge_added = True
-
-                        if not edge_added:
-                            # AMB-METHOD guard: when 3+ classes define the same
-                            # method name, suppress the edge to avoid false positives.
-                            if method_resolver.too_ambiguous(callee_name):
-                                continue  # 3+ method candidates, suppress
-
-                            # Check local symbols first. ``local_symbols``
-                            # holds every method under its bare name too, last
-                            # one in the file winning, so prefer the scope's
-                            # own ``Type.callee``; a bare call's short-name hit
-                            # on another type's method is the INV-fahub magnet
-                            # and goes to the guarded resolver path below
-                            # (WI-nomah: ``helper()`` in ``K`` bound to an
-                            # ``Other.helper`` declared after it).
-                            _local_scope = receiver or _get_enclosing_class(node, source)
-                            local_callee: Optional[Symbol] = (
-                                local_symbols.get(f"{_local_scope}.{callee_name}")
-                                if _local_scope else None
-                            )
-                            # ``Helper.process()`` names its owner; a bare
-                            # call found under the enclosing class is the
-                            # implicit receiver.
-                            _by = resolved_by.QUALIFIED if receiver else resolved_by.OWN_TYPE
-                            if local_callee is None and callee_name in local_symbols:
-                                _short = local_symbols[callee_name]
-                                if receiver or not defer_bare_method_call(
-                                    _short.kind, _short.name, "suffix", _local_scope,
-                                ):
-                                    local_callee = _short
-                                    # The file's bare-name table, last
-                                    # declaration winning.
-                                    _by = resolved_by_for_bare_call(
-                                        _short.kind, _short.name,
-                                        resolved_by.SAME_FILE, _local_scope,
-                                    )
-                            if local_callee is not None:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=local_callee.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    evidence_type="ast_call",
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    meta={"call_construct": "function"},
-                                    resolved_by=_by,
-                                ))
-                            # Check global symbols via resolver
-                            else:
-                                lookup_result = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
-                                # INV-fahub: a BARE call (``receiver is None`` —
-                                # implicit-``this`` or a chained receiver whose
-                                # token the grammar dropped) that resolves ONLY
-                                # to a DIFFERENT class's method on weak short-name
-                                # SUFFIX evidence is the cross-class magnet
-                                # misbind (dozens of call sites → one arbitrary
-                                # def). Withhold it (INV-nogof withhold-not-pick-
-                                # first) and stamp the enclosing class so the
-                                # inherited_calls Site-1 walker can recover a
-                                # genuine *inherited* implicit-``this`` call; free
-                                # functions/objects and same-class methods still
-                                # bind. An explicit-receiver call keeps its
-                                # existing binding (it is not implicit-``this``,
-                                # so Site-1 enclosing-class recovery would be
-                                # wrong for it) — gate the bare subset only.
-                                _enclosing_type = (
-                                    _get_enclosing_class(node, source)
-                                    if receiver is None else None
-                                )
-                                _sym = lookup_result.symbol
-                                _defer = (
-                                    receiver is None
-                                    and (
-                                        (_sym is not None and defer_bare_method_call(
-                                        _sym.kind, _sym.name,
-                                        lookup_result.match_type, _enclosing_type,
-                                    ))
-                                        or defer_unresolved_tie(lookup_result)
-                                    )
-                                )
-                                if lookup_result.found and _sym is not None and not _defer:
-                                    edges.append(Edge.create(
-                                        src=current_function.id,
-                                        dst=_sym.id,
-                                        edge_type="calls",
-                                        line=node.start_point[0] + 1,
-                                        evidence_type="ast_call",
-                                        resolution_score=lookup_result.confidence,
-                                        origin=PASS_ID,
-                                        origin_run_id=run.execution_id,
-                                        meta={"call_construct": "function"},
-                                        resolved_by=resolved_by_for_bare_call(
-                                            _sym.kind, _sym.name,
-                                            lookup_result.resolved_by, _enclosing_type,
-                                        ),
-                                    ))
-                                else:
-                                    edges.append(make_unresolved_edge(
-                                        "groovy", current_function.id, callee_name,
-                                        node.start_point[0] + 1, PASS_ID, run.execution_id,
-                                        module_hint=path_hint or "external",
-                                        dst_ref=(
-                                            ExternalRef(lang="groovy", module_path=path_hint, name=callee_name)
-                                            if path_hint else None
-                                        ),
-                                        enclosing_class=_enclosing_type,
-                                    ))
+                        report(caller, callee, node, construct="method", enclosing_class=enclosing)
+                elif receiver.type == "super":
+                    # ``super.m()``: the parent's, never the type's own ``m``.
+                    report(
+                        caller, callee, node, construct="method",
+                        enclosing_class=enclosing, super_receiver=enclosing is not None,
+                    )
+                elif receiver.type == "identifier" and var_types.get(node_text(receiver, source)):
+                    report(
+                        caller, callee, node, construct="method",
+                        receiver_type_hint=var_types[node_text(receiver, source)],
+                    )
+                elif receiver.type == "object_creation_expression":
+                    # ``new T().m()``: the receiver is a T.
+                    constructed = _groovy_written_type(
+                        next((c for c in receiver.named_children if c.type in _GROOVY_TYPE_NODES), None),
+                        source,
+                    )
+                    report(
+                        caller, callee, node, construct="method",
+                        receiver_type_hint=constructed or None,
+                    )
+                else:
+                    owner = owner_written(receiver)
+                    if owner is not None:
+                        report(
+                            caller, callee, node, construct="function",
+                            receiver=node_text(receiver, source), qualifier=owner,
+                        )
+                    else:
+                        report(
+                            caller, callee, node, construct="method",
+                            receiver=node_text(receiver, source),
+                        )
 
         return edges
 

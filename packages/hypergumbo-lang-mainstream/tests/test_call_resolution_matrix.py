@@ -88,8 +88,8 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "csharp": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "go": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
            "n/a"),
-    "groovy": ("order:decoy/right", "unresolved", "right", "order:decoy/right", "picked", "picked",
-               "order:decoy/right", "right", "picked", "unresolved"),
+    "groovy": ("unresolved", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
+               "unresolved", "right"),
     "java": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "javascript": ("unresolved", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
                    "unresolved", "right"),
@@ -124,8 +124,8 @@ MATRIX_SPLIT: dict[str, tuple[str, ...]] = {
     "csharp": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "go": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved",
            "n/a"),
-    "groovy": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved",
-               "order:decoy/right", "right", "unresolved", "unresolved"),
+    "groovy": ("unresolved", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
+               "unresolved", "right"),
     "java": ("right", "right", "right", "right", "unresolved", "n/a", "right", "right", "unresolved", "right"),
     "javascript": ("unresolved", "unresolved", "right", "right", "unresolved", "unresolved", "right", "right",
                    "unresolved", "right"),
@@ -160,8 +160,8 @@ MARKS: dict[str, tuple[str, ...]] = {
     "csharp": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
                "receiver_type", "-", "qualified"),
     "go": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
-    "groovy": ("same_file", "-", "receiver_type", "same_file", "same_file", "same_file", "name",
-               "receiver_type", "same_file", "-"),
+    "groovy": ("-", "-", "receiver_type", "receiver_type", "-", "-", "qualified", "receiver_type", "-",
+               "qualified"),
     "java": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
              "receiver_type", "-", "qualified"),
     "javascript": ("-", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-",
@@ -192,7 +192,8 @@ MARKS_SPLIT: dict[str, tuple[str, ...]] = {
     "csharp": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
                "receiver_type", "-", "qualified"),
     "go": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-", "-"),
-    "groovy": ("-", "-", "receiver_type", "-", "-", "-", "name", "receiver_type", "-", "-"),
+    "groovy": ("-", "-", "receiver_type", "receiver_type", "-", "-", "qualified", "receiver_type", "-",
+               "qualified"),
     "java": ("receiver_type", "receiver_type", "receiver_type", "receiver_type", "-", "-", "qualified",
              "receiver_type", "-", "qualified"),
     "javascript": ("-", "-", "receiver_type", "receiver_type", "-", "-", "import", "receiver_type", "-",
@@ -219,18 +220,6 @@ MARKS_SPLIT: dict[str, tuple[str, ...]] = {
 #: (layout, language, shape) -> the cell measured with a THIRD same-named candidate, where it differs from
 #: the two-candidate cell. Every other cell is the same with three candidates as with two.
 THIRD: dict[tuple[str, str, str], str] = {
-    ("one_file", "groovy", "amb_ext"): "no_edge",
-    ("one_file", "groovy", "amb_param"): "no_edge",
-    ("one_file", "groovy", "chain"): "no_edge",
-    ("one_file", "groovy", "inherited"): "no_edge",
-    ("one_file", "groovy", "scope_ext"): "no_edge",
-    ("one_file", "groovy", "var"): "no_edge",
-    ("split", "groovy", "amb_ext"): "no_edge",
-    ("split", "groovy", "amb_param"): "no_edge",
-    ("split", "groovy", "chain"): "no_edge",
-    ("split", "groovy", "inherited"): "no_edge",
-    ("split", "groovy", "scope_ext"): "no_edge",
-    ("split", "groovy", "var"): "no_edge",
 }
 
 #: layout -> (cells, marks).
@@ -244,8 +233,6 @@ TABLES = {"one_file": (MATRIX, MARKS), "split": (MATRIX_SPLIT, MARKS_SPLIT)}
 #: crosses functions there: ``test_var_types_per_function.py`` does.
 GUESSES: dict[tuple[str, str], str] = {
     **{("cpp", shape): "WI-joniz" for shape in ("import", "qual")},
-    **{("groovy", shape): "WI-tiluh" for shape in ("var", "inherited", "amb_ext", "amb_param", "import",
-       "scope_ext")},
     **{("objc", shape): "WI-mokul" for shape in ("var", "chain", "ctor", "inherited", "amb_ext", "amb_param",
        "scope_own", "scope_ext")},
     ("swift", "import"): "WI-nuvov",
