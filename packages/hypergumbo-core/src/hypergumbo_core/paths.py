@@ -124,6 +124,18 @@ def path_ends_with(full_path: str, suffix: str) -> bool:
     return norm_path.endswith(with_slash)
 
 
+#: Suffixes of a C-family header: a file that DECLARES what a source file
+#: defines (C, C++, Objective-C). The one home of the list: the I/O catalogue
+#: strips them from a module slot, and the call linkers ask a type's source
+#: file before its header.
+HEADER_SUFFIXES: tuple[str, ...] = (".hpp", ".hxx", ".hh", ".h")
+
+
+def is_header_file(path: str) -> bool:
+    """Whether ``path`` is a C-family header by its suffix."""
+    return path.endswith(HEADER_SUFFIXES)
+
+
 def get_filename(path: str) -> str:
     """Extract the filename from a path.
 

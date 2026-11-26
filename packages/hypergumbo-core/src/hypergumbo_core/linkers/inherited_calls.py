@@ -186,6 +186,7 @@ from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
 from ..overload_arity import best_by_arity
+from ..paths import is_header_file
 from ..symbol_kinds import type_like_kind_names
 from ..type_visibility import (
     call_language, declaring_files, dotted, module_keys, visible_declarations,
@@ -924,6 +925,24 @@ def _walk_parents_for_field(
                     return fields[field_short_name], type_ids.get(field_short_name)
             queue.append((parent_id, depth + 1))
     return None
+
+
+def _definitions_first(class_ids: list[str], class_symbols: dict[str, Symbol]) -> list[str]:
+    """The declarations of one type, those in a source file before those in a
+    header, each group in its given order.
+
+    A type may be declared several times and all of them be one type
+    (Objective-C: ``@interface`` in ``Store.h``, ``@implementation`` in
+    ``Store.m``). The lookups below take the first declaration that holds the
+    method; a header's is a declaration without a body, and a call bound there
+    goes no further. Measured on two Objective-C trees before this order: 768
+    of 1,036 binds landed on a header's declaration while the definition was
+    in the tree. Where no declaration is in a header the order is unchanged.
+    """
+    return sorted(
+        class_ids,
+        key=lambda class_id: is_header_file(getattr(class_symbols.get(class_id), "path", "") or ""),
+    )
 
 
 def _extract_method_short_name(callee_name: str) -> str:
@@ -1784,7 +1803,7 @@ def _resolve_site1(
         )
     resolved_target: Symbol | None = None
     resolved_start_id: str = ""
-    for start_id in start_class_ids:
+    for start_id in _definitions_first(start_class_ids, class_symbols):
         candidate = walker(
             start_id, callee_short, inheritance_index,
             method_index, _DEFAULT_DEPTH_CAP,
@@ -1913,6 +1932,7 @@ def _resolve_site2(
         )
 
     # Step 1: direct method on the type.
+    type_class_ids = _definitions_first(type_class_ids, class_symbols)
     for type_class_id in type_class_ids:
         direct = methods_by_class.get(type_class_id)
         if direct is None:

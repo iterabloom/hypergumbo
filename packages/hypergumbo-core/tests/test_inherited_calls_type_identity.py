@@ -1184,3 +1184,70 @@ def test_a_keyword_selector_is_read_from_the_stubs_callee_name() -> None:
     bound = {edge.derived_from[0]: edge.dst for edge in link_inherited_calls(ctx).edges}
     assert bound == {keyword.id: setter.id, plain.id: unary.id}
 
+
+# --- a type declared in a header and defined in a source file -------------------------
+
+
+def _objc_parts(header_first: bool) -> tuple[list[Symbol], Symbol, Symbol, Symbol]:
+    def objc(kind: str, name: str, path: str, lines: tuple[int, int]) -> Symbol:
+        return Symbol(
+            id=f"objc:{path}:{lines[0]}-{lines[1]}:{name}:{kind}", name=name, kind=kind,
+            language="objc", path=path,
+            span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run", qualified_name=name,
+        )
+
+    interface = [objc("class", "Store", "Store.h", (1, 5)), objc("method", "Store.flush", "Store.h", (3, 3))]
+    implementation = [objc("class", "Store", "Store.m", (1, 20)), objc("method", "Store.flush", "Store.m", (4, 9))]
+    caller = objc("method", "Main.run", "Main.m", (2, 9))
+    parts = [*interface, *implementation] if header_first else [*implementation, *interface]
+    return [*parts, caller], caller, interface[1], implementation[1]
+
+
+def test_a_method_declared_in_a_header_and_defined_in_a_source_file_is_the_definition() -> None:
+    """Objective-C: ``@interface Store`` in ``Store.h`` declares ``flush`` and
+    ``@implementation Store`` in ``Store.m`` defines it. The two are one type,
+    and a call bound to it reaches the definition, whichever the analyzer read
+    first: a header's declaration has no body to go on from."""
+    for header_first in (True, False):
+        symbols, caller, declared, defined = _objc_parts(header_first)
+        typed = make_unresolved_edge(
+            "objc", caller.id, "flush", 4, "test-pass", "test-run", receiver_type_hint="Store",
+        )
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[typed],
+            import_scopes={"Main.m": ImportScope()},
+        )
+        (edge,) = link_inherited_calls(ctx).edges
+        assert edge.dst == defined.id, header_first
+        # Only the header declares it: the declaration is what there is.
+        only = [s for s in symbols if s.id != defined.id]
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=only, edges=[typed],
+            import_scopes={"Main.m": ImportScope()},
+        )
+        (edge,) = link_inherited_calls(ctx).edges
+        assert edge.dst == declared.id, header_first
+
+
+def test_a_send_to_self_from_another_file_of_the_type_reaches_the_definition() -> None:
+    """A category file's ``[self flush]``: the stub names the enclosing class,
+    which is declared in the header and defined in the source file."""
+    for header_first in (True, False):
+        symbols, _, _, defined = _objc_parts(header_first)
+        extra = Symbol(
+            id="objc:Store+Extra.m:3-8:Store.extra:method", name="Store.extra", kind="method",
+            language="objc", path="Store+Extra.m",
+            span=Span(start_line=3, end_line=8, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run", qualified_name="Store.extra",
+        )
+        own = make_unresolved_edge(
+            "objc", extra.id, "flush", 5, "test-pass", "test-run", enclosing_class="Store",
+        )
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=[*symbols, extra], edges=[own],
+            import_scopes={"Store+Extra.m": ImportScope()},
+        )
+        (edge,) = link_inherited_calls(ctx).edges
+        assert edge.dst == defined.id, header_first
+
