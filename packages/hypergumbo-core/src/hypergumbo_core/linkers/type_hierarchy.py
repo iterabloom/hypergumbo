@@ -483,6 +483,13 @@ def _resolve_method_class_id(
     if not class_name:
         return None
     candidate_ids = class_ids_by_name.get(class_name, [])
+    by_last_segment = not candidate_ids
+    if by_last_segment:
+        # An owner spelled WITH its namespace or outer class (a C++ member
+        # defined out of class, ``zmq::socket_t::bind``): classes are indexed
+        # by their own name, so the owner's last segment finds them and the
+        # declared-name step below says which.
+        candidate_ids = class_ids_by_name.get(member_short_name(class_name), [])
     if not candidate_ids:
         return None
     same_file = [
@@ -519,6 +526,10 @@ def _resolve_method_class_id(
             if directory in module_keys(class_symbols[cid].path)
         ]
         return (beside or declared)[0]
+    if by_last_segment and len(candidate_ids) > 1:
+        # Several classes of that last segment and none declared under the
+        # owner the method spells: it belongs to none of them.
+        return None
     # Fallback: first candidate (historical behavior for cross-file cases
     # where neither side records a declared name)
     return candidate_ids[0]
