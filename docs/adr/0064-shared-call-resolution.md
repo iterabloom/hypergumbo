@@ -103,7 +103,7 @@ What the measurements require of these pieces, beyond the sketch: a type is iden
 ### Rollout (owner: "plan carefully how to reduce the number of PRs and economize on CI and local test time")
 
 - **Step 4, the pilot: one language per family on one branch.** Rust (paths, traits), C# (declared names), JavaScript and TypeScript (paths, a module linker). The shared layer is what those three need in common: nothing enters it that fewer than two of them use, and nothing is written in two adapters that could be written once.
-- **Step 5, batches**, one PR each, one commit per language: 5a java, kotlin, php; 5b python, ruby, go, lua, perl; 5d groovy, scala, cpp, swift, objc (a batch 5c, the stable-id bump, was planned before it and is not needed: ruling 7); 5e lang-common; 5f lang-extended1 (5e and 5f move only the analyzers the probe lists show guessing: WI-bujih, WI-giroz); 5g C, CUDA and GLSL, which no batch of the plan held (its section says why).
+- **Step 5, batches**, one PR each, one commit per language: 5a java, kotlin, php; 5b python, ruby, go, lua, perl; 5d groovy, scala, cpp, swift, objc (a batch 5c, the stable-id bump, was planned before it and is not needed: ruling 7); 5e lang-common; 5f lang-extended1 (5e and 5f move only the analyzers the probe lists show guessing: WI-bujih, WI-giroz); 5g C, CUDA and GLSL, which no batch of the plan held (its section says why). The full set was run at the end against the start; what it found that no pared pass had, and what was fixed for it, is §"The full set at the end".
 - **Gates for every rollout PR.** Its languages' rows of the fixture in both layouts, cells and marks; the pared before/after on real repositories; a scoreboard in the PR description (the matrix, edges by mark, net lines per analyzer). A language's commit deletes what the pass replaced: a language that only adds is a duplication. A language that is not green is pulled from the batch. A rollout PR that needs a change in the shared core stops: that is a decision of its own (batch 5a needed seven; its section says what the rule became).
 - **Folding the older spellings** of "how was the target chosen" (audit 0030: receiver-flavoured `evidence_type` values, `resolution_quality`, the outcome half of `receiver`) happens per language in its batch (WI-gilip), under O3 below. Until then they are pinned shrink-only.
 
@@ -458,6 +458,71 @@ CUDA and GLSL take batch 5f's rule as it is (`own_file_first`): the caller's own
 
 **What the rollout rules become.** An analyzer's refusal is checked against every pass that reads unresolved edges, not only against the analyzer's own output: the first arm's totals looked right while a linker was rebinding 481 refusals. And a probe is run on every repository of the full set that holds the package's languages, not on a chosen eleven.
 
+## The full set at the end (51 repositories; the start against the last rollout commit)
+
+The plan's last step: the full set, once before the first behaviour change and once after the last rollout PR, split by language, and "a check of what the pared passes predicted against what the full pass shows. If they disagree, the pared sets were too small and the report says so." Before: dev c71f73df8 (the mark on every edge, nothing moved). After: the branch of this section at 741e54205. Every source commit between the two is this programme's (127 on dev, read by subject, and the four of this branch). Most pared repositories are not in the set of 51 (batch 5b: 6 of 21), so for most languages the set is out of sample.
+
+**They disagreed, in four places, and the pared sets were too small.** Each pared set held its languages and not the LAYOUTS a language is written in:
+- Go read the root `go.mod` only. harbor's one module is `src/`: 9,507 of its 15,079 resolved Go calls were lost (batch 5b's pared pass said 5.6%; caddy and alertmanager, with the `go.mod` at the root, lost 6% and 8.7%). Fixed here: every `go.mod` of the tree names a module, an import path is its longest module prefix, a directory under a nested `go.mod` is that module's. harbor: 6,105 to 14,121.
+- C++ had no class to ask for a call in a googletest fixture body (`TEST_F(Fixture, Name) { Reopen(); }`), which the grammar reads as a function named `TEST_F`. rocksdb's `db/`: 8,450 of 20,670 lost (5d said 10%; neither of its C++ trees holds a fixture file). Fixed here: the fixture is the call's enclosing class. rocksdb: 13,292 to 24,585, more than at the start, because the same-file lookup that was deleted had never reached a method the fixture inherits from another file.
+- A JavaScript workspace package whose declared entry is build output in a nested directory (`./dist/node/index.js`, vite) had no source entry. Fixed here: the same path under `src/` is asked first. vite: 159 calls and 141 `imports` edges.
+- Python: harbor lost 350 of 1,057 resolved calls, right before by the 14 read: imports of a sibling module that work only because the runner sets `PYTHONPATH` (245), or because a script is started from inside a directory that is also a package (99). Nothing in the files says so. NOT built: O4 below.
+
+**A fifth defect came from the judges.** Of 15 new Go binds read blind on harbor and alertmanager, 4 were wrong, one cause: `a.SendError(..)` on a struct that embeds its own package's `BaseAPI` was bound to another package's `BaseAPI.SendError`. The inheritance linker had chosen between the two namesakes by sorted id (its fallback: confidence 0.5, `disambiguation_fallback`), and the call pass walked that edge like any ancestor. Fixed here: an ancestor chosen by fallback between DIFFERENT types is not walked; a fallback between declarations of one type (an Objective-C `@interface` and its `@implementation`, a C++ forward declaration) is. On the 51: 309 Go binds on harbor (210 of them `SendError`) and 144 Swift binds on swift-nio (two modules each declare `FileSystemProtocol`) are unresolved, nothing else differs. In the judged samples that removed 5 wrong new binds and 1 right one.
+
+**Result, call-family edges (calls and constructions) on the 51, start to end:** resolved 271,323 to 288,571; marked `name` 90,879 to 21,027; unresolved 400,522 to 435,816. Moved: 21,522 resolved before and not now, 26,805 on another target, 38,797 new, 1,470 C++ edges under the other edge type.
+
+| language | resolved before | after | `name` before | after | lost | other target | new |
+|---|---|---|---|---|---|---|---|
+| C++ | 56,785 | 57,586 | 23,977 | 0 | 9,918 | 5,938 | 10,746 |
+| Java | 37,015 | 39,476 | 3,022 | 0 | 144 | 4,863 | 2,605 |
+| Swift | 30,230 | 34,121 | 9,962 | 1,779 | 2,354 | 9,942 | 6,245 |
+| TypeScript | 28,159 | 33,340 | 13,934 | 4,126 | 1,141 | 464 | 6,322 |
+| JavaScript | 22,111 | 22,443 | 10,753 | 5,807 | 359 | 38 | 691 |
+| Go | 21,479 | 20,396 | 2,804 | 0 | 2,453 | 1,253 | 1,370 |
+| Erlang | 16,584 | 16,466 | 1,383 | 0 | 164 | 1,438 | 46 |
+| Rust | 11,621 | 9,580 | 5,623 | 2,516 | 2,432 | 441 | 391 |
+| Kotlin | 11,036 | 18,440 | 955 | 1,271 | 50 | 875 | 7,454 |
+| C | 7,800 | 6,858 | 7,800 | 2,042 | 942 | 644 | 0 |
+| Elixir | 5,341 | 5,324 | 0 | 0 | 25 | 32 | 8 |
+| Python | 4,057 | 3,737 | 30 | 0 | 380 | 2 | 60 |
+| Scala | 2,727 | 4,012 | 345 | 0 | 212 | 655 | 1,497 |
+| CUDA | 2,317 | 2,190 | 2,317 | 1,045 | 129 | 49 | 2 |
+| Robot | 2,091 | 2,128 | 2,091 | 0 | 1 | 0 | 38 |
+| PHP | 2,002 | 2,834 | 1,496 | 0 | 359 | 76 | 1,191 |
+| Tcl | 939 | 832 | 898 | 0 | 107 | 18 | 0 |
+| GLSL | 403 | 217 | 403 | 116 | 186 | 37 | 0 |
+| Clojure | 372 | 247 | 186 | 0 | 127 | 3 | 2 |
+
+Smaller: Vue 904 and 904 (33 on another target), C# 113 to 141, Ruby 94 to 97, Groovy 39 to 91, Perl 30 to 38, Svelte 182 to 183, Bash 930 to 929, Lua 1 to 0. Identical in every call-family edge: Solidity (3,469), D (1,394), Haskell (625), Elm (400), Starlark, Jupyter, TOML, PowerShell, Nix, Dart, Jsonnet. OCaml, R, Objective-C, Pascal and assembly have no call edge in the 51: what the programme did to them is what their batches measured.
+
+**No declared node has another stable id, name or kind** on the 51 repositories. Gone: one zstd table variable (batch 5g). New: 8 Groovy `file` nodes (batch 5d). One placeholder of an unresolved Robot call is named `:FOR` where it was `.FOR`, and its stable id follows; one npm package node on vite is TypeScript's where it was JavaScript's.
+
+**Edges of other types** that differ, each read by example: Scala and Swift `contains`, C `dispatches_to` and `references` as their batches say; Kotlin `extends` 13 gone and 4 new, `implements` 16 and 26, `dispatches_to` 11 and 122 (a supertype written `Outer.Nested` reaches the nested type); C++ `dispatches_to` 90 and 70, Go 4 and 3, Swift 14 new, Python 1 new (the method index places a method in its own type); Java `uses` 242 gone and 59 new on jedis (a parameter typed `Builder` inside a class with a nested `Builder` had used the top-level `Builder`); JavaScript and TypeScript `imports` 142 retargeted on vite (above); Python `references` 6 gone on harbor (O4's imports).
+
+**Judged on repositories the language's own batch had not measured** (a judge given call and target only, shuffled, not told which side a pair came from; 15 of each kind per language, drawn at the commit before the fallback fix and re-read at the last):
+
+| | C++ | Go | Swift | TypeScript | Erlang |
+|---|---|---|---|---|---|
+| resolved before, not now (all, those repositories) | 9,388 | 2,222 | 2,117 | 746 | 164 |
+| ... of 15: right before | 1 (and 3 whose call is on another target now) | 5 | 2 | 8 | 0 |
+| other target (all) | 5,735 | 1,247 | 8,305 | 327 | 1,438 |
+| ... of 15: wrong before, right now | 6 | 14 | 4 | 14 | 15 |
+| ... right both times | 3 | 0 | 8 | 0 | 0 |
+| ... right before, wrong now | 5 | 0 | 0 | 1 | 0 |
+| ... wrong both times | 1 | 0 | 3 | 0 | 0 |
+| new (all) | 9,840 | 902 | 5,498 | 5,866 | 46 |
+| ... of 15: right | 14 | 10 of 10 that stand | 11 of 14 that stand | 15 | 15 |
+
+- These agree with the pared rows except where said above. C++'s five right-to-wrong are overloads of one argument count that the argument's type tells apart (`makeConst`, `note`, `Compare`): the class batch 5d named (4 of its 15), unchanged. Its right losses are constructions written as declarations (`Builder builder(*getModule())`).
+- TypeScript's eight right losses: seven are a call through an imported `const` that holds a function (nest's decorators, `export const Get = createMappingDecorator(..)`: 164 `import`-marked losses on nest alone), the shape batch 5e built, measured and withdrew because the taint pass and the I/O classification disagree on it; one is a tsconfig `baseUrl` import.
+- Go's five right losses are batch 5b's classes (an interface method through a package variable, an embedded suite, the result of a call).
+- Erlang's 1,438 retargets are arity: `ejabberd_auth:count_users(Host)` was bound to `count_users/2`.
+
+**What the rollout rule becomes.** A pared set is chosen per language AND per layout: a manifest below the root, several manifests, a subtree analysed without its root, the test framework's macros, a workspace whose packages name build output, a script directory. The full pass found each of the four in one repository, and each was invisible in every pared pass because no pared repository had the layout. And a linker that reads what another linker guessed inherits the guess: the fallback flag existed so that consumers could filter on it, and the call pass, a consumer written after it, did not.
+
+**Not checked.** The moved edges outside the samples. Java, Kotlin, PHP, Scala, Rust and C#, whose repositories in the 51 are the ones their batches measured, were not judged again. The 21,027 remaining `name` binds are O1's. The count of unresolved calls is inflated by a stub whose answer its caller already has an edge to: it is left standing, not marked superseded (found here, filed). Whether other languages' manifests below the root are read (Rust reads every Cargo target; Swift finds `Package.swift`) was not tested with a fixture per language. Analysis time was not compared.
+
 ## Open for the owner
 
 **O1. What a name-only bind becomes** (ruling 4's "then decide"). The sample: with several holders of the name, 57 wrong of 120; with one holder, 10 wrong of 96, nine of the ten being calls that leave the repository.
@@ -476,6 +541,11 @@ CUDA and GLSL take batch 5f's rule as it is (`own_file_first`): the caller's own
 **O2. `resolved_by`: a field of `Edge`, or the `meta` key it is today.** ADR-0024's fold-residue rule 3 promotes a key written by two or more producer modules to a field; this one is written by about 90. `call_construct`, written by 25, was left in `meta`. Every creation site passes it as a keyword to `Edge.create`, so no producer changes either way; the schema does (a field is an addition: patch under the 0.x rule). Recommended: a field, in the step 4 PR, when the first reader (the magnet detector, WI-topit) starts to depend on it.
 
 **O3. Folding the receiver-flavoured `evidence_type` values into `ast_call` plus the mark** (ADR-0028's own direction: `evidence_type` names the pathway by which the analyzer concluded the edge exists, and call variants collapse to `ast_call` with the residue in `meta`). Confidence is derived from the evidence type's band (ADR-0039), so a fold moves published confidences on every edge that carries one of the fifteen values. Recommended: fold per language in its batch, with the band chosen so that a `receiver_type` or `own_type` bind does not lose confidence and a `name` bind does not gain any; the per-value table is in audit-findings 0030.
+
+**O4. A Python import that works only because of how the program is started.** `import base` of a sibling module in a directory that is a package (the runner sets `PYTHONPATH`), or `from utils.misc import x` under the directory of a script that is also a package. The analyzer binds an import to the file its modelled `sys.path` gives (the script's or pytest's directory, pytest's configured `pythonpath`, the source roots, the file's own `sys.path` edits) and nothing in these files says what is on the path. Before this programme a unique dotted-suffix match bound them: 350 right calls on harbor are unresolved now, 0 on fastapi and flask-restful.
+- (a) Leave them unresolved.
+- (b) A module that no modelled entry holds, that is not a standard-library module and not a declared dependency, is asked of the importer's ancestor directories, nearest first. *Recommended, measured and judged before it is kept.* The hazard is an undeclared library whose name a nearby file shares.
+- (c) (b) for the importer's own directory only.
 
 ## Consequences
 
