@@ -38,6 +38,19 @@ def _classified(tmp_path: Path, source: str) -> dict[str, "str | None"]:
     return out
 
 
+def _mapped(root: Path, source: str) -> dict:
+    """The whole run's map of one file (the linkers and finalize included)."""
+    import json
+
+    from hypergumbo_core.cli import run_behavior_map
+
+    root.mkdir(parents=True)
+    (root / "A.scala").write_text(source)
+    out = root / "map.json"
+    run_behavior_map(repo_root=root, out_path=out, include_sketch_precomputed=False)
+    return json.loads(out.read_text())
+
+
 @pytest.mark.parametrize("imports", [
     "import scala.sys.process.Process",
     "import scala.sys.process._",
@@ -72,9 +85,11 @@ object A { def run(c: String): Unit = { Process.apply(c).run() } }
 
 
 def test_a_project_process_is_not_a_launch(tmp_path: Path) -> None:
-    """A project type named Process resolves in-repo, so it never reaches the
-    catalogue. An unrelated bare ``apply`` does not match the companion row: it
-    needs module context."""
+    """A project type named Process is no launch: the shared linker binds
+    ``Process(c)`` to it in-repo (ADR-0064) and the run marks the analyzer's
+    stub superseded, which the catalogue's short-name gate does not classify
+    (``io_boundary``, WI-vidof). An unrelated bare ``apply`` does not match
+    the companion row: it needs module context."""
     got = _classified(tmp_path, """case class Process(name: String)
 
 object A {
@@ -86,5 +101,14 @@ object A {
 """)
     assert got.get("delete") == "java.io.File.delete", got  # reach
     assert "apply" in got, got  # reach: the bare apply was emitted
-    assert "Process" not in got, got
     assert got["apply"] is None, got
+    data = _mapped(tmp_path / "run", "case class Process(name: String)\n\n"
+                   "object A {\n  def make(c: String): Process = Process(c)\n}\n")
+    nodes = {n["id"]: n for n in data["nodes"]}
+    calls = [e for e in data["edges"] if e["type"] == "calls" and (
+        (nodes.get(e["dst"]) or {}).get("name") == "Process"
+        or e["dst"].endswith(":Process:unresolved"))]
+    bound = [e for e in calls if e.get("is_resolved")]
+    assert [nodes[e["dst"]]["kind"] for e in bound] == ["class"], calls
+    assert all((e.get("meta") or {}).get("superseded_by")
+               for e in calls if not e.get("is_resolved")), calls

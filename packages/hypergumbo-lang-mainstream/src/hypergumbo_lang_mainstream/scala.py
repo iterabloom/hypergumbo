@@ -95,12 +95,11 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      is its FIRST clause: a call writes one clause at a time). ``new Foo(x)``
      is an unresolved ``instantiates`` stub of the type as written. ``xs map
      f`` (an alphanumeric infix operator) and ``f[T](x)`` are calls like
-     ``xs.map(f)`` and ``f(x)``. KEPT AS IT WAS, because the shared pass looks
-     a bare Scala call up among functions only: a capitalised ``Foo(x)`` that
-     names a TYPE (a case class's or a companion's ``apply``) binds the
-     file's own type of that name, else the run's one by the shared resolver,
-     unless the file's import of the name names another package
-     (``_type_named_call``). Nothing else looks a callee up by its name among
+     ``xs.map(f)`` and ``f(x)``. A bare ``Foo(x)`` that names no ``def``
+     around it (a case class's or a companion's ``apply``) is a bare stub
+     too: the shared pass says whether ``Foo`` is a function or a type of the
+     caller's package, of an import, or nothing. Nothing looks a callee up by
+     its name among
      the run's declarations: the first-visible-candidate pick and its
      same-package arm, the resolver over every ``Type.m``, the bare call by
      the resolver and the file-wide table of short names are gone. The name
@@ -112,9 +111,7 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      (``Files.readAllBytes``), java.lang's closed list (``System.getenv``),
      ``scala._``'s implicit ``Console`` / ``Predef`` unless a project type or
      an import binds the name, or a fully-qualified inline path under
-     ``scala`` / ``java`` / ``javax``. One- and two-letter callee
-     names (usually lambda parameters) take a confidence penalty on the
-     kept ``Foo(x)`` bind by the resolver.
+     ``scala`` / ``java`` / ``javax``.
    - A call in no function is anchored on the class/object/trait/enum whose
      body holds it (``_TYPE_BODY_NODES``), else on the file (INV-bamij).
      That type is then the enclosing class of its bare calls, so a ``val``
@@ -217,7 +214,6 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     ancestor_labels,
     layout_free,
-    defer_unresolved_tie,
     emit_module_attribute_refs,
     find_child_by_type,
     iter_tree,
@@ -269,22 +265,6 @@ PASS_ID = make_pass_id("scala")
 _TYPE_BODY_NODES: frozenset[str] = frozenset({
     "object_definition", "class_definition", "trait_definition", "enum_definition",
 })
-
-
-def _short_name_penalty(name: str) -> float:
-    """Confidence penalty for short callee names in Scala call resolution.
-
-    Single-letter names (f, g, x, n) are almost always lambda parameters
-    or local defs in Scala FP code, not cross-file calls. Two-letter names
-    (fn, xs) are also often parameters. Applying a penalty makes false
-    positive edges easily filterable by downstream consumers.
-    """
-    n = len(name)
-    if n <= 1:
-        return 0.15
-    if n == 2:
-        return 0.50
-    return 1.0
 
 
 def find_scala_files(repo_root: Path) -> Iterator[Path]:
@@ -1590,10 +1570,6 @@ def _arguments_count(arguments: "tree_sitter.Node", source: bytes) -> "int | Non
             return None
         count += 1
     return count
-
-
-#: What a bare call ``Foo(x)`` binds when it names a type (``_type_named_call``).
-_SCALA_CONSTRUCTED_KINDS: Final = frozenset({"class", "object", "trait", "enum", "instance"})
 
 
 def _scala_created_type(node: "tree_sitter.Node", source: bytes) -> "str | None":
@@ -3351,43 +3327,6 @@ def _extract_edges_from_file(
             cur = cur.parent
         return None
 
-    def _type_named_call(
-        callee_name: str, at: "tree_sitter.Node", caller: Symbol, path_hint: "str | None",
-    ) -> bool:
-        """``Foo(x)`` binds a TYPE ``Foo`` (a case class's synthesised
-        ``apply``, a companion's ``apply``) as before ADR-0064's adapter: the
-        file's own declaration of that name, else the run's by the shared
-        resolver, refused when the file's import of it names another package.
-        Kept because the shared pass cannot be told: a bare call of a Scala
-        file is looked up among functions only
-        (``inherited_calls._BARE_CALL_MAY_NAME_A_TYPE``). True when bound."""
-        local = local_symbols.get(callee_name)
-        target: "Symbol | None" = None
-        scoped = resolved_by.SAME_FILE
-        score: "float | None" = None
-        if local is not None:
-            target = local if local.kind in _SCALA_CONSTRUCTED_KINDS else None
-        else:
-            lookup = resolver.lookup(callee_name, path_hint=path_hint, caller_path=_caller_path)
-            found = lookup.symbol
-            if (
-                lookup.found and found is not None and found.kind in _SCALA_CONSTRUCTED_KINDS
-                and not defer_unresolved_tie(lookup)
-                and not (_applies(callee_name, at) and _import_names_elsewhere(
-                    found, path_hint, file_packages, import_aliases))
-            ):
-                target, scoped = found, lookup.resolved_by
-                score = lookup.confidence * _short_name_penalty(callee_name)
-        if target is None:
-            return False
-        edges.append(Edge.create(
-            src=caller.id, dst=target.id, edge_type="calls",
-            line=at.start_point[0] + 1, evidence_type="ast_call",
-            resolution_score=score, origin=PASS_ID, origin_run_id=run_id,
-            meta={"call_construct": "function"}, resolved_by=scoped,
-        ))
-        return True
-
     def _bare_call(
         call: "tree_sitter.Node", callee_name: str, caller: Symbol,
         enclosing_type: "str | None", argument_count: "int | None",
@@ -3431,9 +3370,9 @@ def _extract_edges_from_file(
         if imported is not None:
             edges.append(_resolved(caller, imported[0], call, resolved_by.IMPORT))
             return
-        path_hint = import_aliases.get(callee_name)
-        if callee_name[:1].isupper() and _type_named_call(callee_name, call, caller, path_hint):
-            return
+        # The module slot: the file's import of the name, where it is in force
+        # (an import in another block does not name this call's module).
+        path_hint = import_aliases.get(callee_name) if _applies(callee_name, call) else None
         edges.append(_class_id_stamped(make_unresolved_edge(
             "scala", caller.id, callee_name, call.start_point[0] + 1, PASS_ID, run_id,
             module_hint=path_hint or "external",
