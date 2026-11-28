@@ -228,7 +228,7 @@ class _RobotExtractor:
         #: A tree file's node id -> its path (``_resource_dst`` answers ids).
         self._file_of_id: dict[str, str] = {}
         self._closures: dict[str, list[str]] = {}
-        self._executing: dict[str, list[str]] | None = None
+        self._executing: dict[str, list[str]] = {}
         self._current_container: NodeId | None = None
         # The keyword or test each definition declares, by (file, first line):
         # a call is drawn from the definition that holds it. The name table
@@ -685,14 +685,20 @@ class _RobotExtractor:
             self._closures[rel] = seen
         return self._closures[rel]
 
+    def index_executing_suites(self) -> None:
+        """Record, for every resource file, the suites whose namespace holds
+        it. Called once, after every file's symbols and imports are read and
+        before any call is bound: a plain step of the run, not a fill on
+        first use."""
+        executing: dict[str, list[str]] = {}
+        for suite in sorted(self._suites):
+            for resource in self._closure(suite):
+                executing.setdefault(resource, []).append(suite)
+        self._executing = executing
+
     def _executing_suites(self, rel: str) -> list[str]:
         """The suites of the tree whose namespace holds the resource file
         ``rel``: the ones that run its keywords."""
-        if self._executing is None:
-            self._executing = {}
-            for suite in sorted(self._suites):
-                for resource in self._closure(suite):
-                    self._executing.setdefault(resource, []).append(suite)
         return self._executing.get(rel, [])
 
     def _in_namespace(self, root: str, key: str) -> tuple[Symbol, ...]:
@@ -814,6 +820,8 @@ class RobotAnalyzer(TreeSitterAnalyzer):
                 extractor._files_analyzed += 1
             except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
                 continue
+
+        extractor.index_executing_suites()
 
         # Pass 2: Extract edges
         for path in files:
