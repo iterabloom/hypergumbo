@@ -183,6 +183,7 @@ from typing import Callable, Iterable
 
 from .. import resolved_by
 from ..edge_types import INHERITANCE_EDGE_TYPES
+from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
 from ..overload_arity import best_by_arity
@@ -241,6 +242,7 @@ _EDGE_TYPE_PRIORITY: dict[str, int] = {
 def _build_typed_inheritance_index(
     edges: list[Edge],
     edge_types: tuple[str, ...],
+    symbols: list[Symbol],
 ) -> dict[str, list[tuple[str, str]]]:
     """Build a child_id -> [(parent_id, edge_type), ...] map.
 
@@ -249,10 +251,38 @@ def _build_typed_inheritance_index(
     extends over implements / includes (Java/Kotlin/C# single-superclass
     semantics). Used by all walkers in this module; Ruby/Groovy's
     insertion-order walker ignores the edge_type and walks in build order.
+
+    An ancestor the inheritance linker GUESSED is left out (ADR-0064:
+    unresolved beats a guess). Its name fallback
+    (``meta["disambiguation_fallback"]``) takes, of several declarations of
+    the base's name with none in the child's file, the first by sorted id. That
+    is a guess when the namesakes are different types (two packages each
+    with a ``BaseAPI``): a call bound through it would be the guess published
+    as ``own_type`` or ``receiver_type``. It is no guess when they are
+    declarations of ONE type, which they are when they share one declared
+    (qualified) name: an Objective-C ``@interface`` and its
+    ``@implementation``, a C++ forward declaration and the definition.
     """
+    type_kinds = type_like_kind_names()
+    declared: dict[tuple[str | None, str], set[str | None]] = defaultdict(set)
+    types: dict[str, Symbol] = {}
+    for symbol in symbols:
+        if symbol.kind in type_kinds:
+            declared[(symbol.language, symbol.name)].add(symbol.qualified_name)
+            types[symbol.id] = symbol
+
+    def guessed(edge: Edge) -> bool:
+        if not (edge.meta or {}).get(FALLBACK_META_KEY):
+            return False
+        parent = types.get(edge.dst)
+        return (
+            parent is None or parent.qualified_name is None
+            or declared[(parent.language, parent.name)] != {parent.qualified_name}
+        )
+
     index: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for edge in edges:
-        if edge.edge_type in edge_types:
+        if edge.edge_type in edge_types and not guessed(edge):
             index[edge.src].append((edge.dst, edge.edge_type))
     return index
 
@@ -1056,7 +1086,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # extends; Ruby/Groovy's insertion-order walker ignores the edge_type
     # tag.
     inheritance_index = _build_typed_inheritance_index(
-        ctx.edges, edge_types=_INHERITED_CALL_EDGE_TYPES,
+        ctx.edges, _INHERITED_CALL_EDGE_TYPES, ctx.symbols,
     )
 
     # Type name → [class_id] map and class_id → Symbol map. The method index

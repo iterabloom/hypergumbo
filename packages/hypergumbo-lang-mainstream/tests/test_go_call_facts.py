@@ -426,3 +426,25 @@ def test_through_the_shared_pass_a_dot_import_reaches_its_package(tmp_path: Path
     })
     assert _resolved(data, "TestIt", "New") == [("pkg/lib/lib.go", "import")]
     assert _resolved(data, "TestIt", "Info") == [("pkg/lib/lib.go", "receiver_type")]
+
+
+_EMBEDDED_NAMESAKES = {
+    "api/base.go": "package api\n\ntype BaseAPI struct{}\n\nfunc (b *BaseAPI) SendError(err error) {}\n",
+    "handler/base.go": "package handler\n\ntype BaseAPI struct{}\n\nfunc (b *BaseAPI) Other() {}\n",
+    "handler/project.go": (
+        "package handler\n\n"
+        "type projectAPI struct {\n\tBaseAPI\n}\n\n"
+        "func (a *projectAPI) Get() {\n\ta.SendError(nil)\n\ta.Other()\n}\n"
+    ),
+}
+
+
+def test_a_method_reached_only_through_a_guessed_embedded_type_is_not_bound(tmp_path: Path) -> None:
+    """``projectAPI`` embeds its own package's ``BaseAPI`` (another file of the
+    directory); package ``api`` has a ``BaseAPI`` too. The inheritance linker
+    picks between the two namesakes by sorted id (its fallback), and ``api``'s
+    sorts first: ``a.SendError()``, which only ``api.BaseAPI`` has, was bound
+    through that guess (harbor: 204 calls, 4 read by a blind judge, all
+    wrong). A guessed ancestor is not walked: the call is unresolved."""
+    data = _map(tmp_path, _EMBEDDED_NAMESAKES)
+    assert _resolved(data, "projectAPI.Get", "SendError") == []
