@@ -155,9 +155,13 @@ def package_entry(root: Path) -> Path | None:
     then ``main``, then ``index.<ext>``.
 
     A TypeScript package's entry usually names BUILD output
-    (``"main": "dist/cjs/index.js"``) that is not in the tree, so when no
-    declared entry exists the package's own source entry, ``src/index.<ext>``,
-    answers instead (apollo-server: four of its workspace packages)."""
+    (``"main": "dist/cjs/index.js"``) that is not in the tree. When no
+    declared entry exists, the file at a declared entry's path under ``src/``
+    in place of its first directory answers (vite: ``./dist/node/index.js``
+    is ``src/node/index.ts``; 100 calls of its own playground were library
+    calls without it), then ``index.<ext>``, then the package's own source
+    entry ``src/index.<ext>`` (apollo-server: four of its workspace
+    packages)."""
     # A workspace root's package.json was read as a JSON object naming a
     # package (the js_module workspace index; js_ts's _package_json_name),
     # but a relative DIRECTORY import (``require('..')``, WI-pulid) reaches
@@ -173,9 +177,17 @@ def package_entry(root: Path) -> Path | None:
                  if isinstance(exports.get(k), str)),
                 None,
             )
-    for field_value in (exports, data.get("module"), data.get("main")):
-        if isinstance(field_value, str):
-            found = probe_file((root / field_value).resolve())
-            if found is not None:
-                return found
+    declared = [v for v in (exports, data.get("module"), data.get("main")) if isinstance(v, str)]
+    for field_value in declared:
+        found = probe_file((root / field_value).resolve())
+        if found is not None:
+            return found
+    for field_value in declared:
+        # ``dist/node/index.js`` -> ``src/node/index.js``, which the probe
+        # reads as its TypeScript twin too; an entry with no directory has
+        # no build directory to read as ``src``.
+        rest = Path(field_value).parts[1:]
+        found = probe_file(root.joinpath("src", *rest)) if rest else None
+        if found is not None:
+            return found
     return probe_file(root / "index") or probe_file(root / "src" / "index")

@@ -43,6 +43,37 @@ def test_no_declared_entry_falls_back_to_src_index(tmp_path: Path) -> None:
     assert package_entry(tmp_path) == tmp_path / "src" / "index.ts"
 
 
+@pytest.mark.parametrize("declared, source", [
+    ("./dist/node/index.js", "src/node/index.ts"),     # vite
+    ("build/cli.mjs", "src/cli.mts"),
+    ("./dist/index.js", "src/index.tsx"),
+])
+def test_a_built_entry_not_in_the_tree_names_its_source_under_src(
+    tmp_path: Path, declared: str, source: str,
+) -> None:
+    """The declared entry is build output (``dist/node/index.js``) that is
+    not in the tree: the file at the same path under ``src/`` is the entry.
+    The root ``index.js`` and ``src/index.ts`` are namesakes the two older
+    fallbacks would take."""
+    (tmp_path / "package.json").write_text('{"exports": {".": "%s"}}' % declared)
+    (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / source).write_text("")
+    (tmp_path / "index.js").write_text("")
+    if source != "src/index.tsx":
+        (tmp_path / "src" / "index.ts").write_text("")
+    assert package_entry(tmp_path) == tmp_path / source
+
+
+def test_a_declared_entry_with_no_directory_has_no_source_twin(tmp_path: Path) -> None:
+    """``"main": "server.js"`` that is missing names no build directory to
+    read as ``src``: the index fallbacks answer."""
+    (tmp_path / "package.json").write_text('{"main": "server.js"}')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "server.ts").write_text("")
+    (tmp_path / "src" / "index.ts").write_text("")
+    assert package_entry(tmp_path) == tmp_path / "src" / "index.ts"
+
+
 def test_a_conditional_exports_map_names_its_import_condition(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text(
         '{"exports": {".": {"types": "./t.d.ts", "import": "./esm.js", "require": "./cjs.js"}}}'
