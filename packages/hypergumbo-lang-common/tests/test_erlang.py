@@ -262,14 +262,19 @@ quadruple(X) ->
         result = analyze_erlang(tmp_path)
         assert not result.skipped
 
-        edges = result.edges
-        call_edges = [e for e in edges if e.edge_type == "calls"]
-
-        # quadruple should call utils:double
+        # quadruple calls utils:double/1. The analyzer reports it with the
+        # module the call writes and the callee spelled with its arity, and
+        # hands over the module's file in app.erl's table: the shared linker
+        # binds it (ADR-0064; test_erlang_call_facts.py runs the pipeline).
         quad_sym = next(s for s in result.symbols if s.name == "quadruple/1")
-        double_sym = next(s for s in result.symbols if s.name == "double/1")
-        edge_pairs = [(e.src, e.dst) for e in call_edges]
-        assert (quad_sym.id, double_sym.id) in edge_pairs
+        stubs = [
+            e for e in result.edges
+            if e.edge_type == "calls" and e.src == quad_sym.id and not e.is_resolved
+        ]
+        assert {(e.dst, e.meta["qualifier"], e.meta["argument_count"]) for e in stubs} == {
+            ("erlang:utils:0-0:double/1:unresolved", "utils", 1),
+        }
+        assert result.import_scopes["app.erl"].namespace("utils") == "utils.erl"
 
     def test_handles_empty_file(self, tmp_path: Path) -> None:
         """Handle empty Erlang file gracefully."""
@@ -445,23 +450,21 @@ class TestErlangImportAliases:
     """Tests for Erlang import alias tracking (ADR-0007)."""
 
     def test_extracts_import_aliases(self, tmp_path: Path) -> None:
-        """Extracts function -> module mapping from -import statements."""
-        from hypergumbo_lang_common.erlang import _extract_import_aliases
-        from tree_sitter_language_pack import get_parser
+        """-import statements land in the file's table, name AND arity.
 
-        source = b"""
--module(test).
--import(lists, [map/2, filter/2]).
--import(string, [join/2]).
-"""
-        parser = get_parser("erlang")
-        tree = parser.parse(source)
+        A module the tree does not declare is recorded under its atom, which
+        names no file of the tree (ADR-0064: the table replaced the alias
+        dict of ADR-0007).
+        """
+        (tmp_path / "test.erl").write_text(
+            "-module(test).\n-import(lists, [map/2, filter/2]).\n-import(string, [join/2]).\n"
+        )
+        scope = analyze_erlang(tmp_path).import_scopes["test.erl"]
 
-        aliases = _extract_import_aliases(tree.root_node, source)
-
-        assert aliases["map"] == "lists"
-        assert aliases["filter"] == "lists"
-        assert aliases["join"] == "string"
+        assert (scope.named("map/2").module, scope.named("map/2").name) == ("lists", "map/2")
+        assert scope.named("filter/2").module == "lists"
+        assert scope.named("join/2").module == "string"
+        assert scope.named("map") is None
 
     def test_import_alias_used_for_path_hint(self, tmp_path: Path) -> None:
         """Imported functions use module as path_hint for resolution."""
@@ -494,13 +497,19 @@ run(X) ->
         result = analyze_erlang(tmp_path)
         assert not result.skipped
 
-        # Should have a call edge from run to process
-        call_edges = [e for e in result.edges if e.edge_type == "calls"]
+        # The analyzer does not bind an imported call: it reports process/1
+        # with no fact, and app.erl's table names process/1 in myutils.erl,
+        # through which the shared linker binds it (test_erlang_call_facts.py).
         run_sym = next(s for s in result.symbols if s.name == "run/1")
-        process_sym = next(s for s in result.symbols if s.name == "process/1")
-
-        edge_pairs = [(e.src, e.dst) for e in call_edges]
-        assert (run_sym.id, process_sym.id) in edge_pairs
+        stubs = [
+            e for e in result.edges
+            if e.edge_type == "calls" and e.src == run_sym.id and not e.is_resolved
+        ]
+        assert [(e.dst, e.meta.get("qualifier")) for e in stubs] == [
+            ("erlang:external:0-0:process/1:unresolved", None),
+        ]
+        bound = result.import_scopes["app.erl"].named("process/1")
+        assert (bound.module, bound.name) == ("myutils.erl", "process/1")
 
 
 class TestIsErlangTreeSitterAvailable:
@@ -747,10 +756,13 @@ class TestErlangDocstrings:
             "run() -> nonexistent_function(42).\n",
         )
         result = analyze_erlang(tmp_path)
-        # Should not crash; nonexistent call just produces no edge
+        # Should not crash; the call is reported as an unresolved stub
+        # (it made no edge at all before ADR-0064).
         call_edges = [e for e in result.edges if e.edge_type == "calls"
                       and "nonexistent" in e.dst]
-        assert len(call_edges) == 0
+        assert [(e.dst, e.is_resolved) for e in call_edges] == [
+            ("erlang:external:0-0:nonexistent_function/1:unresolved", False),
+        ]
 
     def test_unresolved_remote_call_creates_external_edge(self, tmp_path: Path) -> None:
         """Remote calls to external OTP modules create edges to synthetic nodes.
