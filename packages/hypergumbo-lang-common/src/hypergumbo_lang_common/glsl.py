@@ -8,8 +8,15 @@ This analyzer uses tree-sitter to parse OpenGL Shading Language files and extrac
 - Input/output variable declarations (in/out)
 - Function calls (an unresolved callee such as vec4 or texture is the
   ``make_unresolved_edge`` stand-in ``glsl:external:0-0:<name>:unresolved``
-  at the ast_call_direct unresolved base, 0.50; resolved callees interpolate
-  0.50-0.85 by resolver match quality, ADR-0039)
+  at the ast_call_direct unresolved base, 0.50; a callee bound to the
+  function its name means is the band's top, 0.85, ADR-0039). Which function
+  that is: the calling file's own definition, a shader file being a program
+  of its own; else the one other file that defines the name (marked
+  ``name``); a name several files define and the caller's does not is
+  unresolved (``hypergumbo_core.own_file_first``, ADR-0064). Names are
+  looked up as written. NOT READ: ``#include``, so a function of an included
+  file that another file also defines is unresolved, and a function the
+  INCLUDING file defines for an included chunk to call is never found.
 
 If tree-sitter-glsl is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -18,7 +25,7 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract functions, structs, uniforms, in/out variables
-2. Pass 2: Extract call edges using NameResolver
+2. Pass 2: Extract call edges; ``own_file_first`` says which function a name means
 
 Identity (WI-tusad). GLSL overloads a function by parameter types
 (``float f(float)`` / ``vec2 f(vec2)``), so a function records its parameters,
@@ -70,7 +77,9 @@ from hypergumbo_core.analyze.base import (
 from hypergumbo_core.analyze.c_family import (
     c_family_parameter_list, c_family_parameters, c_family_scope_chain,
 )
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, declared_arity, declared_arity_stable_id,
 )
@@ -335,18 +344,26 @@ def _extract_glsl_edges(
     source: bytes,
     decl_index: SymbolsAt,
     edges: list[Edge],
-    resolver: "NameResolver",
+    global_symbols: dict[str, Symbol],
     *,
+    rel_path: str,
     run_id: str,
 ) -> None:
     """Extract call edges from GLSL AST tree (pass 2).
+
+    The callee is the function the name means from this file
+    (``own_file_first``, ADR-0064): a shader file is a program of its own, so
+    its own definition is the one; a name several files define and this one
+    does not is unresolved; a name one other file defines is bound and marked
+    ``name``. No ``#include`` is read.
 
     Args:
         tree: Tree-sitter tree to process
         source: Source file bytes
         decl_index: The file's declarations by position, for caller lookup
         edges: List to append edges to
-        resolver: NameResolver for callee lookup
+        global_symbols: The run's functions and structs, as ``register_symbol`` records them
+        rel_path: This file's path, as its symbols carry it
     """
     for node in iter_tree(tree.root_node):
         if node.type == "call_expression":
@@ -355,23 +372,24 @@ def _extract_glsl_edges(
             if func_name and caller:
                 start_line = node.start_point[0] + 1
 
-                # Try to resolve the callee
-                result = resolver.lookup(func_name.lower())
-                # ADR-0039 ruling 6: a resolved callee's confidence is the
-                # resolver's match quality interpolated in the ast_call_direct
-                # band; a builtin is an unresolved target (ADR-0037) and
-                # derives the unresolved base.
-                if result.symbol is not None:
+                callee, _declared = declaration_meant(global_symbols, func_name, rel_path)
+                # ADR-0039 ruling 6: a bound callee is an exact match, the top
+                # of the ast_call_direct band; a builtin is an unresolved
+                # target (ADR-0037) and derives the unresolved base.
+                if callee is not None:
                     edge = Edge.create(
                         src=caller.id,
-                        dst=result.symbol.id,
+                        dst=callee.id,
                         edge_type="calls",
                         line=start_line,
-                        resolution_score=result.confidence,
+                        resolution_score=1.0,
                         origin=PASS_ID,
                         evidence_type="ast_call_direct",
                         origin_run_id=run_id,
-                        resolved_by=result.resolved_by,
+                        resolved_by=(
+                            resolved_by.SAME_FILE if callee.path == rel_path
+                            else resolved_by.NAME
+                        ),
                     )
                 else:
                     edge = make_unresolved_edge(
@@ -405,11 +423,10 @@ class GlslAnalyzer(TreeSitterAnalyzer):
     def register_symbol(
         self, symbol: Symbol, global_symbols: dict[str, Symbol],
     ) -> None:
-        """Register symbol globally; functions indexed by lowercase name."""
-        if symbol.kind == "function":
-            global_symbols[symbol.name.lower()] = symbol
-        else:
-            global_symbols[symbol.name] = symbol
+        """Record a function or struct under its name as written (GLSL is
+        case-sensitive, and the two share one namespace), for
+        ``own_file_first``'s question."""
+        record_declaration(global_symbols, symbol.name, symbol)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -422,7 +439,7 @@ class GlslAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         _extract_glsl_edges(
             tree, source, symbols_at(self.file_symbols(local_symbols)), edges,
-            resolver, run_id=run.execution_id)
+            global_symbols, rel_path=rel_path, run_id=run.execution_id)
         return edges
 
 

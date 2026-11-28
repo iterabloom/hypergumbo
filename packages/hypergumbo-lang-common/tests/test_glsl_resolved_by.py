@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """``resolved_by`` on GLSL's call edges (audit 0030, WI-hirol).
 
-The one site binds a call through the run-wide resolver with no hint: the
-lookup's own value, ``name``. A builtin goes to ``make_unresolved_edge`` and
-carries no mark.
+The one site binds a call to the function its name means from the calling
+file (``own_file_first``, ADR-0064): the one other file that defines it is
+``name`` (its own file's would be ``same_file``, pinned in
+``test_cuda_glsl_call_facts``). A builtin goes to ``make_unresolved_edge``
+and carries no mark.
 """
 from pathlib import Path
 
