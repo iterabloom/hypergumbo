@@ -1,0 +1,22 @@
+- op: create  # 86c2
+  at: '2026-11-28T12:09:01Z'  # 86c2
+  by: agent  # 86c2
+  actor: jgstern_agent  # 86c2
+  clock: 1  # 86c2
+  nonce: 86c2  # 86c2
+  data:  # 86c2
+    kind: work_item  # 86c2
+    title: "A method's declaration and its definition in one file are told apart by nothing: the linker binds the body-less one"  # 86c2
+    status: todo_hard  # 86c2
+    priority: 2  # 86c2
+    parent:  # 86c2
+    tags:  # 86c2
+    - shared_call_resolution  # 86c2
+    - infrastructure_linkers  # 86c2
+    - analysis_quality  # 86c2
+    isbefore: []  # 86c2
+    duplicate_of: []  # 86c2
+    not_duplicate_of: []  # 86c2
+    pr_ref:  # 86c2
+    description: "WHAT. A type may be declared several times and all of it be one type. The shared lookups take the first declaration that holds the method. Since PR #2431 a declaration in a source file is asked before one in a header, which settles the header / source case. When the body-less declaration and the definition are in the SAME file, nothing orders them: the first in the index answers, and a call bound to a declaration without a body goes no further.\n\nMEASURED (ADR-0064 batch 5d, AFNetworking + CocoaLumberjack, PR #2431's branch): 77 of the linker's 1,035 Objective-C binds land on a body-less declaration while the definition is in the same file: 73 an @interface and its @implementation in one .m, 4 a class extension in the .m. The call-resolution fixture shows it: Objective-C's one-file row has four cells `?` (the right class's method, bound to its @interface declaration).\n\nWHAT IT TAKES. No symbol fact says \"this declaration has no body\" (Objective-C @interface method, a C or C++ prototype, a Swift protocol requirement, an abstract method). With one, the lookup prefers the declaration that has a body.\n\nEXPECTED. In the fixture's one-file Objective-C row the four `?` cells read `right`. NOT CHECKED: C++ in-class declaration against an out-of-class definition in one file (the method index gives both to the class; which one answers was not measured).\n\nRELATED: WI-malud (the ancestor walk visits one part of a type only)."  # 86c2
+    fields: {}  # 86c2

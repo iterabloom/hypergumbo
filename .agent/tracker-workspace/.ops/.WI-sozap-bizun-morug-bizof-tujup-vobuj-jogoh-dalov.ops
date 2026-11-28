@@ -1,0 +1,22 @@
+- op: create  # 07e9
+  at: '2026-11-28T12:09:14Z'  # 07e9
+  by: agent  # 07e9
+  actor: jgstern_agent  # 07e9
+  clock: 1  # 07e9
+  nonce: '07e9'  # 07e9
+  data:  # 07e9
+    kind: work_item  # 07e9
+    title: "Groovy, Java and Kotlin are not one call language to the linkers: a Groovy call to a Java class of the tree stays open"  # 07e9
+    status: todo_hard  # 07e9
+    priority: 2  # 07e9
+    parent:  # 07e9
+    tags:  # 07e9
+    - shared_call_resolution  # 07e9
+    - infrastructure_linkers  # 07e9
+    - analysis_quality  # 07e9
+    isbefore: []  # 07e9
+    duplicate_of: []  # 07e9
+    not_duplicate_of: []  # 07e9
+    pr_ref:  # 07e9
+    description: "WHAT. The shared lookups restrict candidates to the caller's call language (`call_language`), which groups JavaScript, TypeScript, Vue and Svelte and nothing else. Groovy, Java, Kotlin and Scala compile to one runtime and call each other's classes directly.\n\nMEASURED (ADR-0064 batch 5d, gradle platforms/jvm/testing-jvm): 45 Groovy stubs name a Java class of the same tree (a construction or a static call) and stay unresolved. Kotlin calling Java, Java calling Kotlin and Scala calling Java were not counted.\n\nEXPECTED. A count on a mixed tree for each pair first (gradle, a Kotlin + Java Android app, an sbt project with Java sources); then one call language for the pairs where declared names line up (packages are shared; a Kotlin top-level function is `FileKt.f` to Java, which is the part that does not line up).\n\nFOUND IN ADR-0064 batch 5d (PR #2431)."  # 07e9
+    fields: {}  # 07e9

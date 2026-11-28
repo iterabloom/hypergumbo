@@ -1,0 +1,22 @@
+- op: create  # fe4f
+  at: '2026-11-28T12:09:08Z'  # fe4f
+  by: agent  # fe4f
+  actor: jgstern_agent  # fe4f
+  clock: 1  # fe4f
+  nonce: fe4f  # fe4f
+  data:  # fe4f
+    kind: work_item  # fe4f
+    title: "Call facts the shared pass lacks: an implicit member call, and instance against class method"  # fe4f
+    status: todo_hard  # fe4f
+    priority: 2  # fe4f
+    parent:  # fe4f
+    tags:  # fe4f
+    - shared_call_resolution  # fe4f
+    - infrastructure_linkers  # fe4f
+    - analysis_quality  # fe4f
+    isbefore: []  # fe4f
+    duplicate_of: []  # fe4f
+    not_duplicate_of: []  # fe4f
+    pr_ref:  # fe4f
+    description: "WHAT. Two things an analyzer knows at a call site and has no fact to say (ADR-0064's stub facts are receiver_type_hint, qualifier, enclosing_class, super_receiver, stdlib_member_name, argument_count, call_construct):\n\n1. AN IMPLICIT MEMBER CALL. Swift `.send(.finished)`, `.init(count:)`, `.publisher(..)`: the receiver is the type the context expects, not a variable. It goes out as a method call with no receiver fact, and two linkers then treat it as an untyped receiver: the single-holder name step binds an enum CASE built this way to the one FUNCTION of that name (2 of the 3 wrong name binds a blind judge found on swift-composable-architecture and Alamofire; 278 of Swift's 425 name-step binds are implicit member calls), and the recovery linker binds it to a class the caller constructs (`return .send(.finished)` to TestStore.send).\n   Beside it: an enum case with a payload is not a holder of its name for the name step, so `.publisher(..)` has one holder (the function) where the language has two.\n\n2. INSTANCE AGAINST CLASS METHOD. Objective-C `-` and `+` methods of one selector on one class are two methods; the stub says which the send is (`[Foo sel]` on a class name, `[obj sel]` on a value) only through qualifier / receiver_type_hint, and the method symbols carry no such fact. It moved nothing on AFNetworking and CocoaLumberjack; not measured elsewhere.\n\nEXPECTED. (1) a fact for \"the receiver is the contextual type\" that the name step and the recovery linker refuse or use; an enum case with a payload counted as a holder. (2) a decision whether the fact is needed, from a count on a tree that declares both forms of one selector.\n\nFOUND IN ADR-0064 batch 5d (PR #2431). Detail: ~/hypergumbo_lab_notebook/batch5d_11262026/ (DESIGN.md log; judge/judgments_swift.jsonl items 016, 039, 005, 043)."  # fe4f
+    fields: {}  # fe4f
