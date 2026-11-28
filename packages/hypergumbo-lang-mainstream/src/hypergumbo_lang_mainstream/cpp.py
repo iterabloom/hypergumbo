@@ -226,7 +226,8 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
-    c_family_file_scope_variables, c_family_is_value_operand, c_family_parameter_list, c_family_parameters,
+    c_family_file_scope_variables, c_family_is_static, c_family_is_value_operand,
+    c_family_parameter_list, c_family_parameters,
     c_family_callable_label, c_family_function_qualifiers, c_family_scope_chain,
     c_family_with_guards,
 )
@@ -571,7 +572,7 @@ def _cpp_internal(node: "tree_sitter.Node", source: bytes) -> bool:
     """Whether ``node`` declares a ``static`` function or variable at
     namespace scope (internal linkage; a ``static`` member is not, nor is a
     function's ``static`` local)."""
-    if not _cpp_is_static(node, source):
+    if not c_family_is_static(node, source):
         return False
     parent = node.parent
     while parent is not None:
@@ -1196,15 +1197,6 @@ def _cpp_leading_type(decl_node: "tree_sitter.Node", source: bytes) -> str:
     return " ".join(parts).strip()
 
 
-def _cpp_is_static(decl_node: "tree_sitter.Node", source: bytes) -> bool:
-    """True if the declaration carries a ``static`` storage-class specifier."""
-    return any(
-        child.type == "storage_class_specifier"
-        and _node_text(child, source).strip() == "static"
-        for child in decl_node.children
-    )
-
-
 # Declarator wrappers a member function's ``function_declarator`` can sit
 # inside: ``Shape* Create()`` and ``const Shape& self()`` wrap it once.
 _CPP_DECLARATOR_WRAPPERS = frozenset({"pointer_declarator", "reference_declarator"})
@@ -1248,7 +1240,7 @@ def _cpp_member_keywords(
     for spec in declarator.children:
         if spec.type == "virtual_specifier":
             keywords.add(_node_text(spec, source).strip())
-    if _cpp_is_static(member, source):
+    if c_family_is_static(member, source):
         keywords.add("static")
     return name, keywords
 
@@ -1356,7 +1348,7 @@ def _emit_cpp_field_symbols(
             continue
         field_type = _cpp_leading_type(child, source)
         modifiers = [current_visibility]
-        if _cpp_is_static(child, source):
+        if c_family_is_static(child, source):
             modifiers.append("static")
         start_line = child.start_point[0] + 1
         end_line = child.end_point[0] + 1
@@ -1735,7 +1727,7 @@ def _extract_symbols_from_tree(
                 if names and not is_function and not has_nested_type:
                     var_type = _cpp_leading_type(node, source)
                     modifiers = (
-                        ["static"] if _cpp_is_static(node, source) else []
+                        ["static"] if c_family_is_static(node, source) else []
                     )
                     start_line = node.start_point[0] + 1
                     end_line = node.end_point[0] + 1

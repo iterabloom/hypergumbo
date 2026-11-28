@@ -22,6 +22,13 @@ with a NUL character, which no source name and no path contains, so they
 collide with no key an analyzer builds; a reader that walks the registry's
 VALUES sees a symbol more than once and must not count by entry.
 
+A declaration only its own file can see (a C function with internal
+linkage) is recorded with ``seen_from_other_files=False``: its file gets it,
+and for every other file it is no declaration of the name, so it makes no
+tie with the one that can be linked to. A language with includes or imports
+asks one question more when several files declare a name: which of them the
+caller can see (:func:`declaration_in`, asked per visible file).
+
 A second declaration of a name in ONE file replaces the first by default:
 within a file "the later definition wins" is the rule of Tcl and Pascal.
 It is not the rule of assembly, where two local labels of one name in one
@@ -46,15 +53,24 @@ def _in_file(key: str, path: str) -> str:
 def record_declaration(
     registry: dict[str, Symbol], key: str, symbol: Symbol, *,
     later_in_file_replaces: bool = True,
+    seen_from_other_files: bool = True,
 ) -> None:
     """Register ``symbol`` as the declaration of ``key`` in its file."""
-    earlier = registry.get(key)
-    if earlier is not None and earlier.path != symbol.path:
-        registry[_SEVERAL_FILES + key] = symbol
+    if seen_from_other_files:
+        earlier = registry.get(key)
+        if earlier is not None and earlier.path != symbol.path:
+            registry[_SEVERAL_FILES + key] = symbol
+        registry[key] = symbol
     if not later_in_file_replaces and _in_file(key, symbol.path) in registry:
         registry[_SEVERAL_IN_A_FILE + key] = symbol
-    registry[key] = symbol
     registry[_in_file(key, symbol.path)] = symbol
+
+
+def declaration_in(
+    registry: dict[str, Symbol], key: str, path: str,
+) -> Optional[Symbol]:
+    """The declaration of ``key`` in the file ``path``, if it has one."""
+    return registry.get(_in_file(key, path))
 
 
 def declaration_meant(
@@ -70,7 +86,7 @@ def declaration_meant(
     """
     if _SEVERAL_IN_A_FILE + key in registry:
         return None, True
-    own = registry.get(_in_file(key, caller_path))
+    own = declaration_in(registry, key, caller_path)
     if own is not None:
         return own, True
     if _SEVERAL_FILES + key in registry:

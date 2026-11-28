@@ -112,3 +112,25 @@ def test_cuda_reads_the_same_qualifiers() -> None:
     got = [c_family_function_qualifiers(n, code.encode())
            for n in _nodes("cuda", code, ("function_definition",))]
     assert got == [("const",), ()]
+
+
+def test_static_is_read_from_the_declarations_own_storage_class() -> None:
+    """One reader for the family: C's file-scope ``static`` (internal
+    linkage, ADR-0064's name rule) and C++'s. ``inline`` and ``extern`` are
+    storage-class words too and are not it; a ``static`` local inside the
+    body is the body's, not the function's."""
+    from hypergumbo_core.analyze.c_family import c_family_is_static
+
+    code = (
+        "static int a(void) { return 1; }\n"
+        "static inline int b(void) { return 2; }\n"
+        "inline int c(void) { return 3; }\n"
+        "extern int d(void) { return 4; }\n"
+        "int e(void) { static int kept; return kept; }\n"
+    )
+    for lang in ("c", "cpp"):
+        found = [
+            c_family_is_static(n, code.encode())
+            for n in _nodes(lang, code, ("function_definition",))
+        ]
+        assert found == [True, True, False, False, False], lang
