@@ -29,3 +29,10 @@
   clock: 2  # b1ab
   nonce: b1ab  # b1ab
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/docs1/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: shader with layout(location=0) in vec3 pos and layout(std140) uniform Block produces no symbol for either (plain uniform/in/out do); MyFn(1.0) emits calls main -> myfn. glsl.py:274-278 startswith classification and .lower() keys at :233/:339/:392 unchanged; _make_edge_id/hashlib still referenced only by its own test. Symbol names keep case; only lookup keys are lowercased. MECHANISM: declarations classified by text prefix instead of qualifier nodes; symbol registry keyed case-insensitively."  # b1ab
+- op: discuss  # 4944
+  at: '2026-11-28T20:09:42Z'  # 4944
+  by: agent  # 4944
+  actor: jgstern_agent  # 4944
+  clock: 3  # 4944
+  nonce: '4944'  # 4944
+  message: "Batch 5g of ADR-0064 (PR #2444, dev b2a160f7e) fixed the second half of this item. Repro re-run 2026-11-28 through analyze_glsl_files on a shader that defines myfn and MyFn and calls both from main: two calls edges, main -> MyFn (line 6) and main -> myfn (line 5), each marked same_file; before, both names shared one lowercased registry key. The first half is unchanged in the same run: 'layout(location = 0) in vec3 pos;' and 'layout(std140) uniform Block {..}' produce no symbol (a plain 'uniform float plain;' does). The item stays violated for the layout forms. The dead _make_edge_id / hashlib was not looked at."  # 4944
