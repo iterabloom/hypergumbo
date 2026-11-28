@@ -479,13 +479,15 @@ def test_end_to_end_each_call_reaches_what_clojure_resolves(tmp_path: Path, deco
 
 
 @pytest.mark.parametrize("decoy", ["aaa", "zzz"])
-def test_end_to_end_a_macro_a_var_and_a_multimethod_of_a_required_namespace_are_bound(
+def test_end_to_end_a_macro_and_a_multimethod_of_a_required_namespace_are_bound(
     tmp_path: Path, decoy: str,
 ) -> None:
-    """A macro, a ``def``'d var and a multimethod are called like functions:
-    the require says which file's, whatever a namesake in another namespace
-    declares. (The imported-function step asked for kind ``function`` alone
-    until batch 5e reported it: 232 edges on metabase.)"""
+    """A macro and a multimethod are called like functions: the require says
+    which file's, whatever a namesake in another namespace declares. (The
+    imported-function step asked for kind ``function`` alone until batch 5e
+    reported it.) A ``def``'d var stays an open stub: the shared pass does
+    not bind a call to a variable, which would hide what the variable holds
+    from the passes that read call targets."""
     data = _map(tmp_path, {
         "app/util.clj": "(ns app.util)\n(defmacro mac [x] x)\n(def pred 1)\n(defmulti mm identity)\n",
         f"app/{decoy}.clj": f"(ns app.{decoy})\n(defmacro mac [x] x)\n(def pred 1)\n",
@@ -495,9 +497,8 @@ def test_end_to_end_a_macro_a_var_and_a_multimethod_of_a_required_namespace_are_
         ),
     })
     assert _calls_of(data, "run") == (
-        [("app/util.clj", "mac", "import"), ("app/util.clj", "mm", "import"),
-         ("app/util.clj", "pred", "import")],
-        [],
+        [("app/util.clj", "mac", "import"), ("app/util.clj", "mm", "import")],
+        ["pred"],
     )
 
 

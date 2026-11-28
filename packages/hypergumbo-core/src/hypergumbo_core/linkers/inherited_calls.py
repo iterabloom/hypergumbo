@@ -1524,12 +1524,19 @@ def _is_a_callable_function(symbol: Symbol) -> bool:
 
 #: Declarations, other than a function, that a call invokes by their name
 #: in a language whose imports name files: a macro and a multimethod are
-#: called like functions, and a variable is called through the function it
-#: holds (Clojure ``(def pred (complement nil?))``, ``(pred x)``). The
-#: import says which file's declaration the name is; this step does not ask
-#: what the variable holds. A function of the name in that file answers
-#: first; a type or a method is never asked here.
-_INVOKED_BY_NAME_KINDS = ("macro", "multimethod", "variable")
+#: called like functions. The import says which file's declaration the name
+#: is. A function of the name in that file answers first; a type or a method
+#: is never asked here.
+#:
+#: NOT a variable, though a variable can hold a function (Clojure ``(def pred
+#: (complement nil?))``; JavaScript ``const writeFile =
+#: promisify(fs.writeFile)``): a call bound to the variable hides what the
+#: variable holds from the passes that read call targets. Measured when it
+#: was tried: the taint pass matched the bound variable ``.../fs.js:
+#: writeFile`` to the catalogued ``fs.writeFile`` by its file name while the
+#: I/O classification saw nothing (``test_io_taint_agreement``, the shape
+#: the pilot left unresolved on purpose). Such a call stays open.
+_INVOKED_BY_NAME_KINDS = ("macro", "multimethod")
 
 
 def _asked_through_a_qualifier(
