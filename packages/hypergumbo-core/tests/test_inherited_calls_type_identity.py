@@ -1522,3 +1522,41 @@ def test_an_apply_of_a_class_nested_in_the_object_is_not_the_objects() -> None:
         for reverse in (True, False):
             (edge,) = _companion_link(found, stub, reverse)
             assert edge.dst == found["type"].id, (object_first, reverse)
+
+
+# ---- A function that is a slot others implement is no callee ------------------
+
+def test_a_behaviours_callback_is_not_the_callee_of_a_bare_call() -> None:
+    """Elixir ``@callback update(socket, key, meta)`` in ``Phoenix.Presence``
+    is a slot the modules that use the behaviour fill; the analyzers mark it
+    ``abstract``. ``update(pid, topic, key, meta)`` written in that module
+    (inside the ``quote`` it injects) is not a call of the slot. Found by a
+    blind judge: 7 of 15 newly bound Elixir calls landed on a callback."""
+    slot = _decl("function", "Phoenix", "Presence.update", "phoenix/presence.ex", "elixir", (259, 265))
+    slot.modifiers = ["abstract"]
+    caller = _decl("function", "Phoenix", "Presence.handle", "phoenix/presence.ex", "elixir", (400, 420))
+    stub = make_unresolved_edge("elixir", caller.id, "update", 410, "test-pass", "test-run", argument_count=4)
+    scope = ImportScope()
+    assert _named_link([slot, caller], stub, scope, caller.path) == []
+    # Control: the same declaration without the mark is the module's own function.
+    slot.modifiers = []
+    (edge,) = _named_link([slot, caller], stub, scope, caller.path)
+    assert (edge.dst, edge.meta["resolved_by"]) == (slot.id, "same_module")
+
+
+def test_a_callback_beside_the_function_of_its_name_is_no_second_candidate() -> None:
+    """Erlang ``-callback init/1`` and ``init/1`` in one module: a remote
+    ``m:init(X)`` is the function. With the slot counted, the two were a tie
+    and the call stayed open (48 right edges on cowboy and rebar when the
+    analyzer handed such calls over; it kept its own bind for them)."""
+    slot = _ts("function", "init/1", "src/m.erl", (3, 3))
+    slot.modifiers = ["abstract"]
+    function = _ts("function", "init/1", "src/m.erl", (10, 12))
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _file_scope()
+    scope.add_namespace("src/m.erl", "m")
+    for symbols in ([slot, function, caller], [caller, function, slot]):
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "init/1", qualifier="m"), scope)
+        assert edge.dst == function.id
+    # Only the slot: nothing is the callee.
+    assert _ts_link([slot, caller], _ts_stub(caller, "init/1", qualifier="m"), scope) == []
