@@ -737,10 +737,15 @@ class _RobotExtractor:
             if own:
                 return _UNDECIDED, None, None
             roots = [rel] if rel in self._suites else (self._executing_suites(rel) or [rel])
-            answers = {self._in_namespace(root, key) for root in roots} - {()}
+            # Each suite's answer, keyed by the ids it holds (a Symbol is no
+            # set member); a suite that holds no keyword of the name is left out.
+            answers = {
+                tuple(k.id for k in found): found
+                for found in (self._in_namespace(root, key) for root in roots) if found
+            }
             if not answers:
                 continue
-            only = answers.pop() if len(answers) == 1 else ()
+            only = next(iter(answers.values())) if len(answers) == 1 else ()
             if len(only) == 1:
                 return _ONE, only[0], resolved_by.IMPORT
             return _UNDECIDED, None, None
