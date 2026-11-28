@@ -1440,11 +1440,17 @@ def _declaration_named(
 
 
 def _declares(owner: Symbol, member: Symbol) -> bool:
-    """Is ``member`` written inside ``owner``'s declaration: the same file,
-    within its lines. By position, never by name: a class and its companion
-    object give their members one qualified name."""
+    """Is ``member`` a member ``owner`` itself declares: named directly under
+    it, and written within its lines in its file. The name alone cannot say:
+    a class and its companion object give their members one qualified name.
+    The position alone cannot either: a class nested in the object declares
+    its members within the object's lines (cats' ``OptionT`` has no ``apply``;
+    ``OptionT.PurePartiallyApplied`` inside ``object OptionT`` has)."""
+    owner_name = dotted(owner.qualified_name or "")
     return (
-        owner.path == member.path and owner.span is not None and member.span is not None
+        bool(owner_name)
+        and dotted(member.qualified_name or "").rpartition(".")[0] == owner_name
+        and owner.path == member.path and owner.span is not None and member.span is not None
         and owner.span.encloses(member.span)
     )
 
