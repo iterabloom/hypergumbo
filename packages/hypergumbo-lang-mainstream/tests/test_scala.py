@@ -1300,38 +1300,10 @@ class TestScalaShortNameConfidencePenalty:
     Scala FP code idiomatically uses single-letter names (f, g, x, n) for
     lambda parameters and local defs. When these names match global symbols
     via suffix matching, the resulting edges are almost always false positives.
-    The analyzer applies a confidence penalty to make these easily filterable.
+    Since ADR-0064 no Scala call is bound by a name looked up among every
+    declaration, so no such edge is made at all (the penalty function went
+    with the last route that used it); these pin that none is low-confidence.
     """
-
-    def test_penalty_function_single_letter(self) -> None:
-        """Single-letter names get heavy penalty (0.15x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("f") == 0.15
-        assert _short_name_penalty("g") == 0.15
-        assert _short_name_penalty("x") == 0.15
-        assert _short_name_penalty("n") == 0.15
-
-    def test_penalty_function_two_letter(self) -> None:
-        """Two-letter names get moderate penalty (0.50x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("fn") == 0.50
-        assert _short_name_penalty("xs") == 0.50
-
-    def test_penalty_function_normal_names(self) -> None:
-        """Names with 3+ characters get no penalty (1.0x)."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("map") == 1.0
-        assert _short_name_penalty("helper") == 1.0
-        assert _short_name_penalty("processItems") == 1.0
-
-    def test_penalty_function_empty_string(self) -> None:
-        """Empty string gets heavy penalty."""
-        from hypergumbo_lang_mainstream.scala import _short_name_penalty
-
-        assert _short_name_penalty("") == 0.15
 
     def test_single_letter_call_gets_low_confidence(self, tmp_path: Path) -> None:
         """A call to `f()` where `f` resolves to a global symbol gets low confidence."""

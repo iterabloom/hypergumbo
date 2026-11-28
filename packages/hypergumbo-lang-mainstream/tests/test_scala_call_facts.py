@@ -399,20 +399,19 @@ def test_a_construction_is_an_instantiates_stub_of_the_type_as_written(
     assert all(not e.is_resolved for e in edges)
 
 
-def test_a_bare_call_that_names_a_type_keeps_its_route(tmp_path: Path) -> None:
-    """``Foo(x)``: the file's own type, else the run's one type of that name
-    (the shared pass looks a bare Scala call up among functions only)."""
+def test_a_bare_call_that_names_a_type_is_reported(tmp_path: Path) -> None:
+    """``Foo(x)`` (a case class's or a companion's ``apply``): a bare stub
+    with its argument count; the shared pass says what ``Foo`` is."""
     result = _analyze(tmp_path, {
         "Other.scala": "package other\n\ncase class Far(x: Int)\n",
         "Main.scala": (
             "package app\n\ncase class Near(x: Int)\n"
-            "object Main {\n  def go(): Unit = {\n    Near(1)\n    Far(2)\n    Gone(3)\n  }\n}\n"
+            "object Main {\n  def go(): Unit = {\n    Near(1)\n    Far(2)\n  }\n}\n"
         ),
     })
     edges = _calls(result, "Main.go")
-    assert _bound(_line(edges, 6)) == ("Near", "same_file")
-    assert _bound(_line(edges, 7))[0] == "Far"
-    assert _facts(_line(edges, 8)) == {"enclosing_class": "Main", "argument_count": 1}
+    assert _facts(_line(edges, 6)) == {"enclosing_class": "Main", "argument_count": 1}
+    assert _facts(_line(edges, 7)) == {"enclosing_class": "Main", "argument_count": 1}
 
 
 def test_a_member_of_a_same_file_object_through_an_import(tmp_path: Path) -> None:
@@ -603,3 +602,21 @@ def test_end_to_end_a_bare_call_in_a_companion_class_walks_the_class_not_the_obj
         ),
     })
     assert _resolved(data, "Thing.go", "open") == [(f"{order}.Conn.open", "own_type")]
+
+
+def test_end_to_end_a_bare_call_that_names_a_type(tmp_path: Path) -> None:
+    """``Conn(1)`` (a case class's ``apply``) in package ``legacy`` is
+    ``legacy.Conn``; one imported by name is the import's; one of a package
+    the file neither is in nor imports stays open."""
+    data = _map(tmp_path, {
+        "model/Conn.scala": "package model\n\ncase class Conn(x: Int)\n",
+        "legacy/Conn.scala": "package legacy\n\ncase class Conn(x: Int)\n",
+        "other/Far.scala": "package other\n\ncase class Far(x: Int)\n",
+        "legacy/Use.scala": "package legacy\n\nobject Use {\n  def make(): Unit = { Conn(1); Far(2) }\n}\n",
+        "app/Imp.scala": (
+            "package app\n\nimport model.Conn\n\nobject Imp {\n  def make(): Unit = Conn(1)\n}\n"
+        ),
+    })
+    assert _resolved(data, "Use.make", "Conn") == [("legacy.Conn", "same_module")]
+    assert _resolved(data, "Use.make", "Far") == []
+    assert _resolved(data, "Imp.make", "Conn") == [("model.Conn", "import")]
