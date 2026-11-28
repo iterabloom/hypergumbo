@@ -1,0 +1,39 @@
+Original commit body from f4e95cd0596c57f5eb6ac0a1bada4246134c6414:
+
+Batch 5f of ADR-0064 (shared call resolution), the lang-extended1 package: Tcl, Pascal and assembly stop binding a call to whichever file declared the name last.
+
+## What the probe found
+
+Of the package's 42 analyzers, 17 have a site that binds by name. A repository to measure on exists on this machine for four of them (Tcl, Jsonnet, Pascal, assembly), plus D and Zig, which mark through a helper. A name bind is a guess when several declarations hold the name: Tcl 137 of 898 name binds, D 34 of 84, Jsonnet 33 of 88, assembly 13 of 31, Pascal 10 of 10, Zig 0 of 10.
+
+## What changes
+
+One rule, written once in core (`own_file_first`): the caller's own file's declaration is the one meant; a name several files declare and the caller's does not is unresolved; a name one file declares is found as before.
+- Tcl already read a command name as Tcl does. A proc several files declare is settled by the rule; the fallback that bound a bare `other` to `util::other` is gone; a proc of the caller's namespace or the global one is marked `same_module`.
+- Pascal: the caller's own program's routine; one other file's keeps the mark `name`.
+- Assembly: the caller's own file's label. A local label (`.loop`) is bound only in its file and only when the file defines it once.
+
+## Measured (8 repositories; before = dev ad36b603b, after = this branch at af0398d1d)
+
+| | Tcl | Pascal | assembly |
+|---|---|---|---|
+| resolved calls, before to after | 939 to 832 | 10 to 10 | 31 to 17 |
+| marked `name`, before to after | 898 to 0 | 10 to 0 | 31 to 0 |
+| resolved before, not now | 107 | 0 | (see below) |
+| ... of 15 read: right before | 8 | | |
+| different target | 18 | 8 | |
+| ... read: wrong before, right now | 15 of 15 | 8 of 8 | |
+
+No declared symbol's id, stable id, name or kind differs; 16 placeholder nodes of newly unresolved calls are new. Jsonnet, D, Zig and every other language of those trees are identical; no edge of another type differs.
+
+## What the judge found (blind: call and target only, shuffled)
+
+- Tcl: 8 of 15 lost edges were right before. They are procs that redis' test helper and its cluster and sentinel suites each define for a different interpreter, called from a test file that defines none; the base bound the last file read. Binding them needs the graph of `source`, part of it computed at run time. So about half of the 107 lost were right. Not fixed; filed.
+- Pascal: all 8 retargets wrong before and right now.
+- Assembly was judged at an intermediate commit: 6 of 15 new edges were wrong (4 a local label the file defines under two functions, 2 a local label of another file). Both are refused in the final commit, which also unbinds 2 of the 9 judged right. Its 5 "right losses" were the same call and target under a corrected caller.
+
+## Not moved
+
+## Not checked
+
+No repository outside the 8 was run. The Tcl and assembly edges outside the samples were not read. Tcl's `source` graph, Pascal's `uses` clauses and assembly's `global` / `extern` directives are not read. One run per tree.
