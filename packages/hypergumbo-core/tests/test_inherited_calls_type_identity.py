@@ -1386,6 +1386,15 @@ def test_a_bare_call_naming_the_pair_reaches_the_objects_apply_or_the_class() ->
             )
             (edge,) = _companion_link(without, stub, reverse)
             assert edge.dst == without["type"].id, (object_first, reverse)
+            # An ``apply`` the CLASS declares is a member of its instances:
+            # it shares the object's qualified name and is not the object's.
+            instance_apply = _companions(object_first, object_member="pure", type_member="apply")
+            stub = make_unresolved_edge(
+                "scala", instance_apply["caller"].id, "Show", 12, "test-pass", "test-run",
+                argument_count=1,
+            )
+            (edge,) = _companion_link(instance_apply, stub, reverse)
+            assert edge.dst == instance_apply["type"].id, (object_first, reverse)
 
 
 def test_new_constructs_the_class_whatever_its_companion_declares() -> None:
@@ -1399,5 +1408,28 @@ def test_new_constructs_the_class_whatever_its_companion_declares() -> None:
                 "scala", found["caller"].id, "Show", 12, "test-pass", "test-run",
                 instantiates=True, argument_count=1,
             )
+            (edge,) = _companion_link(found, stub, reverse)
+            assert edge.dst == found["type"].id, (object_first, reverse)
+
+
+def test_an_apply_of_a_class_nested_in_the_object_is_not_the_objects() -> None:
+    """cats' ``object OptionT`` declares no ``apply``; ``OptionT.PurePartiallyApplied``
+    inside it does. ``OptionT(x)`` constructs the case class: an ``apply``
+    within the object's lines but declared by a nested class is not the
+    object's call member."""
+    for object_first in (True, False):
+        found = _companions(object_first, object_member="pure", type_member=None)
+        inside = found["object"].span.start_line + 5
+        found["nested"] = _decl(
+            "class", "cats", "Show.Partial", found["object"].path, "scala", (inside, inside + 3),
+        )
+        found["nested_apply"] = _decl(
+            "method", "cats", "Show.Partial.apply", found["object"].path, "scala",
+            (inside + 1, inside + 2),
+        )
+        stub = make_unresolved_edge(
+            "scala", found["caller"].id, "Show", 12, "test-pass", "test-run", argument_count=1,
+        )
+        for reverse in (True, False):
             (edge,) = _companion_link(found, stub, reverse)
             assert edge.dst == found["type"].id, (object_first, reverse)
