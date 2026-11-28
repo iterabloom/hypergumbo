@@ -20,3 +20,25 @@
     pr_ref:  # b9e9
     description: "WHAT. The moved-edge lister of batches 5a / 5b (lab notebook, batch5b_11262026/mine/pairs.py) calls a site \"changed\" only when its line holds exactly one resolved edge before and after, reads calls and instantiates apart, and lists everything else as lost or gained. A line with two calls, one of which only changes target, lands in both lists. Batch 5d found it: of 15 Scala edges sampled as \"resolved before, not now\", 10 were retargets (7 judged right before, which read as right edges lost).\n\nCONSEQUENCE. ADR-0064's batch 5b table has rows \"resolved before, not now (all)\" and \"... of 15: right before\" (Perl 8, Ruby 0, Lua 1, Go 5) and totals for \"different target\" and \"not resolved before, resolved now\". Some of those lost-and-right edges may be retargets, and the totals are then too high in two rows and too low in one. Batch 5a's section used the adapters' own lists (compare.py), which have a \"renamed sites\" bucket with the same blind spot. NOT RE-READ.\n\nHOW. batch5d_11262026/mine/pairs2.py (pairs by callee name on the line, both edge types) and judge/reclassify.py / final_table.py run on batch 5b's before/ and mine_5b5d/ maps and its key and judgment files: no new judging needed. Then correct the ADR's 5b table in place and say so.\n\nEXPECTED. The 5b table re-stated with the corrected lister, or a sentence that it did not move."  # b9e9
     fields: {}  # b9e9
+- op: discuss  # 236b
+  at: '2026-11-28T12:19:06Z'  # 236b
+  by: agent  # 236b
+  actor: jgstern_agent  # 236b
+  clock: 2  # 236b
+  nonce: 236b  # 236b
+  message: "Re-read done 2026-11-28 with batch5d_11262026/mine/pairs2.py and judge/final_table.py on batch 5b's stored maps (before/, mine_5b5d/) and verdicts; no new judging.\nTOTALS, published / corrected (lost, different target, gained): Perl 67 / 26 / 28 unchanged. Lua 1,073 / 329 / 1,101 unchanged. Go 604 / 291 / 1,783 becomes 524 / 371 / 1,703 (80 sites were retargets counted as a loss and a gain). Ruby 99 / 1 / 143 becomes 100 / 0 / 144 (the one published retarget is two different callees on one line).\nJUDGED ROWS: every verdict stands. Lost and right before: Perl 8 of 15, Ruby 0 of 15, Lua 1 of 15 unchanged; Go 5 right, but of 13 true losses (the other 2 of its 15 sampled are retargets, both wrong before). Retargeted: Perl 15 of 15 wrong before and right now, Ruby 1 of 1, Lua 13 (+1 not decidable, 1 wrong both), Go 15 of 15: unchanged. Gained: 15 of 15 right in all four: unchanged. Lua name step 12 right, 2 wrong, 1 not decidable: unchanged.\nSO: the batch 5b conclusions stand; the Go and Ruby totals in ADR-0064's 5b table and the Go sample size are to be corrected in place. That edit goes into the batch 5e pull request's ADR commit; this item closes when it merges. NOT RE-READ: batch 5a's section (its lists came from the adapters' own compare.py, and its maps were not re-run here)."  # 236b
+- op: update  # ea2d
+  at: '2026-11-28T15:49:34Z'  # ea2d
+  by: agent  # ea2d
+  actor: jgstern_agent  # ea2d
+  clock: 3  # ea2d
+  nonce: ea2d  # ea2d
+  set:  # ea2d
+    status: done  # ea2d
+- op: discuss  # 6a5a
+  at: '2026-11-28T15:49:35Z'  # 6a5a
+  by: agent  # 6a5a
+  actor: jgstern_agent  # 6a5a
+  clock: 4  # 6a5a
+  nonce: 6a5a  # 6a5a
+  message: "Done in PR #2438: ADR-0064's batch 5b table is corrected in place (Go 524 / 371 / 1,703, its lost sample 5 right of 13; Ruby 100 / 0 / 144), with a sentence saying what was corrected and that every judged verdict stands. The measurement is in the note above. NOT RE-READ: batch 5a's section.\n"  # 6a5a

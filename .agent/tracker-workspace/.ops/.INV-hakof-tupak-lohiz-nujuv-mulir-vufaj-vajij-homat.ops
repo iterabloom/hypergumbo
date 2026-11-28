@@ -53,3 +53,18 @@
   clock: 5  # e742
   nonce: e742  # e742
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: hypergumbo survey on /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_A/hakof/m.ml: helper; f and g each with local ’let inner z = helper z in inner a/b’. Observed: calls ocaml:m.ml:3-5:f:function -> ocaml:m.ml:8-8:inner:function (f’s own inner is at 4-4; 8-8 is g’s). inner(4)->helper and inner(8)->helper are correct.. Note: Same residual as the 2026-11-01 review (dev ae02786fca now): only the f -> g’s inner by-name binding remains; the original ’first definition wins’ half stays fixed. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # e742
+- op: update  # 0797
+  at: '2026-11-28T15:49:32Z'  # 0797
+  by: agent  # 0797
+  actor: jgstern_agent  # 0797
+  clock: 6  # 0797
+  nonce: '0797'  # 0797
+  set:  # 0797
+    status: satisfied  # 0797
+- op: discuss  # c85c
+  at: '2026-11-28T15:49:32Z'  # c85c
+  by: agent  # c85c
+  actor: jgstern_agent  # c85c
+  clock: 7  # c85c
+  nonce: c85c  # c85c
+  message: "Fixed in PR #2438 (ADR-0064 batch 5e, OCaml adapter): a bare name binds to the binding in scope at the call (OCaml's rule), found by position; the run-wide name lookup is deleted.\nEVIDENCE (the item's own repro, re-run live 2026-11-28 on dev ab85c42f5): a file with `helper`, `f` and `g` each defining a local `inner` that calls helper: edges f(3) -> inner(4), inner(4) -> helper, g(7) -> inner(8), inner(8) -> helper, each marked lexical_scope. f's call to its own local inner no longer binds g's. On vpnkit/src and datakit a blind judge read 15 retargeted OCaml calls: 15 wrong before, right now (several of them a local `loop` / `ok` / `sizeof` that had been bound to another file's or another module's function of that name).\nNOT ASSERTED beyond these: calls in class or object bodies were not checked.\n"  # c85c

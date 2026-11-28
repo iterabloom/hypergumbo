@@ -40,3 +40,18 @@
   clock: 4  # 3979
   nonce: '3979'  # 3979
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_B/dibiv/dest.ml (the 11-01 review fixture): module Destination = struct type path = string list end; type config = int; let mime_type f = Filename.extension (path f); let other x = config x. Run with hypergumbo survey.. Observed: calls ocaml:dest.ml:7-7:mime_type:function -> ocaml:dest.ml:2-2:Destination.path:type L7 conf=0.7825 res=True; calls ocaml:dest.ml:9-9:other:function -> ocaml:dest.ml:5-5:config:type L9 conf=0.85 res=True.. Note: Both title cases still bind a TYPE. Module-symbol binds were not tested. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # 3979
+- op: update  # c5ff
+  at: '2026-11-28T15:49:33Z'  # c5ff
+  by: agent  # c5ff
+  actor: jgstern_agent  # c5ff
+  clock: 5  # c5ff
+  nonce: c5ff  # c5ff
+  set:  # c5ff
+    status: done  # c5ff
+- op: discuss  # ae66
+  at: '2026-11-28T15:49:33Z'  # ae66
+  by: agent  # ae66
+  actor: jgstern_agent  # ae66
+  clock: 6  # ae66
+  nonce: ae66  # ae66
+  message: "Fixed in PR #2438 (ADR-0064 batch 5e, OCaml adapter): the run-wide table that held types beside functions is deleted; a call binds a function in scope, a structure's member of the caller's file, or goes out as a stub that the shared import step answers with functions (and macros / multimethods) only.\nEVIDENCE: resolved OCaml calls by the KIND of their target, before (dev 95e13f62b) and after (the batch's final arm): vpnkit/src function 4,005 + type 93 -> function 1,522 + type 0; datakit function 4,843 + type 231 -> function 2,733 + type 0. Live repro 2026-11-28 on dev ab85c42f5: `type config = { port : int }` and `let use config = config 1`: no calls edge (the parameter `config` is a value; nothing is bound to the type).\n"  # ae66
