@@ -190,7 +190,7 @@ def test_every_file_hands_over_a_table_of_namespaces(tmp_path: Path) -> None:
     scopes = {Path(p).name: scope for p, scope in result.import_scopes.items()}
     assert set(scopes) == {"a.cpp", "empty.cpp", "h.hpp"}
     table = scopes["a.cpp"]
-    assert table.own_namespace is None and table.library_names_screened
+    assert table.own_namespace is None and not table.library_names_screened
     assert table.wildcard_modules == ("std", "lib::io", "(anonymous namespace of a.cpp)")
     assert (table.named("Reader").module, table.named("Reader").name) == ("lib", "Reader")
     assert (table.named("fs").module, table.named("fs").name) == ("lib", "files")
@@ -498,7 +498,19 @@ def test_an_untyped_receiver_with_two_holders_stays_unresolved(tmp_path: Path) -
     assert _resolved(data, "via_untyped") == []
 
 
-def test_an_untyped_receiver_with_one_holder_is_the_name_steps(tmp_path: Path) -> None:
+def test_an_untyped_receiver_with_one_holder_stays_unresolved(tmp_path: Path) -> None:
+    """The name step is off for C++ (``LIBRARY_NAMES_SCREENED``): one holder
+    of ``drain`` in the tree does not bind an untyped receiver's call."""
+    data = _map(tmp_path, {**_NAMESAKES, "main.cpp": "void via_one() { get().drain(); }\n",
+                           "c/q.cpp": "class Queue { public: void drain() {} };\n"})
+    assert _resolved(data, "via_one") == []
+
+
+def test_with_the_screen_on_the_name_step_binds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What was measured ON: the one holder, marked ``name``."""
+    monkeypatch.setattr(cpp_module, "LIBRARY_NAMES_SCREENED", True)
     data = _map(tmp_path, {**_NAMESAKES, "main.cpp": "void via_one() { get().drain(); }\n",
                            "c/q.cpp": "class Queue { public: void drain() {} };\n"})
     assert _resolved(data, "via_one") == [("Queue::drain", "name")]
