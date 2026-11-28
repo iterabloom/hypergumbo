@@ -815,6 +815,49 @@ class TestAMemberChainReceiverIsNotTheClassHint:
         assert [e.dst for e in result.edges] == ["k:Router.kt:10-20:Router.add:method"]
 
 
+class TestACallOnTheParentIsNotTheClassHint:
+    """``super.viewDidLoad()`` in a controller that also constructs a sibling
+    controller: the receiver is the caller's own parent, which the inherited
+    walk answers or leaves open. A class the caller constructs is not it.
+    Measured on swift-composable-architecture: 5 such binds, each to a sibling
+    controller's ``viewDidLoad``."""
+
+    @staticmethod
+    def _fixture(on_parent: bool) -> tuple[list[Symbol], list[Edge]]:
+        caller = _sym("s:A.swift:5-9:Home.viewDidLoad:method", "Home.viewDidLoad",
+                      "method", start=5, end=9)
+        sibling = _sym("s:B.swift:1-30:Detail:class", "Detail", "class",
+                       path="B.swift", start=1, end=30)
+        sibling_load = _sym("s:B.swift:10-20:Detail.viewDidLoad:method",
+                            "Detail.viewDidLoad", "method", path="B.swift",
+                            start=10, end=20)
+        meta: dict = {"call_construct": "method", "enclosing_class": "Home"}
+        if on_parent:
+            meta["super_receiver"] = True
+        call = Edge.create(
+            src=caller.id, dst="swift:external:0-0:viewDidLoad:unresolved",
+            edge_type="calls", line=6, origin="test",
+            evidence_type="ast_method_unresolved", origin_run_id="test", meta=meta,
+        )
+        edges = [
+            _edge(caller.id, sibling.id, "calls", line=8),
+            _edge(sibling.id, sibling_load.id, "contains", line=10),
+            call,
+        ]
+        return [caller, sibling, sibling_load], edges
+
+    def test_a_call_on_the_parent_recovers_nothing(self) -> None:
+        symbols, edges = self._fixture(on_parent=True)
+        assert link_method_call_recovery(_ctx(symbols, edges)).edges == []
+
+    def test_control_the_same_call_on_another_receiver_recovers(self) -> None:
+        symbols, edges = self._fixture(on_parent=False)
+        result = link_method_call_recovery(_ctx(symbols, edges))
+        assert [e.dst for e in result.edges] == [
+            "s:B.swift:10-20:Detail.viewDidLoad:method",
+        ]
+
+
 def test_a_stub_an_earlier_linker_resolved_gets_no_second_answer() -> None:
     """``Protocol.read(new RedisInputStream(is))``: the stub ``read`` was bound
     to ``Protocol.read`` by its qualifier. The class the caller constructs on

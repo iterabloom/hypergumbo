@@ -40,6 +40,9 @@ A single post-analysis pass, language-agnostic. For each caller N:
   3y. Refuse when the producer stamped ``meta.receiver == "field_chain"``: the
      receiver is a member chain (``v.p.m()``), so a class the caller
      instantiates is not it (WI-sulas).
+  3w. Refuse when the producer stamped ``meta.super_receiver``: the call is
+     written on the caller's parent (``super.m()``), which a class the caller
+     constructs is not.
   3x. Skip an unresolved edge an earlier linker already resolved (a resolved
      ``calls`` edge names it in ``derived_from``): the stub stays in the
      graph beside its answer, and a class the caller constructs is no second
@@ -395,6 +398,16 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # recoveries, ``router.middlewares.add(..)`` into ``Router.add``
                 # among them, and every one sampled wrong. go stamps the same
                 # value for ``resp.Body.Close()``.
+                continue
+            if (ucall.meta or {}).get("super_receiver"):
+                # THE PRODUCER SAID THE CALL IS WRITTEN ON THE PARENT
+                # (``super.m()``). Its receiver is the caller's own parent,
+                # which the inherited walk answers or leaves open; a class
+                # the caller constructs is not it. Measured on
+                # swift-composable-architecture once a construction of
+                # another file's type landed on the type: 5 binds of
+                # ``super.viewDidLoad()``, each to the ``viewDidLoad`` of a
+                # sibling controller the caller constructs.
                 continue
             declared = _declared_receiver_type(ucall)
             # Find candidate (class_hint_edge, method_symbol) pairs.
