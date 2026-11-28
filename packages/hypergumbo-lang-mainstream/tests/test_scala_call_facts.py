@@ -631,8 +631,9 @@ def test_end_to_end_a_bare_call_that_names_a_type(tmp_path: Path) -> None:
      "import org.x.Process.Inner", "Inner"),
     ("package a {\n  object Process { def f(): Int = 1 }\n}\npackage b {\n  object Q\n}\n",
      "import a.Process", "Process"),
+    ("object Process { def f(): Int = 1 }\n", "import Process", "Process"),
 ], ids=["the-import-names-it", "rooted", "through-an-earlier-import", "a-type-nested-in-an-object",
-        "a-file-of-two-packages"])
+        "a-file-of-two-packages", "a-one-name-import"])
 def test_a_qualifier_the_file_imports_from_the_repository_keeps_the_placeholder_slot(
     tmp_path: Path, target: str, imports: str, receiver: str,
 ) -> None:
