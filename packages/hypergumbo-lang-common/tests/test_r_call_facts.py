@@ -165,6 +165,24 @@ def test_the_callers_own_file_is_asked_before_its_package(tmp_path: Path) -> Non
     assert _target(result, package) == ("pkgA/R/b.R", "sibling")
 
 
+def test_a_definition_inside_an_anonymous_function_is_not_the_files(tmp_path: Path) -> None:
+    """``setMethod("m", "C", function(x) { func <- function() 1; func() })``:
+    ``func`` is local to the anonymous function. A call there is lexical; a
+    call of ``func`` elsewhere in the file or the package is not bound to it."""
+    result = _analyze(tmp_path, {
+        **_PKG,
+        "pkgA/R/a.R": (
+            "setMethod('m', 'C', function(x) {\n  func <- function() 1\n  func()\n})\n"
+            "caller <- function() func()\n"
+        ),
+        "pkgA/R/b.R": "other <- function() func()\n",
+    })
+    inside = [e for e in result.edges if e.edge_type == "calls" and e.line == 3]
+    assert [e.meta["resolved_by"] for e in inside] == ["lexical_scope"]
+    assert _facts(_one(_calls(result, "caller"), "func")) == {}
+    assert _facts(_one(_calls(result, "other"), "func")) == {}
+
+
 def test_a_name_two_files_of_the_package_define_is_reported(tmp_path: Path) -> None:
     """Two files of one ``R/`` directory: which one the namespace keeps is
     the collation order's, which the analyzer does not read."""

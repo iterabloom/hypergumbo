@@ -275,6 +275,18 @@ def _r_scope_chain(
     return "/".join(reversed(chain))
 
 
+def _inside_a_function(node: "tree_sitter.Node") -> bool:
+    """Is ``node`` in the body of a function, named or not? A definition
+    there is local to that function's environment, not the file's (the scope
+    chain of the stable id passes over anonymous functions; this does not)."""
+    current = node.parent
+    while current is not None:
+        if current.type == "function_definition":
+            return True
+        current = current.parent
+    return False
+
+
 def _find_enclosing_function_r(
     node: "tree_sitter.Node",
     decl_index: SymbolsAt,
@@ -425,7 +437,7 @@ def _extract_r_symbols(
         edges: List to append edges to (companion ``imports`` edges per
             ADR-0027 Cluster E sub-case (b) for ``library()`` / ``require()``)
         top_level: This file's functions defined at its top (outside every
-            function), by name, with the byte offset of each definition: the
+            function, named or anonymous), by name, with the byte offset of each definition: the
             file's own environment, which ``_extract_r_edges`` reads
     """
     for node in iter_tree(root_node):
@@ -466,7 +478,7 @@ def _extract_r_symbols(
                     line_span=end_line - start_line + 1,
                 )
                 symbols.append(sym)
-                if chain == func_name:
+                if not _inside_a_function(node):
                     top_level.setdefault(func_name, []).append((node.end_byte, sym))
 
         # Library/require imports (as ``imports`` edges) and source() calls
@@ -618,10 +630,7 @@ def _sourced_paths(root_node: "tree_sitter.Node", source: bytes) -> list[str]:
     for node in iter_tree(root_node):
         if node.type != "call" or _called_name(node, source) != "source":
             continue
-        parent = node.parent
-        while parent is not None and parent.type != "function_definition":
-            parent = parent.parent
-        written = _first_argument_name(node, source) if parent is None else None
+        written = None if _inside_a_function(node) else _first_argument_name(node, source)
         if written and written.lower().endswith(".r"):
             paths.append(written)
     return paths
