@@ -1,0 +1,22 @@
+- op: create  # b5ab
+  at: '2026-11-28T20:08:32Z'  # b5ab
+  by: agent  # b5ab
+  actor: jgstern_agent  # b5ab
+  clock: 1  # b5ab
+  nonce: b5ab  # b5ab
+  data:  # b5ab
+    kind: work_item  # b5ab
+    title: "c: a call to a function in a header the C++ analyzer owns is unresolved (about 400 right edges on zstd, bound until batch 5g by the Lua FFI linker's bare-name pass)"  # b5ab
+    status: todo_hard  # b5ab
+    priority: 2  # b5ab
+    parent:  # b5ab
+    tags:  # b5ab
+    - shared_call_resolution  # b5ab
+    - analysis_quality  # b5ab
+    - c  # b5ab
+    isbefore: []  # b5ab
+    duplicate_of: []  # b5ab
+    not_duplicate_of: []  # b5ab
+    pr_ref: '#2444'  # b5ab
+    description: "PURPOSE\nThe right edges that ADR-0064 batch 5g removed when it stopped the Lua FFI linker from rebinding other languages' calls, and the route that would bind them with evidence.\n\nSTATEMENT\nA C call to a function defined in a header its file includes is bound to that function, whichever analyzer owns the header.\n\nWHAT HAPPENS NOW\nIn a tree that holds C++ files the C++ analyzer owns every header (`header_owner`), so `c.py` does not see a header's `static inline` functions, and a C call to one is an unresolved edge. Until batch 5g the Lua FFI linker bound such an edge by bare name (448 on zstd, a tree with no Lua). A blind judge read 10 of them: 9 were right, 1 wrong (`mem.h` resolved to the vendored kernel copy). So about 400 right edges on that tree are unresolved since batch 5g. Of the 51-tree set only zstd had such edges on 2026-11-25.\n\nWHAT IT NEEDS\nThe shared layer already has the mechanism: a file scope whose open wildcards are the files `include_closure.reached` lists, read by `inherited_calls` (\"a bare name no binding names is asked of the files imported wholesale\"; one function or none). Missing: `c.py` handing over that scope; `c` in the linker's declared inputs; and C and C++ being one call language there (`type_visibility._ONE_CALL_LANGUAGE`), which changes how every C++ call is asked and must be armed on the C++ trees of batch 5d and judged. An include that several repository files could answer (zstd's `mem.h` and `contrib/linux-kernel/mem.h`) reaches both, so those names would be a tie on this route: the build's `-I` order is not read.\n\nNOT CHECKED\nHow many of the 187 C++ edges the linker lost (4 of 15 read were right) this route would restore. Trees other than zstd.\nSource: ~/hypergumbo_lab_notebook/batch5g_11282026/DESIGN.md (Log), judge/judgments_c.jsonl (group lost_path_named), judgments_cpp.jsonl."  # b5ab
+    fields: {}  # b5ab

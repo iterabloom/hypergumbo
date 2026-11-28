@@ -1,0 +1,20 @@
+- op: create  # 8a75
+  at: '2026-11-28T17:38:25Z'  # 8a75
+  by: agent  # 8a75
+  actor: jgstern_agent  # 8a75
+  clock: 1  # 8a75
+  nonce: 8a75  # 8a75
+  data:  # 8a75
+    kind: work_item  # 8a75
+    title: "asm: a dotted label of letters only (.main:) is read as a directive word and makes no symbol"  # 8a75
+    status: todo_hard  # 8a75
+    priority: 3  # 8a75
+    parent:  # 8a75
+    tags:  # 8a75
+    - analysis_quality  # 8a75
+    isbefore: []  # 8a75
+    duplicate_of: []  # 8a75
+    not_duplicate_of: []  # 8a75
+    pr_ref: '2442'  # 8a75
+    description: "PURPOSE\nA defect of the assembly analyzer found while writing batch 5f's fixtures (PR #2442).\n\nSTATEMENT\nEvery label definition of an assembly file makes a symbol, whatever its spelling.\n\nWHAT HAPPENS NOW\nThe tree-sitter grammar reads a dotted label made of letters only (`.main:`, `.loop:`) as a directive word (node `meta_ident`), not as a label, and the analyzer makes no symbol of it. A dotted label with a digit in it (`.main1:`, `.pass1_main:`) is a label and gets a symbol. Seen on a two-line fixture: `.main:` followed by `ret` yields no symbol named `.main`; `.main1:` yields one. Consequence: a call to `.loop` has no target and is an unresolved stub, and the code under such a label is attributed to the label above it.\n\nWHAT IT NEEDS\nThe analyzer to treat a `meta_ident` followed by `:` at the start of a line as a label (or a grammar fix upstream). New symbols are new ids, none moves: additive, but to be proved on a tree.\n\nNOT CHECKED\nHow many such labels ffmpeg's x86 tree holds was not counted. Whether the same reading hits GAS `.L` labels was not looked at.\nRELATED: WI-kapir.\nSource: packages/hypergumbo-lang-extended1/tests/test_pascal_asm_call_facts.py (its fixtures use names with a digit for this reason)."  # 8a75
+    fields: {}  # 8a75

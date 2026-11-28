@@ -1,0 +1,22 @@
+- op: create  # 578e
+  at: '2026-11-28T20:08:39Z'  # 578e
+  by: agent  # 578e
+  actor: jgstern_agent  # 578e
+  clock: 1  # 578e
+  nonce: 578e  # 578e
+  data:  # 578e
+    kind: work_item  # 578e
+    title: "c: what the name rule of batch 5g does not read (a static spelled by a macro, a struct tag as macro argument, the build's choice among definitions, extern / weak)"  # 578e
+    status: todo_hard  # 578e
+    priority: 3  # 578e
+    parent:  # 578e
+    tags:  # 578e
+    - shared_call_resolution  # 578e
+    - analysis_quality  # 578e
+    - c  # 578e
+    isbefore: []  # 578e
+    duplicate_of: []  # 578e
+    not_duplicate_of: []  # 578e
+    pr_ref: '#2444'  # 578e
+    description: "PURPOSE\nWhat the C name rule of ADR-0064 batch 5g (`c.py`, `_CNames`) does not read, each with what was measured on eight repositories.\n\nSTATEMENT\nEach case below binds by C's rule or is unresolved with the reason recorded.\n\n1. A `static` spelled by a macro (zstd's `MEM_STATIC`, `FORCE_INLINE_TEMPLATE`) is taken for a function other files can link to: the legacy files' private copies of `MEM_read32` count as candidates, so the name is a tie where C would see none of them. Count not taken.\n2. A struct TAG passed as a macro argument at file scope is read as the file's function of that name (tmux options.c:48, `RB_GENERATE_STATIC(.., options_array_item, ..)`): 1 new wrong edge of 32,732, found by a blind judge. Before, the struct sat on the registry key and nothing was drawn.\n3. A name several files define and the caller's file neither defines nor includes is unresolved: 551 calls (zstd 484, redis/src 51, swift-nio 10, tmux 6). A judge read 15: 14 wrong before, 1 not decidable (redis ae.c includes one of four back ends), 0 right. Which definition is linked is the build's knowledge (Makefile / CMake are not read).\n4. `extern`, `__attribute__((weak))`, and a definition reached only through `#include MACRO` are not read.\n5. A function named in a conditional expression of a designated initializer (`.benchFn = cond ? compress : decompress`) is not seen by the dispatch-table scan.\n6. The post-pass that removes a prototype when a definition of its name exists remaps edges to the LAST definition of that name in analysis order, by name alone. Since batch 5g no call edge targets such a prototype; other edge types were not counted.\n7. C's 17,798 binds to the one definition of the repository in a file the includes do not reach are marked `name` and were not sampled (ADR-0064 O1).\nSource: ~/hypergumbo_lab_notebook/batch5g_11282026/DESIGN.md, c_classes_probe.txt, judge/."  # 578e
+    fields: {}  # 578e
