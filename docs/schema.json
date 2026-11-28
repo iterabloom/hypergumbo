@@ -1275,7 +1275,7 @@
               "description": "Which signal determined the canonical ``Symbol.visibility`` level (INV-jusot) \u2014 one of 'language_modifier' (an explicit ``modifiers`` term or the legacy Apex/Clojure ``meta['visibility']``), 'name_convention' (Python leading-underscore), or 'default' (public). Provenance for the computed visibility field; set by the finalize visibility pass. Replaces the retired ``meta['visibility']`` key, whose language-syntactic value is now folded into the typed ``Symbol.visibility`` field (the meta key collided with the field under the cross-axis hygiene test)."
             },
             "visible_namespaces": {
-              "description": "csharp class / interface Symbols with bases: the namespaces a bare base can come from -- the enclosing namespace chain, the ``using`` namespaces and the global namespace (``\"\"``). The inheritance linker keeps only candidates of a visible namespace (WI-pivap)."
+              "description": "csharp and php class / interface Symbols with bases: the namespaces a bare base can come from -- csharp: the enclosing namespace chain, the ``using`` namespaces and the global namespace (``\"\"``); php: the class's own namespace only. The inheritance linker keeps only candidates of a visible namespace (WI-pivap)."
             }
           }
         },

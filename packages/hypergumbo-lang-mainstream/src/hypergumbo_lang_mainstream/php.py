@@ -1390,6 +1390,13 @@ def _extract_symbols(
                 }
                 if meta is not None and base_imports:
                     meta["base_class_imports"] = base_imports
+                if meta is not None:
+                    # PHP resolves an unqualified class name in the current
+                    # namespace and nowhere else: the inheritance linker
+                    # keeps the candidates of that namespace
+                    # (``_namespace_fit``) where it had taken, of several
+                    # classes named alike, the first by sorted id.
+                    meta["visible_namespaces"] = [(namespace_name or "").replace("\\", ".")]
 
                 container_kind = _PHP_CONTAINER_KINDS[node.type]
                 symbol = Symbol(

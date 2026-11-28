@@ -1185,9 +1185,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "checks the base as that name instead of binding any in-repo "
                 "class of the same short name (WI-pivap)."),
     MetaKeySpec("visible_namespaces", AXIS_SYMBOL_META,
-                "csharp class / interface Symbols with bases: the namespaces a "
-                "bare base can come from -- the enclosing namespace chain, "
-                "the ``using`` namespaces and the global namespace (``\"\"``). "
+                "csharp and php class / interface Symbols with bases: the "
+                "namespaces a bare base can come from -- csharp: the enclosing "
+                "namespace chain, the ``using`` namespaces and the global "
+                "namespace (``\"\"``); php: the class's own namespace only. "
                 "The inheritance linker keeps only candidates of a visible "
                 "namespace (WI-pivap)."),
     MetaKeySpec("non_local_store_lines", AXIS_SYMBOL_META,

@@ -558,6 +558,29 @@ def test_parent_reaches_the_parent_and_this_reaches_an_inherited_method(tmp_path
     }
 
 
+def test_a_bare_base_is_the_class_of_its_own_namespace(tmp_path: Path) -> None:
+    """``class Child extends Base`` in namespace ``App\\Http``: PHP means
+    ``App\\Http\\Base``. A class ``Aaa\\Http\\Base`` whose id sorts first was what the
+    inheritance linker's name fallback took (koel: 35 inheritance edges on a
+    class of another directory where the child's own directory holds one of
+    that name). The edge is chosen on the namespace, so it is no guess, and a
+    call through it binds (the call pass does not walk a guessed ancestor)."""
+    base = "<?php\nnamespace {ns};\nclass Base {{\n    public function load() {{}}\n}}\n"
+    nodes, edges = _map(tmp_path, {
+        "Aaa/Base.php": base.format(ns="Aaa\\Http"),
+        "App/Base.php": base.format(ns="App\\Http"),
+        "App/Child.php": "<?php\nnamespace App\\Http;\nclass Child extends Base {\n"
+                         "    public function run() {\n        $this->load();\n    }\n}\n",
+    })
+    extends = [e for e in edges if e["type"] == "extends"]
+    assert [(nodes[e["dst"]]["path"], (e.get("meta") or {}).get("disambiguation_fallback")) for e in extends] == [
+        ("App/Base.php", None),
+    ]
+    assert _resolved(nodes, edges) == {
+        ("App\\Http\\Child::run", 5, "App\\Http\\Base::load", "own_type"),
+    }
+
+
 def test_an_untyped_receiver_stays_unresolved(tmp_path: Path) -> None:
     nodes, edges = _map(tmp_path, {
         "Db/Conn.php": _CONN.format(ns="App\\Db"),
