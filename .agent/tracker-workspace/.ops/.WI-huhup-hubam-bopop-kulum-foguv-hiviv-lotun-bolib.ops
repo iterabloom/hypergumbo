@@ -1,0 +1,21 @@
+- op: create  # 767d
+  at: '2026-11-28T15:51:46Z'  # 767d
+  by: agent  # 767d
+  actor: jgstern_agent  # 767d
+  clock: 1  # 767d
+  nonce: 767d  # 767d
+  data:  # 767d
+    kind: work_item  # 767d
+    title: "ocaml: right edges still lost after batch 5e: a module inside a module of its own name, an include of another file's submodule, dune's wrapped libraries"  # 767d
+    status: todo_hard  # 767d
+    priority: 3  # 767d
+    parent:  # 767d
+    tags:  # 767d
+    - shared_call_resolution  # 767d
+    - analysis_quality  # 767d
+    isbefore: []  # 767d
+    duplicate_of: []  # 767d
+    not_duplicate_of: []  # 767d
+    pr_ref:  # 767d
+    description: "What the OCaml adapter of ADR-0064 batch 5e (PR #2438) leaves, on vpnkit/src + datakit.\n\nMEASURED. A scan of every lost edge for \"the call's own qualifier and callee spell the end of the old target's declared name\": 147 at the final commit (185 before the own-directory rule). A blind judge read 10 of the 185: 9 right before; 4 of the 9 are bound again. The other five, by cause:\n1. `Vfs.File.Stream.publish` written INSIDE a functor named `Vfs` (datakit.ml:63): a module cannot refer to itself in its own body, so `Vfs` there is the library vfs.ml; the analyzer takes it for the enclosing structure.\n2. `Inode.kind` where the file has `module Inode = struct include Vfs.Inode .. end`: an `include` of another file's SUBMODULE is not followed (2 sites sampled).\n3. `DK.run` on a functor parameter that the file applies exactly once.\n4. `Destination.to_string` after `open Forwarder.Frame`: a dune-wrapped library path of two segments.\nALSO (the adapter's author's counts): `open` in force over part of a file (788; on WI-norim); a module name two files share with NEITHER beside the caller; no reading of dune (wrapped libraries, which directory is a library); `obj#m`, `|>`, `@@`, constructor application and operator sections make no stub; `.mli` files; a functor of another file applied locally; calls in class or object bodies unchecked.\n\nEXPECTED. (1) and (2) bound on a fixture each and re-counted against the 147."  # 767d
+    fields: {}  # 767d
