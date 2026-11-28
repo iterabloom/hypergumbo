@@ -275,18 +275,26 @@ class TestCResolutionConfidence:
         assert edge.confidence_source == "evidence_derived"
         assert confidence_within_band(edge.evidence_type, edge.confidence)
 
-    def test_ambiguous_call_stays_in_band(self, tmp_path: Path) -> None:
+    def test_a_call_two_files_could_answer_is_not_bound(self, tmp_path: Path) -> None:
+        """Two files define ``helper`` and the caller's does not: which one
+        is linked with it is the build's knowledge (ADR-0064, ``_CNames``).
+        The unresolved edge is in its band like any other."""
         from hypergumbo_core.confidence import confidence_within_band
+        from hypergumbo_lang_mainstream.c import analyze_c
 
-        calls = self._helper_calls(tmp_path, {
+        for name, text in {
             "a.c": "int helper() { return 1; }\n",
             "b.c": "int helper() { return 2; }\n",
             "main.c": "int main() { return helper(); }\n",
-        })
-        assert calls, "non-vacuity: the call must bind"
-        for edge in calls:
-            assert confidence_within_band(edge.evidence_type, edge.confidence)
-            assert edge.confidence_source == "evidence_derived"
+        }.items():
+            (tmp_path / name).write_text(text)
+        calls = [e for e in analyze_c(tmp_path).edges if e.edge_type == "calls"]
+        assert len(calls) == 1, "non-vacuity: the call must be reported"
+        [edge] = calls
+        assert not edge.is_resolved
+        assert (edge.meta or {}).get("callee_name") == "helper"
+        assert confidence_within_band(edge.evidence_type, edge.confidence)
+        assert edge.confidence_source == "evidence_derived"
 
 
 class TestCJNIPatterns:
