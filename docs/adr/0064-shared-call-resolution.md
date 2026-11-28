@@ -213,15 +213,15 @@ And one thing NOT handed over: Lua's table binds no name. With its require bindi
 
 | | Perl | Ruby | Lua | Go |
 |---|---|---|---|---|
-| resolved before, not now (all) | 67 | 99 | 1,073 | 604 |
-| ... of 15: right before | 8 | 0 | 1 | 5 |
-| different target (all) | 26 | 1 | 329 | 291 |
-| ... of 15: wrong before, right now | 15 | 1 of 1 | 13 | 15 |
+| resolved before, not now (all) | 67 | 100 | 1,073 | 524 |
+| ... of 15: right before | 8 | 0 | 1 | 5 of 13 |
+| different target (all) | 26 | 0 | 329 | 371 |
+| ... of 15: wrong before, right now | 15 | | 13 | 15 |
 | ... of 15: wrong both times, or not decidable now | 0 | 0 | 2 | 0 |
-| not resolved before, resolved now (all) | 28 | 143 | 1,101 | 1,783 |
+| not resolved before, resolved now (all) | 28 | 144 | 1,101 | 1,703 |
 | ... of 15: right | 15 | 15 | 15 | 15 |
 
-No sampled edge went from right to wrong. Lua's counts include the 83 call sites whose caller moved.
+No sampled edge went from right to wrong. Lua's counts include the 83 call sites whose caller moved. The Go and Ruby totals are as corrected in batch 5e: the lister first used counted a call that only changed target, on a line holding two calls, as one edge lost and one gained (80 Go sites; 2 of Go's 15 sampled losses were such retargets, both wrong before, and Ruby's one "different target" was two different calls on one line). Every judged verdict stands.
 
 **Nothing else moved.** Ten repositories of languages outside the batch (knex, hocuspocus, mini-redis, jedis, detekt-core, Dapper, koel, and three Python trees) are identical in every edge and every symbol. In the four languages no declared symbol changed but for Perl's new `qualified_name`; edges other than calls are identical except the seven `dispatches_to` edges on caddy named above.
 
@@ -317,6 +317,66 @@ Swift's eleven: five were wrong both times (three are overloads of `TestStore.se
 - A shared rule is measured on the repositories before it is called built, as an adapter is: the companion rule passed its unit tests with a fault that the first arm showed.
 - A worker costs 400 to 700 thousand tokens and a judge about 100 thousand. The remaining batches measure the shared gaps first and give small analyzers no worker of their own.
 
+## What batch 5e built and measured (step 5e; ocaml, r, robot, clojure, erlang, elixir)
+
+Maps of 11 repositories (vpnkit's src, datakit; mlflow's and spark's R; harbor's tests; metabase's query processor and its lib + util; cowboy's src, rebar's; phoenix's and livebook's lib) before (dev 95e13f62b) and after (the batch branch at 52363472c), and of the 22 repositories of the languages moved earlier. Samples as in batch 5d: one seed, drawn from what moved, read in the source by a judge given call and target only.
+
+**Which analyzers, and why not the rest.** The plan gave this batch "only the analyzers a probe shows guessing or leaking". A probe of the package's 40 analyzers on 11 repositories found six that bind in volume by a name looked up among everything: OCaml (3,872 of 4,098 resolved calls on vpnkit), Robot (2,091 of 2,091), R (843 of 843), Clojure (158 by name and 490 by a table of the file's bare names), Erlang (112), and Elixir, which bound nothing by name and 3,081 calls by a table keyed by short name over every module of a file. Not moved: Dart, whose larger defect is recall (most call forms make neither an edge nor a stub; no repository at hand exercises what it does bind), and MATLAB, Racket, Scheme, PureScript, Julia and F#, for which no repository is at hand: they bind by name among everything, keep the mark that says so, and their inventories are filed.
+
+**No stable id moved.** 23,883 declared symbols on the 11 repositories: none has another id, stable id, name or kind, none is gone and none is new. Each adapter first read what its analyzer's stable id hashes and proved it by a run of two trees differing only in the module name. `qualified_name` is filled for OCaml (`Foo.A.run`), Clojure (`ns/name`) and Elixir (the name it had); R and Erlang write none (nothing reads it for a table of files).
+
+**The adapters.** Five hand over a table; Robot does not.
+- OCaml (files; a compilation unit is a module named after its file): the analyzer binds a bare name to the binding in scope at the call (OCaml's rule: defined above, or `let rec`), and `M.f` to a structure of the caller's own file, through aliases, functor applications and includes; a name bound to a parameter, a pattern or a local value is no call of a function. Everything else goes out with the qualifier as written. `open A` is a wildcard on `a.ml`; of two files that share a module name, the one in the caller's own directory is the one bound (a dune library's own modules come first), and neither when none or both are there. A call in no binding has the file for caller. No argument count: OCaml curries.
+- R (files, with the package's `R/` directory as one namespace): a function of an enclosing function, of the caller's file, or of the one other file of the package that defines the name. `pkg::f` binds only for the package the file belongs to; any other package is a library (`dplyr::filter` had bound the repository's `filter`). `source()`d files and a tree package's NAMESPACE exports fill the table.
+- Robot (no table): the analyzer binds on Robot's own rule, which it has in hand: the calling file's keywords, then the namespace of the suite that runs it, names compared ignoring case, spaces and underscores; two keywords at one level are unresolved. A keyword used in a resource file is bound when the suites that import it agree.
+- Clojure (files; a namespace is a file): a var of the current namespace (a function, a macro, a variable, a multimethod: a multimethod call reaches its `defmulti`), `ns/f` through the `:require` aliases, `:refer` and `:use`; a local called as a function makes no edge. It emitted no stub at all: every head it cannot bind is now a stub with what is written.
+- Erlang (files; a module is its file; a function's identity includes its arity): a local call binds the module's own `f/N`; `-import` and the module a remote call names fill the table, the callee spelled with its arity so that the exact key decides. Auto-imported functions bind nothing (`error/1` had been bound to a type of that name).
+- Elixir (namespaces): a bare call binds the ENCLOSING MODULE's own function that takes the argument count, never another module of the file; imports are alias-expanded, `only:` and `except:` honoured; `Mod.f` is bound after alias expansion, by arity, private functions excluded.
+Deleted in all six: the run-wide lookup by name and the tables only it read. Net lines: `clojure.py` +533, `ocaml.py` +523, `r_lang.py` +366, `robot.py` +152, `erlang.py` +121, `elixir.py` −61. The name step is off for all six: none screens its language's library.
+
+**What the shared layer lacked, built in the batch** (each with a test that fails without it):
+- A qualifier that goes on into the bound file. `Vfs.Inode.file`: `Vfs` is `vfs.ml`, `Inode` a module declared in it, the function named `Inode.file` there. The longest part of the qualifier that is a binding names the file and the rest goes in front of the callee; a qualifier no part of which is bound is asked of the files imported wholesale (`open Vmnet`; `Init.marshal`). 717 OCaml binds on the two repositories, and 74 more from the own-directory rule above.
+- An import names the declaration a call invokes, whatever invocable kind it is: where the file an import names declares no function of the name, a macro, a multimethod or a variable of that name is the callee. 247 Clojure binds; and 12 on knex, each an imported `const` that holds a function (read: each is the declaration the import names).
+- A function that is a slot others implement is no callee. An Erlang `-callback` and an Elixir `@callback` are emitted as functions marked abstract; the function lookups counted the slot as a declaration of its name (a judge's finding, below).
+
+**Result on the 11 repositories, resolved `calls` before and after:** Clojure 6,108 and 3,854; Elixir 5,272 and 5,281; Erlang 5,459 and 5,407; OCaml 9,172 and 4,255; R 843 and 1,288; Robot 2,091 and 2,128. By mark: OCaml `name` 8,299 to 0, `lexical_scope` 0 to 2,362, `import` 1 to 1,275; Clojure `name` 4,218 and `same_file` 1,888 to 0, `same_module` 0 to 1,890, `import` 0 to 1,964; R `name` 843 to 0, `same_module` 0 to 592, `import` 0 to 395, `same_file` 0 to 297; Robot `name` 2,091 to 0, `import` 0 to 1,969; Erlang `name` 112 to 0, `qualified` 1,846 to 75 and `import` 0 to 1,830 (the same calls, now bound through the table to the arity written); Elixir `same_file` 3,081 to 0 and `same_module` 0 to 3,081. Unresolved calls rise everywhere but Robot (Clojure from 0 to 12,571): calls that made nothing are now reported.
+
+**What moved, as judged** (15 call sites per row unless fewer exist; the lister pairs a lost target with a gained one of the same callee on its line, calls and constructions together):
+
+| | OCaml | Clojure | Erlang | Elixir | R | Robot |
+|---|---|---|---|---|---|---|
+| resolved before, not now (all) | 5,364 | 2,285 | 104 | 0 | 51 | 1 |
+| ... of 15: right before | 0 | 3 | 0 | | 1 | (still bound) |
+| different target (all) | 1,417 | 190 | 672 | 31 | 0 | 0 |
+| ... of 15: wrong before, right now | 15 | 14 | 15 | 15 | | |
+| ... not decidable on either side | 0 | 1 | 0 | 0 | | |
+| ... right before, wrong now | 0 | 0 | 0 | 0 | | |
+| not resolved before, resolved now (all) | 447 | 33 | 52 | 9 | 496 | 38 |
+| ... sampled: right | 15 of 15 | 14 of 15 | 15 of 15 | 8 of 8 | 15 of 15 | 15 of 15 |
+
+No sampled edge went from right to wrong in any of the six languages. What the judges did find:
+- Elixir: 7 of 15 newly bound calls were wrong, each a call written in the `quote` that `Phoenix.Presence` or `Phoenix.Endpoint` injects into the modules that use it, bound to that module's own `@callback` declaration. Built in the batch (the slot rule above): at the final commit those 7 are unresolved, which is why Elixir's last row counts 8.
+- OCaml: the random sample of lost edges was 15 wrong of 15, and says nothing about the right ones lost. A scan of every lost edge for "the call's own qualifier and callee spell the end of the old target's declared name" found 185; a judge read 10 of them: 9 right before. Four were a module name two files share with one of them beside the caller: built in the batch (the own-directory rule), and those four are bound again to the target judged right. 147 remain; of the six sampled among them five were right before: a module written inside a module of its own name (the outer one is meant), an `include` of another file's submodule, a functor parameter, a dune-wrapped library path.
+- Clojure: 3 of 15 lost edges were right before: a macro that the ClojureScript side takes through `:require-macros`, and two functions re-exported by a macro (`import-fns`, potemkin's `import-vars`). The two "not decidable" are a definition written once per platform inside one `.cljc` file.
+- R: the one right loss is `writeType(con, ..)` under a logical parameter named `writeType`: R skips a non-function binding in call position, and the adapter reports a call whose name a parameter or local has. Twelve of the thirteen wrong ones are plain `lapply(..)` that a dotted-suffix index had bound to `spark.lapply`.
+- Robot: its one "lost" edge is still bound; the lister reads an edge's first line, and that call is now the third line of an edge that starts earlier.
+- Erlang: every lost edge sampled was an auto-imported function (`put/2`, `get/1`, `error/1`) bound to a repository function or type, or a sibling arity; every retarget goes to the arity the call writes.
+The recovery linker (`class_hint`) binds nothing in these six languages, before or after.
+
+**Nothing else moved.** On the 22 repositories of the languages moved earlier, 21 are identical in every call-family edge; knex gains the 12 calls named above. On the 11 repositories of this batch no edge of another type differs. This repository's own map, typed by the scip pass: self-tree validation and test-only reachability pass, and outside the 31 files this batch changes none of 94,208 resolved Python call edges moved.
+
+**What is lost and why** (each filed with its count; the counts of causes are the adapters' authors'):
+- OCaml: 147 lost edges whose old target the call's own module path names (above); dune is not read; an `open` in force over part of a file (`let open M in`, `M.(e)`, a mid-file open: 788 on the two repositories) is in no table; of two opens the later wins in OCaml and they are a tie here; `obj#m`, `|>`, `@@` and constructor application make no stub.
+- Clojure: a name of `clojure.core` is unresolved where it had been bound to a repository namesake (1,142; `fn` alone 360 to a library's macro of that name); a `.cljc` file calls one namespace that is two files, one per platform, and the table binds one file or none (207): a decision is owed; re-exports through a macro (`import-fns`: 242) are not read; calls inside `defmethod`, `defmacro`, `defrecord`, `reify` and `deftest` bodies still make nothing (3,826 forms).
+- Erlang and Elixir: a `-callback` / `@callback` line is a declaration with no body and counts as a candidate beside the function: the Erlang analyzer keeps its own bind for 53 such sites, where 48 right edges were lost when they were handed over (the slot rule now makes that route redundant; it is left in place and filed). Imports injected by `use`, and an import or alias in force over part of a module (58), are not read. A stub that stands for several calls of one name in one caller carries the first site's argument count (74 Elixir stubs whose sites differ).
+- R: a function passed by name (`lapply(xs, f)`, `do.call`), S3 / S4 / R6 dispatch, `importFrom`; two files of a package defining one name are a tie (the `Collate:` order is not read).
+- Robot: `${v}=  Keyword` (935 sites on harbor), keywords passed to `Run Keyword If` and its like (259) and `[Setup]` / `[Teardown]` make no edge; libraries other than BuiltIn, Collections and String are not screened (575 open stubs).
+
+**What the rollout rules become.**
+- One round per adapter is reachable when the brief asks up front what earlier rounds were sent back for: all four workers of this batch reported once, against five workers and up to three rounds in batch 5d. The brief's section "Asked before you report" is the list.
+- The adapters' own scans of their lost edges are worth more than a random 15: OCaml's sample of lost edges was 15 wrong of 15, and a scan of all 6,066 for "the source's own module path names the old target" found 534 and the shared-layer gap behind 473 of them.
+- Batch 5b's table is corrected in place (its section): the lister it was built with counted a retarget on a line with two calls as a loss and a gain. No verdict changed.
+
 ## Open for the owner
 
 **O1. What a name-only bind becomes** (ruling 4's "then decide"). The sample: with several holders of the name, 57 wrong of 120; with one holder, 10 wrong of 96, nine of the ten being calls that leave the repository.
@@ -327,6 +387,7 @@ Swift's eleven: five were wrong both times (three are overloads of `TestStore.se
 - *Measured by batch 5a:* the name step is on for Kotlin (binds on calls nothing resolved before: 14 right of 15) and off for PHP, where it was measured on and bound calls on values a framework call returned (2 right of 15 new binds).
 - *Measured by batch 5b:* on for Lua (12 right, 2 wrong, 1 not decidable of 15 binds read; the wrong ones are methods of third-party library objects) and off for Ruby (measured on: 7 right of 15), Go (12 of 15; no screen of the standard library's concrete methods) and Perl (it binds nothing there). So far: on for JavaScript / TypeScript, Rust, Kotlin and Lua; off for C#, Java, PHP, Ruby, Go, Perl and Python (no screen of method names; it bound nothing by name before).
 - *Measured by batch 5d:* on for Swift (12 right, 3 wrong of 15 binds read by a blind judge: two enum cases built through an implicit member and bound to the one function of that name, one library method; 425 binds on two repositories) and off for C++ (measured on: 11 right of 15), Scala, Groovy and Objective-C (nothing for it to bind). Swift and Lua stand at 12 of 15 with the step on, Go at 12 of 15 with it off: the owner is asked where the line is.
+- *Measured by batch 5e:* off for OCaml, R, Robot, Clojure, Erlang and Elixir: none of the six screens its language's library, and it was not measured on. What they bound by name alone before (OCaml 8,299 of 9,172 resolved calls, Robot 2,091 of 2,091, R 843 of 843, Clojure 4,218, Erlang 112) is now bound on the language's rule or left open.
 - Whether (a) is applied in one PR across all analyzers (a refusal in the shared lookup; it moves about 20,000 edges at once, before any language has the pass to win them back) or per language in its batch is part of this decision. Recommended: per batch, so that each language's edges move once.
 
 **O2. `resolved_by`: a field of `Edge`, or the `meta` key it is today.** ADR-0024's fold-residue rule 3 promotes a key written by two or more producer modules to a field; this one is written by about 90. `call_construct`, written by 25, was left in `meta`. Every creation site passes it as a keyword to `Edge.create`, so no producer changes either way; the schema does (a field is an addition: patch under the 0.x rule). Recommended: a field, in the step 4 PR, when the first reader (the magnet detector, WI-topit) starts to depend on it.

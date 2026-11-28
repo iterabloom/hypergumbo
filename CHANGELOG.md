@@ -26,10 +26,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.22.0**: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
 - **Behavior map `SCHEMA_VERSION` 0.22.0 → 0.22.3** (additions): `resolved_by` on resolved calls; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
-- **Resolved call edges change in C#, C++, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, Perl, PHP, Python, Ruby, Rust, Scala and Swift**: fewer binds by name alone, more through types and imports (ADR-0064).
+- **Resolved call edges change in 22 languages**: fewer binds by name alone, more through types and imports (ADR-0064). C#, C++, Clojure, Elixir, Erlang, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift.
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
-- **C++, Groovy, Objective-C, Scala and Swift symbols carry `qualified_name`**; no id changes.
+- **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
+- **Clojure, OCaml and R report the calls they cannot bind**, as unresolved edges.
 - **Scala and Groovy report constructions** as `instantiates` edges.
 - **C++ no longer writes the receiver value `declared_type`**.
 - **A Go method outside its type's file joins its own type**, which moves `dispatches_to` edges.
@@ -156,7 +157,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Rust method calls no longer bind by declaration order.**
 - **Variable types no longer cross functions in ten languages.**
 - **Resolved calls say what scoped their target: `resolved_by`.**
-- **Calls in sixteen languages are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
+- **Calls in twenty-one languages are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
+- **A Robot keyword call follows the suite's `Resource` imports**, not any keyword of that name.
+- **An imported macro, multimethod or function-valued variable is a callee.**
+- **A behaviour callback declaration is never bound as the function called.**
 - **An Objective-C keyword send reaches its class's method.**
 - **A C++ method defined out of class joins its class.**
 - **A Scala class and its companion object are told apart.**
