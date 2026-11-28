@@ -100,3 +100,31 @@ def test_a_name_is_looked_up_as_written(tmp_path, analyze, ext, define, call) ->
         f"m.{ext}": call.format(name="scale", tag="m"),
     })))
     assert calls[(f"m.{ext}", "scale")] == ("unresolved", None)
+
+
+_POOL = "struct {tag}_pool {{ int alloc(int n) {{ return n; }} }};\n"
+
+
+@pytest.mark.parametrize("first, second", _ORDERS)
+def test_a_cuda_call_through_a_receiver_is_not_given_to_the_callers_own_file(tmp_path, first, second) -> None:
+    """whisper's ggml-cuda.cu: ``src0_dd_alloc.alloc(pool, size)`` is the
+    member of the receiver's class, declared in common.cuh; the file's own
+    ``alloc`` belongs to another class. Which file the call is written in
+    says nothing about a member: several holders, no bind."""
+    calls = _calls(analyze_cuda_files(_write(tmp_path, {
+        f"{first}.cu": _POOL.format(tag=first) + f"int run_{first}({second}_pool& p) {{ return p.alloc(1); }}\n",
+        f"{second}.cuh": _POOL.format(tag=second),
+    })))
+    assert calls[(f"{first}.cu", "alloc")] == ("unresolved", None)
+
+
+def test_a_cuda_call_through_a_receiver_keeps_the_one_member_of_its_name(tmp_path) -> None:
+    calls = _calls(analyze_cuda_files(_write(tmp_path, {
+        "lib.cuh": _POOL.format(tag="vmm"),
+        "m.cu": "int run(vmm_pool& p) { return p.alloc(1); }\n",
+        "own.cu": "struct own_pool { int take(int n) { return n; } };\nint go(own_pool& p) { return p.take(2); }\n",
+    })))
+    assert calls[("m.cu", "alloc")] == ("lib.cuh", "name")
+    # The one member of the name, in the caller's own file: found among every
+    # function of the run all the same, since a member is not the file's.
+    assert calls[("own.cu", "take")] == ("own.cu", "name")
