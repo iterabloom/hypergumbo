@@ -26,7 +26,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.22.0**: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
 - **Behavior map `SCHEMA_VERSION` 0.22.0 → 0.22.3** (additions): `resolved_by` on resolved calls; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
-- **Resolved call edges change in 22 languages**: fewer binds by name alone, more through types and imports (ADR-0064). C#, C++, Clojure, Elixir, Erlang, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift.
+- **Resolved call edges change in 25 languages**: fewer binds by name alone, more through types and imports (ADR-0064). Assembly, C#, C++, Clojure, Elixir, Erlang, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Pascal, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift, Tcl.
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
@@ -161,6 +161,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A Robot keyword call follows the suite's `Resource` imports**, not any keyword of that name.
 - **An imported macro or multimethod is a callee.**
 - **A behaviour callback declaration is never bound as the function called.**
+- **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
 - **An Objective-C keyword send reaches its class's method.**
 - **A C++ method defined out of class joins its class.**
 - **A Scala class and its companion object are told apart.**

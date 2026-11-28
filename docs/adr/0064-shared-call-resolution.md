@@ -378,6 +378,40 @@ The recovery linker (`class_hint`) binds nothing in these six languages, before 
 - A new kind of call target is checked against the passes that read call targets before it is called built. Binding a call to an imported variable passed its unit tests, my arm and my own reading of the 12 edges it moved in an earlier language; the full pre-PR run stopped on the agreement test that pins that shape.
 - Batch 5b's table is corrected in place (its section): the lister it was built with counted a retarget on a line with two calls as a loss and a gain. No verdict changed.
 
+## What batch 5f built and measured (step 5f; tcl, pascal, asm of lang-extended1)
+
+Maps of 8 repositories (redis' tests and git's git-gui; loki's production and ceph's mixin; sherpa-onnx's Pascal examples; ffmpeg's x86 tree; dmd's druntime core; fluent-bit's Zig) before (dev ad36b603b) and after (the batch branch at af0398d1d).
+
+**The probe.** Of the package's 42 analyzers, 20 write a mark and 17 of them have a site that binds by name. A repository to measure on exists here for four of those seventeen (Tcl, Jsonnet, Pascal, assembly), and for D and Zig, which take their mark from a lookup helper. On those trees, resolved calls marked `name`: Tcl 898 of 939, Jsonnet 88 of 88, D 84 of 107, assembly 31 of 31, Pascal 10 of 10, Zig 10 of 10. What matters is how many of those names several declarations hold, since a bind on a name with one holder is the question left to the owner (O1) and a bind on a name with several is the guess: Tcl 137, D 34, Jsonnet 33, assembly 13, Pascal 10, Zig 0.
+
+**What was moved, and how.** Tcl, Pascal and assembly each looked a bare call up in a registry of the whole run keyed by name, the last file read winning. In all three languages two files that each declare one name are two programs: two test files that each define `setup`, two example programs with their own helper, two assembly files with a local label of one name. One rule, written once (`hypergumbo_core/own_file_first.py`): the caller's own file's declaration is the one meant; a name several files declare and the caller's does not is unresolved; a name one file declares is found as before.
+- Tcl already read a command name as Tcl does (the caller's namespace, `namespace import`, then the global namespace). The rule settles a proc several files declare; the fallback that bound a bare `other` to `util::other` is deleted; and a proc found in the caller's namespace or the global one is marked `same_module`, since Tcl makes both visible without an import. No `name` mark is left.
+- Pascal: the caller's own file's routine is `same_module`; a routine one other file declares keeps its bind and the mark `name` (no `uses` clause is read, so nothing scopes it).
+- Assembly: the caller's own file's label is `same_file`; a global label one other file defines keeps `name` (no `global` / `extern` directive is read). A LOCAL label (`.loop`, `1:`) is bound only in its own file, and only when the file defines it once: NASM gives a local label to the function above it, and which of two `.main` of one file a call means depends on the enclosing function, which is not modelled (`cglobal` is a macro, not a label). The analyzer also lists a file's labels from every label of the file: a label of the same name in a later file used to replace it in the registry, and the calls written under it had the wrong caller.
+No table is handed over and no stub fact is new: these three bind on their own language's rule or report.
+
+**Not moved.** Jsonnet (its targets are fields, methods and variables of objects, through another lookup) and D (the shared resolver with path hints) are filed with the counts above. The thirteen analyzers with no repository at hand (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V) keep the mark that says "bound by name"; a refusal for several holders in the shared resolver would move all of them at once, and that is the owner's O1.
+
+**No stable id moved.** On the 8 repositories no declared symbol has another id, stable id, name or kind; 16 placeholder nodes of newly unresolved calls are new.
+
+**Result, resolved `calls` before and after:** Tcl 939 and 832 (`name` 898 to 0, `same_module` 26 to 817); Pascal 10 and 10 (`name` 10 to 0, `same_module` 0 to 10); assembly 31 and 17 (`name` 31 to 0, `same_file` 0 to 17). Jsonnet, D, Zig and every other language of those trees: identical. No edge of another type differs.
+
+**What moved, as judged** (a judge given call and target only, shuffled, not told which side a pair came from):
+
+| | Tcl | Pascal |
+|---|---|---|
+| resolved before, not now (all) | 107 | 0 |
+| ... of 15: right before | 8 | |
+| different target (all) | 18 | 8 |
+| ... sampled: wrong before, right now | 15 of 15 | 8 of 8 |
+| not resolved before, resolved now (all) | 0 | 0 |
+
+- Tcl: the eight right losses are procs (`R`, `CI`, `s`, `test`) that redis' test helper and its cluster and sentinel suites each define for a DIFFERENT interpreter, called from a test file that defines none. The judge settled each from the `source` lines of three runners. The base had bound the last file read, right 8 times of 15; unresolved is what the analyzer can know without the graph of `source`, part of which is computed at run time (`source $path`). So of the 107 lost, about half were right before. Filed.
+- Pascal: each example program had been bound to another program's routine of the same name.
+- Assembly was judged at an intermediate commit and changed for it. Of 15 newly bound calls 6 were wrong: 4 a local label that the file defines under two functions (the last was bound), 2 a local label of another file. Both are refused now (above), which also unbinds 2 of the 9 judged right; the 7 others stand. Its 5 "right losses" were the same call and target under a corrected caller. Two things found on the way and filed: the grammar reads a dotted label made of letters only (`.main:`) as a directive word, and the analyzer makes no symbol of it; and the caller of a call inside a NASM function is the nearest local label, since `cglobal` makes no symbol.
+
+**What the rollout rules become.** A rule written for one analyzer and needed by a second and a third moves to one place before the second copy is written (`own_file_first`: Tcl first, then Pascal and assembly through it). And the judge's sample is read against the maps before it is counted: all five of assembly's "right losses" were a caller re-attributed, not an edge lost.
+
 ## Open for the owner
 
 **O1. What a name-only bind becomes** (ruling 4's "then decide"). The sample: with several holders of the name, 57 wrong of 120; with one holder, 10 wrong of 96, nine of the ten being calls that leave the repository.
@@ -389,6 +423,7 @@ The recovery linker (`class_hint`) binds nothing in these six languages, before 
 - *Measured by batch 5b:* on for Lua (12 right, 2 wrong, 1 not decidable of 15 binds read; the wrong ones are methods of third-party library objects) and off for Ruby (measured on: 7 right of 15), Go (12 of 15; no screen of the standard library's concrete methods) and Perl (it binds nothing there). So far: on for JavaScript / TypeScript, Rust, Kotlin and Lua; off for C#, Java, PHP, Ruby, Go, Perl and Python (no screen of method names; it bound nothing by name before).
 - *Measured by batch 5d:* on for Swift (12 right, 3 wrong of 15 binds read by a blind judge: two enum cases built through an implicit member and bound to the one function of that name, one library method; 425 binds on two repositories) and off for C++ (measured on: 11 right of 15), Scala, Groovy and Objective-C (nothing for it to bind). Swift and Lua stand at 12 of 15 with the step on, Go at 12 of 15 with it off: the owner is asked where the line is.
 - *Measured by batch 5e:* off for OCaml, R, Robot, Clojure, Erlang and Elixir: none of the six screens its language's library, and it was not measured on. What they bound by name alone before (OCaml 8,299 of 9,172 resolved calls, Robot 2,091 of 2,091, R 843 of 843, Clojure 4,218, Erlang 112) is now bound on the language's rule or left open.
+- *Measured by batch 5f:* thirteen analyzers of lang-extended1 bind by name and have no repository at hand to measure on (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V); Jsonnet and D were measured (33 of 88 and 34 of 84 name binds on a name several declarations hold) and not moved. For all fifteen, (a) applied in the shared resolver is the only step that does not need a repository per language.
 - Whether (a) is applied in one PR across all analyzers (a refusal in the shared lookup; it moves about 20,000 edges at once, before any language has the pass to win them back) or per language in its batch is part of this decision. Recommended: per batch, so that each language's edges move once.
 
 **O2. `resolved_by`: a field of `Edge`, or the `meta` key it is today.** ADR-0024's fold-residue rule 3 promotes a key written by two or more producer modules to a field; this one is written by about 90. `call_construct`, written by 25, was left in `meta`. Every creation site passes it as a keyword to `Edge.create`, so no producer changes either way; the schema does (a field is an addition: patch under the 0.x rule). Recommended: a field, in the step 4 PR, when the first reader (the magnet detector, WI-topit) starts to depend on it.
