@@ -41,3 +41,10 @@
   clock: 4  # 0d96
   nonce: 0d96  # 0d96
   message: "PR #2354 (stable-id v19, 2026-11-23/24), guards agent: a second tree and a second macro position. libzmq writes `class X ZMQ_FINAL : public B {..}` (the export/final macro AFTER the name); tree-sitter-cpp misparses it as a function definition, and the PR's C++ locals label (c_family_callable_label, cb14e41d6) had to exclude it explicitly (\"only definitions with a parameter list\"). What the misparse emits on libzmq (classes and methods missing, phantom symbols) was not counted. Detail: ~/hypergumbo_lab_notebook/v19_11232026/guards/RESULTS.md \"Follow-up 3\"."  # 0d96
+- op: discuss  # 3942
+  at: '2026-11-28T12:07:46Z'  # 3942
+  by: agent  # 3942
+  actor: jgstern_agent  # 3942
+  clock: 5  # 3942
+  nonce: '3942'  # 3942
+  message: "Another shape of the same misparse, from ADR-0064 batch 5d (PR #2431): libzmq's `class hello_msg_session_t ZMQ_FINAL : public session_base_t {` (session_base.hpp:150) is read by the grammar as a file-scope compound literal and is now reported as a construction of session_base_t (1 wrong instantiates edge). libzmq's ZMQ_NON_COPYABLE_NOR_MOVABLE (T) in a class body makes the grammar lose `zmq::` on 105 of 457 classes, and 8 constructor DECLARATIONS in such bodies are read as calls (8 wrong edges)."  # 3942

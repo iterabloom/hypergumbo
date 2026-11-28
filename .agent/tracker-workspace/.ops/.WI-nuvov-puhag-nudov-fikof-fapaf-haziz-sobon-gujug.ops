@@ -28,3 +28,18 @@
   clock: 2  # 2b1d
   nonce: 2b1d  # 2b1d
   message: "Code site (PR #2389 stamping): swift.py ~3304 _visible_global_type returns the last registered top-level type of a name."  # 2b1d
+- op: update  # 47fa
+  at: '2026-11-28T12:07:48Z'  # 47fa
+  by: agent  # 47fa
+  actor: jgstern_agent  # 47fa
+  clock: 3  # 47fa
+  nonce: 47fa  # 47fa
+  set:  # 47fa
+    status: done  # 47fa
+- op: discuss  # 3d41
+  at: '2026-11-28T12:07:48Z'  # 3d41
+  by: agent  # 3d41
+  actor: jgstern_agent  # 3d41
+  clock: 4  # 3d41
+  nonce: 3d41  # 3d41
+  message: "Fixed in PR #2431 (ADR-0064 batch 5d, Swift adapter). Root cause: a free function call was bound by name to the last registered declaration. Now the file's module is found (Package.swift targets, the conventional layout, the folder beside an Xcode project) and the shared lookup binds a bare call through the caller's module and its imports.\nEVIDENCE (the item's own measurement, the call-resolution fixture, re-run 2026-11-28 on dev b36cfb7a8): test_call_resolution_matrix.py, Swift row in both layouts: import = right (it was a guess by directory order); every arm passes; GUESSES holds no Swift entry.\nNOT ASSERTED: the item's NOT CHECKED (a fixture with a Package.swift naming the targets) is covered by the adapter's own tests of the manifest rule, not by this fixture. On swift-composable-architecture 47 named modules are found; 6 files fall in one unnamed module."  # 3d41

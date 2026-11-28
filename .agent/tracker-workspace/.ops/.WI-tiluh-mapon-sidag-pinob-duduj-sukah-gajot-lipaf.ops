@@ -35,3 +35,18 @@
   clock: 3  # 4590
   nonce: '4590'  # 4590
   message: "Fixture, PR #2394, second layout (one class per file): the var, inherited, amb_ext, amb_param and scope_ext guesses of this item are unresolved across files; only the import guess remains in both layouts. With a third same-named candidate those cells have no call edge at all."  # 4590
+- op: update  # 6f74
+  at: '2026-11-28T12:07:48Z'  # 6f74
+  by: agent  # 6f74
+  actor: jgstern_agent  # 6f74
+  clock: 4  # 6f74
+  nonce: 6f74  # 6f74
+  set:  # 6f74
+    status: done  # 6f74
+- op: discuss  # a301
+  at: '2026-11-28T12:07:49Z'  # a301
+  by: agent  # a301
+  actor: jgstern_agent  # a301
+  clock: 5  # a301
+  nonce: a301  # a301
+  message: "The filed defect (five call shapes bound to the last-declared same-named method) is fixed in PR #2431 (ADR-0064 batch 5d, Groovy adapter): the run-wide name lookup is deleted; the analyzer binds a call on this / a bare call to its own class's method in the file and reports the rest with facts.\nEVIDENCE (the fixture, re-run 2026-11-28 on dev b36cfb7a8): Groovy row, both layouts: var unresolved, chain unresolved, ctor right, inherited right, amb_ext unresolved, amb_param unresolved, import right, scope_own right, scope_ext unresolved, qual right. No cell depends on declaration order; GUESSES holds no Groovy entry. On gradle's testing-jvm and clover's groovy: name binds 25 to 0; of 15 lost edges read by a blind judge 14 were wrong before.\nRESIDUAL, NOT CLOSED BY THIS: the item's EXPECTED asks that `def db = get_db(); db.execute()` (get_db declared `static Conn get_db()`) NAME its target. It is unresolved: a value typed by a method's declared return type is not typed. Filed with the Groovy analyzer residue of batch 5d."  # a301
