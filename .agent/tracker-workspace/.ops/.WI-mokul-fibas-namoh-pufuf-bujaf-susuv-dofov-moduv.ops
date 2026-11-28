@@ -50,3 +50,10 @@
   clock: 5  # b0ec
   nonce: b0ec  # b0ec
   message: "Fixed in PR #2431 (ADR-0064 batch 5d, Objective-C adapter). Root cause: a send was bound by its selector alone, first in the file, then anywhere. Both lookups are deleted; a send goes out with enclosing_class / super_receiver / qualifier / receiver_type_hint and the shared linkers bind it on the receiver's class.\nEVIDENCE (the fixture, re-run 2026-11-28 on dev b36cfb7a8): Objective-C row. One class per file: var, chain, ctor right; inherited bound to the right class's method through its @interface declaration; the two `id` receivers unresolved. One file: the four typed shapes are bound to the right class's method, through its @interface declaration (the cell `?`: the declaration's span shows no digit). No cell depends on declaration order. On AFNetworking and CocoaLumberjack: resolved 1,227 to 1,837; a blind judge read 15 retargeted sites (15 right now, 6 wrong before) and 15 new ones (15 right).\nRESIDUAL, filed separately: a bind that lands on the @interface declaration where the definition is in the same file or reached through an ancestor (226 of the linker's 1,035 binds on the two trees); `helper()` called from a method emits no edge (WI-rivin, as the item says)."  # b0ec
+- op: discuss  # ea79
+  at: '2026-11-28T12:13:02Z'  # ea79
+  by: agent  # ea79
+  actor: jgstern_agent  # ea79
+  clock: 6  # ea79
+  nonce: ea79  # ea79
+  message: "The residual named in the closing note is filed as WI-guguj (a declaration and its definition in one file) and noted on WI-malud (the ancestor walk over a type's several declarations)."  # ea79

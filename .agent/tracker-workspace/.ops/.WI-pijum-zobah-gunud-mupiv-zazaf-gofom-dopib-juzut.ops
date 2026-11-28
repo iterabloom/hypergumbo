@@ -42,3 +42,10 @@
   clock: 4  # 4c2a
   nonce: 4c2a  # 4c2a
   message: "The filed condition (no Scala method, function, field, object or constructor carries qualified_name) is fixed in PR #2431 (ADR-0064 batch 5d): the Scala adapter fills it for every kind, and NO id moved (the owner ruled \"proceed with 5d without a bump\" on 2026-11-26 once the field was measured not to be a hash input; this item's MOVES IDS was wrong).\nEVIDENCE (the item's own measurement, cats core, before = dev 755d8fcfe, after = PR #2431's branch at 93a13df68): symbols carrying qualified_name: method 0 of 5,448 to 5,448 of 5,448; object 0 of 387 to 387; field 0 of 239 to 239; function 0 of 57 to 57; constructor 0 of 3 to 3. (id, stable_id) pairs that differ between the two maps: 0 of 7,467 declared symbols on cats core, 0 of 5,340 on sbt main.\nRESIDUAL, filed as its own item: the ALSO LEFT list of this description (type-parameter clauses and bounds not hashed; a structural type's def emitted as a method; givens hash an empty signature; anonymous givens and constructor parameters not emitted). Each of those is a stable-id input and needs the owner's ruling."  # 4c2a
+- op: discuss  # 3ede
+  at: '2026-11-28T12:13:03Z'  # 3ede
+  by: agent  # 3ede
+  actor: jgstern_agent  # 3ede
+  clock: 5  # 3ede
+  nonce: 3ede  # 3ede
+  message: "The ALSO LEFT list of this description is filed as WI-nugod."  # 3ede
