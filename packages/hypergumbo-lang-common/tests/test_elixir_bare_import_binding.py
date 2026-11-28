@@ -98,7 +98,8 @@ end
         self, tmp_path: Path,
     ) -> None:
         # `puts` is IO's. If IO is not imported, the call is not IO's — and it
-        # is certainly not Plug.Conn's. Withholding is the safe direction.
+        # is certainly not Plug.Conn's. Withholding the module is the safe
+        # direction: since ADR-0064 the call is a stub that names no module.
         edges = _edges(tmp_path, '''
 defmodule Demo do
   import Plug.Conn
@@ -108,7 +109,7 @@ defmodule Demo do
   end
 end
 ''')
-        assert _dsts(edges, "puts") == set()
+        assert _dsts(edges, "puts") == {"elixir:external:0-0:puts:unresolved"}
 
 
 class TestTheOnlyListWinsOverEverything:
