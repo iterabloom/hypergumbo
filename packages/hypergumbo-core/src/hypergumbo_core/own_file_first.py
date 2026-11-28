@@ -74,7 +74,7 @@ def declaration_in(
 
 
 def declaration_meant(
-    registry: dict[str, Symbol], key: str, caller_path: str,
+    registry: dict[str, Symbol], key: str, caller_path: Optional[str],
 ) -> tuple[Optional[Symbol], bool]:
     """``(declaration, declared)`` for a call of ``key`` from ``caller_path``.
 
@@ -83,10 +83,15 @@ def declaration_meant(
     stops at the first one that exists. The declaration is the caller's own
     file's; ``None`` when several files declare the name and the caller's
     does not; else the single one.
+
+    ``caller_path=None``: the file the call is written in is no evidence of
+    what it means (a call through a receiver names a member of the
+    receiver's type). Then no file is preferred: a name several files
+    declare means nothing, a name one file declares means that one.
     """
     if _SEVERAL_IN_A_FILE + key in registry:
         return None, True
-    own = declaration_in(registry, key, caller_path)
+    own = declaration_in(registry, key, caller_path) if caller_path is not None else None
     if own is not None:
         return own, True
     if _SEVERAL_FILES + key in registry:

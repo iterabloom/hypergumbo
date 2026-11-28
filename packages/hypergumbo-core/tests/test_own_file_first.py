@@ -98,3 +98,18 @@ def test_the_declaration_of_a_name_in_a_given_file() -> None:
     assert declaration_in(registry, "swap", "one.h") is one
     assert declaration_in(registry, "swap", "other.h") is other
     assert declaration_in(registry, "swap", "main.c") is None
+
+
+@pytest.mark.parametrize("order", [("a.cu", "z.cu"), ("z.cu", "a.cu")])
+def test_a_caller_whose_file_gives_no_preference(order: tuple[str, str]) -> None:
+    """A call through a receiver names a member of the receiver's type: the
+    file it is written in is no evidence. Asked with no file, a name several
+    files declare means nothing, and a name one file declares means that."""
+    registry: dict[str, Symbol] = {}
+    for path in order:
+        record_declaration(registry, "alloc", _proc("alloc", path))
+    only = _proc("take", "a.cu")
+    record_declaration(registry, "take", only)
+    assert declaration_meant(registry, "alloc", None) == (None, True)
+    assert declaration_meant(registry, "take", None) == (only, True)
+    assert declaration_meant(registry, "missing", None) == (None, False)

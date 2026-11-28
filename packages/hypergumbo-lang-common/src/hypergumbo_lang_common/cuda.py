@@ -13,9 +13,13 @@ This analyzer uses tree-sitter to parse CUDA files and extract:
 - Which function a called name means (``hypergumbo_core.own_file_first``,
   ADR-0064): the calling file's own definition; else the one other file that
   defines the name (marked ``name``); a name several files define and the
-  caller's does not is the unresolved stand-in too. Names are looked up as
-  written. NOT READ: ``#include``, internal linkage (``static``, an unnamed
-  namespace), and the qualifier of a member's name.
+  caller's does not is the unresolved stand-in too. A call through a
+  receiver (``pool.alloc(n)``) names a member of the receiver's type, which
+  is not read: the file it is written in gives no preference, so the one
+  holder of the name in the run is bound (``name``) and several are not.
+  Names are looked up as written. NOT READ: ``#include``, internal linkage
+  (``static``, an unnamed namespace), the receiver's type, the number of
+  arguments, and the qualifier of a member's name.
 
 If tree-sitter-cuda is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -387,17 +391,15 @@ def _extract_cuda_edges(
             # Check for kernel launch syntax <<<...>>> (parsed as kernel_call_syntax)
             is_kernel_launch = any(child.type == "kernel_call_syntax" for child in node.children)
 
-            # Get the function name being called
+            # The name being called: a bare name, or the member a receiver
+            # is asked for (``pool.alloc(n)``).
             func_node = find_child_by_type(node, "identifier")
-            if not func_node:  # pragma: no cover - method call edge case
-                # Try field_expression for method calls
-                field_expr = find_child_by_type(node, "field_expression")  # pragma: no cover
-                if field_expr:  # pragma: no cover
-                    # Get the method name
-                    for child in field_expr.children:  # pragma: no cover
-                        if child.type == "field_identifier":  # pragma: no cover
-                            func_node = child  # pragma: no cover
-                            break  # pragma: no cover
+            through_receiver = False
+            if not func_node:
+                field_expr = find_child_by_type(node, "field_expression")
+                if field_expr:
+                    func_node = find_child_by_type(field_expr, "field_identifier")
+                    through_receiver = func_node is not None
 
             caller, stands_in = anchor_in_definitions(
                 node, index, _DEFINITIONS, top_level=None, fallback=file_anchor,
@@ -412,7 +414,12 @@ def _extract_cuda_edges(
                 # module (test_call_anchor_gate_common::_CALLS).
                 start_line = node.start_point[0] + 1
 
-                callee, _declared = declaration_meant(global_symbols, called_name, rel_path)
+                # A member is its receiver's type's, not the file's: the
+                # file gives no preference, and the one holder of the name
+                # is found among every function of the run.
+                callee, _declared = declaration_meant(
+                    global_symbols, called_name, None if through_receiver else rel_path,
+                )
                 # ADR-0039 ruling 6: a bound callee is an exact match, the top
                 # of the pathway band; an external target derives the
                 # unresolved base (ADR-0037).
@@ -432,7 +439,8 @@ def _extract_cuda_edges(
                         meta=launch_meta,
                         origin_run_id=run_id,
                         resolved_by=(
-                            resolved_by.SAME_FILE if callee.path == rel_path
+                            resolved_by.SAME_FILE
+                            if callee.path == rel_path and not through_receiver
                             else resolved_by.NAME
                         ),
                     )
