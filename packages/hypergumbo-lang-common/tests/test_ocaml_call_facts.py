@@ -380,7 +380,7 @@ def test_end_to_end_the_fixture_in_both_orders(tmp_path: Path) -> None:
     namesake in the opened file and in another), a name through ``open``
     (a namesake not opened), a qualified call (a namesake under another
     qualifier), library names the tree also declares, a module nested in
-    another file (unresolved: the shared layer has no lookup for it), and a
+    another file (the shared lookup goes on into the bound file), and a
     method call on an untyped object (no edge: method calls are not read)."""
     for i, files in enumerate(_layouts({
         "a/util.ml": _UTIL,
@@ -404,7 +404,7 @@ def test_end_to_end_the_fixture_in_both_orders(tmp_path: Path) -> None:
             "c_import": [(util, "helper", "import")],
             "c_qual": [(other, "shared", "import")],
             "c_lib": [("unresolved", "ignore", None), ("unresolved", "length", "List")],
-            "c_nested": [("unresolved", "deep", "Util.Inner")],
+            "c_nested": [(util, "Inner.deep", "import")],
         }
 
 
@@ -465,11 +465,14 @@ def test_a_module_the_analyzer_cannot_see_into_is_reported(tmp_path: Path) -> No
 def test_a_module_an_opened_file_declares_shadows_the_file_of_that_name(tmp_path: Path) -> None:
     """``open Client`` brings ``Client.Path`` into scope: ``Path.unwrap``
     after it is not ``path.ml``'s, whatever that file declares (it was bound
-    there by name before). Unresolved, in both orders."""
+    there by name before). It is the ``unwrap`` of the module ``Path`` that
+    the opened file declares, in both orders: the table leaves ``Path``
+    unbound, and the shared lookup asks the files opened wholesale."""
     for i, files in enumerate(_layouts({
         "a/path.ml": "let unwrap x = x\n",
         "z/client.ml": "module Path = struct let unwrap x = x end\n",
         "app/main.ml": "open Client\nlet go y = Path.unwrap y\n",
     })):
         data = _map(tmp_path / str(i), files)
-        assert _cells(data, "app/main.ml") == {"go": [("unresolved", "unwrap", "Path")]}
+        client = "z/client.ml" if i == 0 else "a/client.ml"
+        assert _cells(data, "app/main.ml") == {"go": [(client, "Path.unwrap", "import")]}

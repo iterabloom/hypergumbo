@@ -524,6 +524,54 @@ def test_a_call_through_a_namespace_binding_reaches_that_files_function() -> Non
     assert _ts_link([wanted, decoy, caller], _ts_stub(caller, "helper", qualifier="other"), scope) == []
 
 
+def test_a_qualifier_that_goes_on_into_the_bound_file_names_a_function_declared_there() -> None:
+    """OCaml ``Vfs.Inode.file x``: ``Vfs`` is the file ``vfs.ml``, ``Inode`` a
+    module declared inside it, and the function is named ``Inode.file`` in
+    that file. The part of the qualifier after the binding goes in front of
+    the callee. Measured on vpnkit and datakit: 596 such stubs open, 473 edges
+    lost that the source's own module path names."""
+    wanted = _ts("function", "Inode.file", "fs/vfs.ml")
+    decoy = _ts("function", "Inode.file", "other/vfs2.ml")
+    top = _ts("function", "file", "fs/vfs.ml", (30, 35))
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _file_scope()
+    scope.add_namespace("fs/vfs.ml", "Vfs")
+    for symbols in ([wanted, decoy, top, caller], [caller, top, decoy, wanted]):
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "file", qualifier="Vfs.Inode"), scope)
+        assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    # The binding itself is asked whole first: ``Vfs.file`` is the top-level one.
+    (edge,) = _ts_link([wanted, decoy, top, caller], _ts_stub(caller, "file", qualifier="Vfs"), scope)
+    assert edge.dst == top.id
+    # A longer binding outranks its prefix: ``Vfs.Inode`` bound as a file of its own.
+    alias = _file_scope()
+    alias.add_namespace("fs/vfs.ml", "Vfs")
+    alias.add_namespace("other/vfs2.ml", "Vfs.Inode")
+    own = _ts("function", "file", "other/vfs2.ml", (40, 45))
+    (edge,) = _ts_link([wanted, decoy, top, own, caller], _ts_stub(caller, "file", qualifier="Vfs.Inode"), alias)
+    assert edge.dst == own.id
+    # No part of the qualifier is a binding: nothing.
+    assert _ts_link([wanted, decoy, top, caller], _ts_stub(caller, "file", qualifier="Lib.Inode"), scope) == []
+
+
+def test_a_qualifier_no_binding_names_is_a_module_a_wholesale_import_supplies() -> None:
+    """OCaml ``open Vmnet`` then ``Init.marshal x``: ``Init`` is a module
+    declared in ``vmnet.ml``, which the file imports wholesale. Two wholesale
+    imports that both declare it are a tie."""
+    wanted = _ts("function", "Init.marshal", "net/vmnet.ml")
+    decoy = _ts("function", "Init.marshal", "other/boot.ml")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _file_scope()
+    scope.add_open_wildcard("net/vmnet.ml")
+    stub = _ts_stub(caller, "marshal", qualifier="Init")
+    for symbols in ([wanted, decoy, caller], [caller, decoy, wanted]):
+        (edge,) = _ts_link(symbols, stub, scope)
+        assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    scope.add_open_wildcard("other/boot.ml")
+    assert _ts_link([wanted, decoy, caller], stub, scope) == []
+    # With no wholesale import the qualifier names nothing of the file's.
+    assert _ts_link([wanted, decoy, caller], stub, _file_scope()) == []
+
+
 def test_the_bound_file_must_declare_the_function() -> None:
     """A re-export: the binding names a file that does not declare the name.
     Nothing is bound (the lookup does not follow re-exports)."""
