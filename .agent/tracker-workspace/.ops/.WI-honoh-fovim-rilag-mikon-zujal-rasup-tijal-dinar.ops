@@ -1,0 +1,23 @@
+- op: create  # e98b
+  at: '2026-11-28T20:12:23Z'  # e98b
+  by: agent  # e98b
+  actor: jgstern_agent  # e98b
+  clock: 1  # e98b
+  nonce: e98b  # e98b
+  data:  # e98b
+    kind: work_item  # e98b
+    title: "dart: most call shapes make neither an edge nor a stub (sherpa-onnx: 365 functions and methods, 9 construction edges, 0 resolved calls); the shared call resolution rollout left Dart as it was"  # e98b
+    status: todo_hard  # e98b
+    priority: 3  # e98b
+    parent:  # e98b
+    tags:  # e98b
+    - shared_call_resolution  # e98b
+    - analysis_quality  # e98b
+    - dart  # e98b
+    - call_graph  # e98b
+    isbefore: []  # e98b
+    duplicate_of: []  # e98b
+    not_duplicate_of: []  # e98b
+    pr_ref:  # e98b
+    description: "PURPOSE\nWhy Dart was not moved by the rollout of ADR-0064 (shared call resolution): what its analyzer drops, measured on every Dart file of the local corpora.\n\nSTATEMENT\nA Dart call or construction makes a calls / instantiates edge, or an unresolved one with the facts the shared linker reads (callee name, receiver, enclosing class, argument count).\n\nMEASURED (dev b2a160f7e, 2026-11-28; sherpa-onnx's flutter/, dart-api-examples/ and flutter-examples/: 116 files, the only Dart of ~/whole_bunch_of_repos and ~/curriculum_repos apart from one vscode test file)\n365 functions and methods, 50 constructors. Edges from Dart callers: 9 `instantiates` (all marked `name`), 3 unresolved `calls`, 0 resolved `calls`. dart-api-examples: 76 functions, no call edge at all.\n\nWHAT IS DROPPED (inventory with a probe line per shape: ~/hypergumbo_lab_notebook/batch5e_11262026/dart.md, sections 5 and 5b, written at dev 755d8fcfe; dart.py was not changed since by the rollout)\n- A call that is not the head of an expression statement: `var r = f()`, `x = f()`, `return f()`, `=> f()`, `await f()`, a call in an argument, a condition, an interpolation or a collection literal.\n- A method call on a receiver with no recorded type (an untyped local, a field, an import prefix, a class, a named constructor); on a typed receiver whose method is inherited, an extension's or a library type's; `this.m()`, `super.m()`; cascades; a call whose head is not an identifier.\n- A bare call no declaration of the run holds (`print`), or that three or more methods hold.\n- Any call in a function whose `{` is on a later line than its signature; any call outside a function.\n- `new p.C()` through an import prefix. `x?.m()` is read as a bare call of `x`.\n- Two of the nine edge routes are dead under the bundled grammar (the selector route and the `primary` route, both `# pragma: no cover`): `.m` and `(..)` are separate `selector` nodes.\nFiled apart and not repeated here: constructor bodies and `Widget(..)` without `new` (WI-sujon), the inherited-call walker (WI-riroz), variable types per file (WI-donoz), import readers (WI-bujit).\n\nWHY THE ROLLOUT LEFT IT\nThe two live routes that guess (a bare call and a `new` / `const` construction, both by a name looked up among everything, the last file read winning) produce 9 edges on all of that code. A refusal there is a few lines (`own_file_first`), and nothing local would measure it; the analyzer keeps the mark `name`, which says what it does. The work is the walk: every call shape handed to one reader that emits the edge or the stub, then a file scope (imports, `show` / `hide`, `part`) for the shared linker, as OCaml and Clojure got in batch 5e.\n\nNOT CHECKED\nA Dart repository with application code (none is local; the network allowlist decides whether one may be cloned). Whether `hide`, `part` and `part of` matter in volume."  # e98b
+    fields: {}  # e98b

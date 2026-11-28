@@ -1,0 +1,22 @@
+- op: create  # 71b5
+  at: '2026-11-28T20:09:35Z'  # 71b5
+  by: agent  # 71b5
+  actor: jgstern_agent  # 71b5
+  clock: 1  # 71b5
+  nonce: 71b5  # 71b5
+  data:  # 71b5
+    kind: work_item  # 71b5
+    title: "haskell, elm, bash still bind a call by a name looked up among everything (93, 39 and 27 calls on a name several files define)"  # 71b5
+    status: todo_hard  # 71b5
+    priority: 3  # 71b5
+    parent:  # 71b5
+    tags:  # 71b5
+    - shared_call_resolution  # 71b5
+    - analysis_quality  # 71b5
+    - haskell  # 71b5
+    isbefore: []  # 71b5
+    duplicate_of: []  # 71b5
+    not_duplicate_of: []  # 71b5
+    pr_ref: '#2444'  # 71b5
+    description: "PURPOSE\nThree analyzers that still bind a call by a name looked up among everything, measured by the probe of ADR-0064 batch 5g and not moved by it.\n\nSTATEMENT\nHaskell, Elm and Bash bind a call by their language's own visibility rule, or leave it unresolved.\n\nMEASURED (dev 1f351b017; servant for Haskell, alertmanager's UI for Elm, the shell files of swift-nio, zstd, metabase/bin and libzmq)\n- Haskell: 621 of 625 resolved calls marked `name`. 23 go to another file's function although the caller's own module defines the name; 74 are on a name several files define and the caller's does not.\n- Elm: 393 of 400 marked `name`; 23 and 16 of the same two kinds.\n- Bash: 354 of 814 marked `name` (the other 435 are the caller's own file's, `same_file`); 27 on a name several files define.\n\nWHY NOT MOVED IN BATCH 5g\n- Haskell and Elm: a qualified call (`Q.f`) must be asked of the module the alias names; `own_file_first` keeps flags, not the list of declarations, and an own-file rule alone would give `Q.f` to the caller's own `f`. Both analyzers already parse imports (a path hint per alias; Haskell also its unqualified import lists): they need a file scope handed to the shared linker, as OCaml and Clojure got in batch 5e.\n- Bash: a name that binds nothing is classified as an external program launch, an I/O boundary. Refusing a name several scripts define would turn a function call into a launch. The `source` graph, which bash.py already draws as `sources` edges, has to scope the lookup first.\nThe batch 5e probe (11 repositories) held no Haskell, Elm, CUDA or GLSL file; the 51-repository set does.\nSource: ~/hypergumbo_lab_notebook/batch5g_11282026/own_classes_probe.txt, probe_name_holders.txt."  # 71b5
+    fields: {}  # 71b5

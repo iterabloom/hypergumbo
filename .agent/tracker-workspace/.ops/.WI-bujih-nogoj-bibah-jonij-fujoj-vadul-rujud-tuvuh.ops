@@ -34,3 +34,10 @@
   clock: 3  # 668c
   nonce: 668c  # 668c
   message: "Batch 5e merged as PR #2438 (2026-11-28). Result per analyzer on 11 repositories (resolved calls before -> after; bound by name alone before -> after): ocaml 9,172 -> 4,255 (8,299 -> 0); clojure 6,108 -> 3,787 (4,218 -> 0, and 1,888 by a same-file name table -> 0); erlang 5,459 -> 5,407 (112 -> 0); elixir 5,272 -> 5,281 (its 3,081 same-file binds keep their targets and are now the enclosing module's); r 843 -> 1,288 (843 -> 0); robot 2,091 -> 2,128 (2,091 -> 0). No declared symbol's id or stable id moved (23,883). Blind judges: no sampled edge went right to wrong; detail in ADR-0064's section. STILL OPEN under this item: dart and the six fixture-only analyzers (matlab, racket, scheme, purescript, julia, fsharp), as the note of 2026-11-28 above says.\n"  # 668c
+- op: discuss  # 0ed8
+  at: '2026-11-28T20:09:42Z'  # 0ed8
+  by: agent  # 0ed8
+  actor: jgstern_agent  # 0ed8
+  clock: 4  # 0ed8
+  nonce: 0ed8  # 0ed8
+  message: "Batch 5g: this item's probe for batch 5e ran 11 repositories that held no CUDA, GLSL, Haskell or Elm file, so four analyzers of mechanism A were not measured then. Measured 2026-11-28 on the 51-set's trees: CUDA 2,317 of 2,317 resolved calls by name (503 on a name several functions hold), GLSL 403 of 403 (248), Haskell 621 of 625, Elm 393 of 400. CUDA and GLSL are moved by batch 5g (own file first; the name as written, where both had lowercased it). Haskell and Elm are filed apart with their counts. Still open here: dart and the six fixture-only analyzers, as before; nix (2 name binds), starlark (22, none on a shared name)."  # 0ed8
