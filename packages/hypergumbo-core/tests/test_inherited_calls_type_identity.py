@@ -1561,3 +1561,81 @@ def test_a_callback_beside_the_function_of_its_name_is_no_second_candidate() -> 
         assert edge.dst == function.id
     # Only the slot: nothing is the callee.
     assert _ts_link([slot, caller], _ts_stub(caller, "init/1", qualifier="m"), scope) == []
+
+
+def _linked_extends(child: Symbol, parent: Symbol, *, guessed: bool) -> Edge:
+    """The inheritance linker's edge: ``guessed`` is its name fallback (several
+    types of the base's name, none in the child's file; INV-zuhub)."""
+    return Edge.create(
+        src=child.id, dst=parent.id, edge_type="extends", line=1,
+        origin="inheritance-linker", origin_run_id="test-run",
+        confidence=0.5 if guessed else 0.95,
+        meta={"disambiguation_fallback": True} if guessed else None,
+    )
+
+
+def _inherited_call(*, guessed: bool, namesake: str | None) -> tuple[list[Edge], Symbol]:
+    """``Handler`` extends ``BaseApi`` and calls ``SendError``, which only the
+    base has. ``namesake``: the namespace of a second declaration named
+    ``BaseApi`` (``None``: there is none)."""
+    own = _handler_with(None, "App.Web", CALLER_FILE)
+    base = _type_with_method("App.Base", "BaseApi", "SendError", "base/BaseApi.cs")
+    other = [] if namesake is None else [_sym("class", "BaseApi", f"{namespace_of(namesake)}BaseApi", "x/BaseApi.cs", (1, 9))]
+    caller = _caller()
+    stub = _stub(caller, "SendError", enclosing_class="Handler")
+    ctx = LinkerContext(
+        repo_root=Path("/"), symbols=[*own, *base, *other, caller],
+        edges=[stub, _linked_extends(own[0], base[0], guessed=guessed)],
+        import_scopes={CALLER_FILE: _scope()},
+    )
+    return link_inherited_calls(ctx).edges, base[1]
+
+
+def namespace_of(namespace: str) -> str:
+    return f"{namespace}." if namespace else ""
+
+
+def test_an_ancestor_the_inheritance_linker_guessed_is_not_walked() -> None:
+    """A base chosen by the inheritance linker's name fallback, where the
+    namesakes are different types (``App.Base.BaseApi`` and
+    ``Legacy.BaseApi``), was picked by sorted id. A call bound through it is
+    a guess published as ``own_type`` / ``receiver_type`` (harbor: 204 Go
+    calls of ``SendError`` bound to another package's ``BaseAPI`` through
+    such an edge; a blind judge read 4, all wrong). The walk stops there."""
+    edges, _ = _inherited_call(guessed=True, namesake="Legacy")
+    assert edges == []
+
+
+def test_a_fallback_among_declarations_of_one_type_is_no_guess() -> None:
+    """The namesake is a second declaration of the SAME declared name (an
+    Objective-C ``@interface`` beside its ``@implementation``, a C++ forward
+    declaration): whichever the fallback took, it is that type."""
+    edges, inherited = _inherited_call(guessed=True, namesake="App.Base")
+    assert [e.dst for e in edges] == [inherited.id]
+
+
+def test_an_ancestor_found_on_evidence_is_walked() -> None:
+    """Control: no fallback, whatever namesakes exist."""
+    edges, inherited = _inherited_call(guessed=False, namesake="Legacy")
+    assert [e.dst for e in edges] == [inherited.id]
+
+
+def test_namesakes_with_no_declared_name_cannot_be_told_to_be_one_type() -> None:
+    """Two classes named ``BaseApi`` that record no qualified name: nothing
+    says they are one type, so the fallback between them stays a guess."""
+    own = _handler_with(None, "App.Web", CALLER_FILE)
+    base = _type_with_method(None, "BaseApi", "SendError", "base/BaseApi.cs")
+    other = _sym("class", "BaseApi", None, "x/BaseApi.cs", (1, 9))
+    caller = _caller()
+    stub = _stub(caller, "SendError", enclosing_class="Handler")
+
+    def linked(guessed: bool) -> list[Edge]:
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=[*own, *base, other, caller],
+            edges=[stub, _linked_extends(own[0], base[0], guessed=guessed)],
+            import_scopes={CALLER_FILE: _scope()},
+        )
+        return link_inherited_calls(ctx).edges
+
+    assert linked(True) == []
+    assert [e.dst for e in linked(False)] == [base[1].id]
