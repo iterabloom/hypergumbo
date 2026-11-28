@@ -35,7 +35,7 @@ from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.import_scope import MODULES_ARE_FILES
 from hypergumbo_core.ir import Edge
-from hypergumbo_lang_mainstream.go import _GoTree, _go_import_scope, analyze_go
+from hypergumbo_lang_mainstream.go import _GoModule, _GoTree, _go_import_scope, analyze_go
 
 _GO_MOD = "module example.com/m\n\ngo 1.22\n"
 
@@ -120,7 +120,7 @@ def test_every_file_hands_over_a_table_of_directories(tmp_path: Path) -> None:
 def test_what_the_table_leaves_out_is_counted_by_reason(tmp_path: Path) -> None:
     """A directory whose non-test files disagree on their package clause binds
     nothing; with no go.mod no import names the tree."""
-    tree = _GoTree(module_path="example.com/m", module_dir="/r", root="/r",
+    tree = _GoTree(modules=(_GoModule("example.com/m", "/r"),), root="/r",
                    clauses={"/r/two": {"a", "b"}, "/r/one": {"one"}})
     counts: dict[str, int] = {}
     scope = _go_import_scope("/r/x/x.go", [

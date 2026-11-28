@@ -56,12 +56,14 @@ How It Works
 ------------
 1. Check if tree-sitter-go is available
 2. If not available, return skipped result (not an error)
-3. Read the root ``go.mod``'s module path (e.g.
-   ``github.com/aquasecurity/trivy``). An import path under it names a
-   DIRECTORY of the tree, exactly (the prefix stripped, joined to the
-   ``go.mod``'s directory: ``_GoTree.package_dir``); any other import path
-   is a library's. Only the root ``go.mod`` is read (no nested module, no
-   ``replace``, no ``go.work``); with no ``go.mod`` no import names the tree.
+3. Read the module path of every ``go.mod`` of the tree (e.g.
+   ``github.com/aquasecurity/trivy``; ``_go_modules``). An import path under
+   one names a DIRECTORY of the tree, exactly (the longest module path that
+   prefixes it stripped, the rest joined to that ``go.mod``'s directory:
+   ``_GoTree.package_dir``); any other import path is a library's. The
+   ``go.mod`` may sit anywhere (harbor's one module is ``src/``), and a tree
+   may hold several. Not read: ``replace`` and ``go.work``; with no ``go.mod``
+   no import names the tree.
 4. Two-pass analysis:
    - Pass 1: Parse all files, extract all symbols
    - Pass 2: Extract variable-type bindings, detect calls, imports, and routes
@@ -280,7 +282,7 @@ from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE, PASS_CRASHED
 import time
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Container, Final, Iterator, Mapping, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Collection, Container, Final, Iterator, Mapping, NamedTuple, Optional
 
 if TYPE_CHECKING:
     from hypergumbo_core.supply_chain import DependencyManifest
@@ -862,8 +864,32 @@ def _import_path_to_dir_hint(import_path: str) -> str | None:
     return None
 
 
+class _GoModule(NamedTuple):
+    """One ``go.mod`` of the tree: its ``module`` line and its directory."""
+
+    path: str
+    directory: str
+
+
+def _go_modules(repo_root: Path) -> tuple[_GoModule, ...]:
+    """The modules of the tree, longest module path first: the order in which
+    an import path is asked whose module it is (Go: the longest prefix).
+
+    Every ``go.mod`` the file discovery reaches is one, wherever it sits. A
+    module of the tree that another imports is bound to its source here; Go
+    itself would need a ``replace`` or a ``go.work`` to take it from the tree
+    rather than from the module cache, and neither is read.
+    """
+    found = []
+    for go_mod in find_files(repo_root, ["go.mod"]):
+        path = _read_go_module_path(go_mod.parent)
+        if path:
+            found.append(_GoModule(path, str(go_mod.parent)))
+    return tuple(sorted(found, key=lambda m: (-len(m.path), m.path, m.directory)))
+
+
 def _read_go_module_path(repo_root: Path) -> str | None:
-    """Read the module path from go.mod at the repo root.
+    """Read the module path from the go.mod in ``repo_root`` (any directory).
 
     Go modules declare their module path in ``go.mod`` (e.g.,
     ``module github.com/aquasecurity/trivy``).  This path is the
@@ -888,12 +914,13 @@ def _read_go_module_path(repo_root: Path) -> str | None:
 
 
 def parse_go_mod_dependencies(repo_root: Path) -> "DependencyManifest":
-    """Parse go.mod to extract dependency metadata for tier classification.
+    """Parse every go.mod of the tree for tier classification.
 
-    Reads ``require`` directives from go.mod and classifies each as
-    direct or indirect (``// indirect`` comment).  Returns a
-    ``DependencyManifest`` that ``create_boundary_nodes`` uses to assign
-    tier 2 (direct dep) or tier 3 (indirect dep) to boundary nodes.
+    Reads ``require`` directives and classifies each as direct or indirect
+    (``// indirect`` comment).  Returns a ``DependencyManifest`` that
+    ``create_boundary_nodes`` uses to assign tier 2 (direct dep) or tier 3
+    (indirect dep) to boundary nodes. A dependency that one module of the
+    tree requires directly is direct, whatever another module says.
 
     Handles both block (``require ( ... )``) and single-line
     (``require github.com/foo/bar v1.0.0``) forms.  ``replace`` and
@@ -901,15 +928,22 @@ def parse_go_mod_dependencies(repo_root: Path) -> "DependencyManifest":
     """
     from hypergumbo_core.supply_chain import DependencyManifest
 
-    go_mod = repo_root / "go.mod"
-    if not go_mod.exists():
-        return DependencyManifest()
-    try:
-        content = go_mod.read_text(errors="replace")
-    except OSError:
-        return DependencyManifest()
-
     entries: dict[str, dict] = {}
+    for go_mod in find_files(repo_root, ["go.mod"]):
+        try:
+            content = go_mod.read_text(errors="replace")
+        except OSError:
+            continue
+        required: dict[str, dict] = {}
+        _parse_go_mod_requires(content, required)
+        for name, entry in required.items():
+            if entry["direct"] or name not in entries:
+                entries[name] = entry
+    return DependencyManifest(entries=entries)
+
+
+def _parse_go_mod_requires(content: str, entries: dict[str, dict]) -> None:
+    """The ``require`` directives of one go.mod's text, into ``entries``."""
     in_require_block = False
 
     for line in content.splitlines():
@@ -929,8 +963,6 @@ def parse_go_mod_dependencies(repo_root: Path) -> "DependencyManifest":
         elif stripped.startswith("require ") and "(" not in stripped:
             # Single-line require: "require github.com/foo/bar v1.0.0"
             _parse_require_line(stripped[len("require "):].strip(), entries)
-
-    return DependencyManifest(entries=entries)
 
 
 def _parse_require_line(line: str, entries: dict[str, dict]) -> None:
@@ -996,16 +1028,16 @@ def _package_variable_import_path(
 def _external_package_for_type(
     type_name: str,
     import_aliases: dict[str, str],
-    module_path: Optional[str],
+    module_paths: Collection[str],
 ) -> Optional[str]:
-    """Import path of ``type_name``'s package, when that package is OUTSIDE this module.
+    """Import path of ``type_name``'s package, when that package is OUTSIDE the tree's modules.
 
     Read by the REGISTRATION usage contexts (WI-movur): ``app.Action = run`` on
     a variable of a library type hands the library the function.
 
-    The discriminator is go.mod: an import path inside this module is a prefix match on
-    the module path. Returns None when the type is unqualified, when its prefix is not
-    an imported alias, when the package IS in this module, or when no module path is
+    The discriminator is go.mod: an import path inside a module is a prefix match on
+    its module path. Returns None when the type is unqualified, when its prefix is not
+    an imported alias, when the package IS in a module of the tree, or when no module path is
     known — in that last case in-repo and external are genuinely indistinguishable
     here, so the caller takes its module-unaware path rather than guessing. That is a
     DISCLOSED gap for a Go tree analysed without a go.mod, not a silent one.
@@ -1017,22 +1049,21 @@ def _external_package_for_type(
         return None
     return (
         full_import_path
-        if _go_path_outside_module(full_import_path, module_path) else None
+        if _go_path_outside_module(full_import_path, module_paths) else None
     )
 
 
-def _go_path_outside_module(import_path: str, module_path: Optional[str]) -> bool:
-    """True when ``import_path`` is provably outside this go.mod's module.
+def _go_path_outside_module(import_path: str, module_paths: Collection[str]) -> bool:
+    """True when ``import_path`` is provably outside every module of the tree
+    (``module_paths``: the ``module`` line of each ``go.mod``).
 
     The discriminator :func:`_external_package_for_type` documents: an import
-    path inside the module is a prefix match on the module path. With no module
+    path inside a module is a prefix match on its module path. With no module
     path known the answer is False -- in-repo and external are indistinguishable
     there, and the callers take their module-unaware path (a disclosed gap).
     """
-    if not module_path:
-        return False
-    return not (
-        import_path == module_path or import_path.startswith(module_path + "/")
+    return bool(module_paths) and not any(
+        import_path == path or import_path.startswith(path + "/") for path in module_paths
     )
 
 
@@ -1053,9 +1084,10 @@ class _GoTypeRef(NamedTuple):
 class _GoTree:
     """The run's Go packages, by DIRECTORY (ADR-0064).
 
-    An import names a directory, exactly: its path with the root ``go.mod``
-    module path stripped and joined to that ``go.mod``'s directory
-    (``package_dir``). Every lookup the analyzer still makes itself goes
+    An import names a directory, exactly: its path with the module path of
+    the ``go.mod`` that provides it stripped, the rest joined to that
+    ``go.mod``'s directory (``package_dir``; ``modules`` holds every
+    ``go.mod`` of the tree). Every lookup the analyzer still makes itself goes
     through these keys, never through a short name looked up among
     everything: the declarations of a package (``members``), the methods of a
     type (``methods``: Go declares a method in its type's package), the
@@ -1066,8 +1098,8 @@ class _GoTree:
     in a file that imports ``pkg/db`` as ``db``.
     """
 
-    module_path: Optional[str] = None
-    module_dir: Optional[str] = None
+    #: Every ``go.mod`` of the tree, longest module path first (``_go_modules``).
+    modules: tuple[_GoModule, ...] = ()
     #: The analysis root: a table names a directory relative to it, as the
     #: linkers spell ``Symbol.path`` (``module``).
     root: str = ""
@@ -1090,11 +1122,10 @@ class _GoTree:
     def build(
         cls,
         file_analyses: Mapping[Path, "_GoFileAnalysis"],
-        module_path: Optional[str],
-        module_dir: Optional[str],
+        modules: tuple[_GoModule, ...],
         root: str,
     ) -> "_GoTree":
-        tree = cls(module_path=module_path, module_dir=module_dir, root=root)
+        tree = cls(modules=modules, root=root)
         for go_file, analysis in file_analyses.items():
             path, directory = str(go_file), str(go_file.parent)
             tree.imports[path] = analysis.import_aliases
@@ -1118,15 +1149,28 @@ class _GoTree:
 
     def package_dir(self, import_path: str) -> Optional[str]:
         """The directory ``import_path`` names in this tree; ``None`` for a
-        path outside the root ``go.mod``'s module (a library), or when the
-        tree has no ``go.mod`` (then nothing can be told apart)."""
-        if not self.module_path or self.module_dir is None:
-            return None
-        if import_path == self.module_path:
-            return self.module_dir
-        if import_path.startswith(self.module_path + "/"):
-            return str(Path(self.module_dir) / import_path[len(self.module_path) + 1:])
+        path outside every module of the tree (a library), or when the tree
+        has no ``go.mod`` (then nothing can be told apart).
+
+        Go's rule: the module whose path is the longest prefix of the import
+        path provides it, and a directory under a nested ``go.mod`` belongs
+        to that nested module, not to the one around it."""
+        for module in self.modules:
+            if import_path == module.path:
+                return module.directory
+            if import_path.startswith(module.path + "/"):
+                directory = str(Path(module.directory) / import_path[len(module.path) + 1:])
+                return directory if self.owner(directory) == module else None
         return None
+
+    def owner(self, directory: str) -> Optional[_GoModule]:
+        """The module ``directory`` belongs to: the nearest ``go.mod`` at or
+        above it."""
+        held = [
+            m for m in self.modules
+            if directory == m.directory or directory.startswith(m.directory.rstrip(os.sep) + os.sep)
+        ]
+        return max(held, key=lambda m: len(m.directory), default=None)
 
     def module(self, directory: str) -> str:
         """``directory`` as a module of a file table: relative to the root,
@@ -1174,9 +1218,10 @@ class _GoTree:
             if (self.package_dir(path) if ref.in_tree else path) == ref.package:
                 return f"{alias}.{ref.name}"
         if ref.in_tree:
-            assert self.module_path is not None and self.module_dir is not None
-            rel = os.path.relpath(ref.package, self.module_dir)
-            path = self.module_path if rel == "." else f"{self.module_path}/{rel}"
+            module = self.owner(ref.package)
+            assert module is not None, "a type crosses directories only through an import a go.mod names"
+            rel = normalize_path(os.path.relpath(ref.package, module.directory))
+            path = module.path if rel == "." else f"{module.path}/{rel}"
             return f"{path}.{ref.name}"
         return f"{ref.package}.{ref.name}"
 
@@ -1306,7 +1351,7 @@ def _go_import_scope(
             continue
         directory = tree.package_dir(import_path)
         if directory is None:
-            left_out("library" if tree.module_path else "no go.mod")
+            left_out("library" if tree.modules else "no go.mod")
             continue
         clauses = tree.clauses.get(directory)
         if not clauses:
@@ -4255,9 +4300,9 @@ def _go_library_type(
     type_node: "Optional[tree_sitter.Node]",
     source: bytes,
     import_aliases: Mapping[str, str],
-    module_path: Optional[str],
+    module_paths: Collection[str],
 ) -> Optional[str]:
-    """``<package>.<Type>`` for a type of a package OUTSIDE this module, else None.
+    """``<package>.<Type>`` for a type of a package OUTSIDE the tree's modules, else None.
 
     ``*cobra.Command`` and ``cobra.Command`` give ``cobra.Command``. The package
     is named by the identifier its import path gives
@@ -4274,7 +4319,7 @@ def _go_library_type(
     if package is None or name is None:  # pragma: no cover - grammar guarantees both
         return None
     import_path = import_aliases.get(node_text(package, source))
-    if import_path is None or not _go_path_outside_module(import_path, module_path):
+    if import_path is None or not _go_path_outside_module(import_path, module_paths):
         return None
     return f"{_go_package_identifier(import_path)}.{node_text(name, source)}"
 
@@ -4468,7 +4513,7 @@ def _extract_edges_from_file(
     file_key = str(file_path)
     if tree is None:
         tree = _GoTree(imports={file_key: import_aliases})
-    module_path = tree.module_path
+    module_paths = tuple(module.path for module in tree.modules)
     if package_vars is None:
         package_vars = {}
     import_specs: list[tuple[str, Optional[str]]] = []
@@ -5209,7 +5254,7 @@ def _extract_edges_from_file(
                 literal_type = (
                     _go_library_type(
                         _go_literal_value_type(node.parent), source,
-                        import_aliases, module_path,
+                        import_aliases, module_paths,
                     )
                     if bound is not None and node.parent is not None
                     and key_node is not None and key_node.type == "identifier"
@@ -5263,7 +5308,7 @@ def _extract_edges_from_file(
                 )
                 bound_package = (
                     _external_package_for_type(
-                        bound_type.lstrip("*"), import_aliases, module_path,
+                        bound_type.lstrip("*"), import_aliases, module_paths,
                     )
                     if bound_type else None
                 )
@@ -6640,9 +6685,9 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
             skip_reason_code=PASS_CRASHED,
         )
 
-    # The root go.mod's module path: an import path under it names a
-    # directory of this tree (``_GoTree.package_dir``); any other is a library.
-    go_module_path = _read_go_module_path(repo_root)
+    # Every go.mod of the tree: an import path under one's module path names
+    # a directory of this tree (``_GoTree.package_dir``); any other is a library.
+    go_modules = _go_modules(repo_root)
 
     # Parse go.mod dependencies for tier classification of boundary nodes
     # (WI-vovuk). Direct deps → tier 2, indirect/stdlib → tier 3.
@@ -6673,10 +6718,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     # identifier resolves in; and the packages by directory, for what an
     # import, a type or a field names (ADR-0064).
     package_scopes = _go_package_scopes(file_analyses)
-    go_tree = _GoTree.build(
-        file_analyses, go_module_path, str(repo_root) if go_module_path else None,
-        str(repo_root),
-    )
+    go_tree = _GoTree.build(file_analyses, go_modules, str(repo_root))
     import_scopes: dict[str, ImportScope] = {}
     package_vars = _go_package_var_types(file_analyses, parser, go_tree, package_scopes)
 

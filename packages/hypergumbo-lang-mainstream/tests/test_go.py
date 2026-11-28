@@ -2647,25 +2647,25 @@ class TestGoModulePathHelpers:
 
     def test_an_import_under_the_module_names_its_directory(self) -> None:
         """An import path under the module path names a directory, exactly."""
-        from hypergumbo_lang_mainstream.go import _GoTree
+        from hypergumbo_lang_mainstream.go import _GoModule, _GoTree
 
-        tree = _GoTree(module_path="github.com/example/trivy", module_dir="/r", root="/r")
+        tree = _GoTree(modules=(_GoModule("github.com/example/trivy", "/r"),), root="/r")
         assert tree.package_dir("github.com/example/trivy/pkg/log") == "/r/pkg/log"
 
     def test_the_module_path_itself_names_the_root(self) -> None:
         """The module path itself names the go.mod's directory."""
-        from hypergumbo_lang_mainstream.go import _GoTree
+        from hypergumbo_lang_mainstream.go import _GoModule, _GoTree
 
-        tree = _GoTree(module_path="github.com/example/trivy", module_dir="/r", root="/r")
+        tree = _GoTree(modules=(_GoModule("github.com/example/trivy", "/r"),), root="/r")
         assert tree.package_dir("github.com/example/trivy") == "/r"
 
     def test_an_import_outside_the_module_names_no_directory(self) -> None:
         """A library's import path, and a path that only shares a prefix
         string with the module's, name nothing in the tree; nor does any
         path when the tree has no go.mod."""
-        from hypergumbo_lang_mainstream.go import _GoTree
+        from hypergumbo_lang_mainstream.go import _GoModule, _GoTree
 
-        tree = _GoTree(module_path="github.com/example/trivy", module_dir="/r", root="/r")
+        tree = _GoTree(modules=(_GoModule("github.com/example/trivy", "/r"),), root="/r")
         assert tree.package_dir("github.com/stretchr/testify/assert") is None
         assert tree.package_dir("github.com/example/trivyx/pkg") is None
         assert _GoTree(root="/r").package_dir("github.com/example/trivy/pkg") is None
