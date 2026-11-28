@@ -411,5 +411,5 @@ end.
         assert marks["TA.Get"] == "own_type"
         # A procedure nested in the caller, found by position.
         assert marks["Inner"] == "lexical_scope"
-        # The run's routine of that name.
-        assert marks["Helper"] == "name"
+        # The program's own routine of that name (its own file's).
+        assert marks["Helper"] == "same_module"

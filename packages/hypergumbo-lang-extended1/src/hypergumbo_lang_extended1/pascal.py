@@ -67,6 +67,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
 from hypergumbo_core import resolved_by
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -287,7 +288,7 @@ _MODULE_NODES = frozenset({"program", "unit"})
 
 def _resolve_callee(
     node: "tree_sitter.Node", call_name: str, index: SymbolsAt,
-    global_symbols: dict[str, Symbol],
+    global_symbols: dict[str, Symbol], caller_path: str,
 ) -> tuple[Optional[Symbol], str]:
     """The routine a bare call names, in Pascal's lookup order, and what
     scoped the choice (``resolved_by``).
@@ -297,7 +298,13 @@ def _resolve_callee(
        its declaration node's POSITION (``lexical_scope``).
     2. A member of the enclosing method's class: inside ``TA.Run`` a bare
        ``Get`` is ``Self.Get`` (registered as ``ta.get``; ``own_type``).
-    3. The run's routine of that name (``name``).
+    3. The routine of that name: the caller's own file's (the unit's own
+       routines are visible without a ``uses`` clause: ``same_module``);
+       else the one other file's that declares it (``name``: no ``uses``
+       clause is read, so nothing scopes it); a name SEVERAL files declare
+       and the caller's does not is unresolved (``core.own_file_first``:
+       two example programs that each declare ``Helper`` are two programs).
+       A class of one name in two files is settled the same way for step 2.
     """
     key = call_name.lower()
     owner: Optional[str] = None
@@ -308,11 +315,12 @@ def _resolve_callee(
         if owner is None:
             owner = _proc_owner(_get_proc_name(proc) or "")
     if owner is not None:
-        member = global_symbols.get(f"{owner}.{key}".lower())
-        if isinstance(member, Symbol):
+        member, declared = declaration_meant(global_symbols, f"{owner}.{key}".lower(), caller_path)
+        if declared:
             return member, resolved_by.OWN_TYPE
-    found = global_symbols.get(key)
-    return (found if isinstance(found, Symbol) else None), resolved_by.NAME
+    found, _declared = declaration_meant(global_symbols, key, caller_path)
+    in_own_file = found is not None and found.path == caller_path
+    return found, resolved_by.SAME_MODULE if in_own_file else resolved_by.NAME
 
 
 # Pascal builtins to skip during edge extraction
@@ -526,7 +534,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
         """
         if (symbol.meta or {}).get("is_local"):
             return
-        global_symbols[symbol.name.lower()] = symbol
+        record_declaration(global_symbols, symbol.name.lower(), symbol)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -556,7 +564,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             caller = _find_caller(node, index, file_anchor)
             if caller is None:  # pragma: no cover - every named defProc is a symbol
                 continue
-            callee, _by = _resolve_callee(node, call_name, index, global_symbols)
+            callee, _by = _resolve_callee(node, call_name, index, global_symbols, caller.path)
             if callee is not None:
                 edges.append(Edge.create(
                     src=caller.id,
