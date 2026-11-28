@@ -93,6 +93,7 @@ declares parameters.
 """
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -864,8 +865,10 @@ def _file_import_scope(
 
     Left out, and counted by reason (the second value): a name of no file of
     the tree (a library: ``Lwt``, ``List``); a name two files of the tree
-    share (two ``frame.ml`` in two dune libraries: which one a build sees is
-    the build's, not the language's); a name the file binds itself anywhere
+    share, unless exactly one of them is in the caller's own directory (two
+    ``frame.ml`` in two dune libraries: a file beside one of them means that
+    one; a file beside neither cannot tell, since which one its build sees
+    is the build's, not the language's); a name the file binds itself anywhere
     (a ``module M = ..``, a functor parameter: a table per file has no
     scopes); the file's own name; an ``open`` / ``include`` that is not a
     top-level item (a local open, one inside a submodule) or names a path
@@ -904,6 +907,13 @@ def _file_import_scope(
         elif not files:
             left_out["no file of the tree (a library)"] += 1
         elif len(files) > 1:
+            # Several files are that compilation unit. The one beside the
+            # caller is the one a build of the caller's directory sees first
+            # (a dune library's or executable's own modules come before
+            # those of another library).
+            beside = [f for f in files if os.path.dirname(f) == os.path.dirname(file_path)]
+            if len(beside) == 1:
+                return beside[0]
             left_out["two files of the tree"] += 1
         else:
             return files[0]

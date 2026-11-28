@@ -476,3 +476,22 @@ def test_a_module_an_opened_file_declares_shadows_the_file_of_that_name(tmp_path
         data = _map(tmp_path / str(i), files)
         client = "z/client.ml" if i == 0 else "a/client.ml"
         assert _cells(data, "app/main.ml") == {"go": [(client, "Path.unwrap", "import")]}
+
+
+def test_a_module_name_two_files_share_is_the_callers_own_directorys(tmp_path: Path) -> None:
+    """Two ``frame.ml`` in two dune libraries: a file beside one of them
+    means that one (a library's own modules come before those of another
+    library); a file beside neither cannot tell and the call stays open.
+    Found by a blind judge: 4 of 10 lost edges whose old target the call's
+    own module path names were this case (``Frame.sizeof`` in vpnkit's
+    forwarder, ``Test_utils.update_pr`` in datakit's ci tests)."""
+    for i, files in enumerate(_layouts({
+        "a/frame.ml": "let parse x = x\n",
+        "z/frame.ml": "let parse x = x + 1\n",
+        "a/main.ml": "let near y = Frame.parse y\n",
+        "app/main2.ml": "let far y = Frame.parse y\n",
+    })):
+        data = _map(tmp_path / str(i), files)
+        beside = "a/" if i == 0 else "z/"
+        assert _cells(data, beside + "main.ml") == {"near": [(beside + "frame.ml", "parse", "import")]}
+        assert _cells(data, "app/main2.ml") == {"far": [("unresolved", "parse", "Frame")]}
