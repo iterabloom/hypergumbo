@@ -1,0 +1,21 @@
+- op: create  # d5b7
+  at: '2026-11-28T15:52:43Z'  # d5b7
+  by: agent  # d5b7
+  actor: jgstern_agent  # d5b7
+  clock: 1  # d5b7
+  nonce: d5b7  # d5b7
+  data:  # d5b7
+    kind: work_item  # d5b7
+    title: "erlang / elixir: imports injected by use, calls written in a quote, captures and defdelegate after batch 5e"  # d5b7
+    status: todo_hard  # d5b7
+    priority: 3  # d5b7
+    parent:  # d5b7
+    tags:  # d5b7
+    - shared_call_resolution  # d5b7
+    - analysis_quality  # d5b7
+    isbefore: []  # d5b7
+    duplicate_of: []  # d5b7
+    not_duplicate_of: []  # d5b7
+    pr_ref:  # d5b7
+    description: "What the Erlang and Elixir adapters of ADR-0064 batch 5e (PR #2438) leave (cowboy/src + rebar/src; phoenix/lib + livebook/lib; the adapters' author's counts).\n\nELIXIR\n1. Imports injected by `use M` (the macro's `__using__` quote) are not read (WI-gokun is the relationship side of the same thing).\n2. A call WRITTEN INSIDE `quote do .. end` runs in the module that uses the macro and is reported with the DEFINING module's scope. The 7 binds to a @callback a judge found are gone (a slot is no callee); calls the analyzer itself binds to the defining module's own function from inside a quote were not counted.\n3. Bare captures `&f/1` and `defdelegate` (WI-kokad) are not handled; `%S{}` makes no `instantiates`.\n4. `import` / `alias` in part of a module: 58 directives (on WI-norim).\n5. A merged stub carries the first site's argument count: 74 stubs whose sites differ (on WI-sodor).\nERLANG\n6. `fun g/1` as a value and the targets of `apply` / `spawn` make nothing; `-export` is not read; include paths beyond the includer's own directory are not searched.\n7. A function whose parameter list holds a comment is named with one arity too many (`f/3` for a 2-ary function). Fixing it changes the symbol's NAME, which is a stable-id input: a bump item for the owner.\n8. The analyzer keeps its own bind for 53 sites where a `-callback f/N` stands beside the function `f/N`; since the slot rule of this batch the linker would bind them too: the kept route can be deleted (re-measure: 48 edges were lost when it was first handed over).\n9. No BIF screen; `-import` is covered by a fixture only (neither tree has one).\n\nNOT CHECKED by anyone: the Erlang manual and hexdocs (no network)."  # d5b7
+    fields: {}  # d5b7

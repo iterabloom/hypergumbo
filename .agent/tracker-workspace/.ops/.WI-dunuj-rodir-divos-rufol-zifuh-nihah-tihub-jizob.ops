@@ -1,0 +1,21 @@
+- op: create  # f7bf
+  at: '2026-11-28T17:37:30Z'  # f7bf
+  by: agent  # f7bf
+  actor: jgstern_agent  # f7bf
+  clock: 1  # f7bf
+  nonce: f7bf  # f7bf
+  data:  # f7bf
+    kind: work_item  # f7bf
+    title: "tcl: a proc several files define, called from a file that defines none, needs the graph of source (107 unresolved since batch 5f, 8 of 15 read were right before)"  # f7bf
+    status: todo_hard  # f7bf
+    priority: 2  # f7bf
+    parent:  # f7bf
+    tags:  # f7bf
+    - shared_call_resolution  # f7bf
+    - analysis_quality  # f7bf
+    isbefore: []  # f7bf
+    duplicate_of: []  # f7bf
+    not_duplicate_of: []  # f7bf
+    pr_ref: '2442'  # f7bf
+    description: "PURPOSE\nWhat ADR-0064 batch 5f (PR #2442) leaves unresolved in Tcl that was right before it.\n\nSTATEMENT\nA Tcl call to a proc that several files define, written in a file that defines none, binds the proc of the file its own runner loads with `source`, or stays unresolved when that cannot be read.\n\nWHAT HAPPENS NOW\nSince batch 5f such a call is unresolved (`own_file_first`: a name several files declare and the caller's does not). Before, it bound the last file read. On redis' tests and git's git-gui: 107 calls resolved before and not now. A blind judge read 15: 8 were right before, 7 wrong. The eight are procs (`R`, `CI`, `s`, `test`) that tests/test_helper.tcl, tests/instances.tcl and tests/cluster/cluster.tcl each define for a DIFFERENT interpreter; the caller is a unit test that defines none and is run under one of three runners. The judge settled each from the `source` lines of the runners.\n\nWHAT IT NEEDS\nThe graph of `source` (which file loads which), read per runner. Part of it is computed at run time (`source $path`, a list of test names joined to a directory): that part cannot be read from the text, and those callers stay unresolved.\n\nNOT CHECKED\nThe other 92 lost calls were not read. No Tcl tree other than those two was run. `package require` / `pkgIndex.tcl` and `namespace path` were not looked at.\nSource: ~/hypergumbo_lab_notebook/batch5f_11282026/DESIGN.md (Log), judge/judgments_tcl.jsonl."  # f7bf
+    fields: {}  # f7bf
