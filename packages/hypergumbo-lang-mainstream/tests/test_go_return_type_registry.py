@@ -23,6 +23,7 @@ from unittest.mock import patch
 import pytest
 
 from hypergumbo_lang_mainstream.go import (
+    _GoModule,
     _GoTree,
     _GoTypeRef,
     _go_return_type_from_signature,
@@ -365,7 +366,7 @@ class TestExternalReturnTypeReachesTheModuleSlot:
         caller that does not import it gets the type's import path (which no
         table binds). A library type keeps its package."""
         tree = _GoTree(
-            module_path="example.com/m", module_dir="/r", root="/r",
+            modules=(_GoModule("example.com/m", "/r"),), root="/r",
             imports={
                 "/r/q/q.go": {"net": "net"},
                 "/r/a/a.go": {"qq": "example.com/m/q", "net": "net"},

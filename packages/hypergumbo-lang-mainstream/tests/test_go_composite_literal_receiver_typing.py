@@ -362,7 +362,7 @@ class TestExternalPackageDiscriminator:
         "notify": "example.com/test/notify",
         "self": "example.com/test",
     }
-    MODULE = "example.com/test"
+    MODULE = ("example.com/test",)
 
     def test_out_of_module_type_returns_its_import_path(self) -> None:
         assert _external_package_for_type(
@@ -391,8 +391,7 @@ class TestExternalPackageDiscriminator:
 
     def test_no_module_path_abstains_rather_than_guessing(self) -> None:
         """The DISCLOSED gap: without go.mod, in-repo and external are the same shape."""
-        assert _external_package_for_type("http.Client", self.ALIASES, None) is None
-        assert _external_package_for_type("http.Client", self.ALIASES, "") is None
+        assert _external_package_for_type("http.Client", self.ALIASES, ()) is None
 
     def test_prefix_collision_is_not_treated_as_in_module(self) -> None:
         """``example.com/testfixtures`` is not inside ``example.com/test``.
