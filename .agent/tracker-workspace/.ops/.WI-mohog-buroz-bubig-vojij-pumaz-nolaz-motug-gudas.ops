@@ -1,0 +1,22 @@
+- op: create  # dea4
+  at: '2026-11-28T15:51:40Z'  # dea4
+  by: agent  # dea4
+  actor: jgstern_agent  # dea4
+  clock: 1  # dea4
+  nonce: dea4  # dea4
+  data:  # dea4
+    kind: work_item  # dea4
+    title: "A callee that is a value: no fact says a name is a local or parameter, and a call through an imported variable holding a function stays open"  # dea4
+    status: todo_hard  # dea4
+    priority: 2  # dea4
+    parent:  # dea4
+    tags:  # dea4
+    - shared_call_resolution  # dea4
+    - infrastructure_linkers  # dea4
+    - analysis_quality  # dea4
+    isbefore: []  # dea4
+    duplicate_of: []  # dea4
+    not_duplicate_of: []  # dea4
+    pr_ref:  # dea4
+    description: "WHAT. Two sides of one gap (ADR-0064 batch 5e, PR #2438):\n\n1. A NAME BOUND TO A VALUE IN SCOPE. R: `writeObject <- function(con, object, writeType = TRUE) { .. writeType(con, x) .. }`: R skips a non-function binding in call position and calls the FUNCTION writeType; the R adapter cannot know the parameter is not a function, so it reports the call instead of binding it (1 right edge lost of 15 judged). OCaml and Clojure make no edge at all for a name bound to a parameter or local. There is no stub fact \"the callee's name is also a local value here\", so the linkers cannot tell such a stub from a plain unresolved call.\n2. AN IMPORTED VARIABLE THAT HOLDS A FUNCTION. Clojure `(def pred (complement nil?))` required and called: 67 calls on metabase's query processor + lib + util stay open. JavaScript `const writeFile = promisify(fs.writeFile)`: 12 on knex. Binding the call to the variable was built in batch 5e and withdrawn: the taint pass then matches the bound variable to a catalogue row by its file name while the I/O classification sees nothing (WI-riloj; test_io_taint_agreement pins the shape as unresolved).\n\nEXPECTED. (1) a stub fact for a callee that a local value shadows, and a rule per language for whether the function behind it is still the callee. (2) the passes that read call targets follow a variable to its initialiser first (WI-riloj); then `variable` can join `_INVOKED_BY_NAME_KINDS`."  # dea4
+    fields: {}  # dea4
