@@ -1,0 +1,22 @@
+- op: create  # 9294
+  at: '2026-11-28T20:37:08Z'  # 9294
+  by: agent  # 9294
+  actor: jgstern_agent  # 9294
+  clock: 1  # 9294
+  nonce: '9294'  # 9294
+  data:  # 9294
+    kind: work_item  # 9294
+    title: "cpp: a call in a googletest TEST_F / TEST_P body to the fixture's method has no class to ask (rocksdb db/: 3,208 resolved calls lost)"  # 9294
+    status: todo_hard  # 9294
+    priority: 2  # 9294
+    parent:  # 9294
+    tags:  # 9294
+    - shared_call_resolution  # 9294
+    - analysis_quality  # 9294
+    - cpp  # 9294
+    isbefore: []  # 9294
+    duplicate_of: []  # 9294
+    not_duplicate_of: []  # 9294
+    pr_ref:  # 9294
+    description: "STATEMENT\nA bare call in the body of a googletest fixture test (`TEST_F(Fixture, Name) { Reopen(); }`) is asked of the fixture class and its bases, as a call in a member function of a class derived from it.\n\nWHAT HAPPENS NOW (dev b2a160f7e)\nThe C++ analyzer reads `TEST_F(..) {..}` as a function named TEST_F with no enclosing class, so a call to the fixture's method goes out with no class to ask and stays unresolved. Before ADR-0064's batch 5d the same-file name lookup bound it.\n\nMEASURED (full 51-repository arm, 2026-11-28; rocksdb's db/, 276 files)\nC++ resolved calls 20,670 before, 13,292 after; 8,450 lost. 3,208 of them were marked same_file with a caller named TEST_F or TEST_P and a method as target (`CompactionPickerTestBase::Add` 123, `DBCompactionTestL0FilesMisorderCorruption::DestroyAndReopen` 99); 2,840 more with such a caller were bound by name (`Get` 545, `Key` 511, `RandomString` 297: not read which were right). Batch 5d's two C++ trees (libzmq, grpc's src/cpp) hold no fixture file; its pared pass said 10% lost.\n\nNOT CHECKED\nTYPED_TEST / TYPED_TEST_P (the fixture is a template), Catch2's TEST_CASE_METHOD, Boost.Test's BOOST_FIXTURE_TEST_CASE; how many of the 3,208 were bound to the right class when a file holds several fixtures with a method of one name.\nSource: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 9294
+    fields: {}  # 9294

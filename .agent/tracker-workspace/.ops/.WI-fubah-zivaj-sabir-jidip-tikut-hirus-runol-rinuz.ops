@@ -1,0 +1,22 @@
+- op: create  # 3631
+  at: '2026-11-28T20:37:14Z'  # 3631
+  by: agent  # 3631
+  actor: jgstern_agent  # 3631
+  clock: 1  # 3631
+  nonce: '3631'  # 3631
+  data:  # 3631
+    kind: work_item  # 3631
+    title: "js: a workspace package whose declared entry is build output in a nested directory (dist/node/index.js) has no source entry (vite: 100 calls lost)"  # 3631
+    status: todo_hard  # 3631
+    priority: 3  # 3631
+    parent:  # 3631
+    tags:  # 3631
+    - shared_call_resolution  # 3631
+    - analysis_quality  # 3631
+    - javascript  # 3631
+    isbefore: []  # 3631
+    duplicate_of: []  # 3631
+    not_duplicate_of: []  # 3631
+    pr_ref:  # 3631
+    description: "STATEMENT\nAn import of a workspace package by its package name names the package's source entry when the declared entry is build output that is not in the tree.\n\nWHAT HAPPENS NOW (dev b2a160f7e)\n`js_package_entry.package_entry` probes the declared entry (`exports[\".\"]`, `module`, `main`), then `index.<ext>`, then `src/index.<ext>`. vite declares `\".\" : \"./dist/node/index.js\"` and its source is `src/node/index.ts`: no entry is found, and `import { defineConfig } from 'vite'` in the repository's own playground configs is a library import.\n\nMEASURED (full 51-repository arm, 2026-11-28, vite)\nJavaScript: 101 resolved calls lost of 339, 100 of them `defineConfig` / `createServer` bound before to packages/vite/src/node/*.ts (right: 8 read). TypeScript callers on the same tree were not split out by this cause.\n\nNOT CHECKED\nBuild directories other than dist (build, lib, out, esm, cjs); a tsconfig `outDir` / `rootDir` that says the mapping exactly; conditional exports whose conditions name different build files.\nSource: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 3631
+    fields: {}  # 3631
