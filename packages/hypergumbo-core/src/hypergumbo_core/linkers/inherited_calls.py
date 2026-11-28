@@ -927,9 +927,30 @@ def _walk_parents_for_field(
     return None
 
 
-def _definitions_first(class_ids: list[str], class_symbols: dict[str, Symbol]) -> list[str]:
+#: The kind of a declaration that is ONE VALUE carrying a type's name (Scala's
+#: ``object``, beside the ``class`` or ``trait`` of the same qualified name).
+_SINGLETON_KIND = "object"
+
+#: The member a singleton declares to be called by its own name
+#: (``AndThen(f)`` is ``AndThen.apply(f)``). Kotlin's ``operator fun invoke``
+#: on an ``object`` is the same shape and is not read: no measurement of it.
+_SINGLETON_CALL_MEMBER = "apply"
+
+
+def _definitions_first(
+    class_ids: list[str], class_symbols: dict[str, Symbol], *, on_a_value: bool | None = None,
+) -> list[str]:
     """The declarations of one type, those in a source file before those in a
     header, each group in its given order.
+
+    ``on_a_value``: how the call names the type, when the caller knows.
+    ``True``, the receiver is a VALUE of the type (``fa.show(a)`` with ``fa:
+    Show[A]``): the singleton of that name is asked last, since its members
+    are not the value's. ``False``, the call is written on the type's NAME
+    (``Show.show(f)``): the singleton is asked first, since the name used as
+    a value is the singleton. A preference, not a filter: a member only the
+    other one declares is still found. Measured on cats and sbt before this
+    order: 95 binds on the wrong one of a class and its companion object.
 
     A type may be declared several times and all of them be one type
     (Objective-C: ``@interface`` in ``Store.h``, ``@implementation`` in
@@ -939,10 +960,15 @@ def _definitions_first(class_ids: list[str], class_symbols: dict[str, Symbol]) -
     of 1,036 binds landed on a header's declaration while the definition was
     in the tree. Where no declaration is in a header the order is unchanged.
     """
-    return sorted(
-        class_ids,
-        key=lambda class_id: is_header_file(getattr(class_symbols.get(class_id), "path", "") or ""),
-    )
+    def asked_late(class_id: str) -> tuple[bool, bool]:
+        symbol = class_symbols.get(class_id)
+        is_singleton = getattr(symbol, "kind", None) == _SINGLETON_KIND
+        return (
+            is_header_file(getattr(symbol, "path", "") or ""),
+            on_a_value is not None and is_singleton == on_a_value,
+        )
+
+    return sorted(class_ids, key=asked_late)
 
 
 def _extract_method_short_name(callee_name: str) -> str:
@@ -1396,10 +1422,31 @@ def _declaration_named(
     one_kind = {s.kind == "function" for s in (*seen, *in_own_file)}
     if len(one_name) != 1 or len(one_kind) != 1:
         return None
-    first = min(in_own_file or seen, key=lambda s: (
+    meant = in_own_file or seen
+    singletons = [s for s in meant if s.kind == _SINGLETON_KIND]
+    if singletons and len(singletons) < len(meant):
+        # A class and its companion object. A bare call ``Name(x)`` invokes
+        # the object's own call member when it declares one; when it does
+        # not, and for ``new Name(x)`` always, the class is constructed.
+        invoked = best_by_arity([
+            member for member in same_language(members_by_name.get(_SINGLETON_CALL_MEMBER, ()))
+            if any(_declares(singleton, member) for singleton in singletons)
+        ], argument_count) if functions else []
+        meant = invoked or [s for s in meant if s.kind != _SINGLETON_KIND]
+    first = min(meant, key=lambda s: (
         s.path != caller.path, s.path, s.span.start_line if s.span else 0, s.id,
     ))
     return first, scoped
+
+
+def _declares(owner: Symbol, member: Symbol) -> bool:
+    """Is ``member`` written inside ``owner``'s declaration: the same file,
+    within its lines. By position, never by name: a class and its companion
+    object give their members one qualified name."""
+    return (
+        owner.path == member.path and owner.span is not None and member.span is not None
+        and owner.span.encloses(member.span)
+    )
 
 
 def _imported_function(
@@ -1939,7 +1986,9 @@ def _resolve_site2(
         )
 
     # Step 1: direct method on the type.
-    type_class_ids = _definitions_first(type_class_ids, class_symbols)
+    type_class_ids = _definitions_first(
+        type_class_ids, class_symbols, on_a_value=scoped_by != resolved_by.QUALIFIED,
+    )
     for type_class_id in type_class_ids:
         direct = methods_by_class.get(type_class_id)
         if direct is None:

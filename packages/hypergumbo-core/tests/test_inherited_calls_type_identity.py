@@ -1284,3 +1284,120 @@ def test_a_send_to_self_from_another_file_of_the_type_reaches_the_definition() -
         (edge,) = link_inherited_calls(ctx).edges
         assert edge.dst == defined.id, header_first
 
+
+
+# ---- A class and its companion object: one qualified name, two declarations ----
+
+def _companions(object_first: bool, object_member: str = "show",
+                type_member: str | None = "show") -> dict[str, Symbol]:
+    """``trait Show`` and ``object Show`` in one file (Scala), each declaring
+    the members named; ``object_first`` puts the object above the trait."""
+    path = "cats/Show.scala"
+    type_lines, object_lines = ((20, 29), (1, 9)) if object_first else ((1, 9), (20, 29))
+    found = {
+        "type": _decl("trait", "cats", "Show", path, "scala", type_lines),
+        "object": _decl("object", "cats", "Show", path, "scala", object_lines),
+        "object_member": _decl(
+            "method", "cats", f"Show.{object_member}", path, "scala",
+            (object_lines[0] + 2, object_lines[0] + 4),
+        ),
+        "caller": _decl("method", "app", "Main.run", "app/Main.scala", "scala", (10, 20)),
+    }
+    if type_member:
+        found["type_member"] = _decl(
+            "method", "cats", f"Show.{type_member}", path, "scala",
+            (type_lines[0] + 2, type_lines[0] + 4),
+        )
+    return found
+
+
+def _companion_link(found: dict[str, Symbol], stub: Edge, reverse: bool) -> list[Edge]:
+    scope = ImportScope()
+    scope.add_named("cats", "Show")
+    symbols = list(found.values())
+    return _named_link(symbols[::-1] if reverse else symbols, stub, scope, found["caller"].path)
+
+
+def test_a_typed_value_reaches_the_class_not_its_companion_object() -> None:
+    """``fa.show(a)`` with ``fa: Show[A]``: the trait's ``show``, wherever the
+    object of the same name is declared. Measured on cats and sbt: 39 typed
+    receivers bound to the companion object's member of that name."""
+    for object_first in (True, False):
+        for reverse in (True, False):
+            found = _companions(object_first)
+            stub = make_unresolved_edge(
+                "scala", found["caller"].id, "show", 12, "test-pass", "test-run",
+                receiver_type_hint="Show",
+            )
+            (edge,) = _companion_link(found, stub, reverse)
+            assert edge.dst == found["type_member"].id, (object_first, reverse)
+
+
+def test_a_call_on_the_types_name_reaches_the_companion_object() -> None:
+    """``Show.show(f)``: the name used as a value is the object. Measured on
+    cats and sbt: 56 such calls bound to the class's member of that name."""
+    for object_first in (True, False):
+        for reverse in (True, False):
+            found = _companions(object_first)
+            stub = make_unresolved_edge(
+                "scala", found["caller"].id, "show", 12, "test-pass", "test-run",
+                qualifier="Show",
+            )
+            (edge,) = _companion_link(found, stub, reverse)
+            assert edge.dst == found["object_member"].id, (object_first, reverse)
+
+
+def test_a_member_only_the_other_of_the_pair_declares_is_still_found() -> None:
+    """The order is a preference, not a filter: a typed value's call to a
+    member only the object declares (an extension the analyzer could not
+    type) and a qualified call to a member only the class declares both bind
+    to what there is."""
+    found = _companions(object_first=False, object_member="fromToString", type_member="show")
+    typed = make_unresolved_edge(
+        "scala", found["caller"].id, "fromToString", 12, "test-pass", "test-run",
+        receiver_type_hint="Show",
+    )
+    (edge,) = _companion_link(found, typed, reverse=False)
+    assert edge.dst == found["object_member"].id
+    qualified = make_unresolved_edge(
+        "scala", found["caller"].id, "show", 12, "test-pass", "test-run", qualifier="Show",
+    )
+    (edge,) = _companion_link(found, qualified, reverse=False)
+    assert edge.dst == found["type_member"].id
+
+
+def test_a_bare_call_naming_the_pair_reaches_the_objects_apply_or_the_class() -> None:
+    """``Show(f)``: the companion object's ``apply`` when it declares one
+    (cats' ``AndThen``, whose class cannot be constructed); the class when it
+    does not (a case class: the synthesised ``apply`` constructs it)."""
+    for object_first in (True, False):
+        for reverse in (True, False):
+            with_apply = _companions(object_first, object_member="apply", type_member=None)
+            stub = make_unresolved_edge(
+                "scala", with_apply["caller"].id, "Show", 12, "test-pass", "test-run",
+                argument_count=1,
+            )
+            (edge,) = _companion_link(with_apply, stub, reverse)
+            assert edge.dst == with_apply["object_member"].id, (object_first, reverse)
+            without = _companions(object_first, object_member="pure", type_member=None)
+            stub = make_unresolved_edge(
+                "scala", without["caller"].id, "Show", 12, "test-pass", "test-run",
+                argument_count=1,
+            )
+            (edge,) = _companion_link(without, stub, reverse)
+            assert edge.dst == without["type"].id, (object_first, reverse)
+
+
+def test_new_constructs_the_class_whatever_its_companion_declares() -> None:
+    """``new Show(f)`` is the class, also when ``object Show`` has an
+    ``apply``. Measured on sbt: ``new ProjectNavigation(s)`` was bound to the
+    object of that name."""
+    for object_first in (True, False):
+        for reverse in (True, False):
+            found = _companions(object_first, object_member="apply", type_member=None)
+            stub = make_unresolved_edge(
+                "scala", found["caller"].id, "Show", 12, "test-pass", "test-run",
+                instantiates=True, argument_count=1,
+            )
+            (edge,) = _companion_link(found, stub, reverse)
+            assert edge.dst == found["type"].id, (object_first, reverse)
