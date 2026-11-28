@@ -791,9 +791,30 @@ def _cpp_declarator_arity(declarator: "tree_sitter.Node") -> Optional[int]:
     """The arguments a declarator constructs its object with, or None when it
     constructs nothing by itself: ``C x;`` passes none, ``C x(1)`` and
     ``C x{1}`` one. A pointer, reference, array or ``= expr`` declarator is
-    not counted (``C x = C(1)`` is the call's construction)."""
+    not counted (``C x = C(1)`` is the call's construction).
+
+    ``C x(a, b);`` whose arguments are all plain names is read by tree-sitter
+    as a FUNCTION declarator whose parameters are the types ``a`` and ``b``
+    (C++'s own ambiguity: it is a function declaration only when the names
+    are types). Every parameter a bare name and none declared: a
+    construction with that many arguments. ``C x();`` (no parameters: C++
+    declares a function) and a parameter with a declarator or a built-in
+    type (``C f(int);``) are prototypes and construct nothing."""
     if declarator.type == "identifier":
         return 0
+    if declarator.type == "function_declarator":
+        inner = declarator.child_by_field_name("declarator")
+        params = declarator.child_by_field_name("parameters")
+        named = [c for c in params.named_children if c.type != "comment"] if params else []
+        if inner is None or inner.type != "identifier" or not named or not all(
+            c.type == "parameter_declaration"
+            and c.child_by_field_name("declarator") is None
+            and (t := c.child_by_field_name("type")) is not None
+            and t.type in ("type_identifier", "qualified_identifier")
+            for c in named
+        ):
+            return None
+        return len(named)
     if declarator.type != "init_declarator":
         return None
     inner = declarator.child_by_field_name("declarator")
@@ -2772,12 +2793,15 @@ def _extract_edges_from_tree(
                 stub(current_function, node, _written, _written, instantiates=True)
 
         elif node.type in ("declaration", "compound_literal_expression"):
-            # Function scope only, unlike the call arm (INV-bamij): at file
-            # scope a declaration is as often ``extern Widget w;`` or a member
-            # prototype ``static Widget Create();`` as a construction.
+            # A declaration in function scope only, unlike the call arm
+            # (INV-bamij): at file scope it is as often ``extern Widget w;``
+            # or a member prototype ``static Widget Create();`` as a
+            # construction. A compound literal ``R{a, b}`` constructs wherever
+            # it is written, a file-scope table's initialiser too.
             _type = node.child_by_field_name("type")
             if (
-                current_function is not None and current_function is not file_anchor
+                current_function is not None
+                and (current_function is not file_anchor or node.type == "compound_literal_expression")
                 and _type is not None
                 and _type.type in ("type_identifier", "qualified_identifier", "template_type")
             ):
