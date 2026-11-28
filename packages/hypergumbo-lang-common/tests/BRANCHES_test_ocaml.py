@@ -41,10 +41,10 @@ let main () = external_lib_func 42
 """)
         result = analyze_ocaml(tmp_path)
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        # Should have edge to unresolved function
-        assert len(call_edges) >= 1
-        unresolved = [e for e in call_edges if "?" in e.dst]
-        assert len(unresolved) >= 1
+        # A stub (ADR-0064): the callee's name, no fact, not resolved
+        (stub,) = call_edges
+        assert stub.dst == "ocaml:external:0-0:external_lib_func:unresolved"
+        assert not stub.is_resolved
 
     def test_call_to_stdlib_excluded(self, tmp_path: Path) -> None:
         """Test calls to stdlib print functions are excluded."""
