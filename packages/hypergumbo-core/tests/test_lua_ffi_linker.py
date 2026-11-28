@@ -471,6 +471,35 @@ class TestLuaFFILinkerEdgeCases:
 
         assert len(result.edges) == 0
 
+    @pytest.mark.parametrize("caller_language", ["c", "cpp", "python", "bash"])
+    def test_another_languages_unresolved_call_is_not_rebound(
+        self, tmp_path: Path, caller_language: str,
+    ) -> None:
+        """A call its own analyzer left unresolved is not a Lua FFI call
+        (WI-patin; ADR-0064). zstd holds no Lua: 448 C calls, 86 C++, 30
+        Python and one shell command (``split``) were bound there to a
+        same-named C or C++ function and labelled an FFI bridge; once c.py
+        refused a name several files define, 481 more were bound right
+        back, lowest id first."""
+        from hypergumbo_core.linkers.lua_ffi import link_lua_ffi
+
+        caller = f"{caller_language}:tool.x:1-9:run:function"
+        result = link_lua_ffi(
+            repo_root=tmp_path,
+            lua_symbols=[_make_lua_symbol("main")],
+            c_symbols=[_make_c_symbol("compute")],
+            edges=[
+                Edge.create(
+                    src=caller, dst=f"{caller_language}:external:0-0:compute:unresolved",
+                    edge_type="calls", line=3, confidence=0.5, origin=caller_language,
+                    origin_run_id="run",
+                ),
+                # The control: the same name from Lua is still this linker's.
+                _make_unresolved_edge(_make_lua_symbol("main").id, "compute", line=5),
+            ],
+        )
+        assert [e.src for e in result.edges] == [_make_lua_symbol("main").id]
+
     def test_short_unresolved_dst_ignored(self, tmp_path: Path) -> None:
         """Unresolved edges with short dst (< 5 parts) should be skipped."""
         from hypergumbo_core.linkers.lua_ffi import link_lua_ffi

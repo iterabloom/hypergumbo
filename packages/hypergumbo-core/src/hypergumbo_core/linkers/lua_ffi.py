@@ -29,13 +29,18 @@ languages), and the edge gets confidence 0.5 and
 ``meta.disambiguation_fallback=True``. This applies to both the source-scan
 edges and the unresolved-edge edges described below.
 
-After scanning, the linker also checks every existing edge whose destination
-is ``:unresolved`` (no language or edge-type filter is applied) and, when the
-trailing name matches a C/C++ function symbol, emits a ``calls`` edge with
-``evidence_type="luajit_ffi_lookup"`` (for cases where an analyzer produced
-an unresolved edge for an FFI call). Its target is a symbol of the
-repository, so the edge is resolved, and it is marked ``resolved_by="name"``:
-the bind rests on the name alone (WI-patin: it reaches calls of any language).
+After scanning, the linker also checks every existing edge of a LUA caller
+whose destination is ``:unresolved`` (no edge-type filter is applied) and,
+when the trailing name matches a C/C++ function symbol, emits a ``calls``
+edge with ``evidence_type="luajit_ffi_lookup"`` (for cases where the Lua
+analyzer produced an unresolved edge for an FFI call). Its target is a
+symbol of the repository, so the edge is resolved, and it is marked
+``resolved_by="name"``: the bind rests on the name alone. A call that
+another language's analyzer left unresolved is not read (WI-patin, ADR-0064:
+it used to be, and bound C, C++, Python and shell calls to a same-named C
+function on a tree with no Lua at all). NOT DONE: the Lua call it does read
+needs no ``ffi.cdef`` or ``ffi.load`` to be bound, and a name several
+functions hold is still given to the lowest id.
 
 Why This Design
 ---------------
@@ -265,6 +270,11 @@ def link_lua_ffi(
     # --- Phase 2: Match unresolved Lua call edges against C symbols ---
     for edge in edges:
         if not edge.dst.endswith(":unresolved"):
+            continue
+        # A Lua caller only: the language slot of the caller's id, which a
+        # file-level call's anchor carries too. A call another language's
+        # analyzer left unresolved is that language's to decide (WI-patin).
+        if edge.src.split(":", 1)[0] != "lua":
             continue
 
         parts = edge.dst.split(":")
