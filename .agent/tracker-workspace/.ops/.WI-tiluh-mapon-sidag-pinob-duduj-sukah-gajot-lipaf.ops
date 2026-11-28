@@ -50,3 +50,10 @@
   clock: 5  # a301
   nonce: a301  # a301
   message: "The filed defect (five call shapes bound to the last-declared same-named method) is fixed in PR #2431 (ADR-0064 batch 5d, Groovy adapter): the run-wide name lookup is deleted; the analyzer binds a call on this / a bare call to its own class's method in the file and reports the rest with facts.\nEVIDENCE (the fixture, re-run 2026-11-28 on dev b36cfb7a8): Groovy row, both layouts: var unresolved, chain unresolved, ctor right, inherited right, amb_ext unresolved, amb_param unresolved, import right, scope_own right, scope_ext unresolved, qual right. No cell depends on declaration order; GUESSES holds no Groovy entry. On gradle's testing-jvm and clover's groovy: name binds 25 to 0; of 15 lost edges read by a blind judge 14 were wrong before.\nRESIDUAL, NOT CLOSED BY THIS: the item's EXPECTED asks that `def db = get_db(); db.execute()` (get_db declared `static Conn get_db()`) NAME its target. It is unresolved: a value typed by a method's declared return type is not typed. Filed with the Groovy analyzer residue of batch 5d."  # a301
+- op: discuss  # f962
+  at: '2026-11-28T12:13:02Z'  # f962
+  by: agent  # f962
+  actor: jgstern_agent  # f962
+  clock: 6  # f962
+  nonce: f962  # f962
+  message: "The residual named in the closing note (a value typed by a method's declared return type is unresolved; the fixture cell var for Groovy) is filed as WI-soliv."  # f962

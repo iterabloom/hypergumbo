@@ -1,0 +1,21 @@
+- op: create  # c6ab
+  at: '2026-11-28T12:12:39Z'  # c6ab
+  by: agent  # c6ab
+  actor: jgstern_agent  # c6ab
+  clock: 1  # c6ab
+  nonce: c6ab  # c6ab
+  data:  # c6ab
+    kind: work_item  # c6ab
+    title: "scala: stable-id inputs left open by WI-pijum: type-parameter clauses, structural types, givens, constructor parameters"  # c6ab
+    status: todo_hard  # c6ab
+    priority: 3  # c6ab
+    parent:  # c6ab
+    tags:  # c6ab
+    - shared_call_resolution  # c6ab
+    - analysis_quality  # c6ab
+    isbefore: []  # c6ab
+    duplicate_of: []  # c6ab
+    not_duplicate_of: []  # c6ab
+    pr_ref:  # c6ab
+    description: "RESIDUAL OF WI-pijum, which is closed on its filed row (qualified_name is now set on every Scala kind, PR #2431, and no id moved). Its description listed four more Scala identity defects, each seen on a fixture during PR #2200 (the v15 stable-id work, 2026-11-16) and none fixed:\n\n1. Type-parameter clauses and bounds are not hashed (two members differing only in them share a stable id).\n2. A structural type's `def` is emitted as a spurious method.\n3. Givens hash an empty signature.\n4. Anonymous givens and constructor parameters are not emitted.\n\nEACH CHANGES A HASH INPUT OR THE NODE SET: by the owner's rulings a hash-input change is a stable-id bump and every bump is owner-ruled. Not re-measured since 2026-11-16: re-run each on a fixture before sizing. Detail of the original finding: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md; the open bump asks are collected in ~/hypergumbo_lab_notebook/bump_packet_11262026.md."  # c6ab
+    fields: {}  # c6ab
