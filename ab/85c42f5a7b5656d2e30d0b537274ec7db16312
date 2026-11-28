@@ -1,0 +1,59 @@
+Original commit body from b67b2e935669e025fb9888caf170b37f2dd60507:
+
+Batch 5e of ADR-0064 (shared call resolution): OCaml, R, Robot Framework, Clojure, Erlang and Elixir stop binding a call because some declaration in the repository has its name. Five hand over a per-file import table and report calls with facts; Robot binds on its own namespace rule. No stable id moves.
+
+## Which analyzers, and which not
+
+A probe of the lang-common package on 11 repositories found six analyzers binding in volume by a name looked up among everything; they are the six moved here. Not moved: Dart (its larger defect is calls that make neither an edge nor a stub) and MATLAB, Racket, Scheme, PureScript, Julia and F# (no repository at hand to measure on). They keep the mark that says "bound by name", and their inventories are filed.
+
+## No id moved
+
+11 repositories before (dev 95e13f62b) and after (this branch at f823f6e08): 23,883 declared symbols; none has another id, stable id, name or kind, none is gone, none is new. The node set differs only by the placeholder nodes of unresolved calls.
+
+## Measured (11 repositories)
+
+| | OCaml | Clojure | Erlang | Elixir | R | Robot |
+|---|---|---|---|---|---|---|
+| resolved calls, before to after | 9,172 to 4,255 | 6,108 to 3,787 | 5,459 to 5,407 | 5,272 to 5,281 | 843 to 1,288 | 2,091 to 2,128 |
+| bound by name alone, before to after | 8,299 to 0 | 4,218 to 0 | 112 to 0 | 0 | 843 to 0 | 2,091 to 0 |
+| resolved before, not now (all) | 5,364 | 2,351 | 104 | 0 | 51 | 1 |
+| ... of 15 read: right before | 0 | 3 | 0 | | 1 | (still bound) |
+| different target (all) | 1,417 | 190 | 672 | 31 | 0 | 0 |
+| ... of 15 sites: wrong before, right now | 15 | 14 | 15 | 15 | | |
+| ... right before, wrong now | 0 | 0 | 0 | 0 | | |
+| not resolved before, resolved now (all) | 447 | 32 | 52 | 9 | 496 | 38 |
+| ... sampled: right | 15 of 15 | 14 of 15 | 15 of 15 | 8 of 8 | 15 of 15 | 15 of 15 |
+
+Samples were read in the source by a judge given call and target only, shuffled, not told which side a pair came from. Clojure's two samples short of 15 are one site each that is not decidable (a definition written once per platform in a `.cljc` file). OCaml and Clojure fall in resolved calls because most of what they bound was a name of the standard library or of another module bound to a repository namesake: `Lwt.return` to a local `Make.return` 464 times on vpnkit, `clojure.core`'s `fn` to a library's `fn` macro 360 times on metabase.
+
+## What the judges found
+
+No sampled edge went from right to wrong in any of the six languages.
+- Elixir: 7 of 15 newly bound calls were wrong, each a call written in the `quote` that `Phoenix.Presence` or `Phoenix.Endpoint` injects, bound to the module's own `@callback` declaration. Fixed in this branch (a function marked abstract is a slot others fill, and is no callee); those 7 are unresolved at the final commit.
+- OCaml: the random sample of lost edges was 15 wrong of 15. A scan of all lost edges for "the call's own module path spells the old target" found 185; a judge read 10: 9 right before. Four were a module name two files share with one beside the caller: fixed in this branch, and bound again to the target judged right. 147 such edges remain, 5 of the 6 sampled among them right before.
+- Clojure: 3 of 15 lost edges were right before (a macro taken through `:require-macros`; two functions re-exported by a macro).
+- R: 1 of 15 (a call under a non-function parameter of the callee's name).
+- Robot's one "lost" edge is still bound under an earlier first line.
+
+## Shared-layer changes (each with a test that fails without it)
+
+- A qualifier that goes on into the bound file names a function declared there (`Vfs.Inode.file`: `Vfs` is `vfs.ml`, the function is `Inode.file` in it); a qualifier no binding names is asked of the files imported wholesale. 717 OCaml binds.
+- An import names a macro or a multimethod as it names a function, where the file declares no function of the name. 180 Clojure binds. A variable is not taken: I built that first, and the pre-PR run stopped on the agreement test between the taint pass and the I/O classification that pins knex's `const writeFile = promisify(fs.writeFile)` as unresolved on purpose. A call through an imported variable stays an open stub (66 on metabase, 12 on knex), filed.
+- A function marked abstract (an Erlang `-callback`, an Elixir `@callback`) is no callee.
+- Clojure, Elixir, Erlang, OCaml and R are declared inputs of the linker.
+
+## What must not change
+
+The 22 repositories of the sixteen languages moved earlier: identical in every call-family edge. On the 11 repositories of this batch no edge of another type differs. This repository's own map, typed by the scip pass: self-tree validation and test-only reachability pass, and outside the files this branch changes none of 94,208 resolved Python call edges moved (the gates are re-run at the final commit before this pull request). The recovery linker binds nothing in these six languages, before or after.
+
+## Also in this branch
+
+ADR-0064's batch 5b table is corrected in place: the lister it was built with read a retargeted call on a line holding two calls as a loss and a gain. Go's totals become 524 / 371 / 1,703 (published 604 / 291 / 1,783), Ruby's 100 / 0 / 144. Every judged verdict stands.
+
+## Still wrong or lost, to be filed after the merge (each with its count)
+
+OCaml: 147 path-named losses (a module inside a module of its own name, an `include` of another file's submodule, dune's wrapped libraries); opens in force over part of a file (788). Clojure: a `.cljc` caller of a namespace that is one file per platform (207; a decision is owed); re-exports written with a macro (242); calls inside `defmethod` / `defmacro` / `deftest` bodies still make nothing. Erlang and Elixir: imports injected by `use`; an import in part of a module (58); a stub standing for several calls carries the first one's argument count (74). R: functions passed by name, S3 / S4 dispatch. Robot: `${v}=  Keyword` (935 sites), keywords passed to `Run Keyword If` (259), `[Setup]` / `[Teardown]` make no edge.
+
+## Not checked
+
+No repository outside the 33 was run. The moved edges outside the samples were not read. Counts of causes are the adapters' authors', from their own scripts. The adapters' scoping rules were written from memory: no language manual was at hand (the documentation sites are not on the network allowlist). Confidence values, slices, dead-code and taint output beyond the existing tests were not compared. One run per tree: analysis time is not measured.
