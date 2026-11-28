@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **400** Python modules: 143 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 141 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **68256** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15517, of which 8871 are functions, methods or classes
-- **275739** edges, test code included, by type:
-  - calls: 154612
-  - contains: 63523
-  - imports: 24531
-  - references: 14239
-  - instantiates: 13983
-  - module_attr_ref: 2823
-  - other: 2028
+- **401** Python modules: 143 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 142 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **68652** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15706, of which 8980 are functions, methods or classes
+- **277375** edges, test code included, by type:
+  - calls: 155608
+  - contains: 63903
+  - imports: 24633
+  - references: 14362
+  - instantiates: 14008
+  - module_attr_ref: 2828
+  - other: 2033
 
 ## Package Architecture
 
@@ -276,21 +276,21 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2229.4 | hypergumbo_core/ir.py |
-| `node_text` | function | 1633.9 | hypergumbo_core/analyze/base.py |
+| `Symbol` | class | 2234.2 | hypergumbo_core/ir.py |
+| `node_text` | function | 1654.2 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1290.3 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1038.7 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `Edge.create` | method | 1030.9 | hypergumbo_core/ir.py |
-| `iter_tree` | function | 873.4 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 871.0 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 870.8 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 837.7 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 709.3 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
-| `find_files` | function | 562.2 | hypergumbo_core/discovery.py |
+| `find_files` | function | 566.2 | hypergumbo_core/discovery.py |
 | `FileAnalysis` | class | 556.1 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 490.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 485.9 | hypergumbo_core/analyze/cyclomatic.py |
-| `find_child_by_type` | function | 485.0 | hypergumbo_core/analyze/base.py |
 
 ## Pattern System
 
@@ -691,6 +691,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.noise_filter`**: Default-view noise predicate for the survey pipeline (Phase D).
 - **`hypergumbo_core.overload_arity`**: Choose among same-named callables by the call's argument count.
 - **`hypergumbo_core.overview_rank`**: Order non-source files by how likely they are to explain the project.
+- **`hypergumbo_core.own_file_first`**: A name that several files declare: the caller's own file's, or nobo...
 - **`hypergumbo_core.owner_ancestry`**: A call on an in-repo type it does not define reaches the type's LIB...
 - **`hypergumbo_core.partial_install_warnings`**: Runtime warnings for partial installations (ADR-0010 Item 8).
 - **`hypergumbo_core.pass_clock`**: Per-pass cost clock: a pass's wall time AND its own-thread CPU time.
@@ -1033,8 +1034,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 93a13df68a3e
-  commit_count: 10169
+  commit: 04a87175f4e2
+  commit_count: 10205
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
