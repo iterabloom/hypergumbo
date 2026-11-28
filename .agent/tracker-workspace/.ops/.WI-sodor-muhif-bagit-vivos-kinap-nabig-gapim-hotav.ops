@@ -33,3 +33,10 @@
   clock: 3  # aa06
   nonce: aa06  # aa06
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/graph1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: Kid.go calls inherited self.helper() on lines 5,7,8; the analyzer stub carries call_lines [5,7,8] but the inherited-calls-linker edge Kid.go -> Base.helper carries only line 5 and no call_lines (in-class control self.local() carries call_lines [9,10]). inherited_calls.py:976/1039 dedup unchanged. Premise holds. MECHANISM: inherited_calls dedups by (src,dst) via existing_call_pairs and does not copy the stub edge's call_lines."  # aa06
+- op: discuss  # 0e8a
+  at: '2026-11-28T12:06:53Z'  # 0e8a
+  by: agent  # 0e8a
+  actor: jgstern_agent  # 0e8a
+  clock: 4  # 0e8a
+  nonce: 0e8a  # 0e8a
+  message: "Same mechanism on the stub side, found in ADR-0064 batch 5d (PR #2431): an analyzer merges every call of one NAME in one caller into one stub (call_lines) and the stub carries the FIRST site's facts. (1) Swift: `return .send(.finished)` (an implicit member of Effect) and `store.send(..)` (a TestStore) share a stub; the recovery linker's bind carries the first line, and a blind judge reading that line called 10 of 10 wrong. (2) C++, live repro 2026-11-28: `T* n = new T(1); T a; T b(1);` in one function give ONE instantiates stub with call_lines [12, 13, 14] and argument_count 1; without the `new` line the stub carries argument_count 0 while line 13 passes one argument. Calls with different receivers or different argument counts need their own stub, or the facts must be per line."  # 0e8a

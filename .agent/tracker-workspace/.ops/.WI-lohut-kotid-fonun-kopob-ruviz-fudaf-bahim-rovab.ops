@@ -1,0 +1,21 @@
+- op: create  # e077
+  at: '2026-11-26T04:55:06Z'  # e077
+  by: agent  # e077
+  actor: jgstern_agent  # e077
+  clock: 1  # e077
+  nonce: e077  # e077
+  data:  # e077
+    kind: work_item  # e077
+    title: "Python and the shared lookup: a name declared and imported later, constructions through a file table, a from-import stub named by the original, no fact for a local callee"  # e077
+    status: todo_hard  # e077
+    priority: 3  # e077
+    parent:  # e077
+    tags:  # e077
+    - analysis_quality  # e077
+    - shared_call_resolution  # e077
+    isbefore: []  # e077
+    duplicate_of: []  # e077
+    not_duplicate_of: []  # e077
+    pr_ref:  # e077
+    description: "STATEMENT: the shared layer can express what a Python call says. OBSERVED, four gaps the Python adapter reported and worked around (none built): (1) the file rule gives a name the caller's file both DECLARES and later IMPORTS to the declaration; Python gives it to the later binding. `class Foo(LocalBase)` then `from b import Foo`; `c = Foo(); c.compute()` was bound to LocalBase.compute (an existing test caught it); the adapter now hands such a receiver over untyped, so the call is unresolved. (2) A construction (an `instantiates` stub) is bound through a table of namespaces only: a class reachable only through a star re-export stays unresolved, although a function of the same shape binds. (3) A from-import stub keeps the ORIGINAL name (`from m import f as g; g()` gives a stub named f), and the linker reads the stub's name as the local name: with another binding of `f` in the file it would ask the wrong one. (4) There is no fact for \"the callee is a local value\": a parameter called as a function, `f()()`, `x[0]()`, `(lambda: 1)()` get no stub at all, because the linker would read the name through the file-wide table. How often 1 to 3 occur on real trees was not counted. Also not read by the adapter: sys.path edits inside a function (8 in this repository) or through a call it cannot evaluate, PYTHONPATH, .pth files, setup.cfg / pytest.ini; `import a.b.c` binds `a` and `a.b.c` in the table, not `a.b`; the dotted-suffix lookup still serves edges other than calls (imports, decorators, route handlers, the Django index, the re_exported modifier), so that those did not move. Evidence and method: ~/hypergumbo_lab_notebook/batch5b_11262026/ (python.md, python_RESULTS.md with its Round 2 sections, DESIGN.md log; maps mine_py_19d0a against mine_5b5d; the typed self-maps self/ and self_py/; blind judgments judge/judgments_python.jsonl). Found while moving Python to the shared call resolution (ADR-0064, batch 5b, second part; merged in PR #2430)."  # e077
+    fields: {}  # e077
