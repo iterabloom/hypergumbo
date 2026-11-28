@@ -1,0 +1,22 @@
+- op: create  # b9e9
+  at: '2026-11-28T12:11:15Z'  # b9e9
+  by: agent  # b9e9
+  actor: jgstern_agent  # b9e9
+  clock: 1  # b9e9
+  nonce: b9e9  # b9e9
+  data:  # b9e9
+    kind: work_item  # b9e9
+    title: "Batch 5b's judged table in ADR-0064 was built with a lister that reads a retargeted call as a loss and a gain: re-read it"  # b9e9
+    status: todo_hard  # b9e9
+    priority: 3  # b9e9
+    parent:  # b9e9
+    tags:  # b9e9
+    - shared_call_resolution  # b9e9
+    - analysis_quality  # b9e9
+    - developer_experience  # b9e9
+    isbefore: []  # b9e9
+    duplicate_of: []  # b9e9
+    not_duplicate_of: []  # b9e9
+    pr_ref:  # b9e9
+    description: "WHAT. The moved-edge lister of batches 5a / 5b (lab notebook, batch5b_11262026/mine/pairs.py) calls a site \"changed\" only when its line holds exactly one resolved edge before and after, reads calls and instantiates apart, and lists everything else as lost or gained. A line with two calls, one of which only changes target, lands in both lists. Batch 5d found it: of 15 Scala edges sampled as \"resolved before, not now\", 10 were retargets (7 judged right before, which read as right edges lost).\n\nCONSEQUENCE. ADR-0064's batch 5b table has rows \"resolved before, not now (all)\" and \"... of 15: right before\" (Perl 8, Ruby 0, Lua 1, Go 5) and totals for \"different target\" and \"not resolved before, resolved now\". Some of those lost-and-right edges may be retargets, and the totals are then too high in two rows and too low in one. Batch 5a's section used the adapters' own lists (compare.py), which have a \"renamed sites\" bucket with the same blind spot. NOT RE-READ.\n\nHOW. batch5d_11262026/mine/pairs2.py (pairs by callee name on the line, both edge types) and judge/reclassify.py / final_table.py run on batch 5b's before/ and mine_5b5d/ maps and its key and judgment files: no new judging needed. Then correct the ADR's 5b table in place and say so.\n\nEXPECTED. The 5b table re-stated with the corrected lister, or a sentence that it did not move."  # b9e9
+    fields: {}  # b9e9
