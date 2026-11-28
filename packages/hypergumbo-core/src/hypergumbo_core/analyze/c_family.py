@@ -362,6 +362,18 @@ def _own_function_declarator(node: "tree_sitter.Node") -> Optional["tree_sitter.
     return declarator
 
 
+def c_family_is_static(declaration: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether ``declaration`` (a definition or a declaration node) carries
+    the ``static`` storage-class specifier. What ``static`` means is the
+    caller's to say: internal linkage at file or namespace scope, a class
+    member that takes no ``this``."""
+    return any(
+        child.type == "storage_class_specifier"
+        and source[child.start_byte:child.end_byte].strip() == b"static"
+        for child in declaration.children
+    )
+
+
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
     """The ``parameter_list`` of a function definition or prototype, or None.
 
