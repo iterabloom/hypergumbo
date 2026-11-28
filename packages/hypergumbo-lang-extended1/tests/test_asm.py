@@ -327,7 +327,7 @@ class TestAsmCyclomaticComplexity:
 class TestAsmResolvedBy:
     """``meta["resolved_by"]`` on a resolved ``call`` (audit 0030)."""
 
-    def test_label_found_by_name_is_name(self, temp_repo: Path) -> None:
+    def test_a_label_of_the_callers_own_file_is_same_file(self, temp_repo: Path) -> None:
         (temp_repo / "main.s").write_text("""
 .globl main
 main:
@@ -340,4 +340,4 @@ helper:
         result = analyze_asm(temp_repo)
         calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
         assert len(calls) == 1
-        assert calls[0].meta["resolved_by"] == "name"
+        assert calls[0].meta["resolved_by"] == "same_file"

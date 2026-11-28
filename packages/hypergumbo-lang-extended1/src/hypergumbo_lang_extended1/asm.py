@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
 from hypergumbo_core import resolved_by
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -228,6 +229,12 @@ class AsmAnalyzer(TreeSitterAnalyzer):
 
         return analysis
 
+    def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Any]) -> None:
+        """Register a label under its name, remembering which file defines
+        it: two files that each define a local ``helper`` are not one label
+        (``core.own_file_first``)."""
+        record_declaration(global_symbols, symbol.name, symbol)
+
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str,
@@ -239,10 +246,11 @@ class AsmAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
 
         # Build file_labels list from global_symbols filtered to this rel_path
+        # (by id: the registry holds a declaration under more than one key)
         file_labels: list[tuple[int, Symbol]] = sorted(
-            [(s.span.start_line, s) for s in global_symbols.values()
+            {s.id: (s.span.start_line, s) for s in global_symbols.values()
              if isinstance(s, Symbol) and s.path == rel_path
-             and s.kind == "function" and s.span is not None],
+             and s.kind == "function" and s.span is not None}.values(),
             key=lambda x: x[0],
         )
 
@@ -275,9 +283,12 @@ class AsmAnalyzer(TreeSitterAnalyzer):
             if not caller:
                 continue  # pragma: no cover - defensive
 
-            # Resolve call target
-            target_sym = global_symbols.get(target_name)
-            if isinstance(target_sym, Symbol):
+            # Resolve call target: this file's label of that name; else the
+            # one other file's (``name``: no ``global`` / ``extern`` directive
+            # is read, so nothing scopes it); a label SEVERAL files define and
+            # this one does not is unresolved (``core.own_file_first``).
+            target_sym, _declared = declaration_meant(global_symbols, target_name, rel_path)
+            if target_sym is not None:
                 edges.append(Edge.create(
                     src=caller.id,
                     dst=target_sym.id,
@@ -287,7 +298,10 @@ class AsmAnalyzer(TreeSitterAnalyzer):
                     confidence=0.85,
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
-                    resolved_by=resolved_by.NAME,
+                    resolved_by=(
+                        resolved_by.SAME_FILE if target_sym.path == rel_path
+                        else resolved_by.NAME
+                    ),
                 ))
             else:
                 edges.append(make_unresolved_edge(
