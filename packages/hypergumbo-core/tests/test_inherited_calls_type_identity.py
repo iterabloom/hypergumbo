@@ -572,6 +572,47 @@ def test_a_qualifier_no_binding_names_is_a_module_a_wholesale_import_supplies() 
     assert _ts_link([wanted, decoy, caller], stub, _file_scope()) == []
 
 
+def test_an_import_names_the_declaration_it_calls_whatever_invocable_kind_it_is() -> None:
+    """Clojure ``(:require [app.util :as u :refer [mac]])``; ``(mac x)``,
+    ``(u/pred x)``, ``(u/area s)``: a macro, a ``def``'d var holding a
+    function and a multimethod are called like functions, and the import says
+    which file's. Measured on metabase: 232 edges lost to a lookup that asked
+    for kind ``function`` alone."""
+    macro = _ts("macro", "mac", "app/util.clj")
+    var = _ts("variable", "pred", "app/util.clj", (11, 12))
+    multi = _ts("multimethod", "area", "app/util.clj", (14, 15))
+    decoys = [_ts(kind, name, "other/util.clj") for kind, name in
+              (("macro", "mac"), ("variable", "pred"), ("multimethod", "area"))]
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _file_scope()
+    scope.add_named("app/util.clj", "mac")
+    scope.add_namespace("app/util.clj", "u")
+    for symbols in ([macro, var, multi, *decoys, caller], [caller, *decoys, multi, var, macro]):
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "mac"), scope)
+        assert (edge.dst, edge.meta["resolved_by"]) == (macro.id, "import")
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "pred", qualifier="u"), scope)
+        assert edge.dst == var.id
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "area", qualifier="u"), scope)
+        assert edge.dst == multi.id
+
+
+def test_a_function_of_the_name_answers_before_another_kind_of_declaration() -> None:
+    """One file declares a function ``f`` and a variable ``f``: the function
+    is the callee, as it was before other kinds were asked at all. A type or
+    a method of that name is never asked by this step."""
+    function = _ts("function", "f", "app/util.clj")
+    variable = _ts("variable", "f", "app/util.clj", (11, 12))
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _file_scope()
+    scope.add_named("app/util.clj", "f")
+    for symbols in ([function, variable, caller], [caller, variable, function]):
+        (edge,) = _ts_link(symbols, _ts_stub(caller, "f"), scope)
+        assert edge.dst == function.id
+    cls = _ts("class", "f", "app/util.clj")
+    method = _ts("method", "f", "app/util.clj", (11, 12))
+    assert _ts_link([cls, method, caller], _ts_stub(caller, "f"), scope) == []
+
+
 def test_the_bound_file_must_declare_the_function() -> None:
     """A re-export: the binding names a file that does not declare the name.
     Nothing is bound (the lookup does not follow re-exports)."""

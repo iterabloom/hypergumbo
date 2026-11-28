@@ -1028,9 +1028,9 @@ def _extract_method_short_name(callee_name: str) -> str:
     # the axis for it.
     depends_on=[
         [
-            "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy", "java",
-            "javascript", "kotlin", "lua", "objc", "ocaml", "perl", "php",
-            "python", "r", "ruby", "rust",
+            "clojure", "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy",
+            "java", "javascript", "kotlin", "lua", "objc", "ocaml", "perl",
+            "php", "python", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
             "swift",
@@ -1112,11 +1112,18 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # name: the file, and the directory an import may name instead
     # (``module_keys``). Built only when some file's table names files.
     functions_in_file: dict[tuple[str, str], list[Symbol]] = {}
+    # The other declarations a call can invoke by name (``_INVOKED_BY_NAME_KINDS``),
+    # asked only where the file declares no function of the name.
+    others_in_file: dict[tuple[str, str], list[Symbol]] = {}
     if any(s.module_kind == MODULES_ARE_FILES for s in ctx.import_scopes.values()):
         for s in ctx.symbols:
-            if s.kind == "function":
+            index = (
+                functions_in_file if s.kind == "function"
+                else others_in_file if s.kind in _INVOKED_BY_NAME_KINDS else None
+            )
+            if index is not None:
                 for module in module_keys(s.path):
-                    functions_in_file.setdefault((module, s.name), []).append(s)
+                    index.setdefault((module, s.name), []).append(s)
 
     # Functions by short name, and the constructions already bound, for a
     # declaration named by a bare call or a ``new`` (``_declaration_named``).
@@ -1223,6 +1230,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             imported = _imported_function(
                 stub_callee_name(edge) or "", qualifier, scope,
                 functions_in_file, src_lang, ctx.import_scopes,
+            ) or _imported_function(
+                stub_callee_name(edge) or "", qualifier, scope,
+                others_in_file, src_lang, ctx.import_scopes,
             )
             if imported is not None:
                 if (edge.src, imported.id) not in existing_call_pairs:
@@ -1497,6 +1507,16 @@ def _imported_function(
                 and f not in found
             ]
     return found[0] if len(found) == 1 else None
+
+
+#: Declarations, other than a function, that a call invokes by their name
+#: in a language whose imports name files: a macro and a multimethod are
+#: called like functions, and a variable is called through the function it
+#: holds (Clojure ``(def pred (complement nil?))``, ``(pred x)``). The
+#: import says which file's declaration the name is; this step does not ask
+#: what the variable holds. A function of the name in that file answers
+#: first; a type or a method is never asked here.
+_INVOKED_BY_NAME_KINDS = ("macro", "multimethod", "variable")
 
 
 def _asked_through_a_qualifier(
