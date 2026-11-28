@@ -1,0 +1,21 @@
+- op: create  # 629a
+  at: '2026-11-28T12:11:28Z'  # 629a
+  by: agent  # 629a
+  actor: jgstern_agent  # 629a
+  clock: 1  # 629a
+  nonce: 629a  # 629a
+  data:  # 629a
+    kind: work_item  # 629a
+    title: "groovy: a value typed by a method's declared return type is not typed; a script's class has no symbol; the grammar loses the class on gradle test sources"  # 629a
+    status: todo_hard  # 629a
+    priority: 3  # 629a
+    parent:  # 629a
+    tags:  # 629a
+    - shared_call_resolution  # 629a
+    - analysis_quality  # 629a
+    isbefore: []  # 629a
+    duplicate_of: []  # 629a
+    not_duplicate_of: []  # 629a
+    pr_ref:  # 629a
+    description: "What the Groovy adapter of ADR-0064 batch 5d (PR #2431) leaves:\n\n1. RESIDUAL OF WI-tiluh. `def db = get_db(); db.execute()` with `static Conn get_db()`: the call is unresolved (it was bound by a guess; WI-tiluh's EXPECTED asks that it name Conn.execute). The analyzer types a local from `new T()` and from a declared type, not from the declared return type of the method that initialises it. Fixture: test_call_resolution_matrix.py, Groovy row, cell `var` = unresolved in both layouts.\n2. NO SYMBOL FOR A SCRIPT'S CLASS. A Groovy script's top-level code is the body of an implicit class; calls there are anchored on the file (7 new file nodes on the two trees).\n3. ENUM METHODS WITHOUT `;` get the script class's name.\n4. THE GRAMMAR LOSES THE CLASS on gradle's Spock sources: 1,256 of the 1,533 new call stubs on gradle platforms/jvm/testing-jvm are anchored on the file because the enclosing class did not parse.\n5. A blind judge found 9 base binds of `resultsFor(..)` on a FIELD INITIALISER line (`private testResults = resultsFor()`), which the base read as a declaration: gone now; the trait method that is the real callee (VerifiesGenericTestReportResults.resultsFor) is in another platform's test fixtures (platforms/software/testing-base), outside the analysed tree.\n\nEXPECTED. (1) the fixture cell `var` reads `right` for Groovy. (2) to (4): a count each on a second Groovy tree before a fix."  # 629a
+    fields: {}  # 629a
