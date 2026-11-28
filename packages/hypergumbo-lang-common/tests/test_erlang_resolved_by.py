@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""``resolved_by`` on Erlang's call edges (audit 0030, WI-hirol).
+"""``resolved_by`` on Erlang's call edges (audit 0030, WI-hirol; ADR-0064).
 
-One fixture per route: a local ``g()`` found in the file's name/arity table
-is ``same_module`` (an Erlang file is exactly one module); ``b:h()`` found
-under the module the call site writes is ``qualified``; a bare ``h()`` the
-file does not define falls to the run-wide resolver and takes the lookup's
-value (``name``). A remote call to a module the tree does not define
-(``lists:reverse``) and an expanded ``?LOG_*`` macro end on synthetic
-external nodes and carry no mark.
+One fixture per route of the ANALYZER: a local ``g()`` found in the file's
+name/arity table is ``same_module`` (an Erlang file is exactly one module).
+``b:h()`` and a bare ``h()`` the file does not define are no longer the
+analyzer's: they go out as unresolved stubs (``qualifier="b"`` for the first,
+no fact for the second) and the shared linker decides through the file's
+table (``test_erlang_call_facts.py``). A remote call to a module the tree does
+not define (``lists:reverse``) and an expanded ``?LOG_*`` macro end on
+synthetic external nodes and carry no mark.
 """
 from pathlib import Path
 
@@ -35,7 +36,7 @@ def test_erlang_routes(tmp_path: Path) -> None:
     assert marks == sorted([
         (None, "logger", None),
         ("local", "src/a.erl", "same_module"),
-        ("local", "src/b.erl", "name"),
+        ("local", "external", None),
         ("remote", "lists", None),
-        ("remote", "src/b.erl", "qualified"),
+        ("remote", "b", None),
     ], key=str)
