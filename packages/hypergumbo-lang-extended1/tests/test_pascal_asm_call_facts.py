@@ -79,3 +79,40 @@ def test_an_asm_label_one_other_file_defines_keeps_its_name_bind(tmp_path: Path)
     (tmp_path / "lib.s").write_text(_ASM.format(entry="one"))
     (tmp_path / "m.s").write_text(_ASM_USER)
     assert _calls(analyze_asm(tmp_path))["m.s"] == ("lib.s", "name")
+
+
+def test_an_asm_local_label_a_file_defines_twice_is_nobodys(tmp_path: Path) -> None:
+    """A label written with a leading dot is local to the function above it
+    (NASM), and one file defines ``.main1`` under several functions. Which one
+    a ``call .main1`` means depends on the enclosing function, which the
+    analyzer does not model (``cglobal`` is a macro, not a label): the call
+    is unresolved. It was bound to the LAST ``.main1`` of the file: a blind
+    judge found 4 of 15 new assembly edges on ffmpeg wrong this way.
+    (The names carry a digit on purpose: the grammar reads a dotted name of
+    letters only as a directive word, and the analyzer makes no symbol of
+    such a label at all, which is filed.)"""
+    (tmp_path / "a.asm").write_text(
+        "first:\n    call .main1\n    ret\n.main1:\n    ret\n"
+        "second:\n    call .main1\n    ret\n.main1:\n    ret\n"
+    )
+    result = analyze_asm(tmp_path)
+    calls = [e for e in result.edges if e.edge_type == "calls"]
+    assert len(calls) == 2
+    assert [e.is_resolved for e in calls] == [False, False]
+
+
+def test_an_asm_local_label_defined_once_in_the_file_is_bound(tmp_path: Path) -> None:
+    """Control of the test above."""
+    (tmp_path / "a.asm").write_text("first:\n    call .main1\n    ret\n.main1:\n    ret\n")
+    (call,) = [e for e in analyze_asm(tmp_path).edges if e.edge_type == "calls"]
+    assert call.is_resolved and call.meta["resolved_by"] == "same_file"
+
+
+def test_an_asm_local_label_of_another_file_is_never_the_callee(tmp_path: Path) -> None:
+    """``call .helper2`` where only ANOTHER file defines ``.helper2``: a
+    dot-local label is not visible outside its file (NASM's local labels,
+    GAS's ``.L`` labels), so the call is unresolved. (2 of 15 judged.)"""
+    (tmp_path / "lib.asm").write_text("entry:\n    ret\n.helper2:\n    ret\n")
+    (tmp_path / "m.asm").write_text("go:\n    call .helper2\n    ret\n")
+    (call,) = [e for e in analyze_asm(tmp_path).edges if e.edge_type == "calls"]
+    assert not call.is_resolved

@@ -48,3 +48,16 @@ def test_a_second_declaration_in_one_file_replaces_the_first() -> None:
     record_declaration(registry, "f", second)
     assert declaration_meant(registry, "f", "a.tcl") == (second, True)
     assert declaration_meant(registry, "f", "b.tcl") == (second, True)
+
+
+def test_a_language_where_a_second_declaration_in_one_file_does_not_replace_the_first() -> None:
+    """Assembly: two local labels of one name in one file belong to two
+    functions. With ``later_in_file_replaces=False`` a call from that file
+    is settled by nobody, and another file gets nothing either."""
+    registry: dict[str, Symbol] = {}
+    first, second = _proc(".main", "a.asm", 4), _proc(".main", "a.asm", 9)
+    record_declaration(registry, ".main", first, later_in_file_replaces=False)
+    assert declaration_meant(registry, ".main", "a.asm") == (first, True)
+    record_declaration(registry, ".main", second, later_in_file_replaces=False)
+    assert declaration_meant(registry, ".main", "a.asm") == (None, True)
+    assert declaration_meant(registry, ".main", "b.asm") == (None, True)

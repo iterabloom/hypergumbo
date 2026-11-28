@@ -232,8 +232,10 @@ class AsmAnalyzer(TreeSitterAnalyzer):
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Any]) -> None:
         """Register a label under its name, remembering which file defines
         it: two files that each define a local ``helper`` are not one label
-        (``core.own_file_first``)."""
-        record_declaration(global_symbols, symbol.name, symbol)
+        (``core.own_file_first``). A file that defines one name twice does so
+        under two functions (NASM's ``.loop`` belongs to the label above
+        it), and the later one does not replace the earlier."""
+        record_declaration(global_symbols, symbol.name, symbol, later_in_file_replaces=False)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -287,8 +289,15 @@ class AsmAnalyzer(TreeSitterAnalyzer):
             # one other file's (``name``: no ``global`` / ``extern`` directive
             # is read, so nothing scopes it); a label SEVERAL files define and
             # this one does not is unresolved (``core.own_file_first``).
+            # A local label (``.loop``, ``1:``) is not visible outside its
+            # file, and inside it belongs to one function: one this file
+            # defines twice is settled by the enclosing function, which is
+            # not modelled (``cglobal`` is a macro, not a label), so it is
+            # unresolved.
             target_sym, _declared = declaration_meant(global_symbols, target_name, rel_path)
-            if target_sym is not None:
+            if target_sym is not None and (
+                target_sym.path == rel_path or not _is_local_label(target_name)
+            ):
                 edges.append(Edge.create(
                     src=caller.id,
                     dst=target_sym.id,
