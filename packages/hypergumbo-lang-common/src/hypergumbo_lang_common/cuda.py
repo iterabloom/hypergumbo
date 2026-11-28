@@ -10,6 +10,12 @@ This analyzer uses tree-sitter to parse CUDA files and extract:
 - CUDA API calls: a callee no file of the run defines (``cudaMalloc``,
   ``sqrtf``) is the ``make_unresolved_edge`` stand-in
   ``cuda:external:0-0:<name>:unresolved``
+- Which function a called name means (``hypergumbo_core.own_file_first``,
+  ADR-0064): the calling file's own definition; else the one other file that
+  defines the name (marked ``name``); a name several files define and the
+  caller's does not is the unresolved stand-in too. Names are looked up as
+  written. NOT READ: ``#include``, internal linkage (``static``, an unnamed
+  namespace), and the qualifier of a member's name.
 
 If tree-sitter-cuda is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -78,8 +84,10 @@ import hashlib
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.axis_meta_keys import write_meta_key
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, declared_arity, declared_arity_stable_id,
 )
@@ -342,14 +350,18 @@ def _extract_cuda_edges(
     source: bytes,
     edges: list[Edge],
     file_symbols: list[Symbol],
-    resolver: NameResolver,
+    global_symbols: dict[str, Symbol],
     *,
+    rel_path: str,
     run_id: str,
     file_anchor: Symbol,
 ) -> None:
     """Extract edges from CUDA AST tree (pass 2).
 
-    Uses NameResolver for callee resolution to enable cross-file symbol lookup.
+    The callee is the function the name means from this file
+    (``own_file_first``, ADR-0064): the file's own definition; a name several
+    files define and this one does not is the unresolved stand-in; a name one
+    other file defines is bound and marked ``name``. No ``#include`` is read.
     The caller is the enclosing ``function_definition``'s symbol, found by its
     POSITION in ``file_symbols`` (INV-midag): a name-keyed lookup would draw
     every call in one of two same-named definitions (an ``#ifdef`` pair, a
@@ -364,7 +376,8 @@ def _extract_cuda_edges(
         source: Source file bytes
         edges: List to append edges to
         file_symbols: Every symbol of this file (``file_symbols()``)
-        resolver: NameResolver for callee resolution
+        global_symbols: The run's functions, as ``register_symbol`` records them
+        rel_path: This file's path, as its symbols carry it
         run_id: The run's execution id
         file_anchor: The file's anchor symbol (``file_anchor_symbol``)
     """
@@ -399,30 +412,33 @@ def _extract_cuda_edges(
                 # module (test_call_anchor_gate_common::_CALLS).
                 start_line = node.start_point[0] + 1
 
-                # Use resolver for callee resolution
-                lookup_result = resolver.lookup(called_name.lower())
-                # ADR-0039 ruling 6: resolver match quality interpolates in the
-                # pathway band; an external target derives the unresolved base
-                # (ADR-0037).
+                callee, _declared = declaration_meant(global_symbols, called_name, rel_path)
+                # ADR-0039 ruling 6: a bound callee is an exact match, the top
+                # of the pathway band; an external target derives the
+                # unresolved base (ADR-0037).
                 launch_meta = {
                     "framework_dispatch": "cuda_kernel_launch",
                     "mechanism": "kernel_launch",
                 } if is_kernel_launch else None
-                if lookup_result.found and lookup_result.symbol:
+                if callee is not None:
                     edge = Edge.create(
                         src=caller.id,
-                        dst=lookup_result.symbol.id,
+                        dst=callee.id,
                         edge_type="calls",
                         line=start_line,
-                        resolution_score=lookup_result.confidence,
+                        resolution_score=1.0,
                         origin=PASS_ID,
                         evidence_type="ast_call_direct",
                         meta=launch_meta,
                         origin_run_id=run_id,
-                        resolved_by=lookup_result.resolved_by,
+                        resolved_by=(
+                            resolved_by.SAME_FILE if callee.path == rel_path
+                            else resolved_by.NAME
+                        ),
                     )
                 else:
-                    # A function no file here defines (the CUDA API, libc):
+                    # A function no file here defines (the CUDA API, libc), or
+                    # one several files define and this one does not:
                     # the fleet's stand-in, not a hand-built four-slot string.
                     edge = make_unresolved_edge(
                         "cuda", caller.id, called_name, start_line, PASS_ID, run_id,
@@ -450,8 +466,9 @@ class CudaAnalyzer(TreeSitterAnalyzer):
         symbol: Symbol,
         global_symbols: dict[str, Symbol],
     ) -> None:
-        """Register symbol with case-insensitive lookup key."""
-        global_symbols[symbol.name.lower()] = symbol
+        """Record a function under its name as written (CUDA C++ is
+        case-sensitive), for ``own_file_first``'s question."""
+        record_declaration(global_symbols, symbol.name, symbol)
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -479,7 +496,7 @@ class CudaAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         _extract_cuda_edges(
             tree.root_node, source, edges, self.file_symbols(local_symbols),
-            resolver, run_id=run.execution_id,
+            global_symbols, rel_path=rel_path, run_id=run.execution_id,
             file_anchor=file_anchor_symbol("cuda", rel_path, PASS_ID, run.execution_id),
         )
         return edges
