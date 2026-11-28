@@ -103,7 +103,7 @@ What the measurements require of these pieces, beyond the sketch: a type is iden
 ### Rollout (owner: "plan carefully how to reduce the number of PRs and economize on CI and local test time")
 
 - **Step 4, the pilot: one language per family on one branch.** Rust (paths, traits), C# (declared names), JavaScript and TypeScript (paths, a module linker). The shared layer is what those three need in common: nothing enters it that fewer than two of them use, and nothing is written in two adapters that could be written once.
-- **Step 5, batches**, one PR each, one commit per language: 5a java, kotlin, php; 5b python, ruby, go, lua, perl; 5d groovy, scala, cpp, swift, objc (a batch 5c, the stable-id bump, was planned before it and is not needed: ruling 7); 5e lang-common; 5f lang-extended1 (5e and 5f move only the analyzers the probe lists show guessing: WI-bujih, WI-giroz).
+- **Step 5, batches**, one PR each, one commit per language: 5a java, kotlin, php; 5b python, ruby, go, lua, perl; 5d groovy, scala, cpp, swift, objc (a batch 5c, the stable-id bump, was planned before it and is not needed: ruling 7); 5e lang-common; 5f lang-extended1 (5e and 5f move only the analyzers the probe lists show guessing: WI-bujih, WI-giroz); 5g C, CUDA and GLSL, which no batch of the plan held (its section says why).
 - **Gates for every rollout PR.** Its languages' rows of the fixture in both layouts, cells and marks; the pared before/after on real repositories; a scoreboard in the PR description (the matrix, edges by mark, net lines per analyzer). A language's commit deletes what the pass replaced: a language that only adds is a duplication. A language that is not green is pulled from the batch. A rollout PR that needs a change in the shared core stops: that is a decision of its own (batch 5a needed seven; its section says what the rule became).
 - **Folding the older spellings** of "how was the target chosen" (audit 0030: receiver-flavoured `evidence_type` values, `resolution_quality`, the outcome half of `receiver`) happens per language in its batch (WI-gilip), under O3 below. Until then they are pinned shrink-only.
 
@@ -412,6 +412,52 @@ No table is handed over and no stub fact is new: these three bind on their own l
 
 **What the rollout rules become.** A rule written for one analyzer and needed by a second and a third moves to one place before the second copy is written (`own_file_first`: Tcl first, then Pascal and assembly through it). And the judge's sample is read against the maps before it is counted: all five of assembly's "right losses" were a caller re-attributed, not an edge lost.
 
+## What batch 5g built and measured (C, CUDA, GLSL; the Lua FFI linker)
+
+Maps of 20 repositories (redis' src, tmux, zstd, hiredis, redis' test modules, libzmq, swift-nio and whisper's Ruby bindings for C; whisper's ggml-cuda and pytorch's native cuda; whisper's Vulkan shaders; nine others as canaries) before (dev 1f351b017) and after (the batch branch at 41236e91a).
+
+**Why a batch the plan did not list.** The plan's batches end at lang-extended1, and C is in none of them. A probe of the 20 repositories found C binding ALL of its 33,730 resolved calls by a name looked up among every function of the run, the first `.c` file read winning. It also found what batch 5e's probe had missed: its 11 repositories held no CUDA, GLSL, Haskell or Elm, though the 51-repository set does. Resolved calls marked `name`, and how many of them are on a name several functions hold: CUDA 2,317 and 503, Haskell 621 and 121, GLSL 403 and 248, Elm 393 and 43, Bash 354 and 27.
+
+**What C's own rule would do, measured before it was built** (each of the 33,730 classed against the file's own definitions and its include closure): 13,208 already go to the caller's own file; 17,577 to the one definition of the repository; 942 to the one definition in a file the caller's includes reach; 733 to ANOTHER file's function although the caller's own file defines the name (redis' test modules, each its own shared object; zstd's example programs: wrong by C's rule); 730 are on a name several files define and the caller's does not; the rest are 473 bound by a linker to another language's function (below), 59 to a prototype nothing defines and 7 with two definitions in reach. A heuristic for the last group ("the one definer that shares a declaring header with the caller") was measured and not built: right on redis (77 retargets of `mstime` and `ustime` from quicklist.c's `static` test copies to server.c), wrong on zstd (104, to a legacy file's private copy of a function whose true definition is in a header). What settles `mstime` without a heuristic is linkage: a `static` function of another file is no candidate.
+
+**The rule** (`c.py`, `_CNames`; one lookup for the seven sites that turn a name into a function: a call, a pointer variable's held function, a callback argument, `&f`, a dispatch-table entry):
+1. the file's own definition (`same_file`);
+2. the one definition in a file its includes reach (`import`): a header's `static inline`, a `.c` file included as text; two such are alternatives the build picks from, and no bind;
+3. the one definition another file can link to (`name`: nothing scoped it; this is the single-holder bind O1 asks about); a `static` function of another file is not one;
+4. otherwise unresolved.
+A prototype is asked the same way, and only for a name nothing defines. The registry holds functions only: a call of a type's name had bound a struct or typedef.
+
+CUDA and GLSL take batch 5f's rule as it is (`own_file_first`): the caller's own file's definition, the one other file that defines the name, or nothing. Both had lowercased every name before the lookup; both languages are case-sensitive. A CUDA call through a receiver (`pool.alloc(n)`) is a member of the receiver's type, which is not read: the file gives no preference, and the name is bound only when one function of the run holds it.
+
+**What the shared layer gained, and nothing else:** `own_file_first.record_declaration(seen_from_other_files=False)` for internal linkage, `declaration_in(registry, key, path)` for "which of the files I can see declares it", and `declaration_meant(.., None)` for a caller whose file is no evidence. `include_closure.reached` lists the files a translation unit includes; `visible_macros` had a second copy of that walk and uses it now. `c_family_is_static` is the C++ adapter's reader of `static`, moved to where C can use it.
+
+**A linker that undid the refusal** (found by the first arm, fixed in the batch). The Lua FFI linker's second phase read every unresolved edge of every language and bound it to a C or C++ function of that name, the lowest id when several hold it, labelled an FFI bridge. On zstd, which holds no Lua, it had been binding 448 C calls, 187 C++, 30 Python and one shell command (`split`); when `c.py` began to refuse, it bound 481 of the refusals right back. It reads Lua callers only now.
+
+**Result, resolved `calls` before and after:** C 33,730 and 32,732 (`name` 33,282 and the linker's 448, to `same_file` 13,948, `name` 17,798, `import` 986); CUDA 2,317 and 2,190 (`same_file` 1,145, `name` 1,045); GLSL 403 and 217 (`same_file` 101, `name` 116). No node has another id, stable id, name or kind. One declared node is gone: a dispatch-table variable of zstd, which is a node only while it holds a known function, and whose one entry is a name five files define. 101 placeholder nodes of newly unresolved calls are new. Other edge types of C: 5 `dispatches_to` gone and 4 new (zstd's legacy tables reach their own file's functions), 18 `references` gone and 6 new (redis: a variable named `error` had referenced a function of that name in another file). Every other language of the 20 repositories: identical, but for the linker's edges above.
+
+**What moved, as judged** (two judges given call and target only, shuffled, not told which side a pair came from; 15 per row unless fewer exist):
+
+| | C | CUDA | GLSL |
+|---|---|---|---|
+| resolved before, not now (all) | 551 | 129 | 186 |
+| ... of 15: right before | 0 | 1 | 0 |
+| ... no such call on the line | 0 | 5 | 0 |
+| different target (all) | 817 | 49 | 37 |
+| ... of 15: wrong before, right now | 15 | 11 | 13 |
+| ... not decidable now | 0 | 2 | 2 |
+| ... right before, wrong now | 0 | 1 (now unresolved) | 0 |
+| not resolved before, resolved now (all) | 1 | 2 | 0 |
+| ... right | 0 of 1 | 2 of 2 | |
+
+- C: 738 of the 817 retargets go to the function the caller's own file defines; 79 go from one other file's function to another's (78 on redis, `mstime` among them: the `static` copy is no candidate now). The one new bind is wrong: a struct TAG passed as a macro argument at file scope (tmux's `RB_GENERATE_STATIC(.., options_array_item, ..)`) is read as the file's function of that name. Before, the struct sat on that registry key and nothing was drawn.
+- CUDA: the judge found the receiver rule above. Two sampled retargets were `x.alloc(..)` given to the caller's own file's `alloc`, a member of another class; one of them had been right. Built in the batch: both are unresolved at the final commit, so that one right edge is lost. Five of the 15 lost "calls" were no call of the target at all (three are `WARP_SHFL_DOWN` in capitals, which had been bound to `warp_shfl_down`). The one right loss is a function of an included `.cuh` that another `.cu` also defines as `static`: includes and linkage are not read for CUDA.
+- GLSL: 51 of the 186 lost binds were a builtin (`max`, `exp`) bound to a user function `Max` or `Exp`. The two undecidable retargets are eight `#if` alternatives of one name in the caller's own file.
+- The linker's edges, read apart: of 10 of its 448 C binds, 9 were RIGHT (a C file calling a function defined in a header; in a tree that also holds C++ the C++ analyzer owns the headers, so `c.py` cannot see their functions); of 15 of its 187 C++ binds, 4 were right. So about 400 right C edges on zstd are unresolved now. The route that would bind them with evidence exists (a file scope whose wildcards are the include closure, read by `inherited_calls`), and needs C and C++ to be one call language there, which changes how every C++ call is asked: not built in a rollout batch, filed with these counts.
+
+**Not moved.** Haskell (93 calls on a name several files define) and Elm (39): a qualified call needs the import table, and an own-file rule alone would give `Q.f` to the caller's own `f`. Bash (27): a miss is classified as an external program launch, an I/O boundary, so refusing needs the `source` graph first. D: 8. Each is filed with its count.
+
+**What the rollout rules become.** An analyzer's refusal is checked against every pass that reads unresolved edges, not only against the analyzer's own output: the first arm's totals looked right while a linker was rebinding 481 refusals. And a probe is run on every repository of the full set that holds the package's languages, not on a chosen eleven.
+
 ## Open for the owner
 
 **O1. What a name-only bind becomes** (ruling 4's "then decide"). The sample: with several holders of the name, 57 wrong of 120; with one holder, 10 wrong of 96, nine of the ten being calls that leave the repository.
@@ -424,6 +470,7 @@ No table is handed over and no stub fact is new: these three bind on their own l
 - *Measured by batch 5d:* on for Swift (12 right, 3 wrong of 15 binds read by a blind judge: two enum cases built through an implicit member and bound to the one function of that name, one library method; 425 binds on two repositories) and off for C++ (measured on: 11 right of 15), Scala, Groovy and Objective-C (nothing for it to bind). Swift and Lua stand at 12 of 15 with the step on, Go at 12 of 15 with it off: the owner is asked where the line is.
 - *Measured by batch 5e:* off for OCaml, R, Robot, Clojure, Erlang and Elixir: none of the six screens its language's library, and it was not measured on. What they bound by name alone before (OCaml 8,299 of 9,172 resolved calls, Robot 2,091 of 2,091, R 843 of 843, Clojure 4,218, Erlang 112) is now bound on the language's rule or left open.
 - *Measured by batch 5f:* thirteen analyzers of lang-extended1 bind by name and have no repository at hand to measure on (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V); Jsonnet and D were measured (33 of 88 and 34 of 84 name binds on a name several declarations hold) and not moved. For all fifteen, (a) applied in the shared resolver is the only step that does not need a repository per language.
+- *Measured by batch 5g:* C keeps 17,798 binds on a name one function of the repository holds, in a file the caller's includes do not reach (of 32,732 resolved calls on eight repositories); CUDA 1,045 and GLSL 116. None was sampled apart: the judges read what MOVED. No screen of the C library is consulted for them beyond the existing rule that an included header's declaration outranks another file's definition.
 - Whether (a) is applied in one PR across all analyzers (a refusal in the shared lookup; it moves about 20,000 edges at once, before any language has the pass to win them back) or per language in its batch is part of this decision. Recommended: per batch, so that each language's edges move once.
 
 **O2. `resolved_by`: a field of `Edge`, or the `meta` key it is today.** ADR-0024's fold-residue rule 3 promotes a key written by two or more producer modules to a field; this one is written by about 90. `call_construct`, written by 25, was left in `meta`. Every creation site passes it as a keyword to `Edge.create`, so no producer changes either way; the schema does (a field is an addition: patch under the 0.x rule). Recommended: a field, in the step 4 PR, when the first reader (the magnet detector, WI-topit) starts to depend on it.
