@@ -35,3 +35,18 @@
   clock: 3  # c58d
   nonce: c58d  # c58d
   message: "Fixture, PR #2394: a new cell of this item. The qualified call ::helper() (column qual) is order:right/decoy, mark name, in both layouts: the decoy it can bind is a static function of another .cpp file. GUESSES maps (cpp, qual) to this item."  # c58d
+- op: update  # 6916
+  at: '2026-11-28T12:07:47Z'  # 6916
+  by: agent  # 6916
+  actor: jgstern_agent  # 6916
+  clock: 4  # 6916
+  nonce: '6916'  # 6916
+  set:  # 6916
+    status: done  # 6916
+- op: discuss  # ef32
+  at: '2026-11-28T12:07:47Z'  # ef32
+  by: agent  # ef32
+  actor: jgstern_agent  # ef32
+  clock: 5  # ef32
+  nonce: ef32  # ef32
+  message: "Fixed in PR #2431 (ADR-0064 batch 5d, C++ adapter). Root cause: the analyzer bound a bare call by a run-wide name table, first candidate wins. Now a function with internal linkage is named after its file (a static function, an unnamed namespace) and the shared lookup binds a bare call through the caller's namespaces, its own file first.\nEVIDENCE (the item's own measurement, the call-resolution fixture, re-run 2026-11-28 on dev b36cfb7a8): test_call_resolution_matrix.py, C++ row in BOTH layouts: import = right, qual = right (it was order:right/decoy); the test runs every arm (decoy declared before and after, names swapped) and passes; the table GUESSES holds no C++ entry.\nNOT ASSERTED: the general claim. The item's own NOT CHECKED list stands unread: C, a helper in an anonymous namespace, a helper in a named namespace (the adapter's tests cover an unnamed namespace and a namespace-scope static; C shares the code and tmux did not move in any node or edge)."  # ef32

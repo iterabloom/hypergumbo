@@ -27,3 +27,10 @@
   clock: 2  # b6ed
   nonce: b6ed  # b6ed
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs2/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: re-ran the filed fixture through hypergumbo survey. All three shapes reproduce: Box<Int>(value:1) emits no edge at all; Outer.Inner(a:1) -> swift:external:0-0:Inner (receiver_type_hint Outer, call_construct method) though Outer.Inner.init exists; Derived(key:1) -> Derived:class, not Base.init. swift.py changed since filing (7b57c9137c meta keys, 6b74ccd833 docs) but constructor_expression is still read only by the receiver-typing walker (swift.py ~L1971). Side note: the same fixture emits contains edges both Outer->Inner and Inner->Outer. MECHANISM: swift edge pass reads call_expression only (constructor_expression ignored); navigation construction left unresolved; inherited init not walked. SHARES MECHANISM WITH: WI-jipij."  # b6ed
+- op: discuss  # e236
+  at: '2026-11-28T12:07:47Z'  # e236
+  by: agent  # e236
+  actor: jgstern_agent  # e236
+  clock: 3  # e236
+  nonce: e236  # e236
+  message: "ADR-0064 batch 5d (PR #2431) changes where a Swift construction lands: a type the file declares in view keeps the analyzer's bind with the initialiser chosen by labels; a construction of ANOTHER file's type is a bare call the shared lookup binds to the TYPE (1,727 sites on swift-composable-architecture + Alamofire that had landed on an initialiser), because the shared layer carries no labels. Choosing the initialiser there needs the call's labels as a stub fact and initialisers in the method index (`super.init` to another file's superclass: 10 lost)."  # e236

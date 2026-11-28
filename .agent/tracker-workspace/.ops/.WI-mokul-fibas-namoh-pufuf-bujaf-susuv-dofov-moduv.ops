@@ -35,3 +35,18 @@
   clock: 3  # 1dc9
   nonce: 1dc9  # 1dc9
   message: "Fixture, PR #2394, second layout (one class per file): all eight guesses of this item are unresolved across files. The per-file selector table is the only route that binds; across files Objective-C resolves no method call, a constructed receiver included."  # 1dc9
+- op: update  # 207d
+  at: '2026-11-28T12:07:49Z'  # 207d
+  by: agent  # 207d
+  actor: jgstern_agent  # 207d
+  clock: 4  # 207d
+  nonce: 207d  # 207d
+  set:  # 207d
+    status: done  # 207d
+- op: discuss  # b0ec
+  at: '2026-11-28T12:07:49Z'  # b0ec
+  by: agent  # b0ec
+  actor: jgstern_agent  # b0ec
+  clock: 5  # b0ec
+  nonce: b0ec  # b0ec
+  message: "Fixed in PR #2431 (ADR-0064 batch 5d, Objective-C adapter). Root cause: a send was bound by its selector alone, first in the file, then anywhere. Both lookups are deleted; a send goes out with enclosing_class / super_receiver / qualifier / receiver_type_hint and the shared linkers bind it on the receiver's class.\nEVIDENCE (the fixture, re-run 2026-11-28 on dev b36cfb7a8): Objective-C row. One class per file: var, chain, ctor right; inherited bound to the right class's method through its @interface declaration; the two `id` receivers unresolved. One file: the four typed shapes are bound to the right class's method, through its @interface declaration (the cell `?`: the declaration's span shows no digit). No cell depends on declaration order. On AFNetworking and CocoaLumberjack: resolved 1,227 to 1,837; a blind judge read 15 retargeted sites (15 right now, 6 wrong before) and 15 new ones (15 right).\nRESIDUAL, filed separately: a bind that lands on the @interface declaration where the definition is in the same file or reached through an ancestor (226 of the linker's 1,035 binds on the two trees); `helper()` called from a method emits no edge (WI-rivin, as the item says)."  # b0ec
