@@ -29,6 +29,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Resolved call edges change in 28 languages**: fewer binds by name alone, more through types and imports (ADR-0064). Assembly, C, C#, C++, Clojure, CUDA, Elixir, Erlang, GLSL, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Pascal, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift, Tcl.
 - **A C call binds its own file's function first**, then an included one.
 - **The Lua FFI linker reads Lua callers only.**
+- **Go modules below the repository root resolve their imports.**
+- **Calls in googletest fixture tests reach the fixture's methods.**
+- **Workspace packages with built entries resolve to their source.**
+- **A call is not bound through a guessed base type.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
