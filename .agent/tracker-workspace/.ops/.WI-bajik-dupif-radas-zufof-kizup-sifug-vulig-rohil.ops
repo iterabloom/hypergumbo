@@ -1,0 +1,22 @@
+- op: create  # 46e4
+  at: '2026-11-28T12:10:18Z'  # 46e4
+  by: agent  # 46e4
+  actor: jgstern_agent  # 46e4
+  clock: 1  # 46e4
+  nonce: '46e4'  # 46e4
+  data:  # 46e4
+    kind: work_item  # 46e4
+    title: "A construction is bound to the type, never to the constructor it selects (C++, Swift, Scala `new`)"  # 46e4
+    status: todo_hard  # 46e4
+    priority: 2  # 46e4
+    parent:  # 46e4
+    tags:  # 46e4
+    - shared_call_resolution  # 46e4
+    - infrastructure_linkers  # 46e4
+    - analysis_quality  # 46e4
+    isbefore: []  # 46e4
+    duplicate_of: []  # 46e4
+    not_duplicate_of: []  # 46e4
+    pr_ref:  # 46e4
+    description: "WHAT. The shared lookup binds an `instantiates` stub, and a bare call that names a type (Kotlin, Swift, Scala), to the TYPE's declaration. The constructor or initialiser that runs is a declared function with a body, and no edge reaches it, so a slice from the caller stops at the type.\n\nMEASURED (ADR-0064 batch 5d, PR #2431). Swift: 1,727 construction sites on swift-composable-architecture + Alamofire landed on an initialiser chosen by labels when the analyzer bound them itself; they land on the type now (the shared layer carries no labels). C++: 626 resolved instantiates on libzmq + grpc/src/cpp, each to the class; the base analyzer had bound 2 judged sites to the constructor. Scala: built in the batch for the companion object's `apply` only (a bare `Name(x)` reaches the object's apply member when it declares one).\n\nWHAT IT TAKES. Constructors and initialisers in the method index under their type; the argument count (in hand) and, for Swift, the call's labels as a stub fact (the analyzer has them: `_swift_call_arguments`; each init's external labels are in meta arg_labels). Then the lookup returns the constructor when exactly one takes the call, the type otherwise.\n\nEXPECTED. On the two Swift trees the 1,727 sites reach an initialiser again where one is declared; `super.init(..)` to another file's superclass binds (10 lost in the batch).\n\nRELATED: WI-joror (Swift construction shapes that miss the init), WI-rupot (the recovery linker ignores an instantiates edge whose target is a constructor), WI-tosut (overload selection)."  # 46e4
+    fields: {}  # 46e4
