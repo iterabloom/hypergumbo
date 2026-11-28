@@ -1734,15 +1734,18 @@ end
         assert run_sym is not None
         assert len(process_syms) == 1
 
+        # ADR-0064: the analyzer binds only the caller's own module; the
+        # imported call goes out as a stub and the file's table names the
+        # import, through which the shared linker binds the folded function
+        # (test_elixir_call_facts.py runs the pipeline).
         call_edges = [
             e for e in result.edges
             if e.edge_type == "calls" and e.src == run_sym.id
         ]
-        edge_dsts = {e.dst for e in call_edges}
-        for clause_sym in process_syms:
-            assert clause_sym.id in edge_dsts, (
-                f"Missing cross-file edge to clause at line {clause_sym.span.start_line}"
-            )
+        assert [(e.dst, e.meta["argument_count"]) for e in call_edges] == [
+            ("elixir:external:0-0:process:unresolved", 1),
+        ]
+        assert result.import_scopes["caller.ex"].wildcard_modules == ("MyApp.Handler",)
 
     def test_behaviour_callback_targets_all_clauses(self, tmp_path: Path) -> None:
         """The callback edge reaches the folded init/1 (both clauses)."""
@@ -2128,16 +2131,17 @@ end
         assert create_sym is not None
         assert up_sym is not None
 
+        # ADR-0064: the analyzer reports create("users") with its count and
+        # hands over the import; the shared linker binds it to
+        # MyApp.Sites.create (test_elixir_call_facts.py runs the pipeline).
         edges = [
             e for e in result.edges
-            if e.edge_type == "calls"
-            and e.src == up_sym.id
-            and e.dst == create_sym.id
+            if e.edge_type == "calls" and e.src == up_sym.id
         ]
-        assert len(edges) == 1, (
-            "Bare create() should resolve to MyApp.Sites.create "
-            "when import MyApp.Sites is present"
-        )
+        assert [(e.dst, e.is_resolved) for e in edges] == [
+            ("elixir:external:0-0:create:unresolved", False),
+        ]
+        assert result.import_scopes["migration.ex"].wildcard_modules == ("MyApp.Sites",)
 
 
 class TestPipeOperatorCallEdges:
@@ -2292,12 +2296,15 @@ end
         assert process_sym is not None
         assert sanitize_sym is not None
 
+        # ADR-0064: a stub of the pipe stage (one argument), for the shared
+        # linker to bind through the import (test_elixir_call_facts.py).
         call_edges = [
             e for e in result.edges
             if e.edge_type == "calls" and e.src == process_sym.id
         ]
-        edge_dsts = {e.dst for e in call_edges}
-        assert sanitize_sym.id in edge_dsts, "Missing cross-file pipe edge to sanitize"
+        assert [(e.dst, e.meta["call_construct"], e.meta["argument_count"]) for e in call_edges] == [
+            ("elixir:external:0-0:sanitize:unresolved", "pipe", 1),
+        ]
 
     def test_pipe_to_module_qualified_function(self, tmp_path: Path) -> None:
         """Piping to a module-qualified function: data |> Mod.func.
