@@ -416,13 +416,6 @@ def test_demote_survey_json_dict_shape():
 
 # ---- WI-sibup: every receiver value is placed, not only the listed ones ----
 
-def test_declared_type_receiver_skipped():
-    # C++ ``Logger lg; lg.Close();`` binds on the class the declaration names
-    # (WI-lamij), so the bind is typed and must not read as receiver-blind.
-    nodes, edges = _graph_with_magnet(meta={"receiver": "declared_type"})
-    assert find_receiver_blind_magnets(nodes, edges) == []
-
-
 def test_self_receiver_skipped():
     # Ruby ``self.m`` binds only the enclosing class's own method (WI-misir).
     nodes, edges = _graph_with_magnet(meta={"receiver": "self"})
@@ -436,9 +429,9 @@ def test_unplaced_receiver_value_reads_as_blind():
     assert len(find_receiver_blind_magnets(nodes, edges)) == 1
 
 
-def test_declared_type_close_is_not_demoted():
+def test_typed_receiver_close_is_not_demoted():
     nodes, edges = _prod_to("Logger.Close", "app/logger.go")
-    edges[0].meta = {"receiver": "declared_type"}
+    edges[0].meta = {"receiver": "typed_var"}
     assert demote_harmful_magnets(nodes, edges) == []
     assert edges[0].dst == "dst"
 

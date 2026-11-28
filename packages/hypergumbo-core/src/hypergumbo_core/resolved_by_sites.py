@@ -76,7 +76,7 @@ OLD_RESOLUTION_QUALITY = frozenset({
     "recovery", "ambiguous",
 })
 OLD_RECEIVER = frozenset({
-    "typed_var", "typed_field", "declared_type", "self", "qualified",
+    "typed_var", "typed_field", "self", "qualified",
 })
 
 #: key -> the values counted under it.
