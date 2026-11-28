@@ -1,0 +1,21 @@
+- op: create  # 80a9
+  at: '2026-11-28T17:37:36Z'  # 80a9
+  by: agent  # 80a9
+  actor: jgstern_agent  # 80a9
+  clock: 1  # 80a9
+  nonce: 80a9  # 80a9
+  data:  # 80a9
+    kind: work_item  # 80a9
+    title: "asm: a NASM local label belongs to the function above it; cglobal makes no symbol, so a twice-defined local label is unbound and callers are the nearest local label"  # 80a9
+    status: todo_hard  # 80a9
+    priority: 3  # 80a9
+    parent:  # 80a9
+    tags:  # 80a9
+    - shared_call_resolution  # 80a9
+    - analysis_quality  # 80a9
+    isbefore: []  # 80a9
+    duplicate_of: []  # 80a9
+    not_duplicate_of: []  # 80a9
+    pr_ref: '2442'  # 80a9
+    description: "PURPOSE\nWhat ADR-0064 batch 5f (PR #2442) refuses in assembly because the owner of a local label is not modelled.\n\nSTATEMENT\nA NASM local label (`.loop`) belongs to the non-local label or `cglobal` function above it; a call to `.name` binds the `.name` of the function the call is written in, and the caller of a call is that function.\n\nWHAT HAPPENS NOW\n- A local label the file defines more than once is bound by no call (batch 5f; before, the last one of the run was bound). On ffmpeg's libavcodec/x86: 18 calls, each to a label such as `.main_part2` that two functions of one file define. A blind judge read 4 such binds at an intermediate commit: all 4 went to the wrong function's label.\n- `cglobal` is a macro (x86inc.asm) and the analyzer makes no symbol of it. So the caller of a call inside a NASM function is the nearest LOCAL label above the call, not the function.\n- A local label of another file is not bound (4 calls on that tree; a judge read 2, both wrong). That is right and stays.\n\nWHAT IT NEEDS\nA symbol for the function a `cglobal` line (and its like in other macro packages) opens, local labels keyed under it, and callers taken from it. It changes which symbol is the caller of existing edges; whether it changes any declared id is not known and must be proved by a two-tree run before it is built (every stable-id bump is the owner's).\n\nNOT CHECKED\nGAS numeric local labels (`1:` with `1b` / `1f`), ARM and AArch64 trees. Only ffmpeg's x86 directory was run.\nRELATED: WI-kapir (bare section directives, only `call` makes an edge).\nSource: ~/hypergumbo_lab_notebook/batch5f_11282026/DESIGN.md (Log), judge/judgments_asm.jsonl."  # 80a9
+    fields: {}  # 80a9

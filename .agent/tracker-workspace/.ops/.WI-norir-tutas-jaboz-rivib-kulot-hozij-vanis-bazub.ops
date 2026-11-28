@@ -1,0 +1,21 @@
+- op: create  # fff9
+  at: '2026-11-28T15:52:49Z'  # fff9
+  by: agent  # fff9
+  actor: jgstern_agent  # fff9
+  clock: 1  # fff9
+  nonce: fff9  # fff9
+  data:  # fff9
+    kind: work_item  # fff9
+    title: "r and robot: functions passed by name, S3 / S4 dispatch, and the Robot call forms that still make no edge"  # fff9
+    status: todo_hard  # fff9
+    priority: 3  # fff9
+    parent:  # fff9
+    tags:  # fff9
+    - shared_call_resolution  # fff9
+    - analysis_quality  # fff9
+    isbefore: []  # fff9
+    duplicate_of: []  # fff9
+    not_duplicate_of: []  # fff9
+    pr_ref:  # fff9
+    description: "What the R and Robot adapters of ADR-0064 batch 5e (PR #2438) leave (mlflow's and spark's R; harbor's tests; the adapters' author's counts).\n\nR\n1. A function passed by name (`lapply(xs, f)`, `do.call(f, ..)`) makes no edge.\n2. S3 / S4 / R6 dispatch: a blind judge notes that a plain `lapply(rdd, ..)` in SparkR reaches the S4 method `setMethod(\"lapply\", signature(X = \"RDD\"))`; the adapter leaves `lapply` open (right, as it is base R's for any other argument). 12 of 13 wrong base edges were this name bound to `spark.lapply` by a dotted-suffix index.\n3. `importFrom`, `requireNamespace`, the `Collate:` order (two files of a package defining one name are a tie), `test_that` blocks as their own scope, `source()` inside a function or with a computed path, `<<-` definitions: not read.\n4. No screen of base R names; the name step is off.\nROBOT\n5. No edge for `${v}=    Keyword` (935 sites on harbor), for a keyword passed to `Run Keyword If` / `Wait Until Keyword Succeeds` (259), for `[Setup]` / `[Teardown]` / `[Template]` and suite settings.\n6. Embedded-argument keywords are registered under their first word; `Owner.Keyword` parses as a call to `Owner`.\n7. Libraries other than BuiltIn, Collections and String are not screened: 575 open stubs on harbor are library keywords (SeleniumLibrary and others).\n8. A keyword used in a resource file is bound when the suites that import it and HOLD the name agree; a first version that required every importing suite to agree lost 19 right edges and was dropped. Not checked beyond harbor.\nRELATED: WI-vazab (a *** Tasks *** header), WI-potub (Plumber handler arguments)."  # fff9
+    fields: {}  # fff9
