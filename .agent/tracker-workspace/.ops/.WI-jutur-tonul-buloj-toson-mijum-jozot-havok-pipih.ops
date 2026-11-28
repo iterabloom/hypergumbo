@@ -27,3 +27,10 @@
   clock: 2  # ba9f
   nonce: ba9f  # ba9f
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/gorc1/). VERDICT: CURRENT. 2026-11-01 review (dev 100b6fbb6e, sherpa-onnx d7526c8): analyze_cpp gives 427 ambiguous edges at 420 sites (filed 424), led by ReadFile 166 and GetSessionOptions 121. Field-chain branch (cpp.py:2098-2123) still does resolver.lookup with no overload_choice; overload_choice declines explicit receivers by design (WI-lamij 261c7921d2). The InitKeywords example remains masked by WI-rugin (member template emitted as free function; a false self-call at impl.h:336, 0.85). MECHANISM: overload choice reads arity only; argument shapes unread; field-chain path takes no choice. SHARES MECHANISM WITH: WI-rugin."  # ba9f
+- op: discuss  # 376e
+  at: '2026-11-28T12:06:52Z'  # 376e
+  by: agent  # 376e
+  actor: jgstern_agent  # 376e
+  clock: 3  # 376e
+  nonce: 376e  # 376e
+  message: "ADR-0064 batch 5d (PR #2431) moved C++ to the shared lookup, where two overloads of one count are bound to the first in the file. A blind judge found 4 of 15 retargeted C++ sites right before and wrong now through it (libzmq test_security_curve.cpp `send (s, zmtp_greeting_curve)` x3; options.cpp `do_getsockopt`, template against non-template). The cheap argument shapes this item names (an array of uint8_t against char; a std::string against a template parameter) would decide all four."  # 376e

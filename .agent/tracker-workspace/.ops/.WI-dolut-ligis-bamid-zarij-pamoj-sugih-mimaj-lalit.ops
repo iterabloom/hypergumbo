@@ -19,3 +19,10 @@
     pr_ref:  # 44f5
     description: "STATEMENT: a screen of library names in an analyzer matches the documentation it cites. OBSERVED: the Ruby screen (113 Kernel / Object names and 515 core names in all, cited to the Ruby 3.3 core reference) and the Lua screen (the 5.4 reference manual's sections 6.1 to 6.10 and 2.4, the 5.1 names LuaJIT keeps, bit / ffi / jit, ngx.* and the cosocket and shared-dict methods from the lua-nginx-module README) were written by the adapters' authors without the documentation at hand: docs.ruby-lang.org, lua.org, luajit.org and the OpenResty documentation are not in ALLOWED_WEBSITES.md. Neither list was checked against its source. Effect if wrong: for Lua (name step on) a library name missing from the list lets a call on an untyped receiver be bound to the repository's one method of that name, and a repository name wrongly in the list keeps a right bind from being made; for Ruby (name step off) the list only marks stubs. Needs an owner decision on the allowlist, or the lists generated from an installed interpreter (Ruby: instance_methods of the core classes; Lua: the keys of the library tables), which needs those interpreters installed. Evidence and method: ~/hypergumbo_lab_notebook/batch5b_11262026/ (DESIGN.md with its log; <lang>.md inventories; <lang>_RESULTS.md; maps mine_5b5d against before/; blind judgments judge/judgments_<lang>.jsonl scored by judge/score.py, samples seed 20261125). Found while moving Perl, Ruby, Lua and Go to the shared call resolution (ADR-0064, batch 5b; merged in PR #2426)."  # 44f5
     fields: {}  # 44f5
+- op: discuss  # cf98
+  at: '2026-11-28T12:06:52Z'  # cf98
+  by: agent  # cf98
+  actor: jgstern_agent  # cf98
+  clock: 2  # cf98
+  nonce: cf98  # cf98
+  message: "ADR-0064 batch 5d (PR #2431) adds two screens written from memory, not from the references (docs sites are not on the allowlist): Swift's 154 standard-library member names (LIBRARY_NAMES_SCREENED, name step ON) and C++'s (the step is OFF for C++; the screen and its stdlib_member_name marks stay)."  # cf98

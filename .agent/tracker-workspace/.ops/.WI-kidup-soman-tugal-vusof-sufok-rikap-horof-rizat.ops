@@ -58,3 +58,10 @@
   clock: 6  # 1c9d
   nonce: 1c9d  # 1c9d
   message: "Measured by batch 5b (perl, ruby, lua, go; ADR-0064 section \"What batch 5b built and measured\"): the name step is ON for Lua (411 binds on kong and pandoc's Lua, all calls on a receiver; a blind judge read 15: 12 right, 2 wrong, 1 not decidable; the wrong ones are methods of third-party library objects) and OFF for Ruby (measured on: 513 binds, 7 right of 15: a Rails model's columns and associations), Go (measured on: 457 binds, 12 right of 15; no screen of the standard library's concrete methods) and Perl (it binds nothing there: subs are functions). Standing after 5b: on for JavaScript / TypeScript, Rust, Kotlin, Lua; off for C#, Java, PHP, Ruby, Go, Perl. Lua's 12 of 15 is the lowest rate among the languages it is on for; keeping it on was the orchestrator's call, stated in the pull request."  # 1c9d
+- op: discuss  # b013
+  at: '2026-11-28T12:06:53Z'  # b013
+  by: agent  # b013
+  actor: jgstern_agent  # b013
+  clock: 7  # b013
+  nonce: b013  # b013
+  message: "ADR-0064 batch 5d (PR #2431), name-only binds measured: Swift 2,496 of 5,540 resolved calls were bound by name alone; with a screen and the single-holder step ON 425 remain: 12 right, 3 wrong of 15 read by a blind judge (13 of 15 by the adapter's author); 278 of the 425 are implicit member calls. C++ 4,338 name + 1,607 same-file-name of 6,471: step measured ON (311 binds, 11 right of 15), shipped OFF. Scala 471 + 560, Groovy 25 + 3, Objective-C 1 + 1,125: all gone, step off. Swift and Lua stand at 12 of 15 with the step on, Go at 12 of 15 with it off: put to the owner in ADR-0064 O1."  # b013
