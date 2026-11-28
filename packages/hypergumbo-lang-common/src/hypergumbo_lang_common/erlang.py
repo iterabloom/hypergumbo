@@ -804,8 +804,10 @@ class _ErlangCalls:
             if atom is None:
                 return None  # ``F(..)``, ``(fun g/1)(..)``: no name written
             name = f"{node_text(atom, self.source)}/{count}"
-            return self._own(caller, name, line, "local", resolved_by.SAME_MODULE) or (
-                self._stub(caller, name, line, count, "local")
+            return self._own(
+                caller, name, line, call_construct="local", by=resolved_by.SAME_MODULE,
+            ) or (
+                self._stub(caller, name, line, count, call_construct="local")
             )
         func_atom = next((c for c in remote.children if c.type == "atom"), None)
         remote_module = find_child_by_type(remote, "remote_module")
@@ -820,10 +822,12 @@ class _ErlangCalls:
             else None
         )
         if module is None:
-            return self._stub(caller, name, line, count, "method")
+            return self._stub(caller, name, line, count, call_construct="method")
         if module == self.own_module:
-            return self._own(caller, name, line, "remote", resolved_by.QUALIFIED) or (
-                self._stub(caller, name, line, count, "remote", module)
+            return self._own(
+                caller, name, line, call_construct="remote", by=resolved_by.QUALIFIED,
+            ) or (
+                self._stub(caller, name, line, count, call_construct="remote", module=module)
             )
         if module in self.module_files:
             where = _file_of_module(module, self.module_files)
@@ -837,10 +841,13 @@ class _ErlangCalls:
                 # analyzer had it, on the exact key.
                 found = self.functions_of.get((where, name), [])
                 if len(found) == 1:
-                    return self._bind(caller, found[0], line, "remote", resolved_by.QUALIFIED)
+                    return self._bind(
+                        caller, found[0], line,
+                        call_construct="remote", by=resolved_by.QUALIFIED,
+                    )
             if where is not None:
                 self.scope.add_namespace(where, module)
-            return self._stub(caller, name, line, count, "remote", module)
+            return self._stub(caller, name, line, count, call_construct="remote", module=module)
         base_name = name.rpartition("/")[0]
         return Edge.create(
             src=caller.id,
@@ -862,15 +869,18 @@ class _ErlangCalls:
         )
 
     def _own(
-        self, caller: Symbol, name: str, line: int, construct: str, by: str,
+        self, caller: Symbol, name: str, line: int, *, call_construct: str, by: str,
     ) -> Optional[Edge]:
         """The call bound to the caller's file's one function ``name`` (``f/N``),
         or None (none, or ``-ifdef`` alternatives: a tie)."""
         found = self.functions.get(name, [])
-        return self._bind(caller, found[0], line, construct, by) if len(found) == 1 else None
+        return (
+            self._bind(caller, found[0], line, call_construct=call_construct, by=by)
+            if len(found) == 1 else None
+        )
 
     def _bind(
-        self, caller: Symbol, callee: Symbol, line: int, construct: str, by: str,
+        self, caller: Symbol, callee: Symbol, line: int, *, call_construct: str, by: str,
     ) -> Edge:
         """The call bound to ``callee``, marked ``by``."""
         return Edge.create(
@@ -882,19 +892,19 @@ class _ErlangCalls:
             origin_run_id=self.run_id,
             evidence_type="ast_call",
             resolution_score=1.0,
-            meta={"call_construct": construct},
+            meta={"call_construct": call_construct},
             resolved_by=by,
         )
 
     def _stub(
-        self, caller: Symbol, name: str, line: int, count: int, construct: str,
+        self, caller: Symbol, name: str, line: int, count: int, call_construct: str,
         module: Optional[str] = None,
     ) -> Edge:
         """The call reported with what its site writes: ``f/N``, the module."""
         return make_unresolved_edge(
             "erlang", caller.id, name, line, PASS_ID, self.run_id,
             module_hint=module or "external", qualifier=module,
-            call_construct=construct, argument_count=count,
+            call_construct=call_construct, argument_count=count,
         )
 
 
