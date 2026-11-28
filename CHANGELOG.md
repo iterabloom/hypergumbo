@@ -26,9 +26,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.22.0**: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
 - **Behavior map `SCHEMA_VERSION` 0.22.0 → 0.22.3** (additions): `resolved_by` on resolved calls; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
-- **Resolved call edges change in C#, Go, Java, JavaScript/TypeScript, Kotlin, Lua, Perl, PHP, Python, Ruby and Rust**: fewer binds by name alone, more through types and imports (ADR-0064).
+- **Resolved call edges change in C#, C++, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, Perl, PHP, Python, Ruby, Rust, Scala and Swift**: fewer binds by name alone, more through types and imports (ADR-0064).
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
+- **C++, Groovy, Objective-C, Scala and Swift symbols carry `qualified_name`**; no id changes.
+- **Scala and Groovy report constructions** as `instantiates` edges.
+- **C++ no longer writes the receiver value `declared_type`**.
 - **A Go method outside its type's file joins its own type**, which moves `dispatches_to` edges.
 - **Java and PHP report every `new`**; one the tool cannot place is an unresolved `instantiates` edge.
 - **Java, Kotlin and C# calls land on an overload that takes the arguments written**; their callables carry `parameters`.
@@ -153,7 +156,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Rust method calls no longer bind by declaration order.**
 - **Variable types no longer cross functions in ten languages.**
 - **Resolved calls say what scoped their target: `resolved_by`.**
-- **C#, Java, JavaScript/TypeScript, Kotlin, PHP and Rust calls are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
+- **Calls in sixteen languages are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
+- **An Objective-C keyword send reaches its class's method.**
+- **A C++ method defined out of class joins its class.**
+- **A Scala class and its companion object are told apart.**
+- **A `super` call is never bound to a constructed class.**
 - **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
 - **An imported function is bound through its import**, barrel files and `pub use` followed.
 - **A name several declarations hold no longer binds a call** in those three languages.
