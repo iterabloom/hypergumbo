@@ -24,6 +24,7 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
 from hypergumbo_core.linkers.registry import LinkerContext
+from hypergumbo_core.overload_arity import parameter_entry
 
 CALLER_FILE = "web/Handler.cs"
 
@@ -786,6 +787,40 @@ def test_the_callers_own_file_declares_the_function_it_calls() -> None:
         assert edge.dst == own.id
 
 
+def test_the_callers_own_file_is_asked_before_the_argument_count_chooses() -> None:
+    """Two C++ test programs each define ``test_pair_tcp``; the caller's own
+    takes ``test_pair_tcp ()`` through a default, the other program's takes it
+    exactly. The count chooses among the caller's file's declarations first:
+    measured on libzmq, the call was bound to the other program's function."""
+    for own_path, other_path in (("tests/a.cpp", "tests/b.cpp"), ("tests/b.cpp", "tests/a.cpp")):
+        own = _with_parameters(
+            _decl("function", "", "test_pair_tcp", own_path, language="cpp"),
+            "extra_func_", defaults=1,
+        )
+        other = _with_parameters(_decl("function", "", "test_pair_tcp", other_path, language="cpp"))
+        caller = _decl("function", "", "run", own_path, language="cpp", lines=(10, 20))
+        stub = make_unresolved_edge(
+            "cpp", caller.id, "test_pair_tcp", 12, "test-pass", "test-run", argument_count=0,
+        )
+        (edge,) = _named_link([other, own, caller], stub, ImportScope(), caller.path)
+        assert edge.dst == own.id
+
+
+def test_an_overload_in_another_file_takes_a_count_the_callers_file_cannot() -> None:
+    """Control of the test above: ``helper(x)`` in the caller's file,
+    ``helper()`` in another file of the package (Kotlin top-level overloads).
+    ``helper()`` is the other file's: the caller's file is asked first, not
+    alone."""
+    own = _with_parameters(_decl("function", "app", "helper", "app/Main.kt"), "x")
+    other = _with_parameters(_decl("function", "app", "helper", "app/Util.kt"))
+    caller = _decl("function", "app", "run", "app/Main.kt", lines=(10, 20))
+    stub = make_unresolved_edge(
+        "kotlin", caller.id, "helper", 12, "test-pass", "test-run", argument_count=0,
+    )
+    (edge,) = _named_link([other, own, caller], stub, ImportScope(), caller.path)
+    assert edge.dst == other.id
+
+
 def test_a_bare_call_cannot_name_a_type_where_the_language_writes_new() -> None:
     """Java and PHP construct with ``new``: a bare ``Request()`` is a method
     or a function, never the class of that name."""
@@ -1013,8 +1048,6 @@ def test_an_imported_member_that_holds_a_callable_is_bound_when_no_method_is() -
 def _with_parameters(symbol: Symbol, *names: str, defaults: int = 0, variadic: bool = False) -> Symbol:
     """``symbol`` declaring the parameters ``names``, the last ``defaults`` of
     them with a default value; ``variadic`` adds a parameter taking any number."""
-    from hypergumbo_core.overload_arity import parameter_entry
-
     entries = [
         parameter_entry(name, default=index >= len(names) - defaults)
         for index, name in enumerate(names)
