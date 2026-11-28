@@ -12,11 +12,11 @@ This analyzer uses tree-sitter to parse Clojure files and extract:
   emitted as ``method`` — a first-class callable kind here)
 - Per-symbol ``meta`` (visibility, and ``constructed_from`` for def forms
   whose value is a constructor call), cyclomatic complexity and line span
-- Function call relationships: a call in a ``defn`` starts at it; a call
-  that runs when the namespace loads (a top-level form, a ``def`` value, a
-  script's guarded block) starts at the file node (INV-foluz;
-  :func:`_call_anchor`); a call in another body form (``defmethod``,
-  ``defmacro``, ...) makes no edge
+- Function call relationships: a call in a ``defn`` starts at it (found
+  by position); a call that runs when the namespace loads (a top-level
+  form, a ``def`` value, a script's guarded block) starts at the file node
+  (INV-foluz; :func:`_call_anchor`); a call in another body form
+  (``defmethod``, ``defmacro``, ...) makes no edge and no stub
 - A Babashka script's main guard, ``(when (= *file* (System/getProperty
   "babashka.file")) ...)``: the file node carries the ``main_guard`` concept
   (framework ``babashka``), the entry kind of Python's ``if __name__ ==
@@ -30,19 +30,38 @@ gracefully degrades and returns an empty result.
 How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
-1. Pass 1: Parse all files, extract all symbols into global registry
-2. Pass 2: Detect calls and resolve against global symbol registry
+1. Pass 1: Parse all files, extract their symbols, and note which files
+   declare each namespace (an ``ns`` form)
+2. Pass 2: Extract each file's calls and its table of imports
 
 The base class handles grammar checking, parser creation and result
 assembly. This module provides the Clojure-specific extraction logic and
 overrides ``_find_source_files`` so ``.edn`` data files are not parsed as
-source.
+source, and ``analyze`` so that the tables are handed over.
+
+Call resolution (ADR-0064)
+--------------------------
+The analyzer binds a call only on what Clojure's own rule gives it in the
+file (:class:`_FileCalls`): an unqualified symbol is a local, else a var of
+the current namespace, else a var referred into it. A local called as a
+function makes no edge; a var of the namespace is bound (``same_module``),
+as is ``ns/f`` written with the current namespace (``qualified``) and a
+construction of the namespace's own record or type. Every other call is an
+unresolved stub with the facts of its site (``qualifier`` as written,
+``call_construct``, ``argument_count``, ``instantiates``), and each file
+hands over one ``ImportScope`` of FILES (:func:`_file_table`): one file is
+one namespace, found by its ``ns`` form at the path the namespace names,
+the platform's load order deciding between ``.clj``, ``.cljs`` and
+``.cljc``. The shared linkers bind a stub through that table. There is no
+run-wide lookup by name and no screen of ``clojure.core`` names: with no
+binding in the table, a core call stays open whatever the tree declares
+(the shared name step is off: ``library_names_screened`` is False).
 
 Why This Design
 ---------------
 - TreeSitterAnalyzer eliminates boilerplate orchestration code
 - Uses tree-sitter-language-pack for grammar (clojure)
-- Two-pass allows cross-file call resolution
+- Two passes give pass 2 every file's namespace
 - Same pattern as other tree-sitter analyzers for consistency
 
 Clojure-Specific Considerations
@@ -84,10 +103,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, ClassVar, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.discovery import classify_dot_bb_file, find_files
-from hypergumbo_core.ir import Edge, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.ir import Edge, NodeId, Span, StableId, Symbol, UsageContext, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -97,6 +117,7 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     make_file_id,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -375,6 +396,7 @@ def _extract_symbols_from_file(
                         symbols.append(Symbol(
                             id=sym_id,
                             name=ns_name,
+                            qualified_name=ns_name,
                             kind="module",
                             language="clojure",
                             path=file_path,
@@ -431,6 +453,7 @@ def _extract_symbols_from_file(
                             id=sym_id,
                             stable_id=stable_id,
                             name=def_name,
+                            qualified_name=_declared_name(kind, current_ns, def_name),
                             kind=kind,
                             language="clojure",
                             path=file_path,
@@ -455,28 +478,34 @@ def _extract_symbols_from_file(
     return symbols
 
 
-def _find_enclosing_defn(
-    node: "tree_sitter.Node",
-    source: bytes,
-    local_symbols: dict[str, Symbol],
-) -> Symbol | None:
-    """Find the enclosing defn/defn- function for a given node.
+def _declared_name(kind: str, namespace: str, name: str) -> Optional[str]:
+    """``Symbol.qualified_name`` of a def form: ``ns/name``, the var as
+    Clojure writes it qualified (``/`` separates a namespace from a name; the
+    name is not a stable-id input, ``ns/name`` already is). ``None`` before any
+    ``ns`` form, and for a ``defmethod``, which interns no var (it adds a
+    method to a multimethod declared by ``defmulti``, often in another
+    namespace)."""
+    return f"{namespace}/{name}" if namespace and kind != "method" else None
 
-    Uses local_symbols only since the enclosing function must be in the same file.
-    """
+
+def _find_enclosing_defn(
+    node: "tree_sitter.Node", source: bytes, defn_at: dict[tuple[int, int], Symbol],
+) -> Symbol | None:
+    """The innermost ``defn`` / ``defn-`` around ``node``, found by POSITION
+    (``defn_at``: the file's functions by the line and column their form
+    starts at). Two ``defn`` of one name in a file are two symbols, and a call
+    in the first is the first's."""
     current = node.parent
     while current:
         if current.type == "list_lit":
-            children = current.children
-            inner = [c for c in children if c.type not in ("(", ")")]
-            if inner and inner[0].type == "sym_lit":
-                first_sym = _get_sym_name(inner[0], source)
-                if first_sym in ("defn", "defn-") and len(inner) > 1:
-                    if inner[1].type == "sym_lit":
-                        def_name = _get_sym_name(inner[1], source)
-                        sym = local_symbols.get(def_name)
-                        if sym:
-                            return sym
+            inner = [c for c in current.children if c.type not in ("(", ")")]
+            if (
+                inner and inner[0].type == "sym_lit"
+                and _get_sym_name(inner[0], source) in ("defn", "defn-")
+            ):
+                sym = defn_at.get((current.start_point[0] + 1, current.start_point[1]))
+                if sym is not None:
+                    return sym
         current = current.parent
     return None
 
@@ -496,8 +525,8 @@ _DEFERRED_BODY_FORMS = frozenset({
 
 def _call_anchor(
     node: "tree_sitter.Node", source: bytes,
-    local_symbols: dict[str, Symbol], file_id: str,
-) -> Optional[str]:
+    defn_at: dict[tuple[int, int], Symbol], file_id: NodeId,
+) -> Optional[NodeId]:
     """The id a call at ``node`` starts at, or ``None`` for no edge.
 
     Inside a ``defn`` / ``defn-``: that function. Inside another form whose
@@ -508,7 +537,7 @@ def _call_anchor(
     reached when the file is (``anchor_execution``). These calls used to make
     no edge at all.
     """
-    caller = _find_enclosing_defn(node, source, local_symbols)
+    caller = _find_enclosing_defn(node, source, defn_at)
     if caller is not None:
         return caller.id
     current = node.parent
@@ -530,45 +559,352 @@ def _call_anchor(
 _THREADING_FORMS = frozenset({"->", "->>", "some->", "some->>"})
 _COND_THREADING_FORMS = frozenset({"cond->", "cond->>"})
 
+#: Children of a form that are not forms of their own: a comment, a ``#_``
+#: discarded form, a metadata prefix.
+_NOT_FORMS = frozenset({"comment", "dis_expr", "meta_lit", "old_meta_lit"})
 
-def _threaded_callees(head: str, inner: "list[tree_sitter.Node]") -> "list[tree_sitter.Node]":
+
+def _forms(node: "tree_sitter.Node") -> "list[tree_sitter.Node]":
+    """The forms of a list, vector or map, in order (no brackets, comments,
+    discarded forms or metadata)."""
+    return [c for c in node.children if c.is_named and c.type not in _NOT_FORMS]
+
+
+def _kwd_name(node: "tree_sitter.Node", source: bytes) -> str:
+    """``require`` for ``:require``; ``""`` for a form that is not a keyword."""
+    name = find_child_by_type(node, "kwd_name") if node.type == "kwd_lit" else None
+    return node_text(name, source) if name is not None else ""
+
+
+def _steps(head: str, forms: "list[tree_sitter.Node]") -> "list[tree_sitter.Node]":
+    """The forms a threading form (``doto`` too) passes its value into."""
+    if head in _THREADING_FORMS or head == "doto":
+        return forms[2:]
+    if head in _COND_THREADING_FORMS:
+        return forms[3::2]
+    return []
+
+
+def _threaded_callees(head: str, forms: "list[tree_sitter.Node]") -> "list[tree_sitter.Node]":
     """The bare symbols a threading form calls (``topmost`` in
     ``(-> z (find-pred p) topmost)``). A parenthesised step is a list of its
     own, and the walk reaches it as a call already."""
-    if head in _THREADING_FORMS:
-        steps = inner[2:]
-    elif head in _COND_THREADING_FORMS:
-        steps = inner[3::2]
-    else:
+    if head == "doto":
         return []
-    return [step for step in steps if step.type == "sym_lit"]
+    return [step for step in _steps(head, forms) if step.type == "sym_lit"]
 
 
-def _resolve_callee(
-    sym_node: "tree_sitter.Node", source: bytes, local_symbols: dict[str, Symbol],
-    resolver: "NameResolver", require_aliases: dict[str, str],
-) -> "tuple[Symbol, float, str] | None":
-    """The symbol a call's head names, with its resolution score and ``resolved_by``.
+def _argument_count(call: "tree_sitter.Node", forms: "list[tree_sitter.Node]", source: bytes) -> int:
+    """How many arguments the list ``call`` passes its head: the forms after
+    the head, and the value a threading form or ``doto`` puts first when the
+    list is one of its steps."""
+    count = len(forms) - 1
+    parent = call.parent
+    if parent is not None and parent.type == "list_lit":
+        outer = _forms(parent)
+        if outer and outer[0].type == "sym_lit" and call in _steps(_get_sym_name(outer[0], source), outer):
+            count += 1
+    return count
 
-    An unqualified name is first the var of this file's namespace of that
-    name, as Clojure resolves it (the resolver alone could pick another
-    file's same-named ``-main``); then, as for a qualified one
-    (``str/join``, its alias read from the ``:require`` aliases), the
-    run-wide resolver.
+
+#: Clojure's special forms: no var is called, so a list headed by one makes no
+#: edge and no stub. From the reference's "Special Forms" page (which lists
+#: ``let``, ``fn`` and ``loop`` with them, macros over ``let*``, ``fn*`` and
+#: ``loop*``) and its "Java Interop" page (``.``, ``new``, ``set!``), plus the
+#: starred forms the core macros expand to. Written from memory: the reference
+#: (clojure.org) is not on the allowlist. ``new`` is read as a construction
+#: before this list is asked.
+_SPECIAL_FORMS = frozenset({
+    "def", "if", "do", "let", "let*", "quote", "var", "fn", "fn*", "loop", "loop*",
+    "recur", "throw", "try", "catch", "finally", "monitor-enter", "monitor-exit",
+    ".", "new", "set!", "letfn*", "case*", "deftype*", "reify*", "import*",
+})
+
+#: Kinds whose form interns a var in the namespace of its file, so that a bare
+#: call of the name in that namespace calls it. A ``defmethod`` adds a method
+#: to a multimethod's var (the ``defmulti`` is the var); a ``defrecord`` /
+#: ``deftype`` defines a class (constructed, not called); a protocol's own
+#: name is a map that no code calls.
+_VAR_KINDS = frozenset({"function", "macro", "variable", "multimethod"})
+
+#: Kinds a ``(Name. x)`` / ``(new Name x)`` of the namespace constructs.
+_CLASS_KINDS = frozenset({"record", "type"})
+
+#: Forms that bind locals: their parameter vectors (``fn`` and the def forms
+#: of a callable) or their binding vector (``let`` and its kin). A call of a
+#: name one of them binds calls the local value, not a var. ``binding`` is not
+#: here: it rebinds vars.
+_FN_FORMS = frozenset({"fn", "fn*", "bound-fn", "defn", "defn-", "defmacro", "defmethod"})
+_LET_FORMS = frozenset({
+    "let", "let*", "loop", "loop*", "when-let", "if-let", "when-some", "if-some",
+    "when-first", "with-open", "with-local-vars", "dotimes", "for", "doseq",
+})
+
+#: ``%``, ``%1``, ``%&``: the arguments of a ``#(...)`` literal.
+_ANON_ARGUMENT = re.compile(r"^%(\d+|&)?$")
+
+
+def _pattern_names(pattern: "tree_sitter.Node", source: bytes, names: set[str]) -> None:
+    """The locals a binding form binds (``x``, ``[a & more]``, ``{:keys [k]
+    :as m}``, ``{v :v}``) into ``names``. In a map the keys are the binding
+    forms and the values the keys looked up; ``:or`` holds defaults. A form
+    after ``:-`` is a schema (Malli / Plumatic), not a name."""
+    if pattern.type == "sym_lit":
+        name = _get_sym_name(pattern, source)
+        if name != "&":
+            names.add(name)
+    elif pattern.type == "vec_lit":
+        forms = _forms(pattern)
+        skip = False
+        for form in forms:
+            if skip:
+                skip = False
+            elif _kwd_name(form, source) == "-":
+                skip = True
+            else:
+                _pattern_names(form, source, names)
+    elif pattern.type == "map_lit":
+        forms = _forms(pattern)
+        for key, value in zip(forms[::2], forms[1::2], strict=False):
+            keyword = _kwd_name(key, source)
+            if keyword.rpartition("/")[2] in ("keys", "strs", "syms"):
+                names.update(
+                    _get_sym_name(s, source) for s in _forms(value) if s.type == "sym_lit"
+                )
+            elif keyword == "as":
+                _pattern_names(value, source, names)
+            elif key.type != "kwd_lit":
+                _pattern_names(key, source, names)
+
+
+def _fn_parameters(
+    forms: "list[tree_sitter.Node]", start: int, child: "tree_sitter.Node",
+    source: bytes, names: set[str],
+) -> None:
+    """The parameters a fn-like form (``forms``, its name and the like before
+    ``start``) binds for ``child``, the form of it the call is in: a single
+    parameter vector, or the arity body ``([x] ..)`` that holds the call. A
+    docstring, an attribute map and a ``:- schema`` before them are skipped."""
+    rest = forms[start:]
+    index = 0
+    while index < len(rest):
+        form = rest[index]
+        if _kwd_name(form, source) == "-":
+            index += 2
+            continue
+        if form.type == "vec_lit":
+            if any(child == f for f in rest[index + 1:]):
+                _pattern_names(form, source, names)
+            return
+        if form.type == "list_lit":
+            if child == form:
+                body = _forms(form)
+                if body and body[0].type == "vec_lit":
+                    _pattern_names(body[0], source, names)
+            index += 1
+            continue
+        index += 1
+
+
+def _bindings_before(
+    bindings: "list[tree_sitter.Node]", stop: "tree_sitter.Node | None",
+    source: bytes, names: set[str],
+) -> None:
+    """The locals of a binding vector's pairs before the one holding ``stop``
+    (all of them when ``stop`` is None). ``for`` / ``doseq`` modifiers:
+    ``:let [..]`` binds, ``:when`` / ``:while`` do not."""
+    for pattern, value in zip(bindings[::2], bindings[1::2], strict=False):
+        if stop is not None and stop in (pattern, value):
+            return
+        keyword = _kwd_name(pattern, source)
+        if keyword == "let" and value.type == "vec_lit":
+            _bindings_before(_forms(value), None, source, names)
+        elif not keyword:
+            _pattern_names(pattern, source, names)
+
+
+def _locals_at(node: "tree_sitter.Node", source: bytes) -> set[str]:
+    """The local names in scope at ``node``: every form around it that binds
+    a local (:data:`_FN_FORMS`, :data:`_LET_FORMS`, ``letfn``, ``as->``,
+    ``catch``) and the position of ``node`` in it. A ``let`` binding is in
+    scope in the bindings after it and in the body."""
+    names: set[str] = set()
+    path = [node]
+    current = node.parent
+    while current is not None:
+        if current.type == "list_lit":
+            forms = _forms(current)
+            child = path[-1]
+            if forms and forms[0].type == "sym_lit" and child != forms[0]:
+                _bind(_get_sym_name(forms[0], source), forms, path, source, names)
+        path.append(current)
+        current = current.parent
+    return names
+
+
+def _bind(
+    head: str, forms: "list[tree_sitter.Node]", path: "list[tree_sitter.Node]",
+    source: bytes, names: set[str],
+) -> None:
+    """What the form ``(head ..)`` binds for the call at the bottom of
+    ``path`` (``path[-1]`` is the form's child on the way down)."""
+    child = path[-1]
+    inner = path[-2] if len(path) > 1 else None
+    if head in _FN_FORMS:
+        start = 3 if head == "defmethod" else 2
+        if head in ("fn", "fn*", "bound-fn"):
+            start = 1
+            if len(forms) > 1 and forms[1].type == "sym_lit":
+                names.add(_get_sym_name(forms[1], source))
+                start = 2
+        _fn_parameters(forms, start, child, source, names)
+    elif head in _LET_FORMS and len(forms) > 1 and forms[1].type == "vec_lit":
+        if child == forms[1]:
+            _bindings_before(_forms(forms[1]), inner, source, names)
+        else:
+            _bindings_before(_forms(forms[1]), None, source, names)
+    elif head == "letfn" and len(forms) > 1 and forms[1].type == "vec_lit":
+        specs = [s for s in _forms(forms[1]) if s.type == "list_lit"]
+        for spec in specs:
+            spec_forms = _forms(spec)
+            if spec_forms and spec_forms[0].type == "sym_lit":
+                names.add(_get_sym_name(spec_forms[0], source))
+        if child == forms[1] and inner in specs and len(path) > 2:
+            _fn_parameters(_forms(inner), 1, path[-3], source, names)
+    elif head in ("as->", "catch") and len(forms) > 3 and forms[2].type == "sym_lit":
+        if any(child == f for f in forms[3:]):
+            names.add(_get_sym_name(forms[2], source))
+
+
+class _Call(NamedTuple):
+    """One callee of one call site: the declaration the analyzer binds it to
+    (``target``, with the rule that scoped it), or, with no target, a stub's
+    facts."""
+
+    name: str
+    line: int
+    target: Optional[Symbol] = None
+    scoped: str = ""
+    instantiates: bool = False
+    call_construct: Optional[str] = None
+    qualifier: Optional[str] = None
+    argument_count: Optional[int] = None
+
+
+class _FileCalls:
+    """The callees of one file's calls: what the analyzer binds and what it
+    reports (:meth:`call`; :func:`_extract_edges_from_file` makes the edges).
+
+    Clojure resolves an unqualified symbol to a local binding, else a var of
+    the current namespace, else a var referred into it (``:refer``, ``:use``,
+    ``clojure.core``). The analyzer has the first two in hand and binds the
+    second (``same_module``: one file is one namespace, and its latest ``ns``
+    form says which; a later ``def`` of a name replacing an earlier one is the
+    language's rule). A qualified ``x/f`` names its namespace through the
+    file's own aliases: it is bound here only when ``x`` is the current
+    namespace itself (``qualified``). Everything else is a stub with the facts
+    of its site, for the shared linkers and the file's table
+    (:func:`_file_table`): a bare name, ``x/f`` with ``qualifier``, a Java
+    method ``(.m o)`` (``call_construct="method"``), a construction ``(Foo.
+    x)`` / ``(new Foo x)`` (``instantiates``, bound here to a record or type
+    of the namespace). A local called as a function, a special form and a
+    field read ``(.-f o)`` make nothing.
     """
-    name = _get_sym_name(sym_node, source)
-    ns_node = find_child_by_type(sym_node, "sym_ns")
-    if ns_node is None:
-        local = local_symbols.get(name)
-        if local is not None and local.kind not in ("module", "file"):
-            # The file's own table: one namespace per file is Clojure's
-            # convention, not a rule the table enforces.
-            return local, 1.0, resolved_by.SAME_FILE
-    path_hint = require_aliases.get(node_text(ns_node, source)) if ns_node else None
-    lookup_result = resolver.lookup(name, path_hint=path_hint)
-    if lookup_result.found and lookup_result.symbol:
-        return lookup_result.symbol, lookup_result.confidence, lookup_result.resolved_by
-    return None
+
+    def __init__(self, source: bytes, file_symbols: list[Symbol]) -> None:
+        self.source = source
+        self.own: dict[tuple[str, str], Symbol] = {}
+        self.classes: dict[tuple[str, str], Symbol] = {}
+        for sym in file_symbols:
+            table = self.own if sym.kind in _VAR_KINDS else (
+                self.classes if sym.kind in _CLASS_KINDS else None
+            )
+            if table is not None:
+                table[(_namespace_of(sym), sym.name)] = sym
+        #: Where each ``ns`` form starts, in order: a form belongs to the last
+        #: one before it.
+        self.namespaces = sorted(
+            ((s.span.start_line, s.span.start_col), s.name)
+            for s in file_symbols if s.kind == "module" and s.span is not None
+        )
+
+    def namespace_at(self, node: "tree_sitter.Node") -> str:
+        """The namespace current at ``node``: its file's latest ``ns`` form."""
+        at = (node.start_point[0] + 1, node.start_point[1])
+        current = ""
+        for start, name in self.namespaces:
+            if start > at:
+                break
+            current = name
+        return current
+
+    def call(self, node: "tree_sitter.Node", forms: "list[tree_sitter.Node]") -> list[_Call]:
+        """The callees of the list ``node`` (``forms``, headed by a symbol):
+        its head, and the bare steps of a threading form."""
+        head = _get_sym_name(forms[0], self.source)
+        qualified = find_child_by_type(forms[0], "sym_ns") is not None
+        count = _argument_count(node, forms, self.source)
+        if head == "new" and not qualified:
+            if len(forms) > 1 and forms[1].type == "sym_lit":
+                return [self.construct(forms[1], _get_sym_name(forms[1], self.source), count - 1)]
+            return []
+        found = [self.callee(forms[0], count)]
+        found += [self.callee(step, 1) for step in _threaded_callees(head, forms)]
+        return [c for c in found if c is not None]
+
+    def callee(self, sym: "tree_sitter.Node", count: int) -> Optional[_Call]:
+        """One symbol in call position, passed ``count`` arguments."""
+        name = _get_sym_name(sym, self.source)
+        line = sym.start_point[0] + 1
+        ns_node = find_child_by_type(sym, "sym_ns")
+        if ns_node is not None:
+            qualifier = node_text(ns_node, self.source)
+            own = self.own.get((qualifier, name)) if qualifier == self.namespace_at(sym) else None
+            if own is not None:
+                return _Call(name, line, own, resolved_by.QUALIFIED)
+            return _Call(name, line, call_construct="function", qualifier=qualifier,
+                         argument_count=count)
+        if name in _SPECIAL_FORMS:
+            return None
+        if len(name) > 1 and name.endswith(".") and not name.startswith("."):
+            return self.construct(sym, name[:-1], count)
+        if len(name) > 1 and name.startswith(".") and name != "..":
+            if name.startswith(".-"):
+                return None
+            return _Call(name[1:], line, call_construct="method", argument_count=max(count - 1, 0))
+        if _ANON_ARGUMENT.match(name) or name in _locals_at(sym, self.source):
+            return None
+        own = self.own.get((self.namespace_at(sym), name))
+        if own is not None:
+            return _Call(name, line, own, resolved_by.SAME_MODULE)
+        return _Call(name, line, call_construct="function", argument_count=count)
+
+    def construct(self, sym: "tree_sitter.Node", name: str, count: int) -> _Call:
+        """``(Name. x)`` / ``(new Name x)``: the namespace's record or type of
+        that name, else an ``instantiates`` stub (a Java class)."""
+        line = sym.start_point[0] + 1
+        own = self.classes.get((self.namespace_at(sym), name))
+        if own is not None:
+            return _Call(name, line, own, resolved_by.SAME_MODULE, instantiates=True)
+        return _Call(name, line, instantiates=True, argument_count=count)
+
+
+def _counts_agree(found: "list[tuple[NodeId, _Call]]") -> set[tuple[NodeId, str, bool]]:
+    """The (caller, name, construction) groups of stubs whose sites all write
+    one argument count. The stubs of one name from one caller are ONE edge
+    after finalize (``deduplicate_edges`` keeps the first's facts and the
+    lines of all), so a group whose counts differ states none (WI-sodor): the
+    survivor would state one site's count for the others."""
+    counts: dict[tuple[NodeId, str, bool], set[Optional[int]]] = {}
+    for caller, call in found:
+        counts.setdefault((caller, call.name, call.instantiates), set()).add(call.argument_count)
+    return {key for key, seen in counts.items() if len(seen) == 1}
+
+
+def _namespace_of(sym: Symbol) -> str:
+    """The namespace a def form interned its var in (``""`` before any ``ns``)."""
+    qualified = sym.qualified_name or ""
+    return qualified[: -len(sym.name) - 1] if qualified.endswith(f"/{sym.name}") else ""
 
 
 #: Babashka's script guard, the counterpart of Python's
@@ -597,54 +933,259 @@ def _has_babashka_main_guard(root: "tree_sitter.Node", source: bytes) -> bool:
     return False
 
 
-def _extract_require_aliases(
-    tree: "tree_sitter.Tree",
-    source: bytes,
-) -> dict[str, str]:
-    """Extract namespace aliases from require forms for disambiguation.
+class _Require(NamedTuple):
+    """One namespace a file loads, and the names it binds for it (a libspec)."""
 
-    In Clojure:
-        (:require [clojure.string :as str]) -> str maps to clojure.string
-        (:require [my.util :as u :refer [helper]]) -> u maps to my.util
+    namespace: str
+    #: ``:as`` / ``:as-alias``: the alias ``x`` of ``x/f``.
+    alias: Optional[str]
+    #: ``(name in the namespace, local name)``: ``:refer`` / ``:only`` (and
+    #: ``:refer-macros``), ``:rename`` applied.
+    refers: tuple[tuple[str, str], ...]
+    #: Every public var referred: ``:refer :all``, a ``:use`` without ``:only``
+    #: (its ``:exclude`` is not expressed).
+    refer_all: bool
 
-    Returns a dict mapping alias names to full namespace paths.
-    """
-    aliases: dict[str, str] = {}
 
-    for node in iter_tree(tree.root_node):
-        # Look for kwd_lit with :require
-        if node.type == "kwd_lit":
-            kwd_name_node = find_child_by_type(node, "kwd_name")
-            if kwd_name_node and node_text(kwd_name_node, source) == "require":
-                # Found :require - parent should be the list_lit for (:require ...)
-                parent = node.parent
-                if parent and parent.type == "list_lit":
-                    # Iterate siblings (vec_lit nodes are the require specs)
-                    for sibling in parent.children:
-                        if sibling.type == "vec_lit":
-                            # Parse [namespace :as alias]
-                            vec_children = sibling.children
-                            ns_name: Optional[str] = None
-                            alias_name: Optional[str] = None
-                            looking_for_alias = False
+#: The ``ns`` clauses that load namespaces, and whether one refers every var
+#: of what it loads by default (``:use``).
+_NS_LOAD_CLAUSES = {"require": False, "require-macros": False, "use": True, "use-macros": True}
+#: The same as top-level calls, ``(require '[a.b :as ab])``.
+_LOAD_CALLS = {"require": False, "use": True}
 
-                            for child in vec_children:
-                                if child.type == "sym_lit" and ns_name is None:
-                                    ns_name = node_text(child, source)
-                                elif child.type == "kwd_lit":
-                                    kwd = node_text(child, source)
-                                    if kwd == ":as":
-                                        looking_for_alias = True
-                                    else:
-                                        looking_for_alias = False
-                                elif child.type == "sym_lit" and looking_for_alias:
-                                    alias_name = node_text(child, source)
-                                    looking_for_alias = False
 
-                            if ns_name and alias_name:
-                                aliases[alias_name] = ns_name
+def _requires(root: "tree_sitter.Node", source: bytes) -> list[_Require]:
+    """The namespaces a file loads: the ``:require`` / ``:use`` clauses (and
+    their ``-macros`` forms) of its ``ns`` forms, and top-level ``(require
+    'x)`` / ``(use 'x)`` calls. Reader conditionals are read in all their
+    branches (a ``.cljc`` file is compiled for each platform)."""
+    found: list[_Require] = []
+    for node in iter_tree(root):
+        if node.type != "list_lit":
+            continue
+        forms = _forms(node)
+        if not forms or forms[0].type != "sym_lit":
+            continue
+        head = _get_sym_name(forms[0], source)
+        if head == "ns":
+            for clause in forms[2:]:
+                clause_forms = _forms(clause) if clause.type == "list_lit" else []
+                keyword = _kwd_name(clause_forms[0], source) if clause_forms else ""
+                if keyword in _NS_LOAD_CLAUSES:
+                    found += _libspecs(clause_forms[1:], "", _NS_LOAD_CLAUSES[keyword], source)
+        elif head in _LOAD_CALLS and node.parent is not None and node.parent.type == "source":
+            quoted = [
+                _forms(f)[0] for f in forms[1:] if f.type == "quoting_lit" and _forms(f)
+            ]
+            found += _libspecs(quoted, "", _LOAD_CALLS[head], source)
+    return found
 
-    return aliases
+
+def _unconditional(forms: "list[tree_sitter.Node]") -> "list[tree_sitter.Node]":
+    """``forms`` with each reader conditional ``#?(:clj a :cljs b)`` replaced by
+    the forms of all its branches (``#?@`` splices a vector's forms)."""
+    out: list[tree_sitter.Node] = []
+    for form in forms:
+        if form.type not in ("read_cond_lit", "splicing_read_cond_lit"):
+            out.append(form)
+            continue
+        for branch in _forms(form):
+            if branch.type == "kwd_lit":
+                continue
+            spliced = form.type == "splicing_read_cond_lit" and branch.type == "vec_lit"
+            out.extend(_forms(branch) if spliced else [branch])
+    return out
+
+
+def _libspecs(
+    forms: "list[tree_sitter.Node]", prefix: str, use: bool, source: bytes,
+) -> list[_Require]:
+    """The libspecs of one load clause: ``a.b``, ``[a.b :as x :refer [f]]``,
+    and the prefix lists ``(a [b :as x] c)`` / ``[a [b :as x]]`` (a vector is a
+    libspec when its second form is a keyword or it has one form). A string
+    (a ClojureScript npm module) names no namespace of the tree."""
+    found: list[_Require] = []
+    for form in _unconditional(forms):
+        if form.type == "sym_lit":
+            found.append(_Require(_joined(prefix, _get_sym_name(form, source)), None, (), use))
+        elif form.type in ("vec_lit", "list_lit"):
+            items = _forms(form)
+            if not items or items[0].type != "sym_lit":
+                continue
+            namespace = _joined(prefix, _get_sym_name(items[0], source))
+            if form.type == "vec_lit" and (len(items) == 1 or items[1].type == "kwd_lit"):
+                found.append(_libspec_options(namespace, items[1:], use, source))
+            else:
+                found += _libspecs(items[1:], namespace, use, source)
+    return found
+
+
+def _joined(prefix: str, name: str) -> str:
+    return f"{prefix}.{name}" if prefix else name
+
+
+def _libspec_options(
+    namespace: str, options: "list[tree_sitter.Node]", use: bool, source: bytes,
+) -> _Require:
+    """A libspec ``[namespace & options]``: ``:as`` / ``:as-alias``, ``:refer``
+    (a vector or ``:all``), ``:refer-macros``, ``:only``, ``:rename``."""
+    alias: Optional[str] = None
+    referred: list[str] = []
+    refer_all = use
+    renames: dict[str, str] = {}
+    for key, value in zip(options[::2], options[1::2], strict=False):
+        keyword = _kwd_name(key, source)
+        if keyword in ("as", "as-alias") and value.type == "sym_lit":
+            alias = _get_sym_name(value, source)
+        elif keyword in ("refer", "refer-macros", "only"):
+            if _kwd_name(value, source) == "all":
+                refer_all = True
+            elif value.type in ("vec_lit", "list_lit"):
+                referred += [
+                    _get_sym_name(s, source) for s in _unconditional(_forms(value))
+                    if s.type == "sym_lit"
+                ]
+                refer_all = refer_all and keyword != "only"
+        elif keyword == "rename" and value.type == "map_lit":
+            pairs = _forms(value)
+            renames.update(
+                (_get_sym_name(old, source), _get_sym_name(new, source))
+                for old, new in zip(pairs[::2], pairs[1::2], strict=False)
+                if old.type == "sym_lit" and new.type == "sym_lit"
+            )
+    names = referred + [old for old in renames if refer_all and old not in referred]
+    return _Require(
+        namespace, alias, tuple((name, renames.get(name, name)) for name in names), refer_all,
+    )
+
+
+#: The files a platform loads for a namespace, in the order it looks for them
+#: (``clojure.core/load``: ``.clj`` before ``.cljc``; ClojureScript: ``.cljs``
+#: before ``.cljc``; Babashka: ``.bb`` first).
+_LOAD_ORDER = {
+    "clj": (".clj", ".cljc"), "cljs": (".cljs", ".cljc"), "bb": (".bb", ".clj", ".cljc"),
+}
+
+
+def _platforms(path: str) -> tuple[str, ...]:
+    """The platforms a file is compiled for: a ``.cljc`` file for both."""
+    suffix = Path(path).suffix
+    if suffix == ".cljc":
+        return ("clj", "cljs")
+    return {".cljs": ("cljs",), ".bb": ("bb",)}.get(suffix, ("clj",))
+
+
+def _path_fits(path: str, namespace: str) -> bool:
+    """Whether ``path`` is where a classpath root puts ``namespace``
+    (``a.b-c`` is ``a/b_c``), with the tree's root anywhere on that path: the
+    tree may be a classpath root, a directory above one or one inside one."""
+    stem = path.rsplit(".", 1)[0]
+    wanted = namespace.replace(".", "/").replace("-", "_")
+    return stem == wanted or stem.endswith(f"/{wanted}") or wanted.endswith(f"/{stem}")
+
+
+def _namespace_file(
+    namespace: str, caller_path: str, namespace_files: dict[str, list[str]],
+) -> Optional[str]:
+    """The file of the tree a file at ``caller_path`` loads for ``namespace``:
+    among the files whose ``ns`` form declares it at a path that fits it, the
+    one each platform of the caller loads first. ``None``: no file of the tree
+    declares it (a library, or a namespace outside the tree), or two do (a tie
+    at one platform, or two platforms of a ``.cljc`` caller loading two files)."""
+    fitting = [f for f in namespace_files.get(namespace, ()) if _path_fits(f, namespace)]
+    chosen: set[str] = set()
+    for platform in _platforms(caller_path):
+        for suffix in _LOAD_ORDER[platform]:
+            hits = [f for f in fitting if f.endswith(suffix)]
+            if hits:
+                chosen.update(hits)
+                break
+    return chosen.pop() if len(chosen) == 1 else None
+
+
+def _file_table(
+    requires: list[_Require], caller_path: str, namespace_files: dict[str, list[str]],
+) -> ImportScope:
+    """The file's table for the shared linkers (ADR-0064), of FILES: a
+    namespace is one file. Each loaded namespace of the tree binds its full
+    name and its alias to its file (``x/f``: ``add_namespace``), each referred
+    var its local name (``add_named``), ``:refer :all`` / ``:use`` the file
+    wholesale (``add_open_wildcard``). Left out: a namespace no single file of
+    the tree is loaded for (:func:`_namespace_file`), and a local name two
+    libspecs bind to different namespaces (the branches of a reader
+    conditional): a tie the linkers would not see."""
+    namespaces: dict[str, set[Optional[str]]] = {}
+    named: dict[str, set[Optional[tuple[str, str]]]] = {}
+    wildcards: list[str] = []
+    for require in requires:
+        file = _namespace_file(require.namespace, caller_path, namespace_files)
+        for local in (require.namespace, require.alias):
+            if local:
+                namespaces.setdefault(local, set()).add(file)
+        for name, local in require.refers:
+            named.setdefault(local, set()).add((file, name) if file else None)
+        if require.refer_all and file is not None and file not in wildcards:
+            wildcards.append(file)
+    scope = ImportScope(module_kind=MODULES_ARE_FILES)
+    for local, files in namespaces.items():
+        if len(files) == 1 and None not in files:
+            scope.add_namespace(next(iter(files)) or "", local)
+    for local, bindings in named.items():
+        bound = next(iter(bindings))
+        if len(bindings) == 1 and bound is not None:
+            scope.add_named(bound[0], bound[1], alias=local)
+    for file in wildcards:
+        scope.add_open_wildcard(file)
+    return scope
+
+
+def _require_edges(
+    inner: "list[tree_sitter.Node]", source: bytes, file_id: NodeId, run_id: str,
+) -> list[Edge]:
+    """The ``imports`` edges of an ``ns`` form (``inner``: its children but the
+    parentheses): one per vector or symbol of a ``:require`` clause, to the
+    namespace written first. Unchanged by ADR-0064; the file's table reads the
+    whole libspec grammar (:func:`_requires`)."""
+    edges: list[Edge] = []
+    for child in inner:
+        if child.type == "list_lit":
+            list_inner = [c for c in child.children if c.type not in ("(", ")")]
+            if list_inner and list_inner[0].type == "kwd_lit":
+                kwd_text = node_text(list_inner[0], source)
+                if kwd_text == ":require":
+                    # Process require forms
+                    for req in list_inner[1:]:
+                        if req.type == "vec_lit":
+                            # [namespace :as alias] or [namespace :refer [...]]
+                            vec_inner = [c for c in req.children if c.type not in ("[", "]")]
+                            if vec_inner and vec_inner[0].type == "sym_lit":
+                                req_ns = _get_sym_name(vec_inner[0], source)
+                                module_id = f"clojure:{req_ns}:0-0:module:module"
+                                edge = Edge.create(
+                                    src=file_id,
+                                    dst=module_id,
+                                    edge_type="imports",
+                                    line=req.start_point[0] + 1,
+                                    origin=PASS_ID,
+                                    origin_run_id=run_id,
+                                    evidence_type="require",
+                                )
+                                edges.append(edge)
+                        elif req.type == "sym_lit":
+                            # Simple require: just namespace
+                            req_ns = _get_sym_name(req, source)
+                            module_id = f"clojure:{req_ns}:0-0:module:module"
+                            edge = Edge.create(
+                                src=file_id,
+                                dst=module_id,
+                                edge_type="imports",
+                                line=req.start_point[0] + 1,
+                                origin=PASS_ID,
+                                origin_run_id=run_id,
+                                evidence_type="require",
+                            )
+                            edges.append(edge)
+    return edges
 
 
 def _extract_edges_from_file(
@@ -652,98 +1193,66 @@ def _extract_edges_from_file(
     source: bytes,
     file_path: str,
     file_symbols: list[Symbol],
-    resolver: NameResolver,
     run_id: str,
-    require_aliases: dict[str, str] | None = None,
 ) -> list[Edge]:
     """Extract call and import edges from a parsed Clojure file.
 
-    Args:
-        require_aliases: Optional dict mapping namespace aliases to full paths.
-
     Detects:
-    - Function calls (list_lit starting with sym_lit)
+    - Function calls (list_lit starting with sym_lit; :class:`_FileCalls`)
     - require statements (:require in ns form)
     """
-    if require_aliases is None:  # pragma: no cover - defensive default
-        require_aliases = {}
     edges: list[Edge] = []
     file_id = make_file_id("clojure", file_path)
-
-    # Build local symbol map for this file (name -> symbol)
-    local_symbols = {s.name: s for s in file_symbols}
+    defn_at = {
+        (s.span.start_line, s.span.start_col): s
+        for s in file_symbols if s.kind == "function" and s.span is not None
+    }
+    calls = _FileCalls(source, file_symbols)
+    stubs: list[tuple[NodeId, _Call]] = []
 
     for node in iter_tree(tree.root_node):
-        if node.type == "list_lit":
-            children = node.children
-            inner = [c for c in children if c.type not in ("(", ")")]
+        if node.type != "list_lit":
+            continue
+        inner = [c for c in node.children if c.type not in ("(", ")")]
+        if inner and inner[0].type == "sym_lit" and _get_sym_name(inner[0], source) == "ns":
+            edges += _require_edges(inner, source, file_id, run_id)
+            continue
+        forms = _forms(node)
+        if forms and forms[0].type == "sym_lit":
+            head = _get_sym_name(forms[0], source)
+            if head != "ns" and not _is_def_form(head):
+                caller_id = _call_anchor(node, source, defn_at, file_id)
+                if not caller_id:
+                    continue
+                for call in calls.call(node, forms):
+                    if call.target is None:
+                        stubs.append((caller_id, call))
+                    elif call.instantiates:
+                        edges.append(Edge.create(
+                            src=caller_id, dst=call.target.id, edge_type="instantiates",
+                            line=call.line, origin=PASS_ID, origin_run_id=run_id,
+                            evidence_type="ast_new", resolution_score=1.0,
+                            resolved_by=call.scoped,
+                        ))
+                    else:
+                        edges.append(Edge.create(
+                            src=caller_id, dst=call.target.id, edge_type="calls",
+                            line=call.line, origin=PASS_ID, origin_run_id=run_id,
+                            evidence_type="ast_call", resolution_score=1.0,
+                            meta={"call_construct": "function"}, resolved_by=call.scoped,
+                        ))
 
-            if inner and inner[0].type == "sym_lit":
-                first_sym = _get_sym_name(inner[0], source)
-
-                # Handle ns :require
-                if first_sym == "ns":
-                    for child in inner:
-                        if child.type == "list_lit":
-                            list_inner = [c for c in child.children if c.type not in ("(", ")")]
-                            if list_inner and list_inner[0].type == "kwd_lit":
-                                kwd_text = node_text(list_inner[0], source)
-                                if kwd_text == ":require":
-                                    # Process require forms
-                                    for req in list_inner[1:]:
-                                        if req.type == "vec_lit":
-                                            # [namespace :as alias] or [namespace :refer [...]]
-                                            vec_inner = [c for c in req.children if c.type not in ("[", "]")]
-                                            if vec_inner and vec_inner[0].type == "sym_lit":
-                                                req_ns = _get_sym_name(vec_inner[0], source)
-                                                module_id = f"clojure:{req_ns}:0-0:module:module"
-                                                edge = Edge.create(
-                                                    src=file_id,
-                                                    dst=module_id,
-                                                    edge_type="imports",
-                                                    line=req.start_point[0] + 1,
-                                                    origin=PASS_ID,
-                                                    origin_run_id=run_id,
-                                                    evidence_type="require",
-                                                )
-                                                edges.append(edge)
-                                        elif req.type == "sym_lit":
-                                            # Simple require: just namespace
-                                            req_ns = _get_sym_name(req, source)
-                                            module_id = f"clojure:{req_ns}:0-0:module:module"
-                                            edge = Edge.create(
-                                                src=file_id,
-                                                dst=module_id,
-                                                edge_type="imports",
-                                                line=req.start_point[0] + 1,
-                                                origin=PASS_ID,
-                                                origin_run_id=run_id,
-                                                evidence_type="require",
-                                            )
-                                            edges.append(edge)
-
-                # Handle function calls (not def forms)
-                elif not _is_def_form(first_sym):
-                    caller_id = _call_anchor(node, source, local_symbols, file_id)
-                    if caller_id:
-                        for callee_node in (inner[0], *_threaded_callees(first_sym, inner)):
-                            callee = _resolve_callee(
-                                callee_node, source, local_symbols, resolver, require_aliases,
-                            )
-                            if callee is not None:
-                                edges.append(Edge.create(
-                                    src=caller_id,
-                                    dst=callee[0].id,
-                                    edge_type="calls",
-                                    line=callee_node.start_point[0] + 1,
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    evidence_type="ast_call",
-                                    resolution_score=callee[1],
-                                    meta={"call_construct": "function"},
-                                    resolved_by=callee[2],
-                                ))
-
+    agreeing = _counts_agree(stubs)
+    for caller, call in stubs:
+        edges.append(make_unresolved_edge(
+            "clojure", caller, call.name, call.line, PASS_ID, run_id,
+            call_construct=call.call_construct, qualifier=call.qualifier,
+            instantiates=call.instantiates,
+            argument_count=(
+                call.argument_count
+                if (caller, call.name, call.instantiates) in agreeing else None
+            ),
+        ))
     return edges
 
 
@@ -831,6 +1340,28 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
     language_pack_name = "clojure"
     create_file_symbols = True
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._reset_run()
+
+    def _reset_run(self) -> None:
+        """The state one run keeps between its passes: the files declaring
+        each namespace (pass 1, read by pass 2) and each file's table (pass 2,
+        handed over in the result)."""
+        self._namespace_files: dict[str, list[str]] = {}
+        self._import_scopes: dict[str, ImportScope] = {}
+
+    def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
+        """The base pipeline, with one ``ImportScope`` per file handed over in
+        ``AnalysisResult.import_scopes`` (ADR-0064)."""
+        self._reset_run()
+        try:
+            result = super().analyze(repo_root, max_files)
+            result.import_scopes = self._import_scopes
+            return result
+        finally:
+            self._reset_run()
+
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield Clojure source files, skipping .edn data files.
 
@@ -859,6 +1390,8 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym
+            if sym.kind == "module":
+                self._namespace_files.setdefault(sym.name, []).append(rel_path)
         if _has_babashka_main_guard(tree.root_node, source):
             self._main_guard_paths = self._main_guard_paths | {rel_path}
         return analysis
@@ -890,12 +1423,6 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
         self._main_guard_paths = frozenset()
         return symbols, edges, usage_contexts
 
-    def get_import_aliases(
-        self, tree: "tree_sitter.Tree", source: bytes,
-    ) -> dict[str, str]:
-        """Extract require aliases for disambiguation."""
-        return _extract_require_aliases(tree, source)
-
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str,
@@ -903,12 +1430,18 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
         run: "AnalysisRun", import_aliases: dict[str, str],
         resolver: "NameResolver",
     ) -> list[Edge]:
-        """Extract call and import edges from a Clojure file."""
-        file_symbols = list(local_symbols.values())
+        """Extract call and import edges from a Clojure file, and its table.
+
+        The run-wide registry and resolver are not read: a call the file does
+        not bind itself goes to the shared linkers (ADR-0064)."""
+        self._import_scopes[rel_path] = _file_table(
+            _requires(tree.root_node, source), rel_path, self._namespace_files,
+        )
         return _extract_edges_from_file(
-            tree, source, rel_path, file_symbols,
-            resolver, run.execution_id,
-            require_aliases=import_aliases,
+            tree, source, rel_path,
+            # Every symbol of the file: ``local_symbols`` keeps one per name,
+            # and a call is anchored on its ``defn`` by position.
+            self.file_symbols(local_symbols), run.execution_id,
         )
 
     def extract_usage_contexts_from_file(
