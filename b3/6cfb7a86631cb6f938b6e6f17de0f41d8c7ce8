@@ -1,0 +1,65 @@
+Original commit body from 5de2fde7ded5035922076a54cb2eca6954dc886a:
+
+Batch 5d of ADR-0064 (shared call resolution): Groovy, Scala, C++, Swift and Objective-C report calls with facts and hand over a per-file table of namespaces; the shared linkers decide. No stable-id bump: the owner ruled "proceed with 5d without a bump" once `qualified_name` was measured not to be a hash input.
+
+## What changes for a reader of a map
+
+In these five languages a call is no longer bound because some declaration in the repository has its name (Swift keeps a screened name step, below). It is bound by what the language's own rule says (the caller's package, namespace or module, an import, the receiver's type), or it is left unresolved. Declarations carry their full declared name in `qualified_name`.
+
+## No id moved
+
+21 repositories before (dev 755d8fcfe) and after (this branch at 93a13df68): 98,419 declared symbols; none has another id, stable id, name or kind, none is gone, none is new. The node set differs only by the placeholder nodes of unresolved calls and 7 Groovy `file` nodes. C shares code with C++ and did not move: tmux is identical in every node and edge.
+
+## Measured (10 repositories)
+
+| | Groovy | Scala | C++ | Swift | Objective-C |
+|---|---|---|---|---|---|
+| resolved calls, before to after | 207 to 247 | 5,089 to 5,958 | 6,471 to 6,968 | 5,540 to 6,138 | 1,227 to 1,837 |
+| bound by name alone or by same-file name, before to after | 28 to 0 | 1,031 to 0 | 5,945 to 0 | 2,588 to 425 | 1,126 to 0 |
+| constructions resolved, before to after | 0 to 18 | 0 to 968 | 809 to 626 | (as calls) | (none) |
+| resolved before, not now (all) | 23 | 253 | 650 | 326 | 182 |
+| ... sampled: right before | 1 of 15 | 0 of 5 | 8 of 20 (11 were no call) | 2 of 8 | 4 of 14 |
+| different target (all) | 0 | 813 | 272 | 1,752 | 90 |
+| ... of 15 sites: wrong before, right now | | 5 | 10 | 4 | 6 |
+| ... right both times | | 5 | 0 | 0 | 8 |
+| ... right before, wrong now | | 1 | 4 | 0 | 0 |
+| ... wrong both times, or not decidable on a side | | 0 | 0 | 11 | 1 |
+| not resolved before, resolved now (all) | 81 | 2,090 | 967 | 924 | 792 |
+| ... sampled: right | 15 of 15 | 22 of 23 | 24 of 25 | 12 of 15 | 15 of 15 |
+
+Samples were read in the source by a judge given call and target only, shuffled, not told which side a pair came from. Totals are counted at the final commit over calls and constructions together. The samples were drawn earlier in the batch by a lister that read a line holding two calls as a loss and a gain; every judged item was re-read against the final maps and a row counts only the items that are what the row says. C++ constructions fell because the analyzer had drawn one for every local declared with a class type, pointers and references included.
+
+## Right to wrong
+
+The judges found 5 of 15 retargeted Scala calls and 5 of 15 retargeted C++ calls right before and wrong after. Fixed in this branch: a class and its companion object are told apart by how the call names them (4 of Scala's 5; at the final commit 2 are back on the target judged right and 2 are on the `apply` the judge named, which is my reading of the judge's evidence and not a second blind judgment), and the caller's own file is asked before the argument count chooses (1 of C++'s 5). Standing: 5 sites where two overloads take the same number of arguments and only an argument's type tells them apart (1 Scala, 4 C++).
+My first version of the companion rule was wrong (it took an `apply` of a class nested in the object for the object's) and moved 180 constructions of cats' case classes; the arm showed it before the rule was called built, and the fix has its own test.
+
+## New wrong edges this branch makes, not fixed
+
+The recovery linker reads a class the caller constructs as the receiver of the caller's untyped method calls. Constructions written as calls now land on the type, so more callers carry such a hint: Swift 657 to 689 such binds (182 new against the base), Scala 4 to 57. Judged: 10 of 10 new Swift ones wrong on the line the edge carries (a Swift edge stands for every call of one name in its caller and carries the first line; later lines can be the constructed store's `send`), 11 of 13 Scala ones wrong. Built here: a call on the parent (`super.m()`) is refused. What the rest takes is a new call fact, filed with these counts.
+
+## The name step
+
+On for Swift, with a screen of 154 standard-library member names written from memory: 425 binds; of 15 read, 12 right, 3 wrong (two enum cases built through an implicit member, one library method). Off for C++ (measured on: 11 right of 15), Scala, Groovy and Objective-C.
+
+## Shared-layer changes (each with a test that fails without it)
+
+- A stub's callee is read from where its name is kept whole (an Objective-C keyword selector lost its colons: 628 sends bound).
+- A bare call may name a type in Swift and Scala.
+- A type's source-file declaration is asked before its header's.
+- A method whose owner is spelled with its namespace finds its class (1,370 of libzmq's 1,702 methods belonged to none).
+- The recovery linker refuses a call on the parent.
+- The caller's own file before the argument count; the companion rule (above).
+- The receiver value `declared_type` has no producer left and leaves the vocabulary.
+
+## What must not change
+
+Eleven repositories of the languages moved earlier: identical in every call-family edge and every symbol. This repository's own map, typed by the scip pass: self-tree validation and test-only reachability pass, and outside the 68 files this branch changes none of 89,387 resolved Python call edges moved. Other edge types in the five languages: Scala loses 270 `contains` edges (each a second, wrong container) and gains 2; Swift keeps 255 `contains` pairs at 0.90 where they had 0.95 and loses 1; C++ gains 39 `dispatches_to` edges.
+
+## Still wrong or lost, to be filed after the merge (each with its count)
+
+Scala: the standard library's `Right` / `Left` / `Map` open (183; were wrong). Swift: overloads need labels or types; no initialiser chosen for a construction of another file's type; a property holding a closure (81); documentation snapshots. C++: defaults on prototypes (22), no include graph for a header's `using`, a class declared outside the tree, 4 direct initialisations still unreported, 9 wrong edges from grammar misreadings. Objective-C: the ancestor walk over a type's several declarations (149 binds on a declaration, 79 open), receivers typed by `__typeof(self)` or a return type. Groovy: a Java class of the same tree is not reachable (45).
+
+## Not checked
+
+No repository outside the 22 was run. The moved edges outside the samples were not read. Counts of causes are the adapters' authors', from their own scripts. Confidence values, slices, dead-code and taint output beyond the existing tests were not compared. One run per tree: analysis time is not measured. Batch 5b's table was built with the same lister and was not re-read.
