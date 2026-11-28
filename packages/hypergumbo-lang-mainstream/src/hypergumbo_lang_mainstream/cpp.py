@@ -342,11 +342,15 @@ _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
 }
 _CPP_STL_METHODS: frozenset[str] = frozenset().union(*_CPP_STL_METHODS_BY_FAMILY.values())
 
-#: ``ImportScope.library_names_screened`` for every C++ file's table: the
-#: analyzer marks the library's member names (``_CPP_STL_METHODS``), so the
-#: shared name step may bind an untyped receiver's call to the repository's
-#: one method of its name (ADR-0064).
-LIBRARY_NAMES_SCREENED = True
+#: ``ImportScope.library_names_screened`` for every C++ file's table: OFF.
+#: The analyzer marks the library's member names (``_CPP_STL_METHODS``) on its
+#: stubs all the same, but does not let the shared name step bind an untyped
+#: receiver's call to the repository's one method of its name (ADR-0064).
+#: Measured ON (libzmq, grpc/src/cpp, batch 5d): 311 binds, 11 right of 15
+#: read; the 4 wrong were calls on a receiver typed by an interface the tree
+#: does not declare, bound to the tree's one implementation of it. The step
+#: is kept on where it measured 12 to 14 of 15 (Lua, Swift, Kotlin).
+LIBRARY_NAMES_SCREENED = False
 
 # Backwards compatibility alias
 CppAnalysisResult: TypeAlias = AnalysisResult
@@ -1794,7 +1798,11 @@ def _cpp_import_scope(
 
     A table of NAMESPACES with ``own_namespace=None``: C++ namespaces nest and
     reopen, and a name is looked up from the innermost enclosing scope out
-    (C#'s rule, ``type_visibility``). What fills it:
+    (C#'s rule, ``type_visibility``). ``library_names_screened`` is
+    ``LIBRARY_NAMES_SCREENED``, OFF: with the shared name step on, 11 of 15
+    of its binds read on libzmq and grpc/src/cpp were right, the 4 wrong ones
+    calls on an interface the tree does not declare bound to its one
+    implementation (the constant says more). What fills it:
 
     - ``using namespace N;`` / ``using namespace a::b;`` brings every name of
       the namespace into scope: ``add_open_wildcard``;

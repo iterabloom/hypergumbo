@@ -177,8 +177,8 @@ void ns::Tts::Run() { engine_.Go(); }
 struct Z { void m() { other.Go(); } };
 """)
     assert [callee for _, callee in _linked(tmp_path, 5)] == ["Engine::Go"]
-    # ``other`` is declared nowhere: the analyzer reports the call untyped,
-    # and only the shared name step binds it (``Go`` has one holder).
+    # ``other`` is declared nowhere: the analyzer reports the call untyped
+    # (the shared name step, off for C++, would bind ``Go``'s one holder).
     (stub,) = [
         e for e in analyze_cpp(tmp_path).edges
         if e.edge_type == "calls" and e.line == 6
