@@ -1,0 +1,22 @@
+- op: create  # 209d
+  at: '2026-11-28T12:10:11Z'  # 209d
+  by: agent  # 209d
+  actor: jgstern_agent  # 209d
+  clock: 1  # 209d
+  nonce: 209d  # 209d
+  data:  # 209d
+    kind: work_item  # 209d
+    title: "C++ visibility the import table does not model: a header's usings, internal linkage, and the include-set slot on a stub"  # 209d
+    status: todo_hard  # 209d
+    priority: 2  # 209d
+    parent:  # 209d
+    tags:  # 209d
+    - shared_call_resolution  # 209d
+    - infrastructure_linkers  # 209d
+    - analysis_quality  # 209d
+    isbefore: []  # 209d
+    duplicate_of: []  # 209d
+    not_duplicate_of: []  # 209d
+    pr_ref:  # 209d
+    description: "WHAT. Three parts of C++ name visibility the shared lookup has no form for (ADR-0064 batch 5d, PR #2431):\n\n1. NO INCLUDE GRAPH. A `using namespace` / `using N::f` written in a header is in force in every file that includes it. The table is per file and reads the file's own text: 81 using-declarations in 2 grpc headers reach no includer (judged right-before loss: `ServerMethodTagKey()` through grpc_plugin.h's using). `using N::f;` inside a namespace is recorded as written, not relative to that namespace.\n2. INTERNAL LINKAGE IS MODELLED BY NAMING. A static function and a member of an unnamed namespace are named after their file, so that another file cannot reach them through the lookup. It is a naming trick in the analyzer, not a visibility rule of the lookup: a qualified_name consumer sees the file in the name.\n3. THE INCLUDE-SET MODULE SLOT. A C++ stub's module slot holds an identity of the caller's #include list (INV-mujov). The single-holder name step reads a stated module as \"the producer said where the callee lives\" and refuses: with the step ON for C++ this blocked binds (the step is OFF for C++, 11 right of 15 when measured ON).\n\nEXPECTED. (1) includes resolved to files of the tree (the objc and C analyzers record them as imports edges) and a header's usings added to its includers' tables: count the binds gained on grpc. (2) and (3): a decision each.\n\nRELATED: INV-mujov (one external node per distinct #include list)."  # 209d
+    fields: {}  # 209d
