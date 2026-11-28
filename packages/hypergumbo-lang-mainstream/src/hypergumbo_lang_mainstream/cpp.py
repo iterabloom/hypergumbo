@@ -1903,6 +1903,40 @@ def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
     return None
 
 
+#: googletest's macros that define a test as a member function of a class
+#: DERIVED from the fixture their first argument names (``TEST`` is not one:
+#: its first argument names a suite, no class).
+_GTEST_FIXTURE_MACROS = frozenset({"TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"})
+
+
+def _cpp_gtest_fixture(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The fixture class of the googletest test body ``node`` is in, or None.
+
+    ``TEST_F(Fixture, Name) { Reopen(); }`` expands to a member function of a
+    class derived from ``Fixture``, so a bare call in the body is asked of
+    ``Fixture`` and its bases like a call in any member function. The grammar
+    reads the unexpanded macro as a function named ``TEST_F`` whose first
+    parameter's type is the fixture: that spelling is what is read here.
+    Without it such a call had no class to ask (rocksdb's ``db/``: 3,208
+    resolved calls lost when the same-file lookup by name was deleted).
+    """
+    parent = node.parent
+    while parent is not None and parent.type != "function_definition":
+        parent = parent.parent
+    declarator = parent.child_by_field_name("declarator") if parent is not None else None
+    if declarator is None or declarator.type != "function_declarator":
+        return None
+    name = declarator.child_by_field_name("declarator")
+    parameters = declarator.child_by_field_name("parameters")
+    if (
+        name is None or parameters is None or not parameters.named_children
+        or _node_text(name, source) not in _GTEST_FIXTURE_MACROS
+    ):
+        return None
+    fixture = parameters.named_children[0].child_by_field_name("type")
+    return _node_text(fixture, source) if fixture is not None else None
+
+
 def _resolve_cpp_field_chain(
     receiver_node: "tree_sitter.Node",
     source: bytes,
@@ -2571,7 +2605,8 @@ def _extract_edges_from_tree(
           FORMS the call is reported in; neither binds it (the linkers'
           table and scope walk do). ``std::`` is the library's: qualified;
         - a bare ``f()`` / ``this->f()`` in a member function: its class
-          (``enclosing_class``); outside one: the bare name. A bare name the
+          (``enclosing_class``; in a googletest fixture test body the
+          fixture, ``_cpp_gtest_fixture``); outside one: the bare name. A bare name the
           caller declares as a local value (a parameter, a local, a lambda, a
           file-scope variable) is not a function's and is not reported;
         - ``T(a)`` / ``ns::T(a)`` where the run declares a class or struct
@@ -2588,7 +2623,7 @@ def _extract_edges_from_tree(
         owner = _get_enclosing_class(node, source) or (
             caller.qualified_name.rpartition("::")[0].rpartition("::")[2]
             if caller.kind == "method" and caller.qualified_name else None
-        )
+        ) or _cpp_gtest_fixture(node, source)
         if receiver is not None and receiver.type != "this":
             hint = None
             if receiver.type == "field_expression" and field_type_registry:
