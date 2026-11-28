@@ -41,3 +41,10 @@
   clock: 4  # 0ed8
   nonce: 0ed8  # 0ed8
   message: "Batch 5g: this item's probe for batch 5e ran 11 repositories that held no CUDA, GLSL, Haskell or Elm file, so four analyzers of mechanism A were not measured then. Measured 2026-11-28 on the 51-set's trees: CUDA 2,317 of 2,317 resolved calls by name (503 on a name several functions hold), GLSL 403 of 403 (248), Haskell 621 of 625, Elm 393 of 400. CUDA and GLSL are moved by batch 5g (own file first; the name as written, where both had lowercased it). Haskell and Elm are filed apart with their counts. Still open here: dart and the six fixture-only analyzers, as before; nix (2 name binds), starlark (22, none on a shared name)."  # 0ed8
+- op: discuss  # bbc1
+  at: '2026-11-28T20:13:13Z'  # bbc1
+  by: agent  # bbc1
+  actor: jgstern_agent  # bbc1
+  clock: 5  # bbc1
+  nonce: bbc1  # bbc1
+  message: "Dart, probed 2026-11-28 at dev b2a160f7e on every local Dart tree (sherpa-onnx flutter/, dart-api-examples/, flutter-examples/: 116 files, 365 functions and methods): 9 instantiates edges marked name, 3 unresolved calls, 0 resolved calls. The rollout does not move Dart: its guessing routes produce 9 edges and nothing local would measure a refusal; the defect is recall, filed as its own item with the list of dropped shapes (batch5e_11262026/dart.md, sections 5 and 5b). Dart keeps the mark name, as the six fixture-only analyzers do. Maps: ~/hypergumbo_lab_notebook/dart_11282026/probe/."  # bbc1
