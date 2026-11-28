@@ -1,0 +1,22 @@
+- op: create  # 2027
+  at: '2026-11-28T20:08:45Z'  # 2027
+  by: agent  # 2027
+  actor: jgstern_agent  # 2027
+  clock: 1  # 2027
+  nonce: '2027'  # 2027
+  data:  # 2027
+    kind: work_item  # 2027
+    title: "cuda, glsl: #include is not read, so a call binds its own file's function or the one other definer (receiver type, #if alternatives, qualified members too)"  # 2027
+    status: todo_hard  # 2027
+    priority: 3  # 2027
+    parent:  # 2027
+    tags:  # 2027
+    - shared_call_resolution  # 2027
+    - analysis_quality  # 2027
+    - cuda  # 2027
+    isbefore: []  # 2027
+    duplicate_of: []  # 2027
+    not_duplicate_of: []  # 2027
+    pr_ref: '#2444'  # 2027
+    description: "PURPOSE\nWhat the CUDA and GLSL analyzers do not read after ADR-0064 batch 5g, with what a blind judge found on whisper's ggml-cuda, pytorch's native cuda and whisper's Vulkan shaders.\n\nSTATEMENT\nA CUDA or GLSL call binds the function its file can see: its own, or one in a file it includes.\n\nWHAT HAPPENS NOW\nBoth ask `own_file_first`: the caller's own file's definition, the one other file that defines the name, or nothing. `#include` is not read (the include closure lives in lang-mainstream and lists C headers).\n- CUDA lost 129 resolved calls. Of 15 read: 8 wrong before, 5 no call of the target, 1 not decidable, 1 right (`is_aligned` of an included .cuh, beside a `static` of that name in another .cu: includes and internal linkage would settle it).\n- CUDA: a call through a receiver binds only when one function of the run has the name (9 calls unresolved for it; one of two read had been right): the receiver's type and the argument count are not read (`ggml_cuda_pool_alloc::alloc` has two overloads).\n- GLSL lost 186: 15 of 15 read were wrong before. An INCLUDED chunk may call a function each including shader defines (`glu_main.glsl` calls `op`, defined by six shaders): unresolved, and the include graph read backwards would name all of them.\n- `#if` alternatives of one name in one file: the last is bound (2 of 15 GLSL retargets and 1 CUDA one are \"not decidable\" for it).\n- A member's qualified name is not matched (1 CUDA edge lost: `ggml_backend_cuda_context::new_pool_for_device` called unqualified).\n\nWHAT IT NEEDS\nThe include closure in a place both packages can import (hypergumbo_core), with the list of includable suffixes per language; `static` and unnamed namespaces for CUDA as the C++ adapter reads them.\nSource: ~/hypergumbo_lab_notebook/batch5g_11282026/DESIGN.md, judge/judgments_cuda.jsonl, judgments_glsl.jsonl."  # 2027
+    fields: {}  # 2027
