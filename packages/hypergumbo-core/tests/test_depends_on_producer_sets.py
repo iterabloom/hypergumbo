@@ -306,9 +306,9 @@ class TestInheritedCallsDeclaresItsWalkers:
 
     def test_the_clause_is_exactly_this(self) -> None:
         assert _clause_containing("inherited-calls-linker", "java") == [
-            "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy", "java",
-            "javascript", "kotlin", "lua", "objc", "ocaml", "perl", "php",
-            "python", "r", "ruby", "rust",
+            "clojure", "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy",
+            "java", "javascript", "kotlin", "lua", "objc", "ocaml", "perl",
+            "php", "python", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: rust's second producer
             "scala", "scip_python",  # WI-nanom: python's second producer
             "swift",
