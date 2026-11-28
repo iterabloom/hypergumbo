@@ -1029,7 +1029,8 @@ def _extract_method_short_name(callee_name: str) -> str:
     depends_on=[
         [
             "cpp", "csharp", "d", "go", "groovy", "java", "javascript",
-            "kotlin", "lua", "objc", "perl", "php", "python", "ruby", "rust",
+            "kotlin", "lua", "objc", "ocaml", "perl", "php", "python", "ruby",
+            "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
             "swift",
@@ -1478,8 +1479,7 @@ def _imported_function(
     lead, or two declarations of it.
     """
     if qualifier:
-        module = scope.namespace(dotted(qualifier))
-        asked = [(module, callee)] if module is not None else []
+        asked = _asked_through_a_qualifier(dotted(qualifier), callee, scope)
     else:
         bound = scope.named(callee)
         asked = (
@@ -1497,6 +1497,31 @@ def _imported_function(
                 and f not in found
             ]
     return found[0] if len(found) == 1 else None
+
+
+def _asked_through_a_qualifier(
+    qualifier: str, callee: str, scope: ImportScope,
+) -> list[tuple[str, str]]:
+    """The (module, declared name) pairs a qualified call may mean in a table
+    of files, most specific first; the first form that applies is the answer.
+
+    1. The whole qualifier is a namespace binding (``util.helper()``): the
+       function ``callee`` of that file.
+    2. A leading part of it is (OCaml ``Vfs.Inode.file``: ``Vfs`` is
+       ``vfs.ml``, ``Inode`` a module declared inside it): the rest goes in
+       front of the callee, which is how a function of a module declared in a
+       file is named there (``Inode.file``). The LONGEST bound part decides.
+    3. No part of it is: the qualifier may be a module that a file imported
+       wholesale declares (``open Vmnet``; ``Init.marshal``): each such file
+       is asked for ``qualifier.callee``. Two that both declare it are a tie
+       (the caller keeps one function or none).
+    """
+    parts = qualifier.split(".")
+    for bound in range(len(parts), 0, -1):
+        module = scope.namespace(".".join(parts[:bound]))
+        if module is not None:
+            return [(module, ".".join([*parts[bound:], callee]))]
+    return [(module, f"{qualifier}.{callee}") for module in scope.wildcard_modules]
 
 
 #: Member kinds, other than a method, that a call can invoke through the
