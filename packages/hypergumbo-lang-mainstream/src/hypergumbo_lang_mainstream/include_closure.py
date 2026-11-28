@@ -71,8 +71,10 @@ include cycles and include guards harmless: a guarded re-include is the same
 file. The depth is bounded by :data:`MAX_INCLUDE_DEPTH`. A header past the bound
 is named but not read, which is the absent case above.
 
-WHO USES IT. ``c.py``, for the stamp on an ambiguous libc name and for
-WI-rimon's "a header this unit includes declares the call" test. ``cpp.py``
+WHO USES IT. ``c.py``, for the stamp on an ambiguous libc name, for
+WI-rimon's "a header this unit includes declares the call" test, and for
+which definition of a name a file can see (:meth:`IncludeClosure.reached`,
+ADR-0064). ``cpp.py``
 (INV-valom), which stamps EVERY unresolved call, not only ambiguous names,
 and so had the same false all-clear wider. It asks for the stamp WITHOUT the
 names of in-repo headers reached only transitively (``transitive_in_repo``):
@@ -216,14 +218,21 @@ class IncludeClosure:
                 )
         return names
 
-    def visible_macros(self, file_path: Path, source: bytes) -> set[str]:
-        """The function-like macros a call in ``file_path`` can be a use of:
-        those it defines and those every repository header it reaches
-        defines (INV-nohob). A macro from a system header is not here -- the
-        repository does not hold its text."""
-        names = function_like_macros(source)
+    def reached(self, file_path: Path, source: bytes) -> list[Path]:
+        """Every repository file ``file_path`` includes, transitively, in the
+        order reached; ``file_path`` itself is not among them.
+
+        Each path is spelled under the root as the analyzer was given it, so
+        it equals the path of a symbol declared in that file. The reading is
+        :meth:`stamp`'s: an include several repository files could answer
+        reaches all of them, and every conditional branch is taken. For a
+        reader that asks "which definitions can this file see" both err the
+        same way: more is visible, and two visible definitions of one name
+        are a tie, never a pick.
+        """
         current = _absolute(file_path)
         visited: set[Path] = {current}
+        found: list[Path] = []
         queue: deque[tuple[Path, str, bool, int]] = deque(
             (current, header, quoted, 1)
             for header, quoted in include_directives(source)
@@ -236,10 +245,20 @@ class IncludeClosure:
                 if target in visited:
                     continue
                 visited.add(target)
-                names |= self._macros_of(target)
+                found.append(target)
                 queue.extend(
                     (target, h, q, depth + 1) for h, q in self._read(target)
                 )
+        return [self._repo_root / target.relative_to(self._root) for target in found]
+
+    def visible_macros(self, file_path: Path, source: bytes) -> set[str]:
+        """The function-like macros a call in ``file_path`` can be a use of:
+        those it defines and those every repository header it reaches
+        defines (INV-nohob). A macro from a system header is not here -- the
+        repository does not hold its text."""
+        names = function_like_macros(source)
+        for target in self.reached(file_path, source):
+            names |= self._macros_of(_absolute(target))
         return names
 
     def _macros_of(self, header: Path) -> set[str]:

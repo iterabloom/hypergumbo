@@ -35,6 +35,21 @@ and applies ADR-0015 Tier 1 dataflow annotation to the resulting edges.
 
 Call-edge details:
 
+- **Which function a name means** (``_CNames``, ADR-0064): C's own rule, in
+  its order. The file's own definition; else the one definition in a file
+  its includes reach (``include_closure.reached``: a header's ``static
+  inline``, a ``.c`` file included as text); else the one definition another
+  file can link to, a ``static`` function of another file not being one;
+  else no bind. Two programs of one repository that each define
+  ``usage``, two test modules that each define ``on_event``, call their own;
+  a name that several platform files define (``osdep-linux.c``,
+  ``osdep-darwin.c``) is unresolved from a third file, because which one is
+  linked is the build's knowledge. The mark says which step answered:
+  ``same_file``, ``import``, ``name``. Every site that turns a name into a
+  function asks there: a call, a pointer variable's held function, a
+  callback argument, ``&f``, a dispatch-table entry. NOT READ: a ``static``
+  spelled by a macro (``MEM_STATIC``), which is taken for a function other
+  files can link to; ``extern`` and ``__attribute__((weak))``.
 - **An included header outranks another file's definition**: a call whose
   name a header the file can see declares (``declared_by_an_included_header``,
   asked of the C catalogue) is not captured by a same-named definition in
@@ -112,8 +127,9 @@ How It Works
 6. Declaration dedup: a function prototype (``declaration`` modifier) whose
    name also has a definition is removed, and edges that pointed at the
    prototype are remapped to the definition (the last definition of that
-   name in analysis order: headers first, then ``.c`` files). Registration, which drives call resolution, is a
-   separate rule that prefers definitions and ``.c`` files
+   name in analysis order: headers first, then ``.c`` files). Which
+   definition a call is bound to is ``_CNames``'s rule, above; it asks for a
+   prototype only when nothing defines the name
 
 Why This Design
 ---------------
@@ -130,12 +146,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Mapping, Optional
+from typing import TYPE_CHECKING, ClassVar, Collection, Iterator, Mapping, NamedTuple, Optional
 
-from hypergumbo_core import kept_work
+from hypergumbo_core import kept_work, resolved_by
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.module_sets import module_slot
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.own_file_first import declaration_in, declaration_meant, record_declaration
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
@@ -160,6 +177,7 @@ from hypergumbo_core.analyze.c_family import (
     c_family_declarator,
     c_family_declares_local,
     c_family_file_scope_variables,
+    c_family_is_static,
     c_family_is_value_operand,
     c_family_scope_chain,
 )
@@ -866,13 +884,105 @@ def _c_ambiguous_names() -> frozenset[str]:
     return _C_AMBIGUOUS_CACHE
 
 
+#: The score of a name bound to the function it means. It is the value the
+#: run-wide lookup gave an exact key, and is not what ADR-0064's O1 asks about.
+_EXACT_MATCH = NameResolver.CONFIDENCE_EXACT
+
+#: Registry key of a prototype (the space: no C name holds one). A name is
+#: asked for as a prototype only when nothing defines it.
+_PROTOTYPE = "prototype of "
+
+class _Meant(NamedTuple):
+    """The function a name means from one file, and what scoped the choice
+    (a ``resolved_by`` value); both None when no one function is meant."""
+
+    symbol: Optional[Symbol]
+    resolved_by: Optional[str]
+
+
+_NOTHING = _Meant(None, None)
+
+
+def _c_register(registry: dict[str, Symbol], symbol: Symbol, internal: bool) -> None:
+    """Record a function for :class:`_CNames`. ``internal``: it is
+    ``static``, so no other file can link to it; a file that INCLUDES its
+    file has it, and finds it there (step 2 of the rule).
+
+    Only functions are recorded: every reader of the registry asks which
+    FUNCTION a name means, and a struct, typedef or enum of that name is no
+    answer (a call of a type's name is not a call of a function). Of two
+    ``#if`` alternatives of one name in one file the first is kept, as it
+    was before the rule: to a caller they are one function.
+    """
+    if symbol.kind != "function":
+        return
+    key = _PROTOTYPE + symbol.name if "declaration" in symbol.modifiers else symbol.name
+    if declaration_in(registry, key, symbol.path) is None:
+        record_declaration(registry, key, symbol, seen_from_other_files=not internal)
+
+
+class _CNames:
+    """Which function a name means in ONE file, by C's own rule (ADR-0064).
+
+    1. The file's own definition (``same_file``): a ``static`` function, and
+       a program's own helper where several programs of a repository each
+       define the name.
+    2. The one definition in a file the includes reach (``import``): a
+       ``static inline`` of a header, a ``.c`` file included as text. Two
+       such are two alternatives the build picks from: no bind.
+    3. The one definition another file can link to (``name``: found among
+       every function of the repository, nothing scoped it; ``import`` is
+       step 2's). A ``static`` function of another file is not one.
+       Several: no bind, for which of several programs or platform files is
+       linked with this one is the build's knowledge, not the source's.
+    A prototype is asked the same way, and only for a name nothing defines.
+
+    One instance per file; an answer is computed once per name. Every site
+    of this module that turns a name into a function asks here: a call, a
+    function held by a pointer variable, a callback argument, ``&f``, a
+    dispatch-table entry.
+    """
+
+    def __init__(
+        self, registry: dict[str, Symbol], caller_path: str, visible: Collection[str],
+    ) -> None:
+        self._registry = registry
+        self._caller_path = caller_path
+        self._visible = visible
+        self._answers: dict[str, _Meant] = {}
+
+    def meant(self, name: str) -> _Meant:
+        answer = self._answers.get(name)
+        if answer is None:
+            answer = self._answers[name] = self._ask(name)
+        return answer
+
+    def _ask(self, name: str) -> _Meant:
+        for key in (name, _PROTOTYPE + name):
+            own = declaration_in(self._registry, key, self._caller_path)
+            if own is not None:
+                return _Meant(own, resolved_by.SAME_FILE)
+            seen = [
+                found for found in (
+                    declaration_in(self._registry, key, path) for path in self._visible
+                ) if found is not None
+            ]
+            if seen:
+                return _Meant(seen[0], resolved_by.IMPORT) if len(seen) == 1 else _NOTHING
+            linked, declared = declaration_meant(self._registry, key, self._caller_path)
+            if linked is not None:
+                return _Meant(linked, resolved_by.NAME)
+            if declared:
+                return _NOTHING
+        return _NOTHING
+
+
 def _extract_edges(
     tree: "tree_sitter.Tree",
     source: bytes,
     file_path: Path,
     run: AnalysisRun,
     global_symbols: dict[str, Symbol],
-    resolver: NameResolver | None = None,
     local_symbols: dict[str, Symbol] | None = None,
     file_symbols: list[Symbol] | None = None,
     table_symbols: list[Symbol] | None = None,
@@ -885,7 +995,8 @@ def _extract_edges(
     ``table_symbols`` receives the dispatch-table variables the edges are drawn
     from (WI-dirij); ``file_stable_id`` is their stable_id anchor, as Pass 1's.
 
-    Uses global symbol registry to resolve cross-file references.
+    ``global_symbols`` is the run's registry of functions as ``_c_register``
+    fills it; a name is turned into a function by ``_CNames`` alone.
     Identifies the enclosing function by position through
     ``symbols_at(file_symbols)`` (this file's declarations only), so it stays
     correct when multiple files, or two ``#ifdef`` alternatives in one file,
@@ -896,8 +1007,6 @@ def _extract_edges(
     call) the file's own directory stands in for the repository.
     Uses iterative traversal to avoid RecursionError on deeply nested code.
     """
-    if resolver is None:  # pragma: no cover - defensive
-        resolver = NameResolver(global_symbols)
     # Every declaration of this file, by position (INV-midag). Without the
     # per-file list (a direct call), the local dict plus this file's entries of
     # the global registry is the best available.
@@ -959,6 +1068,10 @@ def _extract_edges(
     # INV-nohob's disclosure: the function-like macros a call here can be a use
     # of, and each analysed function's facts (pass 1).
     visible_macros = include_closure.visible_macros(file_path, source)
+    names = _CNames(
+        global_symbols, _caller_path,
+        [str(path) for path in include_closure.reached(file_path, source)],
+    )
     facts = function_facts or {}
     # INV-jahuf: two or more headers are a handle, stored once (cpp's twin).
     _include_hint = module_slot(visible_headers) if visible_headers else None
@@ -989,10 +1102,9 @@ def _extract_edges(
                 callee_name = None
                 if func_node and func_node.type == "identifier":
                     callee_name = node_text(func_node, source)
-                    lookup_result = resolver.lookup(callee_name, caller_path=_caller_path)
+                    lookup_result = names.meant(callee_name)
                     if (
-                        lookup_result.found
-                        and lookup_result.symbol is not None
+                        lookup_result.symbol is not None
                         # WI-rimon: a definition in ANOTHER file does not
                         # capture a call whose declaring header this file
                         # includes -- it is an interposer or a platform shim
@@ -1012,7 +1124,7 @@ def _extract_edges(
                             dst=lookup_result.symbol.id,
                             edge_type="calls",
                             line=node.start_point[0] + 1,
-                            resolution_score=lookup_result.confidence,
+                            resolution_score=_EXACT_MATCH,
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             evidence_type="ast_call_direct",
@@ -1037,10 +1149,10 @@ def _extract_edges(
                         held = pointer_targets[callee_name]
                         _before_held = len(edges)
                         for target in held:
-                            _held_lookup = resolver.lookup(target, caller_path=_caller_path)
+                            _held_lookup = names.meant(target)
                             _sym = _held_lookup.symbol
                             _libc = declared_by_an_included_header("c", target, visible_headers)
-                            if _sym is not None and _sym.kind == "function" and not (
+                            if _sym is not None and not (
                                 _sym.path != _caller_path and _libc
                             ):
                                 edges.append(Edge.create(
@@ -1114,11 +1226,9 @@ def _extract_edges(
                         # duplicate the direct call edge).
                         if arg_name == callee_name:
                             continue
-                        cb_lookup = resolver.lookup(arg_name, caller_path=_caller_path)
+                        cb_lookup = names.meant(arg_name)
                         if (
-                            cb_lookup.found
-                            and cb_lookup.symbol is not None
-                            and cb_lookup.symbol.kind == "function"
+                            cb_lookup.symbol is not None
                             and cb_lookup.symbol.id != current_function.id
                         ):
                             edges.append(Edge.create(
@@ -1126,7 +1236,7 @@ def _extract_edges(
                                 dst=cb_lookup.symbol.id,
                                 edge_type="calls",
                                 line=node.start_point[0] + 1,
-                                resolution_score=cb_lookup.confidence,
+                                resolution_score=_EXACT_MATCH,
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
                                 evidence_type="function_pointer_arg",
@@ -1171,11 +1281,9 @@ def _extract_edges(
                         top_level=file_anchor, fallback=file_anchor,
                     )
                     if current_function:
-                        lookup_result = resolver.lookup(ref_name, caller_path=_caller_path)
+                        lookup_result = names.meant(ref_name)
                         if (
-                            lookup_result.found
-                            and lookup_result.symbol is not None
-                            and lookup_result.symbol.kind == "function"
+                            lookup_result.symbol is not None
                             and lookup_result.symbol.id != current_function.id
                         ):
                             edges.append(Edge.create(
@@ -1183,7 +1291,7 @@ def _extract_edges(
                                 dst=lookup_result.symbol.id,
                                 edge_type="references",
                                 line=node.start_point[0] + 1,
-                                resolution_score=lookup_result.confidence,
+                                resolution_score=_EXACT_MATCH,
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
                                 evidence_type="function_pointer",
@@ -1205,14 +1313,10 @@ def _extract_edges(
             and node.parent.type not in ("initializer_list", "initializer_pair")
         ):
             ref_name = node_text(node, source)
-            lookup_result = resolver.lookup(ref_name, caller_path=_caller_path)
+            lookup_result = names.meant(ref_name)
             # The lookup is the cheap filter: only a name that IS some function
             # pays for the local-declaration walk.
-            if (
-                lookup_result.found
-                and lookup_result.symbol is not None
-                and lookup_result.symbol.kind == "function"
-            ):
+            if lookup_result.symbol is not None:
                 if _file_scope_vars is None:
                     _file_scope_vars = c_family_file_scope_variables(tree.root_node, source)
                 current_function, _stands_in = anchor_in_definitions(
@@ -1231,7 +1335,7 @@ def _extract_edges(
                         dst=lookup_result.symbol.id,
                         edge_type="references",
                         line=node.start_point[0] + 1,
-                        resolution_score=lookup_result.confidence,
+                        resolution_score=_EXACT_MATCH,
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                         evidence_type="function_reference",
@@ -1249,10 +1353,6 @@ def _extract_edges(
     # commands[]), creating `references` edges carrying
     # meta.ref_construct='dispatch_table' to complete the chain:
     # cmd_main -> get_builtin -> commands[] -> cmd_add, cmd_commit, ...
-    _func_symbols = {
-        name: sym for name, sym in global_symbols.items()
-        if sym.kind == "function"
-    }
     dispatch_tables: dict[str, str] = {}  # variable name -> stable ID
     # WI-dirij: the table each dispatches_to edge starts at, emitted once it
     # holds a function (a data-only array is no node), by the edges' own id.
@@ -1329,10 +1429,8 @@ def _extract_edges(
             if ident_name in seen_funcs:
                 continue
             # Only link to known function symbols
-            lookup_result = resolver.lookup(ident_name, caller_path=_caller_path)
-            if not lookup_result.found or lookup_result.symbol is None:
-                continue
-            if lookup_result.symbol.kind != "function":
+            lookup_result = names.meant(ident_name)
+            if lookup_result.symbol is None:
                 continue
             seen_funcs.add(ident_name)
             _table_symbol(array_node, array_name)
@@ -1341,7 +1439,7 @@ def _extract_edges(
                 dst=lookup_result.symbol.id,
                 edge_type="dispatches_to",
                 line=inner_node.start_point[0] + 1,
-                resolution_score=lookup_result.confidence,
+                resolution_score=_EXACT_MATCH,
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
                 evidence_type="dispatch_table_initializer",
@@ -1367,11 +1465,9 @@ def _extract_edges(
         if field_des is None or value_ident is None:
             continue
         func_name = node_text(value_ident, source)
-        lookup_result = resolver.lookup(func_name, caller_path=_caller_path)
-        if not lookup_result.found or lookup_result.symbol is None:
+        lookup_result = names.meant(func_name)
+        if lookup_result.symbol is None:
             continue
-        if lookup_result.symbol.kind != "function":
-            continue  # pragma: no cover — designator values are typically function ptrs
         parent = node.parent
         grandparent = parent.parent if parent else None
         if grandparent is None or grandparent.type != "init_declarator":
@@ -1390,7 +1486,7 @@ def _extract_edges(
             dst=lookup_result.symbol.id,
             edge_type="dispatches_to",
             line=value_ident.start_point[0] + 1,
-            resolution_score=lookup_result.confidence,
+            resolution_score=_EXACT_MATCH,
             origin=PASS_ID,
             origin_run_id=run.execution_id,
             evidence_type="designated_init_fptr",
@@ -1465,14 +1561,11 @@ def _analyze_c_file(
 
     symbols = _extract_symbols(tree, source, file_path, run)
 
-    # Build symbol registry for edge extraction
+    # One file: every function is its own file's, linkage does not matter.
     global_symbols: dict[str, Symbol] = {}
-
     for sym in symbols:
-        global_symbols[sym.name] = sym
-
-    resolver = NameResolver(global_symbols)
-    edges = _extract_edges(tree, source, file_path, run, global_symbols, resolver)
+        _c_register(global_symbols, sym, internal=False)
+    edges = _extract_edges(tree, source, file_path, run, global_symbols)
     return symbols, edges, True
 
 
@@ -1941,6 +2034,9 @@ class CAnalyzer(TreeSitterAnalyzer):
     _include_closure: Optional[IncludeClosure] = None
     #: INV-nohob: each analysed function's pass-1 facts, by symbol id.
     _function_facts: Optional[dict[str, tuple[bool, Optional[int]]]] = None
+    #: Ids of the ``static`` functions (internal linkage), live between
+    #: pass 1 and the registry it feeds.
+    _internal_linkage: Optional[set[str]] = None
 
     def extract_symbols_from_file(
         self,
@@ -1971,26 +2067,12 @@ class CAnalyzer(TreeSitterAnalyzer):
         symbol: Symbol,
         global_symbols: dict,
     ) -> None:
-        """Register symbol, preferring definitions over declarations.
-
-        Priority: .c definition > .c declaration > .h declaration.
-        This ensures that ``resolver.lookup()`` returns the definition
-        symbol when both a declaration and definition exist, making
-        the post-analysis dedup remap deterministic.
-        """
-        existing = global_symbols.get(symbol.name)
-        if existing is None:
-            global_symbols[symbol.name] = symbol
-        else:
-            sym_is_def = "declaration" not in symbol.modifiers
-            existing_is_def = "declaration" not in existing.modifiers
-            sym_is_source = symbol.path.endswith('.c')
-            existing_is_source = existing.path.endswith('.c')
-            # Prefer definition over declaration, then .c over .h
-            if (sym_is_def and not existing_is_def) or (
-                sym_is_source and not existing_is_source
-            ):
-                global_symbols[symbol.name] = symbol
+        """Record a function for the name rule (``_c_register``), with the
+        linkage pass 1 read for it."""
+        _c_register(
+            global_symbols, symbol,
+            internal=symbol.id in (self._internal_linkage or ()),
+        )
 
     def extract_edges_from_file(
         self,
@@ -2006,7 +2088,7 @@ class CAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract call edges from a single C file."""
         edges = _extract_edges(
-            tree, source, file_path, run, global_symbols, resolver,
+            tree, source, file_path, run, global_symbols,
             local_symbols=local_symbols,
             file_symbols=self.file_symbols(local_symbols),
             table_symbols=self._table_symbols,
@@ -2054,6 +2136,7 @@ class CAnalyzer(TreeSitterAnalyzer):
 
         file_analyses: dict[Path, tuple[FileAnalysis, dict[str, str]]] = {}
         function_facts: dict[str, tuple[bool, Optional[int]]] = {}
+        internal_linkage: set[str] = set()
         files_analyzed = 0
         files_skipped = 0
 
@@ -2084,6 +2167,8 @@ class CAnalyzer(TreeSitterAnalyzer):
             for _sym_id, _node in analysis.node_for_symbol.items():
                 if _node.type == "function_definition":
                     function_facts[_sym_id] = _c_function_facts(_node, source)
+                    if c_family_is_static(_node, source):
+                        internal_linkage.add(_sym_id)
                     _stores = _c_non_local_store_lines(_node, source)
                     if _stores and _sym_id in _by_id:
                         _by_id[_sym_id].meta = {
@@ -2102,6 +2187,7 @@ class CAnalyzer(TreeSitterAnalyzer):
             files_analyzed += 1
 
         # Build global symbol registry
+        self._internal_linkage = internal_linkage
         global_symbols: dict = {}
         for analysis, _ in file_analyses.values():
             for symbol in analysis.symbols:
@@ -2140,6 +2226,7 @@ class CAnalyzer(TreeSitterAnalyzer):
         self._table_symbols = None
         self._include_closure = None
         self._function_facts = None
+        self._internal_linkage = None
 
         # Deduplicate: remove declaration-only symbols when a definition
         # exists for the same function name.  Declarations in headers produce
