@@ -82,10 +82,8 @@ _BARE_EVIDENCE = frozenset({"ast_call", "ast_call_direct"})
 
 # Every meta.receiver value a producer writes, placed by one question: did the
 # call site identify the TARGET TYPE? True means the bind is not receiver-blind:
-# a typed receiver (``typed_var`` / ``typed_field`` / ``field_chain``), one whose
-# declaration names its class (C++ ``Logger lg; lg.Close()``, ``declared_type``,
-# WI-lamij), Ruby's ``self`` (bound only to the enclosing class's own method,
-# WI-misir), an external/stdlib receiver, or an explicitly-QUALIFIED target
+# a typed receiver (``typed_var`` / ``typed_field`` / ``field_chain``), Ruby's
+# ``self`` (bound only to the enclosing class's own method, WI-misir), an external/stdlib receiver, or an explicitly-QUALIFIED target
 # (``Type::method`` / ``Type.Method`` — the scoped/static call whose type the
 # call site named, which resolves to a method-kind associated-function/static
 # symbol and would otherwise be a false positive). False means receiver-blind:
@@ -96,16 +94,18 @@ _BARE_EVIDENCE = frozenset({"ast_call", "ast_call_direct"})
 # ``other``'s unknown return.
 #
 # A MAPPING, not a set of the identified values (WI-sibup): the set this
-# replaced named only the values someone had thought to add, so
-# ``declared_type`` read as blind and finalize demoted correct C++ binds. A
-# value missing here still reads as blind, but
+# replaced named only the values someone had thought to add, so C++'s
+# ``declared_type`` (a receiver whose declaration names its class, WI-lamij)
+# read as blind and finalize demoted correct C++ binds. C++ reports that
+# receiver's type as a call fact since ADR-0064 and no producer writes the
+# value, so it is placed here no longer. A value missing here still reads as
+# blind, but
 # ``test_receiver_vocabulary_partition`` fails on any written value this does
 # not place, and on any placed value no producer writes.
 RECEIVER_IDENTIFIES_TARGET: "dict[str, bool]" = {
     "typed_var": True,
     "typed_field": True,
     "field_chain": True,
-    "declared_type": True,
     "self": True,
     "external": True,
     "constant_external": True,

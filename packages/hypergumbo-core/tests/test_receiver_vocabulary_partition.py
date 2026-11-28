@@ -3,9 +3,10 @@
 
 The magnet detector decides whether a call's target type was known from this
 one key (WI-sibup). A hand-written subset of the values does not grow with the
-vocabulary: leave out a value such as C++'s ``declared_type`` and
-``Logger lg; lg.Close();`` reads as an untyped call, so finalize replaces a
-correct bind with an unresolved stub. A value missing from a subset is silent;
+vocabulary: C++'s ``declared_type`` (written until ADR-0064 made the
+receiver's type a call fact) was left out of one, ``Logger lg; lg.Close();``
+read as an untyped call, and finalize replaced a correct bind with an
+unresolved stub. A value missing from a subset is silent;
 a value missing from a partition that every value must be in fails here.
 
 AST-based for the reason ``test_skip_reason_code_declaration`` gives: docstrings
