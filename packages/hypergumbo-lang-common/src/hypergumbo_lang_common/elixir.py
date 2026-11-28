@@ -3254,7 +3254,7 @@ class _ElixirCalls:
         return own if own in names else names[0]
 
     def bare(
-        self, node: "tree_sitter.Node", name: str, arity: Optional[int], construct: str,
+        self, node: "tree_sitter.Node", name: str, arity: Optional[int], call_construct: str,
     ) -> Optional[Edge]:
         """The edge of a bare call (or a paren-less pipe stage) ``name``."""
         caller = self.caller(node)
@@ -3266,7 +3266,9 @@ class _ElixirCalls:
             if module is not None else []
         )
         if len(own) == 1:
-            return self._bind(caller, own[0], node, construct, resolved_by.SAME_MODULE)
+            return self._bind(
+                caller, own[0], node, call_construct=call_construct, by=resolved_by.SAME_MODULE,
+            )
         if not own and name in _ELIXIR_LANGUAGE_FORMS:
             return None
         source_module = (
@@ -3280,7 +3282,7 @@ class _ElixirCalls:
         # in the stub's id and ``dst_ref`` (the I/O catalogue reads them).
         return make_unresolved_edge(
             "elixir", caller.id, name, node.start_point[0] + 1, PASS_ID, self.run_id,
-            module_hint=source_module or "external", call_construct=construct,
+            module_hint=source_module or "external", call_construct=call_construct,
             argument_count=arity,
         )
 
@@ -3339,7 +3341,7 @@ class _ElixirCalls:
         mine = [s for s in public if s.path == self.path]
         found = best_by_arity(mine or public, arity)
         if len(found) == 1 and (mine or len({s.path for s in public}) == 1):
-            return self._bind(caller, found[0], node, "function", by)
+            return self._bind(caller, found[0], node, call_construct="function", by=by)
         return self._stub(caller, node, func_name, arity, module, module)
 
     def _stub(
@@ -3354,7 +3356,8 @@ class _ElixirCalls:
         )
 
     def _bind(
-        self, caller: Symbol, callee: Symbol, node: "tree_sitter.Node", construct: str, by: str,
+        self, caller: Symbol, callee: Symbol, node: "tree_sitter.Node", *, call_construct: str,
+        by: str,
     ) -> Edge:
         return Edge.create(
             src=caller.id,
@@ -3364,7 +3367,7 @@ class _ElixirCalls:
             evidence_type="ast_call",
             origin=PASS_ID,
             origin_run_id=self.run_id,
-            meta={"call_construct": construct},
+            meta={"call_construct": call_construct},
             resolved_by=by,
         )
 
@@ -3440,7 +3443,8 @@ def _extract_edges_from_tree(
                 elif (target_name not in (*_DEF_KEYWORDS, *_MODULE_DEFINERS)
                       and not _is_def_head(node, source)):
                     edge = calls.bare(
-                        node, target_name, _elixir_call_arity(node, source), "function",
+                        node, target_name, _elixir_call_arity(node, source),
+                        call_construct="function",
                     )
 
             # Module-qualified calls: Helper.greet(), App.Services.UserService.find()
@@ -3461,7 +3465,7 @@ def _extract_edges_from_tree(
                 right is not None and right.type == "identifier"
                 and operator is not None and node_text(operator, source) == "|>"
             ):
-                edge = calls.bare(node, node_text(right, source), 1, "pipe")
+                edge = calls.bare(node, node_text(right, source), 1, call_construct="pipe")
         if edge is not None:
             edges.append(edge)
 
