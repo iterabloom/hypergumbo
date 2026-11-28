@@ -20,3 +20,18 @@
     pr_ref:  # 064b
     description: "Found by the 2026-11-01 P3 stale-item review (~/hypergumbo_lab_notebook/p3_review_11012026/misc3/, dev 100b6fbb6e). r_lang.py:488 builds dst_id = f\"r:external:{path_hint}::{func_name}\", which is not a 5-slot id; canonicalisation then yields r:external:0-0::external_symbol with empty name, so every qualified R call collapses onto one nameless node. Fixture misc3/fx_fivof."  # 064b
     fields: {}  # 064b
+- op: update  # 7424
+  at: '2026-11-28T15:49:34Z'  # 7424
+  by: agent  # 7424
+  actor: jgstern_agent  # 7424
+  clock: 2  # 7424
+  nonce: '7424'  # 7424
+  set:  # 7424
+    status: done  # 7424
+- op: discuss  # 975f
+  at: '2026-11-28T15:49:34Z'  # 975f
+  by: agent  # 975f
+  actor: jgstern_agent  # 975f
+  clock: 3  # 975f
+  nonce: 975f  # 975f
+  message: "Fixed in PR #2438 (ADR-0064 batch 5e, R adapter): a qualified call is reported through make_unresolved_edge with the package as qualifier.\nEVIDENCE (live repro 2026-11-28 on dev ab85c42f5): `clean <- function(df) { dplyr::filter(df, x > 1) }` gives one unresolved calls edge to `r:dplyr:0-0:filter:external_symbol` with meta qualifier=dplyr, callee_name=filter (it was `r:external:0-0::external_symbol`, nameless). A repository function named `filter` is not bound for it: `pkg::f` binds only when pkg is the package the file belongs to.\n"  # 975f
