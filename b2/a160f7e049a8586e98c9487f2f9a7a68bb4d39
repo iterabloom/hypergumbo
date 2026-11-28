@@ -1,0 +1,55 @@
+Original commit body from c52163607536c5b5265c8b31bbffae39939b6d47:
+
+Batch 5g of ADR-0064 (shared call resolution): C, CUDA and GLSL stop binding a call to whichever file's function of that name was read first, and the Lua FFI linker stops rebinding other languages' unresolved calls by name. No stable id moves.
+
+## Why this batch
+
+The plan's batches end at lang-extended1 and C is in none of them. A probe of 20 repositories found C binding all 33,730 of its resolved calls by a name looked up among every function of the run. It also found what batch 5e's probe missed: its 11 repositories held no CUDA, GLSL, Haskell or Elm.
+
+## What changes
+
+- **C**, one rule for every place a name is turned into a function (a call, a held function pointer, a callback argument, `&f`, a dispatch-table entry): the file's own definition; else the one definition in a file its includes reach; else the one definition another file can link to (another file's `static` is not one); else unresolved. The mark says which step answered: `same_file`, `import`, `name`.
+- **CUDA and GLSL** take batch 5f's rule: the caller's own file's definition, the one other file that defines the name, or nothing. Names are no longer lowercased before the lookup. A CUDA call through a receiver binds only when one function of the run has the name.
+- **Lua FFI linker**: its second phase read every unresolved call of every language and bound it to a same-named C or C++ function, lowest id first. On zstd, which has no Lua, it rebound 481 of C's new refusals. It reads Lua callers only now.
+- Shared code: `own_file_first` gains internal linkage, "the declaration in this file" and "asked from no file"; `include_closure.reached`; one reader of `static` for C and C++.
+
+## Measured (20 repositories, before = dev 1f351b017, after = this branch at 41236e91a)
+
+| | C | CUDA | GLSL |
+|---|---|---|---|
+| resolved calls, before to after | 33,730 to 32,732 | 2,317 to 2,190 | 403 to 217 |
+| marked `name`, before to after | 33,730 to 17,798 | 2,317 to 1,045 | 403 to 116 |
+| resolved before, not now (all) | 551 | 129 | 186 |
+| ... of 15 read: right before | 0 | 1 | 0 |
+| different target (all) | 817 | 49 | 37 |
+| ... of 15 sites: wrong before, right now | 15 | 11 | 13 |
+| ... right before, wrong now | 0 | 1 (unresolved at the final commit) | 0 |
+| not resolved before, resolved now | 1 (wrong) | 2 (right) | 0 |
+
+Samples were read in the source by two judges given call and target only, shuffled, not told which side a pair came from. C's 551 are the analyzer's own; the linker's are below.
+
+- No node has another id, stable id, name or kind. One declared node is gone: a zstd dispatch-table variable that is a node only while it holds a known function; its one entry is a name five files define. 101 placeholder nodes of unresolved calls are new.
+- Other C edge types: 5 `dispatches_to` gone and 4 new, 18 `references` gone and 6 new.
+- Every other language of the 20 repositories is identical, apart from the linker's edges.
+
+## What the judges found
+
+- C: the one new bind is wrong: a struct tag passed as a macro argument at file scope is read as the file's function of that name. Not fixed.
+- CUDA: two sampled retargets were `x.alloc(..)` given to the caller's own file's member; one had been right. Fixed in this branch (the receiver rule above); both are unresolved now, so that one right edge is lost. 5 of 15 lost "calls" were no call of the target (three are a macro in capitals bound to a lowercase function).
+- GLSL: 51 of the 186 lost binds were a builtin (`max`, `exp`) bound to a user function `Max` or `Exp`.
+
+## The cost of the linker fix
+
+The linker's edges on zstd are gone: 448 from C callers, 187 from C++, 30 from Python, 1 shell command. Of 10 of the C ones read, 9 were RIGHT: a C file calling a function defined in a header, where the C++ analyzer owns the headers of a mixed tree and the C analyzer cannot see them. Of 15 of the C++ ones, 4 were right. So about 400 right C edges on that tree are unresolved now. Binding them with evidence (the include closure as a file scope in the shared linker) needs C and C++ to be one call language there, which changes how every C++ call is asked; it is not in this PR and will be filed with these counts.
+
+## Not moved, to be filed with counts
+
+Haskell (93 calls on a name several files define) and Elm (39): a qualified call needs the import table. Bash (27): a miss is classified as an external program launch, so refusing needs the `source` graph first. D (8). CUDA and GLSL do not read `#include`; C does not read a `static` spelled by a macro.
+
+## Not checked
+
+No repository outside the 20 was run. The moved edges outside the samples were not read. C's 17,798 single-definition binds were not sampled (they did not move). Language rules (C linkage, GLSL includes) were written from memory: the documentation sites are not on the network allowlist. Analysis time was not measured.
+
+## Run locally at this branch's head
+
+The full suite (45,818 passed, 12 skipped, 29 xfailed); a typed self-map (`HYPERGUMBO_SCIP_PYTHON=1`) through `check-self-tree-validation` and `check-test-only-reachability --require-pass scip_python`, both passing; 15 mutations of the new rules, each turning a test red. The scheduled full suite has not yet run on batches 5d to 5f (its last verdict is green at 755d8fcf); the 21:00 UTC run will see them and this one together.
