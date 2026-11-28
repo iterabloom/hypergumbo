@@ -411,6 +411,64 @@ def test_constructions_are_reported_as_instantiates_stubs(tmp_path: Path) -> Non
     ]
 
 
+def test_a_declaration_constructs_only_when_it_is_the_object(tmp_path: Path) -> None:
+    """``T x(a, b);`` (whose identifier arguments tree-sitter reads as a
+    function declarator's parameters), ``const ns::T x(1, b);``, ``T x{..}``
+    and ``T x;`` construct a ``T`` and are reported with their argument
+    count. Not reported: a pointer or a reference (constructs nothing),
+    copy-initialisation ``T x = make();`` / ``T x = y;`` (the expression's own
+    call is the construction, if any), an array, and ``T x();`` / ``T f(int);``
+    (function declarations)."""
+    result = _analyze(tmp_path, {"d.cpp": (
+        "namespace ns { struct T { T() {} T(int a, int b) {} T(int a) {} }; }\n"
+        "using ns::T;\n"
+        "T make();\n"
+        "void f(int a, int b, T& y) {\n"
+        "  T x1(a, b);\n"
+        "  const ns::T x2(1, b);\n"
+        "  T x3{a, b};\n"
+        "  T x4;\n"
+        "  T* p = &y;\n"
+        "  T& r = y;\n"
+        "  T x5 = make();\n"
+        "  T x6 = y;\n"
+        "  T arr[3];\n"
+        "  T x7();\n"
+        "  T x8(int);\n"
+        "}\n"
+    )})
+    got = sorted(
+        (e.line, e.meta["callee_name"], e.meta.get("argument_count"))
+        for e in _edges(result, "f", "instantiates")
+    )
+    assert got == [(5, "T", 2), (6, "ns::T", 2), (7, "T", 2), (8, "T", 0)]
+
+
+def test_a_brace_construction_at_file_scope_is_reported(tmp_path: Path) -> None:
+    """``R{a, b}`` in a file-scope initialiser constructs an ``R``; it is
+    drawn from the file, as a call at file scope is."""
+    result = _analyze(tmp_path, {"t.cpp": (
+        "struct R { int a; int b; };\n"
+        "static R table[] = { R{1, 2}, R{3, 4} };\n"
+    )})
+    stubs = [e for e in result.edges if e.edge_type == "instantiates"]
+    assert sorted((e.line, e.meta["callee_name"], e.meta["argument_count"]) for e in stubs) == [
+        (2, "R", 2), (2, "R", 2),
+    ]
+
+
+def test_a_direct_initialisation_binds_the_class_its_name_means(tmp_path: Path) -> None:
+    data = _map(tmp_path, {
+        "a/ctx.hpp": "namespace a { class Ctx { public: Ctx(int c) {} }; }\n",
+        "b/ctx.cpp": "namespace b { class Ctx { public: Ctx(int c) {} }; }\n",
+        "main.cpp": (
+            '#include "a/ctx.hpp"\n'
+            "namespace a { void use(int context) { Ctx ctx(context); } }\n"
+        ),
+    })
+    assert _resolved(data, "use", "instantiates") == [("a::Ctx", "same_module")]
+
+
 def test_a_callback_is_reported_only_when_it_names_a_function(tmp_path: Path) -> None:
     result = _analyze(tmp_path, {"cb.cpp": (
         "void worker() {}\n"
