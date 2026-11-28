@@ -20,3 +20,10 @@
     pr_ref:  # 5568
     description: "WHAT. ImportScope is one table per file. Scala (and Kotlin for the first) has scopes the table cannot express:\n\n1. A BLOCK-SCOPED IMPORT. `def f = { import scala.sys.process.Process; Process(c) }` binds the name inside the block only. The Scala adapter (PR #2431) keeps such an import out of the table and withholds the module slot outside the block: a call inside the block is then unresolved where the language binds it.\n2. CHAINED PACKAGE CLAUSES. `package org.apache.pekko` / `package actor` opens both packages; one clause `package org.apache.pekko.actor` opens only the last. `own_namespace` holds one namespace: 263 of 441 files on cats core + sbt main have chained clauses and hand over `own_namespace=None`, so the same-package step is not asked for them through that route.\n3. PRECEDENCE. In Scala a wildcard import outranks a same-package member declared in ANOTHER file; in the lookup's order the caller's package is asked first. Not measured: no site on the two trees was found to depend on it.\n\nEXPECTED. A count of calls left open by (1) and (2) on a Scala tree that uses them (pekko, lila); then either scoped entries in the table (a line range on a binding) or a statement that the loss is accepted.\n\nFOUND IN ADR-0064 batch 5d (PR #2431). Detail: ~/hypergumbo_lab_notebook/batch5d_11262026/scala_RESULTS.md."  # 5568
     fields: {}  # 5568
+- op: discuss  # f2e7
+  at: '2026-11-28T15:50:30Z'  # f2e7
+  by: agent  # f2e7
+  actor: jgstern_agent  # f2e7
+  clock: 2  # f2e7
+  nonce: f2e7  # f2e7
+  message: "Two more languages with the same gap, from batch 5e (PR #2438): OCaml `let open M in ..`, `M.(e)` and an `open` in the middle of a file: 788 opens on vpnkit/src + datakit are in no table (the adapter withholds a bind where such an open stands between the call and a file-local binding, and reports the call with that open's module as qualifier); Elixir `import` / `alias` written inside one function or one module of a file: 58 directives on phoenix/lib + livebook/lib go into the one file table. A binding with a line range would carry all three languages.\n"  # f2e7

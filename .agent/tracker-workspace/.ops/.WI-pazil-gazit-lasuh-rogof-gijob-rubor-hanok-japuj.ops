@@ -1,0 +1,21 @@
+- op: create  # 5684
+  at: '2026-11-28T15:50:37Z'  # 5684
+  by: agent  # 5684
+  actor: jgstern_agent  # 5684
+  clock: 1  # 5684
+  nonce: '5684'  # 5684
+  data:  # 5684
+    kind: work_item  # 5684
+    title: "A .cljc caller names one namespace that is one file per platform: the table can bind one file or none (owner decision)"  # 5684
+    status: todo_hard  # 5684
+    priority: 2  # 5684
+    parent:  # 5684
+    tags:  # 5684
+    - shared_call_resolution  # 5684
+    - analysis_quality  # 5684
+    isbefore: []  # 5684
+    duplicate_of: []  # 5684
+    not_duplicate_of: []  # 5684
+    pr_ref:  # 5684
+    description: "WHAT. Clojure's `.cljc` files are read once per platform. `(:require [metabase.util.log :as log])` in a `.cljc` file means log.clj on the JVM and log.cljs in ClojureScript. The Clojure adapter (ADR-0064 batch 5e, PR #2438) binds a namespace to a file only when one file declares it at the path the name implies, chosen by each platform's load order; for a `.cljc` caller of a namespace that exists as two files it binds neither.\n\nMEASURED: 207 lost edges on metabase's query processor + lib + util with this cause. A blind judge called the three sampled binds of the kind \"plausible, 1 other candidate\" (also a definition written once per platform inside ONE `.cljc` file under reader conditionals).\n\nDECISION OWED (owner): (a) bind both files' declarations (two edges: both are callees, one per build); (b) bind neither (today); (c) bind by a platform the run declares. The same question exists for any language with per-platform source sets (Kotlin multiplatform expect / actual, C #ifdef'd definitions).\n\nEXPECTED once decided: the 207 either bound twice or stay open with a stated reason."  # 5684
+    fields: {}  # 5684

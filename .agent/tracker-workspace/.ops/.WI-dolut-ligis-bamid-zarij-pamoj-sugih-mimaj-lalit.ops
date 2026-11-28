@@ -26,3 +26,10 @@
   clock: 2  # cf98
   nonce: cf98  # cf98
   message: "ADR-0064 batch 5d (PR #2431) adds two screens written from memory, not from the references (docs sites are not on the allowlist): Swift's 154 standard-library member names (LIBRARY_NAMES_SCREENED, name step ON) and C++'s (the step is OFF for C++; the screen and its stdlib_member_name marks stay)."  # cf98
+- op: discuss  # 0201
+  at: '2026-11-28T15:50:30Z'  # 0201
+  by: agent  # 0201
+  actor: jgstern_agent  # 0201
+  clock: 3  # 0201
+  nonce: '0201'  # 0201
+  message: "Batch 5e (PR #2438) built no screen (the name step is off for all six languages), but each adapter's scoping rule was written from memory with no manual at hand: OCaml's scoping and open / include; R's lookup of a function past non-function bindings, and testthat's environment; Robot's namespace order, name normalisation and BDD prefixes; Erlang's include search order; Clojure's special forms, the 58 clojure.core names it treats specially and the per-platform load order of .clj / .cljs / .cljc; the Elixir language forms that make no stub. Each RESULTS file says so under NOT CHECKED.\n"  # 0201
