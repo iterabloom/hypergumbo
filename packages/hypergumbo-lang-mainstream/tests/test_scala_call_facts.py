@@ -620,3 +620,35 @@ def test_end_to_end_a_bare_call_that_names_a_type(tmp_path: Path) -> None:
     assert _resolved(data, "Use.make", "Conn") == [("legacy.Conn", "same_module")]
     assert _resolved(data, "Use.make", "Far") == []
     assert _resolved(data, "Imp.make", "Conn") == [("model.Conn", "import")]
+
+
+@pytest.mark.parametrize("target,imports,receiver", [
+    ("package build\n\nobject Process { def f(): Int = 1 }\n", "import build.Process", "Process"),
+    ("package build\n\nobject Process { def f(): Int = 1 }\n", "import _root_.build.Process", "Process"),
+    ("package a.b\n\nobject Process { def f(): Int = 1 }\n",
+     "import a.{b => bb}\nimport bb.Process", "Process"),
+    ("package org.x\n\nobject Process {\n  class Inner { def f(): Int = 1 }\n}\n",
+     "import org.x.Process.Inner", "Inner"),
+    ("package a {\n  object Process { def f(): Int = 1 }\n}\npackage b {\n  object Q\n}\n",
+     "import a.Process", "Process"),
+], ids=["the-import-names-it", "rooted", "through-an-earlier-import", "a-type-nested-in-an-object",
+        "a-file-of-two-packages"])
+def test_a_qualifier_the_file_imports_from_the_repository_keeps_the_placeholder_slot(
+    tmp_path: Path, target: str, imports: str, receiver: str,
+) -> None:
+    """The module slot of a stub names a LIBRARY owner only: a qualifier the
+    file imports from a path of the repository keeps ``external`` (the import
+    is read the ways Scala reads it: as written, rooted, through an earlier
+    import, through an object), and the linker reads the table for it. A
+    library import fills the slot."""
+    result = _analyze(tmp_path, {
+        "lib/Target.scala": target,
+        "app/Main.scala": f"package app\n\n{imports}\n\nobject Main {{\n  def go(): Int = {receiver}.f()\n}}\n",
+    })
+    stub = _one(_calls(result, "Main.go"), "f")
+    assert stub.dst == "scala:external:0-0:f:unresolved", stub.dst
+    assert _facts(stub)["qualifier"] == receiver
+    library = _analyze(tmp_path / "lib2", {"app/Main.scala": (
+        "package app\n\nimport scala.sys.process.Process\n\n"
+        "object Main {\n  def go(): Int = Process.f()\n}\n")})
+    assert _one(_calls(library, "Main.go"), "f").dst == "scala:scala.sys.process.Process:0-0:f:unresolved"
