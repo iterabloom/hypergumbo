@@ -1352,7 +1352,11 @@ def _declaration_named(
     ``argument_count``: of several declarations the name means (overloads),
     only the ones that can take that many arguments are candidates
     (``overload_arity.best_by_arity``). A type records no parameters and
-    is never left out by it.
+    is never left out by it. The caller's own file's declarations are asked
+    first, and the others only when none of them can take the count: a
+    function the file defines with a default is the one a call in that file
+    means, though another program's function of the name takes the count
+    exactly (libzmq's ``test_pair_tcp ()``).
     """
     language = call_language(caller.language or "")
 
@@ -1384,12 +1388,15 @@ def _declaration_named(
         seen = [s for s in seen or () if s.kind == "method"] or seen
     if not seen or scoped is None:
         return None
+    in_own_file = best_by_arity(
+        [s for s in seen if s.path == caller.path], argument_count,
+    )
     seen = best_by_arity(seen, argument_count)
-    one_name = {dotted(s.qualified_name or "") for s in seen}
-    one_kind = {s.kind == "function" for s in seen}
+    one_name = {dotted(s.qualified_name or "") for s in (*seen, *in_own_file)}
+    one_kind = {s.kind == "function" for s in (*seen, *in_own_file)}
     if len(one_name) != 1 or len(one_kind) != 1:
         return None
-    first = min(seen, key=lambda s: (
+    first = min(in_own_file or seen, key=lambda s: (
         s.path != caller.path, s.path, s.span.start_line if s.span else 0, s.id,
     ))
     return first, scoped
