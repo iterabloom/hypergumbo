@@ -159,7 +159,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Resolved calls say what scoped their target: `resolved_by`.**
 - **Calls in twenty-one languages are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
 - **A Robot keyword call follows the suite's `Resource` imports**, not any keyword of that name.
-- **An imported macro, multimethod or function-valued variable is a callee.**
+- **An imported macro or multimethod is a callee.**
 - **A behaviour callback declaration is never bound as the function called.**
 - **An Objective-C keyword send reaches its class's method.**
 - **A C++ method defined out of class joins its class.**
