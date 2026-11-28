@@ -1028,9 +1028,9 @@ def _extract_method_short_name(callee_name: str) -> str:
     # the axis for it.
     depends_on=[
         [
-            "cpp", "csharp", "d", "go", "groovy", "java", "javascript",
-            "kotlin", "lua", "objc", "ocaml", "perl", "php", "python", "ruby",
-            "rust",
+            "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy", "java",
+            "javascript", "kotlin", "lua", "objc", "ocaml", "perl", "php",
+            "python", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
             "swift",
