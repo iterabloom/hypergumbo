@@ -33,6 +33,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Calls in googletest fixture tests reach the fixture's methods.**
 - **Workspace packages with built entries resolve to their source.**
 - **A call is not bound through a guessed base type.**
+- **A bare PHP base class means its own namespace's.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
