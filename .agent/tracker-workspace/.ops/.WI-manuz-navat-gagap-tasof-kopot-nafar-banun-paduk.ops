@@ -1,0 +1,22 @@
+- op: create  # 69dc
+  at: '2026-11-28T15:50:43Z'  # 69dc
+  by: agent  # 69dc
+  actor: jgstern_agent  # 69dc
+  clock: 1  # 69dc
+  nonce: 69dc  # 69dc
+  data:  # 69dc
+    kind: work_item  # 69dc
+    title: "elixir: a file with several modules has one own_namespace, and the declared-name walk stops at the first scope that declares the name before the argument count"  # 69dc
+    status: todo_hard  # 69dc
+    priority: 3  # 69dc
+    parent:  # 69dc
+    tags:  # 69dc
+    - shared_call_resolution  # 69dc
+    - infrastructure_linkers  # 69dc
+    - analysis_quality  # 69dc
+    isbefore: []  # 69dc
+    duplicate_of: []  # 69dc
+    not_duplicate_of: []  # 69dc
+    pr_ref:  # 69dc
+    description: "Two limits of the namespace-kind lookup reported by the Elixir adapter (ADR-0064 batch 5e, PR #2438):\n\n1. ONE `own_namespace` PER FILE. An Elixir file may hold several modules; the table has one own namespace, so such a file hands over none and the lookup falls back to the nesting walk C# uses. In the adapter's fixture a nested module's bare call reached its PARENT's function, which Elixir does not allow (a nested module sees only its own functions and its imports). On phoenix/lib + livebook/lib: 0 such binds (the analyzer binds the enclosing module's own function first).\n2. THE WALK STOPS AT THE FIRST SCOPE THAT DECLARES THE NAME, and applies the argument count only among that scope's declarations: `f/1` in the nearer scope hides `f/2` of an import when the call writes two arguments.\n\nAlso: when the argument count is unknown the first definition in the file is bound rather than a tie.\n\nEXPECTED. (1) the caller's enclosing namespace taken from the caller's own declared name where the table has none; a language flag for \"scopes do not nest\". (2) the count applied before a scope is taken as the answer."  # 69dc
+    fields: {}  # 69dc
