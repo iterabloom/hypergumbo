@@ -62,6 +62,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_member_qualified_name
+from hypergumbo_core.own_file_first import declaration_meant, record_declaration
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
 
@@ -210,16 +211,6 @@ def _declared_names(ns_path: tuple[str, ...], word: str) -> tuple[str, str]:
 #: proc's own word as declared (``helper``, ``util::other``).
 _ABSOLUTE = "::"
 
-#: The registry key that says SEVERAL files declare an absolute name. Neither
-#: prefix can begin a Tcl name or a base-class key.
-_SEVERAL_FILES = "\x00several::"
-
-
-def _in_file(name: str, path: str) -> str:
-    """The registry key of the declaration of the absolute name ``name`` in
-    the file ``path`` (as ``Symbol.path`` spells it)."""
-    return f"\x00in:{path}::{name}"
-
 
 def _namespace_imports(
     root: "tree_sitter.Node",
@@ -305,13 +296,8 @@ def _resolve_callee(
         )
     candidates.append((_qualified("", word), in_scope))
     for name, by in candidates:
-        own = global_symbols.get(_in_file(name, caller_path))
-        if own is not None:
-            return own, by
-        if _SEVERAL_FILES + name in global_symbols:
-            return None, by
-        found = global_symbols.get(_ABSOLUTE + name)
-        if found is not None:
+        found, declared = declaration_meant(global_symbols, _ABSOLUTE + name, caller_path)
+        if declared:
             return found, by
     return None, in_scope
 
@@ -388,16 +374,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
         """
         super().register_symbol(symbol, global_symbols)
         if symbol.kind == "function" and symbol.qualified_name is not None:
-            name = symbol.qualified_name
-            earlier = global_symbols.get(_ABSOLUTE + name)
-            if earlier is not None and earlier.path != symbol.path:
-                # A second FILE declares the name: :func:`_resolve_callee`
-                # then asks for the caller's own file's declaration. (A
-                # second declaration in ONE file replaces the first, as in
-                # Tcl.)
-                global_symbols[_SEVERAL_FILES + name] = symbol
-            global_symbols[_ABSOLUTE + name] = symbol
-            global_symbols[_in_file(name, symbol.path)] = symbol
+            record_declaration(global_symbols, _ABSOLUTE + symbol.qualified_name, symbol)
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
