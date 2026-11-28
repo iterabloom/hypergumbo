@@ -210,6 +210,16 @@ def _declared_names(ns_path: tuple[str, ...], word: str) -> tuple[str, str]:
 #: proc's own word as declared (``helper``, ``util::other``).
 _ABSOLUTE = "::"
 
+#: The registry key that says SEVERAL files declare an absolute name. Neither
+#: prefix can begin a Tcl name or a base-class key.
+_SEVERAL_FILES = "\x00several::"
+
+
+def _in_file(name: str, path: str) -> str:
+    """The registry key of the declaration of the absolute name ``name`` in
+    the file ``path`` (as ``Symbol.path`` spells it)."""
+    return f"\x00in:{path}::{name}"
+
 
 def _namespace_imports(
     root: "tree_sitter.Node",
@@ -258,44 +268,52 @@ def _iter_nodes(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
 def _resolve_callee(
     word: str, scope: str, global_symbols: dict[str, Symbol],
     imports: tuple[dict[tuple[str, str], str], dict[str, list[str]]],
+    caller_path: str,
 ) -> tuple[Optional[Symbol], str]:
-    """The proc a call of ``word`` from a proc in namespace ``scope`` runs.
+    """The proc a call of ``word`` from a proc in namespace ``scope`` runs,
+    for a caller declared in the file ``caller_path``; ``None`` when Tcl's
+    lookup leads to no proc of the tree, or to a name it cannot settle.
 
     Tcl's order: a name first in the caller's namespace (where an imported
     command also sits), then in the global one. :func:`_qualified` reads an
     absolute name (``::util::helper``) the same in both, so it needs no case
-    of its own. A name none of these finds in the tree falls back to the
-    registry key of the word as written (without a leading ``::``), the
-    analyzer's lookup before namespaces were read, which an import in
-    another file, ``namespace path`` or ``interp alias`` can make right.
+    of its own. Nothing else is tried: a bare ``other`` is not
+    ``util::other`` (a registry key of the bare word used to make it so).
+
+    The first of those names that the tree declares is the answer, and when
+    SEVERAL files declare it the caller's own file's declaration is the one
+    meant (two test files that each define ``setup`` are not loaded into one
+    interpreter); declared by several files and not by the caller's, it is
+    unresolved (ADR-0064: unresolved beats a guess), where the last file
+    read used to win.
 
     Returned with what scoped the choice (``resolved_by``): a name written
-    with ``::`` names its namespace (``qualified``); a bare word found in the
-    caller's namespace is ``same_module``, through a ``namespace import``
-    ``import``, in the global namespace or the fallback registry ``name``.
+    with ``::`` names its namespace (``qualified``); through a ``namespace
+    import`` ``import``; a bare word found in the caller's namespace or in
+    the global one, both of which Tcl makes visible without an import,
+    ``same_module``.
     """
     named, wildcard = imports
     qualified = "::" in word
-    candidates = [(
-        _qualified(scope, word),
-        resolved_by.QUALIFIED if qualified
-        else resolved_by.SAME_MODULE if scope else resolved_by.NAME,
-    )]
+    in_scope = resolved_by.QUALIFIED if qualified else resolved_by.SAME_MODULE
+    candidates = [(_qualified(scope, word), in_scope)]
     if not qualified:
         if (scope, word) in named:
             candidates.append((named[(scope, word)], resolved_by.IMPORT))
         candidates.extend(
             (f"{ns}::{word}", resolved_by.IMPORT) for ns in wildcard.get(scope, ())
         )
-    candidates.append((
-        _qualified("", word),
-        resolved_by.QUALIFIED if qualified else resolved_by.NAME,
-    ))
+    candidates.append((_qualified("", word), in_scope))
     for name, by in candidates:
+        own = global_symbols.get(_in_file(name, caller_path))
+        if own is not None:
+            return own, by
+        if _SEVERAL_FILES + name in global_symbols:
+            return None, by
         found = global_symbols.get(_ABSOLUTE + name)
         if found is not None:
             return found, by
-    return global_symbols.get(_qualified("", word)), resolved_by.NAME
+    return None, in_scope
 
 
 # Tcl built-in commands that should not generate call edges
@@ -370,7 +388,16 @@ class TclAnalyzer(TreeSitterAnalyzer):
         """
         super().register_symbol(symbol, global_symbols)
         if symbol.kind == "function" and symbol.qualified_name is not None:
-            global_symbols[_ABSOLUTE + symbol.qualified_name] = symbol
+            name = symbol.qualified_name
+            earlier = global_symbols.get(_ABSOLUTE + name)
+            if earlier is not None and earlier.path != symbol.path:
+                # A second FILE declares the name: :func:`_resolve_callee`
+                # then asks for the caller's own file's declaration. (A
+                # second declaration in ONE file replaces the first, as in
+                # Tcl.)
+                global_symbols[_SEVERAL_FILES + name] = symbol
+            global_symbols[_ABSOLUTE + name] = symbol
+            global_symbols[_in_file(name, symbol.path)] = symbol
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -541,7 +568,10 @@ class TclAnalyzer(TreeSitterAnalyzer):
                 callee_name = _callee_word(word)
 
                 if word and callee_name and callee_name not in _BUILTINS:
-                    callee_sym, _by = _resolve_callee(word, scope, global_symbols, imports)
+                    callee_sym, _by = _resolve_callee(
+                        word, scope, global_symbols, imports,
+                        str(path.relative_to(repo_root)),
+                    )
                     if callee_sym is not None:
                         edge = Edge.create(
                             src=caller_id,
