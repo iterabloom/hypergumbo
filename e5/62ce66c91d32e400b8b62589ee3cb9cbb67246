@@ -1,0 +1,21 @@
+Original commit body from b0f99ef0ee0bfde3291a1b7c2f5ae240da0fdcaf:
+
+A call in a Clojure `.cljc` file now reaches the callee of each build. Ruled by the owner on 2026-11-29 (the choice put: bind both platform files, bind neither, or bind by a declared platform; ruled: both).
+
+**The problem.** A `.cljc` file is compiled for the JVM and for ClojureScript. A namespace it requires may be one file per platform (`log.clj`, `log.cljs`), and one alias may name another namespace in each branch of a reader conditional. The file's table bound such a name to nothing, so every call through it stayed unresolved.
+
+**The change.**
+- Shared layer: `ImportScope.build_variants` holds one table per build of a file whose builds do not read the same table. The file's own table holds what every build agrees on and answers first. A call it does not bind is asked of each build's table; each gives one declaration or none.
+- Clojure analyzer: a build reads its own branch of a reader conditional (the first whose feature is the platform's or `:default`, in written order) and loads its own platform's file. A file of one platform, and a `.cljc` file whose builds agree, hand over one table as before.
+
+**Measured**, before and after:
+- Four trees of metabase: 465 `calls` edges gained, none lost, none retargeted, no node changed. 229 are on the tree where the loss was counted as 207.
+- 443 targets are in `.clj` files, 22 in `.cljs` files; 419 are macros. 19 call sites carry an edge per build.
+- A blind judge read 30 of the 236 edges gained on metabase's `src`, with 6 controls aimed at a namesake in another namespace: 30 of 30 right, 6 of 6 controls wrong. 18 are right in both builds, 11 in the ClojureScript build alone, 1 in the JVM build alone.
+- 60 repositories of 28 languages (596,076 nodes, 1,909,714 edges): no record differs.
+
+**Tests.** 18 mutations of the new code, 18 red.
+
+**Not built.** Two definitions of one name inside one `.cljc` file, one per branch of a reader conditional, still tie. A re-export that differs per build is not followed. A `.cljs` file's `:require-macros` is looked up in ClojureScript's load order, so a macro namespace that is a `.clj` file is not found for it. The reader-conditional rule was checked against clojure.org; that ClojureScript loads `x.cljs` before `x.cljc` is not stated on the pages read.
+
+Addresses WI-pazil.
