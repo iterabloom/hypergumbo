@@ -23,21 +23,25 @@ finalize demotion (``demote_harmful_magnets``, finalize step 6c), the
 (``find_receiver_blind_magnets``) on ``analyze_rust`` output.
 
 **How it distinguishes a magnet from a legitimate bind.** A legitimate
-resolution *knows the target type* and stamps it — either a receiver-aware
-``evidence_type`` (``ast_call_type_inferred`` / ``ast_call_ufcs`` /
-``ast_call_inherited`` — the Site-1/Site-2 recoveries and typed binds), or a
-``meta.receiver`` value that ``RECEIVER_IDENTIFIES_TARGET`` places on the
-identified side, or ``meta.resolution_quality`` other than ``"ambiguous"``. So a magnet is
+resolution *knows the target type* and says so, in one of four ways: the
+resolution mark (``Edge.resolved_by``) is one ``MARK_IDENTIFIES_TARGET`` places
+on the identified side (``receiver_type`` / ``own_type`` / ``qualified`` /
+``semantic_backend``: the typed binds and the inherited-call recoveries, which
+are spelled ``ast_call`` since ADR-0064's fold of the receiver-flavoured
+evidence types); a receiver-aware ``evidence_type`` not yet folded
+(``ast_call_ufcs`` / ``ast_method_this`` / Solidity's ``ast_call_inherited``);
+a ``meta.receiver`` value that ``RECEIVER_IDENTIFIES_TARGET`` places on the
+identified side; or ``meta.resolution_quality`` other than ``"ambiguous"``. So a magnet is
 precisely a **resolved** ``calls`` or ``dispatches_to`` edge to an
 **internal ``method``** that carries only the bare ``ast_call`` /
-``ast_call_direct`` pathway, **no** receiver marker, is **not a framework route
+``ast_call_direct`` pathway, **no** such marker, is **not a framework route
 registration** (a handler bound by reference is a correct dispatch, not a
 method call — see ``_is_route_dispatch``), is **cross-owner** (the caller's
 class differs from the method's owner — a same-class implicit-``this`` call is
 legitimate; a caller that IS a type, such as a class whose static field
 initializer makes the call, is its own owner), and lands at or above ``min_confidence``. Everything the
 resolver understood about the receiver is excluded by construction, so genuine
-inherited-call recoveries (``ast_call_inherited``) and typed binds never trip.
+inherited-call recoveries and typed binds never trip.
 
 **What happens to a magnet.** Only two cleanly-harmful sub-classes are acted
 on (``_harmful_magnet_reason``): a production caller bound to a method that is
@@ -62,11 +66,13 @@ from __future__ import annotations
 
 from typing import Any, Iterable, List, Optional
 
+from . import resolved_by
 from .member_names import member_owner, member_short_name
 from .paths import is_test_node
 from .symbol_kinds import type_like_kind_names
 
 __all__ = [
+    "MARK_IDENTIFIES_TARGET",
     "RECEIVER_IDENTIFIES_TARGET",
     "demote_harmful_magnets",
     "find_harmful_magnets",
@@ -75,10 +81,40 @@ __all__ = [
 ]
 
 # evidence_type values that are the bare, receiver-blind resolution pathways.
-# Everything else (ast_call_type_inferred, ast_call_ufcs, ast_call_inherited,
-# interface_dispatch, …) encodes that the receiver WAS characterised, so it is a
-# legitimate bind and is excluded simply by not being in this set.
+# Everything else (ast_call_ufcs, ast_method_this, interface_dispatch, …)
+# encodes that the receiver WAS characterised, so it is a legitimate bind and is
+# excluded simply by not being in this set. A bare pathway says nothing either
+# way: the typed binds and inherited-call recoveries are spelled ``ast_call``
+# too, and ``MARK_IDENTIFIES_TARGET`` is what tells them from a magnet.
 _BARE_EVIDENCE = frozenset({"ast_call", "ast_call_direct"})
+
+# Every value of the resolution mark (``Edge.resolved_by``), placed by the same
+# question ``RECEIVER_IDENTIFIES_TARGET`` asks of ``meta.receiver``: did the
+# resolver establish the TYPE that owns the target? True: the method was looked
+# up on the receiver's type (``receiver_type``), on the enclosing type or its
+# ancestors (``own_type``), on the owner the call site names (``qualified``), or
+# a compiler-grade backend supplied it. False: the search was scoped by where
+# the NAME is visible (an import, a file, a module, a lexical scope, a class the
+# caller happens to construct, a linker's key) or by nothing; none of those says
+# what the receiver is.
+#
+# A mapping for the reason given below for the receiver vocabulary: a set of
+# the identified values reads a value nobody thought to add as blind.
+# ``test_mark_vocabulary_partition`` fails on a declared value this does not
+# place, and on a placed value that is not declared.
+MARK_IDENTIFIES_TARGET: "dict[str, bool]" = {
+    resolved_by.RECEIVER_TYPE: True,
+    resolved_by.OWN_TYPE: True,
+    resolved_by.QUALIFIED: True,
+    resolved_by.SEMANTIC_BACKEND: True,
+    resolved_by.IMPORT: False,
+    resolved_by.LEXICAL_SCOPE: False,
+    resolved_by.SAME_FILE: False,
+    resolved_by.SAME_MODULE: False,
+    resolved_by.NAME: False,
+    resolved_by.CLASS_HINT: False,
+    resolved_by.KEY_MATCH: False,
+}
 
 # Every meta.receiver value a producer writes, placed by one question: did the
 # call site identify the TARGET TYPE? True means the bind is not receiver-blind:
@@ -203,9 +239,30 @@ def _evidence_type(edge: Any, meta: "dict[str, Any]") -> Optional[str]:
     return ev
 
 
-def _receiver_was_identified(meta: "dict[str, Any]") -> bool:
+def _marks(edge: Any, meta: "dict[str, Any]") -> "list[Any]":
+    """The resolution mark of each call site the edge stands for.
+
+    One value on most edges: the ``resolved_by`` field of an ``Edge``, the
+    ``meta`` key of the same name in the JSON form. Where the collapsed call
+    sites disagreed the field is empty and ``meta.resolved_by_values`` lists
+    what each site had (``ir._absorb_call_site``)."""
+    mark = _get(edge, resolved_by.RESOLVED_BY_KEY, None)
+    if mark is None:
+        mark = meta.get(resolved_by.RESOLVED_BY_KEY)
+    if mark is not None:
+        return [mark]
+    return list(meta.get(resolved_by.RESOLVED_BY_VALUES_KEY) or [])
+
+
+def _receiver_was_identified(edge: Any, meta: "dict[str, Any]") -> bool:
     """True iff the edge carries any marker that the receiver was characterised
-    (so it is a legitimate typed/recovered bind, not a receiver-blind magnet)."""
+    (so it is a legitimate typed/recovered bind, not a receiver-blind magnet).
+
+    The mark is read first. One call site whose target type was established
+    makes the relationship a real one, so an edge that stands for several
+    sites is identified when any of them is."""
+    if any(MARK_IDENTIFIES_TARGET.get(mark, False) for mark in _marks(edge, meta)):
+        return True
     rq = meta.get("resolution_quality")
     if rq is not None and rq != "ambiguous":
         return True
@@ -242,8 +299,10 @@ def find_receiver_blind_magnets(
     * ``edge_type`` (dataclass) / ``type`` (JSON) is ``calls`` or ``dispatches_to``;
     * ``is_resolved`` is true;
     * ``evidence_type`` is a bare pathway (``ast_call`` / ``ast_call_direct``);
-    * no receiver marker (``meta.resolution_quality`` is absent/``"ambiguous"`` and
-      ``RECEIVER_IDENTIFIES_TARGET`` does not place ``meta.receiver`` as identified);
+    * no marker that the target's type was established (``MARK_IDENTIFIES_TARGET``
+      does not place the resolution mark as identified, ``meta.resolution_quality``
+      is absent/``"ambiguous"`` and ``RECEIVER_IDENTIFIES_TARGET`` does not place
+      ``meta.receiver`` as identified);
     * ``confidence`` >= ``min_confidence``;
     * ``dst`` resolves to an in-set node whose ``kind`` is ``method``;
     * cross-owner: the ``src`` node's owner differs from the ``dst`` method's owner
@@ -271,7 +330,7 @@ def find_receiver_blind_magnets(
         meta = _get(edge, "meta", None) or {}
         if _evidence_type(edge, meta) not in _BARE_EVIDENCE:
             continue
-        if _receiver_was_identified(meta):
+        if _receiver_was_identified(edge, meta):
             continue
         if _is_route_dispatch(meta):
             continue

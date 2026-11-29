@@ -10,12 +10,16 @@ trust the same verdict regardless of shape.
 """
 from types import SimpleNamespace
 
+import pytest
+
 from hypergumbo_core.receiver_blind_magnets import (
+    MARK_IDENTIFIES_TARGET,
     demote_harmful_magnets,
     find_harmful_magnets,
     find_receiver_blind_magnets,
     owner_of,
 )
+from hypergumbo_core.resolved_by import RESOLVED_BY_VALUES
 
 
 # ---- owner_of -------------------------------------------------------------
@@ -106,11 +110,95 @@ def test_unresolved_edge_skipped():
 
 
 def test_receiver_aware_evidence_type_skipped():
-    # typed binds / recoveries carry a receiver-aware evidence_type
-    nodes, edges = _graph_with_magnet(evidence_type="ast_call_type_inferred")
+    # a receiver-flavoured evidence_type that is not folded into ast_call
+    nodes, edges = _graph_with_magnet(evidence_type="ast_call_ufcs")
     assert find_receiver_blind_magnets(nodes, edges) == []
     nodes, edges = _graph_with_magnet(evidence_type="ast_call_inherited")
     assert find_receiver_blind_magnets(nodes, edges) == []
+
+
+# ---- the resolution mark is read first ------------------------------------
+
+_IDENTIFYING_MARKS = ("receiver_type", "own_type", "qualified", "semantic_backend")
+_BLIND_MARKS = (
+    "import", "lexical_scope", "same_file", "same_module", "name",
+    "class_hint", "key_match",
+)
+
+
+def test_mark_vocabulary_partition():
+    """Every declared mark is placed, and no placed value is undeclared."""
+    assert set(MARK_IDENTIFIES_TARGET) == set(RESOLVED_BY_VALUES)
+    assert {m for m, v in MARK_IDENTIFIES_TARGET.items() if v} == set(_IDENTIFYING_MARKS)
+    assert {m for m, v in MARK_IDENTIFIES_TARGET.items() if not v} == set(_BLIND_MARKS)
+
+
+@pytest.mark.parametrize("mark", _IDENTIFYING_MARKS)
+def test_a_bare_pathway_whose_mark_names_the_targets_type_is_not_a_magnet(mark):
+    """The typed binds and inherited-call recoveries are spelled ast_call."""
+    for evidence_type in ("ast_call", "ast_call_direct"):
+        nodes, edges = _graph_with_magnet(evidence_type=evidence_type, resolved_by=mark)
+        assert find_receiver_blind_magnets(nodes, edges) == []
+
+
+@pytest.mark.parametrize("mark", _BLIND_MARKS + (None,))
+def test_a_mark_that_scopes_only_the_name_leaves_the_edge_a_magnet(mark):
+    nodes, edges = _graph_with_magnet(resolved_by=mark)
+    assert find_receiver_blind_magnets(nodes, edges) == edges
+
+
+def test_an_undeclared_mark_reads_as_blind():
+    nodes, edges = _graph_with_magnet(resolved_by="some_future_value")
+    assert find_receiver_blind_magnets(nodes, edges) == edges
+
+
+def test_the_mark_is_read_from_meta_in_the_json_form():
+    """A saved map writes the field inside ``meta`` (``Edge.to_dict``)."""
+    nodes = [
+        {"id": "A.run", "name": "A.run", "kind": "method"},
+        {"id": "B.method", "name": "B.method", "kind": "method"},
+    ]
+
+    def edge(meta):
+        return {
+            "src": "A.run", "dst": "B.method", "type": "calls", "is_resolved": True,
+            "confidence": 0.85, "meta": {"evidence_type": "ast_call", **meta},
+        }
+
+    typed = edge({"resolved_by": "receiver_type"})
+    by_name = edge({"resolved_by": "name"})
+    assert find_receiver_blind_magnets(nodes, [typed, by_name]) == [by_name]
+
+
+def test_collapsed_sites_are_identified_when_any_site_is():
+    """Call sites that disagreed leave no field, only ``resolved_by_values``.
+
+    One site whose target type was established makes the relationship real;
+    sites that all bound by name leave a magnet."""
+    nodes, edges = _graph_with_magnet(
+        resolved_by=None, meta={"resolved_by_values": ["name", "receiver_type"]},
+    )
+    assert find_receiver_blind_magnets(nodes, edges) == []
+    nodes, edges = _graph_with_magnet(
+        resolved_by=None, meta={"resolved_by_values": [None, "name"]},
+    )
+    assert find_receiver_blind_magnets(nodes, edges) == edges
+
+
+def test_a_typed_bind_to_a_stdlib_named_method_is_not_demoted():
+    """The finalize action follows the detector: ``x.Close()`` on a receiver
+    whose type was established stays bound; the same call bound by name goes."""
+    nodes = [
+        SimpleNamespace(id="A.run", name="A.run", kind="method", qualified_name=None,
+                        path="src/a.go", meta=None, language="go"),
+        SimpleNamespace(id="B.Close", name="B.Close", kind="method", qualified_name=None,
+                        path="src/b.go", meta=None, language="go"),
+    ]
+    typed = _edge(src="A.run", dst="B.Close", resolved_by="receiver_type")
+    by_name = _edge(src="A.run", dst="B.Close", resolved_by="name")
+    assert demote_harmful_magnets(nodes, [typed, by_name]) == [by_name]
+    assert typed.dst == "B.Close"
+    assert by_name.dst == "go:external:0-0:Close:unresolved"
 
 
 def test_receiver_marker_in_meta_skipped():

@@ -37,6 +37,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Swift and Lua calls are not bound by name.**
 - **Python imports of a neighbouring file resolve.**
 - **`Edge.resolved_by` is a field; the JSON is unchanged.**
+- **The magnet check reads how a call was resolved.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
