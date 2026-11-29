@@ -27,3 +27,10 @@
   clock: 2  # f32d
   nonce: f32d  # f32d
   message: "PR #2389 (the mark) merged. CORRECTION to this item's list: disambiguation_fallback is NOT one of the spellings to fold. Read at its producers (cgo.py, jni.py, pyffi.py: is_fallback = len(candidates) > 1) it says a pick among several candidates was made, which the mark deliberately does not hold (audit-findings 0030, pair 7). The pinned old spellings are in .ci/resolved-by-old-spellings.json: 66 writes in 19 files, shrink-only."  # f32d
+- op: discuss  # f574
+  at: '2026-11-29T02:04:39Z'  # f574
+  by: agent  # f574
+  actor: jgstern_agent  # f574
+  clock: 3  # f574
+  nonce: f574  # f574
+  message: "Owner ruling 2026-11-29 on ADR-0064 O3: fold the receiver-flavoured evidence_type values into ast_call plus the resolution mark, as recommended there: bands chosen so that a receiver_type or own_type bind loses no confidence and a name bind gains none. No stable id or hash input may change with it (not ruled)."  # f574
