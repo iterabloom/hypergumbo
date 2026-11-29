@@ -20,3 +20,10 @@
     pr_ref:  # ed5d
     description: "WHAT, after PR #2200:\n- A Handlebars block name with a hyphen or a dot is cut at it (`each-in` -> `each`): 43 symbols on vault `ui`. Fixing it renames symbols and MOVES IDS; owner's call.\n- A dynamic partial is named `(lookup`; Glimmer `<Foo>` component tags are not tracked.\n- Blade: `@if` / `@foreach` / `@slot` / `@push` open no scope (a scheme decision, not part of WI-pihor); `<x-component>` tags are not tracked; `@include` emits no edge; directive names are matched case-sensitively.\n- Twig: the v15 change (`function_call` -> `call_site`) was measured on a fixture only, and the stable-id floor gate's Twig fixture has no `{{ func() }}`. `include('x.twig')` ends its edge on `twig:<unknown>:0-0:template:external_symbol`, an id_format violation (the `<unknown>` path slot).\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # ed5d
     fields: {}  # ed5d
+- op: discuss  # db3a
+  at: '2026-11-29T22:42:57Z'  # db3a
+  by: agent  # db3a
+  actor: jgstern_agent  # db3a
+  clock: 2  # db3a
+  nonce: db3a  # db3a
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: the Twig bullet (an include ending on `<unknown>`) no longer reproduces. Fixture a.twig: `{% extends 'base.twig' %}`, `{{ include('x.twig') }}`, `{{ func() }}`, `{% include 'y.twig' %}`. Edges today: extends -> twig:base.twig:0-0:module:external_symbol; includes -> x.twig module and -> y.twig module; no `<unknown>` destination. The packet's reader names commit fd092c621 (2026-11-19) (g3.md). STILL OPEN: the Handlebars name parts (packet table A) and the Blade scope part (the packet recommends declining it; no ruling yet).\nNOT CHECKED: `{{ func() }}` emits no edge in this fixture; whether it should is not this bullet."  # db3a

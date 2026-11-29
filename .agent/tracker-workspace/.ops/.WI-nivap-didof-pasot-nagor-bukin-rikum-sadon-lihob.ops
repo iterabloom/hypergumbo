@@ -18,3 +18,10 @@
     pr_ref:  # 02a7
     description: "After PR 5 (WI-hamuk), Java scopes are labelled by:\n- method or constructor name plus hashed signature;\n- field or variable declarator name;\n- `new <Type>` for anonymous classes;\n- enum constant name.\n\nStill tied, split only by occurrence order:\n1. Two anonymous classes of one type that bind no name in one scope (`submit(new Runnable(){...})` twice). These are the 3 tie groups left in jedis.\n2. Same-named local classes in two blocks of one method.\n3. Anonymous classes in a `static {}` block and an instance `{}` block.\n\nAlso: Kotlin `object :` expressions share the anonymous-class defect (two `val`s of one type, two locals). Kotlin uses its own scope function; see WI-finam for the Kotlin locals sibling.\n\nRepros: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/hamuk/RESULTS.md and fixtures there."  # 02a7
     fields: {}  # 02a7
+- op: discuss  # 0880
+  at: '2026-11-29T22:52:10Z'  # 0880
+  by: agent  # 0880
+  actor: jgstern_agent  # 0880
+  clock: 2  # 0880
+  nonce: '0880'  # 0880
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: form 3 (static against instance initializer blocks) is in v21; form 2 falls under decision C1 = YES (a branch arm is a scope label, keyword only). Form 1 (two identical anonymous classes) is NOT ruled and stays a stated limit."  # 0880

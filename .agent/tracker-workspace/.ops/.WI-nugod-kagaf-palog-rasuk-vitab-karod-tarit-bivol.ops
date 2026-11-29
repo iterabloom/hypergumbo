@@ -19,3 +19,10 @@
     pr_ref:  # c6ab
     description: "RESIDUAL OF WI-pijum, which is closed on its filed row (qualified_name is now set on every Scala kind, PR #2431, and no id moved). Its description listed four more Scala identity defects, each seen on a fixture during PR #2200 (the v15 stable-id work, 2026-11-16) and none fixed:\n\n1. Type-parameter clauses and bounds are not hashed (two members differing only in them share a stable id).\n2. A structural type's `def` is emitted as a spurious method.\n3. Givens hash an empty signature.\n4. Anonymous givens and constructor parameters are not emitted.\n\nEACH CHANGES A HASH INPUT OR THE NODE SET: by the owner's rulings a hash-input change is a stable-id bump and every bump is owner-ruled. Not re-measured since 2026-11-16: re-run each on a fixture before sizing. Detail of the original finding: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md; the open bump asks are collected in ~/hypergumbo_lab_notebook/bump_packet_11262026.md."  # c6ab
     fields: {}  # c6ab
+- op: discuss  # b0b9
+  at: '2026-11-29T22:42:57Z'  # b0b9
+  by: agent  # b0b9
+  actor: jgstern_agent  # b0b9
+  clock: 2  # b0b9
+  nonce: b0b9  # b0b9
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART 1 CLOSED (\"type-parameter clauses and bounds are not hashed\"): does not reproduce. Fixture A.scala, class K: `def f[T](x: T): Int` is hgstableid20 5bd544bf8b9cd737 and `def f[T <: String](x: T): Int` is 61c6a994ddd04320; `def h[T](x: Int): Int` is 0a372f8fd3ac678b and `def h(x: Int): Int` is 24cffd9c688b3431. Distinct in both pairs. The packet's reader also ran context bounds, lower bounds and arity (g5.md); not re-run today. STILL OPEN: parts 2, 3 and 4."  # b0b9
