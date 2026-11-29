@@ -400,9 +400,59 @@ def test_which_file_a_namespace_loads(tmp_path: Path) -> None:
         "src/app/view.cljs", "src/app/both.cljc", "src/app/script.bb"))
     assert view.namespace("u") == "src/app/util.cljc"
     assert view.namespace("s") == "src/app/shared.cljs"
-    # A .cljc file is compiled for both platforms: one file for both, or no file.
+    # A .cljc file is compiled for both platforms. Its own table holds what the
+    # two builds agree on (one file for both, or no file) ...
     assert both.namespace("u") is None and both.namespace("s") is None
+    # ... and each build has its table: the JVM first, then ClojureScript.
+    jvm, js = both.build_variants
+    assert (jvm.namespace("u"), jvm.namespace("s")) == ("src/app/util.clj", "src/app/shared.clj")
+    assert (js.namespace("u"), js.namespace("s")) == ("src/app/util.cljc", "src/app/shared.cljs")
+    assert jvm.module_kind == js.module_kind == MODULES_ARE_FILES
+    assert jvm.build_variants == js.build_variants == ()
+    # A file of one platform has one build.
+    assert scope.build_variants == view.build_variants == script.build_variants == ()
     assert script.namespace("u") == "src/app/util.clj"
+
+
+def test_builds_that_load_the_same_files_share_the_one_table(tmp_path: Path) -> None:
+    scope = _table(tmp_path, {
+        "app/shared.cljc": "(ns app.shared)\n",
+        "app/core.cljc": "(ns app.core (:require [app.shared :as s :refer [f]]))\n",
+    }, path="app/core.cljc")
+    assert scope.namespace("s") == "app/shared.cljc"
+    assert scope.build_variants == ()
+
+
+def test_each_build_reads_its_own_branch_of_a_reader_conditional(tmp_path: Path) -> None:
+    scope = _table(tmp_path, {
+        "app/jvm.clj": "(ns app.jvm)\n",
+        "app/js.cljs": "(ns app.js)\n",
+        "app/any.cljc": "(ns app.any)\n",
+        "app/core.cljc": (
+            "(ns app.core (:require #?(:clj [app.jvm :as impl] :cljs [app.js :as impl])\n"
+            "  #?(:cljs [app.js :as pick] :default [app.any :as pick] :clj [app.jvm :as pick])\n"
+            "  #?(:bb [app.jvm :as never])\n"
+            "  [app.any :refer [shared #?(:clj jvm-only)]]\n"
+            "  #?@(:clj [[app.jvm :refer [x]]] :cljs [[app.js :refer [x]]])\n"
+            "  (app #?(:clj [jvm :as nested] :cljs [js :as nested]))))\n"
+            "(require '[app.any :refer [#?(:cljs top-js)]])\n"
+        ),
+    }, path="app/core.cljc")
+    # The file's own table: every branch read, a name two branches bind apart left out.
+    assert scope.namespace("impl") is None and scope.named("x") is None
+    jvm, js = scope.build_variants
+    assert (jvm.namespace("impl"), js.namespace("impl")) == ("app/jvm.clj", "app/js.cljs")
+    # The first branch a build reads wins, and ``:default`` is read by every build.
+    assert (jvm.namespace("pick"), js.namespace("pick")) == ("app/any.cljc", "app/js.cljs")
+    assert jvm.namespace("never") is None and js.namespace("never") is None
+    assert jvm.named("shared") is not None and js.named("shared") is not None
+    assert jvm.named("jvm-only") is not None and js.named("jvm-only") is None
+    x_jvm, x_js = jvm.named("x"), js.named("x")
+    assert x_jvm is not None and x_js is not None
+    assert (x_jvm.module, x_js.module) == ("app/jvm.clj", "app/js.cljs")
+    # A prefix list and a top-level ``require`` are read by the build too.
+    assert (jvm.namespace("nested"), js.namespace("nested")) == ("app/jvm.clj", "app/js.cljs")
+    assert jvm.named("top-js") is None and js.named("top-js") is not None
 
 
 def test_a_file_with_no_require_hands_over_an_empty_table(tmp_path: Path) -> None:
@@ -421,11 +471,13 @@ def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
     return json.loads(out.read_text())
 
 
-def _calls_of(data: dict[str, Any], caller: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+def _calls_of(
+    data: dict[str, Any], caller: str, path: str = "app/core.clj",
+) -> tuple[list[tuple[str, str, str]], list[str]]:
     """(target path, target name, mark) of each resolved call from ``caller``
-    of app/core.clj, and the callee names of its open stubs."""
+    of ``path``, and the callee names of its open stubs."""
     nodes = {n["id"]: n for n in data["nodes"]}
-    src = next(n["id"] for n in data["nodes"] if n["name"] == caller and n["path"] == "app/core.clj")
+    src = next(n["id"] for n in data["nodes"] if n["name"] == caller and n["path"] == path)
     resolved, open_ = [], []
     answered = {d for e in data["edges"] for d in (e.get("derived_from") or [])}
     for e in data["edges"]:
@@ -522,3 +574,35 @@ def test_end_to_end_two_qualifiers_of_one_name_in_one_caller_are_one_stub(
     })
     bound = "app/util.clj" if first == "u" else "app/text.clj"
     assert _calls_of(data, "run") == ([(bound, "fmt", "import")], [])
+
+
+@pytest.mark.parametrize("decoy", ["aaa", "zzz"])
+def test_end_to_end_a_cljc_caller_reaches_the_callee_of_each_build(tmp_path: Path, decoy: str) -> None:
+    """``app.log`` is ``log.clj`` on the JVM and ``log.cljs`` in ClojureScript,
+    and ``core.cljc`` is compiled for both: ``(log/info)`` is a call of each
+    (owner ruling 2026-11-29). ``warn`` is a macro of the JVM file alone, as
+    ClojureScript takes its macros from Clojure files: one edge. A namesake in
+    a namespace no build loads is never the callee."""
+    data = _map(tmp_path, {
+        "app/log.clj": "(ns app.log)\n(defn info [x] x)\n(defmacro warn [x] x)\n",
+        "app/log.cljs": "(ns app.log)\n(defn info [x] x)\n",
+        "app/shared.cljc": "(ns app.shared)\n(defn both [x] x)\n",
+        f"app/{decoy}.clj": f"(ns app.{decoy})\n(defn info [x] x)\n(defn warn [x] x)\n(defn both [x] x)\n",
+        "app/core.cljc": (
+            "(ns app.core (:require [app.log :as log] [app.shared :as s]\n"
+            "  #?(:clj [app.log :refer [warn]])))\n"
+            "(defn run [x] (log/info x) (warn x) (s/both x) (log/missing x))\n"
+        ),
+        "app/jvm.clj": "(ns app.jvm (:require [app.log :as log]))\n(defn run [x] (log/info x))\n",
+    })
+    assert _calls_of(data, "run", "app/core.cljc") == (
+        [
+            ("app/log.clj", "info", "import"),
+            ("app/log.clj", "warn", "import"),
+            ("app/log.cljs", "info", "import"),
+            ("app/shared.cljc", "both", "import"),
+        ],
+        ["missing"],
+    )
+    # A file of one platform is as before: its platform's file, once.
+    assert _calls_of(data, "run", "app/jvm.clj") == ([("app/log.clj", "info", "import")], [])

@@ -1639,3 +1639,99 @@ def test_namesakes_with_no_declared_name_cannot_be_told_to_be_one_type() -> None
 
     assert linked(True) == []
     assert [e.dst for e in linked(False)] == [base[1].id]
+
+
+# --- a file compiled once per build: one table per build ---------------------------
+
+
+def _per_build(*builds: ImportScope) -> ImportScope:
+    """A table that binds nothing itself and carries one table per build."""
+    scope = _file_scope()
+    scope.build_variants = builds
+    return scope
+
+
+def _build(file: str, alias: str = "log") -> ImportScope:
+    """One build's table: ``alias`` is the namespace ``file``."""
+    table = _file_scope()
+    table.add_namespace(file, alias)
+    return table
+
+
+def test_a_call_each_build_binds_to_another_file_reaches_both() -> None:
+    """A Clojure ``.cljc`` file is compiled for the JVM and for ClojureScript;
+    ``(log/info)`` means ``log.clj`` in one build and ``log.cljs`` in the
+    other. Both are callees, one per build (owner ruling 2026-11-29): one edge
+    each, and none to a namesake no build's table names."""
+    jvm, js = _ts("function", "info", "src/log_jvm.ts"), _ts("function", "info", "src/log_js.ts")
+    decoy = _ts("function", "info", "legacy/log.ts")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    stub = _ts_stub(caller, "info", qualifier="log")
+    scope = _per_build(_build("src/log_jvm.ts"), _build("src/log_js.ts"))
+    for symbols in ([jvm, js, decoy, caller], [caller, decoy, js, jvm]):
+        edges = _ts_link(symbols, stub, scope)
+        assert [e.dst for e in edges] == [jvm.id, js.id]  # the order of the builds
+        for edge in edges:
+            assert (edge.edge_type, edge.is_resolved, edge.resolved_by) == ("calls", True, "import")
+            assert edge.derived_from[0] == stub.id and edge.line == stub.line
+
+
+def test_a_name_one_build_declares_is_bound_once() -> None:
+    """``log.clj`` declares the macro, ``log.cljs`` does not: one edge."""
+    jvm = _ts("function", "info", "src/log_jvm.ts")
+    other = _ts("function", "warn", "src/log_js.ts")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _per_build(_build("src/log_jvm.ts"), _build("src/log_js.ts"))
+    (edge,) = _ts_link([jvm, other, caller], _ts_stub(caller, "info", qualifier="log"), scope)
+    assert edge.dst == jvm.id
+    # No build declares it: nothing.
+    assert _ts_link([jvm, other, caller], _ts_stub(caller, "debug", qualifier="log"), scope) == []
+
+
+def test_builds_that_agree_bind_one_edge() -> None:
+    shared = _ts("function", "info", "src/log.ts")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _per_build(_build("src/log.ts"), _build("src/log.ts"))
+    (edge,) = _ts_link([shared, caller], _ts_stub(caller, "info", qualifier="log"), scope)
+    assert edge.dst == shared.id
+
+
+def test_the_files_own_table_answers_before_any_build() -> None:
+    """What every build agrees on is in the file's own table, and a call it
+    binds is not asked of the builds."""
+    own = _ts("function", "info", "src/log.ts")
+    elsewhere = _ts("function", "info", "src/log_js.ts")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    scope = _build("src/log.ts")
+    scope.build_variants = (_build("src/log.ts"), _build("src/log_js.ts"))
+    (edge,) = _ts_link([own, elsewhere, caller], _ts_stub(caller, "info", qualifier="log"), scope)
+    assert edge.dst == own.id
+
+
+def test_a_tie_inside_one_build_binds_nothing_for_that_build() -> None:
+    """One function or none holds per build: a build whose table leads to two
+    declarations of the name binds nothing, and the other build still binds."""
+    jvm = _ts("function", "info", "src/log_jvm.ts")
+    first, second = _ts("function", "info", "js/a.ts"), _ts("function", "info", "js/b.ts")
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    tied = _file_scope()
+    tied.add_open_wildcard("js/a.ts")
+    tied.add_open_wildcard("js/b.ts")
+    named = _file_scope()
+    named.add_named("src/log_jvm.ts", "info")
+    (edge,) = _ts_link([jvm, first, second, caller], _ts_stub(caller, "info"), _per_build(named, tied))
+    assert edge.dst == jvm.id
+
+
+def test_a_build_reaches_a_declaration_invoked_by_name_that_is_no_function() -> None:
+    """A macro is called like a function; in a build's file a function of the
+    name answers first, as in the file's own table."""
+    macro = _ts("macro", "info", "src/log_jvm.ts")
+    function = _ts("function", "info", "src/log_js.ts")
+    both = [_ts("macro", "info", "src/log_x.ts"), _ts("function", "info", "src/log_x.ts", (6, 9))]
+    caller = _ts("function", "run", "src/main.ts", (10, 20))
+    stub = _ts_stub(caller, "info", qualifier="log")
+    edges = _ts_link([macro, function, caller], stub, _per_build(_build("src/log_jvm.ts"), _build("src/log_js.ts")))
+    assert [e.dst for e in edges] == [macro.id, function.id]
+    (edge,) = _ts_link([*both, caller], stub, _per_build(_build("src/log_x.ts"), _build("src/missing.ts")))
+    assert edge.dst == both[1].id

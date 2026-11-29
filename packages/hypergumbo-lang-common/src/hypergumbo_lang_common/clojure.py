@@ -49,10 +49,15 @@ as is ``ns/f`` written with the current namespace (``qualified``) and a
 construction of the namespace's own record or type. Every other call is an
 unresolved stub with the facts of its site (``qualifier`` as written,
 ``call_construct``, ``argument_count``, ``instantiates``), and each file
-hands over one ``ImportScope`` of FILES (:func:`_file_table`): one file is
+hands over one ``ImportScope`` of FILES (:func:`_tables`): one file is
 one namespace, found by its ``ns`` form at the path the namespace names,
 the platform's load order deciding between ``.clj``, ``.cljs`` and
-``.cljc``. The shared linkers bind a stub through that table. There is no
+``.cljc``. A ``.cljc`` file is compiled for the JVM and for ClojureScript;
+where the two builds do not load the same files (``log.clj`` and
+``log.cljs``, or two branches of a reader conditional), the table carries
+one table per build, and a call is bound to each build's callee (owner
+ruling 2026-11-29). The shared linkers bind a stub through that table.
+There is no
 run-wide lookup by name and no screen of ``clojure.core`` names: with no
 binding in the table, a core call stays open whatever the tree declares
 (the shared name step is off: ``library_names_screened`` is False).
@@ -954,11 +959,14 @@ _NS_LOAD_CLAUSES = {"require": False, "require-macros": False, "use": True, "use
 _LOAD_CALLS = {"require": False, "use": True}
 
 
-def _requires(root: "tree_sitter.Node", source: bytes) -> list[_Require]:
+def _requires(
+    root: "tree_sitter.Node", source: bytes, platform: Optional[str] = None,
+) -> list[_Require]:
     """The namespaces a file loads: the ``:require`` / ``:use`` clauses (and
     their ``-macros`` forms) of its ``ns`` forms, and top-level ``(require
     'x)`` / ``(use 'x)`` calls. Reader conditionals are read in all their
-    branches (a ``.cljc`` file is compiled for each platform)."""
+    branches (a ``.cljc`` file is compiled for each platform), or, with
+    ``platform``, in the one branch that platform's build reads."""
     found: list[_Require] = []
     for node in iter_tree(root):
         if node.type != "list_lit":
@@ -972,40 +980,53 @@ def _requires(root: "tree_sitter.Node", source: bytes) -> list[_Require]:
                 clause_forms = _forms(clause) if clause.type == "list_lit" else []
                 keyword = _kwd_name(clause_forms[0], source) if clause_forms else ""
                 if keyword in _NS_LOAD_CLAUSES:
-                    found += _libspecs(clause_forms[1:], "", _NS_LOAD_CLAUSES[keyword], source)
+                    found += _libspecs(
+                        clause_forms[1:], "", _NS_LOAD_CLAUSES[keyword], source, platform,
+                    )
         elif head in _LOAD_CALLS and node.parent is not None and node.parent.type == "source":
             quoted = [
                 _forms(f)[0] for f in forms[1:] if f.type == "quoting_lit" and _forms(f)
             ]
-            found += _libspecs(quoted, "", _LOAD_CALLS[head], source)
+            found += _libspecs(quoted, "", _LOAD_CALLS[head], source, platform)
     return found
 
 
-def _unconditional(forms: "list[tree_sitter.Node]") -> "list[tree_sitter.Node]":
+def _unconditional(
+    forms: "list[tree_sitter.Node]", source: bytes, platform: Optional[str] = None,
+) -> "list[tree_sitter.Node]":
     """``forms`` with each reader conditional ``#?(:clj a :cljs b)`` replaced by
-    the forms of all its branches (``#?@`` splices a vector's forms)."""
+    the forms of all its branches (``#?@`` splices a vector's forms). With
+    ``platform``, by the one branch its build reads: the first whose feature
+    is the platform's or ``:default``, or nothing."""
     out: list[tree_sitter.Node] = []
     for form in forms:
         if form.type not in ("read_cond_lit", "splicing_read_cond_lit"):
             out.append(form)
             continue
+        feature = ""
         for branch in _forms(form):
             if branch.type == "kwd_lit":
+                feature = _kwd_name(branch, source)
+                continue
+            if platform is not None and feature not in (platform, "default"):
                 continue
             spliced = form.type == "splicing_read_cond_lit" and branch.type == "vec_lit"
             out.extend(_forms(branch) if spliced else [branch])
+            if platform is not None:
+                break
     return out
 
 
 def _libspecs(
     forms: "list[tree_sitter.Node]", prefix: str, use: bool, source: bytes,
+    platform: Optional[str] = None,
 ) -> list[_Require]:
     """The libspecs of one load clause: ``a.b``, ``[a.b :as x :refer [f]]``,
     and the prefix lists ``(a [b :as x] c)`` / ``[a [b :as x]]`` (a vector is a
     libspec when its second form is a keyword or it has one form). A string
     (a ClojureScript npm module) names no namespace of the tree."""
     found: list[_Require] = []
-    for form in _unconditional(forms):
+    for form in _unconditional(forms, source, platform):
         if form.type == "sym_lit":
             found.append(_Require(_joined(prefix, _get_sym_name(form, source)), None, (), use))
         elif form.type in ("vec_lit", "list_lit"):
@@ -1014,9 +1035,9 @@ def _libspecs(
                 continue
             namespace = _joined(prefix, _get_sym_name(items[0], source))
             if form.type == "vec_lit" and (len(items) == 1 or items[1].type == "kwd_lit"):
-                found.append(_libspec_options(namespace, items[1:], use, source))
+                found.append(_libspec_options(namespace, items[1:], use, source, platform))
             else:
-                found += _libspecs(items[1:], namespace, use, source)
+                found += _libspecs(items[1:], namespace, use, source, platform)
     return found
 
 
@@ -1026,6 +1047,7 @@ def _joined(prefix: str, name: str) -> str:
 
 def _libspec_options(
     namespace: str, options: "list[tree_sitter.Node]", use: bool, source: bytes,
+    platform: Optional[str] = None,
 ) -> _Require:
     """A libspec ``[namespace & options]``: ``:as`` / ``:as-alias``, ``:refer``
     (a vector or ``:all``), ``:refer-macros``, ``:only``, ``:rename``."""
@@ -1042,7 +1064,8 @@ def _libspec_options(
                 refer_all = True
             elif value.type in ("vec_lit", "list_lit"):
                 referred += [
-                    _get_sym_name(s, source) for s in _unconditional(_forms(value))
+                    _get_sym_name(s, source)
+                    for s in _unconditional(_forms(value), source, platform)
                     if s.type == "sym_lit"
                 ]
                 refer_all = refer_all and keyword != "only"
@@ -1085,16 +1108,16 @@ def _path_fits(path: str, namespace: str) -> bool:
 
 
 def _namespace_file(
-    namespace: str, caller_path: str, namespace_files: dict[str, list[str]],
+    namespace: str, platforms: tuple[str, ...], namespace_files: dict[str, list[str]],
 ) -> Optional[str]:
-    """The file of the tree a file at ``caller_path`` loads for ``namespace``:
-    among the files whose ``ns`` form declares it at a path that fits it, the
-    one each platform of the caller loads first. ``None``: no file of the tree
-    declares it (a library, or a namespace outside the tree), or two do (a tie
-    at one platform, or two platforms of a ``.cljc`` caller loading two files)."""
+    """The file of the tree that builds for ``platforms`` load for
+    ``namespace``: among the files whose ``ns`` form declares it at a path
+    that fits it, the one each platform loads first. ``None``: no file of the
+    tree declares it (a library, or a namespace outside the tree), or two do
+    (a tie at one platform, or two platforms loading two files)."""
     fitting = [f for f in namespace_files.get(namespace, ()) if _path_fits(f, namespace)]
     chosen: set[str] = set()
-    for platform in _platforms(caller_path):
+    for platform in platforms:
         for suffix in _LOAD_ORDER[platform]:
             hits = [f for f in fitting if f.endswith(suffix)]
             if hits:
@@ -1104,21 +1127,22 @@ def _namespace_file(
 
 
 def _file_table(
-    requires: list[_Require], caller_path: str, namespace_files: dict[str, list[str]],
+    requires: list[_Require], platforms: tuple[str, ...],
+    namespace_files: dict[str, list[str]],
 ) -> ImportScope:
-    """The file's table for the shared linkers (ADR-0064), of FILES: a
-    namespace is one file. Each loaded namespace of the tree binds its full
-    name and its alias to its file (``x/f``: ``add_namespace``), each referred
-    var its local name (``add_named``), ``:refer :all`` / ``:use`` the file
-    wholesale (``add_open_wildcard``). Left out: a namespace no single file of
-    the tree is loaded for (:func:`_namespace_file`), and a local name two
-    libspecs bind to different namespaces (the branches of a reader
+    """A table for the shared linkers (ADR-0064), of FILES: a namespace is one
+    file. Each loaded namespace of the tree binds its full name and its alias
+    to its file (``x/f``: ``add_namespace``), each referred var its local name
+    (``add_named``), ``:refer :all`` / ``:use`` the file wholesale
+    (``add_open_wildcard``). Left out: a namespace no single file of the tree
+    is loaded for by ``platforms`` (:func:`_namespace_file`), and a local name
+    two libspecs bind to different namespaces (the branches of a reader
     conditional): a tie the linkers would not see."""
     namespaces: dict[str, set[Optional[str]]] = {}
     named: dict[str, set[Optional[tuple[str, str]]]] = {}
     wildcards: list[str] = []
     for require in requires:
-        file = _namespace_file(require.namespace, caller_path, namespace_files)
+        file = _namespace_file(require.namespace, platforms, namespace_files)
         for local in (require.namespace, require.alias):
             if local:
                 namespaces.setdefault(local, set()).add(file)
@@ -1136,6 +1160,29 @@ def _file_table(
             scope.add_named(bound[0], bound[1], alias=local)
     for file in wildcards:
         scope.add_open_wildcard(file)
+    return scope
+
+
+def _tables(
+    root: "tree_sitter.Node", source: bytes, path: str,
+    namespace_files: dict[str, list[str]],
+) -> ImportScope:
+    """The table of the file at ``path``: what every build of the file agrees
+    on (:func:`_file_table` over all its platforms, every branch of a reader
+    conditional read). A ``.cljc`` file is compiled once per platform, and a
+    build reads its own branch and loads its own platform's file: where the
+    builds' tables are not that one table, each is handed over beside it
+    (``ImportScope.build_variants``, the JVM's first), and a call the common
+    table does not bind reaches each build's callee."""
+    platforms = _platforms(path)
+    scope = _file_table(_requires(root, source), platforms, namespace_files)
+    if len(platforms) > 1:
+        builds = tuple(
+            _file_table(_requires(root, source, platform), (platform,), namespace_files)
+            for platform in platforms
+        )
+        if any(build != scope for build in builds):
+            scope.build_variants = builds
     return scope
 
 
@@ -1434,8 +1481,8 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
 
         The run-wide registry and resolver are not read: a call the file does
         not bind itself goes to the shared linkers (ADR-0064)."""
-        self._import_scopes[rel_path] = _file_table(
-            _requires(tree.root_node, source), rel_path, self._namespace_files,
+        self._import_scopes[rel_path] = _tables(
+            tree.root_node, source, rel_path, self._namespace_files,
         )
         return _extract_edges_from_file(
             tree, source, rel_path,

@@ -33,6 +33,10 @@ first version did not have: a wildcard whose exports the analyzer does
 not know (``using System.Text;``: ``add_open_wildcard``), and the two
 an explicit binding read on its own (``named``).
 
+A file compiled once per platform has one table per build
+(``build_variants``): what the file's name means depends on the build, and
+each build's answer is a callee.
+
 No analyzer uses it to build ``Edge.dst_ref``, the purpose it was first
 written for: each one that sets ``dst_ref`` builds it inline from its
 own import bookkeeping (py.py still builds the two dicts described
@@ -149,6 +153,15 @@ class ImportScope:
     #: PHP: a function called by a bare name that the caller's namespace does
     #: not declare is the global namespace's (a class is not looked for there).
     global_functions_visible: bool = False
+    #: One table per BUILD of a file that is compiled more than once (a
+    #: Clojure ``.cljc`` file: once for the JVM, once for ClojureScript),
+    #: where the builds do not read the same table. The scope itself holds
+    #: what every build agrees on; each variant is one build's whole table,
+    #: and carries no variants of its own. A call the scope does not bind is
+    #: asked of each variant, and each build's callee is bound: the call
+    #: reaches one of them in each build (owner ruling 2026-11-29). Empty for
+    #: a file with one build, and for one whose builds agree.
+    build_variants: tuple["ImportScope", ...] = ()
     _named: dict[str, CanonicalName] = field(default_factory=dict)
     _modules: dict[str, str] = field(default_factory=dict)
     _wildcards: list[str] = field(default_factory=list)
