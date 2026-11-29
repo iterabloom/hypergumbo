@@ -35,8 +35,10 @@ stamped), and ``check-meta-write-discipline`` rule 3 guarded that half.
 
 **2. The older spellings only shrink.** The same fact used to be written as a
 receiver-flavoured ``evidence_type``, as ``resolution_quality`` and as the
-outcome half of ``receiver``. They are still written and fold into the mark
-language by language (WI-gilip). ``disambiguation_fallback`` is not on the
+outcome half of ``receiver``. The evidence types are folded: all fifteen of
+audit 0030 left the registry, and a value that is not registered cannot be
+written, so they need no pin. The other two are still written and fold into
+the mark language by language (WI-gilip). ``disambiguation_fallback`` is not on the
 list: it is written on every edge type, the mark only on the call family. So
 that the mark does not become one more spelling that outlives nothing, the
 number of places each old value is written, per source file, is pinned in
@@ -64,17 +66,6 @@ from hypergumbo_core.axis_meta_keys import call_family_edge_types
 BASELINE_PATH = Path(".ci/resolved-by-old-spellings.json")
 
 #: The old spellings audit 0030 folds into the mark, by where they are written.
-#: Of its fifteen evidence types these eight are still registered. The other
-#: seven (``ast_call_type_inferred``, ``ast_method_type_inferred``,
-#: ``ast_call_inherited_method``, ``ast_call_inherited_field`` and the never
-#: produced ``ast_call_static``, ``ast_call_this_property``,
-#: ``ast_call_namespace``) left the registry with their fold, and a value that
-#: is not registered cannot be written, so they need no pin.
-OLD_EVIDENCE_TYPES = frozenset({
-    "ast_method_inferred", "ast_static_call",
-    "ast_method_this", "ast_call_this", "ast_method_this_property",
-    "ast_call_inherited", "ast_call_extension", "ast_call_ufcs",
-})
 OLD_RESOLUTION_QUALITY = frozenset({
     "typed", "typed_receiver", "type_inferred", "chained_return_type",
     "recovery", "ambiguous",
@@ -85,7 +76,6 @@ OLD_RECEIVER = frozenset({
 
 #: key -> the values counted under it.
 _OLD_SPELLINGS: dict[str, frozenset[str]] = {
-    "evidence_type": OLD_EVIDENCE_TYPES,
     "resolution_quality": OLD_RESOLUTION_QUALITY,
     "receiver": OLD_RECEIVER,
 }

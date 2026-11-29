@@ -42,6 +42,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A `.cljc` call reaches each platform's callee.**
 - **C calls reach header functions in trees with C++.**
 - **Library-name lists were checked against the language references.**
+- **Call confidence follows the resolution mark: schema 0.24.0.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.

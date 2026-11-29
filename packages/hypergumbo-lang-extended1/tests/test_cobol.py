@@ -238,7 +238,7 @@ class TestAnalyzeCOBOL:
         # Should resolve to actual symbol, not external
         sub_prog_call = next(e for e in call_edges if "SUB-PROG" in e.dst)
         assert "external" not in sub_prog_call.dst
-        assert sub_prog_call.confidence > 0.70  # Resolved has higher confidence
+        assert sub_prog_call.confidence == 0.70  # bound by name, full match
 
     def test_empty_repo_returns_empty_result(self, tmp_path: Path) -> None:
         """Should return empty result for repo with no COBOL files."""

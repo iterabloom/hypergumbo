@@ -1991,7 +1991,7 @@ def _extract_edges(
                 src=caller.id, dst=target.id, edge_type="calls",
                 line=call.start_point[0] + 1, resolution_score=1.0,
                 origin=PASS_ID, origin_run_id=run.execution_id,
-                evidence_type="ast_method_this" if on_this else "ast_static_call",
+                evidence_type="ast_call",
                 resolved_by=resolved_by.OWN_TYPE,
             ))
             return

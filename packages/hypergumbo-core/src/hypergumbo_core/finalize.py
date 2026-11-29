@@ -707,9 +707,13 @@ def _rederive_confidence_from_verdict(edge: "Edge") -> None:
     if not edge.is_resolved:
         edge.resolution_score = None
     derived: float | None = (
-        derive_resolved_confidence(edge.evidence_type, edge.resolution_score)
+        derive_resolved_confidence(
+            edge.evidence_type, edge.resolution_score, resolved_by=edge.resolved_by,
+        )
         if edge.resolution_score is not None
-        else derive_confidence(edge.evidence_type, is_resolved=edge.is_resolved)
+        else derive_confidence(
+            edge.evidence_type, is_resolved=edge.is_resolved, resolved_by=edge.resolved_by,
+        )
     )
     if derived is None or derived == edge.confidence:
         return

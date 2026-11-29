@@ -1329,11 +1329,15 @@ class Edge:
                     "with is_resolved=False has none (ADR-0039 ruling 6)"
                 )
             from hypergumbo_core.confidence import derive_resolved_confidence
-            confidence = derive_resolved_confidence(evidence_type, resolution_score)
+            confidence = derive_resolved_confidence(
+                evidence_type, resolution_score, resolved_by=resolved_by,
+            )
             confidence_derived = True
         elif confidence is None:
             from hypergumbo_core.confidence import derive_confidence
-            derived = derive_confidence(evidence_type, is_resolved=is_resolved)
+            derived = derive_confidence(
+                evidence_type, is_resolved=is_resolved, resolved_by=resolved_by,
+            )
             if derived is None:
                 confidence = 0.85
             else:

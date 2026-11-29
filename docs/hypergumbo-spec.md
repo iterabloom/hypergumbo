@@ -1078,8 +1078,8 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.23.0",
-  "confidence_model": "hypergumbo-evidence-v2.2",
+  "schema_version": "0.24.0",
+  "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v20",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
   "repo_fingerprint_scheme": "hypergumbo-repofp-v3",
@@ -1128,7 +1128,7 @@ The schema follows JSON Schema Draft 2020-12 and can be used for:
 
 ### Confidence scoring
 
-The `confidence` field on edges (0.0-1.0) indicates detection reliability. The `confidence_model` field (`hypergumbo-evidence-v2.2`) identifies the scoring algorithm. See [§12 Confidence scoring](#12-confidence-scoring) for the full confidence model and [Appendix C](#appendix-c-schema-compatibility-contract) for consumer obligations.
+The `confidence` field on edges (0.0-1.0) indicates detection reliability. The `confidence_model` field (`hypergumbo-evidence-v2.3`) identifies the scoring algorithm. See [§12 Confidence scoring](#12-confidence-scoring) for the full confidence model and [Appendix C](#appendix-c-schema-compatibility-contract) for consumer obligations.
 
 ### analysis_runs[] — provenance tracking
 
@@ -1795,7 +1795,7 @@ Hypergumbo assigns confidence scores (0.0–1.0) in three independent categories
 | **Linker edge confidence** | Linker-recovered relationships across all four subcategories — Bridge/Protocol examples include JNI, IPC, HTTP | Match quality (literal vs. dynamic, naming convention vs. annotation). 🟩 Judged by this range, not by the analyzer band of the `evidence_type` the edge declares ([ADR-0039](adr/0039-confidence-separation.md) ruling 7) | 0.40–0.95 | [Below](#edge-confidence-linker-edges), details in [§7](#7-linkers) |
 | **Entrypoint confidence** | Whether a symbol is an entry point | Detection method (manifest, decorator, convention, naming) | 0.70–0.99 | [Below](#entrypoint-confidence-tiers), details in [§8](#8-entrypoint-detection) |
 
-All scores use the same 0.0–1.0 scale and the same semantic contract: higher means more certain. The `confidence_model` field in output (`hypergumbo-evidence-v2.2`) identifies the scoring algorithm version — `v2` marks the deterministic evidence→confidence derivation now in effect for analyzer edges ([ADR-0039](adr/0039-confidence-separation.md) / WI-nurun): the base score is a registry lookup keyed on `evidence_type`, `is_resolved`-conditioned for call types. 🟩 A name resolver's match quality interpolates within the pathway band ([ADR-0039](adr/0039-confidence-separation.md) ruling 6, below). Linker edges and unregistered or unseeded pathways keep the caller's value, as do the analyzer sites that `check-confidence-sites` lists as caller-valued. Consumers should read `confidence` purely as detection reliability on the 0.0–1.0 scale.
+All scores use the same 0.0–1.0 scale and the same semantic contract: higher means more certain. The `confidence_model` field in output (`hypergumbo-evidence-v2.3`) identifies the scoring algorithm version — `v2` marks the deterministic evidence→confidence derivation now in effect for analyzer edges ([ADR-0039](adr/0039-confidence-separation.md) / WI-nurun): the base score is a registry lookup keyed on `evidence_type`, `is_resolved`-conditioned for call types. 🟩 A name resolver's match quality interpolates within the pathway band ([ADR-0039](adr/0039-confidence-separation.md) ruling 6, below). Linker edges and unregistered or unseeded pathways keep the caller's value, as do the analyzer sites that `check-confidence-sites` lists as caller-valued. Consumers should read `confidence` purely as detection reliability on the 0.0–1.0 scale.
 
 ### Edge confidence: analyzer evidence
 
@@ -1806,7 +1806,12 @@ per emitter: `Edge.create` looks up the edge's `evidence_type` in the registry
 `derive_confidence(evidence_type, is_resolved=…)`. The two multimodal call
 types (`ast_call` / `ast_call_direct`) are `is_resolved`-conditioned (a
 name-resolved call scores higher than an unresolved one); all other pathways
-are single-valued. Each base is the **edge-weighted modal** confidence the
+are single-valued. On those two pathways the base of a RESOLVED edge follows
+the resolution mark (`resolved_by`, which says what scoped the choice of the
+target): `own_type` 0.95, `receiver_type` 0.90, `name` 0.70, and every other
+mark, or none, the pathway's 0.85. The pathway says only that a call was read;
+the mark says how sure the choice of target is. A confidence a producer states
+is not replaced. Each pathway base is the **edge-weighted modal** confidence the
 pathway's producers historically hardcoded, so the migration that dropped the
 ~259 literal `confidence=` sites preserved the dominant cohort and collapsed
 per-emitter outliers to the single canonical value (the INV-suvil fix).
@@ -1834,7 +1839,8 @@ emitted directly from `evidence_types.EVIDENCE_TYPES` and kept honest by the
 producer whose name resolver reports a match quality `s` in [0, 1] (1.0 exact,
 0.90 path hint, 0.85 suffix, `0.70/sqrt(n)` ambiguous among `n` candidates) passes
 `Edge.create(..., resolution_score=s)` and gets
-`low + (base − low) × s`, where `base` is the pathway's `base_confidence` and
+`low + (base − low) × s`, where `base` is the pathway's `base_confidence` (the
+mark's base on a bare call pathway) and
 `low` is `base_confidence_unresolved` for the `is_resolved`-conditioned call
 pathways and 0.30 for every other seeded pathway. An exact match gets the base
 and an ambiguous one moves toward the floor without crossing it. The rejected
@@ -2520,7 +2526,7 @@ For the technical contract governing output schema stability, see [Appendix C](#
 * **Confidence model versions**: `hypergumbo-evidence-vMAJOR.MINOR`
   - MAJOR: Incompatible changes (requires new schema)
   - MINOR: Refinements (new evidence types, score adjustments)
-  - The emitted value carried a bare `v2` until WI-huhin, which did not match this grammar and left MINOR unexpressible — so ADR-0039's refinement (new evidence types, exactly what MINOR is for) had no way to signal itself, and the next refinement would have had to choose between a misleading MAJOR bump and silence. `hypergumbo-evidence-v2.0` is the first *conforming* rendering of the **same** model, not a refinement of `v2`; MAJOR is unchanged and no scoring behaviour differs. `v2.1` (ADR-0057 §13, WI-binis) is the first MINOR refinement: a new `confidence_source`, `corroborated`, and its declared 0.95 for an edge two distinct pathways reached; no single-producer score changes. `v2.2` ([ADR-0039](adr/0039-confidence-separation.md) rulings 6–7) is the first MINOR refinement that does change single-producer scores: a resolver's grade interpolates inside its pathway band instead of multiplying a private base, so values move (JS/TS scope-bound 0.90 → 0.85) while the meaning and the bands stay.
+  - The emitted value carried a bare `v2` until WI-huhin, which did not match this grammar and left MINOR unexpressible — so ADR-0039's refinement (new evidence types, exactly what MINOR is for) had no way to signal itself, and the next refinement would have had to choose between a misleading MAJOR bump and silence. `hypergumbo-evidence-v2.0` is the first *conforming* rendering of the **same** model, not a refinement of `v2`; MAJOR is unchanged and no scoring behaviour differs. `v2.1` (ADR-0057 §13, WI-binis) is the first MINOR refinement: a new `confidence_source`, `corroborated`, and its declared 0.95 for an edge two distinct pathways reached; no single-producer score changes. `v2.2` ([ADR-0039](adr/0039-confidence-separation.md) rulings 6–7) is the first MINOR refinement that does change single-producer scores: a resolver's grade interpolates inside its pathway band instead of multiplying a private base, so values move (JS/TS scope-bound 0.90 → 0.85) while the meaning and the bands stay. `v2.3` ([ADR-0064](adr/0064-shared-call-resolution.md), WI-bakiv) is the second: on the two bare call pathways a resolved edge's base follows its resolution mark (`own_type` 0.95, `receiver_type` 0.90, `name` 0.70, every other mark the pathway's 0.85), so an own-type or typed bind rises and a bind by name alone falls.
 
 ### Compatibility guarantees
 
@@ -2602,7 +2608,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 - `analysis_runs[].run_signature`: Deterministic fingerprint of pass configuration
 
 **4. Confidence scoring:**
-- `confidence_model` field identifies the scoring algorithm (`hypergumbo-evidence-v2.2`)
+- `confidence_model` field identifies the scoring algorithm (`hypergumbo-evidence-v2.3`)
 - `confidence` is detection reliability (0.0–1.0); there is no normative default for unknown `evidence_type` (the deterministic evidence→confidence model is **implemented** for seeded pathways — [ADR-0039](adr/0039-confidence-separation.md) / WI-nurun; resolver match quality interpolates within the band per ruling 6; linker edges, unseeded pathways and the listed caller-valued sites keep the caller's value). Ranking prominence lives in the sibling `rank_score` field, and `confidence_source` records how each `confidence` was produced.
 
 ### Extensible Contracts (can add in minor versions)
@@ -2657,7 +2663,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.23.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.24.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`, `repeat-finder`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and `dead-code-maybe` already has: it carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.4.0`), not the shared placeholder.

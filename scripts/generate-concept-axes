@@ -688,6 +688,25 @@ def _format_confidence_table() -> str:
         )
     lines.append("")
 
+    from hypergumbo_core.confidence import MARK_BASE
+    from hypergumbo_core.evidence_types import BARE_CALL_PATHWAYS
+
+    bare = ", ".join(f"`{n}`" for n in sorted(BARE_CALL_PATHWAYS))
+    lines.extend([
+        f"**The resolution mark on the bare call pathways ({bare}).** These "
+        "pathways say only that a call was read; `resolved_by` says what "
+        "scoped the choice of its target, and a RESOLVED edge takes its base "
+        "from the mark. A mark not listed, or none, keeps the pathway's "
+        "resolved base above; a confidence a producer states is not "
+        "replaced.",
+        "",
+        "| `resolved_by` | Resolved base |",
+        "|---|---|",
+    ])
+    for mark, value in sorted(MARK_BASE.items(), key=lambda kv: (-kv[1], kv[0])):
+        lines.append(f"| `{mark}` | {value:.2f} |")
+    lines.append("")
+
     lines.extend([
         f"**Unseeded ({len(unseeded)}).** `derive_confidence` returns "
         "`None` for these, so the producer keeps whatever literal it "

@@ -74,9 +74,11 @@ class TestExtensionResolution:
         resolved = [e for e in result.edges
                     if e.src == caller.id and e.dst == ext.id]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_extension"
+        # A bind on an established receiver type: the mark's confidence.
+        assert resolved[0].evidence_type == "ast_call"
+        assert resolved[0].resolved_by == "receiver_type"
         assert resolved[0].is_resolved is True
-        assert resolved[0].confidence == 0.8
+        assert resolved[0].confidence == 0.90
         assert resolved[0].confidence_source == "evidence_derived"
         assert resolved[0].line == 1
         # INV-rukor: the unresolved call it resolved is the consumed record.
@@ -117,7 +119,7 @@ class TestExtensionResolution:
         result = link_receiver_type_dispatch(ctx)
         resolved = [e for e in result.edges if e.dst == ext.id]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_extension"
+        assert resolved[0].resolved_by == "receiver_type"
 
 
 class TestUfcsResolution:
@@ -132,8 +134,9 @@ class TestUfcsResolution:
         result = link_receiver_type_dispatch(ctx)
         resolved = [e for e in result.edges if e.dst == fn.id]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_ufcs"
-        assert resolved[0].confidence == 0.8
+        assert resolved[0].evidence_type == "ast_call"
+        assert resolved[0].resolved_by == "receiver_type"
+        assert resolved[0].confidence == 0.90
 
 
 class TestGuards:

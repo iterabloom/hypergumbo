@@ -193,7 +193,7 @@ class TestKotlinExtensionFunctions:
 
         # WI-lodij: the analyzer now emits the call as unresolved + a
         # receiver_type_hint; the shared receiver_type_dispatch linker emits the
-        # resolved ast_call_extension edge.
+        # resolved ast_call edge, marked receiver_type.
         unresolved = [
             e for e in result.edges
             if e.edge_type == "calls" and not e.is_resolved
@@ -216,7 +216,8 @@ class TestKotlinExtensionFunctions:
         calls_to_configure = [
             e for e in linked.edges
             if e.edge_type == "calls" and e.dst == configure_sym.id
-            and e.is_resolved and e.evidence_type == "ast_call_extension"
+            and e.is_resolved and e.evidence_type == "ast_call"
+            and e.resolved_by == "receiver_type"
         ]
         assert len(calls_to_configure) >= 1, (
             f"expected a linker-resolved calls→configure edge, got "
@@ -271,7 +272,8 @@ class TestKotlinExtensionFunctions:
         calls_to_sum_safe = [
             e for e in linked.edges
             if e.edge_type == "calls" and e.dst == sum_safe.id
-            and e.is_resolved and e.evidence_type == "ast_call_extension"
+            and e.is_resolved and e.evidence_type == "ast_call"
+            and e.resolved_by == "receiver_type"
         ]
         assert len(calls_to_sum_safe) >= 1, (
             f"expected a linker-resolved calls→sumSafe edge, got "
@@ -1415,8 +1417,9 @@ class Service {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_this"
-        assert call_edge.confidence == 0.90
+        assert call_edge.evidence_type == "ast_call"
+        assert call_edge.resolved_by == "own_type"
+        assert call_edge.confidence == 0.95
 
     def test_this_property_method_call_resolved(self, tmp_path: Path) -> None:
         """this.property.method() calls resolve via constructor parameter types.

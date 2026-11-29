@@ -97,7 +97,7 @@ class TestBareCallRoutes:
         })
         assert _mark(edges, "run", "helper", "ast_call_direct") == "lexical_scope"
         assert _mark(edges, "file", "_iife@1", "ast_call_direct") == "lexical_scope"
-        assert _mark(edges, "A.go", "A.m", "ast_method_this") == "own_type"
+        assert _mark(edges, "A.go", "A.m", "ast_call") == "own_type"
         # ``far`` is neither declared nor imported here; a bare ``m()`` is no
         # call of ``A.m`` (no implicit ``this``). Both were bound by name.
         assert _unresolved(edges, "run") == ["far"]
@@ -158,7 +158,7 @@ class TestMemberCallRoutes:
         }
         edges = _edges(tmp_path / "a", files)
         # This file's own class: bound here.
-        assert _mark(edges, "C.go", "Own.run", "ast_method_this_property") == "receiver_type"
+        assert _mark(edges, "C.go", "Own.run", "ast_call") == "receiver_type"
         assert _mark(edges, "C.go3", "Own.run", "ast_call") == "receiver_type"
         assert _mark(edges, "C.go3", "Own", "ast_new", "instantiates") == "lexical_scope"
         # The imported class: the table names its file.

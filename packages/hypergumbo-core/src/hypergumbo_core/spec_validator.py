@@ -559,8 +559,8 @@ def _check_confidence_range(edges: Iterable[Any]) -> list[ValidationViolation]:
     from hypergumbo_core.confidence import (
         LINKER_CONFIDENCE_RANGE,
         confidence_within_band,
+        pathway_band,
     )
-    from hypergumbo_core.evidence_types import find_evidence_type
 
     linker_ids = all_linker_pass_ids()
     violations: list[ValidationViolation] = []
@@ -591,30 +591,29 @@ def _check_confidence_range(edges: Iterable[Any]) -> list[ValidationViolation]:
                 expected=f"[{low_l}, {high_l}]",
             ))
             continue
-        if confidence_within_band(ev, conf):
+        # A bare call pathway's band tops at its resolution mark's base
+        # (``confidence.MARK_BASE``), so the mark is part of the question.
+        mark = getattr(edge, "resolved_by", None)
+        if confidence_within_band(ev, conf, resolved_by=mark):
             continue
-        spec = find_evidence_type(ev)
-        # find_evidence_type is non-None here: confidence_within_band only
-        # returns False for a seeded (hence registered) pathway.
-        assert spec is not None
-        low = (
-            spec.base_confidence_unresolved
-            if spec.base_confidence_unresolved is not None
-            else 0.30
-        )
+        band = pathway_band(ev, resolved_by=mark)
+        # Non-None here: confidence_within_band only returns False for a
+        # seeded (hence registered) pathway.
+        assert band is not None
+        low, high = band
         violations.append(ValidationViolation(
             severity="info",
             validator_class="cross_field",
             message=(
                 f"Edge.confidence {conf} for evidence_type '{ev}' is outside "
-                f"the derived band [{low}, {spec.base_confidence}] — the "
+                f"the derived band [{low}, {high}] — the "
                 f"per-emitter value no longer tracks the inference pathway "
                 f"(WI-nurun range validation)."
             ),
             field_name="confidence",
             record_id=getattr(edge, "id", None),
             observed=str(conf),
-            expected=f"[{low}, {spec.base_confidence}]",
+            expected=f"[{low}, {high}]",
         ))
     return violations
 

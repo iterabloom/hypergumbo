@@ -722,6 +722,34 @@ def _promises_submodule(
     return f"{module}/promises"
 
 
+#: Confidence of a call to a member of a NAMED library module (an imported
+#: package, a known global, Node's ``promises`` sub-namespace). The call
+#: leaves the repository, so it is unresolved; its owner is written at the
+#: call site, which a bare unresolved call (0.40) cannot say, and the I/O
+#: catalogue reads these edges at the default 0.5 cut-off.
+_LIBRARY_MEMBER_CALL_CONFIDENCE = 0.70
+
+
+def _library_member_call(
+    lang: str, caller_id: str, module: str, member: str, line: int, run_id: str,
+) -> Edge:
+    """The unresolved ``calls`` edge for ``module.member(..)`` where ``module``
+    is a library the call site names (``_LIBRARY_MEMBER_CALL_CONFIDENCE``)."""
+    return Edge.create(
+        src=caller_id,
+        dst=f"{lang}:{module}:0-0:{member}:unresolved",
+        edge_type="calls",
+        line=line,
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        evidence_type="ast_call",
+        # ADR-0039 caller-valued: the call site names the library that owns
+        # the member, which the pathway's unresolved base does not know.
+        confidence=_LIBRARY_MEMBER_CALL_CONFIDENCE,
+        is_resolved=False,
+    )
+
+
 def _normalize_import_module_hint(module: str) -> str:
     """Normalise an import path to a module hint usable in symbol IDs.
 
@@ -7676,17 +7704,13 @@ def _extract_edges(
 
     def _names_repository_code(edge: Edge) -> bool:
         """Whether a call's edge says its callee is the repository's, on this
-        file's evidence: bound here (a local symbol; a bind by the method
-        NAME alone, ``ast_method_inferred``, is a guess and does not count),
+        file's evidence: bound here (a local symbol),
         or reported with a fact that points into the repository: the
         enclosing class (``this.m()``), a qualifier (emitted only for a class
         or binding of the repository), a receiver typed by a class this file
         declares or its table binds, or a bare name its table binds."""
         if edge.is_resolved:
-            return (
-                not edge.dst.endswith(":unresolved") and ":0-0:" not in edge.dst
-                and edge.evidence_type != "ast_method_inferred"
-            )
+            return not edge.dst.endswith(":unresolved") and ":0-0:" not in edge.dst
         meta = edge.meta or {}
         if meta.get("enclosing_class") or meta.get("qualifier"):
             return True
@@ -8261,7 +8285,7 @@ def _extract_edges(
                                     line=_line,
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_this",
+                                    evidence_type="ast_call",
                                     resolution_score=_JS_ROUTE_SCORE_EXACT,
                                     resolved_by=resolved_by.OWN_TYPE,
                                 ))
@@ -8312,7 +8336,7 @@ def _extract_edges(
                                         line=_line,
                                         origin=PASS_ID,
                                         origin_run_id=run.execution_id,
-                                        evidence_type="ast_method_this_property",
+                                        evidence_type="ast_call",
                                         resolved_by=resolved_by.RECEIVER_TYPE,
                                     ))
                                 else:
@@ -8346,19 +8370,11 @@ def _extract_edges(
                                 # against Node built-ins and third-party HTTP
                                 # clients imported via ``import * as fs`` or
                                 # ``import axios from 'axios'``.
-                                module_hint = _normalize_import_module_hint(import_path)
-                                dst_id = f"{lang}:{module_hint}:0-0:{method_name}:unresolved"
-                                edge = Edge.create(
-                                    src=current_function.id,
-                                    dst=dst_id,
-                                    edge_type="calls",
-                                    line=_line,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_inferred",
-                                    is_resolved=False,
-                                )
-                                edges.append(edge)
+                                edges.append(_library_member_call(
+                                    lang, current_function.id,
+                                    _normalize_import_module_hint(import_path),
+                                    method_name, _line, run.execution_id,
+                                ))
                             edge_added = True
 
                         # WI-jomik: a receiver whose TYPE is a named import
@@ -8431,18 +8447,10 @@ def _extract_edges(
                             and obj_name not in (named_imports or {})
                             and obj_name not in var_types
                         ):
-                            dst_id = f"{lang}:{obj_name}:0-0:{method_name}:unresolved"
-                            edge = Edge.create(
-                                src=current_function.id,
-                                dst=dst_id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1 + line_offset,
-                                origin=PASS_ID,
-                                origin_run_id=run.execution_id,
-                                evidence_type="ast_method_inferred",
-                                is_resolved=False,
-                            )
-                            edges.append(edge)
+                            edges.append(_library_member_call(
+                                lang, current_function.id, obj_name, method_name,
+                                node.start_point[0] + 1 + line_offset, run.execution_id,
+                            ))
                             edge_added = True
 
                         # INV-misup: a receiver bound by construction whose
@@ -8499,18 +8507,9 @@ def _extract_edges(
                                 obj_node, source, namespace_imports,
                             )
                             if _prom is not None:
-                                edges.append(Edge.create(
-                                    src=current_function.id,
-                                    dst=(
-                                        f"{lang}:{_prom}:0-0:"
-                                        f"{method_name}:unresolved"
-                                    ),
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1 + line_offset,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_inferred",
-                                    is_resolved=False,
+                                edges.append(_library_member_call(
+                                    lang, current_function.id, _prom, method_name,
+                                    node.start_point[0] + 1 + line_offset, run.execution_id,
                                 ))
                                 edge_added = True
 

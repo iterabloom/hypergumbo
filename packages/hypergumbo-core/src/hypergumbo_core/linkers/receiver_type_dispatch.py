@@ -19,9 +19,10 @@ on ``x``'s type hierarchy:
 Both are the **same search**: build an index keyed by the declared
 receiver/first-parameter type name, then look up by the call's inferred
 ``receiver_type_hint`` and match the callee short name. Only the *analyzer-side
-detection* (which meta key populates the index) and the emitted
-``evidence_type`` differ; ``edge_type`` is always ``calls`` (ADR-0023 forbids an
-``extension``/``ufcs`` edge_type — it is endpoint-derivable).
+detection* (which meta key populates the index) differs; the edge is a
+``calls`` edge on the ``ast_call`` pathway whose resolution mark is
+``receiver_type`` (ADR-0023 forbids an ``extension``/``ufcs`` edge_type, and
+the extension or UFCS form is read off the target's ``meta`` key).
 
 This is DISTINCT from ``inherited_calls.py`` (the hierarchy-walk family): that
 linker walks the receiver type's ancestor chain to find an *inherited method*;
@@ -81,38 +82,30 @@ from .registry import (
 
 PASS_ID = make_pass_id("receiver-type-dispatch-linker")
 
-# Callable-definition ``meta`` keys that declare a receiver type, paired with
-# the ``evidence_type`` a resolution through that key emits. Extension members
-# reuse the existing ``ast_call_extension`` seed (0.8); UFCS free functions use
-# the ``ast_call_ufcs`` seed added alongside this linker (also 0.8 — both are a
-# receiver-type-verified bind).
-_RECEIVER_META_EVIDENCE: tuple[tuple[str, str], ...] = (
-    ("extension_receiver", "ast_call_extension"),
-    ("ufcs_receiver_type", "ast_call_ufcs"),
-)
-
 #: The ``meta`` keys by which a callable says it is called ON A RECEIVER of a
-#: type it names, although it is declared outside that type.
-RECEIVER_META_KEYS: tuple[str, ...] = tuple(key for key, _ in _RECEIVER_META_EVIDENCE)
+#: type it names, although it is declared outside that type: an extension
+#: member, a UFCS free function. A bind through either is a bind on an
+#: established receiver type, and takes that mark's confidence.
+RECEIVER_META_KEYS: tuple[str, ...] = ("extension_receiver", "ufcs_receiver_type")
 
 
 def _build_receiver_type_index(
     symbols: list[Symbol],
-) -> dict[tuple[str, str, str], list[tuple[str, str]]]:
+) -> dict[tuple[str, str, str], list[str]]:
     """Index callable definitions by (language, base receiver type, short name).
 
-    Value is a list of ``(callable_symbol_id, evidence_type)`` — a list so the
-    resolver can detect an ambiguous (multiple distinct target) hint.
+    Value is a list of callable symbol ids — a list so the resolver can
+    detect an ambiguous (multiple distinct target) hint.
     """
-    index: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    index: dict[tuple[str, str, str], list[str]] = {}
     for sym in symbols:
         meta = sym.meta or {}
-        for meta_key, evidence in _RECEIVER_META_EVIDENCE:
+        for meta_key in RECEIVER_META_KEYS:
             receiver_type = meta.get(meta_key)
             if not receiver_type:
                 continue
             key = (sym.language, without_type_arguments(receiver_type), short_name(sym.name))
-            index.setdefault(key, []).append((sym.id, evidence))
+            index.setdefault(key, []).append(sym.id)
     return index
 
 
@@ -167,18 +160,17 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         argument_count = (edge.meta or {}).get("argument_count")
         if isinstance(argument_count, int):
             admitted = {s.id for s in best_by_arity(
-                [symbol_by_id[sym_id] for sym_id, _ev in candidates],
+                [symbol_by_id[sym_id] for sym_id in candidates],
                 argument_count, on_receiver=True,
             )}
-            candidates = [c for c in candidates if c[0] in admitted]
+            candidates = [c for c in candidates if c in admitted]
             if not candidates:
                 continue
         # Ambiguity gate: two distinct targets for the same (lang, type, name)
         # → withhold rather than misbind (INV-fahub).
-        distinct_targets = {sym_id for sym_id, _ev in candidates}
-        if len(distinct_targets) > 1:
+        if len(set(candidates)) > 1:
             continue
-        target_id, evidence_type = candidates[0]
+        target_id = candidates[0]
         if (edge.src, target_id) in existing_call_pairs:
             continue
 
@@ -186,7 +178,7 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
             src=edge.src, dst=target_id, edge_type="calls",
             line=edge.line,
             origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type=evidence_type,
+            evidence_type="ast_call",
             is_resolved=True,
             derived_from=[edge.src, target_id, edge.id],
             resolved_by=resolved_by.RECEIVER_TYPE,

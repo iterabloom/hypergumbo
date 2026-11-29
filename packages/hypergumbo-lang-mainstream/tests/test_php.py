@@ -351,7 +351,10 @@ class MyClass {
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
         assert len(call_edges) >= 1
         # Verify evidence type
-        assert any(e.evidence_type == "ast_method_this" for e in call_edges)
+        assert any(
+            e.evidence_type == "ast_call" and e.resolved_by == "own_type"
+            for e in call_edges
+        )
 
     def test_static_method_call(self, tmp_path: Path) -> None:
         """Detects ClassName::method() static calls."""
@@ -409,7 +412,10 @@ class SelfCall {
         # Should have call edges for self:: and static::
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
         assert len(call_edges) >= 2
-        assert all(e.evidence_type == "ast_static_call" for e in call_edges)
+        assert all(
+            e.evidence_type == "ast_call" and e.resolved_by == "own_type"
+            for e in call_edges
+        )
 
     def test_object_instantiation(self, tmp_path: Path) -> None:
         """Detects new ClassName() instantiation."""
@@ -509,11 +515,9 @@ class Handler {
         result = analyze_php(tmp_path)
 
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred = [e for e in call_edges if e.evidence_type == "ast_method_inferred"]
+        create_calls = [e for e in call_edges if "create" in e.dst]
         # Should emit at most 1 edge, NOT 3 (one per candidate)
-        assert len(inferred) <= 1
-        if inferred:
-            assert "create" in inferred[0].dst
+        assert len(create_calls) <= 1
 
 
 class TestPhpCrossFileResolution:

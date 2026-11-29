@@ -23,13 +23,12 @@ finalize demotion (``demote_harmful_magnets``, finalize step 6c), the
 (``find_receiver_blind_magnets``) on ``analyze_rust`` output.
 
 **How it distinguishes a magnet from a legitimate bind.** A legitimate
-resolution *knows the target type* and says so, in one of four ways: the
+resolution *knows the target type* and says so, in one of three ways: the
 resolution mark (``Edge.resolved_by``) is one ``MARK_IDENTIFIES_TARGET`` places
 on the identified side (``receiver_type`` / ``own_type`` / ``qualified`` /
 ``semantic_backend``: the typed binds and the inherited-call recoveries, which
 are spelled ``ast_call`` since ADR-0064's fold of the receiver-flavoured
-evidence types); a receiver-aware ``evidence_type`` not yet folded
-(``ast_call_ufcs`` / ``ast_method_this`` / Solidity's ``ast_call_inherited``);
+evidence types);
 a ``meta.receiver`` value that ``RECEIVER_IDENTIFIES_TARGET`` places on the
 identified side; or ``meta.resolution_quality`` other than ``"ambiguous"``. So a magnet is
 precisely a **resolved** ``calls`` or ``dispatches_to`` edge to an
@@ -67,11 +66,13 @@ from __future__ import annotations
 from typing import Any, Iterable, List, Optional
 
 from . import resolved_by
+from .evidence_types import BARE_CALL_PATHWAYS
 from .member_names import member_owner, member_short_name
 from .paths import is_test_node
 from .symbol_kinds import type_like_kind_names
 
 __all__ = [
+    "DEFAULT_MIN_CONFIDENCE",
     "MARK_IDENTIFIES_TARGET",
     "RECEIVER_IDENTIFIES_TARGET",
     "demote_harmful_magnets",
@@ -80,13 +81,19 @@ __all__ = [
     "owner_of",
 ]
 
-# evidence_type values that are the bare, receiver-blind resolution pathways.
-# Everything else (ast_call_ufcs, ast_method_this, interface_dispatch, …)
-# encodes that the receiver WAS characterised, so it is a legitimate bind and is
-# excluded simply by not being in this set. A bare pathway says nothing either
-# way: the typed binds and inherited-call recoveries are spelled ``ast_call``
-# too, and ``MARK_IDENTIFIES_TARGET`` is what tells them from a magnet.
-_BARE_EVIDENCE = frozenset({"ast_call", "ast_call_direct"})
+# evidence_type values that are the bare, receiver-blind resolution pathways
+# (``evidence_types.BARE_CALL_PATHWAYS``, the set the confidence layer reads
+# the mark on). Everything else (interface_dispatch, …) encodes that the
+# receiver WAS characterised, so it is a legitimate bind and is excluded simply
+# by not being in this set. A bare pathway says nothing either way: the typed
+# binds and inherited-call recoveries are spelled ``ast_call`` too, and
+# ``MARK_IDENTIFIES_TARGET`` is what tells them from a magnet.
+_BARE_EVIDENCE = BARE_CALL_PATHWAYS
+
+#: The confidence at or above which a bind is examined: the base the
+#: confidence layer gives a bind by name alone (``confidence.MARK_BASE``), so
+#: an exact name bind is examined and a graded one, already below it, is not.
+DEFAULT_MIN_CONFIDENCE = 0.70
 
 # Every value of the resolution mark (``Edge.resolved_by``), placed by the same
 # question ``RECEIVER_IDENTIFIES_TARGET`` asks of ``meta.receiver``: did the
@@ -290,7 +297,7 @@ def find_receiver_blind_magnets(
     nodes: Iterable[Any],
     edges: Iterable[Any],
     *,
-    min_confidence: float = 0.80,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
 ) -> List[Any]:
     """Return the edges that are receiver-blind cross-class internal-method magnets.
 
@@ -311,7 +318,7 @@ def find_receiver_blind_magnets(
 
     Returns the offending edge objects (per-edge, ungrouped) in input order; the
     caller may group by ``dst`` to rank magnets. Confidence defaults to the
-    invariant's literal "high-confidence" band (0.80); pass ``min_confidence=0.0``
+    base of an exact bind by name (``DEFAULT_MIN_CONFIDENCE``); pass ``min_confidence=0.0``
     to assert a controlled fixture is clean at any confidence.
     """
     by_id = {}
@@ -429,7 +436,7 @@ def find_harmful_magnets(
     nodes: Iterable[Any],
     edges: Iterable[Any],
     *,
-    min_confidence: float = 0.80,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
 ) -> List[Any]:
     """The receiver-blind magnets that are CLEANLY harmful — a production→
     test-helper misbind or a stdlib-interface-method shadow (see
@@ -454,7 +461,7 @@ def demote_harmful_magnets(
     nodes: Iterable[Any],
     edges: Iterable[Any],
     *,
-    min_confidence: float = 0.80,
+    min_confidence: float = DEFAULT_MIN_CONFIDENCE,
 ) -> List[Any]:
     """Demote the CLEANLY-harmful receiver-blind magnets to unresolved-external.
 

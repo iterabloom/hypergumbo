@@ -4780,7 +4780,7 @@ impl Server {
         run_sym = next(s for s in result.symbols if s.name == "App::run")
         assert edge.src == start_sym.id
         assert edge.dst == run_sym.id
-        assert edge.confidence == 0.85
+        assert edge.confidence == 0.90
         assert edge.edge_type == "calls"
 
     def test_box_field_call(self, tmp_path: Path) -> None:
@@ -4812,7 +4812,7 @@ impl Server {
             if (e.evidence_type == "ast_call" and e.meta.get("call_construct") == "method" and e.meta.get("receiver") == "typed_field")
         ]
         assert len(typed_edges) == 1
-        assert typed_edges[0].confidence == 0.85
+        assert typed_edges[0].confidence == 0.90
 
     def test_nested_field_chain(self, tmp_path: Path) -> None:
         """self.inner.app.run() resolves through Outer→Inner→App."""

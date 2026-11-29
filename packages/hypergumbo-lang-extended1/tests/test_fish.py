@@ -155,7 +155,7 @@ end
         assert len(call_edges) >= 2
         # Resolved calls should have higher confidence
         greet_call = next(e for e in call_edges if "greet" in e.dst)
-        assert greet_call.confidence > 0.70
+        assert greet_call.confidence == 0.70
 
     def test_cross_file_call_resolution(self, temp_repo: Path) -> None:
         """Resolves calls across files."""
@@ -178,7 +178,7 @@ end
         helper_call = next(e for e in call_edges if "helper" in e.dst)
         # Should resolve to actual symbol, not external
         assert "external" not in helper_call.dst
-        assert helper_call.confidence > 0.70
+        assert helper_call.confidence == 0.70
 
     def test_external_call_confidence(self, temp_repo: Path) -> None:
         """External calls have lower confidence."""

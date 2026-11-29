@@ -235,6 +235,38 @@ def test_a_name_imported_from_a_library_keeps_its_canonical_stub(tmp_path: Path)
     assert [e.dst for e in edges] == ["javascript:fs:0-0:readFile:unresolved"]
 
 
+def test_a_call_to_a_named_librarys_member_states_its_confidence(tmp_path: Path) -> None:
+    """``fs.readFileSync()`` through a namespace import of a library,
+    ``console.log()`` on a known global and ``fs.promises.readFile()``: each
+    leaves the repository, and each names the module that owns the member. The
+    edge is an unresolved ``ast_call`` at a stated 0.70, above a bare
+    unresolved call's 0.40, and carries no resolution mark."""
+    edges = _calls(tmp_path, {
+        "src/a.js": (
+            "import * as fs from 'fs';\n"
+            "function run(p) {\n"
+            "  fs.readFileSync(p);\n"
+            "  console.log(p);\n"
+            "  fs.promises.readFile(p);\n"
+            "  unknown(p);\n"
+            "}\n"
+        ),
+    }, "run")
+    by_dst = {e.dst: e for e in edges}
+    library = [
+        "javascript:fs:0-0:readFileSync:unresolved",
+        "javascript:console:0-0:log:unresolved",
+        "javascript:fs/promises:0-0:readFile:unresolved",
+    ]
+    for dst in library:
+        edge = by_dst[dst]
+        assert (edge.evidence_type, edge.is_resolved, edge.resolved_by) == ("ast_call", False, None)
+        assert (edge.confidence, edge.confidence_source) == (0.70, "emitter_constant"), dst
+    bare = [e for e in edges if e.dst not in library]
+    assert [e.confidence for e in bare] == [0.50]
+    assert bare[0].confidence_source == "evidence_derived"
+
+
 def test_this_call_binds_the_enclosing_class_member_of_this_file(tmp_path: Path) -> None:
     edges = _calls(tmp_path, {
         "src/a.ts": "class A {\n  m() {}\n  go() { this.m(); this.inherited(); }\n}\n",
@@ -281,9 +313,15 @@ def test_typed_receivers_bind_in_this_file_and_carry_their_type_otherwise(tmp_pa
         ),
         "src/remote.ts": "export class Remote { run() {} }\n",
     }, "C.go")
-    bound = sorted((e.dst.split(":")[-2], e.evidence_type) for e in edges if e.is_resolved)
-    assert bound == [("Own.run", "ast_call"), ("Own.run", "ast_method_this_property")]
-    assert {e.resolved_by for e in edges if e.is_resolved} == {"receiver_type"}
+    bound = sorted(
+        (e.dst.split(":")[-2], e.line, e.evidence_type, e.resolved_by)
+        for e in edges if e.is_resolved
+    )
+    # ``this.own.run()`` (line 6) and ``o.run()`` (line 7).
+    assert bound == [
+        ("Own.run", 6, "ast_call", "receiver_type"),
+        ("Own.run", 7, "ast_call", "receiver_type"),
+    ]
     hints = sorted(
         (e.dst.split(":")[-2], e.meta.get("receiver_type_hint")) for e in edges if not e.is_resolved
     )
@@ -330,10 +368,17 @@ def test_a_member_s_type_is_what_its_class_says(tmp_path: Path) -> None:
         ),
         "src/remote.ts": "export class Remote { run() {} }\n",
     }, "C.go")
-    bound = sorted((e.dst.split(":")[-2], e.evidence_type) for e in edges if e.is_resolved)
-    # ``this.ro.run()`` (a parameter property) and ``this.inArrow.run()`` (an
-    # arrow keeps the class's ``this``): the type is declared in this file.
-    assert bound == [("Own.run", "ast_method_this_property")] * 2
+    bound = sorted(
+        (e.dst.split(":")[-2], e.line, e.evidence_type, e.resolved_by)
+        for e in edges if e.is_resolved
+    )
+    # ``this.ro.run()`` (a parameter property, line 25) and
+    # ``this.inArrow.run()`` (an arrow keeps the class's ``this``, line 26):
+    # the type is declared in this file.
+    assert bound == [
+        ("Own.run", 25, "ast_call", "receiver_type"),
+        ("Own.run", 26, "ast_call", "receiver_type"),
+    ]
     hints = {
         e.dst.split(":")[-2]: e.meta.get("receiver_type_hint")
         for e in edges if not e.is_resolved and e.meta.get("call_construct") == "method"

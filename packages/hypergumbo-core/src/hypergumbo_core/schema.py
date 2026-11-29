@@ -145,7 +145,7 @@ from .identity_schemes import (
 )
 from .installed_env import kept_per_environment
 
-SCHEMA_VERSION = "0.23.0"
+SCHEMA_VERSION = "0.24.0"
 # Breaking output changes bump MINOR and additions bump PATCH (spec "Breaking
 # output changes bump minor"; the one exception is noted in the module
 # docstring). The per-version record of what changed is CHANGELOG.md.
@@ -181,7 +181,7 @@ DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.4.0"
 # scores in the same bands), MAJOR for an incompatible change.
 # ``test_confidence_model_matches_documented_grammar`` pins the format; the
 # per-version record is the spec's §12 / Appendix C (history: WI-huhin).
-CONFIDENCE_MODEL = "hypergumbo-evidence-v2.2"
+CONFIDENCE_MODEL = "hypergumbo-evidence-v2.3"
 
 
 def _now_iso_utc() -> str:

@@ -88,7 +88,8 @@ class TestDUfcsIntegration:
         linked = _link(result, tmp_path)
         resolved = [
             e for e in linked.edges
-            if e.dst == exists.id and e.evidence_type == "ast_call_ufcs"
+            if e.dst == exists.id and e.evidence_type == "ast_call"
+            and e.resolved_by == "receiver_type"
         ]
         assert len(resolved) == 1
 

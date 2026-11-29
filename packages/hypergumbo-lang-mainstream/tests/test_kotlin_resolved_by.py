@@ -85,7 +85,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str, evidence: str) -> str:
 def test_every_route_of_one_file(tmp_path: Path) -> None:
     edges = _edges(tmp_path)
     assert _mark(edges, 13, "Base.greet", "ast_call") == "own_type"
-    assert _mark(edges, 14, "Main.helper", "ast_call_this") == "own_type"
+    assert _mark(edges, 14, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 15, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 16, "Svc.run", "ast_call") == "receiver_type"
     assert _mark(edges, 17, "Svc", "ast_call") == "import"
