@@ -23,9 +23,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.import_scope import MODULES_ARE_FILES
 from hypergumbo_core.ir import Edge
+from hypergumbo_lang_mainstream import lua as lua_module
 from hypergumbo_lang_mainstream.lua import (
     LUA_VALUE_METHODS,
     OPENRESTY_VALUE_METHODS,
@@ -400,7 +403,7 @@ def test_every_file_has_a_table_and_it_binds_no_name(tmp_path: Path) -> None:
     result = analyze_lua(root)
     assert set(result.import_scopes) == {"pkg/util.lua", "two.lua", "two/init.lua", "main.lua"}
     for scope in result.import_scopes.values():
-        assert (scope.module_kind, scope.library_names_screened) == (MODULES_ARE_FILES, True)
+        assert (scope.module_kind, scope.library_names_screened) == (MODULES_ARE_FILES, False)
         assert all(scope.namespace(n) is None and scope.named(n) is None for n in ("util", "helper", "run", "amb"))
     (amb,) = [e for e in result.edges if e.edge_type == "calls"]
     assert (amb.is_resolved, amb.dst, amb.meta.get("qualifier")) == (False, "lua:two:0-0:x:unresolved", None)
@@ -458,18 +461,33 @@ def test_end_to_end_through_a_require_a_constructor_and_the_own_table(tmp_path: 
         ]
 
 
-def test_end_to_end_the_name_step_binds_one_holder_and_refuses_the_library(tmp_path: Path) -> None:
-    """An untyped receiver: one holder of ``drain`` is bound by the name step
-    (``name``); two holders of ``execute`` are a tie; ``format`` and ``get``,
-    which the tree declares once each, are the library's (screened)."""
-    for i, files in enumerate(_both_orders({
-        "pool.lua": "local P = {}\nfunction P:drain() end\nfunction P:format() end\nfunction P:get() end\nreturn P\n",
-        "a.lua": "local A = {}\nfunction A:execute() end\nreturn A\n",
-        "z_b.lua": "local B = {}\nfunction B:execute() end\nreturn B\n",
-        "main.lua": (
-            "local function main(x)\n  x:drain()\n  x:execute()\n  x:format()\n  x:get()\nend\nreturn main\n"
-        ),
-    })):
+_UNTYPED_RECEIVER = {
+    "pool.lua": "local P = {}\nfunction P:drain() end\nfunction P:format() end\nfunction P:get() end\nreturn P\n",
+    "a.lua": "local A = {}\nfunction A:execute() end\nreturn A\n",
+    "z_b.lua": "local B = {}\nfunction B:execute() end\nreturn B\n",
+    "main.lua": (
+        "local function main(x)\n  x:drain()\n  x:execute()\n  x:format()\n  x:get()\nend\nreturn main\n"
+    ),
+}
+
+
+def test_end_to_end_an_untyped_receiver_with_one_holder_stays_unresolved(tmp_path: Path) -> None:
+    """The name step is off for Lua (``LIBRARY_NAMES_SCREENED``; the owner's
+    ruling on ADR-0064 O1): the tree's one ``drain`` does not bind ``x:drain()``
+    on a parameter nobody typed. Read blind, 12 of 15 such binds were right,
+    which is a guess."""
+    for i, files in enumerate(_both_orders(_UNTYPED_RECEIVER)):
+        assert _resolved(_map(tmp_path / str(i), files), "main") == []
+
+
+def test_end_to_end_with_the_screen_on_the_name_step_binds_one_holder_and_refuses_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What was measured ON: one holder of ``drain`` is bound (``name``); two
+    holders of ``execute`` are a tie; ``format`` and ``get``, which the tree
+    declares once each, are the library's (screened)."""
+    monkeypatch.setattr(lua_module, "LIBRARY_NAMES_SCREENED", True)
+    for i, files in enumerate(_both_orders(_UNTYPED_RECEIVER)):
         data = _map(tmp_path / str(i), files)
         assert _resolved(data, "main") == [("pool.lua", "P.drain", "name")]
 

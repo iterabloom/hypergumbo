@@ -130,9 +130,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      every member), and how many arguments it writes (``argument_count``). A
      call on a receiver nobody types carries ``stdlib_member_name`` when the
      standard library defines that name on its types
-     (:data:`_SWIFT_LIBRARY_MEMBER_NAMES`), and the table says so
-     (``library_names_screened``): the single-holder name linker binds the
-     rest by their one holder. An EXTERNAL receiver type (``FileManager``)
+     (:data:`_SWIFT_LIBRARY_MEMBER_NAMES`). The single-holder name linker
+     does not run for Swift (:data:`_LIBRARY_NAMES_SCREENED`): a call on a
+     receiver nobody types stays unresolved, though one declaration of the
+     tree holds its name. An EXTERNAL receiver type (``FileManager``)
      fills the stub's module slot, a project type rides only in the facts.
      An implicit member call (``.make()``) is reported with its name.
    - A call's source is the declaration whose body holds it, found by
@@ -622,10 +623,15 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     "appending",
 })
 
-#: ADR-0064: whether this analyzer's tables say it screens the standard
-#: library's member names (``ImportScope.library_names_screened``), which lets
-#: the single-holder name linker bind an untyped receiver's call by its name.
-_LIBRARY_NAMES_SCREENED = True
+#: ``ImportScope.library_names_screened`` for every Swift file's table: OFF,
+#: so the single-holder name linker binds no Swift call (ADR-0064 O1, the
+#: owner's ruling of 2026-11-29). Measured on, with the screen above: 12 of 15
+#: binds read blind were right (two enum cases built through an implicit
+#: member and bound to the one function of that name, one library method),
+#: and 1,779 calls of the 51 measured repositories were bound this way. Twelve
+#: in fifteen is a guess, and an unresolved call beats one. The screen still
+#: marks its stubs (``stdlib_member_name``).
+_LIBRARY_NAMES_SCREENED = False
 
 
 def _swift_import_scope(

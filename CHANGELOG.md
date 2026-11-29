@@ -34,6 +34,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Workspace packages with built entries resolve to their source.**
 - **A call is not bound through a guessed base type.**
 - **A bare PHP base class means its own namespace's.**
+- **Swift and Lua calls are not bound by name.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.

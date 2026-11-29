@@ -69,9 +69,10 @@ for a name the screens of the standard library (``LUA_BASIC_FUNCTIONS``,
 ``LUA_LIBRARY_TABLES``, ``LUA_VALUE_METHODS``) or of LuaJIT / OpenResty
 (``LUAJIT_OPENRESTY_TABLES``, ``OPENRESTY_VALUE_METHODS``) hold. The shared
 linkers decide those; the file's table binds no name (``_import_scope``), so
-the one that can act on a Lua stub is the name step (``single_holder_name``),
-for a call on a receiver: it runs for Lua files because the table says the
-names are screened (``LIBRARY_NAMES_SCREENED``).
+the one that could act on a Lua stub is the name step (``single_holder_name``),
+for a call on a receiver, and it does not run for Lua files
+(``LIBRARY_NAMES_SCREENED``): a call on a receiver nobody types stays
+unresolved, though one function of the tree holds its name.
 
 Not bound, and why: a call of a GLOBAL function or a field of a global table
 from another file (Lua's globals are one namespace for every file loaded in
@@ -880,9 +881,14 @@ def _library_member(path: str) -> bool:
     return member in _LIBRARY_PATHS.get(owner, ())
 
 
-#: ``ImportScope.library_names_screened`` for every Lua file's table: a stub
-#: whose name the screens above hold goes out marked ``stdlib_member_name``.
-LIBRARY_NAMES_SCREENED = True
+#: ``ImportScope.library_names_screened`` for every Lua file's table: OFF, so
+#: the single-holder name linker binds no Lua call (ADR-0064 O1, the owner's
+#: ruling of 2026-11-29). Measured on, with the screens above: 12 right, 2
+#: wrong and 1 not decidable of 15 binds read (the wrong ones methods of
+#: third-party library objects). Twelve in fifteen is a guess, and an
+#: unresolved call beats one. A stub whose name the screens hold still goes
+#: out marked ``stdlib_member_name``.
+LIBRARY_NAMES_SCREENED = False
 
 
 #: The constructors a local's value is read as an instance of a table by:
