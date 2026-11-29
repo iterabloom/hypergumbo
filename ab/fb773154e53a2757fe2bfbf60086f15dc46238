@@ -1,0 +1,37 @@
+Original commit body from cc4dd8f37255a077b13bafea9ec3aff95e5d1992:
+
+## What
+
+`resolved_by`, the mark that says what scoped the choice of a call's target, becomes a field of `Edge`. The owner ruled this on 2026-11-29 (ADR-0064, open question 2). The map does not change: the JSON form still writes the mark inside `meta`, as it writes `evidence_type`.
+
+The second commit updates ADR-0064: the field as built, the owner's ruling that the single-holder name step stays on for C (with the blind sample behind it), and a new section on what the end state of the programme did to two consumers.
+
+## In memory
+
+- `Edge.resolved_by`, on a new closed axis (`resolved-by`, the values of `hypergumbo_core.resolved_by`).
+- `Edge.create(resolved_by=...)` sets the field. A `meta` dict that carries the key is refused.
+- Still a per-call-site fact: when collapsed call sites disagree the field is null and `meta["resolved_by_values"]` lists the values, through the same function as every per-call-site key.
+- Finalize clears the field on an edge that leaves the repository.
+- A `meta` dict assigned after creation can no longer drop the mark (two linkers did that to the key during the rollout). `resolved_by=` leaves the list of meta-bearing keywords of `check-meta-write-discipline` rule 3.
+- The registry entry for the key is retired; the companion key is declared by hand.
+
+## Not changed
+
+- The map: `Edge.to_dict` writes the field inside `meta`; `Edge.from_dict` lifts it back. `SCHEMA_VERSION` does not move. `docs/schema.json` keeps the same two keys with new wording.
+- No producer: every creation site already passed the mark as a keyword.
+
+## Measured
+
+- 18 repositories analysed before and after; every node and every edge compared as canonical JSON, the per-run execution id left out: 0 of 248,835 nodes and 0 of 787,051 edges differ. 142,185 edges carry the mark; 15 carry the companion.
+- 13 mutations of the field's behaviour, each red.
+- Full suite, typed self-map, self-tree validation and test-only reachability: run before this PR was opened (results in the notebook).
+
+## Tests
+
+112 test files read the mark from `Edge.meta` and now read the field (272 reads rewritten mechanically in 107 of them, the rest by hand). Tests that read the JSON map are unchanged. New tests pin the field, the refusal, the dict form and its round trip, the collapse rule on the field, and that a replaced `meta` keeps the mark.
+
+## The ADR's new section, in short
+
+The consumer code of one commit read each of 51 repositories' maps from the start and from the end of the programme; only answers that differ were judged, blind, with bars written down beforehand. `dead-code-maybe`: the end map right in 40 of 60 (bar 39). `verify-claims` flows: right in 37 of 53 with 8 undecided (bar 35). Better on both. All 16 sampled functions that `dead-code-maybe` lists only at the end are live: it reads an unresolved call as no call (filed).
+
+Addresses WI-bimij.
