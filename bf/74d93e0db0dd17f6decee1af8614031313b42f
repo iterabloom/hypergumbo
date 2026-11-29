@@ -1,0 +1,22 @@
+Original commit body from 9533baff8133714d35c6ebc1ad1e485cf48bcca6:
+
+A C call now reaches the function of a header that the C++ analyzer owns. The owner ruled on 2026-11-29 to build this route.
+
+**The problem.** In a tree that holds C++ files every header is the C++ analyzer's. The `static inline` function of a header a `.c` file includes is therefore a C++ symbol, and the C analyzer, which binds over the C files, left the call unresolved. An earlier batch removed the linker that had bound these by bare name (448 on zstd; 9 of 10 read were right).
+
+**The change.**
+- Each C file hands the shared linkers a table of files: every repository file its includes reach, brought in wholesale.
+- The linker binds a call the analyzer left open to the one function of the name in those files, whichever of the two analyzers owns the file. Two definitions are a tie and no bind.
+
+**What was tried first and dropped.** The plan was to make C and C++ one language for calls. Built and measured, it lost 146 C++ binds on four trees and gained none: a C++ bare name, looked up among every function of its language with no include to scope it, met the `static` namesakes of unrelated `.c` files and tied. The widening is now one-way and only for a file the caller's table names; a test pins the lost case.
+
+**Measured**, before and after, on 63 trees:
+- 680 `calls` edges gained, all from `.c` files to functions of headers (616 on zstd, 64 on hiredis); none lost, none retargeted; no C++ edge moved; no node changed.
+- The 61 other trees are identical record for record, two trees of C alone (tmux, redis) among them.
+- A blind judge read 30 of the 680 with 4 controls aimed at a namesake in a file the caller does not include: 30 of 30 right, 4 of 4 controls wrong.
+
+**Tests.** 11 mutations of the new code, 11 red.
+
+**Left open, counted on zstd.** 27 calls stay unresolved because both copies of `mem.h` are reached and define the name. 7 calls are bound by the C analyzer's own name step to a legacy file whose function is `static` through a macro, before the linker is asked. Not measured: CUDA and Objective-C callers.
+
+Addresses WI-motop.
