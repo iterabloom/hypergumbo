@@ -1,0 +1,49 @@
+Original commit body from d49ec064fc2780a75cea5e2c7611d50598a92674:
+
+The last step of ADR-0064's rollout: the full set of 51 repositories at the end against the start, and the fixes for what it found that no per-PR pass had. No stable id moves.
+
+## Why
+
+The plan measured every rollout PR on a pared set of repositories and kept the full set for the start and the end, with "a check of what the pared passes predicted against what the full pass shows. If they disagree, the pared sets were too small and the report says so." They disagreed in four places. Each pared set held its languages, and not the layouts a language is written in.
+
+## What the full pass found, and what this PR does about it
+
+| | found on | resolved calls lost since the start | in this PR |
+|---|---|---|---|
+| Go read the root `go.mod` only | harbor (its module is `src/`) | 9,507 of 15,079 | every `go.mod` of the tree names a module; an import path is its longest module prefix. harbor 6,105 to 14,121 |
+| C++ had no class to ask for a call in a googletest fixture body | rocksdb's `db/` | 8,450 of 20,670 | `TEST_F` / `TEST_P` / `TYPED_TEST(_P)`: the fixture is the call's enclosing class. rocksdb 13,292 to 24,585 |
+| A JS workspace package whose entry is build output in a nested directory had no source entry | vite | 100 of 339 (JavaScript) | the declared entry's path under `src/` is asked first. 159 calls, 141 `imports` edges |
+| Python imports that need `PYTHONPATH`, or a script directory that is also a package | harbor | 350 of 1,057 | NOT built: an owner decision (ADR-0064 O4), filed with the counts |
+
+A fifth defect came from the blind judges: 4 of 15 new Go binds on repositories no pared pass had measured were wrong, all `a.SendError(..)` bound through an embedded `BaseAPI` that the inheritance linker had picked between two packages' namesakes by sorted id (its fallback, flagged, confidence 0.5). The call pass walked that edge like any ancestor. Now an ancestor chosen by fallback between different types is not walked; a fallback between declarations of one type (an Objective-C `@interface` and `@implementation`, a C++ forward declaration) still is. On the 51: 309 Go binds and 144 Swift binds become unresolved; nothing else differs.
+
+A sixth change followed from the fifth: a PHP fixture's `class Child extends Base` had reached its parent through the same fallback, right only because `App/` sorts before `Legacy/`. PHP's rule is exact (an unqualified class name is the current namespace's), so the PHP analyzer now states it and the inheritance linker chooses on it. koel: 35 `extends` edges move to the namespace's own class, 14 `implements` become `extends`, 10 `dispatches_to` are new, 18 calls move to another target, 1 is new, 0 lost. The same fallback remains for Go, C++, Scala and Swift inheritance edges (filed); their calls are no longer bound through it.
+
+## Measured (51 repositories; before = dev c71f73df8, after = this branch at 741e54205; the PHP change was measured on koel alone, after)
+
+Call-family edges: resolved 271,323 to 288,571; marked `name` 90,879 to 21,027; unresolved 400,522 to 435,816. The table by language, the edges of other types that differ, and the node differences are in the ADR's new section "The full set at the end". No declared symbol has another stable id, name or kind.
+
+What the four commits of this branch moved (the full set before and after them): C++ +11,294 new binds, 13 on another target, 1 lost; Go +8,016 then -309; JavaScript +100; TypeScript +59; Swift -144 and 8 on another target. No other language, edge type or declared node.
+
+## Judged blind, on repositories the language's own batch had not measured
+
+15 of each kind per language (lost, other target, new); a judge given call and target only, shuffled, not told which side a pair came from; drawn before the fallback fix and re-read after it.
+
+| | C++ | Go | Swift | TypeScript | Erlang |
+|---|---|---|---|---|---|
+| lost: right before | 1 (and 3 whose call is on another target now) | 5 | 2 | 8 | 0 |
+| other target: wrong before, right now | 6 | 14 | 4 | 14 | 15 |
+| ... right before, wrong now | 5 | 0 | 0 | 1 | 0 |
+| new: right | 14 of 15 | 10 of 10 that stand | 11 of 14 that stand | 15 of 15 | 15 of 15 |
+
+- C++'s five right-to-wrong are overloads of one argument count that the argument's type tells apart: the class batch 5d named, unchanged.
+- TypeScript's eight right losses: seven are a call through an imported `const` that holds a function (nest's decorators), the shape batch 5e built and withdrew; one a tsconfig `baseUrl` import.
+- Go's five right losses are batch 5b's classes (receivers the analyzer does not type).
+
+## Tests
+
+16 mutations of the five fixes, each turning a test red. Namesake fixtures for each: a second `Debugf` in another directory; two fixtures of one file that each define `Add`; a root `index.js` and `src/index.ts` beside the real entry; two packages each with a `BaseAPI`.
+
+## Not checked
+
+The moved edges outside the samples. Java, Kotlin, PHP, Scala, Rust and C# were not judged again: their repositories in the 51 are the ones their batches measured. `replace` and `go.work` are not read. Catch2 and Boost.Test fixtures are not read. Build directories whose source is not under `src/`. Whether other languages' manifests below the root are read was not tested with a fixture per language. Analysis time was not compared. The count of unresolved calls is inflated by a stub whose answer its caller already has an edge to (left standing, not marked superseded): found here, to be filed.
