@@ -132,7 +132,7 @@ end
         # A local function is bound by Lua's scoping.
         make_lua_file(tmp_path, "main.lua", "local function greet() end\nlocal function main() greet() end\n")
         bound = [e for e in analyze_lua(tmp_path).edges if e.edge_type == "calls" and e.is_resolved]
-        assert [(e.dst.split(":")[-2], e.meta["resolved_by"]) for e in bound] == [("greet", "lexical_scope")]
+        assert [(e.dst.split(":")[-2], e.resolved_by) for e in bound] == [("greet", "lexical_scope")]
 
     def test_detect_method_call(self, tmp_path: Path) -> None:
         """Detect method call edges (obj:method())."""
@@ -483,7 +483,7 @@ end
         )
         # ``obj`` is the local table itself (an alias): its field, by scope.
         assert (process_edge.evidence_type == "ast_call" and process_edge.meta.get("call_construct") == "method")
-        assert process_edge.meta["resolved_by"] == "lexical_scope"
+        assert process_edge.resolved_by == "lexical_scope"
 
     def test_untyped_cross_table_method_call_deferred(self, tmp_path: Path) -> None:
         """INV-fahub: an untyped ``obj:method()`` whose short name only
@@ -598,7 +598,7 @@ end
         assert speak_edge is not None, "Call edge to Animal.speak not found"
         # Constructor pattern should resolve type: dog → Animal
         assert (speak_edge.evidence_type == "ast_call" and speak_edge.meta.get("call_construct") == "method" and speak_edge.meta.get("resolution_quality") == "typed")
-        assert speak_edge.meta["resolved_by"] == "receiver_type"
+        assert speak_edge.resolved_by == "receiver_type"
         assert speak_edge.confidence >= 0.70
 
     def test_type_tracking_does_not_affect_direct_calls(self, tmp_path: Path) -> None:
@@ -1059,7 +1059,7 @@ end
         ]
         # The enclosing table's own member, on the implicit receiver.
         assert resolved[0].meta.get("call_construct") == "method"
-        assert resolved[0].meta["resolved_by"] == "own_type"
+        assert resolved[0].resolved_by == "own_type"
 
     def test_bare_free_function_from_method_still_binds(self, tmp_path: Path) -> None:
         """Recall guard: a bare ``greet()`` inside ``Controller:boot`` binds to a

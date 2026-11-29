@@ -868,6 +868,6 @@ void error(int code) {
         # import hint is read (``name``), otherwise the hint chooses
         # (``import``). Both are pinned as what the resolver reports today.
         assert "errors.d" in calls["error"].dst
-        assert calls["error"].meta["resolved_by"] in ("import", "name")
+        assert calls["error"].resolved_by in ("import", "name")
         # ``fatal`` is the registry's exact key: found by its name.
-        assert calls["fatal"].meta["resolved_by"] == "name"
+        assert calls["fatal"].resolved_by == "name"

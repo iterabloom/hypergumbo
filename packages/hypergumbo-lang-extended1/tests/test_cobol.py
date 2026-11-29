@@ -391,7 +391,7 @@ class TestCobolResolvedBy:
         result = analyze_cobol(tmp_path)
         by_id = {s.id: s for s in result.symbols}
         marks = {
-            by_id[e.dst].name: e.meta for e in result.edges
+            by_id[e.dst].name: {**(e.meta or {}), "resolved_by": e.resolved_by} for e in result.edges
             if e.edge_type == "calls" and e.dst in by_id
         }
         # A paragraph of the performing program.

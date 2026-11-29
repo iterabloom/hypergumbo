@@ -55,7 +55,7 @@ def _calls(root: Path, files: dict[str, str], caller: str) -> list[Edge]:
 def _bound(edges: list[Edge]) -> list[tuple[str, str, str]]:
     """(file, target name, mark) of each resolved edge, in line order."""
     return [
-        (e.dst.split(":")[1], e.dst.split(":")[-2], e.meta["resolved_by"])
+        (e.dst.split(":")[1], e.dst.split(":")[-2], e.resolved_by)
         for e in sorted(edges, key=lambda e: e.line) if e.is_resolved
     ]
 
@@ -293,7 +293,7 @@ def test_self_is_the_enclosing_table(tmp_path: Path) -> None:
         ),
     }))
     by_line = {
-        e.line: (e.dst.split(":")[-2], (e.meta or {}).get("resolved_by")) if e.is_resolved
+        e.line: (e.dst.split(":")[-2], e.resolved_by) if e.is_resolved
         else ({k: e.meta[k] for k in _FACTS if k in e.meta})
         for e in result.edges if e.edge_type == "calls"
     }
@@ -326,7 +326,7 @@ def test_a_constructed_local_reaches_its_tables_field(tmp_path: Path) -> None:
         ("main.lua", "R.execute", "receiver_type"), ("main.lua", "R.execute", "receiver_type"),
         ("main.lua", "c.own", "lexical_scope"),
     ]
-    typed = [e for e in edges if e.is_resolved and e.meta["resolved_by"] == "receiver_type"]
+    typed = [e for e in edges if e.is_resolved and e.resolved_by == "receiver_type"]
     assert {e.meta["resolution_quality"] for e in typed} == {"typed"}
     assert _stubs(edges) == [
         ("new", {"call_construct": "method"}),  # R declares no ``new``

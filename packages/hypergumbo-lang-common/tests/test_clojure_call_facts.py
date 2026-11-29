@@ -48,7 +48,7 @@ def _edges(root: Path, files: dict[str, str], caller: str, path: str = "app/core
 def _bound(edges: list[Edge]) -> list[tuple[str, str, str, str]]:
     """(edge type, file, target name, mark) of each resolved edge, in line order."""
     return [
-        (e.edge_type, e.dst.split(":")[1], e.dst.split(":")[-2], e.meta["resolved_by"])
+        (e.edge_type, e.dst.split(":")[1], e.dst.split(":")[-2], e.resolved_by)
         for e in sorted(edges, key=lambda e: e.line) if e.is_resolved
     ]
 

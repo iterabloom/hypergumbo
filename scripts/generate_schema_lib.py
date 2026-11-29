@@ -54,6 +54,7 @@ from hypergumbo_core.edge_types import AXIS_ENDPOINT_SHAPE, EDGE_TYPES
 from hypergumbo_core.evidence_types import EVIDENCE_TYPES
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, Span, Symbol
 from hypergumbo_core.pass_silence import UNREPORTED
+from hypergumbo_core.resolved_by import FIELD_DESCRIPTION as RESOLVED_BY_DESCRIPTION
 from hypergumbo_core.symbol_kinds import SYMBOL_KINDS
 
 
@@ -667,6 +668,7 @@ def _edge_spec() -> ClassSpec:
             "evidence_type": "meta",
             "evidence_lang": "meta",
             "meta": "meta",
+            "resolved_by": "meta",
         },
         composites={
             "meta": {
@@ -718,6 +720,10 @@ def _edge_spec() -> ClassSpec:
                         ],
                     },
                     "evidence_lang": {"type": "string"},
+                    # ``Edge.resolved_by``, a field folded into ``meta``. The
+                    # description is the vocabulary module's; no ``type``, as
+                    # for the registry's keys (the entry is descriptive).
+                    "resolved_by": {"description": RESOLVED_BY_DESCRIPTION},
                 },
             },
         },

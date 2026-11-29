@@ -18,6 +18,6 @@ def test_resolved_call_is_marked_and_intrinsic_is_not(tmp_path: Path) -> None:
     resolved = [e for e in calls if ":helper:" in e.dst]
     intrinsic = [e for e in calls if ":saturate:" in e.dst]
     assert len(resolved) == 1 and len(intrinsic) == 1
-    assert resolved[0].meta["resolved_by"] == "name"
+    assert resolved[0].resolved_by == "name"
     assert not intrinsic[0].is_resolved
-    assert "resolved_by" not in (intrinsic[0].meta or {})
+    assert intrinsic[0].resolved_by is None

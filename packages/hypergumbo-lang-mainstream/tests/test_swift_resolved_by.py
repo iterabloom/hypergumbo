@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which a Swift ``calls`` edge is bound states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
+``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). One fixture tree holds one caller per
 route; each test finds that caller's edge (it must exist) and pins the value.
 Since ADR-0064's batch 5d most of them are bound by the shared linkers from
@@ -102,4 +102,4 @@ def test_route_states_its_mark(analysis, caller, callee, mark) -> None:
         e.dst for e in analysis.edges
         if e.edge_type == "calls" and e.src in by_id and by_id[e.src].name == caller
     ])
-    assert found[0].meta["resolved_by"] == mark
+    assert found[0].resolved_by == mark

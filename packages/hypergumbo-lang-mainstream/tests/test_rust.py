@@ -4981,7 +4981,7 @@ impl Server {
         run = next(s for s in result.symbols if s.name == "App::run")
         typed_edges = [
             e for e in result.edges
-            if e.dst == run.id and e.is_resolved and e.meta.get("resolved_by") == "receiver_type"
+            if e.dst == run.id and e.is_resolved and e.resolved_by == "receiver_type"
         ]
         assert len(typed_edges) == 1
 

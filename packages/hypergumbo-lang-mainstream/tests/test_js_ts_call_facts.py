@@ -242,7 +242,7 @@ def test_this_call_binds_the_enclosing_class_member_of_this_file(tmp_path: Path)
     }, "A.go")
     (bound,) = [e for e in edges if e.is_resolved]
     assert bound.dst.split(":")[1].endswith("src/a.ts")
-    assert bound.meta["resolved_by"] == "own_type"
+    assert bound.resolved_by == "own_type"
     stub = _stub(edges, "inherited")
     assert _facts(stub) == {"enclosing_class": "A", "call_construct": "method"}
     assert stub.meta["enclosing_class_id"].endswith("src/a.ts:1-4:A:class")
@@ -382,7 +382,7 @@ def test_a_class_expression_owns_its_this(tmp_path: Path) -> None:
     by_id = {s.id: s for s in result.symbols}
     calls = sorted(
         (by_id[e.src].name, by_id[e.src].span.start_line, e.dst.split(":")[-2],
-         by_id[e.dst].span.start_line if e.dst in by_id else None, (e.meta or {}).get("resolved_by"))
+         by_id[e.dst].span.start_line if e.dst in by_id else None, e.resolved_by)
         for e in result.edges if e.edge_type == "calls"
     )
     assert calls == [
@@ -442,7 +442,7 @@ def test_new_binds_by_scope_then_by_the_table_then_as_before(tmp_path: Path) -> 
     }))
     by_id = {s.id: s for s in result.symbols}
     made = sorted(
-        (by_id[e.dst].name, by_id[e.dst].path.rsplit("/", 1)[-1], e.meta["resolved_by"])
+        (by_id[e.dst].name, by_id[e.dst].path.rsplit("/", 1)[-1], e.resolved_by)
         for e in result.edges if e.edge_type == "instantiates" and e.dst in by_id
     )
     assert made == [

@@ -36,7 +36,7 @@ def _calls(root: Path) -> dict[tuple[str, str], tuple[str, str | None]]:
         word = target.name if target is not None else e.dst.split(":")[-2]
         out[(caller.path, word)] = (
             target.path if target is not None and e.is_resolved else "unresolved",
-            (e.meta or {}).get("resolved_by"),
+            e.resolved_by,
         )
     return out
 
@@ -79,7 +79,7 @@ def test_a_proc_the_global_namespace_declares_once_is_tcls_own_rule(tmp_path: Pa
     })
     result = analyze_tcl(tmp_path)
     marks = sorted(
-        (e.line, (e.meta or {}).get("resolved_by"), e.is_resolved)
+        (e.line, e.resolved_by, e.is_resolved)
         for e in result.edges if e.edge_type == "calls"
     )
     assert marks == [(2, "same_module", True), (6, "same_module", True)]

@@ -93,8 +93,8 @@ def test_the_callers_own_file_first_then_its_resources(tmp_path: Path) -> None:
     })
     calls = _calls(result, "T1")
     own, shared, deep = (_at(calls, _step_line(1, n)) for n in range(3))
-    assert (own.meta["resolved_by"], _target(result, own)) == ("same_file", ("suite.robot", "Own Kw"))
-    assert (shared.meta["resolved_by"], _target(result, shared)) == ("import", ("res/a.robot", "Shared"))
+    assert (own.resolved_by, _target(result, own)) == ("same_file", ("suite.robot", "Own Kw"))
+    assert (shared.resolved_by, _target(result, shared)) == ("import", ("res/a.robot", "Shared"))
     assert _target(result, deep) == ("res/b.robot", "Deep Kw")
 
 
@@ -120,7 +120,7 @@ def test_two_keywords_at_one_level_are_unresolved(tmp_path: Path) -> None:
     calls = _calls(result, "T1")
     for n in range(2):
         stub = _at(calls, _step_line(2, n))
-        assert not stub.is_resolved and "resolved_by" not in (stub.meta or {})
+        assert not stub.is_resolved and stub.resolved_by is None
 
 
 def test_a_resource_keyword_runs_in_the_namespace_of_its_suites(tmp_path: Path) -> None:
@@ -137,7 +137,7 @@ def test_a_resource_keyword_runs_in_the_namespace_of_its_suites(tmp_path: Path) 
         "zzz.robot": _keywords("Helper"),
     })
     edge = _calls(result, "Page Kw")[0]
-    assert (edge.meta["resolved_by"], _target(result, edge)) == ("import", ("util.robot", "Helper"))
+    assert (edge.resolved_by, _target(result, edge)) == ("import", ("util.robot", "Helper"))
 
 
 def test_suites_that_disagree_leave_the_call_unresolved(tmp_path: Path) -> None:

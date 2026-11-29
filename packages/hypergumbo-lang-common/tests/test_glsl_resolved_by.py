@@ -21,5 +21,5 @@ def test_resolver_route_is_name(tmp_path: Path) -> None:
     resolved = [e for e in calls if ":helper:" in e.dst]
     builtin = [e for e in calls if ":abs:" in e.dst]
     assert len(resolved) == 1 and len(builtin) == 1
-    assert resolved[0].meta["resolved_by"] == "name"
-    assert "resolved_by" not in (builtin[0].meta or {})
+    assert resolved[0].resolved_by == "name"
+    assert builtin[0].resolved_by is None

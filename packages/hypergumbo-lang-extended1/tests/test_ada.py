@@ -530,5 +530,5 @@ end Calculator;
             if e.edge_type == "calls" and e.is_resolved
         }
         assert {"Helper", "Double"} <= set(calls)
-        assert calls["Helper"].meta["resolved_by"] == "name"
-        assert calls["Double"].meta["resolved_by"] == "name"
+        assert calls["Helper"].resolved_by == "name"
+        assert calls["Double"].resolved_by == "name"

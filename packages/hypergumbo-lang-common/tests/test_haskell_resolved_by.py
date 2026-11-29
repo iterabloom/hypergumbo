@@ -31,8 +31,8 @@ def test_haskell_resolver_routes(tmp_path: Path) -> None:
         "main :: IO ()\nmain = putStrLn (show (go 1))\n"
     )
     edges = analyze_haskell(tmp_path).edges
-    assert _edge(edges, "run", "helper").meta["resolved_by"] == "name"
-    assert _edge(edges, "go", "run").meta["resolved_by"] == "name"
+    assert _edge(edges, "run", "helper").resolved_by == "name"
+    assert _edge(edges, "go", "run").resolved_by == "name"
     external = _edge(edges, "main", "putStrLn")
     assert not external.is_resolved
-    assert "resolved_by" not in (external.meta or {})
+    assert external.resolved_by is None

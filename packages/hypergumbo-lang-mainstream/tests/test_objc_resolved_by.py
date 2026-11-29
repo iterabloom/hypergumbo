@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which objc.py binds a ``message_send`` edge states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
+``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). Each test finds the edge first (it must
 exist) and pins the value:
 
@@ -97,7 +97,7 @@ def test_route_states_its_mark(analysis, caller, callee, mark) -> None:
         and e.dst in by_id and by_id[e.dst].name == callee
     ]
     assert len(found) == 1, (caller, callee)
-    assert found[0].meta["resolved_by"] == mark
+    assert found[0].resolved_by == mark
 
 
 @pytest.mark.parametrize("caller", ["Foo.callOwnFar", "Foo.callOtherReceiver:"])

@@ -51,12 +51,12 @@ def test_elixir_routes(tmp_path: Path) -> None:
         "end\n"
     )
     edges = analyze_elixir(tmp_path).edges
-    assert _edge(edges, "A.run", "A.helper").meta["resolved_by"] == "same_module"
+    assert _edge(edges, "A.run", "A.helper").resolved_by == "same_module"
     assert not _edge(edges, "A.go", "util_fn").is_resolved
-    assert _edge(edges, "A.p", "A.helper").meta["resolved_by"] == "same_module"
+    assert _edge(edges, "A.p", "A.helper").resolved_by == "same_module"
     assert not _edge(edges, "A.q", "util_fn").is_resolved
-    assert _edge(edges, "A.r", "Util.util_fn").meta["resolved_by"] == "qualified"
-    assert _edge(edges, "A.s", "MyApp.Svc.call").meta["resolved_by"] == "import"
+    assert _edge(edges, "A.r", "Util.util_fn").resolved_by == "qualified"
+    assert _edge(edges, "A.s", "MyApp.Svc.call").resolved_by == "import"
 
 
 def test_no_route_of_the_extractor_is_a_name_lookup() -> None:

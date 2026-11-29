@@ -442,7 +442,7 @@ class TestLuaFFILinkerEdgeCases:
         # (finalize would say so whatever this linker claimed) and says how
         # its target was chosen: by the name alone.
         assert result.edges[0].is_resolved
-        assert result.edges[0].meta["resolved_by"] == "name"
+        assert result.edges[0].resolved_by == "name"
 
     def test_resolved_edges_ignored(self, tmp_path: Path) -> None:
         """Already-resolved edges should not produce ffi_bridge edges."""

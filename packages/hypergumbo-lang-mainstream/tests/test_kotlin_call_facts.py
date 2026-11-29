@@ -116,7 +116,7 @@ def test_the_enclosing_types_own_member_is_bound_by_position(tmp_path: Path) -> 
     )})
     by_id = {s.id: s for s in result.symbols}
     bound = sorted(
-        (e.line, by_id[e.dst].name, e.evidence_type, e.meta["resolved_by"])
+        (e.line, by_id[e.dst].name, e.evidence_type, e.resolved_by)
         for e in _calls(result, "Point.m") if e.is_resolved
     )
     assert bound == [

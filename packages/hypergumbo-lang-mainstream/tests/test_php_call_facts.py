@@ -129,7 +129,7 @@ class Box {
     }
 }
 """)
-    bound = {(e.line, e.dst.split(":")[-2], e.evidence_type, e.meta["resolved_by"])
+    bound = {(e.line, e.dst.split(":")[-2], e.evidence_type, e.resolved_by)
              for e in edges if e.is_resolved}
     assert bound == {
         (6, "Box.a", "ast_method_this", "own_type"),

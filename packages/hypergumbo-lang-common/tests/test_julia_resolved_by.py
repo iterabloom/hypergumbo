@@ -24,5 +24,5 @@ def test_julia_routes(tmp_path: Path) -> None:
         "function run(x)\n    helper(x)\nend\nfunction go(y)\n    run(y)\nend\n"
     )
     edges = analyze_julia(tmp_path).edges
-    assert _edge(edges, "go", "run").meta["resolved_by"] == "same_file"
-    assert _edge(edges, "run", "helper").meta["resolved_by"] == "name"
+    assert _edge(edges, "go", "run").resolved_by == "same_file"
+    assert _edge(edges, "run", "helper").resolved_by == "name"

@@ -54,7 +54,7 @@ def _calls(root: Path, files: dict[str, str], caller: str, path: str = "main.ml"
 def _bound(edges: list[Edge]) -> list[tuple[str, str, str]]:
     """(file, target name, mark) of each resolved edge, in line order."""
     return [
-        (e.dst.split(":")[1], e.dst.split(":")[-2], e.meta["resolved_by"])
+        (e.dst.split(":")[1], e.dst.split(":")[-2], e.resolved_by)
         for e in sorted(edges, key=lambda e: e.line) if e.is_resolved
     ]
 
@@ -102,7 +102,7 @@ def test_shadowing_rec_and_and_follow_the_language(tmp_path: Path) -> None:
     result = analyze_ocaml(_write(tmp_path, files))
     lines = {s.id: s.span.start_line for s in result.symbols}
     pairs = sorted(
-        (lines[e.src], lines[e.dst], e.meta["resolved_by"])
+        (lines[e.src], lines[e.dst], e.resolved_by)
         for e in result.edges if e.edge_type == "calls" and e.is_resolved
     )
     # f (line 2) calls the f of line 1; g (line 3) calls h (line 4), h g.
@@ -137,7 +137,7 @@ def test_a_call_in_no_binding_has_the_file_for_its_caller(tmp_path: Path) -> Non
     made neither an edge nor a stub before)."""
     result = analyze_ocaml(_write(tmp_path, {"main.ml": "let f x = x\nlet () = f 1; g 2\n"}))
     calls = {
-        (e.src, e.dst, e.meta.get("resolved_by")) for e in result.edges if e.edge_type == "calls"
+        (e.src, e.dst, e.resolved_by) for e in result.edges if e.edge_type == "calls"
     }
     f = next(s for s in result.symbols if s.name == "f")
     assert calls == {

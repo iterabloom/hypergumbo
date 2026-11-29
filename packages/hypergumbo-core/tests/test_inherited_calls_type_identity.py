@@ -92,7 +92,7 @@ def test_the_table_settles_which_namesake_the_file_means() -> None:
     (edge,) = _link([*symbols, caller], stub, _scope("App.Db"))
     assert edge.dst == wanted.id
     assert edge.is_resolved
-    assert edge.meta["resolved_by"] == "receiver_type"
+    assert edge.resolved_by == "receiver_type"
     assert edge.derived_from[0] == stub.id
 
 
@@ -133,7 +133,7 @@ def test_a_qualifier_names_the_type_and_the_edge_says_so() -> None:
     assert stub.meta["qualifier"] == "Util"
     (edge,) = _link([*wanted, *namesake, caller], stub, _scope("App.Tools"))
     assert edge.dst == wanted[1].id
-    assert edge.meta["resolved_by"] == "qualified"
+    assert edge.resolved_by == "qualified"
 
     full = _stub(caller, "Helper", qualifier="Legacy.Util")
     (edge,) = _link([*wanted, *namesake, caller], full, _scope("App.Tools"))
@@ -201,7 +201,7 @@ def test_a_bare_call_finds_a_method_of_another_part_of_its_own_type() -> None:
     stub = _stub(caller, "Helper", enclosing_class="Handler")
     (edge,) = _link([*own, *namesake, *other_part, caller], stub, _scope())
     assert edge.dst == other_part[1].id
-    assert edge.meta["resolved_by"] == "own_type"
+    assert edge.resolved_by == "own_type"
 
 
 def test_a_caller_whose_type_has_no_qualified_name_keeps_the_name_walk() -> None:
@@ -324,7 +324,7 @@ def test_a_call_on_the_parent_does_not_bind_the_callers_own_override() -> None:
     assert up.meta["super_receiver"] is True
     (edge,) = _link_all([*base, *child], [extends, up])
     assert edge.dst == base[1].id
-    assert edge.meta["resolved_by"] == "own_type"
+    assert edge.resolved_by == "own_type"
 
 
 def test_a_call_on_the_parent_reaches_a_grandparent_and_stops_where_none_has_it() -> None:
@@ -362,10 +362,10 @@ def test_an_invoked_field_or_property_of_the_type_is_the_callee() -> None:
         holder = _type_with_member(kind, "Sleep")
         named = _stub(caller, "Sleep", qualifier="Clock")
         (edge,) = _link([*holder, caller], named, _scope("App.Util"))
-        assert (edge.dst, edge.edge_type, edge.meta["resolved_by"]) == (holder[1].id, "calls", "qualified")
+        assert (edge.dst, edge.edge_type, edge.resolved_by) == (holder[1].id, "calls", "qualified")
         typed = _stub(caller, "Sleep", receiver_type_hint="Clock")
         (edge,) = _link([*holder, caller], typed, _scope("App.Util"))
-        assert (edge.dst, edge.meta["resolved_by"]) == (holder[1].id, "receiver_type")
+        assert (edge.dst, edge.resolved_by) == (holder[1].id, "receiver_type")
 
 
 def test_a_method_of_that_name_is_preferred_to_a_member() -> None:
@@ -430,7 +430,7 @@ def test_a_typed_receiver_follows_a_named_import_to_its_file() -> None:
                         import_scopes={"src/main.ts": scope})
     (edge,) = link_inherited_calls(ctx).edges
     assert edge.dst == wanted[1].id
-    assert edge.meta["resolved_by"] == "receiver_type"
+    assert edge.resolved_by == "receiver_type"
 
 
 # --- a function called by its imported name ----------------------------------------
@@ -473,7 +473,7 @@ def test_a_bare_call_to_an_imported_function_reaches_the_file_the_import_names()
     stub = _ts_stub(caller, "helper")
     (edge,) = _ts_link([wanted, decoy, caller], stub, scope)
     assert (edge.dst, edge.edge_type, edge.is_resolved) == (wanted.id, "calls", True)
-    assert edge.meta["resolved_by"] == "import"
+    assert edge.resolved_by == "import"
     assert edge.derived_from[0] == stub.id
     # No binding for the name, or no table at all: nothing is bound.
     assert _ts_link([wanted, decoy, caller], stub, _file_scope()) == []
@@ -492,7 +492,7 @@ def test_a_call_through_a_binding_of_a_directory_reaches_a_function_of_its_files
     scope.add_namespace("pkg/log/", "log")
     stub = _ts_stub(caller, "Print", qualifier="log")
     (edge,) = _ts_link([wanted, below, elsewhere, caller], stub, scope)
-    assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
     # Two files of the directory declaring the name are a tie.
     twin = _ts("function", "Print", "pkg/log/print_other.go")
     assert _ts_link([wanted, twin, caller], stub, scope) == []
@@ -519,7 +519,7 @@ def test_a_call_through_a_namespace_binding_reaches_that_files_function() -> Non
     scope = _file_scope()
     scope.add_namespace("src/util.ts", "util")
     (edge,) = _ts_link([wanted, decoy, caller], _ts_stub(caller, "helper", qualifier="util"), scope)
-    assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
     # A qualifier that is no binding of the file is not a module of it.
     assert _ts_link([wanted, decoy, caller], _ts_stub(caller, "helper", qualifier="other"), scope) == []
 
@@ -538,7 +538,7 @@ def test_a_qualifier_that_goes_on_into_the_bound_file_names_a_function_declared_
     scope.add_namespace("fs/vfs.ml", "Vfs")
     for symbols in ([wanted, decoy, top, caller], [caller, top, decoy, wanted]):
         (edge,) = _ts_link(symbols, _ts_stub(caller, "file", qualifier="Vfs.Inode"), scope)
-        assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+        assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
     # The binding itself is asked whole first: ``Vfs.file`` is the top-level one.
     (edge,) = _ts_link([wanted, decoy, top, caller], _ts_stub(caller, "file", qualifier="Vfs"), scope)
     assert edge.dst == top.id
@@ -565,7 +565,7 @@ def test_a_qualifier_no_binding_names_is_a_module_a_wholesale_import_supplies() 
     stub = _ts_stub(caller, "marshal", qualifier="Init")
     for symbols in ([wanted, decoy, caller], [caller, decoy, wanted]):
         (edge,) = _ts_link(symbols, stub, scope)
-        assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+        assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
     scope.add_open_wildcard("other/boot.ml")
     assert _ts_link([wanted, decoy, caller], stub, scope) == []
     # With no wholesale import the qualifier names nothing of the file's.
@@ -591,7 +591,7 @@ def test_an_import_names_the_declaration_it_calls_whatever_invocable_kind_it_is(
     scope.add_namespace("app/util.clj", "u")
     for symbols in ([macro, var, multi, *decoys, caller], [caller, *decoys, multi, var, macro]):
         (edge,) = _ts_link(symbols, _ts_stub(caller, "mac"), scope)
-        assert (edge.dst, edge.meta["resolved_by"]) == (macro.id, "import")
+        assert (edge.dst, edge.resolved_by) == (macro.id, "import")
         assert _ts_link(symbols, _ts_stub(caller, "pred", qualifier="u"), scope) == []
         (edge,) = _ts_link(symbols, _ts_stub(caller, "area", qualifier="u"), scope)
         assert edge.dst == multi.id
@@ -718,7 +718,7 @@ def test_an_imported_function_is_followed_through_a_barrel_file() -> None:
     barrel.add_reexport_all("src/impl.ts")
     scopes = {"src/main.ts": mine, "src/index.ts": barrel}
     (edge,) = _ts_link_all([wanted, decoy, caller], _ts_stub(caller, "helper"), scopes)
-    assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
 
 
 def test_a_typed_receiver_is_followed_through_a_reexport() -> None:
@@ -731,7 +731,7 @@ def test_a_typed_receiver_is_followed_through_a_reexport() -> None:
     scopes = {"src/main.ts": mine, "src/index.ts": barrel}
     stub = _ts_stub(caller, "execute", receiver_type_hint="Conn")
     (edge,) = _ts_link_all([*conn, *decoy, caller], stub, scopes)
-    assert (edge.dst, edge.meta["resolved_by"]) == (conn[1].id, "receiver_type")
+    assert (edge.dst, edge.resolved_by) == (conn[1].id, "receiver_type")
 
 
 def test_a_bare_call_to_a_function_a_wildcard_import_supplies() -> None:
@@ -743,7 +743,7 @@ def test_a_bare_call_to_a_function_a_wildcard_import_supplies() -> None:
     scope.add_open_wildcard("src/schema.ts")
     stub = _ts_stub(caller, "setup")
     (edge,) = _ts_link_all([wanted, other, caller], stub, {"src/main.ts": scope})
-    assert (edge.dst, edge.meta["resolved_by"]) == (wanted.id, "import")
+    assert (edge.dst, edge.resolved_by) == (wanted.id, "import")
     scope.add_open_wildcard("src/other.ts")
     assert _ts_link_all([wanted, other, caller], stub, {"src/main.ts": scope}) == []
 
@@ -779,12 +779,12 @@ def test_a_bare_call_names_a_type_of_the_callers_package_or_an_imported_one() ->
     stub = make_unresolved_edge("kotlin", caller.id, "Request", 12, "test-pass", "test-run")
     (edge,) = _named_link([own, other, caller], stub, ImportScope(), caller.path)
     assert (edge.dst, edge.edge_type, edge.is_resolved) == (own.id, "calls", True)
-    assert edge.meta["resolved_by"] == "same_module"
+    assert edge.resolved_by == "same_module"
     assert edge.derived_from[0] == stub.id
     imported = ImportScope()
     imported.add_named("fake", "Request")
     (edge,) = _named_link([own, other, caller], stub, imported, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (other.id, "import")
+    assert (edge.dst, edge.resolved_by) == (other.id, "import")
     # No table for the file: the stub is left as it is.
     assert _named_link([own, other, caller], stub, None, caller.path) == []
 
@@ -798,7 +798,7 @@ def test_a_swift_bare_call_names_a_type_of_the_callers_module() -> None:
     caller = _decl("function", "App", "run", "Sources/App/Main.swift", language="swift", lines=(10, 20))
     stub = make_unresolved_edge("swift", caller.id, "Store", 12, "test-pass", "test-run")
     (edge,) = _named_link([own, other, caller], stub, ImportScope(own_namespace="App"), caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (own.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (own.id, "same_module")
     java = [_decl(kind, package, "Store", path, language="java")
             for kind, package, path in (("class", "app", "app/Store.java"),)]
     java_caller = _decl("method", "app", "Main.run", "app/Main.java", language="java", lines=(10, 20))
@@ -815,11 +815,11 @@ def test_a_scala_bare_call_names_a_type_of_the_callers_package() -> None:
     caller = _decl("method", "http", "Client.run", "http/Client.scala", language="scala", lines=(10, 20))
     stub = make_unresolved_edge("scala", caller.id, "Request", 12, "test-pass", "test-run")
     (edge,) = _named_link([own, other, caller], stub, ImportScope(own_namespace="http"), caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (own.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (own.id, "same_module")
     imported = ImportScope(own_namespace="http")
     imported.add_named("fake", "Request")
     (edge,) = _named_link([own, other, caller], stub, imported, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (other.id, "import")
+    assert (edge.dst, edge.resolved_by) == (other.id, "import")
 
 
 def test_a_bare_call_names_a_function_through_the_table() -> None:
@@ -833,14 +833,14 @@ def test_a_bare_call_names_a_function_through_the_table() -> None:
     stub = make_unresolved_edge("kotlin", caller.id, "helper", 12, "test-pass", "test-run")
     symbols = [mine, theirs, third, caller]
     (edge,) = _named_link(symbols, stub, ImportScope(), caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (mine.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (mine.id, "same_module")
     elsewhere = _decl("function", "web", "run", "web/Main.kt", lines=(10, 20))
     far = make_unresolved_edge("kotlin", elsewhere.id, "helper", 12, "test-pass", "test-run")
     assert _named_link([*symbols, elsewhere], far, ImportScope(), elsewhere.path) == []
     star = ImportScope()
     star.add_open_wildcard("lib")
     (edge,) = _named_link([*symbols, elsewhere], far, star, elsewhere.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (theirs.id, "import")
+    assert (edge.dst, edge.resolved_by) == (theirs.id, "import")
     star.add_open_wildcard("ext")
     assert _named_link([*symbols, elsewhere], far, star, elsewhere.path) == []
 
@@ -939,16 +939,16 @@ def test_new_names_a_type_through_the_table() -> None:
     assert (stub.edge_type, stub.is_resolved) == ("instantiates", False)
     (edge,) = _named_link([own, other, caller], stub, ImportScope(), caller.path)
     assert (edge.dst, edge.edge_type, edge.is_resolved) == (own.id, "instantiates", True)
-    assert edge.meta["resolved_by"] == "same_module"
+    assert edge.resolved_by == "same_module"
     imported = ImportScope()
     imported.add_named("legacy", "Conn")
     (edge,) = _named_link([own, other, caller], stub, imported, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (other.id, "import")
+    assert (edge.dst, edge.resolved_by) == (other.id, "import")
     qualified = make_unresolved_edge(
         "java", caller.id, "legacy.Conn", 12, "test-pass", "test-run", instantiates=True,
     )
     (edge,) = _named_link([own, other, caller], qualified, ImportScope(), caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (other.id, "qualified")
+    assert (edge.dst, edge.resolved_by) == (other.id, "qualified")
     outsider = Symbol(
         id="java:web/Main.java:10-20:Main.run:method", name="Main.run", kind="method",
         language="java", path="web/Main.java", qualified_name="web.Main.run",
@@ -981,7 +981,7 @@ def test_a_bare_call_inside_a_class_falls_to_the_table_after_its_own_members() -
     ctx = LinkerContext(repo_root=Path("/"), symbols=[main, helper, caller], edges=[first, second],
                         import_scopes={caller.path: ImportScope()})
     (edge,) = link_inherited_calls(ctx).edges
-    assert (edge.dst, edge.meta["resolved_by"]) == (helper.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (helper.id, "same_module")
     assert edge.derived_from[0] == first.id
 
 
@@ -1013,7 +1013,7 @@ def test_kotlin_has_a_hierarchy_walker() -> None:
                                 enclosing_class="Child")
     ctx = LinkerContext(repo_root=Path("/"), symbols=[base, save, child, caller], edges=[extends, stub])
     (edge,) = link_inherited_calls(ctx).edges
-    assert (edge.dst, edge.meta["resolved_by"]) == (save.id, "own_type")
+    assert (edge.dst, edge.resolved_by) == (save.id, "own_type")
 
 
 # --- found on the Java, Kotlin and PHP adapters ---------------------------------------
@@ -1037,7 +1037,7 @@ def test_a_nested_type_named_with_its_owner_is_found_by_its_last_name() -> None:
     outside = _java("method", "db", "Main.run", "db/Main.java", lines=(3, 9))
     new = make_unresolved_edge("java", outside.id, "Config.Builder", 4, "test-pass", "test-run", instantiates=True)
     (edge,) = _named_link([*symbols, outside], new, ImportScope(own_namespace="db"), outside.path)
-    assert (edge.dst, edge.edge_type, edge.meta["resolved_by"]) == (builder.id, "instantiates", "qualified")
+    assert (edge.dst, edge.edge_type, edge.resolved_by) == (builder.id, "instantiates", "qualified")
     typed = make_unresolved_edge(
         "java", outside.id, "build", 5, "test-pass", "test-run",
         receiver_type_hint="Config.Builder", call_construct="method",
@@ -1048,7 +1048,7 @@ def test_a_nested_type_named_with_its_owner_is_found_by_its_last_name() -> None:
     inside = _java("method", "db", "Config.fresh", "db/Config.java", lines=(30, 35))
     new = make_unresolved_edge("java", inside.id, "Builder", 31, "test-pass", "test-run", instantiates=True)
     (edge,) = _named_link([*symbols, inside], new, ImportScope(own_namespace="db"), inside.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (builder.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (builder.id, "same_module")
 
 
 def test_a_bare_call_reaches_a_method_the_file_imports() -> None:
@@ -1064,11 +1064,11 @@ def test_a_bare_call_reaches_a_method_the_file_imports() -> None:
     named = ImportScope(own_namespace="app")
     named.add_named(module="util.Text", name="pad")
     (edge,) = _named_link(symbols, stub, named, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (pad.id, "import")
+    assert (edge.dst, edge.resolved_by) == (pad.id, "import")
     star = ImportScope(own_namespace="app")
     star.add_open_wildcard("util.Text")
     (edge,) = _named_link(symbols, stub, star, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (pad.id, "import")
+    assert (edge.dst, edge.resolved_by) == (pad.id, "import")
 
 
 def test_a_method_of_an_enclosing_type_is_not_bound_as_an_import() -> None:
@@ -1114,7 +1114,7 @@ def test_a_call_in_a_class_body_starts_at_that_class() -> None:
         "kotlin", owner.id, "Nested", 5, "test-pass", "test-run", enclosing_class="Widget",
     )
     (edge,) = _named_link(symbols, construct, ImportScope(own_namespace="app"), owner.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (nested.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (nested.id, "same_module")
 
 
 def test_an_imported_member_that_holds_a_callable_is_bound_when_no_method_is() -> None:
@@ -1126,7 +1126,7 @@ def test_an_imported_member_that_holds_a_callable_is_bound_when_no_method_is() -
     table = ImportScope(own_namespace="app")
     table.add_named(module="cfg.Defaults", name="retry")
     (edge,) = _named_link([prop, caller], stub, table, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (prop.id, "import")
+    assert (edge.dst, edge.resolved_by) == (prop.id, "import")
     method = _decl("method", "cfg", "Defaults.retry", "cfg/Defaults.kt", lines=(5, 7))
     (edge,) = _named_link([prop, method, caller], stub, table, caller.path)
     assert edge.dst == method.id
@@ -1542,7 +1542,7 @@ def test_a_behaviours_callback_is_not_the_callee_of_a_bare_call() -> None:
     # Control: the same declaration without the mark is the module's own function.
     slot.modifiers = []
     (edge,) = _named_link([slot, caller], stub, scope, caller.path)
-    assert (edge.dst, edge.meta["resolved_by"]) == (slot.id, "same_module")
+    assert (edge.dst, edge.resolved_by) == (slot.id, "same_module")
 
 
 def test_a_callback_beside_the_function_of_its_name_is_no_second_candidate() -> None:

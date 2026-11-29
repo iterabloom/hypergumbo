@@ -38,11 +38,11 @@ def test_dart_routes(tmp_path: Path) -> None:
         "}\n"
     )
     result = analyze_dart(tmp_path)
-    assert _edge(result, "Runner.go", "Database.save").meta["resolved_by"] == "receiver_type"
-    assert _edge(result, "Runner.go", "Runner.tick").meta["resolved_by"] == "own_type"
-    assert _edge(result, "Runner.go", "helper").meta["resolved_by"] == "name"
+    assert _edge(result, "Runner.go", "Database.save").resolved_by == "receiver_type"
+    assert _edge(result, "Runner.go", "Runner.tick").resolved_by == "own_type"
+    assert _edge(result, "Runner.go", "helper").resolved_by == "name"
     made = _edge(result, "Runner.go", "Database", edge_type="instantiates")
-    assert made.meta["resolved_by"] == "name"
+    assert made.resolved_by == "name"
     extends = [e for e in result.edges if e.edge_type == "extends"]
     assert extends
-    assert all("resolved_by" not in (e.meta or {}) for e in extends)
+    assert all(e.resolved_by is None for e in extends)

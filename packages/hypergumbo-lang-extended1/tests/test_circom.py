@@ -837,7 +837,7 @@ class TestCircomResolvedBy:
     def _marks(result) -> dict[tuple[str, str], str]:
         by_id = {s.id: s for s in result.symbols}
         return {
-            (by_id[e.dst].name, by_id[e.dst].path): e.meta["resolved_by"]
+            (by_id[e.dst].name, by_id[e.dst].path): e.resolved_by
             for e in result.edges
             if e.edge_type == "calls" and e.dst in by_id
         }
@@ -906,4 +906,4 @@ template T() {
         result = analyze_circom(tmp_path)
         calls = [e for e in result.edges if e.edge_type == "calls"]
         assert len(calls) == 1
-        assert calls[0].meta["resolved_by"] == "name"
+        assert calls[0].resolved_by == "name"

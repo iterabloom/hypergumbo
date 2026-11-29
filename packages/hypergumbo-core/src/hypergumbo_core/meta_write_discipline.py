@@ -50,8 +50,9 @@ The three rules
    kwarg that lands in ``meta`` — safety by coincidence, which one added
    ``access_mode=`` breaks with no test failing. Scoping the rule to
    meta-bearing constructions turns the coincidence into a guarantee and
-   needs no migration of the harmless sites. ``resolved_by=`` is such a
-   kwarg. An assignment whose literal begins by spreading the record's own
+   needs no migration of the harmless sites. ``resolved_by=`` was such a
+   kwarg until the mark became a field of ``Edge`` (ADR-0064): a replaced
+   ``meta`` cannot drop a field. An assignment whose literal begins by spreading the record's own
    meta (``edge.meta = {**(edge.meta or {}), ...}``) adds and destroys
    nothing, so it passes.
 """
@@ -72,7 +73,7 @@ from .axis_meta_keys import (
 #: wholesale ``.meta = {...}`` after a construction passing any of these
 #: destroys them.
 META_BEARING_KWARGS: frozenset[str] = frozenset({
-    "meta", "access_mode", "data_direction", "channel", "resolved_by",
+    "meta", "access_mode", "data_direction", "channel",
 })
 
 #: Modules exempt from rule 1 — the chokepoint itself has to assign.

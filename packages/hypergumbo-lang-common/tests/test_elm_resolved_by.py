@@ -27,5 +27,5 @@ def test_resolver_route_takes_the_lookup_value(tmp_path: Path) -> None:
         "run x = U.helper x\n\ngo y = run y\n"
     )
     result = analyze_elm(tmp_path)
-    assert _edge(result, "run", "helper").meta["resolved_by"] == "name"
-    assert _edge(result, "go", "run").meta["resolved_by"] == "name"
+    assert _edge(result, "run", "helper").resolved_by == "name"
+    assert _edge(result, "go", "run").resolved_by == "name"

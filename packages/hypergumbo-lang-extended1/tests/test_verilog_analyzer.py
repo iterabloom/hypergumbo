@@ -1181,7 +1181,7 @@ endmodule
             and (by_id[e.dst].name if e.dst in by_id else e.dst.split(":")[-2]) == dst
         ]
         assert len(found) == 1, (src, dst, found)
-        return (found[0].meta or {}).get("resolved_by")
+        return found[0].resolved_by
 
     assert mark("calls", "q", "add") == "qualified"
     assert mark("calls", "q", "m") == "qualified"

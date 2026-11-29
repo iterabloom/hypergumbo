@@ -404,7 +404,7 @@ end.
         result = analyze_pascal(tmp_path)
         by_id = {s.id: s for s in result.symbols}
         marks = {
-            by_id[e.dst].name: e.meta["resolved_by"]
+            by_id[e.dst].name: e.resolved_by
             for e in result.edges if e.edge_type == "calls" and e.dst in by_id
         }
         # Inside TA.Run a bare Get is Self.Get.

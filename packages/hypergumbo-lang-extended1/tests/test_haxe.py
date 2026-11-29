@@ -395,7 +395,7 @@ class Main {
         make_haxe_file(tmp_path, "Free.hx", "function free() {}\n")
         result = analyze_haxe(tmp_path)
         marks = {
-            e.dst.split(":")[-2]: e.meta["resolved_by"]
+            e.dst.split(":")[-2]: e.resolved_by
             for e in result.edges if e.edge_type == "calls" and e.is_resolved
         }
         # The key ``Main.helper`` is built from the enclosing class.

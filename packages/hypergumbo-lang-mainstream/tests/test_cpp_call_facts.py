@@ -227,7 +227,7 @@ def test_an_own_member_is_bound_among_overloads_keyed_by_the_declared_name(
     result = _analyze(tmp_path, {"w.cpp": _OWN})
     by_id = {s.id: s for s in result.symbols}
     bound = sorted(
-        (by_id[e.dst].span.start_line, e.meta["call_construct"], e.meta["resolved_by"])
+        (by_id[e.dst].span.start_line, e.meta["call_construct"], e.resolved_by)
         for e in _edges(result, "outer::inner::Widget::run") if e.is_resolved
     )
     assert bound == [(9, "method", "own_type"), (11, "function", "own_type")]

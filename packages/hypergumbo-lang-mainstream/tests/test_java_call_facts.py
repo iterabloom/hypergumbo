@@ -118,7 +118,7 @@ def test_a_bare_call_binds_the_own_member_of_the_type_around_it(tmp_path: Path) 
     )}))
     by_id = {s.id: s for s in result.symbols}
     calls = sorted(
-        (by_id[e.src].span.start_line, by_id[e.dst].span.start_line, e.meta.get("resolved_by"))
+        (by_id[e.src].span.start_line, by_id[e.dst].span.start_line, e.resolved_by)
         for e in result.edges if e.edge_type == "calls" and e.dst in by_id
     )
     assert calls == [(4, 4, "own_type"), (7, 7, "own_type")]
@@ -532,7 +532,7 @@ def test_an_own_member_that_cannot_take_the_call_is_not_bound(tmp_path: Path) ->
         for e in edges if not e.is_resolved
     )
     assert stubs == [("log", 3, "Child"), ("send", 2, "Child")]
-    assert [e.meta.get("resolved_by") for e in edges if e.is_resolved] == ["own_type"]
+    assert [e.resolved_by for e in edges if e.is_resolved] == ["own_type"]
 
 
 # The LAST declared overload is the wrong one in each case below: the method

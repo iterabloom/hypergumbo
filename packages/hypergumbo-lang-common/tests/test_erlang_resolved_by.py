@@ -30,7 +30,7 @@ def test_erlang_routes(tmp_path: Path) -> None:
         if e.edge_type == "calls" and ":f/0:" in e.src
     ]
     marks = sorted((
-        ((e.meta or {}).get("call_construct"), e.dst.split(":")[1], (e.meta or {}).get("resolved_by"))
+        ((e.meta or {}).get("call_construct"), e.dst.split(":")[1], e.resolved_by)
         for e in calls
     ), key=str)
     assert marks == sorted([

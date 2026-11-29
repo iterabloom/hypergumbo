@@ -332,5 +332,5 @@ class TestWolframResolvedBy:
         make_wolfram_file(tmp_path, "Body.wl", "f[x_] := x + 1\ng[x_] := f[Sin[x]]\n")
         result = analyze_wolfram(tmp_path)
         calls = {e.dst.split(":")[-2]: e for e in result.edges if e.edge_type == "calls"}
-        assert calls["f"].meta["resolved_by"] == "name"
-        assert "resolved_by" not in (calls["Sin"].meta or {})
+        assert calls["f"].resolved_by == "name"
+        assert calls["Sin"].resolved_by is None

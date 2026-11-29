@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each JavaScript / TypeScript call route stamps what scoped its choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture per route,
 asserting the value on the edge that route produces. Since ADR-0064 the
 analyzer binds a call only on evidence in hand, and hands every other call to
@@ -81,7 +81,7 @@ def _mark(
         and e.evidence_type == evidence
     ]
     assert len(hits) == 1, [(e.src, e.dst, e.evidence_type) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 class TestBareCallRoutes:

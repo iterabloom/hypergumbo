@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Bash call routes stamp what scoped their choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`): a function
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`): a function
 of the same file's table is ``same_file``; one the resolver found is the
 lookup's own value. ``source`` does not scope the lookup, so a sourced
 file's function is ``name``.
@@ -28,7 +28,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
         and e.dst.split(":")[-2] == dst_name
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_bash(tmp_path: Path) -> None:

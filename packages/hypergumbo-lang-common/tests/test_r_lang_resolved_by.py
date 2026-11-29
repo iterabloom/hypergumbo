@@ -35,10 +35,10 @@ def test_r_routes(tmp_path: Path) -> None:
         (e.meta or {}).get("callee_name") or e.dst.split(":")[-2]: e for e in edges
         if e.edge_type == "calls" and ":caller:" in e.src
     }
-    assert calls["plain"].meta["resolved_by"] == "same_file"
-    assert calls["inner"].meta["resolved_by"] == "lexical_scope"
+    assert calls["plain"].resolved_by == "same_file"
+    assert calls["inner"].resolved_by == "lexical_scope"
     for missed in ("helper", "median", "print"):
         assert not calls[missed].is_resolved
-        assert "resolved_by" not in (calls[missed].meta or {})
+        assert calls[missed].resolved_by is None
     sib = next(e for e in edges if e.edge_type == "calls" and ":c2:" in e.src)
-    assert sib.meta["resolved_by"] == "same_module"
+    assert sib.resolved_by == "same_module"

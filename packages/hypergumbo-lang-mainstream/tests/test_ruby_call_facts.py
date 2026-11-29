@@ -88,7 +88,7 @@ def test_a_send_to_self_binds_the_own_class_method_of_this_file(tmp_path: Path) 
     )})
     for line, receiver in ((3, "self"), (4, "self"), (5, "bare")):
         edge = _at(edges, line)
-        assert (names.get(edge.dst), edge.meta["resolved_by"], edge.meta["receiver"]) == (
+        assert (names.get(edge.dst), edge.resolved_by, edge.meta["receiver"]) == (
             "K#helper", "own_type", receiver)
 
 
@@ -154,7 +154,7 @@ def test_a_top_level_def_of_this_file_answers_a_top_level_send(tmp_path: Path) -
     })
     for line in (5, 8):
         edge = _at(edges, line)
-        assert (names.get(edge.dst), edge.meta["resolved_by"]) == ("helper", "same_file")
+        assert (names.get(edge.dst), edge.resolved_by) == ("helper", "same_file")
     other = _at(edges, 6)
     assert (other.is_resolved, other.dst) == (False, "ruby:external:0-0:other:unresolved")
     assert "enclosing_class" not in other.meta
@@ -241,9 +241,9 @@ def test_a_constant_s_method_is_bound_or_qualified_by_its_full_path(tmp_path: Pa
         "end\n"
     )})
     make = _at(edges, 4)
-    assert (names.get(make.dst), make.meta["resolved_by"]) == ("Svc.make", "qualified")
+    assert (names.get(make.dst), make.resolved_by) == ("Svc.make", "qualified")
     new = _at(edges, 5)
-    assert (new.edge_type, names.get(new.dst), new.meta["resolved_by"]) == (
+    assert (new.edge_type, names.get(new.dst), new.resolved_by) == (
         "instantiates", "Svc#initialize", "qualified")
     missing = _at(edges, 6)
     assert (missing.dst, missing.meta["qualifier"]) == ("ruby:Bare:0-0:make:unresolved", "A::Bare")
@@ -252,7 +252,7 @@ def test_a_constant_s_method_is_bound_or_qualified_by_its_full_path(tmp_path: Pa
     assert (init.edge_type, init.dst) == ("calls", "ruby:Bare:0-0:initialize:unresolved")
     assert init.meta["qualifier"] == "A::Bare"
     (run,) = [e for e in edges if e.line == 8 and e.edge_type == "calls"]
-    assert (names.get(run.dst), run.meta["resolved_by"]) == ("Svc#run", "receiver_type")
+    assert (names.get(run.dst), run.resolved_by) == ("Svc#run", "receiver_type")
     (on_bare,) = [e for e in edges if e.line == 9 and e.meta.get("callee_name") == "run"]
     assert (on_bare.is_resolved, on_bare.meta["receiver_type_hint"]) == (False, "A::Bare")
     assert "qualifier" not in on_bare.meta
@@ -300,7 +300,7 @@ def test_a_variable_is_typed_by_a_construction_only(tmp_path: Path) -> None:
         "end\n"
     )})
     run = [e for e in edges if e.line == 5 and (e.meta or {}).get("call_construct") == "method"]
-    assert [(names.get(e.dst), e.meta["resolved_by"]) for e in run] == [("Svc#run", "receiver_type")]
+    assert [(names.get(e.dst), e.resolved_by) for e in run] == [("Svc#run", "receiver_type")]
 
     def stub(line: int, callee: str) -> dict:
         (edge,) = [e for e in edges if e.line == line and (e.meta or {}).get("callee_name") == callee]

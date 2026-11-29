@@ -38,7 +38,7 @@ def _calls(result) -> dict[str, tuple[str, str | None]]:
         target = by_id.get(e.dst)
         out[by_id[e.src].path] = (
             target.path if target is not None and e.is_resolved else "unresolved",
-            (e.meta or {}).get("resolved_by"),
+            e.resolved_by,
         )
     return out
 
@@ -105,7 +105,7 @@ def test_an_asm_local_label_defined_once_in_the_file_is_bound(tmp_path: Path) ->
     """Control of the test above."""
     (tmp_path / "a.asm").write_text("first:\n    call .main1\n    ret\n.main1:\n    ret\n")
     (call,) = [e for e in analyze_asm(tmp_path).edges if e.edge_type == "calls"]
-    assert call.is_resolved and call.meta["resolved_by"] == "same_file"
+    assert call.is_resolved and call.resolved_by == "same_file"
 
 
 def test_an_asm_local_label_of_another_file_is_never_the_callee(tmp_path: Path) -> None:

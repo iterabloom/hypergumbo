@@ -116,7 +116,7 @@ def test_a_local_call_is_the_files_own_function_of_that_arity_or_a_stub(tmp_path
         "f(X) ->\n    h(X),\n    h(X, X),\n    length(X),\n    h( % a comment is no argument\n      X).\n"
     )})
     edges = _calls_of(result, "f/1")
-    assert sorted((e.line, e.dst, e.is_resolved, (e.meta or {}).get("resolved_by")) for e in edges) == [
+    assert sorted((e.line, e.dst, e.is_resolved, e.resolved_by) for e in edges) == [
         (4, "erlang:a.erl:2-2:h/1:function", True, "same_module"),
         (5, "erlang:external:0-0:h/2:unresolved", False, None),
         (6, "erlang:external:0-0:length/1:unresolved", False, None),
@@ -143,7 +143,7 @@ def test_a_call_naming_the_files_own_module_is_bound_here(tmp_path: Path) -> Non
         "-module(a).\nh(X) -> X.\nf(X) ->\n    ?MODULE:h(X),\n    a:h(X),\n    a:missing(X).\n"
     )})
     edges = _calls_of(result, "f/1")
-    assert sorted((e.line, e.dst, (e.meta or {}).get("resolved_by")) for e in edges) == [
+    assert sorted((e.line, e.dst, e.resolved_by) for e in edges) == [
         (4, "erlang:a.erl:2-2:h/1:function", "qualified"),
         (5, "erlang:a.erl:2-2:h/1:function", "qualified"),
         (6, "erlang:a:0-0:missing/1:unresolved", None),
@@ -196,7 +196,7 @@ def test_a_callback_beside_the_function_leaves_the_remote_call_to_the_analyzer(
         "a.erl": "-module(a).\ng(X) ->\n    beh:info(X, X, X),\n    beh:only().\n",
     })
     edges = _calls_of(result, "g/1")
-    assert sorted((e.line, e.dst, (e.meta or {}).get("resolved_by")) for e in edges) == [
+    assert sorted((e.line, e.dst, e.resolved_by) for e in edges) == [
         (3, "erlang:beh.erl:4-4:info/3:function", "qualified"),
         (4, "erlang:beh:0-0:only/0:unresolved", None),
     ]

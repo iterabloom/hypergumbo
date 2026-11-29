@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The declared vocabulary of ``Edge.meta["resolved_by"]``: what scoped the choice of a call's target.
+"""The declared vocabulary of ``Edge.resolved_by``: what scoped the choice of a call's target.
 
 THE AXIOM. ``resolved_by`` names the evidence that scoped the choice of a
 call-family edge's in-repository target (``calls`` and ``instantiates``, the
@@ -16,10 +16,10 @@ WHY IT EXISTS. The question used to be answered in parts, in seven places
 resolver's ``match_type`` that never left the resolver. No one of them was
 total, and the largest population answered with nothing: a call bound through
 an import and a call bound to the only function of that name in the repository
-were the same record. One key with one vocabulary makes "how many resolved
+were the same record. One field with one vocabulary makes "how many resolved
 calls rest on a name alone" a count.
 
-WHAT THE KEY MUST NOT CARRY.
+WHAT THE FIELD MUST NOT CARRY.
 
 * A grade. How good the match was is ``Edge.confidence`` (ADR-0039 ruling 6).
 * The number of candidates. It is derivable from the nodes: ``same_file`` with
@@ -49,7 +49,7 @@ nowhere admits a new spelling of an old fact with no review. A value is added
 HERE, with its statement, before a producer may pass it; ``Edge.create``
 raises on any other.
 
-NOTHING READS THIS KEY TO DECIDE ANYTHING YET. It is written and counted. The
+NOTHING READS THIS FIELD TO DECIDE ANYTHING YET. It is written and counted. The
 readers that reconstruct "was the target identified" from other fields
 (``receiver_blind_magnets``) are unchanged until the shared resolution pass.
 """
@@ -58,9 +58,34 @@ from __future__ import annotations
 
 from typing import Final
 
-#: The ``Edge.meta`` key. One constant, so a move to a dataclass field (an
-#: open question of audit 0030) changes no producer.
+#: The name of the ``Edge`` field, and the key it is written under inside the
+#: JSON form's ``meta`` (the way ``evidence_type`` is: ``Edge.to_dict``). It was
+#: a ``meta`` key in memory too until ADR-0064's open question 2 was ruled:
+#: about ninety producer modules write it, and ADR-0024's fold-residue rule
+#: promotes a key that two or more write. A field cannot be dropped by a
+#: linker that replaces ``edge.meta`` after creation, which a key was, twice.
 RESOLVED_BY_KEY: Final = "resolved_by"
+
+#: The companion ``ir._absorb_call_site`` writes into ``Edge.meta`` when the
+#: call sites that collapsed into one edge disagree: the field is then
+#: ``None`` (no one value is true of the relationship) and this key lists the
+#: distinct values, ``None`` for a site that had none.
+RESOLVED_BY_VALUES_KEY: Final = "resolved_by_values"
+
+#: The schema's description of the field (``scripts/generate_schema_lib.py``).
+FIELD_DESCRIPTION: Final = (
+    "What scoped the choice of a call-family edge's in-repository target: why "
+    "this declaration and not another of the same name ('receiver_type', "
+    "'import', 'same_file', 'name', ...). A field of ``Edge``, written inside "
+    "``meta`` in the JSON form. The values and the rule for choosing one are "
+    "declared in ``hypergumbo_core.resolved_by``; ``Edge.create`` refuses any "
+    "other. Present on a call-family edge if and only if ``is_resolved`` is "
+    "true and every call site that collapsed into the edge agreed (otherwise "
+    "see ``resolved_by_values``): every creation site passes it and finalize's "
+    "edge-resolution verdict removes it from an edge that leaves the "
+    "repository. It is not a grade (``confidence``), not a candidate count "
+    "(derivable from the nodes) and not the receiver's shape (``receiver``)."
+)
 
 RECEIVER_TYPE: Final = "receiver_type"
 OWN_TYPE: Final = "own_type"
@@ -122,6 +147,11 @@ RESOLVED_BY_VALUES: Final[dict[str, str]] = {
         "a compiler-grade backend supplied the target"
     ),
 }
+
+
+def all_resolved_by_names() -> frozenset[str]:
+    """Every declared value: the legal values of ``Edge.resolved_by`` (the ``resolved-by`` axis)."""
+    return frozenset(RESOLVED_BY_VALUES)
 
 
 def require_declared(value: str) -> str:

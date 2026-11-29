@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each Kotlin call route stamps what scoped its choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture line per route,
 through the analyzer and the call linkers it hands its stubs to (ADR-0064):
 
@@ -79,7 +79,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str, evidence: str) -> str:
         and e.dst.split(":")[-2] == dst_name and e.evidence_type == evidence
     ]
     assert len(hits) == 1, [(e.line, e.dst, e.evidence_type) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_every_route_of_one_file(tmp_path: Path) -> None:

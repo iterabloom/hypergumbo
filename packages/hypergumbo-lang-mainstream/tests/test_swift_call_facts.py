@@ -234,9 +234,9 @@ def test_a_construction_its_position_sees_is_bound_to_the_init_its_labels_choose
     )})
     by_id = {s.id: s for s in result.symbols}
     made = [e for e in _calls(result, "make") if e.is_resolved]
-    assert [(by_id[e.dst].span.start_line, e.meta["resolved_by"]) for e in made] == [(3, "lexical_scope")]
+    assert [(by_id[e.dst].span.start_line, e.resolved_by) for e in made] == [(3, "lexical_scope")]
     delegating = [e for e in result.edges if e.edge_type == "calls" and e.line == 4 and e.is_resolved]
-    assert [(by_id[e.dst].span.start_line, e.meta["resolved_by"]) for e in delegating] == [(2, "own_type")]
+    assert [(by_id[e.dst].span.start_line, e.resolved_by) for e in delegating] == [(2, "own_type")]
 
 
 def test_an_extension_init_of_the_same_module_is_a_candidate_and_of_another_is_not(

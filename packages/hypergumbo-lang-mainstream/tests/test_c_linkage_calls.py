@@ -46,7 +46,7 @@ def _edges(result, edge_type: str = "calls") -> dict[tuple[str, str], tuple[str,
         name = target.name if target is not None else (e.meta or {}).get("callee_name", e.dst)
         out[(src_file, name)] = (
             Path(target.path).name if target is not None and e.is_resolved else "unresolved",
-            (e.meta or {}).get("resolved_by"),
+            e.resolved_by,
         )
     return out
 

@@ -262,10 +262,10 @@ def test_what_the_shared_pass_cannot_bind_is_bound_here(tmp_path: Path) -> None:
     directory."""
     result = _analyze(tmp_path, _ROUTES)
     [name] = _calls(result, "NamedType")
-    assert (name.dst.split(":")[-2], name.meta["resolved_by"]) == ("Level.Name", "receiver_type")
+    assert (name.dst.split(":")[-2], name.resolved_by) == ("Level.Name", "receiver_type")
     assert name.meta["resolution_quality"] == "typed_receiver"
     [conversion] = _calls(result, "Conversion")
-    assert (conversion.dst.split(":")[-2], conversion.meta["resolved_by"]) == ("Duration", "import")
+    assert (conversion.dst.split(":")[-2], conversion.resolved_by) == ("Duration", "import")
 
 
 _TYPED_BY_GO = {
@@ -312,7 +312,7 @@ def test_go_s_own_declarations_type_a_receiver(tmp_path: Path) -> None:
     calls = _calls(result, "PackageVar")
     assert _one(calls, "Put").meta["receiver_type_hint"] == "db.Store"
     assert _one(calls, "Run").meta["receiver_type_hint"] == "Local"
-    assert _one(calls, "Name").meta["resolved_by"] == "receiver_type"
+    assert _one(calls, "Name").resolved_by == "receiver_type"
     assert "receiver_type_hint" not in _one(_calls(result, "Shadowed"), "Put").meta
 
 
@@ -341,7 +341,7 @@ def test_a_dot_import_types_and_converts_as_go_does(tmp_path: Path) -> None:
     info = [e for e in calls if e.dst.split(":")[-2] == "Info"]
     assert [e.meta["receiver_type_hint"] for e in info] == ["Logger", "Logger"]
     kind = _one(calls, "Kind")
-    assert (kind.is_resolved, kind.meta["resolved_by"]) == (True, "import")
+    assert (kind.is_resolved, kind.resolved_by) == (True, "import")
     new = _one(calls, "New")
     assert (new.is_resolved, new.meta["binding"]) == (False, "dot_import")
     assert _one(calls, "Missing").is_resolved is False

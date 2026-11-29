@@ -2805,7 +2805,7 @@ public class Main {
             None,
         )
         assert call_edge is not None
-        assert call_edge.meta["resolved_by"] == "qualified"
+        assert call_edge.resolved_by == "qualified"
 
 
 class TestParameterTypeInference:

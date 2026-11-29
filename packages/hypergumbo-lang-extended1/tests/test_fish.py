@@ -295,4 +295,4 @@ end
         calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
         assert len(calls) == 1
         assert "greet" in calls[0].dst
-        assert calls[0].meta["resolved_by"] == "name"
+        assert calls[0].resolved_by == "name"

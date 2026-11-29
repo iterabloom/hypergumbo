@@ -14,7 +14,7 @@ from hypergumbo_core.ir import sanitize_id_name_segment
 def _shared(root: Path) -> "types.SimpleNamespace":
     """The ``calls`` edges of the whole pipeline over ``root``, shaped as
     ``analyze_go``'s (``edges`` with ``edge_type``, ``src``, ``dst``,
-    ``evidence_type``, ``confidence``, ``meta``, ``is_resolved``).
+    ``evidence_type``, ``resolved_by``, ``confidence``, ``meta``, ``is_resolved``).
 
     ADR-0064: the analyzer reports a call written on a typed value or on a
     package, and the shared linkers bind it through the file's import
@@ -33,6 +33,7 @@ def _shared(root: Path) -> "types.SimpleNamespace":
         SimpleNamespace(
             edge_type=e["type"], src=e["src"], dst=e["dst"],
             evidence_type=(e.get("meta") or {}).get("evidence_type"),
+            resolved_by=(e.get("meta") or {}).get("resolved_by"),
             confidence=e.get("confidence"), meta=e.get("meta") or {},
             is_resolved=e.get("is_resolved"), line=e.get("line"),
         )
@@ -3797,7 +3798,7 @@ func main() {
 
         # ADR-0064: the analyzer reports the call with the receiver's type and
         # the shared pass binds it on that type (Site 2).
-        assert (run_calls[0].evidence_type == "ast_call_type_inferred" and run_calls[0].meta.get("resolved_by") == "receiver_type"), (
+        assert (run_calls[0].evidence_type == "ast_call_type_inferred" and run_calls[0].resolved_by == "receiver_type"), (
             f"Expected the shared typed bind, got '{run_calls[0].evidence_type}'"
         )
 
@@ -4643,7 +4644,7 @@ func cleanup() {
         )
 
         assert [e.dst.split(":")[-2] for e in close_calls] == ["Server.Close"]
-        assert close_calls[0].meta.get("resolved_by") == "receiver_type"
+        assert close_calls[0].resolved_by == "receiver_type"
 
     def test_chained_call_single_candidate_unresolved(self, tmp_path: Path) -> None:
         """getClient().Update() with 1 candidate → unresolved edge.
@@ -4770,7 +4771,7 @@ func process(resp Response) {
 
         # Field chain resolves: resp → Response → Body → Server → Server.Close
         for edge in close_calls:
-            assert edge.meta.get("resolved_by") == "receiver_type", (
+            assert edge.resolved_by == "receiver_type", (
                 f"resp.Body.Close() should resolve via field chain, "
                 f"got '{edge.evidence_type}'"
             )
@@ -5009,7 +5010,7 @@ func (s *Server) Cleanup() {
             f"found: {[e.dst for e in close_calls]}"
         )
         for edge in close_calls:
-            assert edge.meta.get("resolved_by") == "receiver_type", (
+            assert edge.resolved_by == "receiver_type", (
                 f"Self-method call should use typed_receiver_call, "
                 f"got '{edge.evidence_type}'"
             )
@@ -6965,7 +6966,7 @@ func main() {}
 
         typed_edges = [
             e for e in result.edges
-            if e.meta.get("resolved_by") == "receiver_type"
+            if e.resolved_by == "receiver_type"
         ]
         assert len(typed_edges) == 1
         edge = typed_edges[0]
@@ -7003,7 +7004,7 @@ func main() {}
 
         typed_edges = [
             e for e in result.edges
-            if e.meta.get("resolved_by") == "receiver_type"
+            if e.resolved_by == "receiver_type"
         ]
         assert len(typed_edges) == 1
         assert typed_edges[0].confidence == 0.85
@@ -7036,7 +7037,7 @@ func main() {}
 
         typed_edges = [
             e for e in result.edges
-            if e.meta.get("resolved_by") == "receiver_type"
+            if e.resolved_by == "receiver_type"
         ]
         assert len(typed_edges) == 1
         edge = typed_edges[0]
@@ -7284,7 +7285,7 @@ func (d *Dispatcher) Run() string {
             f"d.stage.Exec() should resolve to Stage.Exec symbol, "
             f"got dst={exec_edge.dst}"
         )
-        assert exec_edge.meta.get("resolved_by") == "receiver_type"
+        assert exec_edge.resolved_by == "receiver_type"
 
     def test_cross_package_interface_param_resolves_to_interface_method(
         self, tmp_path: Path,
@@ -7388,7 +7389,7 @@ func main() {
 
         typed_calls = [
             e for e in result.edges
-            if e.meta.get("resolved_by") == "receiver_type"
+            if e.resolved_by == "receiver_type"
             and "Server.Run" in e.dst
         ]
         assert len(typed_calls) == 1
@@ -7422,7 +7423,7 @@ func main() {
             and e.edge_type == "calls"
         ]
         assert len(run_calls) >= 1
-        assert any(e.meta.get("resolved_by") == "receiver_type" for e in run_calls)
+        assert any(e.resolved_by == "receiver_type" for e in run_calls)
 
 
 class TestGoShapeId:

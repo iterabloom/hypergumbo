@@ -1037,7 +1037,7 @@ fun main() {
         # ``Helper.greet()`` names its owner: the analyzer hands the call over
         # with ``qualifier``, and the linker binds it on that type (ADR-0064).
         assert call_edge.evidence_type == "ast_call_type_inferred"
-        assert call_edge.meta["resolved_by"] == "qualified"
+        assert call_edge.resolved_by == "qualified"
         assert call_edge.confidence == 0.85
 
 class TestKotlinVariableTypeInference:

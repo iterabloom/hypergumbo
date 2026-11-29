@@ -571,7 +571,7 @@ end
 """)
         result = analyze_luau(tmp_path)
         calls = {
-            (e.line, e.dst.split(":")[-2]): (e.meta or {}).get("resolved_by")
+            (e.line, e.dst.split(":")[-2]): e.resolved_by
             for e in result.edges if e.edge_type == "calls"
         }
         # A local function of this file.

@@ -27,6 +27,6 @@ def test_own_file_is_same_file_resource_is_import_and_miss_is_unmarked(tmp_path:
     local = [e for e in calls if ":Local Step:" in e.dst]
     external = [e for e in calls if ":Open Browser:" in e.dst]
     assert len(resolved) == 1 and len(local) == 1 and len(external) == 1
-    assert resolved[0].meta["resolved_by"] == "import"
-    assert local[0].meta["resolved_by"] == "same_file"
-    assert "resolved_by" not in (external[0].meta or {})
+    assert resolved[0].resolved_by == "import"
+    assert local[0].resolved_by == "same_file"
+    assert external[0].resolved_by is None
