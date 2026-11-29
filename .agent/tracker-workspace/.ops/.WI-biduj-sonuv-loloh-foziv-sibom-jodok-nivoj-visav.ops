@@ -19,3 +19,18 @@
     pr_ref:  # 3395
     description: "Swift meta[\"arg_labels\"] keeps a backquoted label's backquotes, so a call that writes the label without them does not resolve. Given `func f(\\`default\\` x: Int)`, the call `s.f(default: 1)` is left unresolved; spell the label `dflt` and the same call binds. Call edges only: no stable id moves (PR 5's label hashing already strips the backquotes for the id).\n\nFound by PR 5 agent 1 (WI-lonoh). Repro: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/lonoh/residual_fixtures/R.swift."  # 3395
     fields: {}  # 3395
+- op: update  # cf71
+  at: '2026-11-29T22:42:00Z'  # cf71
+  by: agent  # cf71
+  actor: jgstern_agent  # cf71
+  clock: 2  # cf71
+  nonce: cf71  # cf71
+  set:  # cf71
+    status: done  # cf71
+- op: discuss  # 8040
+  at: '2026-11-29T22:42:00Z'  # 8040
+  by: agent  # 8040
+  actor: jgstern_agent  # 8040
+  clock: 3  # 8040
+  nonce: '8040'  # 8040
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nCLOSED: the filed consequence (\"calls to it stay unresolved\") no longer reproduces. Fixture a.swift: `struct S { func f(\\`default\\` x: Int) {}; func g(dflt x: Int) {} }`, `func use(s: S) { s.f(default: 1); s.g(dflt: 1) }`. Run exit 0: use -> S.f is a resolved calls edge (0.85, resolved_by receiver_type, inherited-calls linker), as use -> S.g is. Ids: `f(\\`default\\` x: Int)` and `f(default x: Int)` are both hgstableid20 7607312aaaf53a84.\nWHY IT BINDS NOW: the call resolver no longer reads argument labels (ADR-0064 batch 5d, commit 80f6b5521), so the backquotes cannot block the bind.\nSTILL TRUE, moved to WI-hinos-tosav-mofat-gizud-manos-vonop-jubot-kosuk: the method node's meta.arg_labels is still ['`default`'] (backquotes kept). Nothing reads it for binding today; whoever makes the resolver choose an overload by labels (WI-hinos) must strip them first.\nNOT CHECKED: backquoted labels on initializers and subscripts."  # 8040

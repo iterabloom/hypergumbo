@@ -34,3 +34,10 @@
   clock: 3  # 5a53
   nonce: 5a53  # 5a53
   message: "PR #2354 (stable-id v19, 2026-11-23/24), guards agent: the several class symbols one ObjC class gets (this item's premise) also share ONE stable id: `@interface Foo` and `@implementation Foo` both emit `class Foo` with one stable id (fixture ~/hypergumbo_lab_notebook/v19_11232026/guards/repro_objc/objc1/a.m). After the PR's ObjC branch fix (0d15be78c), the pre-split tie groups left are AFNetworking 71, CocoaLumberjack 216, ReactiveObjC 71 (guards/RESULTS.md \"Follow-up 2\"); the PR did not classify them, and how many are interface/implementation/category pairs was not checked. Whether one ObjC class should be one symbol, or several symbols with distinct stable ids, is the decision both this item's guard and the stable-id tie wait on."  # 5a53
+- op: discuss  # 7dfe
+  at: '2026-11-29T22:42:02Z'  # 7dfe
+  by: agent  # 7dfe
+  actor: jgstern_agent  # 7dfe
+  clock: 4  # 7dfe
+  nonce: 7dfe  # 7dfe
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: the Site-2 guard part no longer reproduces. The 11-01 A/B, both arms run today: juzit_a (Svc.h and Svc.m, two class symbols Svc a910cb6d1e970b6a / 36f2dc047d9184fb) and juzit_b (Svc.h only). Both arms give the same resolved edge User.go -> Base.h:2 Base.frob (0.70, resolved_by receiver_type, inherited-calls linker). The packet's reader names commit 3cbe147e3 as the change (g1.md). STILL OPEN: one symbol per class against one per part, and the category name (decision C3 of the packet; no ruling yet)."  # 7dfe
