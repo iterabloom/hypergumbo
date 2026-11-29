@@ -27,3 +27,10 @@
   clock: 2  # 35ec
   nonce: 35ec  # 35ec
   message: "PR #2354 (stable-id v19, 2026-11-23/24), jsts agent (WI-hupad): Go interface methods are covered by the same rule. Named interface methods do not hash parameter names (already normalized), but their RESULT names are hashed by the Go rule this item names (tuple-result element names); WI-hupad did not touch it. Interface-literal methods with a named parameter were normalized by the PR (8b7c9284a), with 0 Go ids moved on caddy and alertmanager (no such literal there)."  # 35ec
+- op: discuss  # 235c
+  at: '2026-11-29T22:52:59Z'  # 235c
+  by: agent  # 235c
+  actor: jgstern_agent  # 235c
+  clock: 3  # 235c
+  nonce: 235c  # 235c
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: both parts are in v21: a generic receiver keeps its type in the method name; grouped-parameter and tuple-result names leave the hash."  # 235c

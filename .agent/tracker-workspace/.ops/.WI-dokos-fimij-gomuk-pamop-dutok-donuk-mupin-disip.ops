@@ -32,3 +32,10 @@
   clock: 3  # 10f2
   nonce: 10f2  # 10f2
   message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPOINT 1 CLOSED (callbacks in a getter and the setter of the same name tie): no longer reproduces, as this item's own 11-24 note found. Fixture a.js, class A with `get p() { return [1].map(x => x) }` and `set p(v) { [1].map(x => x) }`: the two _cb_map callbacks are hgstableid20 861b93099ec31019 (line 2) and 8f7d2044c84555ff (line 3); the getter 45621e37c7fc91bf, the setter ba556a2bbc601c77. Fixed in v19. STILL OPEN: points 2 and 4 (packet table A), point 3 (the packet recommends declining it; no ruling yet)."  # 10f2
+- op: discuss  # b6e9
+  at: '2026-11-29T22:53:00Z'  # b6e9
+  by: agent  # b6e9
+  actor: jgstern_agent  # b6e9
+  clock: 4  # b6e9
+  nonce: b6e9  # b6e9
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: points 2 and 4, and point 3 (static blocks). Said to the owner before the ruling: a label can separate static-block locals from other locals; two identical static blocks still tie, because the contract forbids ordinals."  # b6e9

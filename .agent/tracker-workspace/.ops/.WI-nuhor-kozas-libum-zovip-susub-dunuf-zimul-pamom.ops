@@ -26,3 +26,10 @@
   clock: 2  # bea2
   nonce: bea2  # bea2
   message: "2026-11-29, documentation check (NASM manual on www.nasm.us; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/clj_ex_tcl_pas_nasm.md section 5; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/cetpn/asmt), each reproduced by running the analyzer:\n- the owner of a local label in a CALL is not used: `call .loop1` inside h1 is bound to g1's .loop1; NASM means h1.loop1;\n- a full-name reference (`call g1.loop1`) is not resolved;\n- one file that defines a label twice blocks the bind of that name in every other file: the \"defined twice\" mark is not kept per file (own_file_first.py:65 / 92; b.asm's own single .loop1 became unresolved);\n- ..@ labels, which the manual says can be referenced from anywhere, are treated as local.\nMATCHES: the previous non-local label owns a local label; ..@ labels do not change that owner.\nThe stable-id side of this item (a local label after cglobal) is in the bump packet of 2026-11-29 (decision C6)."  # bea2
+- op: discuss  # 91e2
+  at: '2026-11-29T22:52:57Z'  # 91e2
+  by: agent  # 91e2
+  actor: jgstern_agent  # 91e2
+  clock: 3  # 91e2
+  nonce: '91e2'  # 91e2
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C6 = x86inc's cglobal macro lines open a function (that macro only)."  # 91e2

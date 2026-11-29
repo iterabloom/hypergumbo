@@ -18,3 +18,10 @@
     pr_ref:  # a7e8
     description: "TypeScript interface method overloads do not hash their type-parameter clause, so bound-only interface overloads would tie.\n\nWI-bubak (PR 3 commit 315063612) wired the positional type-parameter-clause hash for Java, Groovy, Kotlin, Scala, Swift and C#, not TypeScript. Measured 0 bound-only tie groups on koel (528 files, 4,306 callables) and nest/packages (819 files, 7,545 callables), so it was not wired. Interface method overloads are the only TS overloads emitted as separate symbols. Kept open as a stated limit; counter at /home/jgstern_agent/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent5/count_bound_ties_ts.py."  # a7e8
     fields: {}  # a7e8
+- op: discuss  # 716d
+  at: '2026-11-29T22:52:59Z'  # 716d
+  by: agent  # 716d
+  actor: jgstern_agent  # 716d
+  clock: 2  # 716d
+  nonce: 716d  # 716d
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: in v21: TypeScript type parameters are hashed by position with their bounds."  # 716d
