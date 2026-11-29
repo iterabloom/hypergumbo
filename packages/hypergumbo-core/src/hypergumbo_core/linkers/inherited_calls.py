@@ -198,7 +198,8 @@ from ..overload_arity import best_by_arity
 from ..paths import is_header_file
 from ..symbol_kinds import type_like_kind_names
 from ..type_visibility import (
-    call_language, declaring_files, dotted, module_keys, visible_declarations,
+    call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
+    visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
 from .method_call_recovery import short_name, stub_callee_name
@@ -1051,8 +1052,8 @@ def _extract_method_short_name(callee_name: str) -> str:
     #   Table   — an analyzer that hands over ``import_scopes`` (ADR-0064): a
     #             bare call, a construction or an imported function is bound
     #             through the caller's file's table, with no hint at all
-    #             (this is what adds ``perl``; ``lua`` hands over a table
-    #             and stamps ``receiver_type_hint`` on a constructed local)
+    #             (this is what adds ``perl`` and ``c``; ``lua`` hands over a
+    #             table and stamps ``receiver_type_hint`` on a constructed local)
     # ``test_depends_on_producer_sets.py`` re-derives all four and fails when
     # this list drifts from the registry. Note ``_MRO_WALKERS`` is keyed on
     # ``Symbol.language``, a wider vocabulary than pass ids: its ``typescript``
@@ -1066,9 +1067,9 @@ def _extract_method_short_name(callee_name: str) -> str:
     # the axis for it.
     depends_on=[
         [
-            "clojure", "cpp", "csharp", "d", "elixir", "erlang", "go", "groovy",
-            "java", "javascript", "kotlin", "lua", "objc", "ocaml", "perl",
-            "php", "python", "r", "ruby", "rust",
+            "c", "clojure", "cpp", "csharp", "d", "elixir", "erlang", "go",
+            "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
+            "perl", "php", "python", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
             "swift",
@@ -1522,7 +1523,8 @@ def _imported_function(
     barrel file, ``pub use``) is followed to the one that declares it
     (``type_visibility.declaring_files``). One function of the caller's
     language, or ``None``: no binding, a name declared nowhere the imports
-    lead, or two declarations of it.
+    lead, or two declarations of it. (A C file's includes lead to headers
+    the C++ analyzer owns: ``type_visibility.callable_in_a_named_file``.)
     """
     if qualifier:
         asked = _asked_through_a_qualifier(dotted(qualifier), callee, scope)
@@ -1539,7 +1541,7 @@ def _imported_function(
         ):
             found += [
                 f for f in functions_in_file[key]
-                if call_language(f.language or "") == call_language(language)
+                if callable_in_a_named_file(language, f.language or "")
                 and f not in found
             ]
     return found[0] if len(found) == 1 else None

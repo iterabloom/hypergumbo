@@ -118,6 +118,21 @@ def _written_name(written: str) -> tuple[str, bool]:
 #: component FILE for its caller, labelled by the component's own language.
 _ONE_CALL_LANGUAGE = {"typescript": "javascript", "vue": "javascript", "svelte": "javascript"}
 
+#: A language whose files INCLUDE files that another analyzer owns: in a tree
+#: that holds C++ files every header is the C++ analyzer's (``header_owner``),
+#: so the ``static inline`` function a ``.c`` file calls through its include
+#: is labelled ``cpp``, though that translation unit compiles it as C (owner
+#: ruling 2026-11-29). It is a fact about a file the caller's table NAMES,
+#: and is asked only there (``callable_in_a_named_file``).
+#:
+#: C and C++ are NOT one language for calls. Measured with them joined
+#: (2026-11-29, zstd, hiredis, libzmq, meson's test fixtures): 146 C++ binds
+#: lost and none gained, because a C++ bare name, looked up among every
+#: function of its language, then also met the ``static`` namesakes of
+#: unrelated ``.c`` files (zstd's ``lib/legacy/zstd_v0*.c`` each define their
+#: own ``MEM_readLE16``). CUDA and Objective-C are not listed: not measured.
+_INCLUDES_FILES_LABELLED = {"c": "cpp"}
+
 
 def call_language(language: str) -> str:
     """The language ``language`` binds calls in: itself, but for the members
@@ -125,6 +140,18 @@ def call_language(language: str) -> str:
     "is this declaration in the caller's language" test of the shared call
     resolution compares these, so that it is asked one way."""
     return _ONE_CALL_LANGUAGE.get(language, language)
+
+
+def callable_in_a_named_file(caller_language: str, declaration_language: str) -> bool:
+    """Whether a declaration labelled ``declaration_language``, found in a
+    file the caller's table names, is one a caller of ``caller_language`` can
+    call: its own call language, or the label of the files it includes
+    (``_INCLUDES_FILES_LABELLED``: a C file and a header the C++ analyzer
+    owns). Not symmetric, and not for a lookup by name alone."""
+    caller = call_language(caller_language)
+    return call_language(declaration_language) in (
+        caller, _INCLUDES_FILES_LABELLED.get(caller),
+    )
 
 
 def without_type_arguments(written: str) -> str:
