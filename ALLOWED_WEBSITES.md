@@ -110,6 +110,10 @@
 - clojure.org
 - clojurescript.org
 - hexdocs.pm
+# hexdocs.pm redirects the Elixir standard library's pages to this host
+# (found 2026-11-29: the redirect was not followed, and the owner approved
+# the host the same day). Same scope limit as the list above.
+- elixir.hexdocs.pm
 - www.tcl-lang.org
 - www.freepascal.org
 - www.nasm.us
