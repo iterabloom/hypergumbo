@@ -1,0 +1,53 @@
+Original commit body from c1f17a893bc75b5f731bd129f5307948df7f64c3:
+
+## What
+
+A call edge's confidence now follows what scoped the choice of its target (the resolution mark, `resolved_by`), not the spelling of its `evidence_type`. The last eight receiver-flavoured `evidence_type` values fold into `ast_call`.
+
+Owner's ruling of 2026-11-29, on the two bare call pathways (`ast_call`, `ast_call_direct`), for a resolved edge whose confidence is derived:
+
+| mark | base |
+|---|---|
+| `own_type` | 0.95 |
+| `receiver_type` | 0.90 |
+| `name` | 0.70 |
+| every other mark | 0.85 (unchanged) |
+
+A confidence a producer states is kept. The magnet check's default threshold moves from 0.80 to 0.70.
+
+## Changes
+
+- `confidence.py`: `MARK_BASE`, `pathway_band`; the derivation, the graded interpolation, the band check and the constant-confidence guard take the mark. `Edge.create`, finalize's re-derivation and the validator's band check pass it.
+- `evidence_types.BARE_CALL_PATHWAYS` is the one set the confidence layer and the magnet check both read.
+- Folded and removed from the registry: `ast_method_this`, `ast_static_call`, `ast_call_this`, `ast_method_this_property`, `ast_call_extension`, `ast_call_ufcs`, Solidity's `ast_call_inherited`, `ast_method_inferred`.
+- `SCHEMA_VERSION` 0.23.0 to 0.24.0 (documented values removed). `confidence_model` v2.2 to v2.3 (emitted values change; the spec's rule for the model version).
+- ADR-0039 ruling 8, ADR-0064, audits 0004 and 0030, spec section 12; `docs/schema.json` and `docs/concept-axes.md` regenerated.
+
+## Measured (60 repositories, each mapped before and after)
+
+596,073 nodes and 1,910,330 edges on both sides; none added or removed.
+
+| what moved | edges |
+|---|---|
+| label changed | 13,714 |
+| own-type binds 0.85 to 0.95 | 29,233 (and 630 graded ones, inside the wider band) |
+| typed binds 0.85 to 0.90 | 5,482 (and 40 graded) |
+| extension / UFCS binds 0.80 to 0.90 | 74 |
+| Kotlin `this.m()` 0.90 to 0.95 | 6 |
+| binds by name 0.85 to 0.70 | 6,549 (and 98 graded) |
+| resolved to unresolved (magnet check) | 121 |
+
+No edge crosses the command line's 0.5 default cut-off.
+
+**The 121.** The magnet check now examines binds at 0.70 to 0.80 and took these for a production caller bound to test code. A blind judge read 54 of them with 6 wrong-target controls: 42 were wrong binds (removed correctly), 12 were right binds (lost), 6 of 6 controls were called wrong. The 12: 8 nest e2e tests calling the project's own testing package, 2 calls to shaka's `FakeEvent`, 2 calls reaching a callback a test configuration supplies.
+
+**Consumers**, on both maps of each repository: `dead-code-maybe` answers the same for all 152,007 production functions; `verify-claims` has 1 flow more (a name match on a `Command` builder, hidden before by a wrong bind), none fewer, no verdict changed.
+
+## Tests
+
+The derivation, the band, `Edge.create`, finalize, the validator, the magnet threshold and each folded site are pinned. 24 mutations of the new code, 24 red. Typed self-map validations, the pre-PR run and the full suite were run.
+
+## Not checked
+
+- A reader of the eight labels outside this repository.
+- 67 of the 87 demoted Solidity edges (20 read, 20 wrong).
