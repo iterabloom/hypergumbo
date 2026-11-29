@@ -507,3 +507,26 @@ def test_with_the_screen_on_the_name_step_binds_one_holder_and_no_tie(
     })
     assert _resolved(data, "go", "tumble") == []
     assert _resolved(_map(tmp_path / "one", _ONE_HOLDER), "go", "twirl") == [("Far.V.twirl", "name")]
+
+
+def test_the_screen_holds_the_methods_the_reference_documents() -> None:
+    """Checked against the standard library's type pages (developer.apple.com's
+    documentation of module Swift, 71 types) on 2026-11-29 (WI-dolut): the 43
+    instance methods the list lacked are in it. A method documented only as a
+    type's ``static func`` (``sleep``, ``detached``) is written on the type and
+    is not screened."""
+    assert {
+        "count", "difference", "applying", "indices", "removeSubranges",
+        "removingSubranges", "moveSubranges", "withCString", "withUTF8",
+        "withMutableCharacters", "makeContiguousUTF8",
+        "withContiguousMutableStorageIfAvailable", "isTriviallyIdentical", "trimPrefix",
+        "encodeConditional", "formTruncatingRemainder", "dividingFullWidth",
+        "multipliedFullWidth", "remainderReportingOverflow", "alignedUp", "alignedDown",
+        "loadUnaligned", "pointer", "extracting", "initializeElement",
+        "deinitializeElement", "moveElement", "initializeMemory", "moveInitializeMemory",
+        "moveUpdate", "moveAssign", "assign", "getResult", "nextResult",
+        "escalatePriority", "add", "async", "asyncUnlessCancelled", "spawn",
+        "spawnUnlessCancelled", "addImmediateTask", "addImmediateTaskUnlessCancelled",
+        "makeBorrowingIterator",
+    } <= _SWIFT_LIBRARY_MEMBER_NAMES
+    assert not {"sleep", "detached", "checkCancellation"} & _SWIFT_LIBRARY_MEMBER_NAMES

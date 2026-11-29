@@ -235,7 +235,7 @@ No sampled edge went from right to wrong. Lua's counts include the 83 call sites
 **What the rollout rules become.**
 - Inventory first. One reader per analyzer, facts with `file:line` and no proposals, before the design: it is what showed that the batch's premise was wrong for two of its five languages, and each adapter's brief was written from it.
 - "Delete what the pass replaced" needs the measurement of what it replaced. I briefed Python to delete its unique-suffix module match as a guess; on this repository that removed right edges only. A rule the language itself states in the file (a `sys.path.insert`) is evidence to read, not a guess to delete.
-- A list of library names that nothing reads is not kept (Ruby's Rails names), and a list written from memory is said to be so.
+- A list of library names that nothing reads is not kept (Ruby's Rails names), and a list written from memory is said to be so. The Ruby, Lua, Swift and C++ lists were compared with the references they cite on 2026-11-29, once the documentation hosts were allowed; each list's comment names the pages and the entries those pages do not carry.
 - A language that is not green is pulled and does not hold the batch: Python.
 
 ## What the Python adapter built and measured (step 5b, second part)
