@@ -12,7 +12,7 @@ def _run_inherited_calls_pipeline(analyzer_result):
     """Run inheritance + inherited_calls linkers on top of analyzer output.
 
     `analyze_ruby` does not walk ancestors itself: resolved
-    `ast_call_inherited` edges come from the `inherited_calls` Tier-2
+    inherited-call edges come from the `inherited_calls` Tier-2
     linker, so a test asserting on them must run the linker stack. This
     helper composes the two passes (inheritance for
     `extends`/`implements`/`includes`, then `inherited_calls` for

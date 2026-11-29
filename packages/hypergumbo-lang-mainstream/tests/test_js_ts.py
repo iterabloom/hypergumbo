@@ -4665,7 +4665,7 @@ function run() {
         # client.send() should resolve via return type annotation
         type_inferred_edges = [
             e for e in call_edges
-            if e.evidence_type == "ast_method_type_inferred"
+            if e.is_resolved and e.resolved_by == "receiver_type"
             and "send" in e.dst
         ]
         assert len(type_inferred_edges) == 1, (
@@ -4699,7 +4699,7 @@ function run() {
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
         type_inferred_edges = [
             e for e in call_edges
-            if e.evidence_type == "ast_method_type_inferred"
+            if e.is_resolved and e.resolved_by == "receiver_type"
         ]
         assert len(type_inferred_edges) == 0, (
             "Should NOT have type-inferred edge without annotation"
@@ -7636,7 +7636,7 @@ class TestCrossPackageGuardAllPaths:
         result = analyze_javascript(tmp_path)
         ns_edges = [
             e for e in result.edges
-            if e.evidence_type == "ast_call_namespace"
+            if e.edge_type == "calls" and e.is_resolved
             and "error" in e.dst
             and "client" in e.dst
         ]

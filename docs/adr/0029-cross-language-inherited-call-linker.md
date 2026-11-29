@@ -11,7 +11,7 @@
 
 Inheritance-aware call resolution — the rule that `someMethod()` inside class `Foo` might dispatch to `Foo`'s parent's method when `Foo` itself doesn't define it — was duplicated in 2 of 14 language analyzers when this work began:
 
-- **Java** (`java.py`) — three call sites emitting `ast_call_inherited` (Site 1: bare/`this` calls), `ast_call_inherited_method` (Site 2: typed-receiver calls), and `ast_call_inherited_field` (Site 3: inherited-field-receiver calls). Each site walks the class's parent chain up to 10 hops looking for the called method short-name.
+- **Java** (`java.py`) — three call sites, each with its own evidence type then (Site 1: bare/`this` calls; Site 2: typed-receiver calls; Site 3: inherited-field-receiver calls). Each site walks the class's parent chain up to 10 hops looking for the called method short-name.
 - **Ruby** (`ruby.py`) — `_find_inherited_initialize` walks the `base_classes` metadata chain at constructor (`SomeClass.new`) sites to find inherited `#initialize` methods.
 
 The other 12 analyzers (Python, Kotlin, Scala, PHP, C#, C++, Go, Swift, Obj-C, Groovy, Rust, JS/TS) had no equivalent walk, producing a silent dead-code FP shape for every framework convention or analog that relies on inherited dispatch.
@@ -26,11 +26,13 @@ A new Infrastructure linker `packages/hypergumbo-core/src/hypergumbo_core/linker
 
 `packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py::make_unresolved_edge` accepts three optional kwargs added in PR-1 (WI-gifar) that land in `Edge.meta`:
 
-| kwarg | Site | Confidence | Evidence type |
+| kwarg | Site | Confidence | `resolved_by` |
 | --- | --- | --- | --- |
-| `enclosing_class` | Site 1 — bare / `this` / `self` calls inside class X | 0.90 | `ast_call_inherited` |
-| `receiver_type_hint` | Site 2 — `receiver.method()` where receiver type inferred | 0.70 | `ast_call_inherited_method` |
-| `inherited_field_receiver` | Site 3 — `self.field.method()` where field is inherited | 0.80 | `ast_call_inherited_field` |
+| `enclosing_class` | Site 1 — bare / `this` / `self` calls inside class X | 0.90 | `own_type` |
+| `receiver_type_hint` | Site 2 — `receiver.method()` where receiver type inferred | 0.85 on the type, 0.70 on an ancestor | `receiver_type` (`qualified` where the call site names the type) |
+| `inherited_field_receiver` | Site 3 — `self.field.method()` where field is inherited | 0.80 | `receiver_type` |
+
+*Amended 2026-11-29 ([ADR-0064](0064-shared-call-resolution.md), open question 3).* The last column was an evidence type per site (`ast_call_inherited`, `ast_call_inherited_method`, `ast_call_inherited_field`, and `ast_call_type_inferred` for Site 2's direct lookup). Every edge of the linker is now `ast_call`; which site bound it is the resolution mark and the confidence.
 
 The PR-2 linker (this ADR's substrate) implements Site 1 only. PR-3 lifts Java's Site 1 walk into the linker; PR-4 enriches the Java analyzer with `var_types` / `class_fields` meta; PR-5 implements Site 2 + Site 3 resolvers consuming that meta.
 
@@ -58,7 +60,7 @@ Languages whose walker isn't registered yet are silently no-op'd; the analyzer m
 The linker reuses existing edge types and evidence types (no new heavyweight axis values needed):
 
 - `edge_type="calls"` always (the resolved edge).
-- `evidence_type` per Site as the table above shows. All three `ast_call_inherited*` evidence types already exist in `evidence_types.py::EVIDENCE_TYPES` from the original Java/Ruby precedent.
+- `evidence_type="ast_call"`, with `resolved_by` and the confidence per Site as the table above shows.
 
 PR-2 also lights up an adjacent registry entry: the canonical `includes` edge type (already in `edge_types.py` for LaTeX `\include`, RST, Meson subdir, etc.) gains Ruby `include`/`extend` mixin as a new producer. A new `evidence_type="ast_includes"` distinguishes mixin-derived `includes` edges from file-include ones.
 
@@ -134,7 +136,7 @@ A follow-on META (filed after PR-5 closes) covers "Inherited-call parity across 
 - ADR-3bbb: linker subcategory restoration (Infrastructure subcategory).
 - [ADR-0064](0064-shared-call-resolution.md) (Proposed 2026-11-25): shared call resolution, which would widen this ADR's pattern (analyzers emit an unresolved edge with hints, a linker decides) from the hierarchy walk to receiver typing and name resolution; this linker's walk is a component of it.
 - ADR-0023: edge-type axis (`includes` is on the `relationship` axis).
-- ADR-0028: evidence-type axis (`ast_call_inherited` and `ast_includes` on the `inference_pathway` axis).
+- ADR-0028: evidence-type axis (`ast_includes` on the `inference_pathway` axis).
 - Tracker:
   - META: INV-nilud-zivag-jibak-danov-polak-sibam-fahif-katat
   - WI-gifar (PR-1): contract + shared helpers — merged 2026-05-24

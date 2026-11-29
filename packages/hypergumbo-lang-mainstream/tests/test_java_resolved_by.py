@@ -76,7 +76,7 @@ def test_every_route_of_one_file(tmp_path: Path) -> None:
     edges = _edges(tmp_path)
     assert _mark(edges, 9, "Main.helper", "ast_call_direct") == "own_type"
     assert _mark(edges, 10, "Main.helper", "ast_call_direct") == "own_type"
-    assert _mark(edges, 11, "Util.make", "ast_call_type_inferred") == "qualified"
+    assert _mark(edges, 11, "Util.make", "ast_call") == "qualified"
     assert _mark(edges, 12, "Helper", "ast_new", "instantiates") == "same_module"
     # ``Helper::new`` constructs the same type from the same caller: the shared
     # pass keeps one edge per caller and type, so its stub stays as reported.

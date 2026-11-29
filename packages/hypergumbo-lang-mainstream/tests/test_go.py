@@ -3798,7 +3798,7 @@ func main() {
 
         # ADR-0064: the analyzer reports the call with the receiver's type and
         # the shared pass binds it on that type (Site 2).
-        assert (run_calls[0].evidence_type == "ast_call_type_inferred" and run_calls[0].resolved_by == "receiver_type"), (
+        assert (run_calls[0].evidence_type == "ast_call" and run_calls[0].resolved_by == "receiver_type"), (
             f"Expected the shared typed bind, got '{run_calls[0].evidence_type}'"
         )
 

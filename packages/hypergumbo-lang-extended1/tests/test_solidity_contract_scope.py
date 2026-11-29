@@ -570,7 +570,7 @@ contract A {
 """ + self.CALLEES)
         g = _Graph(tmp_path)
         assert g.out("A.run") == ["B.other"]
-        assert g.edge("A.run", "B.other").evidence_type == "ast_call_type_inferred"
+        assert (g.edge("A.run", "B.other").evidence_type, g.edge("A.run", "B.other").resolved_by) == ("ast_call", "receiver_type")
 
     def test_local_variable_type_names_the_contract(self, tmp_path: Path) -> None:
         _write(tmp_path, "t.sol", """
@@ -631,7 +631,7 @@ contract A {
 """ + self.CALLEES)
         g = _Graph(tmp_path)
         assert g.out("A.run") == ["C", "C.other"]
-        assert g.edge("A.run", "C.other").evidence_type == "ast_call_type_inferred"
+        assert (g.edge("A.run", "C.other").evidence_type, g.edge("A.run", "C.other").resolved_by) == ("ast_call", "receiver_type")
 
     def test_conversion_to_a_type_in_another_file(self, tmp_path: Path) -> None:
         _write(tmp_path, "i.sol", """

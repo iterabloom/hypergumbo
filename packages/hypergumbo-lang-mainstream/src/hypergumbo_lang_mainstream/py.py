@@ -11908,7 +11908,7 @@ def _process_call(
             # fields are), so it misses Case 2f and lands here. Stamp
             # inherited_field_receiver + enclosing_class so the inherited_calls
             # Site-3 resolver walks the enclosing class's PARENTS for the field's
-            # type and resolves the method there (ast_call_inherited_field @0.80).
+            # type and resolves the method there (a receiver_type bind at 0.80).
             # Taint-safe: is_resolved stays False, dst is an unchanged external
             # unresolved id, the linker is the sole minter. Guards mirror the
             # Site-1 branch (each load-bearing): kind=="method" (dotted

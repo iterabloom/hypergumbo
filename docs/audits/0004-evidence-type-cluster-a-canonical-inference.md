@@ -75,29 +75,29 @@ verdicts:
       expect: exit_code:0
     rationale: "Cluster 28A inference pathway: Edge inferred from a call on an inherited member."
   - value: ast_call_inherited_field
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_call_inherited_field\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from access to an inherited field."
+      cmd: "grep -rn '\"ast_call_inherited_field\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=receiver_type. Producer was the inherited-calls linker. Removed from the registry."
   - value: ast_call_inherited_method
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_call_inherited_method\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from a call on an inherited method."
+      cmd: "grep -rn '\"ast_call_inherited_method\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=receiver_type (qualified where the call site names the type). Producer was the inherited-calls linker (its `uses` edge to the type carries no mark). Removed from the registry."
   - value: ast_call_static
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_call_static\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from a static (class-level) method call."
+      cmd: "grep -rn '\"ast_call_static\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=qualified. It had no producer. Removed from the registry."
   - value: ast_call_this
     verdict: CANONICAL
     fold_target: null
@@ -107,21 +107,21 @@ verdicts:
       expect: exit_code:0
     rationale: "Cluster 28A inference pathway: Edge inferred from a `this`/`self` receiver call."
   - value: ast_call_this_property
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_call_this_property\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from a `this.property` / `self.attr` resolved access."
+      cmd: "grep -rn '\"ast_call_this_property\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=own_type. It had no producer. Removed from the registry."
   - value: ast_call_type_inferred
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_call_type_inferred\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from a call site where the receiver type was inferred."
+      cmd: "grep -rn '\"ast_call_type_inferred\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=receiver_type. Producers were the inherited-calls linker, rust.py and solidity.py. Removed from the registry."
   - value: ast_cite
     verdict: CANONICAL
     fold_target: null
@@ -195,13 +195,13 @@ verdicts:
       expect: exit_code:0
     rationale: "Cluster 28A inference pathway: Edge inferred from a `this.prop` / `self.attr` reference."
   - value: ast_method_type_inferred
-    verdict: CANONICAL
-    fold_target: null
+    verdict: FOLD
+    fold_target: ast_call
     status: RESOLVED
     diagnostic_test:
-      cmd: "python3 -c 'from hypergumbo_core.evidence_types import EVIDENCE_TYPES; assert any(s.name == \"ast_method_type_inferred\" and s.axis == \"inference_pathway\" for s in EVIDENCE_TYPES)'"
-      expect: exit_code:0
-    rationale: "Cluster 28A inference pathway: Edge inferred from a method call with type-inferred receiver."
+      cmd: "grep -rn '\"ast_method_type_inferred\"' packages/*/src --include='*.py'"
+      expect: empty
+    rationale: "Was CANONICAL here. Audit 0030 found the value answers how the target was chosen, which is Edge.resolved_by, not the inference pathway; ADR-0064 open question 3 (ruled 2026-11-29) folds it. Fold: evidence_type=ast_call + resolved_by=receiver_type. Producer was js_ts.py. Removed from the registry."
   - value: ast_new
     verdict: CANONICAL
     fold_target: null

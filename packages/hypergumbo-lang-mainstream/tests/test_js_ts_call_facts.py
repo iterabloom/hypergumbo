@@ -282,7 +282,8 @@ def test_typed_receivers_bind_in_this_file_and_carry_their_type_otherwise(tmp_pa
         "src/remote.ts": "export class Remote { run() {} }\n",
     }, "C.go")
     bound = sorted((e.dst.split(":")[-2], e.evidence_type) for e in edges if e.is_resolved)
-    assert bound == [("Own.run", "ast_method_this_property"), ("Own.run", "ast_method_type_inferred")]
+    assert bound == [("Own.run", "ast_call"), ("Own.run", "ast_method_this_property")]
+    assert {e.resolved_by for e in edges if e.is_resolved} == {"receiver_type"}
     hints = sorted(
         (e.dst.split(":")[-2], e.meta.get("receiver_type_hint")) for e in edges if not e.is_resolved
     )
