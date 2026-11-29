@@ -34,3 +34,10 @@
   clock: 3  # f574
   nonce: f574  # f574
   message: "Owner ruling 2026-11-29 on ADR-0064 O3: fold the receiver-flavoured evidence_type values into ast_call plus the resolution mark, as recommended there: bands chosen so that a receiver_type or own_type bind loses no confidence and a name bind gains none. No stable id or hash input may change with it (not ruled)."  # f574
+- op: discuss  # 8ad0
+  at: '2026-11-29T11:12:32Z'  # 8ad0
+  by: agent  # 8ad0
+  actor: jgstern_agent  # 8ad0
+  clock: 4  # 8ad0
+  nonce: 8ad0  # 8ad0
+  message: "2026-11-29: seven of the fifteen receiver-flavoured evidence_type values are folded into ast_call (ADR-0064 open question 3, owner ruling \"X1\": fold only the labels whose confidence does not move). PR #2455.\n\nFOLDED (no longer registered, no source file emits them): ast_call_type_inferred, ast_method_type_inferred, ast_call_inherited_method, ast_call_inherited_field, ast_call_static, ast_call_this_property, ast_call_namespace. What they said is now Edge.resolved_by. Schema 0.23.0.\n\nMEASURED: 60 repositories mapped by the code before and after (596,076 nodes, 1,909,714 edges). 125,680 edges changed label. After rewriting the label on the before side: 0 node records, 0 edge records, 0 edge ids, 0 confidences differ. Solidity's 559 ast_call_inherited edges are unchanged.\n\nNOT FOLDED, STILL REGISTERED (eight): ast_method_this, ast_static_call, ast_call_this, ast_method_this_property (derived above ast_call's 0.85), ast_call_extension, ast_call_ufcs (derived at 0.80), ast_method_inferred (unresolved base 0.70 against ast_call's 0.40), ast_call_inherited (Solidity's analyzer states 0.90). Folding any of them moves a confidence, which the ruling excludes. They wait for WI-bakiv (a base per resolution mark, the owner's decision). This item stays open for them.\n\nNOT CHECKED: maps of repositories outside the 60; readers of evidence_type outside this repository."  # 8ad0
