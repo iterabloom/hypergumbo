@@ -1,0 +1,22 @@
+- op: create  # 8a50
+  at: '2026-11-29T01:23:26Z'  # 8a50
+  by: agent  # 8a50
+  actor: jgstern_agent  # 8a50
+  clock: 1  # 8a50
+  nonce: 8a50  # 8a50
+  data:  # 8a50
+    kind: work_item  # 8a50
+    title: "go: an import that only a go.mod replace directive or go.work maps into the tree is a library import"  # 8a50
+    status: todo_soft  # 8a50
+    priority: 4  # 8a50
+    parent:  # 8a50
+    tags:  # 8a50
+    - shared_call_resolution  # 8a50
+    - analysis_quality  # 8a50
+    - go  # 8a50
+    isbefore: []  # 8a50
+    duplicate_of: []  # 8a50
+    not_duplicate_of: []  # 8a50
+    pr_ref:  # 8a50
+    description: "STATEMENT\nAn import path that a go.mod `replace` directive or a go.work file maps to a directory of the analysed tree is bound to that directory.\n\nWHAT HAPPENS NOW (dev 7632a5dd7)\ngo.py reads the `module` line and the `require` block of every go.mod in the tree (PR #2448). It does not read `replace` (a module path served from a local directory, `replace example.com/x => ../x`) and does not read go.work. An import that only such a line maps into the tree is treated as a library import. Where the replaced module's own go.mod is in the tree and states the same path, the import is bound by that go.mod; the gap is a replace to a directory whose go.mod states another path, or a fork under another name.\n\nNOT MEASURED\nNo repository of the 51-repository set was seen to lose a call to this; none was searched for a replace line into the tree. A count on real trees comes before building it.\nResidual of the item that made every go.mod a module. Source: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 8a50
+    fields: {}  # 8a50

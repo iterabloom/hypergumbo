@@ -1,0 +1,22 @@
+- op: create  # cb03
+  at: '2026-11-29T01:23:39Z'  # cb03
+  by: agent  # cb03
+  actor: jgstern_agent  # cb03
+  clock: 1  # cb03
+  nonce: cb03  # cb03
+  data:  # cb03
+    kind: work_item  # cb03
+    title: "js: a built package entry whose source is not under src/ by the same path has no source entry (tsconfig outDir / rootDir not read)"  # cb03
+    status: todo_soft  # cb03
+    priority: 4  # cb03
+    parent:  # cb03
+    tags:  # cb03
+    - shared_call_resolution  # cb03
+    - analysis_quality  # cb03
+    - javascript  # cb03
+    isbefore: []  # cb03
+    duplicate_of: []  # cb03
+    not_duplicate_of: []  # cb03
+    pr_ref:  # cb03
+    description: "STATEMENT\nAn import of a workspace package by name names the package's source entry when the declared entry is build output absent from the tree and the source is not under src/ by the same relative path.\n\nWHAT HAPPENS NOW (dev 7632a5dd7)\njs_package_entry.package_entry probes the declared entry, then the declared entry's path with its first directory replaced by src (dist/node/index.js to src/node/index.<ext>; PR #2448), then index and src/index. Not read: a tsconfig outDir / rootDir pair that states the mapping exactly; a source root with another name (lib/, source/) or the package root itself for a nested entry (dist/node/index.js with node/index.ts beside package.json); conditional exports whose conditions name different build files (the first declared entry that maps wins).\n\nNOT MEASURED\nvite was the one tree of the 51 with this layout, and its 100 lost JavaScript calls are back. No tree was searched for a build entry whose source is elsewhere. A count comes before building it; tsconfig's outDir / rootDir is the exact answer where it exists.\nResidual of the built-entry item. Source: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # cb03
+    fields: {}  # cb03

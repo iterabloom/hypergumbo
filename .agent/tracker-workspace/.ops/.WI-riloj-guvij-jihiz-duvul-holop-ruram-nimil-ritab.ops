@@ -41,3 +41,10 @@
   clock: 4  # d890
   nonce: d890  # d890
   message: "Tried and withdrawn in batch 5e (PR #2438): the shared import step was widened to bind a call to an imported VARIABLE where the file declares no function of the name (`const writeFile = promisify(fs.writeFile)`; Clojure `(def pred (complement nil?))`). On knex it bound exactly this item's shape (12 calls), and test_io_taint_agreement::test_a_promisified_alias_is_answered_alike failed in the pre-PR run: the taint pass matched the bound `util/fs.js:writeFile` variable to the catalogued fs.writeFile by its FILE NAME (a taint-only sink) while io classified nothing. The rule now takes a macro and a multimethod and NOT a variable (the comment at inherited_calls._INVOKED_BY_NAME_KINDS). So this item's gap stands, and two things are owed before such a call can be bound: (1) the taint pass must not match a first-party symbol to a catalogue row by path text; (2) the passes that read call targets must follow a variable to the call that initialises it (`promisify(fs.writeFile)` -> fs.writeFile).\n"  # d890
+- op: discuss  # bfdb
+  at: '2026-11-29T01:29:34Z'  # bfdb
+  by: agent  # bfdb
+  actor: jgstern_agent  # bfdb
+  clock: 5  # bfdb
+  nonce: bfdb  # bfdb
+  message: "Counted at the end of the ADR-0064 rollout (51 repositories, PR #2448; blind judges on trees no pared pass had measured): of 15 lost TypeScript binds read, 8 had been right, and 7 of those 8 are this item's shape from the resolver's side, a call through an imported CONST that holds a function (nest: export const Get = createMappingDecorator(..), used as a decorator). On nest that is 164 calls that were marked import at the start plus about 230 that were marked name, on nest and vite together. The shared import step refuses a variable because of this item (the taint pass matches a bound variable to a catalogued function by its file name): fixing the alias question here is what lets the import step bind a const that holds a function."  # bfdb

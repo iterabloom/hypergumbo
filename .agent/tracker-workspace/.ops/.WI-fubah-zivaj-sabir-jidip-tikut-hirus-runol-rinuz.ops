@@ -20,3 +20,18 @@
     pr_ref:  # 3631
     description: "STATEMENT\nAn import of a workspace package by its package name names the package's source entry when the declared entry is build output that is not in the tree.\n\nWHAT HAPPENS NOW (dev b2a160f7e)\n`js_package_entry.package_entry` probes the declared entry (`exports[\".\"]`, `module`, `main`), then `index.<ext>`, then `src/index.<ext>`. vite declares `\".\" : \"./dist/node/index.js\"` and its source is `src/node/index.ts`: no entry is found, and `import { defineConfig } from 'vite'` in the repository's own playground configs is a library import.\n\nMEASURED (full 51-repository arm, 2026-11-28, vite)\nJavaScript: 101 resolved calls lost of 339, 100 of them `defineConfig` / `createServer` bound before to packages/vite/src/node/*.ts (right: 8 read). TypeScript callers on the same tree were not split out by this cause.\n\nNOT CHECKED\nBuild directories other than dist (build, lib, out, esm, cjs); a tsconfig `outDir` / `rootDir` that says the mapping exactly; conditional exports whose conditions name different build files.\nSource: ~/hypergumbo_lab_notebook/full_arm_11282026/NOTES.md."  # 3631
     fields: {}  # 3631
+- op: update  # 1ff2
+  at: '2026-11-29T01:29:34Z'  # 1ff2
+  by: agent  # 1ff2
+  actor: jgstern_agent  # 1ff2
+  clock: 2  # 1ff2
+  nonce: 1ff2  # 1ff2
+  set:  # 1ff2
+    status: done  # 1ff2
+- op: discuss  # 27cb
+  at: '2026-11-29T01:29:34Z'  # 27cb
+  by: agent  # 27cb
+  actor: jgstern_agent  # 27cb
+  clock: 3  # 27cb
+  nonce: 27cb  # 27cb
+  message: "Fixed in PR #2448 (dev 7632a5dd7). Root cause: package_entry probed the declared entry, index and src/index only; vite declares dist/node/index.js and its source is src/node/index.ts. Fix: when no declared entry is in the tree, the declared path with its first directory read as src is probed before the index fallbacks. Filed repro re-run on dev's head (vite; map full_arm_11282026/final/ts_vite.json): resolved JavaScript call-family edges 357 (339 at the start c71f73df8, 257 when filed); the 100 filed calls into packages/vite/src/node are all back (defineConfig 87, normalizePath 6, createServer 4, createServerModuleRunner 2, mergeConfig 1), marked import. Production-path tests in tests/test_js_package_entry.py. NOT asserted: a source root other than src/, tsconfig outDir / rootDir, conditional exports with different build files (residual WI-lozak)."  # 27cb
