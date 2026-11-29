@@ -18,3 +18,10 @@
     pr_ref:  # d3a1
     description: "C++: a using-declaration and the qualified spelling of the same type hash to different ids.\n\nREPRO: using std::string; void f(string s) vs void f(std::string s) give different stable ids. Not fixed under WI-palus. Found by PR 5 agent 4 (stable-id v17 branch, 2026-11-20) while building WI-palus (type names hashed through the file's imports): ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/palus/RESULTS.md section 6; repros in pr5/palus/residual_probe/."  # d3a1
     fields: {}  # d3a1
+- op: discuss  # fd3e
+  at: '2026-11-29T22:52:58Z'  # fd3e
+  by: agent  # fd3e
+  actor: jgstern_agent  # fd3e
+  clock: 2  # fd3e
+  nonce: fd3e  # fd3e
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C10 = YES, a parameter type spelled through a using-declaration hashes as its qualified name, on the same count-first condition as C9 (ask the owner again if over a thousand on the C++ trees)."  # fd3e

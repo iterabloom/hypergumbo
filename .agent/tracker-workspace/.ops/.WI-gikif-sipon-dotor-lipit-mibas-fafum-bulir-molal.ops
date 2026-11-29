@@ -47,3 +47,10 @@
   clock: 5  # 3eba
   nonce: 3eba  # 3eba
   message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: `tuple[()]` does not reproduce (as this item's 11-24 re-run found). `def a(x: tuple[()]) -> None` is hgstableid20 e39f30dbb6108d41, `def a(x: tuple) -> None` is e571744f3c7d6ab1, `def a(x: tuple[int]) -> None` is 1ba67ec014a43402: three distinct ids. STILL OPEN: the three parts of packet table A and the 60-character cut (table B; no ruling yet)."  # 3eba
+- op: discuss  # 9be2
+  at: '2026-11-29T22:52:59Z'  # 9be2
+  by: agent  # 9be2
+  actor: jgstern_agent  # 9be2
+  clock: 6  # 9be2
+  nonce: 9be2  # 9be2
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: the three small parts, and the 60-character cut (a longer signature is hashed whole), which moves poetry 38% of defs, meson 25%, fastapi 8%, django 1% as measured for the packet."  # 9be2

@@ -27,3 +27,10 @@
   clock: 2  # db3a
   nonce: db3a  # db3a
   message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: the Twig bullet (an include ending on `<unknown>`) no longer reproduces. Fixture a.twig: `{% extends 'base.twig' %}`, `{{ include('x.twig') }}`, `{{ func() }}`, `{% include 'y.twig' %}`. Edges today: extends -> twig:base.twig:0-0:module:external_symbol; includes -> x.twig module and -> y.twig module; no `<unknown>` destination. The packet's reader names commit fd092c621 (2026-11-19) (g3.md). STILL OPEN: the Handlebars name parts (packet table A) and the Blade scope part (the packet recommends declining it; no ruling yet).\nNOT CHECKED: `{{ func() }}` emits no edge in this fixture; whether it should is not this bullet."  # db3a
+- op: discuss  # bc2b
+  at: '2026-11-29T22:53:00Z'  # bc2b
+  by: agent  # bc2b
+  actor: jgstern_agent  # bc2b
+  clock: 3  # bc2b
+  nonce: bc2b  # bc2b
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: the Handlebars name parts, and the Blade control-flow scope (said to the owner before the ruling: 0 real instances found; it adds a label to every symbol under @if / @foreach)."  # bc2b
