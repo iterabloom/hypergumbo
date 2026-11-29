@@ -55,3 +55,21 @@
   clock: 6  # f032
   nonce: f032  # f032
   message: "PR 5 part shipped in PR #2304 (dev ca820c2cc, v17): Swift argument labels and static vs instance members are hashed. Live repro on dev: struct S { func move(to:); func move(by:); static func make(); func make() } -> 4 distinct ids (move f133126bd9347467 / ca783e0d6c520808, make d254cc361a6fff10 / e2e9b34a29685aa8), 0 tied. Item stays open for its residual parts outside PR 5. Evidence: pr5/lonoh/RESULTS.md."  # f032
+- op: update  # 70f2
+  at: '2026-11-29T22:42:01Z'  # 70f2
+  by: agent  # 70f2
+  actor: jgstern_agent  # 70f2
+  clock: 7  # 70f2
+  nonce: 70f2  # 70f2
+  set:  # 70f2
+    title: "swift: a dotted superclass (class D: Outer.Base) is read as its first segment"  # 70f2
+    description: "WHAT (rescoped 2026-11-29 on the owner's ruling; moves no id).\nA Swift superclass written with a dot is read as its first segment: `class Outer { class Base {} }` and `class D: Outer.Base {}` give D base_classes ['Outer'] and an extends edge D -> Outer. The class D extends is Outer.Base.\n\nREPRO (run 2026-11-29 on dev c11796ace): a.swift with the two lines above; `python -m hypergumbo_core run .`; the map has `extends a.swift:2-2:D:class -> a.swift:1-1:Outer:class` (0.95, inheritance linker) and no edge to Outer.Base.\n\nNOT A HASH INPUT: Swift's stable id has no base-class slot, so the fix moves no id.\n\nWHAT THIS ITEM NO LONGER HOLDS (see the 2026-11-29 note for the evidence of each): argument labels, generic constraints, static against instance (shipped in v16 and v17); the same-name-sibling shapes; calls on a function-local type; two same-named local types in two blocks of one function (that tie is WI-lijuv-bumor-lohob-nomat-mokof-pojus-nitum-ginan part 1, decision C1 of the stable-id packet).\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200)."  # 70f2
+  remove:  # 70f2
+    tags: [stable_id]  # 70f2
+- op: discuss  # e740
+  at: '2026-11-29T22:42:01Z'  # e740
+  by: agent  # e740
+  actor: jgstern_agent  # e740
+  clock: 8  # e740
+  nonce: e740  # e740
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nRESCOPED to the dotted-superclass bullet; title and description rewritten. What the old description held, and where each part stands (fixture lonoh/a.swift):\n- Argument labels, static against instance: shipped in PR #2304 (v17), recorded above on 11-20. Generic constraints and where-clauses: shipped in v16 (PR #2291).\n- Same-name siblings, today: two getters' local struct G 53ccfe292f3ae3e6 / 566d41c3275c3ddc; two inits' N 569872dbebd30183 / 888588af292b38bb; label-only overloads' M 2584f35e234c4c75 / 45505efb7c2d893a. All distinct.\n- \"A static call on a function-local type resolves by last-one-wins name\": no longer reproduces. T.p -> Loc.make of line 11 and T.q -> Loc.make of line 15 (0.85, resolved_by qualified); each binds its own function's type.\n- Two same-named local types in two BLOCKS of one function, and two closures: still tie. Fixing it moves ids; it is WI-lijuv-bumor-lohob-nomat-mokof-pojus-nitum-ginan part 1 and waits on decision C1 of the packet (does a branch arm become a scope label). Not re-run today; the packet's reader ran it on 63dfb968e (bump_packet_11292026/g4.md).\n- Dotted superclass: reproduces (the new description).\nOLD TITLE: \"swift: argument labels, generic constraints and static-vs-instance are not hashed; calls on a local type bind by name\".\nNOT CHECKED: a call to a local FUNCTION (the old bullet named it beside the local type); a method call on an instance of a function-local type."  # e740
