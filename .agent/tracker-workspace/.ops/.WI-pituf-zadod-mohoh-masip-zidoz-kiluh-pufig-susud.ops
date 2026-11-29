@@ -27,3 +27,18 @@
   clock: 2  # 9eb9
   nonce: 9eb9  # 9eb9
   message: "Owner ruling 2026-11-29: go with (b). A module that no modelled sys.path entry holds, that is not a standard-library module and not a declared dependency, is asked of the importer's ancestor directories, nearest first; measured on harbor and on this repository's own map and judged blind before it is kept."  # 9eb9
+- op: update  # 66b4
+  at: '2026-11-29T04:36:50Z'  # 66b4
+  by: agent  # 66b4
+  actor: jgstern_agent  # 66b4
+  clock: 3  # 66b4
+  nonce: 66b4  # 66b4
+  set:  # 66b4
+    status: done  # 66b4
+- op: discuss  # a31d
+  at: '2026-11-29T04:36:50Z'  # a31d
+  by: agent  # a31d
+  actor: jgstern_agent  # a31d
+  clock: 4  # a31d
+  nonce: a31d  # a31d
+  message: "Done in PR #2452 (dev c13fb62fd), the owner's ruling (b). py.py _ModuleFiles rule 5: a module that no modelled sys.path entry holds, whose top name is neither a standard-library module nor a dependency pyproject.toml declares, is asked of the importer's ancestor directories inside the repository, nearest first.\nRE-RUN AT DEV'S HEAD (c2585a3f0, 2026-11-29; harbor analysed again; o1_o4_11292026/compare_close.md): Python resolved calls 736 to 1,078: 342 gained, 0 lost, 0 retargeted (marked import 336 to 658, receiver_type 25 to 45); unresolved 2,528 to 2,177; 6 references edges are back. The item counted 350 lost (351 by key): 342 are back.\nSTILL UNRESOLVED ON HARBOR, 9 of the 351, none an ancestor case: 6 in tests/robot-cases/Group3-Upgrade/prepare.py, whose path entry is a command-line argument (sys.path.append(args.libpath)); 2 in tests/apitests/python/test_robot_account.py, an import of base that only testutils.py's sys.path.insert makes loadable (a path edit made by an imported module is not followed: filed apart); 1 retargeted call not read.\nMEASURED ON THE BRANCH (18 trees; compare_pr1.md): 558 new binds, 0 lost, 0 retargeted (harbor 342, python-dependency-injector 167, mitmproxy 44, meson 4, httpx 1; 0 on django, fastapi, flask-restful, poetry, h5py, zstd).\nJUDGED BLIND (an Opus judge, source only; judge/judgments_python.jsonl): 30 of 30 sampled new binds right, 10 of 10 controls right. This was the condition of (b): measured and judged before it is kept.\nTESTS: test_python_call_facts.py, four new (the ancestors are asked; not for a library, a declared dependency, or a module the path holds; end to end; a package under a test directory). Eight mutations red. Full suite 45,849 passed; typed self-map within the self-tree baselines.\nNOT ASSERTED: dependencies declared only in requirements.txt, setup.py or setup.cfg (the rule reads pyproject.toml); PYTHONPATH set by a Makefile or CI file is still not modelled."  # a31d
