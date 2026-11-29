@@ -19,3 +19,25 @@
     pr_ref:  # 5684
     description: "WHAT. Clojure's `.cljc` files are read once per platform. `(:require [metabase.util.log :as log])` in a `.cljc` file means log.clj on the JVM and log.cljs in ClojureScript. The Clojure adapter (ADR-0064 batch 5e, PR #2438) binds a namespace to a file only when one file declares it at the path the name implies, chosen by each platform's load order; for a `.cljc` caller of a namespace that exists as two files it binds neither.\n\nMEASURED: 207 lost edges on metabase's query processor + lib + util with this cause. A blind judge called the three sampled binds of the kind \"plausible, 1 other candidate\" (also a definition written once per platform inside ONE `.cljc` file under reader conditionals).\n\nDECISION OWED (owner): (a) bind both files' declarations (two edges: both are callees, one per build); (b) bind neither (today); (c) bind by a platform the run declares. The same question exists for any language with per-platform source sets (Kotlin multiplatform expect / actual, C #ifdef'd definitions).\n\nEXPECTED once decided: the 207 either bound twice or stay open with a stated reason."  # 5684
     fields: {}  # 5684
+- op: discuss  # 5763
+  at: '2026-11-29T12:03:53Z'  # 5763
+  by: agent  # 5763
+  actor: jgstern_agent  # 5763
+  clock: 2  # 5763
+  nonce: '5763'  # 5763
+  message: "OWNER RULING 2026-11-29: \"WI-pazil: a\". Option (a) as filed: bind both files' declarations (two edges: both are callees, one per build)."  # 5763
+- op: update  # 0d2e
+  at: '2026-11-29T15:07:23Z'  # 0d2e
+  by: agent  # 0d2e
+  actor: jgstern_agent  # 0d2e
+  clock: 3  # 0d2e
+  nonce: 0d2e  # 0d2e
+  set:  # 0d2e
+    status: done  # 0d2e
+- op: discuss  # 8c92
+  at: '2026-11-29T15:07:23Z'  # 8c92
+  by: agent  # 8c92
+  actor: jgstern_agent  # 8c92
+  clock: 4  # 8c92
+  nonce: 8c92  # 8c92
+  message: "Built as ruled ((a): bind both files' declarations), PR #2458. Mechanism: one table per build of a .cljc file (ImportScope.build_variants); the file's own table answers first; a call it does not bind is asked of each build's table.\n\nRE-RUN ON THE ITEM'S OWN TREE (the copy of metabase's lib + util + legacy_mbql that batch 5e measured, where this item counted 207 lost), before and after: 229 calls edges gained, 0 lost, 0 retargeted, 0 nodes changed. With metabase's src, query processor and bin: 465 gained in all, every caller a .cljc file; 443 targets in .clj files, 22 in .cljs; 419 macros; 19 call sites carry an edge per build.\nJUDGED: a blind Opus judge read 30 of the 236 edges gained on src and 6 controls aimed at a namesake: 30 of 30 right (18 in both builds, 11 ClojureScript only, 1 JVM only), 6 of 6 controls wrong.\nELSEWHERE: 60 repositories (596,076 nodes, 1,909,714 edges), no record differs. 18 mutations of the new code, 18 red.\n\nEXPECTED of this item was \"the 207 either bound twice or stay open with a stated reason\": 229 are bound (most once: the name exists in one platform's file, a macro of the .clj file that both builds use).\n\nNOT CLOSED BY THIS, stated in ADR-0064 and filed or noted: two definitions of one name inside ONE .cljc file (one per reader-conditional branch) still tie; a re-export that differs per build is not followed; a .cljs file's :require-macros lookup (noted on WI-kokak). Kotlin multiplatform expect / actual and C #ifdef definitions are the same question in other languages and are not built: the general statement is NOT asserted, the filed Clojure instance is."  # 8c92

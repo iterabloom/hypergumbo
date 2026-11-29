@@ -27,3 +27,10 @@
   clock: 2  # fe42
   nonce: fe42  # fe42
   message: "Seen downstream, 2026-11-29 (the dead-code sample of the downstream measurement; ~/hypergumbo_lab_notebook/downstream_11292026/cause_dead.txt): 4 of the 16 sampled functions that dead-code-maybe lists at the end of ADR-0064 and did not list at its start are zstd functions whose caller's edge was this item's (ZBUFFv07_freeDCtx and ZBUFFv04_createDCtx called from lib/legacy/zstd_legacy.h; ZSTD_cwksp_move and ZSTD_cwksp_check_available, defined in lib/compress/zstd_cwksp.h, called from zstd_compress.c). A blind judge found all four live. zstd has 360 such new candidates (91 old ones gone); how many of the 360 are this item's was not counted."  # fe42
+- op: discuss  # cd42
+  at: '2026-11-29T12:03:53Z'  # cd42
+  by: agent  # cd42
+  actor: jgstern_agent  # cd42
+  clock: 3  # cd42
+  nonce: cd42  # cd42
+  message: "OWNER RULING 2026-11-29: \"WI-motop: go\". Put with it: it is a full batch (it changes how every C++ call is asked; before/after runs and Opus judges), and an include that two repository files could answer (zstd's two mem.h) stays unbound."  # cd42

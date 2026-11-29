@@ -1,0 +1,21 @@
+- op: create  # 5a6a
+  at: '2026-11-29T15:07:23Z'  # 5a6a
+  by: agent  # 5a6a
+  actor: jgstern_agent  # 5a6a
+  clock: 1  # 5a6a
+  nonce: 5a6a  # 5a6a
+  data:  # 5a6a
+    kind: work_item  # 5a6a
+    title: "A call that means another declaration per build: the shapes not built (one .cljc file defining a name per branch, per-build re-exports, Kotlin expect / actual, C #if arms)"  # 5a6a
+    status: todo_hard  # 5a6a
+    priority: 3  # 5a6a
+    parent:  # 5a6a
+    tags:  # 5a6a
+    - shared_call_resolution  # 5a6a
+    - analysis_quality  # 5a6a
+    isbefore: []  # 5a6a
+    duplicate_of: []  # 5a6a
+    not_duplicate_of: []  # 5a6a
+    pr_ref:  # 5a6a
+    description: "WHAT\nThe owner ruled on 2026-11-29 (WI-pazil, option (a)) that a call which means another declaration in each build of its file is bound to each build's callee. That is built for a Clojure .cljc caller whose required namespace is one file per platform, or whose alias names another namespace per reader-conditional branch (ImportScope.build_variants). The same question is open in these shapes:\n\n1. Clojure: one name defined once per branch INSIDE one .cljc file (`#?(:clj (defn f ...) :cljs (defn f ...))`, or a deftype per platform). The file declares the name twice, so a call to it from another file is a tie and makes no edge. Seen by the batch 5e judge (a deftype declared once per platform in one .cljc file). A symbol does not record which branch it is declared in.\n2. Clojure: a re-export that differs per build is not followed (the linker follows a file that passes a name on by that file's own table, not by its builds).\n3. Kotlin multiplatform: an `expect` declaration and its `actual` per target source set.\n4. C and C++: one function defined under each arm of an #if (the stable id already tells the arms apart; the call binds one or ties).\n\nNOT MEASURED: how many calls each shape leaves open. Shape 1 on metabase: not counted.\n\nWHERE: core import_scope.py (build_variants), linkers/inherited_calls.py (_imported_callees), clojure.py (_tables). ADR-0064, \"A file compiled once per platform\".\n\nDONE WHEN: each shape is counted on a tree that has it, and bound per build or stated as a limit with its count."  # 5a6a
+    fields: {}  # 5a6a
