@@ -1,0 +1,37 @@
+Original commit body from fa05a57b4b02fdb97cb37ca749cb04cc31bc29ea:
+
+## What this is
+
+The owner ruled on ADR-0064's four open questions on 2026-11-29, each as the ADR recommended. This pull request builds the first and the fourth and records all four rulings in the ADR. The second (the resolution mark as a field of an edge) and the third (folding the receiver-flavoured evidence types) are ruled and not built here.
+
+## The two changes
+
+**The single-holder name step is off for Swift and Lua.** A call nothing else resolves was bound to the one declaration of the repository holding its name. Read blind, 12 of 15 such binds were right in each language, and Go was left off at the same score. The ruling: twelve of fifteen is a guess, and an unresolved call beats a guess. The step stays on for JavaScript / TypeScript, Rust and Kotlin.
+
+**A Python module no path entry holds is asked of the importer's ancestors.** An import that works only because of how the program is started (a runner setting `PYTHONPATH`, a script run from inside a directory that is also a package) named no file. Now, when no entry of the modelled `sys.path` holds the module and its top-level name is neither the standard library's nor a declared dependency's, the importer's own directory and each directory above it are asked, nearest first.
+
+## Measured (18 repositories: the 9 of the rollout's end pass that hold Swift or Python, and kong, pandoc-lua-engine, httpx, poetry, mitmproxy, meson, h5py, python-dependency-injector, django)
+
+| language | resolved before | resolved after | lost | on another target | new |
+|---|---|---|---|---|---|
+| Swift | 34,130 | 32,351 | 1,779 | 0 | 0 |
+| Lua | 3,655 | 3,244 | 411 | 0 | 0 |
+| Python | 72,393 | 72,951 | 0 | 0 | 558 |
+
+Every lost Swift and Lua edge was marked `name` (swift-nio 958, TCA 363, vapor 244, Alamofire 214; kong 411). No other language's edges differ; no node's stable id differs.
+
+Python's 558: harbor 342 (each a call the end pass had lost; 9 of those stay unresolved), python-dependency-injector 167, mitmproxy 44, meson 4, httpx 1; none on django, fastapi, flask-restful, poetry, h5py, zstd. 11 `references` edges are new.
+
+**Judged blind.** A judge given call and target only, not told how the pairs were made, read 30 of the new Python binds (one per importing directory and target file first) mixed with 10 binds that had not changed: 30 of 30 right, 10 of 10 right. For each the judge found how the repository starts that code (a Dockerfile's working directory, a `sys.path` edit in another file, a `conftest.py`, a README's run command); the rule reads none of these and agreed with all of them.
+
+## Tests
+
+Ten mutations each turn a test red: eight of the Python rule (ancestors never asked, farthest first, own directory only, asked although an entry holds the module, a standard-library name asked, a declared dependency asked, the manifest not handed over, the last segment checked in place of the top-level name) and one per switch. One existing Python test's fixture moved: its helper imported a sibling file, which the rule now binds.
+
+## Found on the way
+
+The unresolved counts did not rise when 2,190 name binds went. The single-holder linker's bind never marked its stub as superseded, so each such call was counted as resolved and as unresolved: about 14,600 calls on the end pass's 51 repositories. Recorded in the ADR; not changed here.
+
+## Not checked
+
+A repository where an undeclared library shares a name with a nearby file (`requirements.txt` and `setup.py` are not read: without a `pyproject.toml` only the standard-library screen applies). The 528 new Python binds outside the sample. The Swift and Lua binds that went were not judged again: the ruling was made on the earlier samples. The analyzers outside the shared pass that bind a name several declarations hold are filed, not changed.
