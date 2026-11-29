@@ -1,0 +1,31 @@
+Original commit body from e5dcc572984ab1f722b2487bc5d451957ae086b2:
+
+## What
+
+The Ruby, Lua, Swift and C++ analyzers each carry a list of the names their language's own library defines. An unresolved call of such a name on an untyped receiver goes out marked `stdlib_member_name`. Every list was written from memory, because the documentation sites were not on the network allowlist. They are now, and each list was compared with the reference it cites.
+
+## Changes
+
+- **Added**, the documented names the lists lacked: Ruby 13 core methods; Lua `jit.util`, three `ngx` functions and six cosocket methods; Swift 43 instance methods; C++ 26 public member functions.
+- **Kept and labelled** in the comments: names the reference lists only as deprecated or renamed (Lua's `gcinfo`, `string.gfind`, `table.getn`), and five names the pages read do not document (`newproxy`, `debug.setcstacklimit`, `ngx.process`, `ngx.errlog`, Swift's `appending`). Nothing was removed.
+- **Each comment now says** which pages were read and what the list leaves out on purpose.
+- **Three stale passages corrected**: the C++ module docstring ("emits no call edge": it emits an unresolved one), a C++ comment naming Swift and Lua as languages whose name step is on (off for both), and a Lua citation of a section the reference manual does not have.
+
+## Measured
+
+12 trees (4 C++, 4 Swift, 2 Lua, 1 Ruby, 1 C with C++; 458,929 edges), before against after:
+
+| | count |
+|---|---|
+| unresolved calls that gained the mark | 131 (Swift 92, C++ 39) |
+| any other node or edge difference | 0 |
+
+The names behind the 131: Swift `add` 50, `count` 17, `async` 19, and four others (6 calls); C++ `visit` 34 (binaryen), `max` 4, `min` 1.
+
+No bind changes: the name step is off for all four languages, so the lists only set the mark. If the step is ever turned on for C++, binaryen's 34 `visit` calls on untyped receivers would be refused; that is a measurement for that day.
+
+## Checked / not checked
+
+- Checked: the four analyzers' test files (562 pass), the pre-PR run, the full suite.
+- Not run: the typed self-map validations (no function was added or removed in the source tree).
+- Not checked: Elixir (its documentation host is not on the allowlist); the Tcl, Pascal and Robot lists, which decide binds and have their own tracker items.
