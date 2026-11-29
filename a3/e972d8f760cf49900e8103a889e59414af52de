@@ -1,0 +1,13 @@
+Original commit body from b45c90555cab196a1d1a3e8f623e3e46b230317c:
+
+Seventeen language documentation hosts join `ALLOWED_WEBSITES.md`. Approved by the owner on 2026-11-29; this is a governance file.
+
+**Why.** The shared call-resolution work wrote, per language, a list of library names and a scoping rule with no manual at hand. Each cites a reference nobody could open, and none has been checked against it.
+
+**Hosts.** docs.ruby-lang.org, www.lua.org, luajit.org, openresty.org, docs.swift.org, en.cppreference.com, ocaml.org, cran.r-project.org, testthat.r-lib.org, robotframework.org, www.erlang.org, clojure.org, clojurescript.org, hexdocs.pm, www.tcl-lang.org, www.freepascal.org, www.nasm.us.
+
+**Scope, as the file states it.** Reference and manual pages only, read-only GET. No interpreter, toolchain or package download. The host names were written from memory before any could be opened: one that redirects to an unlisted host is not followed, and goes back to the owner.
+
+**Not done by this.** The checks themselves. This opens the route.
+
+Addresses WI-dolut in part.
