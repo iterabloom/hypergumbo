@@ -1,0 +1,22 @@
+- op: create  # e756
+  at: '2026-11-29T07:49:16Z'  # e756
+  by: agent  # e756
+  actor: jgstern_agent  # e756
+  clock: 1  # e756
+  nonce: e756  # e756
+  data:  # e756
+    kind: work_item  # e756
+    title: "A resolved call edge's confidence follows what scoped its target (the resolution mark), not its evidence_type spelling"  # e756
+    status: todo_hard  # e756
+    priority: 3  # e756
+    parent:  # e756
+    tags:  # e756
+    - call_graph  # e756
+    - analysis_quality  # e756
+    - shared_call_resolution  # e756
+    isbefore: []  # e756
+    duplicate_of: []  # e756
+    not_duplicate_of: []  # e756
+    pr_ref:  # e756
+    description: "WHAT\nA resolved call edge's confidence is derived from its evidence_type's band (ADR-0039), not from what scoped the choice of\nits target (Edge.resolved_by). Two edges bound the same way can carry different confidences, and two bound differently\nthe same one. Decide a base per mark, and make the derivation read the mark.\n\nMEASURED 2026-11-29 on the 51 end maps of the shared-resolution work (fold_census.md in the lab notebook, o1_o4_11292026):\n- own_type binds: 7,270 at 0.95 (ast_method_this), 91 at 0.95 (ast_static_call), 6 at 0.90 (ast_call_this), 12,014 at 0.85\n  (ast_call), 7,209 at 0.85 (ast_call_direct), 19,720 at 0.90 (the inherited-call linker and Solidity).\n- receiver_type binds: 66,810 at 0.85 (ast_call_type_inferred), 10,581 at 0.80 (ast_call_inherited_field), 4,736 at 0.70\n  (ast_call_inherited_method), 580 at 0.85 (ast_call), 55 + 19 at 0.80 (ast_call_extension, ast_call_ufcs), 30 at 0.90\n  (ast_method_this_property).\n- name binds: 12,815 at 0.70, 3,053 at 0.85 and 3,162 at 0.85 (ast_call_direct): a name-only bind at the confidence of a\n  typed one.\n\nWHY IT IS ITS OWN ITEM\nThe owner ruled on 2026-11-29 (ADR-0064, open question 3, option \"X1\") that the fold of the receiver-flavoured\nevidence_type values moves no confidence. Eight of the fifteen values cannot be folded into ast_call under that rule,\nbecause ast_call's band tops at 0.85 or its unresolved base differs: ast_method_this, ast_static_call, ast_call_this,\nast_method_this_property (derived above 0.85), ast_call_extension, ast_call_ufcs (derived at 0.80), ast_method_inferred\n(unresolved, 0.70 against ast_call's 0.40), and Solidity's ast_call_inherited (an analyzer's explicit 0.90). They fold\nwhen this item gives the mark a base. WI-gilip stays open for them.\n\nWHAT IT NEEDS FROM THE OWNER\nThe base per mark. Reading recorded when the choice was put: own_type 0.95 and receiver_type 0.90 are the lowest that\ncost no edge anything; they raise about 12,600 edges that are ast_call today with those marks. Whether a name bind\nshould sit below 0.85 is the same decision. A base that moves an edge across a consumer threshold (CLI\nmin_edge_confidence 0.5, the magnet detector's 0.80) changes what consumers answer: measure dead-code-maybe and\nverify-claims on saved maps before and after (the method is in downstream_11292026/).\n\nWHERE (read 2026-11-29, verify on use)\nconfidence.py (derive_confidence, derive_resolved_confidence, _band, confidence_within_band), Edge.create,\nfinalize's re-derivation from the verdict, spec_validator's band check, confidence_sites.py (the literal_out_of_band\nrule), the evidence-type registry (base and unresolved base per value), scripts/generate-concept-axes.\n\nDONE WHEN\nEvery resolved call-family edge's confidence is a function of its mark (and its resolver score); the eight values above\nare folded; no source file under packages/*/src emits one."  # e756
+    fields: {}  # e756
