@@ -40,3 +40,10 @@
   clock: 4  # e20e
   nonce: e20e  # e20e
   message: "Batch 5f (PR #2442): the Tcl command-name rule (current namespace, `namespace import`, global), Pascal's unit scoping and NASM's local-label rule were written from memory; no manual was read (the documentation sites are not on the allowlist)."  # e20e
+- op: discuss  # edbf
+  at: '2026-11-29T12:03:53Z'  # edbf
+  by: agent  # edbf
+  actor: jgstern_agent  # edbf
+  clock: 5  # edbf
+  nonce: edbf  # edbf
+  message: "OWNER RULING 2026-11-29, verbatim: \"WI-dolut: I approve adding the language documentation sites to ALLOWED_WEBSITES.md\". The choice put was: the allowlist, or the lists generated from installed Ruby and Lua interpreters (which cover only those two). Next: the allowlist change (a governance file; the hosts are listed in the PR), then each screen and scoping rule this item's thread names is checked against its documentation."  # edbf
