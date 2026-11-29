@@ -45,7 +45,10 @@ Call-edge details:
   a name that several platform files define (``osdep-linux.c``,
   ``osdep-darwin.c``) is unresolved from a third file, because which one is
   linked is the build's knowledge. The mark says which step answered:
-  ``same_file``, ``import``, ``name``. Every site that turns a name into a
+  ``same_file``, ``import``, ``name``. A call these steps leave open goes
+  to the shared linkers with the file's table (``_c_file_table``): the
+  files its includes reach, where a header the C++ analyzer owns holds the
+  function. Every site that turns a name into a
   function asks there: a call, a pointer variable's held function, a
   callback argument, ``&f``, a dispatch-table entry. NOT READ: a ``static``
   spelled by a macro (``MEM_STATIC``), which is taken for a function other
@@ -150,6 +153,7 @@ from typing import TYPE_CHECKING, ClassVar, Collection, Iterator, Mapping, Named
 
 from hypergumbo_core import kept_work, resolved_by
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.module_sets import module_slot
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.own_file_first import declaration_in, declaration_meant, record_declaration
@@ -975,6 +979,31 @@ class _CNames:
             if declared:
                 return _NOTHING
         return _NOTHING
+
+
+def _c_file_table(reached: list[Path], repo_root: Path) -> ImportScope:
+    """The file's table for the shared linkers (ADR-0064), of FILES: every
+    repository file its includes reach (``IncludeClosure.reached``), each
+    brought in wholesale, as ``#include`` is textual.
+
+    What it is for: a call :class:`_CNames` left open. In a tree that holds
+    C++ files the C++ analyzer owns every header (``header_owner``), so the
+    ``static inline`` function of a header this file includes is a C++
+    symbol, which the registry of C symbols does not hold. The shared linker
+    asks the files of this table for the name and binds the ONE function it
+    finds, whichever of the two analyzers owns the file
+    (``type_visibility.callable_in_a_named_file``); two are the
+    alternatives the build picks from, and no bind. An include that several
+    repository files could answer reaches all of them, so such a name ties.
+
+    The analyzer's own steps run first and are not undone: a name no reached
+    C file defines but another ``.c`` file does is bound there by step 3
+    (``name``) before the linker is asked about a reached C++ header.
+    ``library_names_screened`` stays False: the name step is off for C."""
+    scope = ImportScope(module_kind=MODULES_ARE_FILES)
+    for path in reached:
+        scope.add_open_wildcard(path.relative_to(repo_root).as_posix())
+    return scope
 
 
 def _extract_edges(
@@ -2200,6 +2229,7 @@ class CAnalyzer(TreeSitterAnalyzer):
         # INV-zikul: one include graph per run, so each header is read once.
         self._include_closure = IncludeClosure(repo_root)
         self._function_facts = function_facts
+        import_scopes: dict[str, ImportScope] = {}
 
         for source_file, (analysis, import_aliases) in file_analyses.items():
             all_symbols.extend(analysis.symbols)
@@ -2212,6 +2242,9 @@ class CAnalyzer(TreeSitterAnalyzer):
             # anchored to it or, found by position, dropped.
             self._current_file_symbols = analysis.symbols
             self._table_symbols = []
+            import_scopes[rel_path] = _c_file_table(
+                self._include_closure.reached(source_file, source), repo_root,
+            )
             edges = self.extract_edges_from_file(
                 tree, source, source_file, rel_path,
                 analysis.symbol_by_name, global_symbols, run,
@@ -2266,6 +2299,7 @@ class CAnalyzer(TreeSitterAnalyzer):
             symbols=all_symbols,
             edges=all_edges,
             run=run,
+            import_scopes=import_scopes,
         )
 
 

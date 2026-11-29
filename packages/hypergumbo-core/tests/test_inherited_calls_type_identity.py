@@ -1735,3 +1735,82 @@ def test_a_build_reaches_a_declaration_invoked_by_name_that_is_no_function() -> 
     assert [e.dst for e in edges] == [macro.id, function.id]
     (edge,) = _ts_link([*both, caller], stub, _per_build(_build("src/log_x.ts"), _build("src/missing.ts")))
     assert edge.dst == both[1].id
+
+
+# --- a C file calls into a header the C++ analyzer owns ------------------------------
+
+
+def _c_family(language: str, name: str, path: str, lines: tuple[int, int] = (1, 5)) -> Symbol:
+    return Symbol(
+        id=f"{language}:{path}:{lines[0]}-{lines[1]}:{name}:function", name=name, kind="function",
+        language=language, path=path,
+        span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+    )
+
+
+def _c_link(symbols: list[Symbol], stub: Edge, scope: ImportScope) -> list[Edge]:
+    ctx = LinkerContext(repo_root=Path("/"), symbols=symbols, edges=[stub],
+                        import_scopes={"lib/a.c": scope})
+    return link_inherited_calls(ctx).edges
+
+
+def test_a_c_call_reaches_a_function_of_a_header_the_cpp_analyzer_owns() -> None:
+    """In a tree that holds C++ files every header is the C++ analyzer's, so
+    the ``static inline`` of a header a ``.c`` file includes is a C++ symbol,
+    and the C analyzer cannot bind it. The C file's table lists the files its
+    includes reach; the call is bound to the ONE function of the name in
+    them, whichever of the two analyzers owns the file. On zstd about 400
+    right edges were unresolved for want of this (9 of 10 read by a blind
+    judge)."""
+    wanted = _c_family("cpp", "MEM_read32", "lib/common/mem.h")
+    namesake = _c_family("cpp", "MEM_read32", "contrib/linux-kernel/mem.h")
+    caller = _c_family("c", "run", "lib/a.c", (10, 20))
+    stub = make_unresolved_edge("c", caller.id, "MEM_read32", 12, "test-pass", "test-run")
+    scope = _file_scope()
+    scope.add_open_wildcard("lib/common/mem.h")
+    for symbols in ([wanted, namesake, caller], [caller, namesake, wanted]):
+        (edge,) = _c_link(symbols, stub, scope)
+        assert (edge.dst, edge.edge_type, edge.resolved_by) == (wanted.id, "calls", "import")
+        assert edge.derived_from[0] == stub.id
+    # An include that two repository files could answer reaches both: a tie, no bind.
+    both = _file_scope()
+    both.add_open_wildcard("lib/common/mem.h")
+    both.add_open_wildcard("contrib/linux-kernel/mem.h")
+    assert _c_link([wanted, namesake, caller], stub, both) == []
+    # A header the includes do not reach is not asked.
+    assert _c_link([namesake, caller], stub, scope) == []
+
+
+def test_a_function_of_another_call_language_is_not_a_c_callee() -> None:
+    """A C file's includes reach C and C++ files, not everything: a Go
+    function in a file the table names is not what a C call means."""
+    foreign = _c_family("go", "helper", "lib/helper.h")
+    caller = _c_family("c", "run", "lib/a.c", (10, 20))
+    scope = _file_scope()
+    scope.add_open_wildcard("lib/helper.h")
+    stub = make_unresolved_edge("c", caller.id, "helper", 12, "test-pass", "test-run")
+    assert _c_link([foreign, caller], stub, scope) == []
+
+
+def test_a_cpp_bare_call_does_not_meet_the_statics_of_c_files() -> None:
+    """The other direction is not opened. A C++ bare name is looked up among
+    the functions of C++ by their declared names, with no include to scope
+    it; a ``static`` namesake in an unrelated ``.c`` file is not a candidate.
+    Measured with C and C++ joined: zstd's ``mem.h`` lost its calls to its own
+    ``MEM_readLE16`` to a tie with ``lib/legacy/zstd_v0*.c`` (146 C++ binds
+    lost on four trees, none gained)."""
+    def cpp(name: str, path: str, lines: tuple[int, int]) -> Symbol:
+        symbol = _c_family("cpp", name, path, lines)
+        symbol.qualified_name = name
+        return symbol
+
+    own = cpp("MEM_readLE16", "lib/common/mem.h", (1, 5))
+    caller = cpp("MEM_readLE32", "lib/common/mem.h", (10, 20))
+    static_namesake = _c_family("c", "MEM_readLE16", "lib/legacy/zstd_v01.c")
+    stub = make_unresolved_edge("cpp", caller.id, "MEM_readLE16", 12, "test-pass", "test-run")
+    for symbols in ([own, static_namesake, caller], [caller, static_namesake, own]):
+        ctx = LinkerContext(repo_root=Path("/"), symbols=symbols, edges=[stub],
+                            import_scopes={"lib/common/mem.h": ImportScope()})
+        (edge,) = link_inherited_calls(ctx).edges
+        assert edge.dst == own.id

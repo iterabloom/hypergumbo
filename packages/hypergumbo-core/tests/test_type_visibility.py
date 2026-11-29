@@ -482,3 +482,25 @@ def test_the_callers_own_directory_is_its_package_after_its_own_file() -> None:
     elsewhere.add_open_wildcard("legacy/")
     assert _how("Conn", None, elsewhere, conns, caller_path="cmd/main.go") == (["legacy/conn.go"], "import")
 
+
+
+def test_which_languages_share_one_language_for_calls() -> None:
+    """The JavaScript family binds calls as one language. C and C++ do NOT:
+    joined, a C++ bare name met the ``static`` namesakes of unrelated ``.c``
+    files and 146 C++ binds were lost on four trees (2026-11-29)."""
+    same = type_visibility.call_language
+    assert same("typescript") == same("javascript") == same("vue") == same("svelte")
+    for apart in ("c", "cpp", "cuda", "objc", "go", "rust", "python"):
+        assert same(apart) == apart
+
+
+def test_a_c_file_can_call_what_a_file_it_names_holds_under_the_cpp_label() -> None:
+    """In a tree with C++ files every header is the C++ analyzer's, so the
+    function of a header a ``.c`` file includes is labelled ``cpp``. That is
+    a fact about a file the C caller's table names; it does not run the
+    other way, and it joins no other pair."""
+    callable_ = type_visibility.callable_in_a_named_file
+    assert callable_("c", "c") and callable_("c", "cpp")
+    assert not callable_("cpp", "c")
+    assert callable_("cpp", "cpp") and callable_("vue", "typescript")
+    assert not callable_("c", "go") and not callable_("go", "cpp") and not callable_("c", "cuda")
