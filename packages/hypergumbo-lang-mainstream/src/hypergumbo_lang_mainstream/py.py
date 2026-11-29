@@ -41,7 +41,9 @@ Analysis proceeds in two passes for cross-file resolution:
 - Map every dotted module to the ONE file it names (``_ModuleFiles``: the
   importer's own ``sys.path`` directory and pytest's configured
   ``pythonpath`` first, then the source roots, every ``src`` directory and
-  the repository root; several files are a tie, none is a library). A file's
+  the repository root; several files are a tie, none is a library; a module
+  none of them holds, that is neither the standard library's nor a declared
+  dependency, is asked of the importer's own and ancestor directories). A file's
   calls look an import up there (``_ImportedFileResolver``), never by a
   dotted-suffix match over every module of the run (ADR-0064)
 - Hand each file's imports to the shared call resolution as a table of files
@@ -3682,6 +3684,21 @@ class _ModuleFiles:
        puts ``d`` at index ``n`` of that list (``insert(0, ..)`` before the
        script's own directory), ``sys.path.append(d)`` after every entry.
 
+    5. when NO entry above holds the module: the importer's own directory and
+       each directory above it up to the repository root, nearest first
+       (ADR-0064, open question 4, the owner's ruling of 2026-11-29). This
+       entry is not Python's: it stands for a path the files do not state. A
+       program started with ``PYTHONPATH`` set (harbor's API tests: a package
+       whose files ``import base``, their sibling), or a script run from
+       inside a directory that is also a package (``from utils.misc import
+       x`` under the script's directory) imports a neighbour by a name no
+       modelled entry gives. The evidence is that the file is there and
+       nothing else can answer; so a standard-library module and a
+       dependency the project declares (``py_deps``: the ``pyproject.toml``
+       tables; ``requirements.txt`` and ``setup.py`` are not read) are never
+       asked of it. The hazard that remains is an UNDECLARED library whose
+       name a nearby file shares.
+
     A module is the file the FIRST entry holding one gives, as Python takes
     it: in a directory entry ``d/m/__init__.py`` before ``d/m.py``. Only the
     roots entry can hold two files of one module name (two ``src``
@@ -3703,7 +3720,8 @@ class _ModuleFiles:
     The run-wide ``global_symbols`` registry (last file registered wins) is
     not read for a bind. Not modelled: ``sys.path`` changed by code the
     evaluator does not read (``_sys_path_edits``), ``.pth`` files,
-    ``PYTHONPATH``, ``setup.cfg`` / ``pytest.ini`` pytest settings.
+    ``PYTHONPATH`` itself (rule 5 answers for it without reading it),
+    ``setup.cfg`` / ``pytest.ini`` pytest settings.
     """
 
     def __init__(
@@ -3712,9 +3730,11 @@ class _ModuleFiles:
         repo_root: Path,
         source_roots: list[Path],
         module_to_file_id: dict[str, str],
+        declared_modules: frozenset[str] = frozenset(),
     ) -> None:
         self.analyses = analyses
         self.repo_root = repo_root
+        self._declared_modules = declared_modules
         self.module_of: dict[Path, str] = {}
         self._files_by_module: dict[str, list[Path]] = {}
         self._sys_dir: dict[Path, str | None] = {}
@@ -3811,13 +3831,39 @@ class _ModuleFiles:
                 found = list(self._files_by_module.get(module, ()))
             else:
                 assert directory is not None
-                found = [
-                    c for c in (directory / relative / "__init__.py", directory / relative.with_suffix(".py"))
-                    if c in self.analyses
-                ][:1]
+                found = self._in_directory(directory, relative)
             if found:
                 out.append(found)
+        if not out and self._started_from_outside(module):
+            for directory in self._ancestors(importer):
+                found = self._in_directory(directory, relative)
+                if found:
+                    return [found]
         return out
+
+    def _in_directory(self, directory: Path, relative: Path) -> list[Path]:
+        """The file a directory on the path gives for a module: the package
+        ``relative/__init__.py`` before the module ``relative.py``."""
+        return [
+            c for c in (directory / relative / "__init__.py", directory / relative.with_suffix(".py"))
+            if c in self.analyses
+        ][:1]
+
+    def _started_from_outside(self, module: str) -> bool:
+        """May ``module``, which no modelled entry holds, be a file near the
+        importer (the class docstring's last rule)? Not when its top-level
+        name is the standard library's or a dependency the project declares:
+        that module is installed, wherever a namesake file lies."""
+        top = module.split(".", 1)[0]
+        if top in self._declared_modules:
+            return False
+        from hypergumbo_core.io_boundary import load_catalog
+        return not load_catalog("python").is_stdlib_module(top)
+
+    def _ancestors(self, importer: Path) -> list[Path]:
+        """``importer``'s directory, then each directory above it up to the
+        repository root."""
+        return [d for d in importer.parents if d == self.repo_root or self.repo_root in d.parents]
 
     def file_for(self, module: str, importer: Path) -> Path | None:
         """The one file ``module`` names from ``importer``, or ``None`` (a
@@ -12460,8 +12506,14 @@ def analyze_python(
     # CALLS look a module up through ``_ModuleFiles`` (the exact file the
     # import names; ADR-0064), one resolver per importing file.
     resolver = SymbolResolver(global_symbols)
+    # The project's declared dependencies: read once, for the lookup (a
+    # declared module is never a neighbouring file) and for the boundary
+    # nodes' ``directness`` stamp below (WI-nunuj).
+    from hypergumbo_lang_mainstream.py_deps import parse_python_dependencies
+    py_manifest = parse_python_dependencies(repo_root)
     module_files = _ModuleFiles(
         file_analyses, repo_root, source_roots, module_to_file_id,
+        frozenset(py_manifest.entries),
     )
     call_resolvers: dict[Path, SymbolResolver] = {
         py_file: _ImportedFileResolver(module_files, py_file, resolver)
@@ -12689,12 +12741,9 @@ def analyze_python(
     run.files_skipped = files_skipped
     run.duration_ms = int((time.time() - start_time) * 1000)
 
-    # Parse pyproject.toml deps so boundary nodes get a ``directness``
-    # stamp (WI-nunuj). Every boundary node stays tier 3 (ADR-0041);
-    # an empty manifest → no entries → no stamp.
-    from hypergumbo_lang_mainstream.py_deps import parse_python_dependencies
-    py_manifest = parse_python_dependencies(repo_root)
-
+    # The pyproject.toml deps (``py_manifest``, read above) give boundary
+    # nodes a ``directness`` stamp (WI-nunuj). Every boundary node stays
+    # tier 3 (ADR-0041); an empty manifest → no entries → no stamp.
     return AnalysisResult(
         symbols=all_symbols,
         edges=all_edges,
