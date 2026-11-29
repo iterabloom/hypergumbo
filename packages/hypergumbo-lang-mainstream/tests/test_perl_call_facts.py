@@ -59,7 +59,7 @@ def _stub(edges: list[Edge], callee: str, line: int | None = None) -> dict:
 def _bound(edges: list[Edge], line: int) -> list[tuple[str, str, float]]:
     """(target id's name slot, mark, confidence) of each resolved call on ``line``."""
     return [
-        (e.dst.split(":")[-2], e.meta["resolved_by"], e.confidence)
+        (e.dst.split(":")[-2], e.resolved_by, e.confidence)
         for e in edges if e.is_resolved and e.line == line
     ]
 
@@ -185,7 +185,7 @@ def test_a_package_declared_in_two_files_is_the_callers_own_or_a_stub(tmp_path: 
         "qualifier": "Twin", "call_construct": "function", "module": "Twin",
     }
     own = [e for e in edges if e.is_resolved]
-    assert [(e.line, e.dst.split(":")[1], e.meta["resolved_by"]) for e in own] == [
+    assert [(e.line, e.dst.split(":")[1], e.resolved_by) for e in own] == [
         (4, "b/Twin.pm", "qualified"),
     ]
 

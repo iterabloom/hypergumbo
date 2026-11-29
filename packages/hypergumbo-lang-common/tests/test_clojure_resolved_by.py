@@ -28,6 +28,6 @@ def test_own_namespace_route_and_an_unrequired_name(tmp_path: Path) -> None:
     )
     (tmp_path / "main.clj").write_text("(ns main)\n(defn run [] (helper 1))\n")
     result = analyze_clojure(tmp_path)
-    assert _edge(result, "local-a", "local-b").meta["resolved_by"] == "same_module"
+    assert _edge(result, "local-a", "local-b").resolved_by == "same_module"
     stub = _edge(result, "run", "helper")
-    assert not stub.is_resolved and "resolved_by" not in stub.meta
+    assert not stub.is_resolved and stub.resolved_by is None

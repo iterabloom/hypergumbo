@@ -23,9 +23,9 @@ def test_each_route_states_its_mark_and_a_miss_is_unmarked(tmp_path: Path) -> No
         e.dst.split(":")[-2]: e for e in result.edges
         if e.edge_type == "calls"
     }
-    assert by_dst["helper"].meta["resolved_by"] == "same_file"
-    assert by_dst["kern"].meta["resolved_by"] == "same_file"
-    assert by_dst["far_fn"].meta["resolved_by"] == "name"
+    assert by_dst["helper"].resolved_by == "same_file"
+    assert by_dst["kern"].resolved_by == "same_file"
+    assert by_dst["far_fn"].resolved_by == "name"
     unresolved = [e for e in result.edges if e.edge_type == "calls" and not e.is_resolved]
     assert unresolved
-    assert all("resolved_by" not in (e.meta or {}) for e in unresolved)
+    assert all(e.resolved_by is None for e in unresolved)

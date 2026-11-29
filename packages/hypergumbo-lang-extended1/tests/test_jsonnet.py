@@ -375,6 +375,6 @@ class TestJsonnetResolvedBy:
         result = analyze_jsonnet(tmp_path)
         calls = {e.dst.split(":")[-2]: e for e in result.edges if e.edge_type == "calls"}
         assert calls["helper"].confidence == 1.0
-        assert calls["helper"].meta["resolved_by"] == "name"
+        assert calls["helper"].resolved_by == "name"
         assert calls["missing"].confidence == 0.6
-        assert "resolved_by" not in (calls["missing"].meta or {})
+        assert calls["missing"].resolved_by is None

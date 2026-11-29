@@ -966,15 +966,15 @@ public class go {
         }
         # this.validate() and a bare check(): the key is built from the
         # enclosing class.
-        assert calls["Acct.validate"].meta["resolved_by"] == "own_type"
-        assert calls["Acct.check"].meta["resolved_by"] == "own_type"
+        assert calls["Acct.validate"].resolved_by == "own_type"
+        assert calls["Acct.check"].resolved_by == "own_type"
         # Helper.run(): the call site names the owner.
-        assert calls["Helper.run"].meta["resolved_by"] == "qualified"
+        assert calls["Helper.run"].resolved_by == "qualified"
         # new Helper(): the class is found by its name.
-        assert calls["Helper.Helper"].meta["resolved_by"] == "name"
+        assert calls["Helper.Helper"].resolved_by == "name"
         # h.go(): ``h.go`` is no key, the short name ``go`` hits a class.
-        assert calls["go"].meta["resolved_by"] == "name"
+        assert calls["go"].resolved_by == "name"
         # Missing.thing(): no target, no mark.
         missing = calls["Missing.thing"]
         assert missing.confidence == 0.6
-        assert "resolved_by" not in (missing.meta or {})
+        assert missing.resolved_by is None

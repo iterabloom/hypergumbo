@@ -18,4 +18,4 @@ def test_resolver_route_is_name(tmp_path: Path) -> None:
         if e.edge_type == "calls" and ":run:" in e.src and ":helper:" in e.dst
     ]
     assert len(found) == 1
-    assert found[0].meta["resolved_by"] == "name"
+    assert found[0].resolved_by == "name"

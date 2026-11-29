@@ -80,7 +80,7 @@ def _facts(edge: Edge) -> dict[str, Any]:
 def _bound(edge: Edge) -> tuple[str, str]:
     """(target's name, mark) of a call the analyzer bound itself."""
     assert edge.is_resolved, (edge.dst, edge.meta)
-    return edge.dst.split(":")[-2], (edge.meta or {})["resolved_by"]
+    return edge.dst.split(":")[-2], edge.resolved_by
 
 
 def _line(edges: list[Edge], line: int) -> Edge:

@@ -517,36 +517,29 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "CLASS of a field_chain receiver, which one value cannot "
                 "carry (WI-daruz). Disambiguates ``ast_call`` + "
                 "``call_construct=method`` edges."),
-    MetaKeySpec("resolved_by", AXIS_EDGE_META,
-                "What scoped the choice of a call-family edge's in-repository "
-                "target: why this declaration and not another of the same "
-                "name ('receiver_type', 'import', 'same_file', 'name', ...). "
-                "The values and the rule for choosing one are DECLARED in "
-                "``hypergumbo_core.resolved_by``; ``Edge.create`` refuses any "
-                "other. Present on a call-family edge if and only if "
-                "``Edge.is_resolved`` is true: every creation site passes it "
-                "and finalize's edge-resolution verdict removes it from an "
-                "edge that leaves the repository. It is not a grade "
-                "(``confidence``), not a candidate count (derivable from the "
-                "nodes) and not the receiver's shape (``receiver``). PER CALL "
-                "SITE: two calls from one function to one target can be bound "
-                "on different evidence. Nothing reads it to decide anything "
-                "yet; it is counted (audit-findings 0030). The older partial "
-                "spellings of the same fact -- receiver-flavoured "
-                "``evidence_type`` values, ``resolution_quality``, the outcome "
-                "half of ``receiver`` -- are still written and fold into this "
-                "key language by language. ``disambiguation_fallback`` is a "
-                "different fact (a pick among candidates was made) and stays.",
+    # ``resolved_by`` itself is a FIELD of ``Edge`` (ADR-0064, open question 2;
+    # a key named like a field of its own dataclass is refused by
+    # ``test_no_meta_key_collides_with_typed_field``). Its companion stays a
+    # key, hand-declared because the field is not in this registry for
+    # ``_per_call_site_values_specs`` to derive it from.
+    MetaKeySpec("resolved_by_values", AXIS_EDGE_META,
+                "Every distinct ``Edge.resolved_by`` among the call sites that "
+                "collapsed into this edge, sorted, capped at "
+                "``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` "
+                "ONLY when the sites disagreed, in which case the edge's "
+                "``resolved_by`` is null: one site's value would be stated of "
+                "the whole relationship (INV-vukiv). A site that carried no "
+                "mark is listed as ``null``, sorted first and never capped "
+                "away (INV-rajak). Absence of this key means every collapsed "
+                "site agreed.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
-                per_call_site=True,
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note=(
-                    "Sole writer: ir.Edge.create, from its resolved_by= "
-                    "argument, at the moment the edge is built. Nothing "
-                    "rewrites it. finalize._drop_resolution_mark REMOVES it "
-                    "from an edge whose verdict is unresolved, and "
-                    "ir.deduplicate_edges moves disagreeing sites' values "
-                    "to resolved_by_values (the per-call-site rule).")),
+                    "Sole writer: ir._absorb_call_site, at every collapse "
+                    "site (deduplicate_edges, apply_external_id_remap and the "
+                    "merge pass, which route through the same function). "
+                    "finalize._drop_resolution_mark REMOVES it from an edge "
+                    "whose verdict is unresolved.")),
     MetaKeySpec("resolution_quality", AXIS_EDGE_META,
                 "Pathway-quality label on ``ast_call`` edges "
                 "(e.g. 'recovery', 'ambiguous'), ORTHOGONAL to "

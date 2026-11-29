@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each PHP call route stamps what scoped its choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture line per route,
 through the whole pipeline (ADR-0064: the analyzer binds only the first two
 itself; the inherited-calls linker binds the rest through the file's table):

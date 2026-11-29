@@ -16,6 +16,6 @@ def test_resolver_route_is_name(tmp_path: Path) -> None:
     resolved = [e for e in calls if ":helper:" in e.dst]
     external = [e for e in calls if ":missingFn:" in e.dst]
     assert len(resolved) == 1 and len(external) == 1
-    assert resolved[0].meta["resolved_by"] == "name"
+    assert resolved[0].resolved_by == "name"
     assert not external[0].is_resolved
-    assert "resolved_by" not in (external[0].meta or {})
+    assert external[0].resolved_by is None

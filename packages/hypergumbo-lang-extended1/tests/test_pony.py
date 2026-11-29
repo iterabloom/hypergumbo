@@ -565,7 +565,7 @@ class Counter
 """)
         result = analyze_pony(tmp_path)
         marks = {
-            e.dst.split(":")[-2]: (e.meta or {}).get("resolved_by")
+            e.dst.split(":")[-2]: e.resolved_by
             for e in result.edges if e.edge_type == "calls"
         }
         # A bare helper() is a member of the enclosing actor.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """PowerShell call routes stamp what scoped their choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`): every
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`): every
 resolved command is the resolver's own value, ``name`` for a unique function,
 in this file or another.
 """
@@ -27,7 +27,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
         and e.dst.split(":")[-2] == dst_name
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_powershell(tmp_path: Path) -> None:

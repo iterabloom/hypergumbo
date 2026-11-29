@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each Python call route stamps what scoped its choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. ``_process_call`` has one
 resolved ``calls`` and one ``instantiates`` creation site, fed by every route
 below; each fixture line pins the value its route carries to the site:
@@ -113,7 +113,7 @@ def _mark(
         and e.dst.split(":")[-2] == dst_name and "main.py" in e.src
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges if "main.py" in e.src]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_every_route_of_one_file(tmp_path: Path) -> None:

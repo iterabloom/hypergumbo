@@ -135,7 +135,7 @@ def test_resolved_by_names_each_step_of_the_lookup(tmp_path: Path) -> None:
     (tmp_path / "main.tcl").write_text(_SOURCE)
     result = analyze_tcl(tmp_path)
     mark = {
-        e.line: (e.meta or {}).get("resolved_by")
+        e.line: e.resolved_by
         for e in result.edges if e.edge_type == "calls"
     }
     assert mark[6] == "same_module"    # helper inside util: util::helper

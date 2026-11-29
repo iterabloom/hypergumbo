@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""``Edge.meta["resolved_by"]``: one declared mark for what scoped a call target's choice (audit 0030).
+"""``Edge.resolved_by``: one declared mark for what scoped a call target's choice (audit 0030).
 
 What is pinned here: the vocabulary is closed, ``Edge.create`` is the one
 writer and refuses what the axiom excludes, a shared-resolver lookup maps to
@@ -9,6 +9,7 @@ is resolved.
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from hypergumbo_core.axis_meta_keys import (
 from hypergumbo_core.finalize import FinalizeContext, _finalize_edge_resolution
 from hypergumbo_core.ir import Edge, Span, Symbol, deduplicate_edges
 from hypergumbo_core.limits import Limits
+from hypergumbo_core.multi_value_field_axis import _known_axes
 from hypergumbo_core.pass_metadata import PassMetadataLookup
 from hypergumbo_core.symbol_resolution import (
     MATCH_AMBIGUOUS,
@@ -79,7 +81,9 @@ def test_every_value_states_its_evidence() -> None:
 def test_the_constants_are_the_declared_values() -> None:
     constants = {
         getattr(resolved_by, name) for name in dir(resolved_by)
-        if name.isupper() and name not in ("RESOLVED_BY_KEY", "RESOLVED_BY_VALUES")
+        if name.isupper() and name not in (
+            "RESOLVED_BY_KEY", "RESOLVED_BY_VALUES", "RESOLVED_BY_VALUES_KEY", "FIELD_DESCRIPTION",
+        )
     }
     assert constants == set(resolved_by.RESOLVED_BY_VALUES)
 
@@ -97,26 +101,69 @@ def test_require_declared() -> None:
         resolved_by.require_declared("typed_receiver")
 
 
-def test_the_key_is_registered_per_call_site_on_the_call_family() -> None:
-    spec = find_meta_key(resolved_by.RESOLVED_BY_KEY)
+def test_the_mark_is_a_field_and_only_its_companion_is_a_registered_key() -> None:
+    """A registry entry named like a field of its own dataclass is an
+    unfinished promotion; the companion is the one key, on the call family,
+    and is not itself per-call-site (it already is the site-wise answer)."""
+    assert resolved_by.RESOLVED_BY_KEY in {f.name for f in dataclasses.fields(Edge)}
+    assert find_meta_key(resolved_by.RESOLVED_BY_KEY) is None
+    assert resolved_by.RESOLVED_BY_KEY not in per_call_site_keys()
+    spec = find_meta_key(resolved_by.RESOLVED_BY_VALUES_KEY)
     assert spec is not None
     assert spec.applicable_edge_types == call_family_edge_types()
-    assert resolved_by.RESOLVED_BY_KEY in per_call_site_keys()
+    assert resolved_by.RESOLVED_BY_VALUES_KEY not in per_call_site_keys()
+
+
+def test_the_axis_of_the_field_is_the_declared_vocabulary() -> None:
+    assert resolved_by.all_resolved_by_names() == frozenset(resolved_by.RESOLVED_BY_VALUES)
+    assert _known_axes()["resolved-by"]() == resolved_by.all_resolved_by_names()
 
 
 # --- Edge.create is the one writer -------------------------------------------
 
 
-def test_create_stores_the_mark_in_meta_beside_the_producers_keys() -> None:
+def test_create_sets_the_field_and_leaves_the_producers_meta_alone() -> None:
     meta = {"call_construct": "method"}
     edge = _edge(resolved_by=resolved_by.RECEIVER_TYPE, meta=meta)
-    assert edge.meta == {"call_construct": "method", "resolved_by": "receiver_type"}
-    assert meta == {"call_construct": "method"}, "the producer's dict is not mutated"
+    assert edge.resolved_by == "receiver_type"
+    assert edge.meta is meta and meta == {"call_construct": "method"}
 
 
 def test_create_accepts_the_mark_on_a_constructor_edge() -> None:
     edge = _edge(edge_type="instantiates", resolved_by=resolved_by.IMPORT)
-    assert edge.meta == {"resolved_by": "import"}
+    assert edge.resolved_by == "import" and edge.meta is None
+
+
+def test_a_meta_dict_that_carries_the_mark_is_refused() -> None:
+    """The mark has one home. A producer that still writes the key would
+    otherwise leave the field empty and the JSON form looking right."""
+    with pytest.raises(ValueError, match="field of Edge"):
+        _edge(meta={"resolved_by": "import"})
+    with pytest.raises(ValueError, match="field of Edge"):
+        _edge(resolved_by=resolved_by.NAME, meta={"resolved_by": "import"})
+
+
+# --- the JSON form is what it was while the mark was a meta key ------------------
+
+
+def test_the_dict_form_writes_the_field_inside_meta() -> None:
+    edge = _edge(resolved_by=resolved_by.IMPORT, meta={"call_construct": "method"})
+    assert edge.to_dict()["meta"] == {
+        "evidence_type": "ast_call_direct", "evidence_lang": "go",
+        "call_construct": "method", "resolved_by": "import",
+    }
+    assert "resolved_by" not in edge.to_dict()
+    assert "resolved_by" not in _edge().to_dict()["meta"]
+
+
+def test_the_dict_form_round_trips_and_the_loaded_meta_does_not_hold_the_key() -> None:
+    edge = _edge(resolved_by=resolved_by.IMPORT, meta={"call_construct": "method"})
+    loaded = Edge.from_dict(edge.to_dict())
+    assert loaded.resolved_by == "import"
+    assert "resolved_by" not in (loaded.meta or {})
+    assert loaded.to_dict() == edge.to_dict()
+    unmarked = Edge.from_dict(_edge().to_dict())
+    assert unmarked.resolved_by is None and unmarked.to_dict() == _edge().to_dict()
 
 
 def test_create_without_the_mark_writes_nothing() -> None:
@@ -196,7 +243,7 @@ def test_finalize_keeps_the_mark_on_an_in_repository_target(tmp_path: Path) -> N
     edge = _edge(resolved_by=resolved_by.SAME_FILE)
     _finalize(tmp_path, [_symbol(DST, "function")], [edge])
     assert edge.is_resolved is True
-    assert edge.meta == {"resolved_by": "same_file"}
+    assert edge.resolved_by == "same_file" and edge.meta is None
 
 
 def test_finalize_removes_the_mark_from_an_edge_that_leaves_the_repository(tmp_path: Path) -> None:
@@ -205,8 +252,8 @@ def test_finalize_removes_the_mark_from_an_edge_that_leaves_the_repository(tmp_p
     only_mark = _edge(dst=EXTERNAL, line=2, resolved_by=resolved_by.NAME)
     _finalize(tmp_path, [_symbol(EXTERNAL, "external_symbol")], [edge, only_mark])
     assert edge.is_resolved is False
-    assert edge.meta == {"call_construct": "method"}
-    assert only_mark.meta is None
+    assert edge.resolved_by is None and edge.meta is shared
+    assert only_mark.resolved_by is None and only_mark.meta is None
 
 
 def test_finalize_removes_a_collapsed_edges_values_too(tmp_path: Path) -> None:
@@ -215,8 +262,8 @@ def test_finalize_removes_a_collapsed_edges_values_too(tmp_path: Path) -> None:
     (kept,) = deduplicate_edges([first, second])
     assert kept.meta is not None and "resolved_by_values" in kept.meta
     _finalize(tmp_path, [], [kept])
-    assert "resolved_by" not in (kept.meta or {})
-    assert "resolved_by_values" not in (kept.meta or {})
+    assert kept.resolved_by is None
+    assert kept.meta == {"call_lines": [1, 2]}
 
 
 def test_finalize_leaves_an_unmarked_unresolved_edge_alone(tmp_path: Path) -> None:
@@ -234,7 +281,8 @@ def test_sites_that_agree_keep_the_singular_mark() -> None:
         _edge(line=1, resolved_by=resolved_by.IMPORT),
         _edge(line=2, resolved_by=resolved_by.IMPORT),
     ])
-    assert kept.meta is not None and kept.meta["resolved_by"] == "import"
+    assert kept.resolved_by == "import"
+    assert kept.meta == {"call_lines": [1, 2]}
 
 
 def test_sites_that_disagree_list_both_and_drop_the_singular() -> None:
@@ -242,6 +290,28 @@ def test_sites_that_disagree_list_both_and_drop_the_singular() -> None:
         _edge(line=1, resolved_by=resolved_by.RECEIVER_TYPE),
         _edge(line=2, resolved_by=resolved_by.NAME),
     ])
-    assert kept.meta is not None
-    assert "resolved_by" not in kept.meta
-    assert kept.meta["resolved_by_values"] == ["name", "receiver_type"]
+    assert kept.resolved_by is None
+    assert kept.meta == {"call_lines": [1, 2], "resolved_by_values": ["name", "receiver_type"]}
+    assert "resolved_by" not in kept.to_dict()["meta"]
+
+
+def test_a_site_with_no_mark_is_a_disagreement_listed_as_none() -> None:
+    """Adopting the one site that has a mark would state it of a site that
+    never claimed it (INV-rajak, the rule every per-call-site fact follows)."""
+    (kept,) = deduplicate_edges([_edge(line=1, resolved_by=resolved_by.IMPORT), _edge(line=2)])
+    assert kept.resolved_by is None
+    assert kept.meta is not None and kept.meta["resolved_by_values"] == [None, "import"]
+
+
+def test_a_collapsed_edge_absorbs_a_third_site_and_never_regains_the_field() -> None:
+    (two,) = deduplicate_edges([
+        _edge(line=1, resolved_by=resolved_by.RECEIVER_TYPE),
+        _edge(line=2, resolved_by=resolved_by.NAME),
+    ])
+    (three,) = deduplicate_edges([two, _edge(line=3, resolved_by=resolved_by.NAME)])
+    assert three.resolved_by is None
+    assert three.meta is not None and three.meta["resolved_by_values"] == ["name", "receiver_type"]
+    (other_way,) = deduplicate_edges([_edge(line=3, resolved_by=resolved_by.IMPORT), two])
+    assert other_way.resolved_by is None
+    assert other_way.meta is not None
+    assert other_way.meta["resolved_by_values"] == ["import", "name", "receiver_type"]

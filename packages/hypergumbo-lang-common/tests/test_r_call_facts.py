@@ -102,7 +102,7 @@ def test_a_function_defined_in_the_enclosing_function_is_lexical(tmp_path: Path)
         "other <- function() { inner <- function() 2 }\n"
     )})
     edge = _one(_calls(result, "outer"), "inner")
-    assert edge.meta["resolved_by"] == "lexical_scope"
+    assert edge.resolved_by == "lexical_scope"
     assert edge.dst.split(":")[-3] == "3-3"
 
 
@@ -114,7 +114,7 @@ def test_a_call_inside_an_inner_function_sees_its_definers_functions(tmp_path: P
         "  helper <- function() 1\n  run()\n}\n"
     )})
     edge = _one(_calls(result, "run"), "helper")
-    assert edge.meta["resolved_by"] == "lexical_scope"
+    assert edge.resolved_by == "lexical_scope"
 
 
 def test_two_definitions_where_the_inner_function_runs_later_are_undecided(
@@ -144,7 +144,7 @@ def test_a_parameter_or_local_value_of_the_name_is_reported_not_bound(tmp_path: 
     )})
     for caller, callee in (("uses_param", "cb"), ("uses_local", "f"), ("uses_loop", "g")):
         assert _facts(_one(_calls(result, caller), callee)) == {}
-    assert _one(_calls(result, "rebinds"), "x").meta["resolved_by"] == "same_file"
+    assert _one(_calls(result, "rebinds"), "x").resolved_by == "same_file"
 
 
 def test_the_callers_own_file_is_asked_before_its_package(tmp_path: Path) -> None:
@@ -158,10 +158,10 @@ def test_the_callers_own_file_is_asked_before_its_package(tmp_path: Path) -> Non
     })
     calls = _calls(result, "api")
     own = _one(calls, "helper")
-    assert own.meta["resolved_by"] == "same_file"
+    assert own.resolved_by == "same_file"
     assert _target(result, own) == ("pkgA/R/a.R", "helper")
     package = _one(calls, "sibling")
-    assert package.meta["resolved_by"] == "same_module"
+    assert package.resolved_by == "same_module"
     assert _target(result, package) == ("pkgA/R/b.R", "sibling")
 
 
@@ -178,7 +178,7 @@ def test_a_definition_inside_an_anonymous_function_is_not_the_files(tmp_path: Pa
         "pkgA/R/b.R": "other <- function() func()\n",
     })
     inside = [e for e in result.edges if e.edge_type == "calls" and e.line == 3]
-    assert [e.meta["resolved_by"] for e in inside] == ["lexical_scope"]
+    assert [e.resolved_by for e in inside] == ["lexical_scope"]
     assert _facts(_one(_calls(result, "caller"), "func")) == {}
     assert _facts(_one(_calls(result, "other"), "func")) == {}
 
@@ -202,7 +202,7 @@ def test_a_package_files_redefinition_binds_the_last(tmp_path: Path) -> None:
     text = "run <- function() 1\ncaller <- function() run()\nrun <- function() 2\n"
     result = _analyze(tmp_path, {**_PKG, "pkgA/R/a.R": text, "script.R": text})
     in_package = _one(_calls(result, "caller", "pkgA/R/a.R"), "run")
-    assert in_package.meta["resolved_by"] == "same_file"
+    assert in_package.resolved_by == "same_file"
     assert in_package.dst.split(":")[-3] == "3-3"
     assert _facts(_one(_calls(result, "caller", "script.R"), "run")) == {}
 
@@ -219,7 +219,7 @@ def test_a_call_at_the_top_of_a_script_sees_what_is_defined_above_it(tmp_path: P
         key=lambda e: e.line,
     )
     assert [(e.line, e.is_resolved) for e in top] == [(1, False), (3, True)]
-    assert top[1].meta["resolved_by"] == "same_file"
+    assert top[1].resolved_by == "same_file"
 
 
 # ------------------------------------------------------------ reported calls
@@ -394,7 +394,7 @@ def test_a_package_at_the_root_of_the_tree(tmp_path: Path) -> None:
         "R/b.R": "other <- function() 1\n",
     })
     assert result.import_scopes["R/a.R"].own_namespace == "R/"
-    assert _one(_calls(result, "api"), "other").meta["resolved_by"] == "same_module"
+    assert _one(_calls(result, "api"), "other").resolved_by == "same_module"
 
 
 # ------------------------------------------------ through the whole pipeline

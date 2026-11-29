@@ -77,7 +77,9 @@ Helpers
   ``_absorb_call_site``: the singular key survives only if every site agreed;
   otherwise it is removed and ``meta["<key>_values"]`` lists the distinct
   values, with ``None`` standing for a site that carried no value (INV-vukiv,
-  INV-rajak).
+  INV-rajak). ``Edge.resolved_by`` is per call site too and is a field: the
+  same rule runs with the field in the singular key's place, and the
+  companion ``meta["resolved_by_values"]`` is where disagreeing sites go.
 - **Symbol-id parsing**: ``symbol_path_slot`` / ``symbol_name_slot`` are the
   shared parses of ``{lang}:{path}:{span}:{name}:{kind}`` ids, anchored on
   the span so a colon-bearing path slot (``std::fs``, ``dart:io``) parses
@@ -132,6 +134,7 @@ from typing import Any, Callable, Dict, Final, List, Literal, NewType, Optional
 
 from . import __version__
 from .axis_meta_keys import call_family_edge_types, per_call_site_keys
+from .resolved_by import RESOLVED_BY_KEY, RESOLVED_BY_VALUES_KEY, require_declared
 from .identity_schemes import STABLE_ID_PREFIX
 
 StableId = NewType("StableId", str)
@@ -1161,6 +1164,7 @@ class Edge:
         alternatives: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
         rank_score: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
         meta: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
+        resolved_by: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is), so the published shape is the one the mark had as a meta key; a ``meta`` dict that carries the key is refused.
         resolution_score: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
     """
 
@@ -1185,9 +1189,16 @@ class Edge:
     alternatives: Optional[Dict[str, List[Dict[str, Any]]]] = None
     rank_score: Optional[float] = None
     meta: Optional[Dict[str, Any]] = None
+    resolved_by: Optional[str] = None  # axis: resolved-by
     resolution_score: Optional[float] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
+        if self.meta and RESOLVED_BY_KEY in self.meta:
+            raise ValueError(
+                "resolved_by is a field of Edge (pass resolved_by= to "
+                "Edge.create), not a meta key; Edge.from_dict moves the JSON "
+                "form's meta key onto the field"
+            )
         if isinstance(self.origin, str):
             self.origin = [self.origin] if self.origin else []
         if not self.origin:
@@ -1260,21 +1271,18 @@ class Edge:
         ``resolved_by`` says what scoped the choice of a call-family edge's
         (``calls``, ``instantiates``) in-repository target, as a value
         declared in :mod:`hypergumbo_core.resolved_by` (audit 0030); it is
-        stored in ``meta``. Every site that creates a resolved call-family
-        edge passes it. An undeclared value, another edge type, or
+        the ``resolved_by`` field. Every site that creates a resolved
+        call-family edge passes it. An undeclared value, another edge type, or
         ``is_resolved=False`` raises ``ValueError``: an edge that leaves the
         repository chose no in-repository target.
         """
         if resolved_by is not None:
-            from hypergumbo_core.resolved_by import (
-                RESOLVED_BY_KEY, require_declared,
-            )
             if edge_type not in call_family_edge_types() or not is_resolved:
                 raise ValueError(
                     "resolved_by marks a resolved call-family edge; got "
                     f"edge_type={edge_type!r}, is_resolved={is_resolved!r}"
                 )
-            meta = {**(meta or {}), RESOLVED_BY_KEY: require_declared(resolved_by)}
+            require_declared(resolved_by)
         if access_mode is not None and access_mode not in VALID_ACCESS_MODES:
             raise ValueError(
                 f"access_mode={access_mode!r} not in {sorted(VALID_ACCESS_MODES)}"
@@ -1378,6 +1386,7 @@ class Edge:
             confidence_source=confidence_source,
             rank_score=rank_score,
             meta=meta,
+            resolved_by=resolved_by,
             resolution_score=resolution_score,
         )
 
@@ -1391,6 +1400,10 @@ class Edge:
         # Merge any additional metadata (e.g., channel for IPC edges)
         if self.meta is not None:
             meta.update(self.meta)
+        # The mark is a field, written inside ``meta`` as ``evidence_type``
+        # is: the JSON form is what it was while the mark was a meta key.
+        if self.resolved_by is not None:
+            meta[RESOLVED_BY_KEY] = self.resolved_by
 
         out: Dict[str, Any] = {
             "id": self.id,
@@ -1431,6 +1444,11 @@ class Edge:
         only when reading older artifacts off disk.
         """
         meta = d.get("meta", {})
+        # The JSON form carries the mark inside ``meta``; in memory it is the
+        # field, and a meta dict that still held the key would be refused.
+        resolved_by = meta.get(RESOLVED_BY_KEY)
+        if RESOLVED_BY_KEY in meta:
+            meta = {k: v for k, v in meta.items() if k != RESOLVED_BY_KEY}
         dst_ref_raw = d.get("dst_ref")
         return cls(
             id=d.get("id", ""),
@@ -1452,6 +1470,7 @@ class Edge:
             alternatives=d.get("alternatives"),
             rank_score=d.get("rank_score"),
             meta=meta,
+            resolved_by=resolved_by,
         )
 
 
@@ -1618,7 +1637,27 @@ def _absorb_call_site(kept: Edge, absorbed: Edge) -> None:
     absorbed_meta = absorbed.meta or {}
     for key in sorted(per_call_site_keys()):
         _absorb_per_call_site_key(meta, absorbed_meta, key)
+    # ``resolved_by`` is a per-call-site fact held in a FIELD: the same rule,
+    # with the field standing where a singular key would. On disagreement the
+    # field becomes ``None`` and the companion goes into ``meta``.
+    mark = _mark_view(kept.resolved_by, meta)
+    _absorb_per_call_site_key(
+        mark, _mark_view(absorbed.resolved_by, absorbed_meta), RESOLVED_BY_KEY,
+    )
+    kept.resolved_by = mark.get(RESOLVED_BY_KEY)
+    if RESOLVED_BY_VALUES_KEY in mark:
+        meta[RESOLVED_BY_VALUES_KEY] = mark[RESOLVED_BY_VALUES_KEY]
     kept.meta = meta
+
+
+def _mark_view(resolved_by: Optional[str], meta: Dict[str, Any]) -> dict[str, Any]:
+    """An edge's mark and its companion, as the two keys the per-site rule reads."""
+    view: dict[str, Any] = {}
+    if resolved_by is not None:
+        view[RESOLVED_BY_KEY] = resolved_by
+    if RESOLVED_BY_VALUES_KEY in meta:
+        view[RESOLVED_BY_VALUES_KEY] = meta[RESOLVED_BY_VALUES_KEY]
+    return view
 
 
 def deduplicate_edges(

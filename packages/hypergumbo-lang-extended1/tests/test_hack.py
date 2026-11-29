@@ -618,7 +618,7 @@ function user(): void {
 """)
         result = analyze_hack(tmp_path)
         marks = {
-            (e.src.split(":")[-2], e.dst.split(":")[-2]): (e.meta or {}).get("resolved_by")
+            (e.src.split(":")[-2], e.dst.split(":")[-2]): e.resolved_by
             for e in result.edges if e.edge_type == "calls"
         }
         # $this->go(): the key is built from the enclosing class.

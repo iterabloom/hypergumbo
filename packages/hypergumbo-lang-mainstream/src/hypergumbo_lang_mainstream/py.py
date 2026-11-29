@@ -11226,7 +11226,7 @@ def _process_call(
     func = call_node.func
     callee_symbol = None
     # What scoped the choice of ``callee_symbol``, set beside it on every
-    # route (``Edge.meta["resolved_by"]``, WI-hirol).
+    # route (``Edge.resolved_by``, WI-hirol).
     _by: str | None = None
     is_instantiation = False
     evidence_type = "ast_call_direct"

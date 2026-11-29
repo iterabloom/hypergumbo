@@ -340,4 +340,4 @@ helper:
         result = analyze_asm(temp_repo)
         calls = [e for e in result.edges if e.edge_type == "calls" and e.is_resolved]
         assert len(calls) == 1
-        assert calls[0].meta["resolved_by"] == "same_file"
+        assert calls[0].resolved_by == "same_file"

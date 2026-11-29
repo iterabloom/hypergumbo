@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which c.py binds a ``calls`` edge states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
+``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). c.py turns every name into a function
 by one rule (``_CNames``: the file's own definition, the one its includes
 reach, the one another file can link to), so each route carries the value
@@ -60,4 +60,4 @@ def test_route_carries_the_lookups_value(analysis, caller, callee, evidence, mar
         and e.dst in by_id and by_id[e.dst].name == callee
     ]
     assert len(found) == 1, (caller, callee, evidence)
-    assert found[0].meta["resolved_by"] == mark
+    assert found[0].resolved_by == mark

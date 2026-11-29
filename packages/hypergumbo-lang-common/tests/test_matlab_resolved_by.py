@@ -16,5 +16,5 @@ def test_table_hit_is_name_and_miss_is_unmarked(tmp_path: Path) -> None:
     resolved = [e for e in calls if ":helper:" in e.dst]
     external = [e for e in calls if ":disp:" in e.dst]
     assert len(resolved) == 1 and len(external) == 1
-    assert resolved[0].meta["resolved_by"] == "name"
-    assert "resolved_by" not in (external[0].meta or {})
+    assert resolved[0].resolved_by == "name"
+    assert external[0].resolved_by is None

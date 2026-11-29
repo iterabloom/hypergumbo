@@ -46,7 +46,7 @@ def _mark(edges: list[Edge], caller: str, callee: str) -> str | None:
         and e.src.split(":")[-2] == caller and e.dst.split(":")[-2] == callee
     ]
     assert len(found) == 1, (caller, callee, [(e.src, e.dst) for e in edges if e.edge_type == "calls"])
-    return (found[0].meta or {}).get("resolved_by")
+    return found[0].resolved_by
 
 
 def test_javascript_untyped_receiver_is_unresolved_and_bare_this_is_own_type(tmp_path: Path) -> None:

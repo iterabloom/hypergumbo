@@ -149,6 +149,7 @@ def _known_axes() -> dict[str, Callable[[], Iterable[str]]]:
     from .module_key_axis import all_module_key_notions
     from .protocol_origins import all_protocol_origin_names
     from .qualified_name_axis import all_qualified_name_languages
+    from .resolved_by import all_resolved_by_names
     from .signature_axis import all_signature_notions
     from .symbol_kinds import all_symbol_kind_names
     from .visibility import all_known_visibility_levels
@@ -174,6 +175,9 @@ def _known_axes() -> dict[str, Callable[[], Iterable[str]]]:
         "pass-id": all_known_pass_ids,
         "protocol-origin": all_protocol_origin_names,
         "qualified-name": all_qualified_name_languages,
+        # ADR-0064: what scoped the choice of a call's target
+        # (``Edge.resolved_by``). Closed enum, declared in ``resolved_by``.
+        "resolved-by": all_resolved_by_names,
         # INV-lotoh/ADR-0058: what Symbol.signature may hold. Structural
         # policy (qualified-name / module-key shape): the resolver returns
         # the axis's NOTIONS, since signature strings are unenumerable.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Static check of the resolution mark's two promises (audit-findings 0030, WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) says what
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) says what
 scoped the choice of a call-family edge's in-repository target. Two things
 about it cannot be checked on a corpus, because a corpus exercises only the
 producer sites its repositories happen to reach, so this module reads the
@@ -28,10 +28,10 @@ passing a parameter that is never a call-family type, and the run-time side
 of the promise (a resolved call edge with no mark) is what the census over
 real repositories counts. A site missing the mark is an
 :class:`UnmarkedSite`; there is no baseline for these, the count is zero.
-Passing the mark is not keeping it: a meta dict assigned to the edge after
-its creation drops the key (two linkers did exactly that when they were
-stamped). That half is ``check-meta-write-discipline`` rule 3, which lists
-``resolved_by`` among the kwargs such an assignment destroys.
+Passing the mark is keeping it since the mark became a field of ``Edge``
+(ADR-0064): while it was a ``meta`` key, a meta dict assigned to the edge
+after its creation dropped it (two linkers did exactly that when they were
+stamped), and ``check-meta-write-discipline`` rule 3 guarded that half.
 
 **2. The older spellings only shrink.** The same fact used to be written as a
 receiver-flavoured ``evidence_type``, as ``resolution_quality`` and as the

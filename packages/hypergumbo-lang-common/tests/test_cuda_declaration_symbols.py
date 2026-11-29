@@ -23,9 +23,15 @@ from hypergumbo_core.analyze.edge_source import SRC_STANDS_IN_FOR, unemitted_edg
 from hypergumbo_lang_common.cuda import analyze_cuda_files
 
 
+def _meta_and_mark(edge) -> dict:
+    """The edge's meta with its ``resolved_by`` field beside it, when it has one."""
+    mark = {"resolved_by": edge.resolved_by} if edge.resolved_by else {}
+    return {**(edge.meta or {}), **mark}
+
+
 def _calls(result) -> dict[int, tuple[str, dict]]:
-    """line -> (src name or "file", meta) for every call edge; asserts no src
-    dangles and a symbol src's span holds the line."""
+    """line -> (src name or "file", meta and mark) for every call edge; asserts
+    no src dangles and a symbol src's span holds the line."""
     assert unemitted_edge_sources(result.symbols, result.edges) == []
     by_id = {s.id: s for s in result.symbols}
     out: dict[int, tuple[str, dict]] = {}
@@ -34,10 +40,10 @@ def _calls(result) -> dict[int, tuple[str, dict]]:
             continue
         src = by_id.get(e.src)
         if src is None:
-            out[e.line] = ("file", e.meta or {})
+            out[e.line] = ("file", _meta_and_mark(e))
             continue
         assert src.span.start_line <= e.line <= src.span.end_line, (e.line, src.name)
-        out[e.line] = (src.name, e.meta or {})
+        out[e.line] = (src.name, _meta_and_mark(e))
     return out
 
 

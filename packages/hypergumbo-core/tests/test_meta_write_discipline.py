@@ -234,12 +234,11 @@ def test_checker_flags_a_whole_dict_meta_assignment_that_destroys_kwargs(
     assert any("access_mode" in o or "meta" in o for o in offenders), offenders
 
 
-def test_checker_flags_a_whole_dict_assignment_that_destroys_the_resolution_mark(
-    tmp_path,
-):
-    """``resolved_by=`` lands in ``meta`` (``Edge.create``), so replacing the
-    dict afterwards removes the mark from a resolved call edge with no test
-    failing: the same shape as ``access_mode``."""
+def test_a_whole_dict_assignment_cannot_destroy_the_resolution_mark(tmp_path):
+    """``resolved_by=`` sets a FIELD of ``Edge`` (ADR-0064), not a ``meta``
+    key: replacing the dict afterwards drops nothing, so the checker has
+    nothing to flag, and the edge still carries the mark. While the mark was
+    a ``meta`` key this shape removed it, twice, with no test failing."""
     offenders = _drift(tmp_path, """
         from hypergumbo_core.ir import Edge
 
@@ -248,7 +247,16 @@ def test_checker_flags_a_whole_dict_assignment_that_destroys_the_resolution_mark
             edge.meta = {"file": "f"}
             return edge
     """)
-    assert any("resolved_by" in o for o in offenders), offenders
+    assert offenders == [], offenders
+    from hypergumbo_core.ir import Edge
+
+    edge = Edge.create(
+        src="go:a.go:1-2:f:function", dst="go:a.go:5-9:g:function", edge_type="calls",
+        line=1, origin="test", origin_run_id="r", resolved_by="name",
+    )
+    edge.meta = {"file": "f"}
+    assert edge.resolved_by == "name"
+    assert edge.to_dict()["meta"]["resolved_by"] == "name"
 
 
 def test_checker_allows_an_assignment_that_spreads_the_edges_own_meta_first(
@@ -260,9 +268,9 @@ def test_checker_allows_an_assignment_that_spreads_the_edges_own_meta_first(
         from hypergumbo_core.ir import Edge
 
         def emit():
-            edge = Edge.create(src="a", dst="b", resolved_by="name")
+            edge = Edge.create(src="a", dst="b", channel="c")
             edge.meta = {**(edge.meta or {}), "file": "f"}
-            other = Edge.create(src="a", dst="b", resolved_by="name")
+            other = Edge.create(src="a", dst="b", channel="c")
             other.meta = {**other.meta, "file": "f"}
             return edge, other
     """)
@@ -278,12 +286,12 @@ def test_checker_flags_a_spread_that_does_not_keep_the_edges_own_meta(
         from hypergumbo_core.ir import Edge
 
         def emit(donor):
-            one = Edge.create(src="a", dst="b", resolved_by="name")
+            one = Edge.create(src="a", dst="b", channel="c")
             one.meta = {**(donor.meta or {}), "file": "f"}
-            two = Edge.create(src="a", dst="b", resolved_by="name")
+            two = Edge.create(src="a", dst="b", channel="c")
             two.meta = {"file": "f", **(two.meta or {})}
-            three = Edge.create(src="a", dst="b", resolved_by="name")
-            three.meta = {**(three.meta or {}), "resolved_by": "import"}
+            three = Edge.create(src="a", dst="b", channel="c")
+            three.meta = {**(three.meta or {}), "channel": "d"}
             return one, two, three
     """)
     assert len(offenders) == 3, offenders

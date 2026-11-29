@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each Lua call route stamps what scoped its choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture line per route:
 
 * ``local m = require("x"); m.f()`` is ``import``;
@@ -85,7 +85,7 @@ def _mark(edges: list[Edge], path: str, line: int, dst_name: str) -> str:
         and f":{path}:" in e.src and e.dst.split(":")[-2] == dst_name
     ]
     assert len(hits) == 1, [(e.src, e.line, e.dst) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_every_route(tmp_path: Path) -> None:

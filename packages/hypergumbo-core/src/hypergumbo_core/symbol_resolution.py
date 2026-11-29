@@ -108,7 +108,7 @@ MATCH_SOFT_HINT_FALLBACK: Final = "soft_hint_fallback"  # a lone candidate outsi
 MATCH_AMBIGUOUS: Final = "ambiguous"  # two or more candidates for the key
 MATCH_SUFFIX_AMBIGUOUS: Final = "suffix_ambiguous"  # two or more keys ending in the name
 
-#: What each match type says scoped the choice (``Edge.meta["resolved_by"]``,
+#: What each match type says scoped the choice (``Edge.resolved_by``,
 #: :mod:`hypergumbo_core.resolved_by`). A path hint is read as an import, which
 #: is what analyzers pass; a caller that passes something else as the hint (a
 #: resolved type, a directory) states its own value instead of this one.

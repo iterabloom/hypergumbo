@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each Groovy call route stamps what scoped its choice (WI-hirol, ADR-0064).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`) names the
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`) names the
 evidence that chose a call-family edge's target. One fixture line per route:
 
 * a bare ``helper()`` found under the enclosing class is ``own_type`` (the
@@ -67,7 +67,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str, path_end: str = "Main.gro
         and e.dst.split(":")[-2] == dst_name and path_end in e.src
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_every_route_of_one_file(tmp_path: Path) -> None:

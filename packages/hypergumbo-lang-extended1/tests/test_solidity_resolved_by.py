@@ -22,7 +22,7 @@ def _marks(repo: Path, files: dict[str, str]) -> dict[tuple[str, str], str]:
     result = analyze_solidity(repo)
     name = {s.id: s.name for s in result.symbols}
     return {
-        (name[e.src], name[e.dst]): e.meta["resolved_by"]
+        (name[e.src], name[e.dst]): e.resolved_by
         for e in result.edges
         if e.edge_type == "calls" and e.src in name and e.dst in name
     }

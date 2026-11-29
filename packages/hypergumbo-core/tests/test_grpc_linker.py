@@ -643,7 +643,7 @@ class TestGrpcTypescriptClientToProtoBinding:
             if e.edge_type == "calls"
             and (e.meta or {}).get("protocol") == "grpc"
             and e.is_resolved
-            and (e.meta or {}).get("resolved_by") == "key_match"
+            and e.resolved_by == "key_match"
         ]
         assert len(binding_edges) >= 1, (
             "Expected at least one TS→proto binding edge; got "
@@ -2332,7 +2332,7 @@ class TestGrpcUnresolvedEdgeResolution:
         assert resolved[0].edge_type == "calls"
         # Bound to a symbol of the repository by the callee's name alone.
         assert resolved[0].is_resolved
-        assert resolved[0].meta["resolved_by"] == "name"
+        assert resolved[0].resolved_by == "name"
 
     def test_ignores_non_grpc_unresolved_edges(self, tmp_path: Path) -> None:
         """Ignores unresolved edges that don't match gRPC patterns."""

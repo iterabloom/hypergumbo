@@ -67,14 +67,14 @@ def test_fsharp_routes(tmp_path: Path) -> None:
     (tmp_path / "Other.fs").write_text("module Other\n\nlet go () = helper 1\n")
     (tmp_path / "Lib.fs").write_text("module Lib\n\nlet helper x = x\n")
     result = analyze_fsharp(tmp_path)
-    assert _edge(result, "Ops.run", "Shape.Scale").meta["resolved_by"] == "receiver_type"
-    assert _edge(result, "fromNew", "Shape.Scale").meta["resolved_by"] == "receiver_type"
-    assert _edge(result, "Shape.Grow", "Shape.Scale").meta["resolved_by"] == "own_type"
-    assert _edge(result, "Shape.Twice", "Shape.Area").meta["resolved_by"] == "own_type"
-    assert _edge(result, "build", "Shape.Make").meta["resolved_by"] == "qualified"
-    assert _edge(result, "viaNs", "Shape.Make").meta["resolved_by"] == "qualified"
-    assert _edge(result, "Ops.run", "local").meta["resolved_by"] == "lexical_scope"
+    assert _edge(result, "Ops.run", "Shape.Scale").resolved_by == "receiver_type"
+    assert _edge(result, "fromNew", "Shape.Scale").resolved_by == "receiver_type"
+    assert _edge(result, "Shape.Grow", "Shape.Scale").resolved_by == "own_type"
+    assert _edge(result, "Shape.Twice", "Shape.Area").resolved_by == "own_type"
+    assert _edge(result, "build", "Shape.Make").resolved_by == "qualified"
+    assert _edge(result, "viaNs", "Shape.Make").resolved_by == "qualified"
+    assert _edge(result, "Ops.run", "local").resolved_by == "lexical_scope"
     made = _edge(result, "make", "Shape", edge_type="instantiates")
-    assert made.meta["resolved_by"] == "same_module"
-    assert _edge(result, "outside", "Ops.twice").meta["resolved_by"] == "qualified"
-    assert _edge(result, "go", "helper").meta["resolved_by"] == "name"
+    assert made.resolved_by == "same_module"
+    assert _edge(result, "outside", "Ops.twice").resolved_by == "qualified"
+    assert _edge(result, "go", "helper").resolved_by == "name"

@@ -257,7 +257,7 @@ func use() {
         result = analyze_and_link(tmp_path)
         by_id = {s.id: s for s in result.symbols}
         hits = [
-            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.meta["resolved_by"])
+            (by_id[e.src].name, by_id[e.dst].name, by_id[e.dst].span.start_line, e.resolved_by)
             for e in result.edges
             if e.edge_type == "calls" and e.dst in by_id and e.line == 2
             and by_id[e.src].path == "B.swift"

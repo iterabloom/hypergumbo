@@ -31,10 +31,10 @@ def test_purescript_routes(tmp_path: Path) -> None:
         "ext :: Int -> Int\next z = unknownFn z\n"
     )
     edges = analyze_purescript(tmp_path).edges
-    assert _edge(edges, "Main.run", "Util.helper").meta["resolved_by"] == "qualified"
-    assert _edge(edges, "Main.go", "Main.run").meta["resolved_by"] == "same_module"
+    assert _edge(edges, "Main.run", "Util.helper").resolved_by == "qualified"
+    assert _edge(edges, "Main.go", "Main.run").resolved_by == "same_module"
     external = _edge(edges, "Main.ext", "unknownFn")
-    assert "resolved_by" not in (external.meta or {})
+    assert external.resolved_by is None
 
 
 def test_bare_name_in_the_table_is_name(tmp_path: Path) -> None:
@@ -43,4 +43,4 @@ def test_bare_name_in_the_table_is_name(tmp_path: Path) -> None:
         "module Main where\n\ngo :: Int -> Int\ngo y = helper y\n"
     )
     edges = analyze_purescript(tmp_path).edges
-    assert _edge(edges, "Main.go", "helper").meta["resolved_by"] == "name"
+    assert _edge(edges, "Main.go", "helper").resolved_by == "name"

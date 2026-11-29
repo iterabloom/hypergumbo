@@ -624,7 +624,7 @@ def test_a_directory_the_file_puts_on_its_path_names_its_imports(
         caller: f"import sys\n{head}\nfrom ledger import run\ndef go():\n    run()\n",
     })
     edges = _edges(result, caller)
-    (target,) = [e.dst for e in edges if e.is_resolved and (e.meta or {}).get("resolved_by") == "import"]
+    (target,) = [e.dst for e in edges if e.is_resolved and e.resolved_by == "import"]
     assert "/scripts/lib/ledger.py:" in target
 
 
@@ -669,13 +669,13 @@ def test_the_first_entry_holding_a_module_is_the_one_python_takes(tmp_path: Path
     # insert(0, lib) comes before the script's own directory.
     (first,) = [
         e.dst for e in _edges(result, "scripts/first.py")
-        if e.is_resolved and (e.meta or {}).get("resolved_by") == "import"
+        if e.is_resolved and e.resolved_by == "import"
     ]
     assert "/scripts/lib/ledger.py:" in first
     # append(lib) comes after it: the script's own directory answers.
     (last,) = [
         e.dst for e in _edges(result, "scripts/last.py")
-        if e.is_resolved and (e.meta or {}).get("resolved_by") == "import"
+        if e.is_resolved and e.resolved_by == "import"
     ]
     assert "/scripts/ledger.py:" in last
 

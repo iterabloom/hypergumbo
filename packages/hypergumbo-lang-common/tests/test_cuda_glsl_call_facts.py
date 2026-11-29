@@ -44,7 +44,7 @@ def _calls(result) -> dict[tuple[str, str], tuple[str, str | None]]:
         name = target.name if target is not None else (e.meta or {}).get("callee_name", e.dst)
         out[(by_id[e.src].path, name)] = (
             target.path if target is not None and e.is_resolved else "unresolved",
-            (e.meta or {}).get("resolved_by"),
+            e.resolved_by,
         )
     return out
 

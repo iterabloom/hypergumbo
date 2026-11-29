@@ -336,7 +336,7 @@ def test_a_type_of_this_file_binds_only_with_the_arity_written(tmp_path: Path) -
             "}\n"
         ),
     }, "Main.Run")
-    bound = sorted((e.dst.split(":")[-2], (e.meta or {})["resolved_by"]) for e in edges if e.is_resolved)
+    bound = sorted((e.dst.split(":")[-2], e.resolved_by) for e in edges if e.is_resolved)
     assert bound == [("Box.Get", "receiver_type"), ("Box.Get", "receiver_type"),
                      ("Policy.Execute", "receiver_type")]
     (stub,) = [e for e in edges if not e.is_resolved]
@@ -354,7 +354,7 @@ def test_a_receiver_of_known_type_in_this_file_is_bound_here(tmp_path: Path) -> 
     }, "Main.Run")
     bound = [e for e in edges if e.is_resolved]
     assert len(bound) == 2
-    assert {(e.meta or {}).get("resolved_by") for e in bound} == {"receiver_type"}
+    assert {e.resolved_by for e in bound} == {"receiver_type"}
 
 
 def test_a_constructed_receiver_carries_its_type(tmp_path: Path) -> None:
@@ -702,7 +702,7 @@ def test_a_bare_call_binds_only_the_enclosing_types_own_method(tmp_path: Path) -
         ),
     }, "Main.Run")
     own = [e for e in edges if e.is_resolved]
-    assert len(own) == 2 and {(e.meta or {})["resolved_by"] for e in own} == {"own_type"}
+    assert len(own) == 2 and {e.resolved_by for e in own} == {"own_type"}
     stubs = {(e.meta or {})["callee_name"]: _facts(e) for e in edges if not e.is_resolved}
     # ``Elsewhere`` is Other's: not this type's, so the shared pass walks
     # Main's ancestors, never the file's table of short names. ``base.Up()``:
@@ -1238,7 +1238,7 @@ def _own_targets(tmp_path: Path, source: str, caller: str) -> list[tuple[int, An
         if e.edge_type != "calls" or e.src != src:
             continue
         if e.is_resolved:
-            out.append((e.line, (by_id[e.dst].span.start_line, (e.meta or {}).get("resolved_by"))))
+            out.append((e.line, (by_id[e.dst].span.start_line, e.resolved_by)))
         else:
             out.append((e.line, {**_facts(e), "argument_count": (e.meta or {}).get("argument_count")}))
     return sorted(out, key=lambda x: (x[0], str(x[1])))

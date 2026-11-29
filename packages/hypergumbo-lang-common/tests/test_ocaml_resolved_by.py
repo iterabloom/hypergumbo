@@ -22,8 +22,8 @@ def test_ocaml_routes(tmp_path: Path) -> None:
         if e.edge_type == "calls"
     }
     assert calls["go"].dst.endswith(":A.run:function")
-    assert calls["go"].meta["resolved_by"] == "qualified"
+    assert calls["go"].resolved_by == "qualified"
     assert calls["bare"].dst == "ocaml:external:0-0:helper:unresolved"
-    assert not calls["bare"].is_resolved and "resolved_by" not in calls["bare"].meta
+    assert not calls["bare"].is_resolved and calls["bare"].resolved_by is None
     assert calls["ext"].dst == "ocaml:List:0-0:length:unresolved"
-    assert "resolved_by" not in calls["ext"].meta
+    assert calls["ext"].resolved_by is None

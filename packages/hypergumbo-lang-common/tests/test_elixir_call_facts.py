@@ -46,7 +46,7 @@ def _row(result, caller: str) -> list[tuple]:
     for e in _calls_of(result, caller):
         if e.is_resolved:
             target = by_id[e.dst]
-            out.append((target.name, len(target.meta["parameters"]), e.meta["resolved_by"]))
+            out.append((target.name, len(target.meta["parameters"]), e.resolved_by))
         else:
             facts = {k: v for k, v in e.meta.items() if k not in ("evidence_lang", "evidence_type")}
             out.append((e.dst, facts))

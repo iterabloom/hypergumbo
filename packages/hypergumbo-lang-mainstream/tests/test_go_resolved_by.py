@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which a Go call-family edge is bound states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
+``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). One fixture repository holds one caller
 per route; each test finds that caller's edge to the expected callee (the edge
 must exist: a test that finds none fails) and pins the value.
@@ -159,7 +159,7 @@ def _edge(analysis, caller: str, callee: str, evidence: str | None = None):
 ])
 def test_route_states_its_mark(analysis, caller, callee, evidence, mark) -> None:
     edge = _edge(analysis, caller, callee, evidence)
-    assert edge.meta["resolved_by"] == mark
+    assert edge.resolved_by == mark
 
 
 @pytest.fixture(scope="module")
@@ -225,7 +225,7 @@ def test_route_mount_handler_states_its_mark(analysis) -> None:
     ]
     assert len(mounts) == 1
     assert mounts[0].is_resolved
-    assert mounts[0].meta["resolved_by"] == "same_file"
+    assert mounts[0].resolved_by == "same_file"
 
 
 def test_an_import_of_the_module_root_names_its_directory(tmp_path: Path) -> None:
@@ -240,4 +240,4 @@ def test_an_import_of_the_module_root_names_its_directory(tmp_path: Path) -> Non
         "func run(f any) {}\n\nfunc Ref() { run(root.Rooted) }\n"
     )
     edge = _edge(analyze_go(repo), "Ref", "Rooted", "function_reference_arg")
-    assert edge.meta["resolved_by"] == "import"
+    assert edge.resolved_by == "import"

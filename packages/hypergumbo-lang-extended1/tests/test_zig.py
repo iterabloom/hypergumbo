@@ -844,7 +844,7 @@ pub fn main() void {
 """)
         result = analyze_zig(tmp_path)
         marks = {
-            e.dst.split(":")[-2]: e.meta["resolved_by"]
+            e.dst.split(":")[-2]: e.resolved_by
             for e in result.edges if e.edge_type == "calls" and e.is_resolved
         }
         # A bare call to a method of the enclosing struct.
@@ -867,7 +867,7 @@ class TestZigExplicitReceiverIsNotOwnType:
             "};\n"
         )
         calls = {
-            e.src.split(":")[-2]: (e.meta or {}).get("resolved_by")
+            e.src.split(":")[-2]: e.resolved_by
             for e in analyze_zig(tmp_path).edges
             if e.edge_type == "calls" and e.dst.split(":")[-2].endswith("persist")
         }

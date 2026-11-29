@@ -368,11 +368,11 @@ class TestQualifiedAndAmbiguous:
 
 
 def _marks(root: Path, caller_file: str) -> dict[int, object]:
-    """``{line: meta}`` for every resolved call edge made from ``caller_file``."""
+    """``{line: meta and the mark}`` for every resolved call edge made from ``caller_file``."""
     result = analyze_nim(root)
     by_id = {s.id: s for s in result.symbols}
     return {
-        e.line: e.meta for e in result.edges
+        e.line: {**(e.meta or {}), "resolved_by": e.resolved_by} for e in result.edges
         if e.edge_type == "calls" and e.src in by_id and e.dst in by_id
         and by_id[e.src].path == caller_file
     }

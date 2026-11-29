@@ -60,7 +60,7 @@ def test_a_call_on_an_untyped_receiver_is_bound_to_the_one_holder_of_its_name() 
     stub = _member_call(caller, "drain")
     (edge,) = _link([holder, caller], [stub], _files())
     assert (edge.src, edge.dst, edge.edge_type, edge.is_resolved) == (caller.id, holder.id, "calls", True)
-    assert edge.meta["resolved_by"] == "name"
+    assert edge.resolved_by == "name"
     assert edge.confidence == 0.7
     assert edge.derived_from[0] == stub.id
 
@@ -141,7 +141,7 @@ def test_a_bare_call_binds_by_name_only_through_a_binding_of_the_file() -> None:
     barrel = _files()
     barrel.add_named("src/index.ts", "helper", alias="h")
     (edge,) = _link([holder, caller], [_bare_call(caller, "h")], barrel)
-    assert (edge.dst, edge.meta["resolved_by"]) == (holder.id, "name")
+    assert (edge.dst, edge.resolved_by) == (holder.id, "name")
 
 
 def test_a_stub_another_linker_resolved_is_not_bound_again() -> None:

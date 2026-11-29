@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which rust.py binds a ``calls`` edge states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the callee
+``Edge.resolved_by`` names what scoped the choice of the callee
 (:mod:`hypergumbo_core.resolved_by`). One fixture crate holds one caller per
 route; each test finds that caller's edge (it must exist) and pins the value:
 
@@ -88,7 +88,7 @@ def _edge(analysis, caller: str, callee: str, evidence: str):
 ])
 def test_route_states_its_mark(analysis, caller, callee, evidence, mark) -> None:
     edge = _edge(analysis, caller, callee, evidence)
-    assert edge.meta["resolved_by"] == mark
+    assert edge.resolved_by == mark
 
 
 @pytest.mark.parametrize(("caller", "callee", "stub"), [

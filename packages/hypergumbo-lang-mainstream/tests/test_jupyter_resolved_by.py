@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Jupyter call routes stamp what scoped their choice (WI-hirol).
 
-``Edge.meta["resolved_by"]`` (:mod:`hypergumbo_core.resolved_by`): a call
+``Edge.resolved_by`` (:mod:`hypergumbo_core.resolved_by`): a call
 found in the notebook's own name table is ``same_file``.
 """
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/jupyter.py
@@ -27,7 +27,7 @@ def _mark(edges: list[Edge], line: int, dst_name: str) -> str:
         and e.dst.split(":")[-2] == dst_name
     ]
     assert len(hits) == 1, [(e.line, e.dst) for e in edges]
-    return hits[0].meta["resolved_by"]
+    return hits[0].resolved_by
 
 
 def test_jupyter(tmp_path: Path) -> None:

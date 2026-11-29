@@ -57,7 +57,7 @@ def _calls(tmp_path: Path, files: dict[str, str], caller: str) -> list[Edge]:
 
 def _bound(edges: list[Edge]) -> list[tuple[str, str]]:
     """(target id, mark) of the resolved edges."""
-    return [(e.dst, e.meta["resolved_by"]) for e in edges if e.is_resolved]
+    return [(e.dst, e.resolved_by) for e in edges if e.is_resolved]
 
 
 def _stub(edges: list[Edge]) -> dict[str, Any]:

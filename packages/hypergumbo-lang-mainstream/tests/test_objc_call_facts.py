@@ -79,7 +79,7 @@ def test_a_send_to_self_binds_the_own_class_method_of_this_file(tmp_path: Path) 
     )})
     edge = _at(edges, 6)
     target = symbols[edge.dst]
-    assert (target.name, target.span.start_line, edge.meta["resolved_by"]) == ("K.helper", 8, "own_type")
+    assert (target.name, target.span.start_line, edge.resolved_by) == ("K.helper", 8, "own_type")
     assert edge.evidence_type == "message_send"
 
 
@@ -118,7 +118,7 @@ def test_a_send_to_self_s_class_is_a_class_message_to_the_own_class(tmp_path: Pa
         "@end\n"
     )})
     bound = [e for e in edges if e.line == 7 and e.is_resolved]
-    assert [(symbols[e.dst].span.start_line, e.meta["resolved_by"]) for e in bound] == [(4, "own_type")]
+    assert [(symbols[e.dst].span.start_line, e.resolved_by) for e in bound] == [(4, "own_type")]
     other = [e for e in edges if e.line == 8 and e.meta["callee_name"] == "other"]
     assert other[0].meta["enclosing_class"] == "K"
 
@@ -231,7 +231,7 @@ def test_a_class_message_binds_the_class_method_of_this_file(tmp_path: Path) -> 
     )})
     edge = _at(edges, 7)
     assert (symbols[edge.dst].name, symbols[edge.dst].span.start_line) == ("Svc.make", 2)
-    assert edge.meta["resolved_by"] == "qualified"
+    assert edge.resolved_by == "qualified"
 
 
 def test_a_class_message_the_file_does_not_answer_is_qualified(tmp_path: Path) -> None:

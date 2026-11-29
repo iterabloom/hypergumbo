@@ -185,7 +185,7 @@ def test_a_bare_call_binds_the_member_of_the_type_around_it(tmp_path: Path) -> N
     result = analyze_groovy(tmp_path)
     line_of = {s.id: s.span.start_line for s in result.symbols if s.span}
     resolved = sorted(
-        (caller, e.line, line_of[e.dst], e.meta["resolved_by"])  # type: ignore[index]
+        (caller, e.line, line_of[e.dst], e.resolved_by)  # type: ignore[index]
         for caller, e in calls if e.is_resolved
     )
     assert resolved == [
@@ -229,7 +229,7 @@ def test_a_script_calls_its_own_functions(tmp_path: Path) -> None:
     })
     bound = sorted((caller, e.line) for caller, e in calls if e.is_resolved)
     assert bound == [("<file>", 2), ("<file>", 3), ("go", 4)]
-    assert all(e.meta["resolved_by"] == "own_type" for _, e in calls if e.is_resolved)  # type: ignore[index]
+    assert all(e.resolved_by == "own_type" for _, e in calls if e.is_resolved)  # type: ignore[index]
     assert _stub(calls, "elsewhere")["enclosing_class"] == "Main"
     assert _stub(calls, "task") == {"call_construct": "function", "argument_count": 2}
 

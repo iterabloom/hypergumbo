@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-hirol: every route by which a C++ call-family edge is bound states its mark.
 
-``Edge.meta["resolved_by"]`` names what scoped the choice of the target
+``Edge.resolved_by`` names what scoped the choice of the target
 (:mod:`hypergumbo_core.resolved_by`). One fixture tree holds one caller per
 route; each test finds that caller's edge (it must exist) and pins the value.
 Since ADR-0064 the analyzer binds only its own class's member that its file
