@@ -1,0 +1,21 @@
+- op: create  # 9b96
+  at: '2026-11-29T15:08:20Z'  # 9b96
+  by: agent  # 9b96
+  actor: jgstern_agent  # 9b96
+  clock: 1  # 9b96
+  nonce: 9b96  # 9b96
+  data:  # 9b96
+    kind: work_item  # 9b96
+    title: "r: lookup differs from R's: a later source(), collation order of a package's files, unexported pkg::f, testthat's environment"  # 9b96
+    status: todo_hard  # 9b96
+    priority: 3  # 9b96
+    parent:  # 9b96
+    tags:  # 9b96
+    - shared_call_resolution  # 9b96
+    - analysis_quality  # 9b96
+    isbefore: []  # 9b96
+    duplicate_of: []  # 9b96
+    not_duplicate_of: []  # 9b96
+    pr_ref:  # 9b96
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; R Language Definition on cran.r-project.org, testthat.r-lib.org)\nThe R analyzer's lookup differs from R's in these places. \"Run\" = reproduced by running the analyzer on a fixture.\n\n1. A script's own definition wins over a later source(). Run: main.R defines f at line 1, then source(\"other.R\") which also defines f; the call is bound to main.R's f; R calls other.R's (the later assignment in the global environment).\n2. The position of a library() call in the file is ignored.\n3. Package namespace: with two R/ files defining one name, the caller's own file wins (run: a.R:g -> a.R:f); R takes the file collated last (C locale order, or DESCRIPTION's Collate field).\n4. pkg::f binds a function the package does not export; NAMESPACE import / importFrom are not read.\n5. testthat: a function defined inside one test_that block is bound from another block (run). Attached packages' exports and sourced files are asked before the package namespace; testthat's test environment inherits from the namespace. Every .R under tests/ or inst/tests/ is treated as a test; setup*.R is not read.\n6. The test's package wildcard also supplies functions nested inside other functions (shared layer: the index of _imported_function holds nested and local functions).\n\nMATCHES: lexical lookup in enclosing functions; global environment then attached packages, last attached first; the helper* prefix and same-directory rule.\nNOT CHECKED: the R help pages for source, library and \"::\"; the tail of R-lang.\n\nWHERE: r.py; core linkers/inherited_calls.py _imported_function. Report: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/ocaml_r_robot_erlang.md section 2; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/orre/fx.\n\nDONE WHEN: each numbered fixture binds as R runs it, or the difference is stated in r.py's docstring as a limit with its count on the R trees."  # 9b96
+    fields: {}  # 9b96
