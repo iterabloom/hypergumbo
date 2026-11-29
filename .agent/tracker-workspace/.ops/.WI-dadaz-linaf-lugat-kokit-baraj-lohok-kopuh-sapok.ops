@@ -1,0 +1,21 @@
+- op: create  # 161e
+  at: '2026-11-29T15:09:30Z'  # 161e
+  by: agent  # 161e
+  actor: jgstern_agent  # 161e
+  clock: 1  # 161e
+  nonce: 161e  # 161e
+  data:  # 161e
+    kind: work_item  # 161e
+    title: "pascal: a System routine name hides the caller's own method; the last unit of uses should win; implementation-only routines are bound from other units"  # 161e
+    status: todo_hard  # 161e
+    priority: 3  # 161e
+    parent:  # 161e
+    tags:  # 161e
+    - shared_call_resolution  # 161e
+    - analysis_quality  # 161e
+    isbefore: []  # 161e
+    duplicate_of: []  # 161e
+    not_duplicate_of: []  # 161e
+    pr_ref:  # 161e
+    description: "WHAT (documentation check of 2026-11-29, WI-dolut; Free Pascal language reference and RTL indexes on www.freepascal.org)\n\"Run\" = reproduced by running the analyzer on a fixture.\n1. _PASCAL_BUILTINS (pascal.py:327-350, 65 names) is checked BEFORE resolution, so a method's own Delete (run), and by the same code Insert, Copy, Close, is never bound. 15 of the 65 are not in the System unit (11 are SysUtils', power and tan are Math's, readkey is Crt's, log is in none of the five units checked); 295 System routines are missing (Val, Str, Succ, Pred, Include, BlockRead and others).\n2. Two units of the uses clause declare one name: the analyzer leaves the call unresolved (run). Free Pascal searches the units in the opposite order of the uses clause: the last one wins.\n3. A routine declared only in a unit's implementation section is bound from another file (run); Free Pascal does not allow that.\n4. A unit that is not in the caller's uses clause is bound too.\n5. Inherited class members are not found.\n\nMATCHES: a nested routine first; the caller's own unit first.\nNOT CHECKED: the class-ancestor case against the reference.\n\nWHERE: pascal.py _resolve_callee (289-323), register_symbol (528-537). Report: ~/hypergumbo_lab_notebook/rulings_11292026/dolut/clj_ex_tcl_pas_nasm.md section 4; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/cetpn/pas.\nDONE WHEN: the fixtures of 1 to 4 bind as fpc resolves them (red first), with the moved edges on the Pascal trees counted and sampled."  # 161e
+    fields: {}  # 161e
