@@ -310,8 +310,8 @@ end Test;
         # Find the edge from Caller to Internal
         resolved_call = next((e for e in call_edges if "Internal" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
-        # Resolved calls have confidence 0.85 * lookup confidence (usually 1.0)
-        assert resolved_call.confidence > 0.70
+        # A call bound by name at a full match has the name mark's base
+        assert resolved_call.confidence == 0.70
 
     def test_qualified_procedure_call(self, temp_repo: Path) -> None:
         """Handles qualified procedure calls with dotted names."""

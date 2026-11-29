@@ -12,7 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from hypergumbo_core.confidence import MARK_BASE
 from hypergumbo_core.receiver_blind_magnets import (
+    DEFAULT_MIN_CONFIDENCE,
     MARK_IDENTIFIES_TARGET,
     demote_harmful_magnets,
     find_harmful_magnets,
@@ -109,11 +111,11 @@ def test_unresolved_edge_skipped():
     assert find_receiver_blind_magnets(nodes, edges) == []
 
 
-def test_receiver_aware_evidence_type_skipped():
-    # a receiver-flavoured evidence_type that is not folded into ast_call
-    nodes, edges = _graph_with_magnet(evidence_type="ast_call_ufcs")
+def test_a_pathway_that_is_not_a_bare_call_is_skipped():
+    # Only the two bare call pathways say nothing about the receiver.
+    nodes, edges = _graph_with_magnet(evidence_type="interface_dispatch")
     assert find_receiver_blind_magnets(nodes, edges) == []
-    nodes, edges = _graph_with_magnet(evidence_type="ast_call_inherited")
+    nodes, edges = _graph_with_magnet(evidence_type="function_pointer_arg")
     assert find_receiver_blind_magnets(nodes, edges) == []
 
 
@@ -265,6 +267,16 @@ def test_confidence_below_threshold_skipped():
     assert find_receiver_blind_magnets(nodes, edges) == []
     # ...but caught when the floor is dropped (fixture-gate mode)
     assert len(find_receiver_blind_magnets(nodes, edges, min_confidence=0.0)) == 1
+
+
+def test_the_default_threshold_is_the_base_of_an_exact_bind_by_name():
+    """A bind by name alone derives 0.70 (``confidence.MARK_BASE``): it is
+    examined by default; a graded one, below it, is not."""
+    assert DEFAULT_MIN_CONFIDENCE == MARK_BASE["name"] == 0.70
+    nodes, edges = _graph_with_magnet(confidence=0.70)
+    assert len(find_receiver_blind_magnets(nodes, edges)) == 1
+    nodes, edges = _graph_with_magnet(confidence=0.69)
+    assert find_receiver_blind_magnets(nodes, edges) == []
 
 
 def test_confidence_none_skipped():

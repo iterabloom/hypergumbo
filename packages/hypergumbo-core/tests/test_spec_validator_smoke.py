@@ -2599,6 +2599,28 @@ def test_confidence_range_analyzer_edge_keeps_the_band() -> None:
     assert [v.expected for v in violations] == ["[0.5, 0.85]"]
 
 
+def _marked_call_edge(confidence: float, mark: str) -> "Edge":
+    from hypergumbo_core.ir import Edge
+    return Edge.create(
+        src="python:a.py:1-1:f:function", dst="python:b.py:1-1:g:function",
+        edge_type="calls", line=1, evidence_type="ast_call_direct",
+        confidence=confidence, origin="python", origin_run_id="test", resolved_by=mark,
+    )
+
+
+def test_confidence_range_reads_the_resolution_mark() -> None:
+    """A bare call's band tops at its mark's base: 0.95 is in band for an
+    own-type bind and over it for a typed one; 0.85 is over a name bind's."""
+    assert _confidence_violations(_marked_call_edge(0.95, "own_type")) == []
+    assert [v.expected for v in _confidence_violations(_marked_call_edge(0.95, "receiver_type"))] == [
+        "[0.5, 0.9]"
+    ]
+    assert [v.expected for v in _confidence_violations(_marked_call_edge(0.85, "name"))] == [
+        "[0.5, 0.7]"
+    ]
+    assert _confidence_violations(_marked_call_edge(0.70, "name")) == []
+
+
 def test_confidence_range_linker_edge_above_linker_ceiling() -> None:
     violations = _confidence_violations(_call_edge(0.97, "graphql-linker"))
     assert len(violations) == 1

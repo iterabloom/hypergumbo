@@ -2269,7 +2269,10 @@ class UserService {
         result = analyze_javascript(tmp_path)
 
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        this_calls = [e for e in call_edges if e.evidence_type == "ast_method_this"]
+        this_calls = [
+            e for e in call_edges
+            if e.evidence_type == "ast_call" and e.resolved_by == "own_type"
+        ]
         assert len(this_calls) == 1
         assert "save" in this_calls[0].dst
         assert this_calls[0].confidence == 0.95
@@ -2341,13 +2344,9 @@ function handler(unknown) {
         result = analyze_javascript(tmp_path)
 
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred_calls = [
-            e for e in call_edges if e.evidence_type == "ast_method_inferred"
-        ]
+        create_calls = [e for e in call_edges if "create" in e.dst]
         # Should emit at most 1 edge, NOT 3 (one per candidate)
-        assert len(inferred_calls) <= 1
-        if inferred_calls:
-            assert "create" in inferred_calls[0].dst
+        assert len(create_calls) <= 1
 
     def test_builtin_methods_not_resolved_to_user_classes(self, tmp_path: Path) -> None:
         """Built-in method names (get, set, forEach, push, etc.) should not
@@ -2384,11 +2383,8 @@ function processItems(items, cache) {
         result = analyze_javascript(tmp_path)
 
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
-        inferred_calls = [
-            e for e in call_edges if e.evidence_type == "ast_method_inferred"
-        ]
         # Built-in methods should NOT create edges to TTLMap
-        ttlmap_edges = [e for e in inferred_calls if "TTLMap" in e.dst]
+        ttlmap_edges = [e for e in call_edges if "TTLMap" in e.dst]
         assert len(ttlmap_edges) == 0, (
             f"Built-in method calls should not resolve to TTLMap, "
             f"found {len(ttlmap_edges)} edges: "
@@ -7689,8 +7685,7 @@ class TestCrossPackageGuardAllPaths:
         result = analyze_javascript(tmp_path)
         method_edges = [
             e for e in result.edges
-            if e.evidence_type == "ast_method_inferred"
-            and "apply" in e.dst
+            if e.edge_type == "calls" and "apply" in e.dst
         ]
         for edge in method_edges:
             assert "client" not in edge.dst, (

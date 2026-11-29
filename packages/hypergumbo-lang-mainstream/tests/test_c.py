@@ -271,9 +271,12 @@ class TestCResolutionConfidence:
         assert len(calls) == 1
         [edge] = calls
         assert edge.evidence_type == "ast_call_direct"
-        assert edge.confidence == 0.85
+        assert edge.resolved_by == "name"
+        assert edge.confidence == 0.70
         assert edge.confidence_source == "evidence_derived"
-        assert confidence_within_band(edge.evidence_type, edge.confidence)
+        assert confidence_within_band(
+            edge.evidence_type, edge.confidence, resolved_by=edge.resolved_by,
+        )
 
     def test_a_call_two_files_could_answer_is_not_bound(self, tmp_path: Path) -> None:
         """Two files define ``helper`` and the caller's does not: which one

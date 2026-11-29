@@ -113,8 +113,9 @@ def test_this_and_callable_references_bind_the_own_class_member(tmp_path: Path) 
     kinds = sorted((Path(by_id[e.src].path).name, e.evidence_type) for e in edges)
     assert kinds == sorted(
         (f, ev) for f in ("a.kt", "b.kt")
-        for ev in ("ast_call_this", "callable_reference", "callable_reference")
+        for ev in ("ast_call", "callable_reference", "callable_reference")
     )
+    assert [e.resolved_by for e in edges if e.edge_type == "calls"] == ["own_type"] * 2
     for e in edges:
         assert by_id[e.dst].path == by_id[e.src].path, (e.src, e.dst)
 

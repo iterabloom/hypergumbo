@@ -1243,7 +1243,7 @@ def rank_symbols(
         min_edge_confidence: Minimum edge confidence to include in
             centrality computation. Edges below this threshold are
             excluded. Default 0.0 (include all). Set to 0.5 to exclude
-            low-confidence inferred edges (ast_method_inferred) that
+            low-confidence edges (unresolved bare calls, 0.40) that
             inflate in-degree for common method names like .Lock(),
             .get(), .setValue().
 

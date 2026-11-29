@@ -384,8 +384,9 @@ def caller():
         resolved_call = next((e for e in call_edges if "internal_helper" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
         # A resolved call's confidence is the ast_call pathway graded by the
-        # lookup's resolution score (Edge.create's resolution_score)
-        assert resolved_call.confidence > 0.70
+        # lookup's resolution score (Edge.create's resolution_score), in the
+        # band of its mark: bound by name at a full match, the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 class TestDependencyLabelsResolve:

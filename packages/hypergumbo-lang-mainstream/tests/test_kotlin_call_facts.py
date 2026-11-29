@@ -121,7 +121,7 @@ def test_the_enclosing_types_own_member_is_bound_by_position(tmp_path: Path) -> 
     )
     assert bound == [
         (7, "Point.helper", "ast_call", "own_type"),
-        (8, "Point.helper", "ast_call_this", "own_type"),
+        (8, "Point.helper", "ast_call", "own_type"),
         (9, "Point.handler", "ast_call", "own_type"),
     ]
 

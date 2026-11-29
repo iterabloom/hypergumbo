@@ -409,8 +409,8 @@ class TestNixCallResolution:
         # Find the resolved edge from main to helper
         resolved_call = next((e for e in call_edges if "helper" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
-        # Resolved calls have confidence 0.85 * lookup confidence
-        assert resolved_call.confidence > 0.70
+        # A call bound by name at a full match has the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 

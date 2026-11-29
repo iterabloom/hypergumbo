@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
 
@@ -89,8 +91,12 @@ def test_the_non_template_is_the_pick_and_the_record_stays_ambiguous(
     result = analyze_cpp(tmp_path)
     assert _targets(result, 5) == [(4, "ambiguous")]
     assert _targets(result, 7) == [(4, "ambiguous")]
-    # Two candidates: an arity tie's 1/sqrt(2), nothing more confident.
-    assert all(c < 0.75 for c in _confidences(result, 5) + _confidences(result, 7))
+    # Two candidates: an arity tie's 1/sqrt(2) in the own_type band
+    # (0.40 + (0.95 - 0.40) / sqrt(2)), nothing more confident.
+    assert all(
+        c == pytest.approx(0.40 + 0.55 * 2 ** -0.5)
+        for c in _confidences(result, 5) + _confidences(result, 7)
+    )
 
 
 def test_the_pick_does_not_depend_on_definition_order(tmp_path: Path) -> None:

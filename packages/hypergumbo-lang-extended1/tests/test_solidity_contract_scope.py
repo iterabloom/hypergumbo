@@ -205,8 +205,10 @@ contract B {
         assert g.out("A.run") == ["Base.inh"]
         assert g.out("A.run", "references") == ["Base.Seen"]
         inherited = g.edge("A.run", "Base.inh")
-        assert inherited.evidence_type == "ast_call_inherited"
+        assert inherited.evidence_type == "ast_call"
+        assert inherited.resolved_by == "own_type"
         assert inherited.confidence == pytest.approx(0.90)
+        assert inherited.confidence_source == "emitter_constant"
 
     def test_base_declared_in_another_file(self, tmp_path: Path) -> None:
         _write(tmp_path, "far.sol", """
@@ -313,8 +315,10 @@ contract Bottom is Left, Right {
         g = _Graph(tmp_path)
         assert g.out("Bottom.who") == ["Right.who"]
         to_base = g.edge("Bottom.who", "Right.who")
-        assert to_base.evidence_type == "ast_call_inherited"
+        assert to_base.evidence_type == "ast_call"
+        assert to_base.resolved_by == "own_type"
         assert to_base.confidence == pytest.approx(0.90)
+        assert to_base.confidence_source == "emitter_constant"
 
     def test_super_with_no_base_member_is_unresolved(self, tmp_path: Path) -> None:
         _write(tmp_path, "t.sol", """

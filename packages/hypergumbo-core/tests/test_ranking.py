@@ -3051,7 +3051,7 @@ class TestHasLoggingConcept:
 class TestMinEdgeConfidence:
     """Tests for min_edge_confidence filtering in rank_symbols.
 
-    Low-confidence edges (ast_method_inferred, confidence <0.5) inflate
+    Low-confidence edges (unresolved calls, confidence <0.5) inflate
     in-degree for common method names like .Lock(), .get(), .setValue():
     every .Lock() call in a repo can be attributed to one DirLocker.Lock that
     has only a couple of real call sites. Filtering edges below a confidence

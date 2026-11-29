@@ -303,10 +303,6 @@ Values that name the inference pathway by which the analyzer concluded this edge
 - **`ast_attribute`** — Edge inferred from an attribute access in source AST. _(derived confidence 0.95)_
 - **`ast_call`** — Edge inferred from a generic call expression in source AST. _(derived confidence 0.85; 0.40 when unresolved)_
 - **`ast_call_direct`** — Edge inferred from a direct (non-method) call site. _(derived confidence 0.85; 0.50 when unresolved)_
-- **`ast_call_extension`** — Edge inferred from an extension-method call (Kotlin / Swift / C#). _(derived confidence 0.80)_
-- **`ast_call_inherited`** — Edge inferred from a call on an inherited member (Solidity; every other language's inherited call is `ast_call` with `resolved_by` `own_type`).
-- **`ast_call_this`** — Edge inferred from a `this`/`self` receiver call. _(derived confidence 0.90)_
-- **`ast_call_ufcs`** — Edge inferred from a UFCS free-function call written with method syntax (x.foo() resolving to foo(x); D / Nim). _(derived confidence 0.80)_
 - **`ast_cite`** — Edge inferred from a citation/cross-reference link in source.
 - **`ast_decorator`** — Edge inferred from a decorator/annotation node in source AST. _(derived confidence 0.95)_
 - **`ast_extends`** — Edge inferred from an `extends` clause in source AST. _(derived confidence 0.95)_
@@ -314,15 +310,11 @@ Values that name the inference pathway by which the analyzer concluded this edge
 - **`ast_import`** — Edge inferred from an import statement in source AST. _(derived confidence 0.95)_
 - **`ast_include`** — Edge inferred from an include directive in source AST (C/C++).
 - **`ast_includes`** — Edge inferred from a runtime mixin declaration (Ruby `include`/`extend`, etc.) — WI-hatip.
-- **`ast_method_inferred`** — Edge inferred from a method call where dispatch was inferred. _(derived confidence 0.70)_
-- **`ast_method_this`** — Edge inferred from a `this`/`self` method call. _(derived confidence 0.95)_
-- **`ast_method_this_property`** — Edge inferred from a `this.prop` / `self.attr` reference. _(derived confidence 0.90)_
 - **`ast_name_read`** — Edge inferred from a bare-name read of a module-level variable (WI-jagus). _(derived confidence 0.85)_
 - **`ast_new`** — Edge inferred from a `new` constructor expression. _(derived confidence 0.95)_
 - **`ast_package`** — Edge inferred from a package declaration.
 - **`ast_perform`** — Edge inferred from a `perform`/effect-handler invocation (OCaml/Eff). _(derived confidence 0.85)_
 - **`ast_ref`** — Edge inferred from a generic name reference in source AST.
-- **`ast_static_call`** — Edge inferred from a static method call (qualifier-resolved). _(derived confidence 0.95)_
 - **`ast_type_ref`** — Edge inferred from a type reference (annotation, generic, etc.). _(derived confidence 0.85)_
 - **`async_spawn`** — Edge inferred from an async spawn / task-creation construct. _(derived confidence 0.85)_
 - **`behaviour`** — Edge inferred from an Erlang `-behaviour(...)` attribute. _(derived confidence 0.95)_
@@ -432,16 +424,16 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 
 `Edge.create` derives `Edge.confidence` from the edge's `evidence_type` via `derive_confidence(evidence_type, is_resolved)` — detection *reliability*, not ranking prominence (that lives on `rank_score`). Values sit in the analyzer/linker band **0.30–0.95**; 1.0 is a reserved ceiling, since no detection method is certain. See [spec §12](hypergumbo-spec.md#12-confidence-scoring) for the model and [ADR-0039](adr/0039-confidence-separation.md) for the ruling.
 
-**89 of 123 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
+**82 of 115 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
 
 | Derived confidence | Pathways |
 |---|---|
-| **0.95** | `ast_attribute`, `ast_decorator`, `ast_extends`, `ast_implements`, `ast_import`, `ast_method_this`, `ast_new`, `ast_static_call`, `behaviour`, `bridging_header_import`, `build_dependency`, `build_target_main`, `canonical_name`, `dockerfile_copy_from`, `dockerfile_from`, `extends`, `hg_annotation`, `import`, `import_declaration`, `import_directive`, `import_statement`, `import_static`, `include`, `include_directive`, `link`, `module_source`, `open`, `open_import`, `reference`, `require`, `require_statement`, `source_statement`, `static`, `subdir_include`, `trait_impl`, `use`, `use-package`, `use_declaration`, `use_directive`, `using_directive` |
-| **0.90** | `ast_call_this`, `ast_method_this_property`, `behaviour_callback`, `enclosing_scope`, `import_to_manifest`, `instance`, `message_send`, `notify`, `require_static`, `span_overlap`, `sql_foreign_key`, `typeclass_instance` |
+| **0.95** | `ast_attribute`, `ast_decorator`, `ast_extends`, `ast_implements`, `ast_import`, `ast_new`, `behaviour`, `bridging_header_import`, `build_dependency`, `build_target_main`, `canonical_name`, `dockerfile_copy_from`, `dockerfile_from`, `extends`, `hg_annotation`, `import`, `import_declaration`, `import_directive`, `import_statement`, `import_static`, `include`, `include_directive`, `link`, `module_source`, `open`, `open_import`, `reference`, `require`, `require_statement`, `source_statement`, `static`, `subdir_include`, `trait_impl`, `use`, `use-package`, `use_declaration`, `use_directive`, `using_directive` |
+| **0.90** | `behaviour_callback`, `enclosing_scope`, `import_to_manifest`, `instance`, `message_send`, `notify`, `require_static`, `span_overlap`, `sql_foreign_key`, `typeclass_instance` |
 | **0.85** | `ast_call`, `ast_call_direct`, `ast_name_read`, `ast_perform`, `ast_type_ref`, `async_spawn`, `closure_wrapper`, `designated_init_fptr`, `dispatch_table_reference`, `eta_expansion`, `function_pointer`, `method_reference`, `module_attribute_reference`, `module_identifier_reference`, `naming_convention`, `signal_constraint`, `stack_construction`, `type_hierarchy` |
-| **0.80** | `ast_call_extension`, `ast_call_ufcs`, `callable_reference`, `constructor_reference`, `dispatch_table_initializer`, `function_pointer_arg`, `function_reference`, `hash_field_reference`, `macro_expansion`, `object_field_reference` |
+| **0.80** | `callable_reference`, `constructor_reference`, `dispatch_table_initializer`, `function_pointer_arg`, `function_reference`, `hash_field_reference`, `macro_expansion`, `object_field_reference` |
 | **0.75** | `callback_argument_reference`, `grpc_stub_resolution`, `module_export_heuristic` |
-| **0.70** | `ast_method_inferred`, `dispatch_pattern`, `function_reference_arg`, `struct_field_reference` |
+| **0.70** | `dispatch_pattern`, `function_reference_arg`, `struct_field_reference` |
 | **0.50** | `ast_annotation` |
 | **0.40** | `require_dynamic` |
 
@@ -453,11 +445,19 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 | `ast_call_direct` | 0.85 | 0.50 |
 | `macro_expansion` | 0.80 | 0.40 |
 
-**Unseeded (34).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
+**The resolution mark on the bare call pathways (`ast_call`, `ast_call_direct`).** These pathways say only that a call was read; `resolved_by` says what scoped the choice of its target, and a RESOLVED edge takes its base from the mark. A mark not listed, or none, keeps the pathway's resolved base above; a confidence a producer states is not replaced.
+
+| `resolved_by` | Resolved base |
+|---|---|
+| `own_type` | 0.95 |
+| `receiver_type` | 0.90 |
+| `name` | 0.70 |
+
+**Unseeded (33).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
 
 <details><summary>Unseeded pathways</summary>
 
-`alias_resolution`, `ast_call_inherited`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
+`alias_resolution`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
 
 </details>
 

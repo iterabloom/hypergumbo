@@ -165,8 +165,8 @@ from the class) and, failing that, from the file anchor symbol.
 Extension functions (WI-fuhav / WI-lodij). ``fun Receiver.name()`` records
 ``meta.extension_receiver``. A call ``recv.name()`` on a receiver of that
 type is emitted UNRESOLVED with ``receiver_type_hint``; the shared
-``receiver_type_dispatch`` linker emits the resolved ``ast_call_extension``
-edge. A reference ``Receiver::name`` that names no member of a type
+``receiver_type_dispatch`` linker emits the resolved edge (``ast_call``,
+marked ``receiver_type``). A reference ``Receiver::name`` that names no member of a type
 ``Receiver`` resolves to the extension function ``name`` declared on
 ``Receiver`` when exactly one is (a ``references`` edge, evidence
 ``callable_reference``): Ktor's ``module = Application::module`` is how a
@@ -2818,7 +2818,7 @@ def _extract_edges_from_file(
                                 edge_type="calls", line=line,
                                 resolution_score=NameResolver.CONFIDENCE_EXACT,
                                 origin=PASS_ID, origin_run_id=run.execution_id,
-                                evidence_type="ast_call_this",
+                                evidence_type="ast_call",
                                 resolved_by=resolved_by.OWN_TYPE,
                             ))
                         else:

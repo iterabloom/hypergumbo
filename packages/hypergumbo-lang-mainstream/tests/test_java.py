@@ -4642,7 +4642,7 @@ public class Child extends Parent {
         self, tmp_path: Path
     ) -> None:
         """INV-zatug: a resolved direct call must sit inside the ADR-0039
-        band for ``ast_call_direct``.
+        band for ``ast_call_direct`` and its resolution mark.
 
         The producer scales the registry seed for the pathway by the resolver
         multiplier, not a hardcoded per-emitter base (which can sit above the
@@ -4668,8 +4668,11 @@ public class Child extends Parent {
         ]
         assert direct, "expected a resolved direct call edge"
         for edge in direct:
-            assert confidence_within_band("ast_call_direct", edge.confidence), (
-                f"{edge.confidence} outside the ast_call_direct band"
+            assert confidence_within_band(
+                "ast_call_direct", edge.confidence, resolved_by=edge.resolved_by,
+            ), (
+                f"{edge.confidence} outside the ast_call_direct band "
+                f"for {edge.resolved_by}"
             )
 
     def test_inherited_field_method_call(self, tmp_path: Path) -> None:

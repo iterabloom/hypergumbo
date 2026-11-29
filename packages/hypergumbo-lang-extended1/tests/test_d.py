@@ -289,8 +289,8 @@ void caller() {
         # Find the edge from caller to internal_func
         resolved_call = next((e for e in call_edges if "internal_func" in e.dst and "external" not in e.dst), None)
         assert resolved_call is not None
-        # Resolved calls have confidence 0.85 * lookup confidence (usually 1.0)
-        assert resolved_call.confidence > 0.70
+        # A call bound by name at a full match has the name mark's base
+        assert resolved_call.confidence == 0.70
 
 
 class TestDAnalysisUnavailable:

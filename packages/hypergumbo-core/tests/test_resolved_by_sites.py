@@ -97,12 +97,12 @@ def test_an_unresolved_claim_does_not_exempt_a_site_whose_target_is_a_symbol() -
 
 def test_the_three_written_forms_are_counted() -> None:
     assert old_spelling_counts(
-        'Edge.create(evidence_type="ast_method_this")\n'
+        'report(resolution_quality="recovery")\n'
         'meta = {"call_construct": "method", "resolution_quality": "typed_receiver"}\n'
         'meta["receiver"] = "typed_var"\n'
         'meta["resolution_quality"] = "ambiguous" if tie else "typed"\n'
     ) == {
-        "evidence_type=ast_method_this": 1,
+        "resolution_quality=recovery": 1,
         "resolution_quality=typed_receiver": 1,
         "receiver=typed_var": 1,
         "resolution_quality=ambiguous": 1,
@@ -113,8 +113,8 @@ def test_the_three_written_forms_are_counted() -> None:
 def test_prose_and_values_that_do_not_fold_are_not_counted() -> None:
     assert old_spelling_counts(
         '"""A docstring that says resolution_quality="typed" and "receiver": "self"."""\n'
-        '# evidence_type="ast_method_inferred" in a comment\n'
-        'Edge.create(evidence_type="ast_call")\n'           # the apex stays
+        '# resolution_quality="recovery" in a comment\n'
+        'Edge.create(evidence_type="ast_call")\n'           # an evidence type is not counted
         'meta = {"receiver": "field_chain"}\n'              # expression shape stays
         'meta["resolution_quality"] = "accessor_name"\n'    # ADR-0053 stays
         'meta["resolution_quality"] = computed\n'           # not a literal
@@ -152,7 +152,7 @@ def test_scan_tree_reads_package_sources_only(tmp_path: Path) -> None:
     src.mkdir(parents=True)
     (src / "a.py").write_text(
         _HEAD + 'Edge.create(src="a", dst="b", edge_type="calls", line=1,\n'
-                '            evidence_type="ast_static_call")\n'
+                '            meta={"resolution_quality": "typed"})\n'
     )
     (src / "clean.py").write_text("x = 1\n")
     tests = tmp_path / "packages" / "p" / "tests"
@@ -162,7 +162,7 @@ def test_scan_tree_reads_package_sources_only(tmp_path: Path) -> None:
     assert [s.render() for s in unmarked] == [
         "packages/p/src/p/a.py:2: calls edge created without resolved_by=",
     ]
-    assert old == {"packages/p/src/p/a.py": {"evidence_type=ast_static_call": 1}}
+    assert old == {"packages/p/src/p/a.py": {"resolution_quality=typed": 1}}
 
 
 def test_live_tree_is_clean() -> None:

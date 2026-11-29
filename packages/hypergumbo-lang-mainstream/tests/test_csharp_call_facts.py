@@ -1001,7 +1001,7 @@ def test_end_to_end_an_extension_method_on_a_typed_receiver(tmp_path: Path) -> N
         if e["type"] == "calls" and e.get("is_resolved") and e["dst"] in nodes
         and nodes.get(e["src"], {}).get("name") in ("Main.Run", "Main.Untyped")
     ]
-    assert reached == [("Data.Extensions.TryOpenAsync", 2, "receiver_type", "ast_call_extension")]
+    assert reached == [("Data.Extensions.TryOpenAsync", 2, "receiver_type", "ast_call")]
 
 
 def test_end_to_end_an_untyped_local_stays_unresolved(tmp_path: Path) -> None:

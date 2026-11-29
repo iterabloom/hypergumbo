@@ -110,11 +110,9 @@ because that linker indexes class-like kinds and ``calls`` edges only: it
 does not know ``contract`` / ``library``, an emit is a ``references`` edge,
 and the choice between an inherited member and a file-level function has to
 be made at the call site.
-An inherited call carries that linker's mark and confidence (``own_type``,
-0.90). Its evidence type is ``ast_call_inherited`` where the linker's is
-``ast_call``: an analyzer's ``ast_call`` edge derives its confidence from that
-pathway's band, which tops at 0.85, so the spelling stays until confidence
-follows the mark (ADR-0064, open question 3).
+An inherited call carries that linker's evidence type, mark and confidence
+(``ast_call``, ``own_type``, a stated 0.90; a call bound to the contract's
+own member derives the mark's 0.95).
 
 Limits. Overloads are not told apart by argument (the last one declared in
 the contract found is bound). Visibility is not checked (a ``private`` base
@@ -1130,7 +1128,7 @@ def _scope_bound(symbol: Symbol, inherited: bool) -> _Bound:
     (a bare name, ``this.f``, ``super.f``: the enclosing contract's scope)."""
     if inherited:
         return _Bound(
-            symbol, "ast_call_inherited", confidence=_INHERITED_CALL_CONFIDENCE,
+            symbol, "ast_call", confidence=_INHERITED_CALL_CONFIDENCE,
             resolved_by=resolved_by.OWN_TYPE,
         )
     return _Bound(symbol, "ast_call_direct", resolved_by=resolved_by.OWN_TYPE)

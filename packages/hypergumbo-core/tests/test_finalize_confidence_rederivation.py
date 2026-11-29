@@ -30,7 +30,7 @@ verdict, which is what these tests do.
 
 DIRECTION: strictly downward, which is the deleting direction for anything banded
 on confidence. ``slice``'s ``min_confidence`` defaults to 0.0 (no effect unless a
-caller opts in), but ``receiver_blind_magnets`` bands at 0.80, so edges corrected
+caller opts in), but ``receiver_blind_magnets`` bands at 0.70, so edges corrected
 to 0.40/0.50 leave its window. That is the intended reading — the detector looks
 for *high-confidence* edges that bound wrongly, and an edge the graph says is
 unresolved is not high-confidence — but it is a real output change.
@@ -251,3 +251,41 @@ class TestResolutionScoreSurvivesTheVerdict:
         """Kept internal: the published contract carries the graded confidence,
         not a new field."""
         assert "resolution_score" not in _scored_edge("go:a:5-9:callee:function", 0.5).to_dict()
+
+
+def _marked_edge(dst: str, mark: str, **kwargs: object) -> Edge:
+    return Edge.create(
+        src="go:a:1-2:caller:function", dst=dst, edge_type="calls",
+        line=1, evidence_type="ast_call", origin="test", origin_run_id="r",
+        resolved_by=mark, **kwargs,
+    )
+
+
+class TestTheReDerivationReadsTheResolutionMark:
+    """A bare call's resolved base is its mark's (``confidence.MARK_BASE``). The
+    re-derivation runs on every derived edge, so one that did not read the mark
+    would reset every own-type bind to the pathway's 0.85."""
+
+    @pytest.mark.parametrize("mark, base", [
+        ("own_type", 0.95), ("receiver_type", 0.90), ("name", 0.70), ("import", 0.85),
+    ])
+    def test_a_resolved_edge_keeps_its_marks_base(
+        self, tmp_path: Path, mark: str, base: float,
+    ) -> None:
+        dst = "go:a:5-9:callee:function"
+        edge = _marked_edge(dst, mark)
+        _finalize_edge_resolution(_ctx(tmp_path, [_inrepo(dst)], [edge]))
+        assert (edge.confidence, edge.rank_score, edge.resolved_by) == (base, base, mark)
+
+    def test_a_graded_edge_keeps_its_grade_inside_the_marks_band(self, tmp_path: Path) -> None:
+        dst = "go:a:5-9:callee:function"
+        edge = _marked_edge(dst, "own_type", resolution_score=0.5)
+        _finalize_edge_resolution(_ctx(tmp_path, [_inrepo(dst)], [edge]))
+        assert edge.confidence == pytest.approx(0.40 + 0.55 * 0.5)
+
+    def test_an_edge_that_leaves_the_repository_loses_mark_and_base(self, tmp_path: Path) -> None:
+        dst = "go:external:0-0:WriteFile:unresolved"
+        edge = _marked_edge(dst, "own_type")
+        assert edge.confidence == 0.95
+        _finalize_edge_resolution(_ctx(tmp_path, [_external(dst)], [edge]))
+        assert (edge.is_resolved, edge.resolved_by, edge.confidence) == (False, None, 0.40)

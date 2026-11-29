@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.23.0"
+      "const": "0.24.0"
     },
     "confidence_model": {
       "type": "string",
@@ -2113,10 +2113,6 @@
                 "ast_attribute": "inference_pathway",
                 "ast_call": "inference_pathway",
                 "ast_call_direct": "inference_pathway",
-                "ast_call_extension": "inference_pathway",
-                "ast_call_inherited": "inference_pathway",
-                "ast_call_this": "inference_pathway",
-                "ast_call_ufcs": "inference_pathway",
                 "ast_cite": "inference_pathway",
                 "ast_decorator": "inference_pathway",
                 "ast_extends": "inference_pathway",
@@ -2124,15 +2120,11 @@
                 "ast_import": "inference_pathway",
                 "ast_include": "inference_pathway",
                 "ast_includes": "inference_pathway",
-                "ast_method_inferred": "inference_pathway",
-                "ast_method_this": "inference_pathway",
-                "ast_method_this_property": "inference_pathway",
                 "ast_name_read": "inference_pathway",
                 "ast_new": "inference_pathway",
                 "ast_package": "inference_pathway",
                 "ast_perform": "inference_pathway",
                 "ast_ref": "inference_pathway",
-                "ast_static_call": "inference_pathway",
                 "ast_type_ref": "inference_pathway",
                 "async_spawn": "inference_pathway",
                 "behaviour": "inference_pathway",

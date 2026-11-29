@@ -2,8 +2,8 @@
 """INV-vigaf: extension/UFCS call resolution lives in a shared linker.
 
 The ``receiver_type_dispatch`` linker owns all resolution of non-hierarchy
-``x.foo()`` calls — extension methods (``ast_call_extension``) and UFCS free
-functions (``ast_call_ufcs``). Language analyzers MUST emit only
+``x.foo()`` calls — extension methods and UFCS free functions, each bound as
+an ``ast_call`` edge whose resolution mark is ``receiver_type``. Language analyzers MUST emit only
 ``make_unresolved_edge(...)`` + a receiver-type hint; they must NOT resolve such
 calls themselves. This is the analyzer→linker contract INV-nilud established for
 inheritance, extended to the non-hierarchy family (Kotlin migrated off its
@@ -11,11 +11,10 @@ in-analyzer resolver in WI-lodij; D routed through the linker in WI-situj).
 
 This test enforces the analyzer-ownership half **statically**: no producer
 source hand-writes ``evidence_type="ast_call_extension"`` / ``"ast_call_ufcs"``.
-Those values are stamped exclusively by the linker, via its
-``_RECEIVER_META_EVIDENCE`` MetaKey→evidence mapping (``evidence_type=evidence_type``,
-a variable — never a literal at a producer site). If a future analyzer resolves
-an extension/UFCS call in-line it will hand-write the literal and trip this gate,
-directing it to emit unresolved+hint and let the linker resolve instead.
+Neither value is registered: a bind of this family carries no label of its
+own, so a private one written at a producer site is an analyzer resolving an
+extension/UFCS call in-line. It trips this gate, which directs it to emit
+unresolved+hint and let the linker resolve instead.
 
 The **positive** half of the invariant (the linker DOES resolve these; Kotlin
 and D emit unresolved+hint) is covered by ``test_receiver_type_dispatch.py``,
@@ -50,7 +49,7 @@ def test_source_tree_present() -> None:
 
 
 def test_no_producer_hardcodes_extension_or_ufcs_evidence() -> None:
-    """INV-vigaf: only the linker stamps ast_call_extension / ast_call_ufcs."""
+    """INV-vigaf: no producer writes a private extension / UFCS label."""
     offenders: list[str] = []
     for path in _source_files():
         for lineno, line in enumerate(
@@ -60,9 +59,9 @@ def test_no_producer_hardcodes_extension_or_ufcs_evidence() -> None:
                 rel = path.relative_to(_REPO_ROOT)
                 offenders.append(f"{rel}:{lineno}: {line.strip()}")
     assert not offenders, (
-        "INV-vigaf: ast_call_extension / ast_call_ufcs must be stamped only by "
-        "the receiver_type_dispatch linker (via _RECEIVER_META_EVIDENCE), not "
-        "hand-written at a producer site — emit make_unresolved_edge + a "
-        "receiver_type_hint and let the linker resolve. Offenders:\n"
+        "INV-vigaf: an extension / UFCS call is resolved only by the "
+        "receiver_type_dispatch linker, as an ast_call edge marked "
+        "receiver_type; a producer site does not label one — emit "
+        "make_unresolved_edge + a receiver_type_hint. Offenders:\n"
         + "\n".join(offenders)
     )
