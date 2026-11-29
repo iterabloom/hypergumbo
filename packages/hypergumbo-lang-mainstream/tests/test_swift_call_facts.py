@@ -35,6 +35,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.ir import Edge
@@ -205,7 +207,7 @@ def test_every_file_hands_over_its_import_table(tmp_path: Path) -> None:
     })
     main = result.import_scopes["Sources/App/main.swift"]
     assert main.own_namespace == "App"
-    assert main.library_names_screened is True
+    assert main.library_names_screened is False
     assert main.wildcard_modules == ("Util",)
     assert (main.named("Gadget").module, main.named("Gadget").name) == ("Util", "Gadget")
     assert (main.named("helper").module, main.named("helper").name) == ("Util", "helper")
@@ -477,17 +479,31 @@ def test_a_name_nothing_imports_is_bound_to_no_namesake(tmp_path: Path) -> None:
     assert _resolved(data, "viaTyped", "spin") == []
 
 
-def test_one_holder_on_an_untyped_receiver_is_the_name_steps(tmp_path: Path) -> None:
+_ONE_HOLDER = {
+    "Sources/App/main.swift": "func go() { let x = make(); x.twirl() }\n",
+    "Sources/Far/v.swift": "struct V { func twirl() {} }\n",
+}
+
+
+def test_one_holder_on_an_untyped_receiver_stays_unresolved(tmp_path: Path) -> None:
+    """The name step is off for Swift (``_LIBRARY_NAMES_SCREENED``; the
+    owner's ruling on ADR-0064 O1): the tree's one ``twirl`` does not bind a
+    call on a receiver nobody typed. Read blind, 12 of 15 such binds were
+    right, which is a guess."""
+    assert _resolved(_map(tmp_path, _ONE_HOLDER), "go", "twirl") == []
+
+
+def test_with_the_screen_on_the_name_step_binds_one_holder_and_no_tie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What was measured ON: one holder is bound, marked ``name``; two
+    holders of ``tumble`` are a tie."""
+    monkeypatch.setattr(m, "_LIBRARY_NAMES_SCREENED", True)
     data = _map(tmp_path, {
         "Sources/App/main.swift": "func go() { let x = make(); x.tumble() }\n",
         "Sources/App/t.swift": "struct T { func tumble() {} }\n",
         "Sources/Far/u.swift": "struct U { func tumble() {} }\n",
         "Sources/Far/v.swift": "struct V { func twirl() {} }\n",
     })
-    # Two holders of ``tumble``: a bind by name would be a guess.
     assert _resolved(data, "go", "tumble") == []
-    one = _map(tmp_path / "one", {
-        "Sources/App/main.swift": "func go() { let x = make(); x.twirl() }\n",
-        "Sources/Far/v.swift": "struct V { func twirl() {} }\n",
-    })
-    assert _resolved(one, "go", "twirl") == [("Far.V.twirl", "name")]
+    assert _resolved(_map(tmp_path / "one", _ONE_HOLDER), "go", "twirl") == [("Far.V.twirl", "name")]
