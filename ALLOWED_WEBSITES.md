@@ -78,6 +78,41 @@
 # deliberately NOT added here — the download route stays outside the
 # allowlist. No Apple ID, no authentication, nothing behind a login wall.
 - developer.apple.com
+# Language reference documentation, needed to CHECK ANALYZER RULES AND NAME
+# LISTS AGAINST THEIR SOURCE. RATIONALE: the shared call-resolution work
+# (ADR-0064) wrote, per language, a screen of library names (Ruby's 515 core
+# names, Lua's library tables, Swift's 154 standard-library members, C++'s)
+# and a scoping rule (OCaml open / include, R's function lookup and
+# testthat's environment, Robot Framework's namespace order, Erlang's
+# include search, Clojure's special forms and per-platform load order,
+# Elixir's language forms, Tcl's command resolution, Pascal's unit scoping,
+# NASM's local labels). Each was written with no manual at hand and is
+# cited to a reference nobody could open; none has been checked against it
+# (WI-dolut; owner approval 2026-11-29).
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly, the
+# reference and manual pages only, read-only GET. No downloads of
+# interpreters, toolchains or packages from them (hexdocs.pm serves
+# documentation; packages come from hex.pm, which is NOT listed). The host
+# names were written from memory before any could be opened: one that
+# redirects to an unlisted host is not followed, and is brought back to the
+# owner.
+- docs.ruby-lang.org
+- www.lua.org
+- luajit.org
+- openresty.org
+- docs.swift.org
+- en.cppreference.com
+- ocaml.org
+- cran.r-project.org
+- testthat.r-lib.org
+- robotframework.org
+- www.erlang.org
+- clojure.org
+- clojurescript.org
+- hexdocs.pm
+- www.tcl-lang.org
+- www.freepascal.org
+- www.nasm.us
 
 ## Package registries (lookup + installs, depending on language)
 # Container artifacts
