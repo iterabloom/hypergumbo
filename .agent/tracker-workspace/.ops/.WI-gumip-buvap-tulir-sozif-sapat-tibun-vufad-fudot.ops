@@ -1,0 +1,21 @@
+- op: create  # 658e
+  at: '2026-11-29T02:05:18Z'  # 658e
+  by: agent  # 658e
+  actor: jgstern_agent  # 658e
+  clock: 1  # 658e
+  nonce: 658e  # 658e
+  data:  # 658e
+    kind: work_item  # 658e
+    title: "A name bind with several holders stays bound in analyzers outside the shared pass (upper bound 1,021 of 21,027 name binds on 51 repositories; ADR-0064 O1(a))"  # 658e
+    status: todo_hard  # 658e
+    priority: 3  # 658e
+    parent:  # 658e
+    tags:  # 658e
+    - shared_call_resolution  # 658e
+    - analysis_quality  # 658e
+    isbefore: []  # 658e
+    duplicate_of: []  # 658e
+    not_duplicate_of: []  # 658e
+    pr_ref:  # 658e
+    description: "STATEMENT (ADR-0064 O1, option (a), the recommendation the owner ruled to follow on 2026-11-29)\nA call bound by its name alone is not bound when several declarations of the caller's language hold that name: it is reported unresolved, candidates kept. This holds for an analyzer that binds by name on its own, outside the shared pass, as it holds for the shared name step.\n\nWHAT HAPPENS NOW (51 repositories, dev 741e54205; ~/hypergumbo_lab_notebook/o1_o4_11292026/name_census_after3.md, name_census.py)\n21,027 resolved call-family edges are marked resolved_by=name. For 1,021 of them the target's name is held by more than one callable declaration of the language: an UPPER count (it counts functions and methods together and ignores visibility such as C's static). By who made the edge and language: c 203 of 2,042, cuda 181 of 1,045, rust 142 of 2,516 (931 of rust's are the analyzer's own, 1,585 the shared step's), d 135 of 745, haskell 121 of 621, javascript 59, glsl 50, typescript 48, elm 43, bash 33. The analyzers of lang-extended1 that bind by name (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V, Jsonnet, D) have, D apart, almost no code in the 51.\n\nWHY NOT ONE LINE\nsymbol_resolution.NameResolver takes a registry keyed by name, one symbol per key: where two files declare a name the later registration has already replaced the earlier before any lookup, so a refusal inside the lookup cannot see the tie. The place that can is a pass over the finished edges and symbols, or each analyzer's registry.\n\nNOT DECIDED / NOT CHECKED\nWhich of the two places. Whether C, CUDA and GLSL (moved to the shared pass in batch 5g, with their own rule for a name one function holds) are in scope: the owner was told no recommendation exists for C's single-holder binds, and this item is about several holders only. None of the 1,021 was read by hand; the ADR's sample (8 languages) found 57 wrong of 120 such binds."  # 658e
+    fields: {}  # 658e

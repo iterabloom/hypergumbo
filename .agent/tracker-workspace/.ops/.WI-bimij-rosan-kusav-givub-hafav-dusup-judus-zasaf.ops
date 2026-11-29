@@ -1,0 +1,21 @@
+- op: create  # e9ae
+  at: '2026-11-29T02:04:32Z'  # e9ae
+  by: agent  # e9ae
+  actor: jgstern_agent  # e9ae
+  clock: 1  # e9ae
+  nonce: e9ae  # e9ae
+  data:  # e9ae
+    kind: work_item  # e9ae
+    title: "resolved_by becomes a field of Edge (owner ruling, ADR-0064 O2)"  # e9ae
+    status: todo_hard  # e9ae
+    priority: 2  # e9ae
+    parent:  # e9ae
+    tags:  # e9ae
+    - shared_call_resolution  # e9ae
+    - schema  # e9ae
+    isbefore: []  # e9ae
+    duplicate_of: []  # e9ae
+    not_duplicate_of: []  # e9ae
+    pr_ref:  # e9ae
+    description: "STATEMENT (owner ruling 2026-11-29, ADR-0064 O2)\nWhat scoped the choice of a call edge's target (the resolution mark, today Edge.meta[\"resolved_by\"]) is a field of Edge, declared on its axis, in the schema.\n\nWHY\nADR-0024's fold-residue rule 3 promotes a meta key that two or more producer modules write to a field; about 90 write this one through the resolved_by keyword of Edge.create. A field is a schema addition (patch under the 0.x rule).\n\nCONSTRAINT\nNo stable id and no hash input may change with it: every bump is owner-ruled, and this ruling is not one. If the move turns out to change an edge id or a node's stable_id, stop and ask.\n\nACCEPTANCE\nEdge has the field; the output and docs/schema.json carry it; every reader in packages/*/src and scripts/ reads the field; a map of this repository before and after shows no id that differs."  # e9ae
+    fields: {}  # e9ae
