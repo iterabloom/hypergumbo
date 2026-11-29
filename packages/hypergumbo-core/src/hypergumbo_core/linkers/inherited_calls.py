@@ -1265,14 +1265,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             # the namespace binding it may be.
             and (qualifier or (edge.meta or {}).get("call_construct") != "method")
         ):
-            imported = _imported_function(
+            callees = _imported_callees(
                 stub_callee_name(edge) or "", qualifier, scope,
-                functions_in_file, src_lang, ctx.import_scopes,
-            ) or _imported_function(
-                stub_callee_name(edge) or "", qualifier, scope,
-                others_in_file, src_lang, ctx.import_scopes,
+                (functions_in_file, others_in_file), src_lang, ctx.import_scopes,
             )
-            if imported is not None:
+            for imported in callees:
                 if (edge.src, imported.id) not in existing_call_pairs:
                     new_edges.append(Edge.create(
                         src=edge.src, dst=imported.id, edge_type="calls",
@@ -1282,6 +1279,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                         resolved_by=resolved_by.IMPORT,
                     ))
                     existing_call_pairs.add((edge.src, imported.id))
+            if callees:
                 continue
 
         # A bare call in a language of declared names: once the enclosing
@@ -1545,6 +1543,43 @@ def _imported_function(
                 and f not in found
             ]
     return found[0] if len(found) == 1 else None
+
+
+def _imported_callees(
+    callee: str,
+    qualifier: str | None,
+    scope: ImportScope,
+    indexes: tuple[dict[tuple[str, str], list[Symbol]], ...],
+    language: str,
+    scopes: dict[str, ImportScope],
+) -> list[Symbol]:
+    """The declarations a call names through the caller's imports.
+
+    One table gives one declaration or none (:func:`_imported_function`,
+    asked of each index in turn: a function of the name answers before
+    another declaration invoked by name). The file's own table is asked
+    first. Where it binds nothing and the file is compiled once per build
+    (``ImportScope.build_variants``: a Clojure ``.cljc`` file), each build's
+    table is asked, and what each build binds is a callee: ``(log/info)`` is
+    ``log.clj``'s function on the JVM and ``log.cljs``'s in ClojureScript.
+    In the order of the builds; a declaration two builds agree on is listed
+    by each, and the caller makes one edge per pair of caller and callee.
+
+    A file the name is only passed on through is followed by ITS own table
+    (``scopes``), not by its builds: a re-export that differs per build is
+    not followed.
+    """
+    def asked_of(table: ImportScope) -> Symbol | None:
+        for index in indexes:
+            found = _imported_function(callee, qualifier, table, index, language, scopes)
+            if found is not None:
+                return found
+        return None
+
+    own = asked_of(scope)
+    if own is not None:
+        return [own]
+    return [found for found in map(asked_of, scope.build_variants) if found is not None]
 
 
 def _is_a_callable_function(symbol: Symbol) -> bool:
