@@ -89,15 +89,17 @@ def _resolved_to(edges: list[Edge], line: int) -> list[str]:
 # --- the module a dotted name names -------------------------------------------
 
 
-def _modules(root: Path, files: dict[str, str]) -> _ModuleFiles:
+def _modules(root: Path, files: dict[str, str], declared: tuple[str, ...] = ()) -> _ModuleFiles:
     _write(root, files)
     roots = _detect_source_roots(root)
     analyses = {}
     for rel in files:
+        if not rel.endswith(".py"):
+            continue
         analysis, _ = _extract_file_analysis(root / rel, root, roots)
         assert analysis is not None
         analyses[root / rel] = analysis
-    return _ModuleFiles(analyses, root, roots, {})
+    return _ModuleFiles(analyses, root, roots, {}, frozenset(declared))
 
 
 def test_a_module_names_one_file_under_the_roots_or_nothing(tmp_path: Path) -> None:
@@ -132,6 +134,108 @@ def test_a_test_files_own_directory_comes_first(tmp_path: Path) -> None:
     assert modules.file_for("helpers", test_file) == tmp_path / "tests/helpers.py"
     # A file that is no test and no script does not get its directory on the path.
     assert modules.file_for("helpers", tmp_path / "helpers.py") == tmp_path / "helpers.py"
+
+
+# A module no entry of the modelled path holds (ADR-0064, open question 4,
+# option b): harbor's two layouts, each with a namesake elsewhere in the tree.
+_STARTED_FROM_OUTSIDE = {
+    # A package whose files import a sibling by its bare name: the test
+    # runner puts the directory on PYTHONPATH.
+    "checks/api/library/__init__.py": "",
+    "checks/api/library/base.py": "def setup(): pass\n",
+    "checks/api/library/project.py": "import base\ndef run():\n    base.setup()\n",
+    "other/base.py": "def setup(): pass\n",
+    # A script directory that is also a package: main.py is run from inside it.
+    "make/prepare/__init__.py": "",
+    "make/prepare/main.py": "from utils.misc import fmt\nif __name__ == '__main__':\n    fmt()\n",
+    "make/prepare/g.py": "X = 1\n",
+    "make/prepare/utils/__init__.py": "",
+    "make/prepare/utils/misc.py": "def fmt(): pass\n",
+    "make/prepare/utils/configs.py": "from utils.misc import fmt\nimport g\ndef load():\n    fmt()\n",
+    "make/g.py": "X = 2\n",
+    "elsewhere/utils/__init__.py": "",
+    "elsewhere/utils/misc.py": "def fmt(): pass\n",
+}
+
+
+def test_a_module_no_path_entry_holds_is_asked_of_the_importers_ancestors(tmp_path: Path) -> None:
+    modules = _modules(tmp_path, _STARTED_FROM_OUTSIDE)
+    library, prepare = tmp_path / "checks/api/library", tmp_path / "make/prepare"
+    # The importer's own directory first.
+    assert modules.file_for("base", library / "project.py") == library / "base.py"
+    # Then each directory above it, nearest first: ``utils/`` holds no
+    # ``utils/misc.py``, ``prepare/`` does; ``prepare/g.py`` is nearer than ``make/g.py``.
+    assert modules.file_for("utils.misc", prepare / "utils/configs.py") == prepare / "utils/misc.py"
+    assert modules.file_for("utils", prepare / "utils/configs.py") == prepare / "utils/__init__.py"
+    assert modules.file_for("g", prepare / "utils/configs.py") == prepare / "g.py"
+    assert modules.file_for("utils.misc", prepare / "main.py") == prepare / "utils/misc.py"
+    # A file with no such module above it is not given one from elsewhere.
+    assert modules.file_for("base", tmp_path / "make/g.py") is None
+    assert modules.file_for("utils.misc", tmp_path / "other/base.py") is None
+
+
+def test_the_ancestors_are_not_asked_for_a_library_or_a_module_the_path_holds(tmp_path: Path) -> None:
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/json.py": "def dumps(x): pass\n",          # a standard-library name
+        "pkg/yaml.py": "def load(x): pass\n",           # a declared dependency's name
+        "pkg/xml/etree.py": "def parse(x): pass\n",     # a submodule of a standard-library package
+        "pkg/attr.py": "def s(x): pass\n",              # an undeclared name: asked
+        "pkg/mod.py": "import json\nimport yaml\nimport attr\nimport top\n",
+        "pkg/top.py": "def near(): pass\n",
+        "top.py": "def far(): pass\n",                  # the roots entry holds ``top``
+    }
+    modules = _modules(tmp_path, files, declared=("yaml",))
+    importer = tmp_path / "pkg/mod.py"
+    assert modules.file_for("json", importer) is None
+    # The TOP-LEVEL name decides: ``xml.etree`` is the standard library's,
+    # though ``etree`` alone is no module of it.
+    assert modules.file_for("xml.etree", importer) is None
+    assert modules.file_for("yaml", importer) is None
+    assert modules.file_for("attr", importer) == tmp_path / "pkg/attr.py"
+    # A module the modelled path holds is that entry's, not a nearer file's.
+    assert modules.file_for("top", importer) == tmp_path / "top.py"
+    # With nothing declared, the dependency's name is one more undeclared module.
+    assert _modules(tmp_path / "bare", files).file_for("yaml", tmp_path / "bare/pkg/mod.py") == (
+        tmp_path / "bare/pkg/yaml.py"
+    )
+
+
+def test_calls_through_an_import_started_from_outside_bind_the_neighbour(tmp_path: Path) -> None:
+    """End to end, with the project's manifest read: the calls of harbor's two
+    layouts reach the neighbour, marked ``import``; a declared dependency's
+    name with a file beside the importer stays the library's."""
+    nodes, edges = _map(tmp_path, {
+        **_STARTED_FROM_OUTSIDE,
+        "pyproject.toml": "[project]\nname = 'x'\nversion = '0'\ndependencies = ['requests']\n",
+        "checks/api/library/requests.py": "def get(u): pass\n",
+        "checks/api/library/client.py": "import requests\ndef fetch():\n    requests.get('u')\n",
+    })
+    assert _resolved(nodes, edges, 3, "checks/api/library/project.py") == {
+        ("checks/api/library/base.py", "setup", "import"),
+    }
+    assert _resolved(nodes, edges, 4, "make/prepare/utils/configs.py") == {
+        ("make/prepare/utils/misc.py", "fmt", "import"),
+    }
+    assert _resolved(nodes, edges, 3, "make/prepare/main.py") == {
+        ("make/prepare/utils/misc.py", "fmt", "import"),
+    }
+    assert _resolved(nodes, edges, 3, "checks/api/library/client.py") == set()
+
+
+def test_a_package_under_a_test_directory_imports_its_sibling(tmp_path: Path) -> None:
+    """harbor's ``tests/apitests/python/library``: a package below ``tests/``.
+    pytest's basedir is the first directory above it that is no package, and
+    it does not hold ``base``; the importer's own directory does."""
+    nodes, edges = _map(tmp_path, {
+        "tests/apitests/library/__init__.py": "",
+        "tests/apitests/library/base.py": "def setup(): pass\n",
+        "tests/apitests/library/project.py": "import base\ndef run():\n    base.setup()\n",
+        "other/base.py": "def setup(): pass\n",
+    })
+    assert _resolved(nodes, edges, 3, "tests/apitests/library/project.py") == {
+        ("tests/apitests/library/base.py", "setup", "import"),
+    }
 
 
 def test_a_name_is_followed_through_what_a_package_passes_on(tmp_path: Path) -> None:
@@ -578,17 +682,21 @@ def test_the_first_entry_holding_a_module_is_the_one_python_takes(tmp_path: Path
 
 def test_a_files_path_entries_are_its_own_not_those_of_what_it_imports(tmp_path: Path) -> None:
     files = {
-        **_LEDGER_TREE,
+        "scripts/vendor/ledger.py": "def run(): pass\n",
+        "tools/vendor/ledger.py": "def run(): pass\n",       # a namesake: a suffix match is tied
         "scripts/lib/helper.py": "from ledger import run\ndef h():\n    run()\n",
         "scripts/a.py": (
             "import sys\nfrom pathlib import Path\n"
             "sys.path.insert(0, str(Path(__file__).parent / 'lib'))\n"
-            "from helper import h\ndef go():\n    h()\n"
+            "sys.path.insert(0, str(Path(__file__).parent / 'vendor'))\n"
+            "from helper import h\nfrom ledger import run\ndef go():\n    h()\n    run()\n"
         ),
     }
     result = _analyze(tmp_path, files)
-    assert [e for e in _edges(result, "scripts/a.py") if e.is_resolved]
-    # helper.py is not a script and adds nothing: ``ledger`` names no file from it.
+    assert len([e for e in _edges(result, "scripts/a.py") if e.is_resolved]) == 2
+    # helper.py is not a script and adds nothing: ``ledger`` names no file
+    # from it. (``vendor`` is no directory above helper.py: a ledger.py beside
+    # or above it would be its neighbour, ``_ModuleFiles`` rule 5.)
     assert not [e for e in _edges(result, "scripts/lib/helper.py") if e.is_resolved]
 
 
