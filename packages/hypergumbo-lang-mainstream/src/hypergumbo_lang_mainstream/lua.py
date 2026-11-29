@@ -726,10 +726,17 @@ def _module_index(paths: list[str], root_name: str) -> dict[str, list[str]]:
 
 #: The Lua standard library, from the Lua 5.4 reference manual §6 ("Standard
 #: Libraries"), with the Lua 5.1 names LuaJIT (and so OpenResty, Kong) still
-#: provides (5.1 manual §5). Not taken from any analysed tree.
+#: provides (5.1 manual §5). Not taken from any analysed tree. Checked against
+#: both manuals (www.lua.org/manual/5.4, /5.1), luajit.org and the
+#: lua-nginx-module README on 2026-11-29; a name those pages do not carry is
+#: said so where it is listed.
 #:
-#: Basic functions, §6.1 (5.1: §5.1, which adds getfenv, setfenv, loadstring,
-#: unpack, module, gcinfo, newproxy).
+#: Basic functions: 5.4 §6.1 and ``require`` (§6.3); 5.1 adds getfenv,
+#: setfenv, loadstring, unpack (§5.1) and module (§5.3). ``gcinfo`` is in
+#: the 5.1 manual only as deprecated (§7.2, "use collectgarbage"), so still
+#: present there: it stays. ``newproxy`` is in NEITHER manual and
+#: on no luajit.org page read: kept as a function of the 5.1 interpreter,
+#: which no documentation read here confirms.
 LUA_BASIC_FUNCTIONS: frozenset[str] = frozenset({
     "assert", "collectgarbage", "dofile", "error", "getmetatable", "ipairs",
     "load", "loadfile", "next", "pairs", "pcall", "print", "rawequal", "rawget",
@@ -739,10 +746,14 @@ LUA_BASIC_FUNCTIONS: frozenset[str] = frozenset({
 })
 
 #: The library tables and their functions: §6.2 coroutine, §6.3 package, §6.4
-#: string, §6.5 utf8, §6.6 table, §6.7 math, §6.8 io, §6.9 os, §6.10 debug (and
-#: the 5.1 manual's §5.2 to §5.9 for the names 5.4 dropped: table.getn / maxn /
-#: foreach / foreachi / setn, math.pow / atan2 / cosh / sinh / tanh / log10 /
-#: frexp / ldexp / mod, string.gfind, package.loaders / seeall).
+#: string, §6.5 utf8, §6.6 table, §6.7 math, §6.8 io, §6.9 os, §6.10 debug; the
+#: 5.1 manual's §5.2 to §5.9 for the names 5.4 dropped (table.maxn, math.pow /
+#: atan2 / cosh / sinh / tanh / log10 / frexp / ldexp, package.loaders /
+#: seeall, debug.getfenv / setfenv); and the names 5.1 itself kept only as
+#: renamed or deprecated behind a compatibility option (5.1 manual §7.2:
+#: string.gfind, table.getn / setn / foreach / foreachi, math.mod).
+#: ``debug.setcstacklimit`` is in neither manual as served on 2026-11-29 (the
+#: 5.4 one "revised for Lua 5.4.9"): kept, unconfirmed by any page read.
 LUA_LIBRARY_TABLES: dict[str, frozenset[str]] = {
     "coroutine": frozenset({
         "close", "create", "isyieldable", "resume", "running", "status", "wrap", "yield",
@@ -784,12 +795,17 @@ LUA_LIBRARY_TABLES: dict[str, frozenset[str]] = {
 
 #: LuaJIT's own libraries (luajit.org, "Extensions" and "FFI Library" pages:
 #: the ``bit`` module's API functions, the ``ffi.*`` API functions, the ``jit.*``
-#: functions, and the ``table.new`` / ``table.clear`` extension modules), and
-#: the ``ngx`` API of OpenResty's lua-nginx-module (its README, "Nginx API for
-#: Lua": the functions of ``ngx`` and of its sub-tables ``ngx.req``,
-#: ``ngx.resp``, ``ngx.location``, ``ngx.re``, ``ngx.timer``, ``ngx.thread``,
-#: ``ngx.socket``, ``ngx.worker``, ``ngx.config``). Separate from the manual's:
-#: they hold only where the code runs on LuaJIT or OpenResty (Kong does).
+#: functions and its ``jit.util`` table, and the ``table.new`` /
+#: ``table.clear`` extension modules), and the ``ngx`` API of OpenResty's
+#: lua-nginx-module (its README, "Nginx API for Lua": the functions of ``ngx``
+#: and of its sub-tables ``ngx.req``, ``ngx.resp``, ``ngx.location``,
+#: ``ngx.re``, ``ngx.timer``, ``ngx.thread``, ``ngx.socket``, ``ngx.worker``,
+#: ``ngx.config``; its constants, ``ngx.OK`` and the like, are not calls and
+#: are not listed). ``ngx.process`` and ``ngx.errlog`` are modules of
+#: lua-resty-core, which the README names (errlog) or does not (process):
+#: kept, not checked against lua-resty-core's own pages. Separate from the
+#: manual's: they hold only where the code runs on LuaJIT or OpenResty (Kong
+#: does).
 LUAJIT_OPENRESTY_TABLES: dict[str, frozenset[str]] = {
     "bit": frozenset({
         "tobit", "tohex", "bnot", "band", "bor", "bxor", "lshift", "rshift",
@@ -802,6 +818,7 @@ LUAJIT_OPENRESTY_TABLES: dict[str, frozenset[str]] = {
     }),
     "jit": frozenset({
         "on", "off", "flush", "status", "version", "version_num", "os", "arch", "opt",
+        "util",
     }),
     "table": frozenset({"new", "clear"}),
     "ngx": frozenset({
@@ -814,6 +831,7 @@ LUAJIT_OPENRESTY_TABLES: dict[str, frozenset[str]] = {
         "headers_sent", "is_subrequest", "status", "var", "ctx", "arg", "header",
         "shared", "null", "config", "worker", "req", "resp", "location", "re",
         "timer", "thread", "socket", "ocsp", "ssl", "process", "errlog", "balancer",
+        "decode_base64mime", "run_worker_thread", "semaphore",
     }),
     "ngx.req": frozenset({
         "get_headers", "set_header", "clear_header", "get_uri_args", "set_uri_args",
@@ -838,7 +856,8 @@ LUAJIT_OPENRESTY_TABLES: dict[str, frozenset[str]] = {
 #: Method names the standard library defines on its VALUES, called with
 #: ``v:m()``: a string's (its metatable's ``__index`` is the ``string`` table,
 #: manual §6.4), a file handle's (§6.8: ``file:close`` ... ``file:write``), and
-#: the metamethods (§2.4, plus 5.1's ``__mode``, 5.4's ``__close``, ``__name``).
+#: the metamethods (5.4 §2.4; ``__tostring``, ``__metatable`` and ``__pairs``
+#: are §6.1's, under ``tostring``, ``getmetatable`` and ``pairs``).
 #: A call ``x:m()`` on a receiver of unknown type with one of these names goes
 #: out marked ``stdlib_member_name``: ``s:format(..)`` is not the repository's
 #: one ``format`` method.
@@ -851,13 +870,16 @@ LUA_VALUE_METHODS: frozenset[str] = LUA_LIBRARY_TABLES["string"] | frozenset({
 })
 
 #: Method names of OpenResty's values (lua-nginx-module README): a cosocket's
-#: (``ngx.socket.tcp`` / ``udp`` / ``stream``, ``ngx.req.socket``: connect ...
-#: setpeername) and a shared dictionary's (``ngx.shared.DICT``: get ...
-#: free_space). Separate from the manual's, as above.
+#: (``ngx.socket.tcp`` / ``udp`` / ``stream``, ``ngx.req.socket``: the README's
+#: ``tcpsock:`` and ``udpsock:`` headings) and a shared dictionary's
+#: (``ngx.shared.DICT``: get ... free_space). Separate from the manual's, as
+#: above. Not listed: the methods of lua-resty-core's objects (a semaphore's
+#: ``wait`` / ``post``), whose pages were not read.
 OPENRESTY_VALUE_METHODS: frozenset[str] = frozenset({
     "connect", "sslhandshake", "send", "receive", "receiveany", "receiveuntil",
     "close", "settimeout", "settimeouts", "setoption", "setkeepalive",
-    "getreusedtimes", "setpeername", "bind",
+    "getreusedtimes", "setpeername", "bind", "getfd", "setclientcert",
+    "settrustedstore", "getsslpointer", "getsslctx", "getsslsession",
     "get", "get_stale", "set", "safe_set", "add", "safe_add", "replace", "delete",
     "incr", "lpush", "rpush", "lpop", "rpop", "llen", "ttl", "expire",
     "flush_all", "flush_expired", "get_keys", "capacity", "free_space",
@@ -892,8 +914,9 @@ LIBRARY_NAMES_SCREENED = False
 
 
 #: The constructors a local's value is read as an instance of a table by:
-#: ``R.new(..)`` / ``R:new(..)`` (the convention of the manual's §16 examples
-#: and of the class libraries) and ``setmetatable(o, R)`` (manual §6.1: ``o``'s
+#: ``R.new(..)`` / ``R:new(..)`` (the convention of Programming in Lua's
+#: section 16.1, "Classes": ``function Account:new (o)``; www.lua.org/pil) and
+#: ``setmetatable(o, R)`` (manual §6.1: ``o``'s
 #: fields then come from ``R`` through ``R.__index``).
 _CONSTRUCTOR = "new"
 

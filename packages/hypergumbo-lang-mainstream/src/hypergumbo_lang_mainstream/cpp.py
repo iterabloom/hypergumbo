@@ -89,11 +89,12 @@ Call-edge details:
   ``OnlineStream``) is that nested class (``_cpp_nested_class``), so the
   pimpl forward ``impl_->Run()`` reaches ``OnlineStream::Impl::Run``.
 - **Member calls**: ``this->a->b()`` is resolved through class field types
-  (``_resolve_cpp_field_chain``). A member call whose method name is in
-  ``_CPP_STL_METHODS`` (``v.clear()``) is not resolved against project
-  symbols by name and emits no call edge, unless its receiver is typed --
-  by the ``this->`` field chain or by a declared receiver type (see
-  **Explicit receivers**). A bare call whose only match is a
+  (``_resolve_cpp_field_chain``). A member call whose receiver is not
+  typed -- neither by the ``this->`` field chain nor by a declared receiver
+  type (see **Explicit receivers**) -- goes out as an unresolved call, marked
+  ``stdlib_member_name`` when its method name is in ``_CPP_STL_METHODS``
+  (``v.clear()``); no step binds it by its name, whatever the name
+  (``LIBRARY_NAMES_SCREENED`` is off). A bare call whose only match is a
   DIFFERENT class's method on weak evidence is withheld
   (``defer_bare_method_call``, INV-fahub) and emitted unresolved with
   ``enclosing_class``.
@@ -267,10 +268,13 @@ PASS_ID = make_pass_id("cpp")
 #: ``stdlib_member_name``: the library is a second holder of the name, so the
 #: shared name step (``single_holder_name``) does not bind it to the
 #: repository's one method of that name. A typed receiver is not screened: its
-#: type decides. Sourced from the standard library reference (cppreference.com,
-#: the "Member functions" tables of each class template named below) and
-#: WRITTEN FROM MEMORY, WITHOUT THE DOCUMENTATION AT HAND: not checked against
-#: it. Operators (``operator[]``, ``operator()``) are not names a call writes.
+#: type decides. The public member functions the standard library reference
+#: lists for each class template named below (en.cppreference.com, 70 class
+#: pages, inherited members included; checked on 2026-11-29). Operators
+#: (``operator[]``, ``operator()``) are not names a call writes. Not listed:
+#: the protected members of the stream buffers and of ``basic_ios``
+#: (``setg``, ``underflow``, ``pbump``): only a derived class calls them, as a
+#: bare or ``this->`` call, which carries its class and is not screened.
 _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
     # Containers library: vector, deque, list, forward_list, array, the
     # (multi)set / (multi)map and their unordered forms, span, and the
@@ -298,7 +302,7 @@ _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
         "replace_with_range", "rfind", "find_first_of", "find_first_not_of",
         "find_last_of", "find_last_not_of", "compare", "starts_with",
         "ends_with", "copy", "resize_and_overwrite", "remove_prefix",
-        "remove_suffix",
+        "remove_suffix", "subview",
     }),
     # Input/output library: ios_base, basic_ios, basic_istream,
     # basic_ostream, the file and string streams, basic_streambuf.
@@ -310,12 +314,15 @@ _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
         "tellg", "seekg", "sync", "put", "write", "tellp", "seekp", "flush",
         "is_open", "open", "close", "str", "view", "pubsetbuf", "pubseekoff",
         "pubseekpos", "pubsync", "in_avail", "snextc", "sbumpc", "sgetc",
-        "sgetn", "sputbackc", "sungetc", "sputc", "sputn",
+        "sgetn", "sputbackc", "sungetc", "sputc", "sputn", "pubimbue",
+        "stossc", "iword", "pword", "register_callback", "xalloc",
+        "sync_with_stdio",
     }),
     # Memory library: unique_ptr, shared_ptr, weak_ptr, allocator.
     "smart_pointers": frozenset({
         "release", "reset", "get", "get_deleter", "use_count", "owner_before",
-        "expired", "lock", "allocate", "deallocate",
+        "expired", "lock", "allocate", "deallocate", "owner_equal",
+        "owner_hash", "address", "construct", "destroy", "allocate_at_least",
     }),
     # Utilities: optional, variant, any, function, bitset, pair / tuple,
     # error_code, exception, type_info, chrono durations and time points.
@@ -324,7 +331,8 @@ _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
         "index", "valueless_by_exception", "type", "target", "target_type",
         "test", "set", "flip", "all", "any", "none", "to_string", "to_ulong",
         "to_ullong", "category", "message", "default_error_condition", "what",
-        "name", "hash_code", "time_since_epoch",
+        "name", "hash_code", "time_since_epoch", "before", "zero", "min",
+        "max", "visit",
     }),
     # Concurrency support library: thread, jthread, the mutexes and locks,
     # condition_variable, future / shared_future / promise / packaged_task,
@@ -338,7 +346,10 @@ _CPP_STL_METHODS_BY_FAMILY: dict[str, frozenset[str]] = {
         "get_future", "set_value", "set_exception", "make_ready_at_thread_exit",
         "load", "store", "exchange", "compare_exchange_weak",
         "compare_exchange_strong", "fetch_add", "fetch_sub", "fetch_and",
-        "fetch_or", "fetch_xor", "is_lock_free", "test_and_set",
+        "fetch_or", "fetch_xor", "is_lock_free", "test_and_set", "fetch_max",
+        "fetch_min", "hardware_concurrency", "set_value_at_thread_exit",
+        "set_exception_at_thread_exit", "try_lock_shared_for",
+        "try_lock_shared_until",
     }),
 }
 _CPP_STL_METHODS: frozenset[str] = frozenset().union(*_CPP_STL_METHODS_BY_FAMILY.values())
@@ -349,8 +360,7 @@ _CPP_STL_METHODS: frozenset[str] = frozenset().union(*_CPP_STL_METHODS_BY_FAMILY
 #: receiver's call to the repository's one method of its name (ADR-0064).
 #: Measured ON (libzmq, grpc/src/cpp, batch 5d): 311 binds, 11 right of 15
 #: read; the 4 wrong were calls on a receiver typed by an interface the tree
-#: does not declare, bound to the tree's one implementation of it. The step
-#: is kept on where it measured 12 to 14 of 15 (Lua, Swift, Kotlin).
+#: does not declare, bound to the tree's one implementation of it.
 LIBRARY_NAMES_SCREENED = False
 
 # Backwards compatibility alias

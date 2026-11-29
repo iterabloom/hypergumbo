@@ -336,6 +336,20 @@ def test_the_screen_is_the_core_reference_and_no_framework() -> None:
     assert not {"where", "find_by", "blank?", "present?"} & _RUBY_CORE_METHOD_NAMES
 
 
+def test_the_screen_holds_what_the_reference_pages_document() -> None:
+    """Checked against docs.ruby-lang.org/en/3.3 on 2026-11-29 (WI-dolut): the
+    core names the 17 class pages document and the list lacked are in it; the
+    names Kernel's page documents for a library (``JSON``, ``gem``) or for a
+    ``-p`` / ``-n`` run only (``chomp``, ``gsub`` without a receiver) are not
+    Kernel names here."""
+    assert {
+        "dedup", "i", "imag", "real", "initialize_copy", "nesting", "used_modules",
+        "used_refinements", "public_constant", "refinements", "singleton_class?",
+        "ruby2_keywords_hash", "ruby2_keywords_hash?",
+    } <= _RUBY_CORE_METHOD_NAMES
+    assert not {"chomp", "chop", "gsub", "sub", "JSON", "gem", "y", "xmp"} & _RUBY_KERNEL_NAMES
+
+
 def test_every_ruby_file_hands_over_an_empty_table_of_namespaces(tmp_path: Path) -> None:
     result = _analyze(tmp_path, {
         "a.rb": "require_relative 'b'\nclass K\n  include M\nend\n",

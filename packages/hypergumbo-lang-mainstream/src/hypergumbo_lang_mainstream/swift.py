@@ -556,14 +556,19 @@ def _swift_imports(tree: "tree_sitter.Tree", source: bytes) -> list[tuple[str, O
 #: single-holder name linker does not bind it by its name. A typed, qualified
 #: or ``self`` call is decided through its type whatever its name.
 #:
-#: WRITTEN FROM MEMORY of the standard library's reference (the "Swift
-#: Standard Library" documentation, type by type, as grouped below), without
-#: the documentation at hand; NOT checked against it, and NOT taken from the
-#: repositories measured. Methods only: a property is not called. Not
-#: screened: Foundation, Dispatch, Combine, SwiftUI and UIKit members (their
-#: modules are libraries of the platform, not the standard library), and the
-#: standard library's global functions (``print``, ``min``, ``zip``): a bare
-#: call is never bound by its name in a language of declared names.
+#: The instance methods the standard library's reference documents, type by
+#: type as grouped below (developer.apple.com/documentation/swift: 71 type
+#: pages, checked on 2026-11-29); NOT taken from the repositories measured.
+#: Methods only: a property is not called. Not screened: a method the
+#: reference documents only as a type's ``static func`` (``Task.sleep``,
+#: ``Task.detached``: written on the type, so the call carries a qualifier;
+#: ``allocate`` and ``makeStream`` are of that kind and stay listed for a call
+#: on a metatype value); Foundation, Dispatch, Combine, SwiftUI and UIKit
+#: members (their modules are libraries of the platform, not the standard
+#: library), and the standard library's global functions (``print``, ``min``,
+#: ``zip``): a bare call is never bound by its name in a language of declared
+#: names. Not found on the pages read: ``appending`` (the KeyPath pages list
+#: no members); it stays, as ``KeyPath.appending(path:)``, unchecked.
 _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     # Sequence (and LazySequenceProtocol, AsyncSequence, which repeat these)
     "makeIterator", "next", "map", "compactMap", "flatMap", "filter", "forEach",
@@ -571,10 +576,10 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     "reversed", "enumerated", "joined", "split", "prefix", "suffix",
     "dropFirst", "dropLast", "drop", "starts", "elementsEqual",
     "lexicographicallyPrecedes", "shuffled", "withContiguousStorageIfAvailable",
-    "makeAsyncIterator",
+    "makeAsyncIterator", "makeBorrowingIterator",
     # Collection, BidirectionalCollection, RandomAccessCollection
     "index", "formIndex", "distance", "firstIndex", "lastIndex", "last",
-    "randomElement", "popFirst", "popLast",
+    "randomElement", "popFirst", "popLast", "trimPrefix",
     # MutableCollection, RangeReplaceableCollection
     "append", "insert", "remove", "removeAll", "removeFirst", "removeLast",
     "removeSubrange", "replaceSubrange", "reserveCapacity", "swapAt", "sort",
@@ -582,6 +587,10 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     # Array / ContiguousArray: unsafe buffer access
     "withUnsafeBufferPointer", "withUnsafeMutableBufferPointer",
     "withUnsafeBytes", "withUnsafeMutableBytes",
+    "withContiguousMutableStorageIfAvailable",
+    # Array: counting, differences, subranges, identity
+    "count", "difference", "applying", "indices", "removeSubranges",
+    "removingSubranges", "moveSubranges", "isTriviallyIdentical",
     # Dictionary
     "updateValue", "removeValue", "merge", "merging", "mapValues",
     "compactMapValues",
@@ -593,7 +602,8 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     # algorithms of Swift 5.7)
     "hasPrefix", "hasSuffix", "lowercased", "uppercased", "write",
     "replacing", "ranges", "firstRange", "firstMatch", "wholeMatch",
-    "prefixMatch", "matches", "trimmingPrefix",
+    "prefixMatch", "matches", "trimmingPrefix", "withCString", "withUTF8",
+    "withMutableCharacters", "makeContiguousUTF8",
     # Optional, Result
     "get", "mapError", "flatMapError", "take",
     # Equatable, Hashable, Hasher
@@ -604,21 +614,30 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     "quotientAndRemainder", "isMultiple", "signum", "negate", "squareRoot",
     "rounded", "round", "truncatingRemainder", "remainder", "formRemainder",
     "formSquareRoot", "addProduct", "addingProduct", "isEqual", "isLess",
-    "isLessThanOrEqualTo", "isTotallyOrdered",
+    "isLessThanOrEqualTo", "isTotallyOrdered", "formTruncatingRemainder",
+    # FixedWidthInteger
+    "dividingFullWidth", "multipliedFullWidth", "remainderReportingOverflow",
     # Encoder / Decoder and their containers (Codable)
     "encode", "decode", "encodeIfPresent", "decodeIfPresent", "encodeNil",
     "decodeNil", "container", "nestedContainer", "unkeyedContainer",
     "singleValueContainer", "nestedUnkeyedContainer", "superEncoder",
-    "superDecoder",
+    "superDecoder", "encodeConditional",
     # Unsafe pointers and raw buffers
     "withMemoryRebound", "load", "storeBytes", "copyMemory", "initialize",
     "deinitialize", "deallocate", "allocate", "assumingMemoryBound",
-    "bindMemory", "move", "moveInitialize", "copyBytes",
+    "bindMemory", "move", "moveInitialize", "copyBytes", "alignedUp",
+    "alignedDown", "loadUnaligned", "pointer", "extracting",
+    "initializeElement", "deinitializeElement", "moveElement",
+    "initializeMemory", "moveInitializeMemory", "moveUpdate", "moveAssign",
+    "assign",
     # Concurrency (shipped with the standard library): Task, TaskGroup,
     # AsyncStream / AsyncThrowingStream and their continuations,
     # CheckedContinuation / UnsafeContinuation
     "cancel", "addTask", "addTaskUnlessCancelled", "waitForAll", "cancelAll",
-    "yield", "finish", "resume", "makeStream",
+    "yield", "finish", "resume", "makeStream", "getResult", "nextResult",
+    "escalatePriority", "add", "async", "asyncUnlessCancelled", "spawn",
+    "spawnUnlessCancelled", "addImmediateTask",
+    "addImmediateTaskUnlessCancelled",
     # KeyPath
     "appending",
 })

@@ -357,6 +357,29 @@ def test_the_screen_is_the_union_of_its_families() -> None:
     )
 
 
+def test_the_screen_holds_the_public_members_the_reference_lists() -> None:
+    """Checked against cppreference's class pages on 2026-11-29 (WI-dolut): the
+    26 public member functions the families lacked are in them, each in the
+    family of its class; a protected member of a stream buffer (``setg``,
+    ``underflow``) is called from a derived class, never on an untyped
+    receiver, and is not screened."""
+    families = cpp_module._CPP_STL_METHODS_BY_FAMILY
+    assert {
+        "iword", "pword", "register_callback", "xalloc", "sync_with_stdio", "pubimbue",
+        "stossc",
+    } <= families["streams"]
+    assert "subview" in families["strings"]
+    assert {
+        "owner_equal", "owner_hash", "address", "construct", "destroy", "allocate_at_least",
+    } <= families["smart_pointers"]
+    assert {"before", "zero", "min", "max", "visit"} <= families["utilities"]
+    assert {
+        "hardware_concurrency", "set_value_at_thread_exit", "set_exception_at_thread_exit",
+        "try_lock_shared_for", "try_lock_shared_until", "fetch_max", "fetch_min",
+    } <= families["concurrency"]
+    assert not {"setg", "underflow", "pbump"} & cpp_module._CPP_STL_METHODS
+
+
 def test_a_qualified_call_names_a_namespace_or_a_type(tmp_path: Path) -> None:
     """``N::f()`` whose qualifier is made of namespaces (this file's, an
     alias, the run's) is the written name; ``X::f()`` naming a class, or a

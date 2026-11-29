@@ -31,6 +31,7 @@ from hypergumbo_core.ir import Edge
 from hypergumbo_lang_mainstream import lua as lua_module
 from hypergumbo_lang_mainstream.lua import (
     LUA_VALUE_METHODS,
+    LUAJIT_OPENRESTY_TABLES,
     OPENRESTY_VALUE_METHODS,
     _module_names,
     analyze_lua,
@@ -370,6 +371,20 @@ def test_the_screens_hold_the_library_and_not_the_trees_names() -> None:
     assert {"format", "sub", "close", "write", "__index", "__tostring"} <= LUA_VALUE_METHODS
     assert {"get", "set", "connect", "receive", "setkeepalive"} <= OPENRESTY_VALUE_METHODS
     assert not {"execute", "helper", "run"} & (LUA_VALUE_METHODS | OPENRESTY_VALUE_METHODS)
+
+
+def test_the_screens_hold_what_their_references_document() -> None:
+    """Checked against the 5.1 and 5.4 manuals, luajit.org and the
+    lua-nginx-module README on 2026-11-29 (WI-dolut): the documented names the
+    lists lacked are in them."""
+    assert {
+        "getfd", "setclientcert", "settrustedstore", "getsslpointer", "getsslctx",
+        "getsslsession",
+    } <= OPENRESTY_VALUE_METHODS
+    assert {"decode_base64mime", "run_worker_thread", "semaphore"} <= (
+        LUAJIT_OPENRESTY_TABLES["ngx"]
+    )
+    assert "util" in LUAJIT_OPENRESTY_TABLES["jit"]
 
 
 def test_require_is_an_import_whatever_its_shape(tmp_path: Path) -> None:

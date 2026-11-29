@@ -225,8 +225,17 @@ _SCOPE_BODY_NODES: frozenset[str] = frozenset({"class", "module", "singleton_cla
 #: object has from ``Kernel``, ``Object`` and ``BasicObject`` (``send``,
 #: ``respond_to?``, ``tap``, ``to_s``). Taken from the Ruby 3.3 core
 #: reference, docs.ruby-lang.org/en/3.3/: the pages ``Kernel``, ``Object`` and
-#: ``BasicObject`` (public and private instance methods, module functions);
-#: NOT from any repository. A send to ``self`` of one of these names that the
+#: ``BasicObject`` (public and private instance methods, module functions;
+#: checked against the three pages on 2026-11-29); NOT from any repository.
+#: ``initialize`` is on ``BasicObject``'s page under the name RDoc gives it,
+#: ``new``. Left out though the pages carry them: ``chomp``, ``chop``,
+#: ``gsub`` and ``sub`` without a receiver ("Available only when -p/-n
+#: command line option specified"), and the 15 entries a library adds to
+#: ``Kernel`` once required (``JSON``, ``URI``, ``Pathname``, ``BigDecimal``,
+#: ``CSV``, ``Digest``, ``DelegateClass``, ``gem``, ``j``, ``jj``, ``y``,
+#: ``xmp``, ``pretty_inspect``, ``to_yaml``, ``yaml_tag``); ``pp``,
+#: ``require`` and ``callcc`` are listed, and the pages document them from a
+#: library too. A send to ``self`` of one of these names that the
 #: enclosing class does not declare in its own file goes out with the
 #: ``external`` module (:func:`_bare_send`): its owner may be Kernel, and the
 #: I/O catalogue's Kernel rows (``system``, ``open``, ``spawn``) must still
@@ -268,7 +277,15 @@ _RUBY_KERNEL_NAMES: frozenset[str] = frozenset({
 #: bind it. Taken from the Ruby 3.3 core reference,
 #: docs.ruby-lang.org/en/3.3/<Class>.html, one page per group below (public
 #: instance and class methods; operator methods left out, since no call
-#: written with an operator reaches a stub); NOT from any repository.
+#: written with an operator reaches a stub, and setters such as ``pos=``
+#: not listed either; checked against the 17 pages on 2026-11-29); NOT from
+#: any repository. Left out though those pages
+#: carry them: the 57 methods a library adds to a core class once required
+#: (io/console's ``raw`` / ``winsize``, json's ``to_json``, kconv, shellwords,
+#: bigdecimal's ``to_d``). Listed though a library defines them: ``to_set``
+#: (set) and ``wait`` / ``wait_priority`` / ``wait_readable`` /
+#: ``wait_writable`` (io/wait). The core classes outside these 17 (``Time``,
+#: ``Dir``, ``Regexp``, ``Thread``, ``Process``, ...) are NOT screened.
 _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     # Module (attr_*, include, define_method, const_get, ...; also private)
     "alias_method", "ancestors", "append_features", "attr", "attr_accessor",
@@ -284,6 +301,8 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "private_class_method", "private_constant", "private_instance_methods",
     "private_method_defined?", "protected", "protected_instance_methods",
     "protected_method_defined?", "public", "public_class_method",
+    "public_constant", "refinements", "singleton_class?", "nesting",
+    "used_modules", "used_refinements",
     "public_instance_method", "public_instance_methods",
     "public_method_defined?", "refine", "remove_class_variable",
     "remove_const", "remove_method", "ruby2_keywords", "set_temporary_name",
@@ -306,7 +325,7 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "to_set", "uniq", "zip",
     # Array
     "append", "assoc", "at", "bsearch", "bsearch_index", "clear", "collect!",
-    "combination", "compact!", "concat", "deconstruct", "delete",
+    "combination", "compact!", "concat", "delete", "initialize_copy",
     "delete_at", "delete_if", "difference", "dig", "each", "each_index",
     "empty?", "fetch", "fill", "filter!", "flatten", "flatten!", "index",
     "insert", "intersect?", "intersection", "join", "keep_if", "last",
@@ -317,17 +336,18 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "slice!", "sort!", "sort_by!", "to_ary", "transpose", "try_convert",
     "union", "uniq!", "unshift", "values_at",
     # Hash
-    "compare_by_identity", "compare_by_identity?", "deconstruct_keys",
+    "compare_by_identity", "compare_by_identity?",
     "default", "default_proc", "each_key", "each_pair", "each_value",
     "except", "fetch_values", "has_key?", "has_value?", "invert", "key",
-    "key?", "keys", "merge", "merge!", "rehash", "store", "to_hash",
+    "key?", "keys", "merge", "merge!", "rehash", "ruby2_keywords_hash",
+    "ruby2_keywords_hash?", "store", "to_hash",
     "transform_keys", "transform_keys!", "transform_values",
     "transform_values!", "update", "value?", "values",
     # String
     "ascii_only?", "b", "bytes", "bytesize", "byteindex", "byterindex",
     "byteslice", "bytesplice", "capitalize", "capitalize!", "casecmp",
     "casecmp?", "center", "chars", "chomp", "chomp!", "chop", "chop!", "chr",
-    "codepoints", "crypt", "delete!", "delete_prefix", "delete_prefix!",
+    "codepoints", "crypt", "dedup", "delete!", "delete_prefix", "delete_prefix!",
     "delete_suffix", "delete_suffix!", "downcase", "downcase!", "dump",
     "each_byte", "each_char", "each_codepoint", "each_grapheme_cluster",
     "each_line", "encode", "encode!", "encoding", "end_with?",
@@ -346,7 +366,8 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "abs", "abs2", "allbits?", "angle", "anybits?", "arg", "bit_length",
     "ceil", "ceildiv", "coerce", "conj", "conjugate", "denominator",
     "digits", "div", "divmod", "downto", "even?", "fdiv", "finite?",
-    "floor", "gcd", "gcdlcm", "imaginary", "infinite?", "integer?", "lcm",
+    "floor", "gcd", "gcdlcm", "i", "imag", "imaginary", "infinite?",
+    "integer?", "lcm", "real",
     "magnitude", "modulo", "negative?", "nobits?", "nonzero?", "numerator",
     "odd?", "phase", "polar", "positive?", "pow", "pred", "quo",
     "rationalize", "real?", "rect", "rectangular", "remainder", "round",
@@ -367,7 +388,8 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "popen", "pos", "pread", "pwrite", "read", "read_nonblock", "readbyte",
     "readchar", "readpartial", "reopen", "rewind", "seek", "set_encoding",
     "set_encoding_by_bom", "stat", "sync", "sysopen", "sysread", "sysseek",
-    "syswrite", "tell", "timeout", "to_io", "tty?", "ungetbyte", "ungetc",
+    "syswrite", "tell", "timeout", "to_io", "to_path", "tty?", "ungetbyte",
+    "ungetc",
     "wait", "wait_priority", "wait_readable", "wait_writable", "write",
     "write_nonblock",
     # File (instance and class methods)
@@ -379,10 +401,10 @@ _RUBY_CORE_METHOD_NAMES: frozenset[str] = _RUBY_KERNEL_NAMES | frozenset({
     "lutime", "mkfifo", "mtime", "owned?", "path", "pipe?", "readable?",
     "readable_real?", "readlink", "realdirpath", "realpath", "rename",
     "setgid?", "setuid?", "size?", "socket?", "sticky?", "symlink",
-    "symlink?", "to_path", "umask", "unlink", "utime", "world_readable?",
+    "symlink?", "umask", "unlink", "utime", "world_readable?",
     "world_writable?", "writable?", "writable_real?",
     # Struct
-    "keyword_init?", "members",
+    "deconstruct", "deconstruct_keys", "keyword_init?", "members",
     # Exception
     "backtrace", "backtrace_locations", "cause", "detailed_message",
     "exception", "full_message", "message", "set_backtrace", "to_tty?",
