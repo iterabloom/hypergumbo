@@ -1,0 +1,22 @@
+- op: create  # 1a9b
+  at: '2026-11-29T04:36:51Z'  # 1a9b
+  by: agent  # 1a9b
+  actor: jgstern_agent  # 1a9b
+  clock: 1  # 1a9b
+  nonce: 1a9b  # 1a9b
+  data:  # 1a9b
+    kind: work_item  # 1a9b
+    title: "A sys.path edit made by an imported module is not followed: the import it makes loadable stays unresolved (harbor: 2 calls)"  # 1a9b
+    status: todo_hard  # 1a9b
+    priority: 4  # 1a9b
+    parent:  # 1a9b
+    tags:  # 1a9b
+    - shared_call_resolution  # 1a9b
+    - analysis_quality  # 1a9b
+    - python  # 1a9b
+    isbefore: []  # 1a9b
+    duplicate_of: []  # 1a9b
+    not_duplicate_of: []  # 1a9b
+    pr_ref:  # 1a9b
+    description: "STATEMENT\nA Python import that is loadable only because a module the importer imports edited sys.path resolves to the file that edit exposes.\n\nWHAT HAPPENS NOW (dev c2585a3f0)\npy.py _ModuleFiles models, for one importing file: its script or pytest directory, pytest's configured pythonpath, the source roots, the sys.path edits written in THAT file, and (rule 5, PR #2452) its ancestor directories for a module nothing else holds. A path edit made by another module that the file imports first is not followed: a file's path entries are its own.\n\nINSTANCE (harbor, measured 2026-11-29)\ntests/apitests/python/test_robot_account.py has `import base` and calls base._random_name at lines 151 and 160. base.py is tests/apitests/python/library/base.py, a child directory; it is on sys.path because tests/apitests/python/testutils.py, imported at line 6, does sys.path.insert(0, path). The two calls are unresolved; before ADR-0064 a unique dotted-suffix match bound them. They are 2 of the 9 harbor calls that PR #2452 did not bring back.\n\nNOT A PART OF THIS\nA path entry that is a run-time value (harbor's tests/robot-cases/Group3-Upgrade/prepare.py: sys.path.append(args.libpath), 6 calls): nothing in the source says what it is.\n\nHAZARD\nAn edit in an imported module applies in import order and to every later import of the process; following it for the importer alone is a model, and a wrong one binds a library's name to a repository file.\n\nNOT CHECKED\nHow many imports on the other repositories are of this shape. Whether the edit's argument (`path`, built from os.path calls in testutils.py) can be read statically by the code that reads a file's own edits.\nSource: ~/hypergumbo_lab_notebook/o1_o4_11292026/items/close_pituf.txt."  # 1a9b
+    fields: {}  # 1a9b

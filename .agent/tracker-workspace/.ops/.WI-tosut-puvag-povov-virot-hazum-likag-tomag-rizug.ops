@@ -47,3 +47,10 @@
   clock: 5  # 1d84
   nonce: 1d84  # 1d84
   message: "Measured by blind judges in ADR-0064 batch 5d (PR #2431): the first-in-file choice among overloads of ONE argument count sent calls from right to wrong. C++: 4 of 15 retargeted sites (libzmq `send (s, zmtp_greeting_curve)` x3, two templates on the array's element type; `do_getsockopt`, a template against a non-template). Scala: 1 of 15 (`BuildUtil.getImports(unit)`, the parameter's type decides). Swift: of 173 retargeted `TestStore.send` / `ifLet` sites the adapter's author read 160: argument LABELS decide 0 (the argument's type and a generic constraint decide); labels do decide `viewStore.send(.dismiss, transaction:)` (1 judged gain wrong). BUILT in the batch: the caller's own file's declarations that can take the count are chosen from before any other file's (libzmq `test_pair_tcp ()`)."  # 1d84
+- op: discuss  # 8efb
+  at: '2026-11-29T04:57:39Z'  # 8efb
+  by: agent  # 8efb
+  actor: jgstern_agent  # 8efb
+  clock: 6  # 8efb
+  nonce: 8efb  # 8efb
+  message: "An instance seen 2026-11-29 (downstream measurement, verify-claims flows on jedis; judged blind): Connection.ping() calls sendCommand(Command.PING) (Connection.java:649), which Java binds to sendCommand(ProtocolCommand) at :223; the map's edge (calls, own_type, by the java analyzer) goes to sendCommand(CommandArguments) at :239. Both overloads take ONE argument, so the argument-count step cannot choose. The edge is the same at the start and at the end of ADR-0064; three taint flows of the end map run through it."  # 8efb
