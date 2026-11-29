@@ -353,7 +353,7 @@ def test_resolved_rejects_grade_outside_unit_interval():
 
 def test_resolved_rejects_unseeded_and_unregistered_pathways():
     with pytest.raises(ValueError, match="no seeded base_confidence"):
-        derive_resolved_confidence("ast_call_namespace", 1.0)
+        derive_resolved_confidence("ast_call_inherited", 1.0)
     with pytest.raises(ValueError, match="no seeded base_confidence"):
         derive_resolved_confidence("not_a_registered_pathway", 1.0)
 
@@ -405,7 +405,7 @@ def test_guard_resolver_graded_group_is_clean():
 
 def test_guard_evidence_derived_on_unseeded_pathway_is_flagged():
     edges = _edges(150, src="emit", confidence=0.6,
-                   evidence_type="ast_call_namespace", confidence_source="evidence_derived")
+                   evidence_type="ast_call_inherited", confidence_source="evidence_derived")
     assert len(find_constant_confidence_violations(edges)) == 1
 
 

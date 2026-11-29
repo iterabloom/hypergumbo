@@ -64,12 +64,16 @@ from hypergumbo_core.axis_meta_keys import call_family_edge_types
 BASELINE_PATH = Path(".ci/resolved-by-old-spellings.json")
 
 #: The old spellings audit 0030 folds into the mark, by where they are written.
+#: Of its fifteen evidence types these eight are still registered. The other
+#: seven (``ast_call_type_inferred``, ``ast_method_type_inferred``,
+#: ``ast_call_inherited_method``, ``ast_call_inherited_field`` and the never
+#: produced ``ast_call_static``, ``ast_call_this_property``,
+#: ``ast_call_namespace``) left the registry with their fold, and a value that
+#: is not registered cannot be written, so they need no pin.
 OLD_EVIDENCE_TYPES = frozenset({
-    "ast_call_type_inferred", "ast_method_type_inferred", "ast_method_inferred",
-    "ast_call_static", "ast_static_call", "ast_call_namespace",
+    "ast_method_inferred", "ast_static_call",
     "ast_method_this", "ast_call_this", "ast_method_this_property",
-    "ast_call_this_property", "ast_call_inherited", "ast_call_inherited_method",
-    "ast_call_inherited_field", "ast_call_extension", "ast_call_ufcs",
+    "ast_call_inherited", "ast_call_extension", "ast_call_ufcs",
 })
 OLD_RESOLUTION_QUALITY = frozenset({
     "typed", "typed_receiver", "type_inferred", "chained_return_type",

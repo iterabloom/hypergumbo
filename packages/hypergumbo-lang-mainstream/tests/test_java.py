@@ -16,7 +16,7 @@ def _run_inherited_calls_pipeline(analyzer_result):
     The Site-1 ancestor walk for a bare / ``this.method()`` call lives in
     the ``inherited_calls`` Tier-2 linker (``_walk_single_then_interfaces``
     walker), not in the Java analyzer, so a test that asserts an
-    ``ast_call_inherited`` edge composes the linker stack over
+    inherited-call edge composes the linker stack over
     ``analyze_java`` output. Mirrors the Ruby helper in ``test_ruby.py``.
     (WI-dukog, INV-nilud) The files' import tables go with it: a static call
     (``Utils.compute()``) and a ``new`` are bound there, through the table
@@ -2513,7 +2513,7 @@ public class Caller {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
         assert call_edge.confidence == 0.85
 
 
@@ -2562,7 +2562,7 @@ public class App {
             None,
         )
         assert send_edge is not None, "Expected call edge for c.send() via return type inference"
-        assert send_edge.evidence_type == "ast_call_type_inferred"
+        assert (send_edge.evidence_type, send_edge.resolved_by, send_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
     def test_no_return_type_no_resolution(self, tmp_path: Path) -> None:
         """Void methods don't enable return type inference."""
@@ -2695,7 +2695,7 @@ public class OwnerController {
             f"All edges from controller: "
             f"{[(e.edge_type, e.dst) for e in all_edges if e.src == controller_method.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited_method"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", None, 0.7)
         assert call_edges[0].confidence < 0.85  # Lower than direct resolution
 
     def test_jpa_declared_method_resolves_normally(self, tmp_path: Path) -> None:
@@ -2731,7 +2731,7 @@ public class OwnerController {
         assert find_method is not None
 
         # The linker's Site-2 direct lookup resolves to the method on the
-        # interface (ast_call_type_inferred at 0.85; WI-puvil).
+        # interface (a receiver_type bind at 0.85; WI-puvil).
         call_edges = [
             e for e in all_edges
             if e.src == controller_method.id
@@ -2740,7 +2740,7 @@ public class OwnerController {
             and e.is_resolved
         ]
         assert len(call_edges) == 1
-        assert call_edges[0].evidence_type == "ast_call_type_inferred"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.85)
 
 
 class TestJavaImportResolution:
@@ -2881,8 +2881,8 @@ public class Handler {
         assert save_edge is not None, "Expected call edge for db.save() via param type inference"
         assert commit_edge is not None, "Expected call edge for db.commit() via param type inference"
         # Both should use type inference evidence
-        assert save_edge.evidence_type == "ast_call_type_inferred"
-        assert commit_edge.evidence_type == "ast_call_type_inferred"
+        assert (save_edge.evidence_type, save_edge.resolved_by, save_edge.confidence) == ("ast_call", "receiver_type", 0.85)
+        assert (commit_edge.evidence_type, commit_edge.resolved_by, commit_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 
 # ============================================================================
@@ -4094,8 +4094,8 @@ class TestClassNameCollision:
         to a local Logger.info when the file imports org.slf4j.Logger.
 
         Covers `_process_java_method_calls` Case 2 (``ClassName.method()``
-        static call). Case 2 consults file imports before emitting an
-        ``ast_call_static`` edge; otherwise any file with a local class named
+        static call). Case 2 consults file imports before emitting a
+        static-call edge; otherwise any file with a local class named
         ``Logger`` would absorb every ``Logger.xxx(...)`` static call across
         the repo regardless of whether the caller imported slf4j's ``Logger``
         or the local one.
@@ -4500,7 +4500,7 @@ public class AccountResource extends BaseResource {
             f"All edges from createAccount: "
             f"{[(e.edge_type, e.dst, e.evidence_type) for e in all_edges if e.src == create_method.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "own_type", 0.9)
         assert call_edges[0].confidence <= 0.90  # Slightly lower than direct
 
     def test_this_call_to_parent_method_resolves(self, tmp_path: Path) -> None:
@@ -4725,7 +4725,7 @@ public class AccountResource extends BaseResource {
             f"All edges from create: "
             f"{[(e.edge_type, e.dst, e.evidence_type) for e in all_edges if e.src == create.id]}"
         )
-        assert call_edges[0].evidence_type == "ast_call_inherited_field"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.8)
         assert call_edges[0].confidence <= 0.85
 
     def test_inherited_field_from_grandparent(self, tmp_path: Path) -> None:
@@ -4779,7 +4779,7 @@ public class Service extends MiddleBase {
             and e.is_resolved
         ]
         assert len(call_edges) == 1
-        assert call_edges[0].evidence_type == "ast_call_inherited_field"
+        assert (call_edges[0].evidence_type, call_edges[0].resolved_by, call_edges[0].confidence) == ("ast_call", "receiver_type", 0.8)
 
 
 class TestJavaTestPathPreference:
@@ -5392,7 +5392,7 @@ public class Reader {
     def test_site2_resolved_fallback_through_linker(
         self, tmp_path: Path,
     ) -> None:
-        """The ``ast_call_inherited_method`` fallback for ``var.method()``
+        """The type-use fallback for ``var.method()``
         fires from the inherited_calls linker (Site 2, Step 3 — a ``uses``
         edge, not ``calls``, to the type symbol when neither direct nor MRO
         walk resolves; WI-puvil, WI-jomik)."""
@@ -5425,7 +5425,7 @@ public class OwnerController {
 
         inherited_method_edges = [
             e for e in all_edges
-            if e.evidence_type == "ast_call_inherited_method"
+            if (e.evidence_type, e.resolved_by, e.confidence) == ("ast_call", None, 0.7)
             and e.dst == repo_iface.id
             and e.is_resolved
         ]

@@ -159,7 +159,7 @@ class TestMemberCallRoutes:
         edges = _edges(tmp_path / "a", files)
         # This file's own class: bound here.
         assert _mark(edges, "C.go", "Own.run", "ast_method_this_property") == "receiver_type"
-        assert _mark(edges, "C.go3", "Own.run", "ast_method_type_inferred") == "receiver_type"
+        assert _mark(edges, "C.go3", "Own.run", "ast_call") == "receiver_type"
         assert _mark(edges, "C.go3", "Own", "ast_new", "instantiates") == "lexical_scope"
         # The imported class: the table names its file.
         assert _mark(edges, "C.go2", "Svc", "ast_new", "instantiates") == "import"

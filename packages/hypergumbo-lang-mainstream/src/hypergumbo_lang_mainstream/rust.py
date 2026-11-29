@@ -4730,9 +4730,7 @@ def _extract_edges_from_file(
                                     dst=target.id,
                                     edge_type="calls",
                                     line=_line,
-                                    evidence_type=(
-                                        "ast_call" if through_field else "ast_call_type_inferred"
-                                    ),
+                                    evidence_type="ast_call",
                                     origin=PASS_ID,
                                     origin_run_id=run_id,
                                     meta={

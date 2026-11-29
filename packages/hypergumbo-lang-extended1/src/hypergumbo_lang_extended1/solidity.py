@@ -110,9 +110,11 @@ because that linker indexes class-like kinds and ``calls`` edges only: it
 does not know ``contract`` / ``library``, an emit is a ``references`` edge,
 and the choice between an inherited member and a file-level function has to
 be made at the call site.
-An inherited call carries that linker's evidence type and
-confidence (``ast_call_inherited``, 0.90), so the finding reads the same in
-every language.
+An inherited call carries that linker's mark and confidence (``own_type``,
+0.90). Its evidence type is ``ast_call_inherited`` where the linker's is
+``ast_call``: an analyzer's ``ast_call`` edge derives its confidence from that
+pathway's band, which tops at 0.85, so the spelling stays until confidence
+follows the mark (ADR-0064, open question 3).
 
 Limits. Overloads are not told apart by argument (the last one declared in
 the contract found is bound). Visibility is not checked (a ``private`` base
@@ -1252,7 +1254,7 @@ class _MemberResolver:
             scoped = self._index.member(contract, member, _FUNCTION_DECLARATION_KINDS)
             if scoped is not None:
                 return _Bound(
-                    scoped[0], "ast_call_type_inferred",
+                    scoped[0], "ast_call",
                     resolved_by=resolved_by.RECEIVER_TYPE,
                 )
         return self._attached_call(own, member, receiver_type)

@@ -151,10 +151,12 @@ the receiver-flavoured `ast_*` values CANONICAL on the evidence-type axis, and t
 | `ast_call_type_inferred`, `ast_method_type_inferred` | evidence_type | FOLD | `ast_call` + mark `receiver_type` |
 | `typed`, `typed_receiver`, `type_inferred`, `chained_return_type` (resolved edges) | resolution_quality | FOLD | mark `receiver_type` |
 | `typed_var`, `typed_field`, `declared_type` | receiver | FOLD | mark `receiver_type` |
-| `ast_method_this`, `ast_call_this`, `ast_method_this_property`, `ast_call_this_property`, `ast_call_inherited` | evidence_type | FOLD | `ast_call` + mark `own_type` |
+| `ast_method_this`, `ast_call_this`, `ast_call_this_property`, `ast_call_inherited` | evidence_type | FOLD | `ast_call` + mark `own_type` |
+| `ast_method_this_property` | evidence_type | FOLD | `ast_call` + mark `receiver_type` (corrected 2026-11-29: `this.prop.m()` is a call on the property's type, which is what js_ts.py marks; this row said `own_type`) |
 | `self` | receiver | FOLD | mark `own_type` |
 | `ast_call_inherited_method`, `ast_call_inherited_field` | evidence_type | FOLD | `ast_call` + mark `receiver_type` (that the method sits on an ancestor is read from the target's owner) |
-| `ast_call_static`, `ast_static_call`, `ast_call_namespace` | evidence_type | FOLD | `ast_call` + mark `qualified` |
+| `ast_call_static`, `ast_call_namespace` | evidence_type | FOLD | `ast_call` + mark `qualified` |
+| `ast_static_call` | evidence_type | FOLD | `ast_call` + mark `own_type` (corrected 2026-11-29: its one producer, php.py, writes it for `self::` / `static::`, the enclosing class; this row said `qualified`) |
 | `qualified` | receiver | FOLD | mark `qualified` |
 | `ast_method_inferred` | evidence_type | FOLD | `ast_call` + mark `name` |
 | `ast_call_extension`, `ast_call_ufcs` | evidence_type | FOLD | `ast_call` + mark `receiver_type` |
@@ -163,6 +165,8 @@ the receiver-flavoured `ast_*` values CANONICAL on the evidence-type axis, and t
 | `disambiguation_fallback` | meta flag | CANONICAL: a pick was made (all edge types); orthogonal to the mark | none |
 | `bare`, `generic`, `field_chain` | receiver | CANONICAL on a narrowed `receiver` (expression shape) | none |
 | `external`, `constant_external`, `stdlib` | receiver | not ruled (unresolved edges) | none |
+
+**Executed so far (2026-11-29, ADR-0064 open question 3).** The owner ruled that the fold moves no confidence. Seven of the fifteen evidence types are folded and out of the registry, and audit 0004's rows for them are FOLD: `ast_call_type_inferred`, `ast_method_type_inferred`, `ast_call_inherited_method`, `ast_call_inherited_field`, and the three that had no producer (`ast_call_static`, `ast_call_this_property`, `ast_call_namespace`). `ast_call_inherited` is folded where the inherited-calls linker wrote it and stays where Solidity's analyzer does. The other eight stay as they are (`ast_method_this`, `ast_static_call`, `ast_call_this`, `ast_method_this_property`, `ast_call_extension`, `ast_call_ufcs`, `ast_method_inferred`, Solidity's `ast_call_inherited`): spelled `ast_call` each would derive a different confidence, because an analyzer edge's confidence comes from its evidence type's band. They fold when confidence follows the mark. The `resolution_quality` and `receiver` rows are not executed.
 | `accessor_name`; `ambiguous` and `type_inferred` on unresolved edges | resolution_quality | CANONICAL until the mark covers identified externals | none |
 
 ### Keep triggers

@@ -8404,7 +8404,7 @@ def _extract_edges(
                                     line=_line,
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
-                                    evidence_type="ast_method_type_inferred",
+                                    evidence_type="ast_call",
                                     resolved_by=resolved_by.RECEIVER_TYPE,
                                 )
                                 edges.append(edge)

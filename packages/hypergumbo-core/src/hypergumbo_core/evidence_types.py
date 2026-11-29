@@ -147,19 +147,11 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
     EvidenceTypeSpec("ast_call_extension", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from an extension-method call (Kotlin / Swift / C#)."),
     EvidenceTypeSpec("ast_call_inherited", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call on an inherited member."),
-    EvidenceTypeSpec("ast_call_inherited_field", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from access to an inherited field."),
-    EvidenceTypeSpec("ast_call_inherited_method", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call on an inherited method."),
-    EvidenceTypeSpec("ast_call_static", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a static (class-level) method call."),
+                     "Edge inferred from a call on an inherited member "
+                     "(Solidity; every other language's inherited call is "
+                     "`ast_call` with `resolved_by` `own_type`)."),
     EvidenceTypeSpec("ast_call_this", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a `this`/`self` receiver call."),
-    EvidenceTypeSpec("ast_call_this_property", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a `this.property` / `self.attr` resolved access."),
-    EvidenceTypeSpec("ast_call_type_inferred", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a call site where the receiver type was inferred."),
     EvidenceTypeSpec("ast_call_ufcs", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a UFCS free-function call written with "
                      "method syntax (x.foo() resolving to foo(x); D / Nim)."),
@@ -185,8 +177,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
                      "Edge inferred from a `this`/`self` method call."),
     EvidenceTypeSpec("ast_method_this_property", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a `this.prop` / `self.attr` reference."),
-    EvidenceTypeSpec("ast_method_type_inferred", AXIS_INFERENCE_PATHWAY,
-                     "Edge inferred from a method call with type-inferred receiver."),
     EvidenceTypeSpec("ast_name_read", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a bare-name read of a module-level variable (WI-jagus).",
                      base_confidence=0.85),
@@ -493,16 +483,6 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
                      "At-risk Cluster D call-construct: fold candidate "
                      "to `static` + `meta['call_construct']='qualified'`. "
                      "Pending cluster-D audit."),
-    EvidenceTypeSpec("ast_call_namespace", AXIS_PENDING,
-                     "JS/TS namespace-import call inference "
-                     "(hypergumbo-lang-mainstream/js_ts.py:3858; "
-                     "``import * as obj; obj.method()``). Sibling of "
-                     "the canonical `ast_call_direct` / `ast_new` peers; "
-                     "emitted from the inline ternary "
-                     "``'ast_new' if is_class else 'ast_call_namespace'``. "
-                     "At-risk Cluster D call-construct: fold candidate "
-                     "to `ast_call_direct` + `meta['call_construct']='namespace'`. "
-                     "Pending cluster-D audit."),
 
     # ----------------------------------------------------------------
     # Values carried through data
@@ -572,12 +552,7 @@ _CONFIDENCE_SEEDS: dict[str, float] = {
     "ast_attribute": 0.95,
     "ast_call_extension": 0.8,
     # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_call_static": 0.95,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
     "ast_call_this": 0.9,
-    # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
-    "ast_call_this_property": 0.85,
-    "ast_call_type_inferred": 0.85,
     "ast_call_ufcs": 0.8,
     "ast_decorator": 0.95,
     "ast_extends": 0.95,
@@ -586,7 +561,6 @@ _CONFIDENCE_SEEDS: dict[str, float] = {
     # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
     "ast_method_this": 0.95,
     "ast_method_this_property": 0.9,
-    "ast_method_type_inferred": 0.85,
     # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.
     "ast_perform": 0.85,
     # ADR-0039 ruling 6 (WI-himod): exact-match base, scaled by resolver grade.

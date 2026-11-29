@@ -21,6 +21,16 @@ from pathlib import Path
 from _kotlin_linked import analyze_and_link
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
 
+
+
+def _bound_by_the_inherited_call_linker(edge) -> bool:
+    """Site 1 of the linker: an ``own_type`` bind at its confidence, 0.90."""
+    return (
+        edge.is_resolved and edge.evidence_type == "ast_call"
+        and edge.resolved_by == "own_type" and edge.confidence == 0.90
+    )
+
+
 _SUB = (
     "package {pkg}\n\nimport {base_pkg}.{base}\n\n"
     "class {cls} : {base}() {{\n    override fun m() {{\n        super.m()\n    }}\n}}\n"
@@ -33,7 +43,7 @@ def _super_targets(root: Path) -> dict[str, str]:
     by_id = {s.id: s for s in result.symbols}
     out = {}
     for e in result.edges:
-        if e.edge_type == "calls" and e.evidence_type == "ast_call_inherited":
+        if e.edge_type == "calls" and _bound_by_the_inherited_call_linker(e):
             out[Path(by_id[e.src].path).name] = by_id[e.dst].qualified_name
     return out
 
@@ -79,7 +89,7 @@ def test_two_nested_classes_of_one_name_in_one_file_keep_their_bases(
     pairs = {
         (by_id[e.src].qualified_name, by_id[e.dst].qualified_name)
         for e in result.edges
-        if e.edge_type == "calls" and e.evidence_type == "ast_call_inherited"
+        if e.edge_type == "calls" and _bound_by_the_inherited_call_linker(e)
     }
     assert pairs == {("n.O1.Inner.m", "n.BaseA.m"), ("n.O2.Inner.m", "n.BaseB.m")}
 

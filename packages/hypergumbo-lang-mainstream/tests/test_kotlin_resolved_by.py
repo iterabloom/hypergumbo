@@ -84,14 +84,14 @@ def _mark(edges: list[Edge], line: int, dst_name: str, evidence: str) -> str:
 
 def test_every_route_of_one_file(tmp_path: Path) -> None:
     edges = _edges(tmp_path)
-    assert _mark(edges, 13, "Base.greet", "ast_call_inherited") == "own_type"
+    assert _mark(edges, 13, "Base.greet", "ast_call") == "own_type"
     assert _mark(edges, 14, "Main.helper", "ast_call_this") == "own_type"
     assert _mark(edges, 15, "Main.helper", "ast_call") == "own_type"
-    assert _mark(edges, 16, "Svc.run", "ast_call_type_inferred") == "receiver_type"
+    assert _mark(edges, 16, "Svc.run", "ast_call") == "receiver_type"
     assert _mark(edges, 17, "Svc", "ast_call") == "import"
-    assert _mark(edges, 18, "Svc.stop", "ast_call_type_inferred") == "receiver_type"
-    assert _mark(edges, 19, "Svc.make", "ast_call_type_inferred") == "qualified"
-    assert _mark(edges, 20, "Svc.build", "ast_call_type_inferred") == "qualified"
+    assert _mark(edges, 18, "Svc.stop", "ast_call") == "receiver_type"
+    assert _mark(edges, 19, "Svc.make", "ast_call") == "qualified"
+    assert _mark(edges, 20, "Svc.build", "ast_call") == "qualified"
     assert _mark(edges, 21, "topFn", "ast_call") == "import"
     assert _mark(edges, 22, "local", "ast_call") == "same_module"
     assert not [e for e in edges if e.line == 23 and e.is_resolved and e.edge_type == "calls"]

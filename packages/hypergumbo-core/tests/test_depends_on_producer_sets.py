@@ -316,8 +316,8 @@ class TestInheritedCallsDeclaresItsWalkers:
 
     def test_the_inheritance_linker_conjunct_is_gone(self) -> None:
         """No ``inheritance-linker`` conjunct: the dependency is false, since
-        Site-2 step 1 emits ``ast_call_type_inferred`` with no inheritance
-        edges in the graph at all. The ordering fact (priority 18, after
+        Site-2 step 1 binds a method the type itself declares with no
+        inheritance edges in the graph at all. The ordering fact (priority 18, after
         inheritance's 15) is carried by ``priority``, not by this axis."""
         declared = {p.id: p for p in get_default_catalog().passes}
         clauses = declared["inherited-calls-linker"].depends_on

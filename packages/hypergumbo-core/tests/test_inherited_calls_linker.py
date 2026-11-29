@@ -5,8 +5,9 @@ The linker resolves unresolved `calls` edges that carry a class hint in
 ``Edge.meta`` by walking the ancestor chain of the named class (using
 language-specific MRO semantics) and looking for a matching short-name
 method. An ``enclosing_class`` hint alone (Site 1) resolves to an
-``ast_call_inherited`` edge; ``receiver_type_hint`` (Site 2) and
-``inherited_field_receiver`` (Site 3) have their own evidence types. The
+``own_type`` bind at 0.90; ``receiver_type_hint`` (Site 2) and
+``inherited_field_receiver`` (Site 3) bind by ``receiver_type`` at their own
+confidences. Every edge is ``ast_call``: ``_site`` reads which site bound it. The
 per-language walkers are registered in ``_MRO_WALKERS``; a language without
 one gets no ancestor walk. (history: WI-hatip, INV-nilud)
 """
@@ -25,6 +26,30 @@ from hypergumbo_core.linkers.inherited_calls import (
     link_inherited_calls,
 )
 from hypergumbo_core.linkers.registry import LinkerContext
+
+
+SITE_1 = "site 1: a method of an ancestor of the enclosing class"
+SITE_2_DIRECT = "site 2: a method the receiver's type declares"
+SITE_2_INHERITED = "site 2: a method of an ancestor of the receiver's type"
+SITE_2_TYPE_USE = "site 2: no such method, the caller uses the type"
+SITE_3 = "site 3: a method of an inherited field's type"
+
+
+def _site(edge: Edge) -> str:
+    """Which site of the linker made ``edge``.
+
+    Every edge the linker makes is ``ast_call``; the site is told by the
+    resolution mark, the confidence and the edge type together."""
+    assert edge.evidence_type == "ast_call"
+    return {
+        ("calls", "own_type", 0.90): SITE_1,
+        ("calls", "receiver_type", 0.85): SITE_2_DIRECT,
+        ("calls", "qualified", 0.85): SITE_2_DIRECT,
+        ("calls", "receiver_type", 0.70): SITE_2_INHERITED,
+        ("calls", "qualified", 0.70): SITE_2_INHERITED,
+        ("uses", None, 0.70): SITE_2_TYPE_USE,
+        ("calls", "receiver_type", 0.80): SITE_3,
+    }[(edge.edge_type, edge.resolved_by, edge.confidence)]
 
 
 def _cls(sid: str, name: str, path: str = "/a.rb",
@@ -521,7 +546,7 @@ class TestEndToEndInheritedCalls:
             if e.src == caller.id and e.dst == a_init.id
         ]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
         assert resolved[0].confidence == 0.90
         assert resolved[0].line == 42
 
@@ -549,7 +574,7 @@ class TestEndToEndInheritedCalls:
             if e.src == caller.id and e.dst == mod_perform.id
         ]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
 
     def test_does_not_resolve_when_no_match_in_chain(self) -> None:
         a = _cls("sym:A", "A")
@@ -610,7 +635,7 @@ class TestEndToEndInheritedCalls:
     def test_resolves_java_unresolved_call_via_extends_chain(self) -> None:
         """The Java analyzer emits make_unresolved_edge(...,
         enclosing_class=<owner>); the linker walks the extends chain and emits
-        ast_call_inherited at confidence 0.90."""
+        an own_type bind at confidence 0.90."""
         a = _cls("sym:A", "A", language="java")
         a_foo = _method("sym:A.foo", "A.foo", language="java")
         b = _cls("sym:B", "B", language="java")
@@ -632,7 +657,7 @@ class TestEndToEndInheritedCalls:
             if e.src == caller.id and e.dst == a_foo.id
         ]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
         assert resolved[0].confidence == 0.90
         assert resolved[0].line == 12
 
@@ -668,7 +693,7 @@ class TestEndToEndInheritedCalls:
             if e.src == caller.id and e.dst == iface_greet.id
         ]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
 
     def test_does_not_duplicate_existing_resolved_edge(self) -> None:
         """If a direct resolved edge to the same target already exists,
@@ -834,7 +859,7 @@ class TestSite2TypedReceiverResolution:
 
     def test_resolves_method_directly_on_type(self) -> None:
         """``var.method()`` where ``Type`` has ``method`` defined directly
-        resolves to that method at confidence 0.85 (ast_call_type_inferred).
+        resolves to that method at confidence 0.85 (site 2, direct).
         """
         repo_iface = _java_iface(
             "sym:OwnerRepository", "OwnerRepository",
@@ -857,14 +882,14 @@ class TestSite2TypedReceiverResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == find_method.id
-        assert resolved[0].evidence_type == "ast_call_type_inferred"
+        assert _site(resolved[0]) == SITE_2_DIRECT
         assert resolved[0].confidence == 0.85
         assert resolved[0].line == 42
 
     def test_resolves_method_via_mro_on_parent(self) -> None:
         """``var.method()`` where ``Type`` doesn't define ``method``
         directly but its extends-parent does — resolves to the parent
-        method at confidence 0.70 (ast_call_inherited_method)."""
+        method at confidence 0.70 (site 2, inherited)."""
         parent = _java_cls("sym:BaseRepo", "BaseRepo")
         save_method = _java_method("sym:BaseRepo.save", "BaseRepo.save")
         sub = _java_cls("sym:OwnerRepo", "OwnerRepo")
@@ -883,13 +908,13 @@ class TestSite2TypedReceiverResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == save_method.id
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
         assert resolved[0].confidence == 0.70
 
     def test_falls_back_to_type_symbol_when_method_not_found(self) -> None:
         """``var.method()`` where ``Type`` exists but method isn't on it
         or any ancestor — a ``uses`` edge to the type symbol itself at
-        confidence 0.70 (ast_call_inherited_method). Never a ``calls``
+        confidence 0.70, with no resolution mark. Never a ``calls``
         edge: that would name a non-callee and hand method_call_recovery a
         false class hint (WI-jomik)."""
         repo_iface = _java_iface(
@@ -910,7 +935,7 @@ class TestSite2TypedReceiverResolution:
         assert len(resolved) == 1
         assert resolved[0].dst == repo_iface.id
         assert resolved[0].edge_type == "uses"
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_TYPE_USE
         assert resolved[0].confidence == 0.70
 
     def test_no_resolution_when_type_not_in_project(self) -> None:
@@ -986,7 +1011,7 @@ class TestSite2TypedReceiverResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == save.id
-        assert resolved[0].evidence_type == "ast_call_type_inferred"
+        assert _site(resolved[0]) == SITE_2_DIRECT
 
 
 class TestSite3InheritedFieldResolution:
@@ -1000,7 +1025,7 @@ class TestSite3InheritedFieldResolution:
     def test_resolves_field_declared_on_immediate_parent(self) -> None:
         """``log.info()`` on a class extending a parent that declares
         ``protected Logger log;`` and ``Logger.info`` exists — resolves
-        to ``Logger.info`` at confidence 0.80 (ast_call_inherited_field).
+        to ``Logger.info`` at confidence 0.80 (site 3).
         """
         logger_cls = _java_cls("sym:Logger", "Logger")
         info_method = _java_method("sym:Logger.info", "Logger.info")
@@ -1021,7 +1046,7 @@ class TestSite3InheritedFieldResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info_method.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
         assert resolved[0].confidence == 0.80
 
     def test_resolves_field_declared_on_grandparent(self) -> None:
@@ -1050,7 +1075,7 @@ class TestSite3InheritedFieldResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == save_method.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
 
     def test_no_resolution_when_no_parent_declares_field(self) -> None:
         """If no ancestor declares ``inherited_field_receiver`` as a
@@ -1139,7 +1164,7 @@ class TestSite3InheritedFieldResolution:
         """Site 3 where the field's type doesn't define the method
         directly, but its extends-parent does — Site-3 invokes the MRO
         walker on the field's type and resolves the method via the
-        chain. Emits ast_call_inherited_field at 0.80 to the chain
+        chain. Emits the site-3 bind at 0.80 to the chain
         method (not the field type itself)."""
         base_logger = _java_cls("sym:BaseLogger", "BaseLogger")
         info_method = _java_method(
@@ -1167,7 +1192,7 @@ class TestSite3InheritedFieldResolution:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info_method.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
         assert resolved[0].confidence == 0.80
 
     def test_walk_parents_for_field_respects_depth_cap(self) -> None:
@@ -1242,7 +1267,7 @@ class TestSite3InheritedFieldResolution:
         result = link_inherited_calls(ctx)
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
 
 
 def _py_cls(sid: str, name: str, path: str = "/m.py") -> Symbol:
@@ -1351,7 +1376,7 @@ class TestPythonSite2StrictMode:
     def test_direct_method_on_unambiguous_type_resolves(self) -> None:
         """The recall path: ``receiver_type_hint='Foo'`` + a single
         in-repo ``Foo`` with ``Foo.bar`` directly on it → Step-1 resolves
-        (ast_call_type_inferred @0.85). Guards the gate does not break the
+        (site 2, direct, @0.85). Guards the gate does not break the
         direct path."""
         foo = _py_cls("sym:py.Foo", "Foo")
         bar = _py_method("sym:py.Foo.bar", "Foo.bar")
@@ -1368,7 +1393,7 @@ class TestPythonSite2StrictMode:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == bar.id
-        assert resolved[0].evidence_type == "ast_call_type_inferred"
+        assert _site(resolved[0]) == SITE_2_DIRECT
         assert resolved[0].is_resolved is True
 
     def test_step3_type_symbol_fallback_gated_off_for_python(self) -> None:
@@ -1437,7 +1462,7 @@ class TestPythonSite2StrictMode:
         """A typed receiver whose method lives ONLY on an ancestor resolves
         for Python via Site-2 Step-2 (the C3 MRO walker). Sub extends Base,
         Base defines ``save``, receiver_type_hint='Sub' → the walker finds
-        Base.save (``ast_call_inherited_method`` @ 0.70). Python gets no
+        Base.save (site 2, inherited, @ 0.70). Python gets no
         Step-3 edge, so this is a genuine calls→method MRO hit. (history:
         WI-hiziz)"""
         parent = _py_cls("sym:py.Base", "Base", path="/base.py")
@@ -1458,7 +1483,7 @@ class TestPythonSite2StrictMode:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == save.id
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
         assert resolved[0].confidence == 0.70
         assert resolved[0].is_resolved is True
 
@@ -1494,7 +1519,7 @@ class TestPythonSite2StrictMode:
         resolved = [ed for ed in result.edges if ed.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == b_save.id, "C3 must pick B.save, not D.save"
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
 
     def test_python_c3_respects_source_base_order_over_edge_arrival(
         self,
@@ -1633,7 +1658,7 @@ class TestPythonSite1SelfCalls:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == base_m.id
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
         assert resolved[0].confidence == 0.90
         assert resolved[0].is_resolved is True
         # The minted edge does NOT inherit the producer's meta payload
@@ -1878,7 +1903,7 @@ class TestPythonSite3InheritedField:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
         assert resolved[0].confidence == 0.80
 
     def test_site3_python_ambiguous_enclosing_biases_unresolved(self) -> None:
@@ -2029,7 +2054,7 @@ class TestWiSupatConcreteClassId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == base_run.id
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
         assert resolved[0].confidence == 0.90
 
     def test_site1_id_selects_wrong_namesake_stays_unresolved(self) -> None:
@@ -2173,7 +2198,7 @@ class TestWiSupatConcreteClassId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == base_m.id
-        assert resolved[0].evidence_type == "ast_call_inherited"
+        assert _site(resolved[0]) == SITE_1
 
     # ---- Site-2 (receiver_type_id) ----
 
@@ -2197,12 +2222,12 @@ class TestWiSupatConcreteClassId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == bar.id
-        assert resolved[0].evidence_type == "ast_call_type_inferred"
+        assert _site(resolved[0]) == SITE_2_DIRECT
         assert resolved[0].confidence == 0.85
 
     def test_site2_id_via_mro_disambiguated(self) -> None:
         # receiver_type_id points at sub1 (no direct bar); bar is on Base up the
-        # C3 MRO -> Step-2 -> ast_call_inherited_method @0.70. Two "Sub" classes
+        # C3 MRO -> Step-2 -> the inherited bind @0.70. Two "Sub" classes
         # would collide by name; the id disambiguates.
         base = _py_cls("sym:py.Base", "Base", path="/base.py")
         bar = _py_method("sym:py.Base.bar", "Base.bar", path="/base.py")
@@ -2225,7 +2250,7 @@ class TestWiSupatConcreteClassId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == bar.id
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
 
     def test_site2_id_wrong_namesake_no_step3_stays_unresolved(self) -> None:
         # receiver_type_id=foo_b.id (the "Foo" WITHOUT bar). Not on foo_b directly
@@ -2321,7 +2346,7 @@ class TestWiSupatConcreteClassId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
         assert resolved[0].confidence == 0.80
 
     def test_site3_enclosing_id_wrong_namesake_stays_unresolved(self) -> None:
@@ -2463,7 +2488,7 @@ class TestWiSupatFieldTypeId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info1.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
         assert resolved[0].confidence == 0.80
 
     def test_field_type_id_wrong_namesake_stays_unresolved(self) -> None:
@@ -2618,7 +2643,7 @@ class TestWiSupatFieldTypeId:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == info1.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
 
 
 class TestCrossLanguageReceiverFilter:
@@ -3156,7 +3181,7 @@ class TestInvGuvivStdlibBaseShadow:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == mixin_pop.id
-        assert resolved[0].evidence_type == "ast_call_inherited_field"
+        assert _site(resolved[0]) == SITE_3
 
 
 # ---------------------------------------------------------------------------
@@ -3421,7 +3446,7 @@ class TestScalaSwiftInheritedCallIntegration:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == trait_log.id
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
 
     def test_swift_superclass_inherited_method_resolves(self) -> None:
         base = _cls("sym:BaseVC", "BaseVC", language="swift")
@@ -3440,7 +3465,7 @@ class TestScalaSwiftInheritedCallIntegration:
         resolved = [e for e in result.edges if e.src == caller.id]
         assert len(resolved) == 1
         assert resolved[0].dst == base_load.id
-        assert resolved[0].evidence_type == "ast_call_inherited_method"
+        assert _site(resolved[0]) == SITE_2_INHERITED
 
 
 class TestFleetSite1Walkers:
@@ -3490,7 +3515,7 @@ class TestFleetSite1Walkers:
                 f"{lang}: Site-1 did not recover the inherited call"
             )
             assert resolved[0].dst == base_m.id, lang
-            assert resolved[0].evidence_type == "ast_call_inherited", lang
+            assert _site(resolved[0]) == SITE_1, lang
 
 
 class TestC3MergeDegradesOnAnInconsistentHierarchy:

@@ -22,8 +22,7 @@ The linker dispatches per unresolved-call edge by which hint(s)
   symbol's ``meta["fields"]`` (``{field: type_name}``, populated by the
   Java and Python analyzers) for a matching field name, looks up the
   field's type as a class symbol, and resolves the method on that type's
-  MRO. Emits
-  ``ast_call_inherited_field`` at confidence 0.80. For Python the parent
+  MRO. Emits a ``receiver_type`` bind at confidence 0.80. For Python the parent
   walk follows the C3 linearization (WI-rarab), so a field name declared
   at two depths with divergent types takes the MRO-earlier declaration,
   as Python's attribute lookup does; other languages walk insertion-order
@@ -31,11 +30,11 @@ The linker dispatches per unresolved-call edge by which hint(s)
 
 - **Site 2** (``receiver_type_hint``): ``var.method()`` where the
   analyzer inferred ``var``'s type. Resolution:
-  (1) direct method on the type → ``ast_call_type_inferred`` at 0.85;
-  (2) MRO walk on the type → ``ast_call_inherited_method`` at 0.70.
+  (1) direct method on the type → confidence 0.85;
+  (2) MRO walk on the type → confidence 0.70.
   A method on neither leaves the CALL unresolved; for Java
   (``_SITE2_TYPE_USE_LANGS``) step (3) adds a ``uses`` edge from the caller
-  to the type (``ast_call_inherited_method`` at 0.70): the caller depends on
+  to the type (at 0.70, with no resolution mark): the caller depends on
   the type, which is not the callee. It must not be a ``calls`` edge: such a
   call targets a method inherited from an external base (``getMessage``,
   ``getClass``, an ``InputStream`` subclass's ``read``) or an in-repo method
@@ -45,7 +44,16 @@ The linker dispatches per unresolved-call edge by which hint(s)
 
 - **Site 1** (``enclosing_class`` only): bare or ``this.method()`` call.
   Walks the enclosing class's MRO via the registered per-language
-  walker. Emits ``ast_call_inherited`` at 0.90.
+  walker. Emits an ``own_type`` bind at 0.90.
+
+Every edge this linker makes has ``evidence_type="ast_call"``: the pathway is
+a call expression. WHICH site bound it is the resolution mark
+(``Edge.resolved_by``: ``own_type`` for Site 1, ``receiver_type`` or
+``qualified`` for Sites 2 and 3) and the confidence above. The four
+receiver-flavoured evidence types the sites once carried
+(``ast_call_inherited``, ``ast_call_type_inferred``,
+``ast_call_inherited_method``, ``ast_call_inherited_field``) said the same
+thing a second time and were folded (ADR-0064, open question 3).
 
 Each unresolved edge produces at most one resolved edge from this
 linker. Site 3 takes priority when both ``enclosing_class`` and
@@ -219,9 +227,9 @@ _INHERITED_CALL_EDGE_TYPES: tuple[str, ...] = tuple(sorted(
 
 # Confidence per Site (see module docstring).
 _SITE_1_CONFIDENCE = 0.90
-_SITE_2_DIRECT_CONFIDENCE = 0.85  # ast_call_type_inferred
-_SITE_2_INHERITED_CONFIDENCE = 0.70  # ast_call_inherited_method
-_SITE_3_CONFIDENCE = 0.80  # ast_call_inherited_field
+_SITE_2_DIRECT_CONFIDENCE = 0.85  # the type declares the method
+_SITE_2_INHERITED_CONFIDENCE = 0.70  # an ancestor of the type does
+_SITE_3_CONFIDENCE = 0.80  # the receiver is an inherited field
 
 # Maximum ancestor hops any walker takes.
 _DEFAULT_DEPTH_CAP = 10
@@ -1051,7 +1059,7 @@ def _extract_method_short_name(callee_name: str) -> str:
     # key maps onto the ``javascript`` pass.
     #
     # There is no ``["inheritance-linker"]`` conjunct: it would be false, since
-    # Site-2 step 1 emits ``ast_call_type_inferred`` with no inheritance edges
+    # Site-2 step 1 binds a method the type itself declares with no inheritance edges
     # in the graph at all. Running after inheritance-linker, whose
     # extends/implements/includes edges the MRO walks traverse, is an
     # ordering, carried by ``priority=18`` against that linker's 15, which is
@@ -1985,7 +1993,7 @@ def _resolve_site1(
         src=edge.src, dst=resolved_target.id, edge_type="calls",
         line=edge.line, confidence=_SITE_1_CONFIDENCE,
         origin=PASS_ID, origin_run_id=run.execution_id,
-        evidence_type="ast_call_inherited",
+        evidence_type="ast_call",
         is_resolved=True,
         derived_from=[edge.id, resolved_start_id],
         resolved_by=resolved_by.OWN_TYPE,
@@ -2014,10 +2022,8 @@ def _resolve_site2(
 
     Resolution:
 
-    1. **Direct lookup** — method defined on the type itself →
-       ``ast_call_type_inferred`` at 0.85.
-    2. **MRO walk** — method on an ancestor of the type →
-       ``ast_call_inherited_method`` at 0.70.
+    1. **Direct lookup** — method defined on the type itself → 0.85.
+    2. **MRO walk** — method on an ancestor of the type → 0.70.
 
     3. **Type use** — method on neither: the call stays unresolved, and a
        language in ``_SITE2_TYPE_USE_LANGS`` (Java) gets a ``uses`` edge to
@@ -2080,7 +2086,7 @@ def _resolve_site2(
             src=edge.src, dst=member.id, edge_type="calls",
             line=edge.line, confidence=_SITE_2_DIRECT_CONFIDENCE,
             origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type="ast_call_type_inferred",
+            evidence_type="ast_call",
             is_resolved=True,
             derived_from=[edge.id, type_class_id],
             resolved_by=scoped_by,
@@ -2119,7 +2125,7 @@ def _resolve_site2(
                     line=edge.line,
                     confidence=_SITE_2_INHERITED_CONFIDENCE,
                     origin=PASS_ID, origin_run_id=run.execution_id,
-                    evidence_type="ast_call_inherited_method",
+                    evidence_type="ast_call",
                     is_resolved=True,
                     derived_from=[edge.id, type_class_id],
                     resolved_by=scoped_by,
@@ -2153,7 +2159,7 @@ def _resolve_site2(
         src=edge.src, dst=type_sym.id, edge_type="uses",
         line=edge.line, confidence=_SITE_2_INHERITED_CONFIDENCE,
         origin=PASS_ID, origin_run_id=run.execution_id,
-        evidence_type="ast_call_inherited_method",
+        evidence_type="ast_call",
         is_resolved=True,
         derived_from=[edge.src, type_class_id],
     )
@@ -2179,8 +2185,7 @@ def _resolve_site3(
 
     Walks the parent chain via ``_walk_parents_for_field`` to find the
     field's type, then looks up the method on that type (direct or via
-    MRO walk if one is registered). Emits ``ast_call_inherited_field``
-    at confidence 0.80.
+    MRO walk if one is registered). Emits the bind at confidence 0.80.
     """
     # Prefer the authoritative concrete enclosing-class id (same contract as
     # Site-1; WI-supat). A valid, same-language id starts the parent-walk from
@@ -2291,7 +2296,7 @@ def _resolve_site3(
         src=edge.src, dst=resolved_target.id, edge_type="calls",
         line=edge.line, confidence=_SITE_3_CONFIDENCE,
         origin=PASS_ID, origin_run_id=run.execution_id,
-        evidence_type="ast_call_inherited_field",
+        evidence_type="ast_call",
         is_resolved=True,
         derived_from=[edge.id, resolved_field_type_id],
         resolved_by=resolved_by.RECEIVER_TYPE,

@@ -1036,8 +1036,7 @@ fun main() {
         assert call_edge is not None
         # ``Helper.greet()`` names its owner: the analyzer hands the call over
         # with ``qualifier``, and the linker binds it on that type (ADR-0064).
-        assert call_edge.evidence_type == "ast_call_type_inferred"
-        assert call_edge.resolved_by == "qualified"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "qualified", 0.85)
         assert call_edge.confidence == 0.85
 
 class TestKotlinVariableTypeInference:
@@ -1090,7 +1089,7 @@ fun main() {
             None,
         )
         assert call_edge is not None
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
         assert call_edge.confidence == 0.85
 
     def test_parameter_type_inference(self, tmp_path: Path) -> None:
@@ -1153,8 +1152,8 @@ fun process(db: Database, data: String) {
 
         assert save_edge is not None, "Expected call edge for db.save() via param type inference"
         assert commit_edge is not None, "Expected call edge for db.commit() via param type inference"
-        assert save_edge.evidence_type == "ast_call_type_inferred"
-        assert commit_edge.evidence_type == "ast_call_type_inferred"
+        assert (save_edge.evidence_type, save_edge.resolved_by, save_edge.confidence) == ("ast_call", "receiver_type", 0.85)
+        assert (commit_edge.evidence_type, commit_edge.resolved_by, commit_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 class TestKotlinReturnTypeInference:
     """Tests for return type tracking from function return type annotations."""
@@ -1210,7 +1209,7 @@ fun main() {
             "Expected call edge for client.fetch() via return type inference. "
             f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
         )
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
     def test_type_inference_no_annotation_no_resolution(
         self, tmp_path: Path
@@ -1315,7 +1314,7 @@ fun main() {
             "Expected call edge for client.fetch() via navigation return type inference. "
             f"Edges from main: {[e for e in result.edges if e.src == main_func.id]}"
         )
-        assert call_edge.evidence_type == "ast_call_type_inferred"
+        assert (call_edge.evidence_type, call_edge.resolved_by, call_edge.confidence) == ("ast_call", "receiver_type", 0.85)
 
 class TestKotlinReturnTypeExtraction:
     """Unit tests for _extract_kotlin_return_type_name helper."""
