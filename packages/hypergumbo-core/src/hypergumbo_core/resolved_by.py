@@ -49,9 +49,12 @@ nowhere admits a new spelling of an old fact with no review. A value is added
 HERE, with its statement, before a producer may pass it; ``Edge.create``
 raises on any other.
 
-NOTHING READS THIS FIELD TO DECIDE ANYTHING YET. It is written and counted. The
-readers that reconstruct "was the target identified" from other fields
-(``receiver_blind_magnets``) are unchanged until the shared resolution pass.
+ONE READER DECIDES ON IT. ``receiver_blind_magnets`` asks the mark first
+whether the type that owns the target was established
+(``MARK_IDENTIFIES_TARGET``): the typed binds and the inherited-call
+recoveries are spelled ``ast_call`` since the fold of the receiver-flavoured
+evidence types, and only the mark tells them from a bind by name. Everything
+else writes and counts it.
 """
 
 from __future__ import annotations
