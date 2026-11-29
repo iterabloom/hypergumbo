@@ -20,3 +20,10 @@
     pr_ref:  # d599
     description: "WHAT. In a table of files `ImportScope.passed_on_modules` returns the file's wildcards together with its re-exports, and `declaring_files` follows them: a file that imports M wholesale is treated as passing M's names on to whoever imports IT.\n- OCaml: right for `include M` (the module re-exports M's items), wrong for `open M` (which passes nothing on). The table cannot say which.\n- Clojure: a namespace's `:refer` / `:use` are not re-exports either.\nSecond, two wholesale imports that both supply a name are a tie (no bind); in OCaml the later `open` shadows the earlier.\n\nMEASURED (ADR-0064 batch 5e, PR #2438): 0 wrong binds of the first kind on vpnkit/src + datakit (the 3 binds that go through a wildcard go through a real `include`) and none measured on metabase; the tie was not counted.\n\nEXPECTED. `add_open_wildcard(module, passes_on=False)` (or a second method) so that an adapter says which it is; an ordered tie-break for languages whose later open wins. A fixture per language before either."  # d599
     fields: {}  # d599
+- op: discuss  # 26eb
+  at: '2026-11-29T15:09:37Z'  # 26eb
+  by: agent  # 26eb
+  actor: jgstern_agent  # 26eb
+  clock: 2  # 26eb
+  nonce: 26eb  # 26eb
+  message: "2026-11-29, documentation check (OCaml manual on ocaml.org; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/ocaml_r_robot_erlang.md section 1c; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/orre/fx): three OCaml cases of this item's family, the first two reproduced through the whole pipeline:\n- an open written AFTER the call is still used: `let s = ignore 1  open Foo` is bound to Foo.ignore; OCaml uses Stdlib.ignore (an open is in force from where it is written);\n- a later library open does not shadow an earlier tree-file open: `open Foo open List  length [1]` is bound to Foo.length; OCaml uses List.length;\n- two tree-file opens that both define the name tie and make no edge; OCaml takes the later one.\nThe same order question for R (a later source() beats the file's own definition) is on the R item filed today."  # 26eb
