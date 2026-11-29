@@ -19,3 +19,10 @@
     pr_ref:  # 747b
     description: "PR 5 (WI-podor) labels Swift scopes by their enclosing callable, so same-named locals in two inits, overloads, accessors or subscripts no longer tie. Two Swift forms still tie, each fixed so far only by the occurrence split:\n\n1. Locals of two unbound closures, e.g. `.run { func h() }` twice in one body, or of two plain blocks in one body. There is no name to label the scope with.\n2. Locals of `func f()` and `func f() async`. `async` (and `throws`?) are not in the scope label. Verified on a fixture, where both `T.h` are hgstableid16:0754e5404cf2466f; not counted on real repositories.\n\nFound by PR 5 agent 1. Evidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr5/podor/RESULTS.md."  # 747b
     fields: {}  # 747b
+- op: discuss  # 0465
+  at: '2026-11-29T22:52:10Z'  # 0465
+  by: agent  # 0465
+  actor: jgstern_agent  # 0465
+  clock: 2  # 0465
+  nonce: '0465'  # 0465
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: part 2 (async in the label, also on protocol requirements) is in v21; part 1 falls under decision C1 = YES (a branch arm is a scope label, keyword only; closures stay unlabelled)."  # 0465

@@ -40,3 +40,10 @@
   clock: 4  # fd89
   nonce: fd89  # fd89
   message: "RE-RUN 2026-11-24 on dev fc8c8cb19 (analyze_python run directly, one function f per directory, same path). Still dropped from the hashed text: the / marker and the * marker (f(a, /, b), f(a, *, b) and f(a, b) share one id), *args / **kwargs annotations (*args: int, **kw: str and *args: str, **kw: int share one id), PEP 695 type parameters and their bounds (def f[T], def f[T: int] and def f share one id). The 60-character cut still ties a long @overload pair (fixture). ONE BULLET IS NO LONGER TRUE: tuple[()] is hashed (tuple[()], tuple and tuple[int] get three ids). Status unchanged."  # fd89
+- op: discuss  # 3eba
+  at: '2026-11-29T22:42:58Z'  # 3eba
+  by: agent  # 3eba
+  actor: jgstern_agent  # 3eba
+  clock: 5  # 3eba
+  nonce: 3eba  # 3eba
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: `tuple[()]` does not reproduce (as this item's 11-24 re-run found). `def a(x: tuple[()]) -> None` is hgstableid20 e39f30dbb6108d41, `def a(x: tuple) -> None` is e571744f3c7d6ab1, `def a(x: tuple[int]) -> None` is 1ba67ec014a43402: three distinct ids. STILL OPEN: the three parts of packet table A and the 60-character cut (table B; no ruling yet)."  # 3eba

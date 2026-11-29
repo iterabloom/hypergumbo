@@ -41,3 +41,10 @@
   clock: 4  # 7dfe
   nonce: 7dfe  # 7dfe
   message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: the Site-2 guard part no longer reproduces. The 11-01 A/B, both arms run today: juzit_a (Svc.h and Svc.m, two class symbols Svc a910cb6d1e970b6a / 36f2dc047d9184fb) and juzit_b (Svc.h only). Both arms give the same resolved edge User.go -> Base.h:2 Base.frob (0.70, resolved_by receiver_type, inherited-calls linker). The packet's reader names commit 3cbe147e3 as the change (g1.md). STILL OPEN: one symbol per class against one per part, and the category name (decision C3 of the packet; no ruling yet)."  # 7dfe
+- op: discuss  # 5da6
+  at: '2026-11-29T22:52:11Z'  # 5da6
+  by: agent  # 5da6
+  actor: jgstern_agent  # 5da6
+  clock: 5  # 5da6
+  nonce: 5da6  # 5da6
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C3 = one symbol per class (its @interface, class extension and @implementation in one file merge); a named category keeps its own symbol with the category name hashed."  # 5da6

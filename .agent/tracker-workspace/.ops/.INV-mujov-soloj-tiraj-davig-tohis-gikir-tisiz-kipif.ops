@@ -22,3 +22,10 @@
     fields:  # cdfd
       statement: "The same external target has one id: no external symbol's identity depends on the include set of the file that calls it."  # cdfd
       root_cause: "cpp.py / c.py put the call site's include set (since INV-jahuf, its module-set handle) in ExternalRef.module_path, which is part of the external symbol's id."  # cdfd
+- op: discuss  # 27aa
+  at: '2026-11-29T22:52:11Z'  # 27aa
+  by: agent  # 27aa
+  actor: jgstern_agent  # 27aa
+  clock: 2  # 27aa
+  nonce: 27aa  # 27aa
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C4 = a C / C++ external is keyed by (language, name), not by the call site's include set."  # 27aa

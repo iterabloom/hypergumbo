@@ -20,3 +20,10 @@
     pr_ref:  # 4194
     description: "WHAT, after PR #2200:\n- tree-sitter-groovy 0.1.2 does not parse an untyped parameter (`def f(x)`), the commonest form in Jenkins and Gradle code; `f(a, b)` still hashes a parameter name.\n- A default value is not hashed although each default generates an overload (owner's call; MOVES IDS).\n- Type parameters are hashed by name; record methods are emitted bare; traits do not parse.\n- Constructors, fields and properties are not Groovy symbols.\n\nFixing a part marked MOVES IDS changes hashed input, so it belongs to the next stable-id bump, with a measured churn figure in the spec's history row.\n\nFound during PR 2 of the stable-id plan (the v15 bump), 2026-11-16 (PR #2200). Detail: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/STATUS.md."  # 4194
     fields: {}  # 4194
+- op: discuss  # 3b83
+  at: '2026-11-29T22:42:57Z'  # 3b83
+  by: agent  # 3b83
+  actor: jgstern_agent  # 3b83
+  clock: 2  # 3b83
+  nonce: 3b83  # 3b83
+  message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART CLOSED: \"type parameters are hashed by name\" is stale. Two files, `class A { <T> int p(T x) { 1 } }` and the same with U: A.p is hgstableid20 cfc8adc75edecc87 in both (signature text `(T x): int` against `(U x): int`; the id does not move with the name). STILL OPEN: the record part (packet table A), the untyped-parameter and default parts (the packet recommends declining them; no ruling yet), and the node additions (constructors, fields, traits).\nNOT CHECKED: a bounded type parameter (`<T extends Comparable>`); a class-level type parameter."  # 3b83
