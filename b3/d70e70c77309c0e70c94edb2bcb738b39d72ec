@@ -1,0 +1,47 @@
+Original commit body from 1b5f4c793bc41401473a5f8a861180be1eaf1eed:
+
+## What
+
+ADR-0064's third open question, as the owner ruled it on 2026-11-29: fold the receiver-flavoured `evidence_type` values into `ast_call` plus the resolution mark, but only the values whose edges keep their confidence.
+
+Three commits:
+
+1. **The magnet check asks the resolution mark first.** `receiver_blind_magnets.MARK_IDENTIFIES_TARGET` places every value of `Edge.resolved_by`: `receiver_type`, `own_type`, `qualified` and `semantic_backend` say the type that owns the target was established. Without this, the edges of commit 2 would read as bare `ast_call` binds and a typed bind to a method named `Close` or `Parse` would be demoted.
+2. **Seven values leave the registry.** `ast_call_type_inferred`, `ast_method_type_inferred`, `ast_call_inherited_method`, `ast_call_inherited_field` are written as `ast_call` at their nine source sites (the inherited-calls linker, Rust, JavaScript / TypeScript, Solidity); `ast_call_static`, `ast_call_this_property`, `ast_call_namespace` had no producer. `ast_call_inherited` is folded where the linker wrote it and stays for Solidity's analyzer. Schema 0.22.3 -> 0.23.0 (documented values removed).
+3. **ADR-0064** records the ruling, what folded, what did not, and the measurement.
+
+## What did not fold, and why
+
+Eight values stay: `ast_method_this`, `ast_static_call`, `ast_call_this`, `ast_method_this_property`, `ast_call_extension`, `ast_call_ufcs`, `ast_method_inferred`, and Solidity's `ast_call_inherited`. An analyzer edge's confidence is derived from its evidence type's band (ADR-0039) and `ast_call`'s band tops at 0.85, so each of them would derive a different confidence under the new label. They fold when confidence follows the mark, which is filed as its own item and needs a ruling on the base per mark.
+
+## Measured
+
+60 repositories (the 51 of the shared-resolution work plus nine of the first PR's), each mapped by the code before (dev `abfb77315`) and by this branch:
+
+| | |
+|---|---|
+| nodes / edges compared | 596,076 / 1,909,714 |
+| edges whose label changed | 125,680 |
+| node records that differ | 0 |
+| edge records that differ once the label is rewritten on the before side | 0 |
+| edge ids that differ | 0 |
+| confidences that differ | 0 |
+| Solidity `ast_call_inherited` edges, before / after | 559 / 559 |
+
+The magnet check's new rule changed no edge on these repositories: none had an edge already spelled `ast_call` with one of the four marks that was being demoted. A repository where one is demoted was not looked for.
+
+Mutations: 19 (the mapping, its two readers, the sites' marks and confidences, the registry), 19 red.
+
+## Not checked
+
+- A reader of the retired labels outside this repository (the schema bump is what tells one).
+- The eight values that stay.
+- `resolution_quality` and `receiver`, the other old spellings of the same fact: not touched.
+
+## Tests
+
+- The linker's tests tell which site bound an edge by mark, confidence and edge type instead of by label.
+- Language tests (Java, Kotlin, JavaScript / TypeScript, Rust, Go, Python, Solidity) assert the mark where they asserted the label.
+- One test filtered on `ast_call_namespace`, a label nothing produced, and could not fail; it now filters resolved `calls` edges and passes.
+
+Addresses WI-gilip (stays open for the eight) and WI-topit in part (the check reads the mark; the item's two filed complaints are not closed by this).
