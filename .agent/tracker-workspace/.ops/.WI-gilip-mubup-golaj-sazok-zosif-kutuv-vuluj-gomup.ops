@@ -41,3 +41,10 @@
   clock: 4  # 8ad0
   nonce: 8ad0  # 8ad0
   message: "2026-11-29: seven of the fifteen receiver-flavoured evidence_type values are folded into ast_call (ADR-0064 open question 3, owner ruling \"X1\": fold only the labels whose confidence does not move). PR #2455.\n\nFOLDED (no longer registered, no source file emits them): ast_call_type_inferred, ast_method_type_inferred, ast_call_inherited_method, ast_call_inherited_field, ast_call_static, ast_call_this_property, ast_call_namespace. What they said is now Edge.resolved_by. Schema 0.23.0.\n\nMEASURED: 60 repositories mapped by the code before and after (596,076 nodes, 1,909,714 edges). 125,680 edges changed label. After rewriting the label on the before side: 0 node records, 0 edge records, 0 edge ids, 0 confidences differ. Solidity's 559 ast_call_inherited edges are unchanged.\n\nNOT FOLDED, STILL REGISTERED (eight): ast_method_this, ast_static_call, ast_call_this, ast_method_this_property (derived above ast_call's 0.85), ast_call_extension, ast_call_ufcs (derived at 0.80), ast_method_inferred (unresolved base 0.70 against ast_call's 0.40), ast_call_inherited (Solidity's analyzer states 0.90). Folding any of them moves a confidence, which the ruling excludes. They wait for WI-bakiv (a base per resolution mark, the owner's decision). This item stays open for them.\n\nNOT CHECKED: maps of repositories outside the 60; readers of evidence_type outside this repository."  # 8ad0
+- op: discuss  # 7d71
+  at: '2026-11-29T22:05:02Z'  # 7d71
+  by: agent  # 7d71
+  actor: jgstern_agent  # 7d71
+  clock: 5  # 7d71
+  nonce: 7d71  # 7d71
+  message: "2026-11-29 (PR #2464, WI-bakiv): THE EVIDENCE-TYPE PART OF THIS ITEM IS DONE. All fifteen receiver-flavoured evidence_type values of audit 0030 are folded into ast_call and out of the registry (seven by PR #2455, the other eight today, once the confidence of a bare call followed the mark). resolved_by_sites no longer pins any evidence_type spelling. STILL OPEN HERE: the resolution_quality values and the outcome half of receiver (audit 0030's rows; .ci/resolved-by-old-spellings.json pins 14 files)."  # 7d71
