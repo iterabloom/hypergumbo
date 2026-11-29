@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **401** Python modules: 143 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 142 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **68652** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15706, of which 8980 are functions, methods or classes
-- **277375** edges, test code included, by type:
-  - calls: 155608
-  - contains: 63903
-  - imports: 24633
-  - references: 14362
-  - instantiates: 14008
-  - module_attr_ref: 2828
-  - other: 2033
+- **68782** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15737, of which 9000 are functions, methods or classes
+- **277940** edges, test code included, by type:
+  - calls: 155866
+  - contains: 64032
+  - imports: 24693
+  - references: 14454
+  - instantiates: 14031
+  - module_attr_ref: 2829
+  - other: 2035
 
 ## Package Architecture
 
@@ -243,6 +243,7 @@ A relationship between two symbols (e.g., function calls).
 - `alternatives`: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
 - `rank_score`: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
 - `meta`: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
+- `resolved_by`: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is), so the published shape is the one the mark had as a meta key; a ``meta`` dict that carries the key is refused.
 - `resolution_score`: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
 
 
@@ -281,13 +282,13 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `Span` | class | 1290.3 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1038.7 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 877.8 | hypergumbo_core/ir.py |
 | `iter_tree` | function | 871.0 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 870.8 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 837.7 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 709.3 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
+| `find_files` | function | 574.3 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
-| `find_files` | function | 566.2 | hypergumbo_core/discovery.py |
 | `FileAnalysis` | class | 556.1 | hypergumbo_core/analyze/base.py |
 | `find_child_by_type` | function | 490.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 485.9 | hypergumbo_core/analyze/cyclomatic.py |
@@ -711,7 +712,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
-- **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.meta["resolved_by"]``: what scope...
+- **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.resolved_by``: what scoped the ch...
 - **`hypergumbo_core.resolved_by_sites`**: Static check of the resolution mark's two promises (audit-findings ...
 - **`hypergumbo_core.routes`**: Canonical route accessor: decides route-ness and extracts path, met...
 - **`hypergumbo_core.run_status`**: Run status for humans watching a long run: a phase line, a heartbea...
@@ -1034,8 +1035,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 04a87175f4e2
-  commit_count: 10205
+  commit: 3c9a87669801
+  commit_count: 10239
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
