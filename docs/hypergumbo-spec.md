@@ -180,6 +180,10 @@ Code anchored on a file or class (module-level calls, class bodies, static
 initializers) runs when its container does -- a file when any symbol it contains
 is reached or a loaded file imports it -- and `dead-code-maybe`, `test-coverage`
 and sketch's coverage line all walk that one rule (`anchor_execution`, WI-fakuh).
+A callable that reached code holds as a value (a `references` edge onto a function
+or method: an argument, a dict or object-literal entry, a callback) is reached too,
+in `dead-code-maybe` only; an unreached holder reaches nothing, and importing a
+function is not holding it (`value_reference_hops`).
 
 🟩 **`hypergumbo compact --input FILE [--out FILE] [--max-symbols N] [--min-symbols N] [--coverage C]`**
 Rewrites a behavior map into a compact form with coverage-based truncation.
