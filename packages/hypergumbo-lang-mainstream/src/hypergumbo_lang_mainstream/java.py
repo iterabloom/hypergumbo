@@ -1824,6 +1824,12 @@ def _java_anonymous_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     return "new " + layout_free(canonical_type_names(_node_text(type_node, source)))
 
 
+#: The scope label of a ``static {}`` initializer (scheme v21, WI-nivap form
+#: 3). No other label holds a ``{``: a type, a field or a method is named by
+#: an identifier, an anonymous class by ``new`` and a type.
+_JAVA_STATIC_INITIALIZER_LABEL = "static {}"
+
+
 def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     """The scopes enclosing ``node``, outermost first (INV-fabih): types,
     methods and constructors, and since scheme v17 the field or variable an
@@ -1850,6 +1856,14 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     ... }`` tied (split only by occurrence order). Two anonymous classes of
     one type that bind no name in one scope (``submit(new Runnable() {...})``
     twice) still share a chain.
+
+    Since scheme v21 a ``static {}`` initializer is a label too,
+    :data:`_JAVA_STATIC_INITIALIZER_LABEL` (WI-nivap form 3): ``static`` is a
+    declared fact, and without it what a static and an instance initializer
+    declare (an anonymous class bound to ``r`` in each, a local class ``L``
+    in each) tied. An instance ``{}`` initializer has no keyword and stays
+    unlabelled, so what it declares hashes what it did; two static
+    initializers declaring the same thing still tie.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in _JAVA_NAMED_TYPE_NODES:
@@ -1861,6 +1875,8 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
         if n.type in ("variable_declarator", "enum_constant"):
             name_node = n.child_by_field_name("name")
             return _node_text(name_node, source) if name_node is not None else None
+        if n.type == "static_initializer":
+            return _JAVA_STATIC_INITIALIZER_LABEL
         return None
     # An annotation type's element is scoped by its annotation type, which
     # labels nothing else (:data:`_JAVA_ANNOTATED_TYPE_DECLARATIONS`).
