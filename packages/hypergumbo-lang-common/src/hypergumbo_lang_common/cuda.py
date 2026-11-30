@@ -147,6 +147,24 @@ _NAME_LEAVES = frozenset({
 })
 
 
+def _cuda_after_return_type(leaf: "tree_sitter.Node") -> "tree_sitter.Node":
+    """The name a qualified leaf holds after a return type parse recovery
+    glued on, else ``leaf`` (WI-saliz, decision C7).
+
+    Before an unexpandable macro (pytorch's ``C10_HOST_DEVICE inline
+    std::tuple<const T*, size_t> coef_B()``) the macro is read as the type,
+    and the return type joins the declarator as a qualifier closed by a
+    MISSING ``::``: the function was named ``std::tuple<const T*, size_t>
+    coef_B``. A real qualifier (``K::run``) has no missing ``::``. The name is
+    what follows the last one; the return type is no part of it."""
+    if leaf.type != "qualified_identifier":
+        return leaf
+    missing = [n for n in iter_tree(leaf) if n.type == "::" and n.is_missing]
+    holder = missing[-1].parent if missing else None
+    name = holder.child_by_field_name("name") if holder is not None else None
+    return name if name is not None else leaf
+
+
 def _get_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name a ``function_definition`` defines, at any declarator depth.
 
@@ -169,6 +187,7 @@ def _get_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]
         return None
     if c_family_is_macro_argument_list(c_family_parameter_list(node)):
         return None
+    leaf = _cuda_after_return_type(leaf)
     if leaf.type in _NAME_LEAVES:
         return node_text(leaf, source)
     if leaf.type == "template_function":
