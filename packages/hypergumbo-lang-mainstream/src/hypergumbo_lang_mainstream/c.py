@@ -181,6 +181,7 @@ from hypergumbo_core.analyze.c_family import (
     c_family_declarator,
     c_family_declares_local,
     c_family_file_scope_variables,
+    c_family_is_macro_argument_list,
     c_family_is_static,
     c_family_is_value_operand,
     c_family_scope_chain,
@@ -675,7 +676,11 @@ def _extract_symbols(
             # Check if this is a function declaration
             for child in node.children:
                 if child.type == "function_declarator":
-                    name = _find_identifier_in_children(child, source)
+                    # A macro call read as a prototype (an argument list
+                    # holding a literal) names no function (WI-virir form 3).
+                    name = None if c_family_is_macro_argument_list(
+                        next((c for c in child.children if c.type == "parameter_list"), None),
+                    ) else _find_identifier_in_children(child, source)
                     if name:
                         span = Span(
                             start_line=node.start_point[0] + 1,

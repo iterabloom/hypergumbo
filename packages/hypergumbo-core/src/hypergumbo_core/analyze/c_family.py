@@ -387,6 +387,36 @@ def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.N
     return next((c for c in declarator.children if c.type == "parameter_list"), None)
 
 
+#: The literal nodes ``c_family_is_macro_argument_list`` looks for.
+_LITERALS = frozenset({
+    "number_literal", "string_literal", "char_literal", "raw_string_literal",
+    "concatenated_string",
+})
+
+
+def c_family_is_macro_argument_list(param_list: Optional["tree_sitter.Node"]) -> bool:
+    """Whether a ``parameter_list`` is a macro call's ARGUMENT list: one in
+    which parse recovery left a literal where a parameter must be (an
+    ``ERROR`` child holding a number, string or character literal).
+
+    No parameter is a literal, so such a list names no function (WI-tikop's
+    rule): zstd's ``ZSTD_BT_GET_ALL_MATCHES_FN(dictMode, 3)`` in a macro
+    body, which tree-sitter-c reads as a prototype (WI-virir form 3), and
+    pytorch's ``SMALL_INDEX(scalar_t, index_t, unsigned int, 2, 2, -2);``
+    in a function body, which tree-sitter-cuda reads as a definition whose
+    "signature" is the rest of the body (WI-nokuh). An ``ERROR`` holding no
+    literal (``void* XXH_RESTRICT acc``, an unknown qualifier macro) is a
+    parameter the grammar could not read, and says nothing either way.
+    """
+    if param_list is None:
+        return False
+    return any(
+        child.type == "ERROR"
+        and any(n.type in _LITERALS for n in iter_tree(child))
+        for child in param_list.children
+    )
+
+
 #: The nodes a member function's declarator holds after its parameter list
 #: that make it another function: cv-qualifiers and a ref-qualifier.
 _FUNCTION_QUALIFIERS = frozenset({"type_qualifier", "ref_qualifier"})
