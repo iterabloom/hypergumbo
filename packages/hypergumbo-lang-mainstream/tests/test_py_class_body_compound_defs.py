@@ -83,6 +83,13 @@ def test_a_def_under_a_compound_statement_is_a_method(tmp_path: Path) -> None:
 
 
 def test_its_id_is_the_id_of_the_same_def_written_directly(tmp_path: Path) -> None:
+    """Kind and owner are the class's: under a ``with`` (no branch arm) the
+    id is the direct method's. Under an ``if`` the arm is a label of its own
+    (decision C1, test_py_branch_arm_labels), so that id differs from the
+    direct method's, and from a module-level function's."""
+    under_with = _analyze(tmp_path, "w", (
+        "import sys\nclass C:\n    with open('x'):\n        def g(self, x: int): pass\n"
+    )).symbols
     under_if = _analyze(tmp_path, "a", (
         "import sys\nclass C:\n    if sys.platform:\n        def g(self, x: int): pass\n"
     )).symbols
@@ -92,11 +99,12 @@ def test_its_id_is_the_id_of_the_same_def_written_directly(tmp_path: Path) -> No
     module = _analyze(tmp_path, "c", (
         "import sys\nclass C:\n    pass\ndef g(self, x: int): pass\n"
     )).symbols
+    [w] = [s for s in under_with if s.name == "C.g"]
     [a] = [s for s in under_if if s.name == "C.g"]
     [b] = [s for s in direct if s.name == "C.g"]
     [c] = [s for s in module if s.name == "g"]
-    assert a.stable_id == b.stable_id
-    assert a.stable_id != c.stable_id
+    assert w.stable_id == b.stable_id
+    assert len({a.stable_id, b.stable_id, c.stable_id}) == 3
 
 
 def test_a_call_through_self_reaches_it(tmp_path: Path) -> None:

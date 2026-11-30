@@ -328,7 +328,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar
+from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar, cast
 
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
@@ -3016,7 +3016,42 @@ def python_callable_label(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     return " ".join((*words, label))
 
 
-def python_scope_labels(node: ast.AST, parent_of: Mapping[int, ast.AST]) -> list[str]:
+#: The statements a branch arm label is read from: ``try`` and, on Python
+#: 3.11+, ``try`` with ``except*`` (:func:`_branch_arm_label`).
+_TRY_STATEMENTS: tuple[type[ast.stmt], ...] = tuple(
+    t for t in (ast.Try, getattr(ast, "TryStar", None)) if t is not None
+)
+
+
+def _branch_arm_label(statement: ast.AST, child: ast.AST) -> str | None:
+    """The keyword of the branch arm of ``statement`` that holds ``child``,
+    or ``None`` when ``statement`` is no branch (decision C1, WI-vijov):
+    ``if`` / ``else`` of an ``if`` (an ``elif`` is an ``if`` in an ``else``),
+    ``try`` / ``else`` / ``finally`` of a ``try``, and ``except`` for an
+    exception handler (the handler holds its body; the ``try`` holds the
+    handler and labels nothing for it). The keyword only: never the
+    condition or the exception type, never an ordinal. A keyword cannot be
+    a class or ``def`` name, so the label meets no declared name."""
+    if isinstance(statement, ast.ExceptHandler):
+        return "except"
+    arms: tuple[tuple[str, list[ast.stmt]], ...] = ()
+    if isinstance(statement, ast.If):
+        arms = (("if", statement.body), ("else", statement.orelse))
+    elif isinstance(statement, _TRY_STATEMENTS):
+        try_statement = cast(ast.Try, statement)  # ast.TryStar has the same fields
+        arms = (
+            ("try", try_statement.body), ("else", try_statement.orelse),
+            ("finally", try_statement.finalbody),
+        )
+    for keyword, stmts in arms:
+        if any(stmt is child for stmt in stmts):
+            return keyword
+    return None
+
+
+def python_scope_labels(
+    node: ast.AST, parent_of: Mapping[int, ast.AST], *, arms: bool = False,
+) -> list[str]:
     """The labels of the classes and functions enclosing ``node``, outermost
     first: the chain a Python stable_id hashes beside the symbol's own name
     (ADR-0035 §1, WI-gitun). ``parent_of`` maps ``id(child)`` to its parent.
@@ -3028,14 +3063,27 @@ def python_scope_labels(node: ast.AST, parent_of: Mapping[int, ast.AST]) -> list
     identity chain: the in-module name a Symbol's ``qualified_name`` field
     and the name registries carry is unchanged. Used by ``py.py`` and
     ``jupyter.py``.
+
+    ``arms`` (``py.py``'s stable ids, scheme v21): each branch arm between
+    two scopes is a label too, by its keyword (:func:`_branch_arm_label`),
+    so the two ``def f`` of a ``try`` / ``except`` or of an ``if`` /
+    ``else`` no longer tie (decision C1, WI-vijov). Two arms of one keyword
+    in one scope (two ``if`` statements) still tie. Without ``arms`` the
+    chain is the one the name registry is keyed by.
     """
     chain: list[str] = []
+    child = node
     current = parent_of.get(id(node))
     while current is not None:
         if isinstance(current, ast.ClassDef):
             chain.append(current.name)
         elif isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
             chain.append(python_callable_label(current))
+        elif arms:
+            keyword = _branch_arm_label(current, child)
+            if keyword is not None:
+                chain.append(keyword)
+        child = current
         current = parent_of.get(id(current))
     chain.reverse()
     return chain
@@ -4930,7 +4978,8 @@ def _analyze_parsed_file(
                 stable_id=_compute_stable_id(
                     node, containing_stable_id=file_containing_id,
                     name=node.name,
-                    qualified_name=".".join(python_scope_labels(node, parent_map) + [node.name]),
+                    qualified_name=".".join(
+                        python_scope_labels(node, parent_map, arms=True) + [node.name]),
                 ),
                 shape_id=_compute_shape_id(node, "class"),
                 cyclomatic_complexity=_compute_cyclomatic_complexity(node),
@@ -5047,10 +5096,17 @@ def _analyze_parsed_file(
                 # already in it through the class's own id. The Symbol's
                 # ``qualified_name`` field carries the whole chain
                 # (``A.B.go``) and is not a hash input.
+                # Decision C1 (WI-vijov): the branch arms between the class
+                # and a ``def`` under an ``if`` / ``try`` of its body are in
+                # the hashed name (``C.if.g``); a direct method has none.
+                _arms = python_scope_labels(item, parent_map, arms=True)[
+                    len(python_scope_labels(node, parent_map, arms=True)) + 1:
+                ]
                 stable_id = python_callable_stable_id(
                     item, "method", symbol.stable_id or "",
                     _python_visibility_modifiers(method_name),
-                    name=item.name, qualified_name=method_name,
+                    name=item.name,
+                    qualified_name=".".join([class_name, *_arms, item.name]),
                 )
 
                 # Build rich metadata for method (ADR-3aaa)
@@ -5207,6 +5263,9 @@ def _analyze_parsed_file(
             # WI-finam: each enclosing ``def`` is labelled by its signature and
             # decorators, so the locals of a getter and its setter differ.
             scoped_id_name = ".".join(python_scope_labels(node, parent_map) + [node.name])
+            # The identity chain also has the branch arms (decision C1).
+            identity_name = ".".join(
+                python_scope_labels(node, parent_map, arms=True) + [node.name])
 
             if True:
                 # Track as processed
@@ -5265,7 +5324,7 @@ def _analyze_parsed_file(
                 func_modifiers = _python_visibility_modifiers(node.name)
                 func_stable_id = python_callable_stable_id(
                     node, "function", file_containing_id, func_modifiers,
-                    name=node.name, qualified_name=scoped_id_name,
+                    name=node.name, qualified_name=identity_name,
                 )
 
                 _fds = ast.get_docstring(node)
