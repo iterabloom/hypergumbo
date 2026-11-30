@@ -556,6 +556,28 @@ def c_family_parameters(
     return entries
 
 
+def c_family_reparse(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes, respelled: bytes,
+) -> "tree_sitter.Tree":
+    """The parse of ``respelled`` when it has strictly less damage than
+    ``tree`` (the parse of ``source``), else ``tree``.
+
+    For an analyzer that reparses a file with constructs its grammar cannot
+    read spelled away, byte for byte (C++ class macros, WI-divus;
+    Objective-C members under ``#ifdef``, WI-rivin): the spans of the
+    respelled parse are the file's, and a respelling that repairs nothing
+    is not kept. Damage is ERROR and MISSING nodes: a member read as C under
+    ``#ifdef`` is damaged by a MISSING ``;`` alone."""
+    if respelled == source:
+        return tree
+    retry = parser.parse(respelled)
+    return retry if _parse_damage(retry) < _parse_damage(tree) else tree
+
+
+def _parse_damage(tree: "tree_sitter.Tree") -> int:
+    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+
+
 #: The C-family nodes that scope a definition, and the child naming each. A
 #: class-template specialisation (``template <> struct Tr<int>``) is named by
 #: its ``template_type``, arguments kept, so the members of ``Tr<int>`` and

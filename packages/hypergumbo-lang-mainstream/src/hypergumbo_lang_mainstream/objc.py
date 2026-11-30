@@ -146,7 +146,9 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbols_at,
 )
-from hypergumbo_core.analyze.c_family import c_family_declarator, c_family_scope_chain
+from hypergumbo_core.analyze.c_family import (
+    c_family_declarator, c_family_reparse, c_family_scope_chain,
+)
 from hypergumbo_core.overload_arity import nested_qualified_name
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -1451,12 +1453,6 @@ def _objc_count_errors(tree: "tree_sitter.Tree") -> int:
     return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR")
 
 
-def _objc_count_damage(tree: "tree_sitter.Tree") -> int:
-    """ERROR and MISSING nodes: a member read as C under ``#ifdef`` is
-    damaged by a MISSING ``;`` alone, with no ERROR node."""
-    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
-
-
 #: The Objective-C bodies whose members tree-sitter-objc reads as Objective-C
 #: under ``#if`` and as C under ``#ifdef`` / ``#ifndef`` (WI-rivin part 2).
 _OBJC_MEMBER_BODIES = frozenset({
@@ -1511,7 +1507,7 @@ def _objc_parse(
     The tree to read is, for a file whose Objective-C body holds an ``#ifdef``
     or ``#ifndef`` the grammar reads as C, the parse of
     :func:`_objc_member_branch_respelling`, kept only when it has strictly
-    less damage (:func:`_objc_count_damage`); the bytes returned are the
+    less damage (``c_family_reparse``); the bytes returned are the
     file's own either way (the respelling only changes directive keywords,
     which the analyzer reads from the tree, never from the bytes). The
     branches are still read off the parse of those bytes, so ``#ifdef FAST``
@@ -1523,12 +1519,7 @@ def _objc_parse(
     if not tree.root_node.has_error:
         return source, tree, tree
     respelled = _objc_member_branch_respelling(tree, source)
-    if respelled == source:
-        return source, tree, tree
-    retry = parser.parse(respelled)
-    if _objc_count_damage(retry) < _objc_count_damage(tree):
-        return source, retry, tree
-    return source, tree, tree
+    return source, c_family_reparse(parser, tree, source, respelled), tree
 
 
 def _objc_parse_source(

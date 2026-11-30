@@ -8,8 +8,11 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   class F;``, an elaborated type specifier (``void f(class X *p)``)
   (``_cpp_names_a_type``, WI-rosog). Before v21 each was a ``class`` node
   beside the definition, and same-named ones tied in the stable id. A
-  bodiless class head that is parse recovery (``class X MACRO : public B
-  {``) is still minted: it is the only symbol that class has (WI-divus)
+  bodiless class head that is parse recovery is still minted: it is the only
+  symbol that class has. The three class macros that caused most of them
+  (``class EXPORT X : B {``, ``class X FINAL : B {``, a member macro call
+  with no ``;``) are blanked for the parse of a damaged file
+  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
   inheritance linker, and ``meta["virtual_members"]`` /
@@ -235,8 +238,8 @@ from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
     c_family_file_scope_variables, c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
-    c_family_callable_label, c_family_function_qualifiers, c_family_scope_chain,
-    c_family_with_guards,
+    c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
+    c_family_scope_chain, c_family_with_guards,
 )
 from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
@@ -3311,6 +3314,63 @@ def _merge_prototype_defaults(
                 entries[i] = {**entries[i], "default": True}
 
 
+#: A class head with two names before its base list or body: an export
+#: macro before the name (sherpa-onnx ``class SHERPA_ONNX_API X : ..``) or a
+#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus).
+_CPP_TWO_NAME_CLASS_HEAD = re.compile(
+    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)[ \t\r\n]+([A-Za-z_]\w*)(?=[ \t\r\n]*[:{])"
+)
+#: A macro's spelling: capitals, digits and underscores, three or more.
+_CPP_MACRO_NAME = re.compile(rb"[A-Z][A-Z0-9_]{2,}")
+#: A line that is one macro call and nothing else, no ``;``: libzmq's
+#: ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` in a class body.
+_CPP_MACRO_LINE = re.compile(
+    rb"^[ \t]*[A-Z][A-Z0-9_]{2,}[ \t]*\((?:[^()\n]|\([^()\n]*\))*\)[ \t]*$", re.MULTILINE,
+)
+
+
+def _cpp_bytes_in_class_body(tree: "tree_sitter.Tree", start: int, end: int) -> bool:
+    """Whether bytes ``start``..``end`` sit in a class body, not in a
+    function's: the nearest enclosing body is a ``field_declaration_list``."""
+    current: Optional["tree_sitter.Node"] = tree.root_node.descendant_for_byte_range(start, end)
+    while current is not None:
+        if current.type == "field_declaration_list":
+            return True
+        if current.type in ("compound_statement", "translation_unit"):
+            return False
+        current = current.parent
+    return False  # pragma: no cover - every node is under the translation_unit
+
+
+def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
+    """``source`` with the class macros tree-sitter-cpp cannot read blanked,
+    byte for byte (WI-divus):
+
+    - of a class head with two names before its base list or body, the one
+      spelled as a macro (the first when both are): ``class SHERPA_ONNX_API
+      X : public MoveOnly<..> {`` was a function definition whose class and
+      methods had no symbol and a one-line class ``SHERPA_ONNX_API``;
+      ``class pipe_t ZMQ_FINAL : public object_t {`` (``ZMQ_FINAL`` is
+      ``final``) a file-scope compound literal;
+    - a line holding one macro call and no ``;`` in a class body:
+      ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` before ``};`` put the next
+      class inside this one (losing ``zmq::``) and minted a field
+      ``trie_t::trie_t``. Outside a class body such a line is a definition's
+      head (``TEST(A, B)`` then ``{``) and is left alone.
+    """
+    out = bytearray(source)
+    for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
+        group = next(
+            (g for g in (1, 2) if _CPP_MACRO_NAME.fullmatch(head.group(g))), None,
+        )
+        if group is not None:
+            out[head.start(group):head.end(group)] = b" " * (head.end(group) - head.start(group))
+    for line in _CPP_MACRO_LINE.finditer(source):
+        if _cpp_bytes_in_class_body(tree, line.start(), line.end()):
+            out[line.start():line.end()] = b" " * (line.end() - line.start())
+    return bytes(out)
+
+
 class CppAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C++ analyzer.
 
@@ -3324,6 +3384,21 @@ class CppAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp", "*.hxx"]
     grammar_module = "tree_sitter_cpp"
     self_keywords: ClassVar[frozenset[str]] = frozenset({"this"})
+
+    def parse_source(
+        self, parser: "tree_sitter.Parser", source: bytes,
+    ) -> "tuple[bytes, tree_sitter.Tree]":
+        """The file's own bytes and, for a damaged file, the parse with its
+        class macros blanked when that has less damage
+        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus). The
+        analyzer reads text from the bytes, which the respelling does not
+        change; both passes reparse through here, so they read one tree."""
+        tree = parser.parse(source)
+        if not tree.root_node.has_error:
+            return source, tree
+        return source, c_family_reparse(
+            parser, tree, source, _cpp_macro_respelling(tree, source),
+        )
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
