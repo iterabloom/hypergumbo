@@ -25,7 +25,11 @@ thing a call site needs on top, the order):
    further out once found. Where packages do not nest (Java, Kotlin, PHP:
    the table says so by naming the file's package,
    ``ImportScope.own_namespace``) the walk ends at that package: a parent
-   package is no scope, and neither is the global namespace;
+   package is no scope, and neither is the global namespace. A name a
+   header the file includes declares there (``ImportScope.library_globals``:
+   C++ ``printf`` after ``#include <cstdio>``) is the header's when the walk
+   reaches the global namespace: only a definition in the caller's own file
+   answers, never one in another file (owner ruling WI-rimon);
 3. otherwise the file's wildcard imports (``using N;``) are searched
    together; a name two of them supply is a tie, and both are returned;
 4. otherwise, where packages do not nest: a name written with an owner
@@ -313,7 +317,9 @@ def visible_declarations(
     if scope.module_kind == MODULES_ARE_FILES:
         found, by = _by_file(written, caller_path, scope, candidates_named, scopes or {})
     else:
-        found, by = _by_declared_name(written, caller_qualified_name, scope, candidates_named)
+        found, by = _by_declared_name(
+            written, caller_qualified_name, scope, candidates_named, caller_path,
+        )
     return found, (by if found else None)
 
 
@@ -322,6 +328,7 @@ def _by_declared_name(
     caller_qualified_name: str | None,
     scope: "ImportScope",
     candidates_named: Callable[[str], Sequence["Symbol"]],
+    caller_path: str | None = None,
 ) -> tuple[list["Symbol"] | None, str]:
     name, rooted = _written_name(written)
     head, _, rest = name.partition(".")
@@ -341,6 +348,12 @@ def _by_declared_name(
 
     for enclosing in _enclosing_scopes(caller_qualified_name, scope.own_namespace):
         found = declared.get(f"{enclosing}.{name}" if enclosing else name)
+        if found and not enclosing and name in scope.library_globals:
+            # The global namespace holds the header's declaration too, and
+            # the call is that one unless the caller's own file defines the
+            # name (``ImportScope.library_globals``).
+            found = [c for c in found if c.path == caller_path]
+            return found, resolved_by.SAME_MODULE
         if found:
             # The call site wrote an owner (``Db.Conn``): the scope walk only
             # placed that owner. A bare name is the caller's own package's.

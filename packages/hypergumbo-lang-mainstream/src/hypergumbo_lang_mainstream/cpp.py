@@ -150,12 +150,14 @@ Call-edge details:
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
   into a false SELF-call.
-- **Included-header primitives**: a free, unqualified call whose resolved
-  target is defined in another file is not bound when the I/O catalogue says
-  one of the file's system ``#include`` headers declares that name
-  (``declared_by_an_included_header``). It is emitted unresolved with the
-  include-set module hint, so a same-named shim elsewhere in the repo does
-  not capture a libc/STL call.
+- **Included-header primitives**: a free, unqualified call of a name the I/O
+  catalogue says a header the file sees declares
+  (``declared_by_an_included_header``) is emitted unresolved with the
+  include-set module hint, and the name goes into the file's
+  ``ImportScope.library_globals``. Where the linkers' scope walk reaches the
+  global namespace for it, only a definition in the calling file answers, so
+  a same-named shim elsewhere in the repo does not capture a libc call; an
+  enclosing namespace or class that declares the name still answers first.
 - **Unresolved module hint**: for a call on no receiver, when the file has
   any ``#include``, the hint
   is the comma-joined set of headers it can see -- its own includes, quoted
@@ -2821,6 +2823,8 @@ def _extract_edges_from_tree(
     using_namespaces = [
         n for n in scope.wildcard_modules if n in _CPP_CATALOGUE_NAMESPACES
     ]
+    # Imported here, as c.py imports it: the catalogue is loaded on first use.
+    from hypergumbo_core.io_boundary import declared_by_an_included_header
     # The definitions of this file by their declared name, for a member
     # function's call of its own class's member (``own_member``).
     own_definitions: dict[str, list[Symbol]] = {}
@@ -2981,6 +2985,16 @@ def _extract_edges_from_tree(
         # Two or more homes are stored once and named by a handle, so a long
         # list is not repeated in every id, label and dst (INV-jahuf).
         module_hint = module_slot(_slots) if _slots else "external"
+        if (
+            not method and written == name and not facts.get("qualifier")
+            and declared_by_an_included_header("cpp", name, visible_headers)
+        ):
+            # A bare call of a name a header the file sees declares in the
+            # global namespace: where the linkers' walk reaches that
+            # namespace, the header's declaration is the callee unless this
+            # file defines the name (``ImportScope.library_globals``, the
+            # WI-rimon rule that c.py applies in its own lookup).
+            scope.library_globals.add(name)
         edge = make_unresolved_edge(
             "cpp", caller.id, name, call.start_point[0] + 1, PASS_ID, run.execution_id,
             module_hint=module_hint,

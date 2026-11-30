@@ -180,7 +180,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
 - **An imported macro or multimethod is a callee; a behaviour callback declaration is never bound as the function called; a `super` call is never bound to a constructed class.**
 - **C#** tells `Policy` from `Policy<T>`, reads project-wide usings and types declared locals; delegate fields and extension methods are call targets.
-- **C++**: a method defined out of class joins its class; prototype defaults apply only to their own overload; constructors are reached through base and member construction.
+- **C++**: a method defined out of class joins its class; prototype defaults apply only to their own overload; constructors are reached through base and member construction; libc calls skip same-named functions in other files.
 - **Scala**: class-body calls reach the class's own methods; methods and fields passed as arguments are referenced; a class and its companion object are told apart.
 - **Rust** method calls no longer bind by declaration order, and every Cargo target is its own crate for `crate::` paths.
 - **JS/TS reads CommonJS classes and class-expression `this`.**
