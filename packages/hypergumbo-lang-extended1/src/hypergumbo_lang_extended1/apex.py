@@ -398,19 +398,16 @@ def _extract_class_body(
         if child.type == "method_declaration":
             sym = _extract_method_symbol(child, rel_path, current_class, analyzer, owners)
             if sym:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = child
+                analysis.add_symbol(sym, child)
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type == "constructor_declaration":
             sym = _extract_constructor_symbol(child, rel_path, current_class, analyzer, owners)
             if sym:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = child
+                analysis.add_symbol(sym, child)
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type == "field_declaration":
             for sym in _extract_field_symbols(child, rel_path, current_class, analyzer, owners):
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = child
+                analysis.add_symbol(sym, child)
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type == "class_declaration":
             _extract_class_node(child, rel_path, analysis, analyzer, owners)
@@ -474,8 +471,7 @@ def _extract_class_node(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
         for child in node.children:
@@ -526,8 +522,7 @@ def _extract_interface_node(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
         for child in node.children:
@@ -538,8 +533,7 @@ def _extract_interface_node(
                             member, rel_path, name, analyzer, (*scope, name),
                         )
                         if method_sym:
-                            analysis.symbols.append(method_sym)
-                            analysis.node_for_symbol[method_sym.id] = member
+                            analysis.add_symbol(method_sym, member)
                             analysis.symbol_by_name[method_sym.name] = method_sym
 
 
@@ -592,8 +586,7 @@ def _extract_enum_node(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 
@@ -636,8 +629,7 @@ def _extract_trigger_node(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 

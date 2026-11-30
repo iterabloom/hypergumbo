@@ -54,7 +54,16 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core import resolved_by
-from hypergumbo_core.analyze.base import AnalysisResult, TreeSitterAnalyzer, make_symbol_id, populate_docstrings_from_tree
+from hypergumbo_core.analyze.base import (
+    AnalysisResult,
+    TreeSitterAnalyzer,
+    make_symbol_id,
+    populate_docstrings_from_tree,
+    SymbolsAt,
+    distinguish_same_line_ids,
+    symbol_declared_by,
+    symbols_at,
+)
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -201,6 +210,8 @@ class _RacketExtractor:
         self.edges: list[Edge] = []
         self._symbol_registry: dict[str, str] = {}  # name -> id
         self._run_id: str = ""
+        # The current file's symbols by declaration position (pass 2).
+        self._functions_at: SymbolsAt = {}
 
     def analyze(self) -> AnalysisResult:
         """Analyze all Racket files in the repository."""
@@ -238,6 +249,10 @@ class _RacketExtractor:
                 tree = parser.parse(content)
                 before = len(self.symbols)
                 self._extract_symbols(tree.root_node, path)
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(self.symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, content, self.symbols[before:])
             except Exception:  # pragma: no cover
                 pass
@@ -251,6 +266,9 @@ class _RacketExtractor:
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
+                self._functions_at = symbols_at(
+                    self.symbols, str(path.relative_to(self.repo_root)),
+                )
                 self._extract_edges(tree.root_node, path)
             except Exception:  # pragma: no cover
                 pass
@@ -459,17 +477,16 @@ class _RacketExtractor:
     def _find_enclosing_function(
         self, node: "tree_sitter.Node", path: Path
     ) -> Optional[NodeId]:
-        """Find the enclosing function for a node."""
+        """The id of the enclosing function: the symbol its declaration node
+        declares, found by POSITION (two functions of one name on one line are
+        two symbols, ``@<column>`` on the later)."""
         current = node.parent
         while current is not None:
             if _is_define_form(current) and _is_function_define(current):
                 name = _get_function_name(current)
                 if name:
-                    return make_symbol_id(
-                        "racket", str(path.relative_to(self.repo_root)),
-                        current.start_point[0] + 1, current.end_point[0] + 1,
-                        name, "function",
-                    )
+                    sym = symbol_declared_by(current, self._functions_at)
+                    return sym.id if sym is not None else None
             current = current.parent
         return None  # pragma: no cover
 

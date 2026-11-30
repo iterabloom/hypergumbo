@@ -241,8 +241,7 @@ def _extract_function(
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "luau"),
             line_span=node.end_point[0] - node.start_point[0] + 1,
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 
@@ -285,8 +284,7 @@ def _extract_type(
             origin=PASS_ID,
             meta=meta if meta else {},
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
 
@@ -327,8 +325,7 @@ def _extract_variable(
                                     origin=PASS_ID,
                                     meta={"local": True},
                                 )
-                                analysis.symbols.append(sym)
-                                analysis.node_for_symbol[sym.id] = node
+                                analysis.add_symbol(sym, node)
                                 analysis.symbol_by_name[sym.name] = sym
 
 

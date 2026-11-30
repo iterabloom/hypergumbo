@@ -208,8 +208,7 @@ def _extract_symbols_recursive(
                     if kind == "function" else None
                 ),
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "field":
@@ -264,8 +263,7 @@ def _extract_symbols_recursive(
                     if kind == "method" else None
                 ),
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "import":

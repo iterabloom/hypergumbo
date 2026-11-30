@@ -5,6 +5,12 @@
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/matlab.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/ocaml.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/r_lang.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/cuda.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/glsl.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hlsl.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/commonlisp.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/scheme.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/racket.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -106,3 +112,63 @@ def test_declarations_on_two_lines_are_unchanged(case, tmp_path: Path) -> None:
         assert len(_in_order(two, sym_name, kind)) == 2  # reach
         assert facts(_in_order(one, sym_name, kind)) == facts(_in_order(two, sym_name, kind))
         assert all("@" not in s.id for s in _in_order(two, sym_name, kind))
+
+
+# (analyzer module, function, file, one-line source, the same source with each
+# later twin moved to a line of its own, the (name, kind, line) of each pair).
+# Each pair is the only two symbols of its name and kind in the file, so the
+# separate-lines control gives each twin's own calls, stable id, shape id and
+# docstring: the one-line twins must match it, in order.
+_CONTROLLED = [
+    ('cuda', 'analyze_cuda_files', 'a.cu',
+     '__device__ int a() { return 1; }\n__device__ int b() { return 2; }\n__device__ int f(int x) { return a(); } __device__ int f(float x) { return b(); }\n',
+     '__device__ int a() { return 1; }\n__device__ int b() { return 2; }\n__device__ int f(int x) { return a(); }\n__device__ int f(float x) { return b(); }\n',
+     [('f', 'function', 3)]),
+    ('glsl', 'analyze_glsl_files', 'a.frag',
+     'float a() { return 1.0; }\nfloat b() { return 2.0; }\nfloat f(float x) { return a(); } float f(vec2 x) { return b(); }\nvoid main() {}\n',
+     'float a() { return 1.0; }\nfloat b() { return 2.0; }\nfloat f(float x) { return a(); }\nfloat f(vec2 x) { return b(); }\nvoid main() {}\n',
+     [('f', 'function', 3)]),
+    ('hlsl', 'analyze_hlsl', 'a.hlsl',
+     'float a() { return 1.0; }\nfloat b() { return 2.0; }\nfloat f(float x) { return a(); } float f(float2 x) { return b(); }\n',
+     'float a() { return 1.0; }\nfloat b() { return 2.0; }\nfloat f(float x) { return a(); }\nfloat f(float2 x) { return b(); }\n',
+     [('f', 'function', 3)]),
+    ('commonlisp', 'analyze_commonlisp', 'a.lisp',
+     '(defun a () 1)\n(defun b () 2)\n(defun f () (a)) (defun f () (b))\n',
+     '(defun a () 1)\n(defun b () 2)\n(defun f () (a))\n(defun f () (b))\n',
+     [('f', 'function', 3)]),
+    ('scheme', 'analyze_scheme', 'a.scm',
+     '(define (a) 1)\n(define (b) 2)\n(define (f) (a)) (define (f) (b))\n',
+     '(define (a) 1)\n(define (b) 2)\n(define (f) (a))\n(define (f) (b))\n',
+     [('f', 'function', 3)]),
+    ('racket', 'analyze_racket', 'a.rkt',
+     '#lang racket\n(define (a) 1)\n(define (b) 2)\n(define (f) (a)) (define (f) (b))\n',
+     '#lang racket\n(define (a) 1)\n(define (b) 2)\n(define (f) (a))\n(define (f) (b))\n',
+     [('f', 'function', 4)]),
+]
+
+
+@pytest.mark.parametrize("case", _CONTROLLED, ids=[c[0] for c in _CONTROLLED])
+def test_same_line_twins_match_their_separate_line_control(case, tmp_path: Path) -> None:
+    module, function, name, text, apart, pairs = case
+    one = _analyze(module, function, tmp_path / "one", name, text)
+    two = _analyze(module, function, tmp_path / "two", name, apart)
+    ids = [s.id for s in one.symbols]
+    assert len(ids) == len(set(ids))
+    for sym_name, kind, line in pairs:
+        twins = _in_order(one, sym_name, kind)
+        controls = _in_order(two, sym_name, kind)
+        assert len(twins) == 2 and len(controls) == 2  # reach
+        first, twin = twins
+        assert first.span.start_line == twin.span.start_line == line
+        assert "@" not in first.id.rsplit(":", 2)[1]
+        assert twin.id == id_with_column(first.id, twin.span.start_col)
+        assert all("@" not in s.id for s in controls)
+        # Each fixture's first declaration calls ``a`` and the later one ``b``:
+        # neither may carry the other's call (a caller found by NAME gives
+        # both to one, on separate lines too, so the control alone cannot see it).
+        assert "b" not in {n.rsplit(".", 1)[-1].lower() for n in _calls_from(one, first.id)}
+        assert "a" not in {n.rsplit(".", 1)[-1].lower() for n in _calls_from(one, twin.id)}
+        for got, want in zip(twins, controls, strict=True):
+            assert _calls_from(one, got.id) == _calls_from(two, want.id), got.id
+            assert (got.stable_id, got.shape_id, got.docstring) == (
+                want.stable_id, want.shape_id, want.docstring), got.id

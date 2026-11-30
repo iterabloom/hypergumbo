@@ -3,6 +3,13 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/apex.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/ada.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/wolfram.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/janet.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/fennel.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/luau.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/jsonnet.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -96,3 +103,67 @@ def test_declarations_on_two_lines_are_unchanged(case, tmp_path: Path) -> None:
         assert len(_in_order(two, sym_name, kind)) == 2  # reach
         assert facts(_in_order(one, sym_name, kind)) == facts(_in_order(two, sym_name, kind))
         assert all("@" not in s.id for s in _in_order(two, sym_name, kind))
+
+
+# (analyzer module, function, file, one-line source, the same source with each
+# later twin moved to a line of its own, the (name, kind, line) of each pair).
+# Each pair is the only two symbols of its name and kind in the file, so the
+# separate-lines control gives each twin's own calls, stable id, shape id and
+# docstring: the one-line twins must match it, in order.
+_CONTROLLED = [
+    ('apex', 'analyze_apex', 'A.cls',
+     'public class A { void a() {} void b() {}\n void m() { a(); } void m(Integer x) { b(); } }\n',
+     'public class A { void a() {} void b() {}\n void m() { a(); }\n void m(Integer x) { b(); } }\n',
+     [('A.m', 'method', 2)]),
+    ('ada', 'analyze_ada', 'p.adb',
+     'package body P is\nprocedure A is begin null; end A;\nprocedure B is begin null; end B;\nprocedure F is begin A; end F; procedure F (X : Integer) is begin B; end F;\nend P;\n',
+     'package body P is\nprocedure A is begin null; end A;\nprocedure B is begin null; end B;\nprocedure F is begin A; end F;\nprocedure F (X : Integer) is begin B; end F;\nend P;\n',
+     [('F', 'procedure', 4)]),
+    ('wolfram', 'analyze_wolfram', 'a.wl',
+     'a[] := 1\nb[] := 2\nf[x_] := a[]; f[x_, y_] := b[]\n',
+     'a[] := 1\nb[] := 2\nf[x_] := a[];\nf[x_, y_] := b[]\n',
+     [('f', 'function', 3)]),
+    ('janet', 'analyze_janet', 'a.janet',
+     '(defn a [] 1)\n(defn b [] 2)\n(defn f [] (a)) (defn f [] (b))\n',
+     '(defn a [] 1)\n(defn b [] 2)\n(defn f [] (a))\n(defn f [] (b))\n',
+     [('f', 'function', 3)]),
+    ('fennel', 'analyze_fennel', 'a.fnl',
+     '(fn a [] 1)\n(fn b [] 2)\n(fn f [] (a)) (fn f [] (b))\n',
+     '(fn a [] 1)\n(fn b [] 2)\n(fn f [] (a))\n(fn f [] (b))\n',
+     [('f', 'function', 3)]),
+    ('luau', 'analyze_luau', 'a.luau',
+     'function a() end\nfunction b() end\nfunction f() a() end function f() b() end\n',
+     'function a() end\nfunction b() end\nfunction f() a() end\nfunction f() b() end\n',
+     [('f', 'function', 3)]),
+    ('jsonnet', 'analyze_jsonnet', 'a.jsonnet',
+     'local a = 1; local a = 2;\n{x: a}\n',
+     'local a = 1;\nlocal a = 2;\n{x: a}\n',
+     [('a', 'variable', 1)]),
+]
+
+
+@pytest.mark.parametrize("case", _CONTROLLED, ids=[c[0] for c in _CONTROLLED])
+def test_same_line_twins_match_their_separate_line_control(case, tmp_path: Path) -> None:
+    module, function, name, text, apart, pairs = case
+    one = _analyze(module, function, tmp_path / "one", name, text)
+    two = _analyze(module, function, tmp_path / "two", name, apart)
+    ids = [s.id for s in one.symbols]
+    assert len(ids) == len(set(ids))
+    for sym_name, kind, line in pairs:
+        twins = _in_order(one, sym_name, kind)
+        controls = _in_order(two, sym_name, kind)
+        assert len(twins) == 2 and len(controls) == 2  # reach
+        first, twin = twins
+        assert first.span.start_line == twin.span.start_line == line
+        assert "@" not in first.id.rsplit(":", 2)[1]
+        assert twin.id == id_with_column(first.id, twin.span.start_col)
+        assert all("@" not in s.id for s in controls)
+        # Each fixture's first declaration calls ``a`` and the later one ``b``:
+        # neither may carry the other's call (a caller found by NAME gives
+        # both to one, on separate lines too, so the control alone cannot see it).
+        assert "b" not in {n.rsplit(".", 1)[-1].lower() for n in _calls_from(one, first.id)}
+        assert "a" not in {n.rsplit(".", 1)[-1].lower() for n in _calls_from(one, twin.id)}
+        for got, want in zip(twins, controls, strict=True):
+            assert _calls_from(one, got.id) == _calls_from(two, want.id), got.id
+            assert (got.stable_id, got.shape_id, got.docstring) == (
+                want.stable_id, want.shape_id, want.docstring), got.id

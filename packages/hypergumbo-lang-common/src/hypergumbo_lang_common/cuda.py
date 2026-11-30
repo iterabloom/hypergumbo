@@ -108,6 +108,7 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
     c_family_declarator, c_family_function_qualifiers, c_family_is_macro_argument_list,
@@ -514,6 +515,10 @@ class CudaAnalyzer(TreeSitterAnalyzer):
         symbols: list[Symbol] = []
         symbol_registry: dict[str, Symbol] = {}
         _extract_cuda_symbols(tree.root_node, source, rel_path, symbols, symbol_registry)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         # Store symbols by lowercase name for local lookups in pass 2
         for sym in symbols:
