@@ -414,9 +414,13 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
             end_line, end_col = _point_at(
                 source, inline.start_byte + len(content[:match.end()].encode()),
             )
+            # An empty-text link is named by its whole URL: the name, the
+            # id's name slot and the stable id read one value (WI-pinap; the
+            # slot and the hash read ``url[:20]``, so two links whose URLs
+            # share 20 characters tied).
+            name = text or url
             symbol_id = make_symbol_id(
-                "markdown", rel_path, line, end_line,
-                text or url[:20], "link",
+                "markdown", rel_path, line, end_line, name, "link",
             )
 
             span = Span(
@@ -436,13 +440,13 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
 
             symbol = Symbol(
                 id=symbol_id,
-                # Canonical sha256 stable_id over the same name-slot the id
-                # used (text or url[:20]), scoped by the enclosing sections.
+                # Canonical sha256 stable_id over the same name the id's
+                # slot holds, scoped by the enclosing sections.
                 stable_id=make_doc_stable_id(
-                    "markdown", str(rel_path), "link", text or url[:20], line,
+                    "markdown", str(rel_path), "link", name, line,
                     end_line, scope,
                 ),
-                name=text or url,
+                name=name,
                 kind="link",
                 language="markdown",
                 path=str(rel_path),

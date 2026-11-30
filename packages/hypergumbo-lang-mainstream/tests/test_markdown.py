@@ -618,3 +618,33 @@ class TestLinkSpanIsItsOwnLine:
         (edge,) = [e for e in result.edges if e.edge_type == "references"]
         assert edge.src == link.id == "markdown:a.md:2-2:g:link"
         assert edge.line == 2
+
+
+class TestEmptyTextLinkName:
+    """An empty-text link is named by its whole URL, in its name, its node
+    id's name slot and its stable id (WI-pinap, name part): the slot and the
+    hash read ``url[:20]``, so two such links whose URLs share 20 characters
+    tied, and the slot was not the name (ADR-0036 Ruling 1)."""
+
+    def test_long_urls_stay_apart(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_doc_stable_id
+        from hypergumbo_core.spec_validator import _check_id_format
+
+        make_markdown_file(
+            tmp_path, "a.md", "# T\n\n[](https://example.com/aaaaaaaaaa/one)\n\n"
+            "[](https://example.com/aaaaaaaaaa/two)\n\n[](short.md)\n\n"
+            "[text](https://example.com/aaaaaaaaaa/three)\n",
+        )
+        result = analyze_markdown(tmp_path)
+        links = {s.name: s for s in result.symbols if s.kind == "link"}
+        one = links["https://example.com/aaaaaaaaaa/one"]
+        two = links["https://example.com/aaaaaaaaaa/two"]
+        assert one.stable_id != two.stable_id
+        assert one.stable_id == make_doc_stable_id(
+            "markdown", "a.md", "link", "https://example.com/aaaaaaaaaa/one", 0, 0, ["T"])
+        assert one.id == "markdown:a.md:3-3:https.//example.com/aaaaaaaaaa/one:link"
+        # Controls: a short URL and a link with text keep their ids.
+        assert links["short.md"].id == "markdown:a.md:7-7:short.md:link"
+        assert links["text"].stable_id == make_doc_stable_id(
+            "markdown", "a.md", "link", "text", 0, 0, ["T"])
+        assert _check_id_format(result.symbols) == []
