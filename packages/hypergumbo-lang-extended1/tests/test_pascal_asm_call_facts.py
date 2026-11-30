@@ -81,13 +81,13 @@ def test_an_asm_label_one_other_file_defines_keeps_its_name_bind(tmp_path: Path)
     assert _calls(analyze_asm(tmp_path))["m.s"] == ("lib.s", "name")
 
 
-def test_an_asm_local_label_a_file_defines_twice_is_nobodys(tmp_path: Path) -> None:
+def test_an_asm_local_label_a_file_defines_twice_is_its_functions(tmp_path: Path) -> None:
     """A label written with a leading dot is local to the function above it
-    (NASM), and one file defines ``.main1`` under several functions. Which one
-    a ``call .main1`` means depends on the enclosing function, which the
-    analyzer does not model (``cglobal`` is a macro, not a label): the call
-    is unresolved. It was bound to the LAST ``.main1`` of the file: a blind
-    judge found 4 of 15 new assembly edges on ffmpeg wrong this way.
+    (NASM), and one file defines ``.main1`` under several functions. A ``call
+    .main1`` means the ``.main1`` of the function it is written in
+    (WI-nuhor-kozas). It was bound to the LAST ``.main1`` of the file (a blind
+    judge found 4 of 15 new assembly edges on ffmpeg wrong this way), and
+    then to none, while the owner was not modelled.
     (The names carry a digit on purpose: the grammar reads a dotted name of
     letters only as a directive word, and the analyzer makes no symbol of
     such a label at all, which is filed.)"""
@@ -96,9 +96,12 @@ def test_an_asm_local_label_a_file_defines_twice_is_nobodys(tmp_path: Path) -> N
         "second:\n    call .main1\n    ret\n.main1:\n    ret\n"
     )
     result = analyze_asm(tmp_path)
-    calls = [e for e in result.edges if e.edge_type == "calls"]
-    assert len(calls) == 2
-    assert [e.is_resolved for e in calls] == [False, False]
+    by_id = {s.id: s for s in result.symbols}
+    calls = sorted(
+        (by_id[e.src].name, by_id[e.dst].span.start_line)
+        for e in result.edges if e.edge_type == "calls"
+    )
+    assert calls == [("first", 4), ("second", 9)]
 
 
 def test_an_asm_local_label_defined_once_in_the_file_is_bound(tmp_path: Path) -> None:
