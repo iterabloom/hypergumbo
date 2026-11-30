@@ -670,6 +670,15 @@ def _extract_symbols_from_file(
             if class_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
+                # A named category is its own symbol, and its stable id
+                # hashes ``Foo(Extra)``: the category name, so the category
+                # no longer ties with its class or another category (WI-juzit,
+                # decision C3). Its name stays the class's (``Foo``, the
+                # category in ``meta["category"]``): a category adds methods
+                # to the class, and receivers typed by the class find them
+                # through the class's name.
+                _category = _objc_category_name(node, source)
+                hashed_name = f"{class_name}({_category})" if _category else class_name
                 symbol_id = make_symbol_id("objc", rel_path, start_line, end_line, class_name, "class")
 
                 # Extract base classes/protocols for inheritance linker
@@ -677,7 +686,6 @@ def _extract_symbols_from_file(
                 _class_meta: dict[str, Any] = {}
                 if base_classes:
                     _class_meta["base_classes"] = base_classes
-                _category = _objc_category_name(node, source)
                 if _category:
                     _class_meta["category"] = _category
                 meta = _class_meta or None
@@ -699,8 +707,8 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     meta=meta,
                     stable_id=_analyzer.compute_stable_id(
-                        node, kind="class", name=class_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, class_name, branches),
+                        node, kind="class", name=hashed_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, hashed_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
