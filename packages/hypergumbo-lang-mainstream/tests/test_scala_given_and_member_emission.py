@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/scala.py
+"""Scala declarations emitted or dropped by WI-nugod's no-bump parts.
+
+- An anonymous ``given`` is named as the Scala 3 compiler names it
+  (``given_Ord_Long``; scala3's ``Desugar.inventGivenName``).
+- A ``def`` or ``val`` listed by a structural type or a refinement declares
+  nothing and is no symbol.
+- A class parameter that is a member (``val`` / ``var``, or a case class's
+  first clause) is a ``field``.
+
+Each test runs the real analyzer on source text: reach first, then the
+property, then a control that must stay as it was.
+"""
+from pathlib import Path
+
+from hypergumbo_lang_mainstream.scala import analyze_scala
+
+
+def _symbols(root: Path, text: str):
+    (root / "A.scala").write_text(text)
+    return analyze_scala(root).symbols
+
+
+class TestAnonymousGivenNames:
+    SOURCE = """package p
+object Inst {
+  given Ordering[Long] = Ordering.Long
+  given intOrd: Ordering[Int] = Ordering.Int
+  given [T](using o: Ord[T]): Ord[List[T]] = null
+  given Conversion[String, Int] = _.length
+  given (Int, String) = (1, "")
+  given Conversion[Int => String, A | B] = null
+  given (Int => String) = null
+  given (A | B) = null
+  given a.b.Ord[x.type] = null
+  given Ord[Int] @unchecked = null
+  given ("a") = null
+}
+"""
+
+    def test_names_follow_the_compiler(self, tmp_path: Path) -> None:
+        instances = [s for s in _symbols(tmp_path, self.SOURCE) if s.kind == "instance"]
+        assert [s.name for s in instances] == [
+            "given_Ordering_Long", "intOrd", "given_Ord_List", "given_Conversion_String_Int",
+            "given_Int_String", "given_Conversion_Function_|", "given_Int_to_String",
+            "given_|_A_B", "given_Ord_x_type", "given_Ord_Int", "given_",
+        ]
+        first = instances[0]
+        assert first.qualified_name == "p.Inst.given_Ordering_Long"
+        assert len({s.stable_id for s in instances}) == len(instances)
+        assert all(s.stable_id for s in instances)
+
+    def test_a_template_given_the_grammar_misreads_is_not_named(self, tmp_path: Path) -> None:
+        # Control: ``given T with { .. }`` parses as an error that swallows the
+        # next given; no name is invented from a type that is not its own.
+        symbols = _symbols(tmp_path, """object Inst {
+  given Show[Long] with { def show(a: Long): String = "" }
+  given Conversion[String, Int] = _.length
+}
+""")
+        assert not [s for s in symbols if s.kind == "instance"]
+
+    def test_a_local_or_misparsed_anonymous_given_is_not_emitted(self, tmp_path: Path) -> None:
+        symbols = _symbols(tmp_path, """object Q {
+  def value(using F[T]): Int =
+    given Quotes = null
+    1
+  given named: [N <: Tuple] => (ord: Ordering[N]) => Ordering[List[N]]:
+    def compare(x: Int, y: Int): Int = 1
+  given Ord[Long] = null
+}
+""")
+        # Control: the member anonymous given in the same object is emitted.
+        assert [s.name for s in symbols if s.kind == "instance"] == ["given_Ord_Long"]
+
+
+class TestStructuralTypeMembers:
+    SOURCE = """package p
+class K {
+  def st(r: { def close(): Unit; val n: Int }): Int = 1
+  type Closeable = { def close(): Unit; val m: Int }
+  val x: AnyRef { def foo: Int } = null
+  def real(): Int = 1
+  val y: Int = 2
+}
+"""
+
+    def test_listed_members_are_no_symbols(self, tmp_path: Path) -> None:
+        names = {s.name for s in _symbols(tmp_path, self.SOURCE)}
+        assert {"K.st", "K.x", "K.real", "K.y"} <= names
+        assert not names & {"K.close", "K.n", "K.m", "K.foo"}
+
+
+class TestClassParameterFields:
+    SOURCE = """package p
+case class P(a: Int, var b: String)(implicit c: Ord)
+class C(val a: Int, b: String, private val d: Long = 3) { val e: Int = 1 }
+"""
+
+    def test_member_parameters_are_fields(self, tmp_path: Path) -> None:
+        fields = {s.name: s for s in _symbols(tmp_path, self.SOURCE) if s.kind == "field"}
+        assert set(fields) == {"P.a", "P.b", "C.a", "C.d", "C.e"}
+        assert fields["C.d"].modifiers == ["private"]
+        assert fields["C.d"].is_exported is False
+        assert fields["P.a"].signature == "Int"
+        assert fields["P.a"].qualified_name == "p.P.a"
+        assert len({s.stable_id for s in fields.values()}) == len(fields)
+
+    def test_parameter_field_hashes_as_the_body_val_would(self, tmp_path: Path) -> None:
+        # A ``class C(val a: Int)`` and a ``class C { val a: Int = 0 }`` declare
+        # one member; both spellings hash alike.
+        (tmp_path / "x").mkdir()
+        (tmp_path / "y").mkdir()
+        param = next(s for s in _symbols(tmp_path / "x", "class C(val a: Int)\n") if s.name == "C.a")
+        body = next(s for s in _symbols(tmp_path / "y", "class C { val a: Int = 0 }\n") if s.name == "C.a")
+        assert param.stable_id == body.stable_id
