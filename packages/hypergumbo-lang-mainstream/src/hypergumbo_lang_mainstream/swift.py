@@ -45,8 +45,11 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   property by its name, a setter / observer by its word -- so a local
   function in an ``init``, an accessor or one of two overloads is scoped by
   that callable (until scheme v17 only types and ``func`` names labelled it,
-  and the locals of two inits tied). Two same-named locals of two unbound
-  closures or two blocks of one body still share a chain. An
+  and the locals of two inits tied). A branch arm adds its keyword (``if``,
+  ``else``, ``guard``, ``do``, ``catch``; since scheme v21), so ``if a {
+  struct L }`` and ``else { struct L }`` do not tie; two same-named locals of
+  two unbound closures, or of two arms with one keyword, still share a
+  chain. An
   extension's ``where`` clause joins its label (``Array where Element: P``),
   so the same member in two differently constrained extensions of one type
   does not tie (it did until scheme v15). The ``#if`` branches open at each
@@ -1115,9 +1118,12 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     types and ``func`` names were labels, so a local function's scope was its
     TYPE when it sat in an ``init``, an accessor or a subscript, and two
     same-named locals of two inits, two overloads, two properties or a
-    getter and a setter tied (WI-podor). A closure and a block have no name
-    and add nothing: two same-named locals of two unbound closures, or of two
-    blocks of one body, still share a chain (split by occurrence order).
+    getter and a setter tied (WI-podor). A branch arm is labelled by its
+    keyword (:func:`_swift_arm_label`: ``if``, ``else``, ``guard``, ``do``,
+    ``catch``; since scheme v21, WI-lijuv). A closure has no name and adds
+    nothing: two same-named locals of two unbound closures, or of two arms
+    with one keyword in one body, still share a chain (split by occurrence
+    order).
 
     An extension with a ``where`` clause is labelled by the extended type's
     name followed by the clause (:func:`_swift_extension_clause`), each name
@@ -1134,6 +1140,9 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     ``#if`` has the chain it had.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        arm = _swift_arm_label(n)
+        if arm is not None:
+            return arm
         if n.type in _SWIFT_CALLABLE_DECL_NODES:
             return _swift_callable_label(n, source)
         if n.type == "property_declaration":
@@ -1161,6 +1170,47 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
         child, current = current, current.parent
     labels.reverse()
     return labels
+
+
+#: WI-lijuv part 1 (owner decision C1, 2026-11-29): the statements that make
+#: a body a branch ARM, by the keyword that labels it. An ``if``'s arms are
+#: told apart by position (:func:`_swift_arm_label`).
+_SWIFT_ARM_KEYWORDS: dict[str, str] = {
+    "guard_statement": "guard", "do_statement": "do", "catch_block": "catch",
+}
+
+
+def _swift_arm_label(node: "tree_sitter.Node") -> Optional[str]:
+    """The scope label of a branch arm, by its KEYWORD only, or ``None``.
+
+    WI-lijuv part 1 (decision C1). ``if a { struct L {} } else { struct L {}
+    }`` declares two types, and so do two ``do { }`` / ``catch { }`` bodies;
+    with no label between them and the function they sit in, they tied
+    (swift-nio's ``makePath`` in an ``if`` and its ``else``). A body
+    (``statements``) is labelled by the statement that owns it: an ``if``'s
+    by ``if`` before its ``else`` and ``else`` after it, a ``guard``'s by
+    ``guard``, a ``do``'s by ``do``, a ``catch`` clause's by ``catch``; and an
+    ``if`` that is another's ``else if`` by ``else``. So the arms of ``if a
+    {} else if b {} else {}`` are ``if``, ``else if`` and ``else else``.
+
+    Never the condition text or an ordinal (ADR-0035): editing a condition
+    or adding an arm moves nothing, and two arms with one keyword in one
+    scope (two ``do`` blocks) still tie, which the ruling accepts. A
+    closure, a loop body and a ``switch`` case are not arms here.
+    """
+    parent = node.parent
+    if parent is None:
+        return None
+    if node.type == "statements":
+        if parent.type == "if_statement":
+            after_else = any(
+                c.type == "else" and c.end_byte <= node.start_byte for c in parent.children
+            )
+            return "else" if after_else else "if"
+        return _SWIFT_ARM_KEYWORDS.get(parent.type)
+    if node.type == "if_statement" and parent.type == "if_statement":
+        return "else"
+    return None
 
 
 def _swift_branches(
