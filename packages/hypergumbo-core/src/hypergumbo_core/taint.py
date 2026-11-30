@@ -245,7 +245,7 @@ from .io_boundary import (
     target_kind_fallback_boundaries,
     target_kinds_cross_no_boundary,
 )
-from .ir import symbol_name_slot, symbol_path_slot
+from .ir import symbol_name_slot, symbol_path_slot, target_module_slot
 from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
 
 if TYPE_CHECKING:
@@ -1305,6 +1305,7 @@ def _match_propagation_entry(
     io_modes: "Sequence[Optional[str]] | None" = None,
     io_target_kinds: "Sequence[Optional[str]] | None" = None,
     edge_meta: "Mapping[str, Any] | None" = None,
+    dst_ref: "Mapping[str, Any] | None" = None,
 ):
     """Match an edge's callee against a propagation source/sink ``index``.
 
@@ -1336,6 +1337,12 @@ def _match_propagation_entry(
     *method* call (``call_construct``, threaded from the edge's ``meta``) never
     matches a method-kind sink/source (io-boundary:F3, INV-tapat/INV-maluk).
 
+    ``dst_ref`` is the edge's serialized structured target. The module the
+    edge names is read from it before the dst id (:func:`ir.target_module_slot`):
+    a C / C++ external is one node per name (INV-mujov, ruling C4), so a
+    ``read`` that only its file's ``<unistd.h>`` disambiguates says so on the
+    edge, not in the id.
+
     ``edge_meta`` is the edge's ``meta``. An unresolved stub whose meta names a
     superseding resolution (``superseded_by``) is BOUND to an in-repo symbol and
     is withheld the short-name arm (WI-vidof), by the predicate io-boundaries
@@ -1363,7 +1370,7 @@ def _match_propagation_entry(
         # carries the mirror of this; both call the one helper so they cannot
         # drift about what "redundant" means.
         bare = strip_redundant_module_qualifier(
-            _extract_callee_module(edge_dst), callee_name,
+            _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
         if bare is None:
             return None
@@ -1481,7 +1488,7 @@ def _match_propagation_entry(
     # rule, asked through the one predicate both consumers share (INV-foda).
     from .io_boundary import short_name_fallback_withheld
     from .owner_ancestry import ancestor_retry_hints
-    module_hint = _extract_callee_module(edge_dst)
+    module_hint = _extract_callee_module(edge_dst, dst_ref)
     callee_language = _extract_callee_language(edge_dst)
     # WI-gabuv: a call on an in-repo type that does not define the member tries
     # the owner's own row, then the type's external ancestors, before the
@@ -2922,10 +2929,14 @@ def _extract_callee_language(symbol_id: str) -> str:
     return parts[0] if parts else ""
 
 
-def _extract_callee_module(symbol_id: str) -> str:
-    """Extract the callee module/path hint from a symbol ID.
+def _extract_callee_module(symbol_id: str, dst_ref: Any = None) -> str:
+    """Extract the callee module/path hint from a symbol ID, or from its edge's ref.
 
-    Delegates to :func:`ir.symbol_path_slot`. For unresolved externals this is
+    ``dst_ref`` (the edge's structured target) answers first, through
+    :func:`ir.target_module_slot`: a C / C++ external is one node per name
+    (INV-mujov, ruling C4) and its call's headers are on the edge.
+
+    Otherwise delegates to :func:`ir.symbol_path_slot`. For unresolved externals this is
     typically ``"external"`` (entirely ambiguous) or a module path like
     ``"os.environ"`` / ``"subprocess"`` / ``"std::fs"`` when the analyzer
     pinned it down. For in-repo dsts it's the relative file path.
@@ -2943,7 +2954,7 @@ def _extract_callee_module(symbol_id: str) -> str:
     rather than degrading, an edge correctly naming ``std::fs`` would be
     refused while an edge carrying no module at all matched.
     """
-    return symbol_path_slot(symbol_id)
+    return target_module_slot(symbol_id, dst_ref)
 
 
 # Source-file extensions stripped when reading a symbol id's PATH segment as a
@@ -2958,8 +2969,12 @@ _SOURCE_FILE_EXTENSIONS = frozenset({
 })
 
 
-def _module_from_symbol_path(symbol_id: str) -> str:
+def _module_from_symbol_path(symbol_id: str, dst_ref: Any = None) -> str:
     """Normalise an in-repo symbol id's PATH segment to a module-shaped string.
+
+    ``dst_ref``, an external edge's structured target, names the module before
+    the id does (:func:`ir.target_module_slot`; INV-mujov, ruling C4: a C / C++
+    call's headers are on its edge, its external node is the name's).
 
     An in-repo symbol id carries a file path where an external one carries a
     module (``go:logging.go:779-783:Log:function`` vs
@@ -2982,7 +2997,7 @@ def _module_from_symbol_path(symbol_id: str) -> str:
         src/pretix/static/d3/d3.v6.js -> src/pretix/static/d3/d3.v6
                                                      (does NOT match console)
     """
-    raw = _extract_callee_module(symbol_id)
+    raw = _extract_callee_module(symbol_id, dst_ref)
     if not raw or raw in _UNRESOLVED_MODULE_PLACEHOLDERS:
         return ""
     head, sep, tail = raw.rpartition(".")
@@ -3881,7 +3896,7 @@ def find_source_callers(
             by_callee, edge["dst"], ambiguous_names,
             call_construct=call_construct, is_resolved=is_resolved,
             language=language, io_modes=io_modes, io_target_kinds=io_target_kinds,
-            edge_meta=edge.get("meta"),
+            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
         )
         if not matched:
             continue
@@ -3894,7 +3909,7 @@ def find_source_callers(
                 call_construct=call_construct, is_resolved=is_resolved,
                 language=language, io_modes=io_modes,
                 io_target_kinds=io_target_kinds,
-                edge_meta=edge.get("meta"),
+                edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
             )
             if (sibling and sibling.taint_label != matched.taint_label
                     and _taints_a_value(sibling)):
@@ -4918,7 +4933,7 @@ def propagate_taint_structural(
             # would always match its abstention fallback while io-boundaries
             # selects the row by the stamp: one call site, two zones.
             io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"),
+            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
         )
         if matched and _sink_call_can_carry_taint(edge):
             site = (edge["dst"], matched)
@@ -6565,7 +6580,7 @@ def propagate_taint_ddg(
             # would always match its abstention fallback while io-boundaries
             # selects the row by the stamp: one call site, two zones.
             io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"),
+            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
         )
         if matched:
             # ``sink_site``, not ``site``: the call-line loop above binds
