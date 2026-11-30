@@ -402,3 +402,50 @@ def test_a_prisma_references_edge_starts_and_ends_on_a_symbol(tmp_path: Path) ->
     assert edges
     assert [e.src for e in edges if e.src not in ids] == []
     assert any(e.dst in ids for e in edges)
+
+
+class TestBlockTypeIsHashed:
+    """A ``datasource`` and a ``generator`` of one name are told apart by
+    their block type (WI-lorit part 1): both were kind ``block`` with one
+    name, so they hashed alike and only the occurrence split, by order,
+    numbered them (five litellm schemas hold ``datasource client`` and
+    ``generator client``)."""
+
+    _DATASOURCE = 'datasource client {\n  provider = "postgresql"\n}\n'
+    _GENERATOR = 'generator client {\n  provider = "prisma-client-js"\n}\n'
+    _MODEL = "model User {\n  id Int @id\n}\n"
+
+    def _symbols(self, root: Path, text: str, *, split: bool = True):
+        from hypergumbo_core.analyze.base import split_within_file_stable_id_collisions
+
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "schema.prisma").write_text(text)
+        symbols = analyze_prisma(root).symbols
+        if split:
+            split_within_file_stable_id_collisions(symbols)
+        blocks = {s.meta["block_type"]: s for s in symbols if s.kind == "block"}
+        return blocks, [s for s in symbols if s.kind == "class"]
+
+    def test_same_name_blocks_hash_apart(self, tmp_path: Path) -> None:
+        # Before the occurrence split: the analyzer's own ids differ.
+        blocks, _ = self._symbols(
+            tmp_path, self._DATASOURCE + self._GENERATOR + self._MODEL, split=False)
+        assert set(blocks) == {"datasource", "generator"}  # reach
+        assert blocks["datasource"].stable_id != blocks["generator"].stable_id
+        assert all(b.name == "client" and b.kind == "block" for b in blocks.values())
+
+    def test_order_moves_neither(self, tmp_path: Path) -> None:
+        """Swapping the two blocks moves neither id (the split's ordinal did)."""
+        first, _ = self._symbols(tmp_path / "a", self._DATASOURCE + self._GENERATOR)
+        second, _ = self._symbols(tmp_path / "b", self._GENERATOR + self._DATASOURCE)
+        assert {k: v.stable_id for k, v in first.items()} == {
+            k: v.stable_id for k, v in second.items()}
+
+    def test_a_block_alone_and_a_model_keep_one_id(self, tmp_path: Path) -> None:
+        """A block's id does not depend on another block being there, and a
+        model's id reads no block type."""
+        both, model_both = self._symbols(
+            tmp_path / "a", self._DATASOURCE + self._GENERATOR + self._MODEL)
+        alone, model_alone = self._symbols(tmp_path / "b", self._DATASOURCE + self._MODEL)
+        assert both["datasource"].stable_id == alone["datasource"].stable_id
+        assert model_both[0].stable_id == model_alone[0].stable_id

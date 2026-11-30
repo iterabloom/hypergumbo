@@ -27,6 +27,11 @@ Symbol kinds: a model is ``kind="class"`` with ``meta["is_model"]``, an enum is
 construct kept in ``meta["block_type"]``. Every stable id hashes the
 Symbol's kind; until stable-id scheme v19 a model hashed the role word
 ``model`` and a block its ``datasource`` / ``generator`` keyword (WI-lilab).
+Since v21 a block also hashes its block type, as the namespace of its name
+(``datasource.client`` in the qualified-name slot of the hash; the Symbol's
+``qualified_name`` is not set): a ``datasource client`` and a ``generator
+client`` in one schema hashed alike in v19 and v20 and were numbered only by
+the occurrence split, in source order (WI-lorit).
 Each ``@relation`` field yields a
 ``references`` edge from its model to the target model. The source model is
 the ``model_block`` containing the field, found by POSITION
@@ -211,11 +216,16 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     # ``meta["block_type"]``. Emit ``kind="block"`` (canonical
                     # AXIS_LANGUAGE_CONSTRUCT) instead. The node id's kind slot
                     # (ADR-0036 Ruling 2) and the stable id (WI-lilab) both
-                    # carry the Symbol's kind.
+                    # carry the Symbol's kind. The block type is the
+                    # namespace the name is declared in (a ``datasource
+                    # client`` and a ``generator client`` coexist), so it
+                    # leads the hashed qualified name (WI-lorit);
+                    # Symbol.qualified_name stays unset.
                     sym = Symbol(
                         id=make_symbol_id("prisma", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, "block"),
                         stable_id=self.compute_stable_id(
                             node, kind="block", name=name,
+                            qualified_name=f"{block_type}.{name}",
                             file_stable_id=file_stable_id,
                         ),
                         name=name,
