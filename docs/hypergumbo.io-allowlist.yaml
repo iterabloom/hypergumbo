@@ -205,6 +205,40 @@ modules:
       commands:
       - uninstall-embeddings
       purpose: remove sentence-transformers (optionally PyTorch)
+  hypergumbo_core.cycle_log:
+    zone: dev_zone
+    commands:
+    - scripts/cycle-log
+    - scripts/smart-test (cycle-log collect after each recorded run)
+    purpose: the cycle log, an append-only JSONL in the lab notebook (HG_CYCLE_LOG), and its
+      lock file beside it; dev tooling, no hypergumbo subcommand imports it
+    sites:
+    - function: _git
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git (log --first-parent, show <sha>:.ci/affected-tests.txt, diff --numstat,
+        rev-parse --git-common-dir), read-only, in this repository
+      commands:
+      - scripts/cycle-log
+      purpose: a merged PR's commits, author dates, manifest baseline and diff size
+    - function: collect
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: '*.touch'
+      family: fs_write
+      count: 1
+    - function: collect
+      primitive: '*.open[w]'
+      family: fs_write
+      count: 1
   hypergumbo_core.dataflow_scope:
     zone: in_process
     commands:
