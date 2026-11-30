@@ -1502,6 +1502,13 @@ def _csharp_type_names(
     hashed as the keyword ``string``, the spelling C# code writes most. A
     ``String`` the file declares keeps its name. Declared: every type the file
     declares.
+
+    ``global::`` (the root namespace) is left out of a path whose head the
+    file neither declares nor aliases (WI-jogih, scheme v21; Rust's leading
+    ``::`` takes the same rule, ``root_optional``): ``global::App.Model`` and
+    ``App.Model`` name one type there and hash alike. Before, it was taken off
+    only before a built-in type. Where the file declares or aliases the head,
+    the root is what tells the two apart, and it is kept.
     """
     namespaces, aliases = usings.namespaces, usings.type_aliases
     declared = set()
@@ -1514,7 +1521,7 @@ def _csharp_type_names(
     if "System" in namespaces:
         bindings += [(n, f"System.{n}") for n in _CSHARP_KEYWORD_TYPES if n not in aliases]
     return file_type_names(
-        bindings, declared=declared, root="global::",
+        bindings, declared=declared, root="global::", root_optional=True,
         defaults={f"System.{n}": kw for n, kw in _CSHARP_KEYWORD_TYPES.items()},
     )
 
