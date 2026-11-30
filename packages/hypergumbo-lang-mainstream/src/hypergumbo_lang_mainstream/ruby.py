@@ -160,6 +160,7 @@ within a class are read for ``parent_base_classes`` only; they do not reach
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 import posixpath
@@ -565,6 +566,32 @@ def _extract_require_hints(
     return hints
 
 
+#: ``:: Name`` written with a space after the ``::``, each one: the rest of a
+#: ``class Foo :: Bar`` path that tree-sitter-ruby leaves out of the name.
+_RUBY_SPACED_PATH_TAIL = re.compile(rb"(?:[ \t]*::[ \t]+[A-Z][A-Za-z0-9_]*)+")
+
+
+def _ruby_declared_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name a ``class`` or ``module`` declares, as written without spaces
+    (``Foo::Bar``), or ``None`` when it has none (WI-zumob).
+
+    tree-sitter-ruby reads ``class Foo :: Bar`` (spaces around the ``::``,
+    which Ruby accepts in a class path) as the class ``Foo`` whose body
+    opens with the top-level constant ``::Bar``; ``module A :: B :: C`` the
+    same way, with an error between. The path's rest is read from the bytes
+    after the name, on its line: each ``::`` with a space after it and a
+    constant. (``::Bar`` with no space after is a top-level constant
+    reference to Ruby, and a line break ends the class path.)"""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        return None
+    tail = _RUBY_SPACED_PATH_TAIL.match(source, name_node.end_byte)
+    written = node_text(name_node, source)
+    if tail is None:
+        return written
+    return written + "".join(tail.group(0).decode().split())
+
+
 def _get_ruby_class_or_module_chain(
     node: "tree_sitter.Node", source: bytes
 ) -> list[str]:
@@ -577,9 +604,9 @@ def _get_ruby_class_or_module_chain(
     current = node.parent
     while current is not None:
         if current.type in ("class", "module"):
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                chain.append(node_text(name_node, source))
+            declared = _ruby_declared_name(current, source)
+            if declared:
+                chain.append(declared)
         current = current.parent
     return list(reversed(chain))
 
@@ -607,14 +634,10 @@ def _get_enclosing_class_or_module(node: "tree_sitter.Node", source: bytes) -> t
     """
     current = node.parent
     while current is not None:
-        if current.type == "class":
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                return node_text(name_node, source), "class"
-        elif current.type == "module":
-            name_node = _find_child_by_field(current, "name")
-            if name_node:
-                return node_text(name_node, source), "module"
+        if current.type in ("class", "module"):
+            declared = _ruby_declared_name(current, source)
+            if declared:
+                return declared, current.type
         current = current.parent
     return None, ""  # pragma: no cover - defensive
 
@@ -2916,9 +2939,8 @@ def _extract_symbols_from_file(
 
         # Class definition
         elif node.type == "class":
-            name_node = _find_child_by_field(node, "name")
-            if name_node:
-                class_name = node_text(name_node, source)
+            class_name = _ruby_declared_name(node, source) or ""
+            if class_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2979,9 +3001,8 @@ def _extract_symbols_from_file(
 
         # Module definition
         elif node.type == "module":
-            name_node = _find_child_by_field(node, "name")
-            if name_node:
-                module_name = node_text(name_node, source)
+            module_name = _ruby_declared_name(node, source) or ""
+            if module_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 

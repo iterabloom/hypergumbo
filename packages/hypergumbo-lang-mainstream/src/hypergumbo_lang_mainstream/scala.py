@@ -1986,7 +1986,10 @@ def _extract_parsed_symbols(
 
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
-            name_node = find_child_by_type(node, "identifier")
+            # The grammar's ``name`` field: an operator ``def &&`` is named by
+            # an ``operator_identifier``; the first ``identifier`` child was a
+            # parameter's or the body's (``A.this``, ``A.o``; WI-zumob).
+            name_node = node.child_by_field_name("name")
             if name_node:
                 func_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
@@ -2066,7 +2069,7 @@ def _extract_parsed_symbols(
                     _register_element(full_name, node.child_by_field_name("return_type"))
 
         elif node.type == "function_declaration":
-            name_node = find_child_by_type(node, "identifier")
+            name_node = node.child_by_field_name("name")
             if name_node and not _in_structural_type(node):
                 func_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
