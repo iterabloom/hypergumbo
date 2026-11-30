@@ -316,6 +316,21 @@ def test_a_receiver_that_names_a_type_is_the_qualifier_as_written(tmp_path: Path
     assert _stub(calls, "q11") == {"enclosing_class": "A", "call_construct": "method", "argument_count": 0}
 
 
+def test_a_safe_navigation_call_alone_keeps_its_receiver(tmp_path: Path) -> None:
+    """``a?.q()`` as the only statement: the grammar leaves ``q()`` after an
+    error node that holds the ``.``; it is a call on a receiver, never a bare
+    call of the type's own ``q``."""
+    calls = _calls(tmp_path, {"A.groovy": (
+        "class A {\n"
+        "    void q() {}\n"
+        "    void go() {\n"
+        "        a?.q()\n"
+        "    }\n"
+        "}\n"
+    )})
+    assert _stub(calls, "q") == {"call_construct": "method", "argument_count": 0}
+
+
 def test_a_construction_is_reported_with_the_type_as_written(tmp_path: Path) -> None:
     calls = _calls(tmp_path, {"A.groovy": (
         "class A {\n"

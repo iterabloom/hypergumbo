@@ -8,6 +8,11 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
 - Method declarations (inside classes and enums; an enum's are named
   ``Color.label``, WI-nomah)
 - Top-level function definitions (def keyword)
+- Constructors (``kind="constructor"``, ``A.A`` as in Java, the signature
+  hashed as a method's is) and fields (``kind="field"``, one per declarator,
+  ``A.name``; a Groovy property, declared with no access modifier, is a
+  field too, as Kotlin's and Scala's are), WI-fanup. Before, neither was a
+  symbol: a constructor's calls had the class for caller.
 - The signature of a method or function (``_extract_groovy_signature``)
   writes each parameter as ``Type name``, the type as its source text
   whatever node kind spells it (a primitive, a qualified ``java.util.List``,
@@ -57,7 +62,7 @@ gracefully degrades and returns an empty result.
 How It Works
 ------------
 Uses the TreeSitterAnalyzer base class for two-pass orchestration:
-1. extract_symbols_from_file: extracts classes, interfaces, enums, methods,
+1. extract_symbols_from_file: extracts classes, interfaces, enums, methods, constructors, fields,
    functions. Every symbol carries its declared name in ``qualified_name``:
    ``package.Outer.Inner`` for a type, ``package.Outer.Inner.m`` for a
    method, and for a method or ``def`` function outside every type the class
@@ -92,9 +97,9 @@ decides through the caller's file's table):
   (``qualifier``); ``new T()`` (an unresolved ``instantiates`` stub, the type
   as written); anything else, an untyped receiver, with no fact. Every stub
   says how many arguments it writes (``argument_count``).
-- The caller is found by position: the method or function around the call,
-  else the type whose body holds it (a field initialiser, a constructor, an
-  initializer block), else the file (a script's top level, every ``.gradle``
+- The caller is found by position: the method, function or constructor
+  around the call, else the type whose body holds it (a field initialiser,
+  an initializer block), else the file (a script's top level, every ``.gradle``
   DSL call).
 - Not bound by name: no call is looked up in a run-wide table, and no
   library names are screened (``ImportScope.library_names_screened`` is
@@ -146,6 +151,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_typed_stable_id,
     make_unresolved_edge,
+    canonical_type_names,
     node_text,
     SymbolsAt,
     symbol_declared_by,
@@ -359,11 +365,18 @@ def _groovy_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     return ancestor_labels(node, label)
 
 
+#: The declarations a call's caller can be, innermost first: a method, a
+#: script function, a constructor (WI-fanup).
+_GROOVY_CALLABLE_DECLS = frozenset({
+    "method_declaration", "function_definition", "constructor_declaration",
+})
+
+
 def _get_enclosing_function_groovy(
     node: "tree_sitter.Node",
     decl_index: SymbolsAt,
 ) -> Optional[Symbol]:
-    """The method or function whose declaration contains ``node``.
+    """The method, function or constructor whose declaration contains ``node``.
 
     Keyed by the declaration's POSITION, not its name (INV-midag, WI-mapor).
     Overloads and one method name in two classes of a file share a name, and
@@ -371,7 +384,7 @@ def _get_enclosing_function_groovy(
     """
     current = node.parent
     while current is not None:
-        if current.type in ("method_declaration", "function_definition"):
+        if current.type in _GROOVY_CALLABLE_DECLS:
             sym = symbol_declared_by(current, decl_index)
             if sym is not None:
                 return sym
@@ -804,6 +817,9 @@ def _groovy_written_type(type_node: Optional["tree_sitter.Node"], source: bytes)
     return "" if text == "def" else text
 
 
+#: The bodies whose ``field_declaration`` declares a member of the type.
+_GROOVY_MEMBER_BODIES = frozenset({"class_body", "interface_body", "enum_body_declarations"})
+
 class GroovyAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Groovy analyzer.
 
@@ -953,38 +969,6 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     analysis.node_for_symbol[symbol.id] = node
                     analysis.symbol_by_name[iface_name] = symbol
 
-            # Trait declaration (Groovy-specific)
-            # NOTE: tree-sitter-groovy v0.1.2 doesn't produce trait_declaration nodes
-            # This code is kept for future grammar updates
-            elif node.type == "trait_declaration":  # pragma: no cover - grammar limitation
-                name_node = find_child_by_type(node, "identifier")
-
-                if name_node:
-                    trait_name = node_text(name_node, source)
-                    start_line = node.start_point[0] + 1
-                    end_line = node.end_point[0] + 1
-
-                    symbol = Symbol(
-                        id=make_symbol_id("groovy", str(file_path), start_line, end_line, trait_name, "trait"),
-                        name=trait_name,
-                        kind="trait",
-                        language="groovy",
-                        qualified_name=_groovy_qualified_name(package, node, source, trait_name),
-                        path=str(file_path),
-                        span=Span(
-                            start_line=start_line,
-                            end_line=end_line,
-                            start_col=node.start_point[1],
-                            end_col=node.end_point[1],
-                        ),
-                        origin=PASS_ID,
-                        origin_run_id=run.execution_id,
-                        modifiers=_extract_modifiers_groovy(node),
-                    )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
-                    analysis.symbol_by_name[trait_name] = symbol
-
             # Enum declaration
             elif node.type == "enum_declaration":
                 name_node = find_child_by_type(node, "identifier")
@@ -1080,6 +1064,70 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     analysis.node_for_symbol[symbol.id] = node
                     analysis.symbol_by_name[full_name] = symbol
 
+            # Constructor (WI-fanup): ``A(int x) {..}``, named ``A.A`` as in Java.
+            elif node.type == "constructor_declaration":
+                name_node = node.child_by_field_name("name")
+                owner = _get_enclosing_class(node, source)
+                ctor_name = node_text(name_node, source) if name_node is not None else ""
+                # A constructor is named after its class; this grammar also reads
+                # a Spock ``def "it works"() {..}`` as a constructor named ``def``.
+                if owner is not None and ctor_name == owner:
+                    full_name = f"{owner}.{ctor_name}"
+                    start_line = node.start_point[0] + 1
+                    end_line = node.end_point[0] + 1
+                    signature = _extract_groovy_signature(node, source)
+                    modifiers = _extract_modifiers_groovy(node)
+                    annotations = _extract_annotations_groovy(node, source)
+                    ctor_meta: dict[str, object] = {}
+                    if annotations:
+                        ctor_meta["decorators"] = annotations
+                    parameters = _groovy_parameters(node, source)
+                    if parameters is not None:
+                        ctor_meta[PARAMETERS_KEY] = parameters
+                    norm_sig = normalize_with_type_parameters(
+                        normalize_groovy_signature, signature, node, source)
+                    symbol = Symbol(
+                        id=make_symbol_id("groovy", str(file_path), start_line, end_line, full_name, "constructor"),
+                        name=full_name,
+                        kind="constructor",
+                        language="groovy",
+                        qualified_name=_groovy_member_qualified_name(package, node, source, ctor_name, file_path),
+                        path=str(file_path),
+                        span=Span(
+                            start_line=start_line,
+                            end_line=end_line,
+                            start_col=node.start_point[1],
+                            end_col=node.end_point[1],
+                        ),
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        stable_id=make_typed_stable_id(
+                            "constructor", norm_sig, visibility_from_modifiers(modifiers),
+                            name=ctor_name,
+                            qualified_name=".".join((*_groovy_scope(node, source), ctor_name)),
+                            file_stable_id=file_stable_id,
+                        ) if norm_sig else None,
+                        signature=signature,
+                        modifiers=modifiers,
+                        meta=ctor_meta or None,
+                        cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
+                        line_span=end_line - start_line + 1,
+                    )
+                    analysis.symbols.append(symbol)
+                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.symbol_by_name[full_name] = symbol
+
+            # Field or property (WI-fanup): one symbol per declarator. An
+            # interface's constant is a ``constant_declaration`` of the same shape.
+            elif node.type in ("field_declaration", "constant_declaration") and (
+                node.parent is not None and node.parent.type in _GROOVY_MEMBER_BODIES
+            ):
+                owner = _get_enclosing_class(node, source)
+                if owner is not None:
+                    self._emit_groovy_fields(
+                        node, source, owner, package, file_path, file_stable_id, run, analysis,
+                    )
+
             # Function definition (def keyword at top level)
             elif node.type == "function_definition":
                 name_node = find_child_by_type(node, "identifier")
@@ -1131,6 +1179,74 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     analysis.symbol_by_name[func_name] = symbol
 
         return analysis
+
+    @staticmethod
+    def _emit_groovy_fields(
+        node: "tree_sitter.Node",
+        source: bytes,
+        owner: str,
+        package: str,
+        file_path: Path,
+        file_stable_id: str,
+        run: AnalysisRun,
+        analysis: FileAnalysis,
+    ) -> None:
+        """One ``field`` symbol per declarator of a member ``field_declaration``
+        (``String a, b`` declares two), named ``Owner.a`` as methods are. A
+        Groovy property (a field declared with no access modifier, which gets
+        a generated getter and setter) is a ``field`` too, as Kotlin's and
+        Scala's properties are: the containment linker roots a ``field`` at
+        its type, and no reader of this map tells the two apart. The typed stable id
+        hashes the declared type (``def`` as written) through the file's
+        imports, the visibility, the name and the enclosing types, as Java's
+        fields do. Registered under the dotted name only, so a field never
+        shadows a same-named method in a name lookup."""
+        modifiers = _extract_modifiers_groovy(node)
+        kind = "field"
+        annotations = _extract_annotations_groovy(node, source)
+        type_node = node.child_by_field_name("type")
+        field_type = node_text(type_node, source) if type_node is not None else ""
+        scope = _groovy_scope(node, source)
+        for declarator in node.children:
+            if declarator.type != "variable_declarator":
+                continue
+            name_node = declarator.child_by_field_name("name")
+            if name_node is None:  # pragma: no cover - a declarator always names its variable
+                continue
+            name = node_text(name_node, source)
+            dims = declarator.child_by_field_name("dimensions")
+            written = field_type + node_text(dims, source) if dims is not None else field_type
+            full_name = f"{owner}.{name}"
+            start_line = declarator.start_point[0] + 1
+            end_line = declarator.end_point[0] + 1
+            symbol = Symbol(
+                id=make_symbol_id("groovy", str(file_path), start_line, end_line, full_name, kind),
+                name=full_name,
+                kind=kind,
+                language="groovy",
+                qualified_name=_groovy_member_qualified_name(package, node, source, name, file_path),
+                path=str(file_path),
+                span=Span(
+                    start_line=start_line,
+                    end_line=end_line,
+                    start_col=declarator.start_point[1],
+                    end_col=declarator.end_point[1],
+                ),
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                stable_id=make_typed_stable_id(
+                    kind, canonical_type_names(written), visibility_from_modifiers(modifiers),
+                    name=name, qualified_name=".".join((*scope, name)),
+                    file_stable_id=file_stable_id,
+                ),
+                signature=written or None,
+                modifiers=modifiers,
+                meta={"decorators": list(annotations)} if annotations else None,
+                line_span=end_line - start_line + 1,
+            )
+            analysis.symbols.append(symbol)
+            analysis.node_for_symbol[symbol.id] = declarator
+            analysis.symbol_by_name[full_name] = symbol
 
     def get_import_aliases(
         self,
@@ -1205,9 +1321,9 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
         var_types = ScopedVarTypes()
 
         def caller_of(node: "tree_sitter.Node") -> Symbol:
-            """The method or function holding ``node``, by position; else the
-            type whose body holds it (a field initialiser, a constructor or an
-            initializer block: no symbol of their own); else the file."""
+            """The method, function or constructor holding ``node``, by
+            position; else the type whose body holds it (a field initialiser or
+            an initializer block: no symbol of their own); else the file."""
             return (
                 _get_enclosing_function_groovy(node, decl_index)
                 or enclosing_declared_symbol(node, decl_index, _GROOVY_TYPE_DECLS)
