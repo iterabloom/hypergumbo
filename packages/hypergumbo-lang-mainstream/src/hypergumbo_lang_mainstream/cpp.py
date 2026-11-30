@@ -248,8 +248,11 @@ from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    FileTypeNames,
     TreeSitterAnalyzer,
+    canonical_type_names,
     emit_module_attribute_refs,
+    file_type_names,
     find_child_by_type as _find_child_by_type,
     iter_tree,
     file_anchor_symbol,
@@ -257,6 +260,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id as _base_make_symbol_id,
     make_unresolved_edge,
     node_text as _node_text,
+    resolving_type_names,
     stamp_io_mode_from_call,
     symbol_declared_by,
     symbols_at,
@@ -705,7 +709,7 @@ def _emit_cpp_pure_virtual(
         stable_id=declared_arity_stable_id(
             kind="method", lang="cpp", path=str(file_path), name=full_name,
             qualified_name=_cpp_scope_slot(field_decl, source, full_name),
-            arity=declared_arity(meta),
+            arity=declared_arity(_cpp_hashed_parameters(meta)),
             decorators=",".join(sorted([
                 "abstract", "virtual", *c_family_function_qualifiers(field_decl, source),
             ])),
@@ -1649,6 +1653,20 @@ def _extract_symbols_from_tree(
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
 ) -> FileAnalysis:
+    """:func:`_extract_file_symbols` with the file's hashed parameter types
+    written through its using-declarations (``_cpp_type_names``)."""
+    with resolving_type_names(_cpp_type_names(tree.root_node, source)):
+        return _extract_file_symbols(tree, source, file_path, rel_path, run, prototypes)
+
+
+def _extract_file_symbols(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    rel_path: str,
+    run: AnalysisRun,
+    prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
+) -> FileAnalysis:
     """Extract symbols from a single C++ file.
 
     ``prototypes``, when given, collects every function prototype's parameters
@@ -1841,7 +1859,8 @@ def _extract_symbols_from_tree(
                     # list compute_stable_id never finds), so run() / run(int)
                     # do not tie on param_count 0.
                     stable_id=node_declared_arity_stable_id(
-                        _analyzer, node, kind=kind, name=name, meta=fn_meta,
+                        _analyzer, node, kind=kind, name=name,
+                        meta=_cpp_hashed_parameters(fn_meta),
                         file_stable_id=file_stable_id,
                         qualified_name=_cpp_scope_slot(node, source, name),
                         # WI-pohom-turot: ``d()`` / ``d() const`` and
@@ -2032,10 +2051,55 @@ def _cpp_import_scope(
             if any(c.type == "namespace" for c in node.children):
                 scope.add_open_wildcard(written)
                 namespaces.update(written.split("::"))
-            elif node.parent is not None and node.parent.type != "field_declaration_list":
+            elif _cpp_using_binds(node):
                 module, _, name = written.rpartition("::")
                 scope.add_named(module=module, name=name)
     return scope, frozenset(namespaces)
+
+
+def _cpp_using_binds(node: "tree_sitter.Node") -> bool:
+    """Whether a ``using_declaration`` binds a name for the file: ``using
+    N::f;`` at file or namespace scope, not a using-directive (``using
+    namespace N;``) and not a member's (``using Base::m;`` in a class)."""
+    return (
+        not any(c.type == "namespace" for c in node.children)
+        and node.parent is not None and node.parent.type != "field_declaration_list"
+    )
+
+
+def _cpp_type_names(root: "tree_sitter.Node", source: bytes) -> FileTypeNames:
+    """What the file's using-declarations make a type name mean in a hashed
+    parameter type (WI-korur, decision C10): ``using std::string;`` binds
+    ``string`` to ``std::string``, so ``f(string)`` and ``f(std::string)``
+    hash alike, the rule C#, Java and Rust hash with (``FileTypeNames``). A
+    name bound to two paths in one file is bound to neither."""
+    bindings: list[tuple[str, str]] = []
+    for node in iter_tree(root):
+        if node.type != "using_declaration" or not _cpp_using_binds(node):
+            continue
+        target = next((
+            c for c in node.children if c.type in ("identifier", "qualified_identifier")
+        ), None)
+        if target is None:  # pragma: no cover - the grammar always names one
+            continue
+        written = _cpp_strip_template_args(_node_text(target, source))
+        bindings.append((written.rpartition("::")[2], written))
+    return file_type_names(bindings, separator="::")
+
+
+def _cpp_hashed_parameters(meta: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """``meta`` with each parameter type written through the file's
+    using-declarations (``canonical_type_names`` inside the file's
+    ``resolving_type_names`` block), for the stable id only: what
+    ``meta["parameters"]`` shows stays as written."""
+    if not meta or not isinstance(meta.get(PARAMETERS_KEY), list):
+        return meta
+    entries: list[Any] = []
+    for entry in meta[PARAMETERS_KEY]:
+        if isinstance(entry, dict) and isinstance(entry.get("type"), str):
+            entry = {**entry, "type": canonical_type_names(entry["type"])}
+        entries.append(entry)
+    return {**meta, PARAMETERS_KEY: entries}
 
 
 def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
