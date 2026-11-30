@@ -2953,10 +2953,15 @@ def make_typed_stable_id(
     role it plays in :func:`assemble_stable_id`. They have no default so a producer that
     forgets them fails loudly rather than silently collapsing ids.
 
-    Decorators/annotations are included because they change runtime behavior
-    (e.g. ``@staticmethod``, ``@lru_cache``, ``@Override``).  Two functions
-    with identical signatures but different decorators are semantically
-    distinct and must receive different stable_ids.
+    The ``decorators`` slot holds what the producer passes, and a producer
+    passes what tells two declarations apart in its language: Python a
+    ``def``'s decorator names (``@staticmethod``, ``@lru_cache``), Swift and
+    JS/TS the ``static`` of a type member.  A producer that passes nothing
+    hashes nothing: the Java analyzer passes no annotation, so ``@Override``
+    or ``@Deprecated`` on a method moves no id (the owner's decision of
+    2026-11-30: no two Java declarations differ by an annotation alone, and
+    hashing them would move an id when ``@Override`` is added; the spec
+    lists it under the facts left out of the hash by decision).
 
     Args:
         kind: Symbol kind (``"function"``, ``"method"``, ``"class"``).
