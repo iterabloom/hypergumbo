@@ -31,7 +31,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.ir import Symbol
 from hypergumbo_lang_mainstream.jupyter import analyze_jupyter
-from hypergumbo_lang_mainstream.py import _compute_stable_id
+from hypergumbo_lang_mainstream.py import _compute_stable_id, python_callable_stable_id
 
 NB = "nb/demo.ipynb"
 
@@ -116,9 +116,10 @@ def test_bare_name_call_still_reaches_the_method(tmp_path: Path) -> None:
     ])
 
 
-def test_long_signature_takes_the_untyped_fallback(tmp_path: Path) -> None:
-    """A signature past the identity cap does not normalize; the Python
-    producer then hashes the parameter count and flags instead."""
+def test_long_signature_is_hashed_whole(tmp_path: Path) -> None:
+    """A long signature is hashed whole on the typed tier, as a module's is
+    (scheme v21, WI-gikif); until then a signature past 60 characters did
+    not normalize and the parameter count and flags were hashed instead."""
     src = (
         "def wide(param_a, param_b, param_c, param_d, param_e, param_f, "
         "param_g, param_h):\n    return 1\n"
@@ -127,8 +128,12 @@ def test_long_signature_takes_the_untyped_fallback(tmp_path: Path) -> None:
     import ast
     node = ast.parse(src).body[0]
     assert isinstance(node, ast.FunctionDef)
-    assert sym.stable_id == _compute_stable_id(
+    assert sym.stable_id != _compute_stable_id(
         node, containing_stable_id=make_file_stable_id("jupyter", NB),
+        name="wide", qualified_name="wide",
+    )
+    assert sym.stable_id == python_callable_stable_id(
+        node, "function", make_file_stable_id("jupyter", NB), [],
         name="wide", qualified_name="wide",
     )
 

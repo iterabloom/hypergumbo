@@ -102,3 +102,35 @@ def test_type_parameters_are_hashed(tmp_path: Path) -> None:
     assert len(set(ids[:3])) == 3
     # renaming a type parameter moves no id
     assert ids[0] == ids[3]
+
+
+LONG_A = ("def f(alpha_parameter_long: int, beta_parameter_long: int, "
+          "gamma_long: int) -> int: ...")
+LONG_B = ("def f(alpha_parameter_long: int, beta_parameter_long: int, "
+          "gamma_long: str) -> str: ...")
+
+
+def test_a_long_signature_is_hashed_whole(tmp_path: Path) -> None:
+    """Over 60 characters the hashed text was cut, the cut dropped the
+    closing paren, and the def fell to the untyped tier (parameter count
+    only): two long ``@overload`` stubs of one function tied."""
+    assert _hashed(LONG_A) == "(int,int,int)int"
+    assert _hashed(LONG_B) == "(int,int,str)str"
+    d = tmp_path / "o"
+    d.mkdir()
+    (d / "m.py").write_text(
+        "from typing import overload\n\n"
+        f"@overload\n{LONG_A}\n@overload\n{LONG_B}\n"
+        "def f(alpha_parameter_long, beta_parameter_long, gamma_long): pass\n"
+    )
+    fs = [s for s in analyze_python(d).symbols if s.name == "f"]
+    assert len(fs) == 3
+    assert len({s.stable_id for s in fs}) == 3
+    # control: a short signature hashes what it did, and the displayed
+    # signature keeps its own cap
+    assert _hashed("def f(a: int) -> int: pass") == "(int)int"
+    wide = "def f(" + ", ".join(f"p{i}: int" for i in range(60)) + "): pass"
+    assert _hashed(wide) == "(" + ",".join(["int"] * 60) + ")"
+    (d / "m.py").write_text(wide + "\n")
+    [w] = [s for s in analyze_python(d).symbols if s.name == "f"]
+    assert w.signature is not None and len(w.signature) <= 240

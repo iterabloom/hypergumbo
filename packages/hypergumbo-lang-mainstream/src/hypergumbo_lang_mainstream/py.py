@@ -1560,9 +1560,8 @@ def _format_arg(arg: ast.arg, display: bool = False) -> str:
 
 
 # The DISPLAY Symbol.signature uses real default values and this generous
-# cap; the stable_id / typed-normalize input keeps the fixed max_len=60 +
-# "=…" form (default args of _format_function_signature) so identities do
-# not churn (WI-hopiz).
+# cap; the stable_id / typed-normalize input keeps the "=…" default form and
+# is never cut (scheme v21, WI-gikif; it was cut at 60 characters).
 _DISPLAY_SIGNATURE_MAX_LEN = 240
 
 
@@ -1583,20 +1582,20 @@ def _format_default(node: ast.expr, max_len: int = 32) -> str:
 
 def _format_function_signature(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
-    max_len: int = 60,
+    max_len: int = _DISPLAY_SIGNATURE_MAX_LEN,
     render_defaults: bool = False,
 ) -> str:
     """Format a function signature from an AST node.
 
     Serves two callers with opposite needs (WI-hopiz):
 
-    * **stable_id / typed-normalize input** — the default call (``max_len=60``,
-      ``render_defaults=False``). Its output feeds ``normalize_python_signature``
+    * **stable_id / typed-normalize input** — the default call
+      (``render_defaults=False``). Its output feeds ``normalize_python_signature``
       → ``make_typed_stable_id``, so it MUST stay byte-stable: any change here
-      churns Python identities. Defaults render as a bare ``=…`` and the
-      over-length cut is deliberately blind (it drops the closing paren, so
-      ``normalize_python_signature`` returns ``None`` and the symbol falls back
-      to the untyped stable_id — an established behavior). Annotations are
+      churns Python identities. Defaults render as a bare ``=…``; the text is
+      never cut, whatever ``max_len`` says (until scheme v21 it was cut at 60
+      characters, which dropped the closing paren, so the def fell to the
+      untyped stable_id and two long ``@overload`` stubs tied; WI-gikif). Annotations are
       the six-case rendering with holes filled
       (``_format_annotation(..., fill_holes=True)``); the ``/`` and bare
       ``*`` markers are written, and ``*args`` / ``**kwargs`` with their
@@ -1608,7 +1607,8 @@ def _format_function_signature(
 
     Args:
         node: AST FunctionDef or AsyncFunctionDef node.
-        max_len: Maximum length of the rendered signature.
+        max_len: Maximum length of the DISPLAY signature (the hashed text is
+            not cut).
         render_defaults: When True, unparse real default values (display mode).
 
     Returns:
@@ -1679,15 +1679,13 @@ def _format_function_signature(
             ret_str = f" -> {ret_type}"
     sig = args_str + ret_str
 
-    # Truncate if too long
-    if len(sig) > max_len:
-        if render_defaults:
-            # Display mode: keep the return type and mark the elision instead of
-            # a blind cut that would drop it (WI-hopiz).
-            keep = max(max_len - len(ret_str) - 2, 1)
-            sig = args_str[:keep] + "…)" + ret_str
-        else:
-            sig = sig[:max_len - 1] + "…"
+    # Display mode only: over ``max_len``, keep the return type and mark the
+    # elision (WI-hopiz). The hashed text is never cut (WI-gikif): a cut
+    # dropped the closing paren, so the signature did not normalize and the
+    # def fell to the untyped tier, where two long ``@overload`` stubs tied.
+    if render_defaults and len(sig) > max_len:
+        keep = max(max_len - len(ret_str) - 2, 1)
+        sig = args_str[:keep] + "…)" + ret_str
 
     return sig
 

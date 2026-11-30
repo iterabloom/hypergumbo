@@ -132,14 +132,14 @@ def test_the_hashed_text_has_its_holes_filled() -> None:
     node = ast.parse("def f(cb: Callable[[int], None]) -> Literal[-1]: ...").body[0]
     assert isinstance(node, ast.FunctionDef)
     assert _format_function_signature(node) == "(cb: Callable[[int], None]) -> Literal[-1]"
-    # A filled text is longer, and the 60-character cut still applies: past
-    # it the signature does not normalize and the untyped tier is used.
+    # A filled text is longer; the hashed text is not cut (scheme v21,
+    # WI-gikif: it was cut at 60 characters and fell to the untyped tier).
     long = ast.parse(
         "def f(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]: ...",
     ).body[0]
     assert isinstance(long, ast.FunctionDef)
     assert _format_function_signature(long) == (
-        "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Ca…")
+        "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]")
     assert _format_function_signature(long, max_len=240, render_defaults=True) == (
         "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]")
 
