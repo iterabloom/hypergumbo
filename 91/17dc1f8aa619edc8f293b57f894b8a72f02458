@@ -1,0 +1,23 @@
+Original commit body from ae1a594752c73d3d8b8069b642a868ae2e10223b:
+
+Follow-up to PR #2473 (stable-id scheme v21). It builds the parts of two tracker items that were ruled into that pull request and not built, and writes down the declined facts in the spec. No stable id of an existing symbol moves: 0 moved on vault ui (21,992 declared ids), koel (16,366), sherpa-onnx csrc, libzmq src and binaryen src.
+
+**Templates**
+- Blade `@include` and its relatives (`@includeIf`, `@includeWhen`, `@includeUnless`, `@includeFirst`, `@includeIsolated`, `@each`) emit an `includes` edge per view named. Fixture: 0 -> 3 edges. koel has no include directive.
+- Blade `<x-component>` tags emit an `imports` edge to the component's class or view, or a stand-in. koel: 0 -> 2 edges.
+- Glimmer `<Foo>` tags emit an `imports` edge to a component stand-in. vault ui: 0 -> 3,117 edges (4,044 tag occurrences). A tag name that runs into a mustache names no component: growthbook's code templates 5 false edges -> 0.
+
+**C++**
+- A constructor constructs its bases and object members. Constructors listed by dead-code-maybe: sherpa-onnx 217 -> 65 of 729, libzmq 98 -> 54 of 192, binaryen 320 -> 285 of 905. Cost, read from a sample of 30 changed answers per tree: sherpa-onnx 12 are constructors no code calls that are now reached (a construction reaches every constructor of its class), libzmq 3, binaryen 4 not decided.
+- An ambiguous overload record writes its candidates (`overload_candidates`, schema 0.24.0 -> 0.24.1) and dead-code-maybe reaches each. Candidates listed: sherpa-onnx 792 -> 774, libzmq 1,004 -> 1,002, binaryen 8,524 -> 8,453; of 51 changed answers read, 50 are right.
+- A call written inside one of the overloads it may reach leaves that overload out when another takes the call (the rule the shared arity helper already applies).
+
+**Spec**
+- The typed stable-id formula lists the declared facts left out of the hash by decision (2026-11-30).
+
+**Not built**
+- Which overload an arity tie picks (the third C++ bullet): the pick is unchanged and the record stays ambiguous.
+- Which constructor a construction selects; construction through a template parameter; template bases.
+- A code-generation `.hbs` file is read as markup: `Promise<Foo>` reads as a component tag (no instance in the 73 files on disk outside vault ui).
+
+**Checked before the push**: the typed self-map gates pass (self-tree validation within baselines, no new test-only-reachable callable); each of the seven packages is at 100% coverage alone; the pre-PR run passed 46,565 tests (12 skipped, 29 xfailed) with the self-claims check unchanged.
