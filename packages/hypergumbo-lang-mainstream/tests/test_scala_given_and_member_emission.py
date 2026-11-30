@@ -171,3 +171,24 @@ object Lone { def m(x: Int): Int = 3 }
         assert next(s.stable_id for s in paired if s.name == "Lone.m") != here["method"]
         assert next(s.stable_id for s in paired if s.kind == "object") == next(
             s.stable_id for s in alone if s.kind == "object")
+
+
+class TestRootPrefixFold:
+    """Scheme v21 (WI-jogih): ``_root_.`` no longer keeps a default type out
+    of the fold inside a type argument."""
+
+    def _f(self, root: Path, sub: str, param: str):
+        (root / sub).mkdir()
+        text = f"package p\nclass S {{ def f(xs: {param}): Unit = () }}\n"
+        return next(s for s in _symbols(root / sub, text) if s.name == "S.f").stable_id
+
+    def test_rooted_default_type_folds(self, tmp_path: Path) -> None:
+        plain = self._f(tmp_path, "a", "Option[Int]")
+        assert self._f(tmp_path, "b", "Option[_root_.scala.Int]") == plain
+        assert self._f(tmp_path, "c", "Option[scala.Int]") == plain
+
+    def test_a_rooted_path_that_is_no_default_is_kept(self, tmp_path: Path) -> None:
+        # Control: a rooted project path keeps its root (``_root_.a.Foo`` may
+        # not be the ``a.Foo`` a nested package declares).
+        assert self._f(tmp_path, "a", "Option[_root_.a.Foo]") != self._f(tmp_path, "b", "Option[Int]")
+        assert self._f(tmp_path, "c", "Option[_root_.a.Foo]") != self._f(tmp_path, "d", "Option[a.Foo]")

@@ -439,7 +439,10 @@ def _scala_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     so ``scala.Int`` and ``java.lang.String`` are hashed as ``Int`` and
     ``String``. Declared: every class, object, trait, enum and type member the
     file declares, which keeps its name. ``'`` opens no string (a symbol
-    literal).
+    literal). Root: ``_root_.`` (scheme v21, WI-jogih): ``Option[_root_.scala.Int]``
+    hashes as ``Option[Int]``; before, the prefix kept the chain from the
+    default fold (a chain at the head was already cut to its simple name). A
+    rooted chain that is no default is kept as written, the root included.
     """
     declared = set()
     for node in iter_tree(tree.root_node):
@@ -452,8 +455,14 @@ def _scala_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
                 declared.add(node_text(name, source))
     return file_type_names(
         _scala_import_bindings(tree, source), declared=declared,
-        defaults=scala_default_spellings(), quotes=_SCALA_QUOTES,
+        defaults=scala_default_spellings(), quotes=_SCALA_QUOTES, root=_SCALA_ROOT,
     )
+
+
+#: Scala's name for the root package (``_root_.scala.Int``): a chain written
+#: after it is resolved from the root (``FileTypeNames.root``), so a default
+#: type spelled from the root folds like its other spellings.
+_SCALA_ROOT: Final = "_root_."
 
 
 #: Where a TOP-LEVEL import sits: the file itself, or a braced package's body.
