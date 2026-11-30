@@ -678,7 +678,39 @@ def _csharp_hashed_type(text: str) -> str:
     a field's, an explicit interface's): its tuple element names left out
     (:func:`_csharp_without_tuple_names`), then written through the file's
     names (:func:`canonical_type_names`)."""
-    return canonical_type_names(_csharp_without_tuple_names(text))
+    return _csharp_nullable_sugar(canonical_type_names(_csharp_without_tuple_names(text)))
+
+
+#: ``System.Nullable<`` as a type name chain opens it (not after a ``.``,
+#: a word character or ``::``): the long form of a nullable value type.
+_CSHARP_NULLABLE = re.compile(r"(?<![\w.:])System\.Nullable\s*<")
+
+
+def _csharp_nullable_sugar(text: str) -> str:
+    """``text`` with every ``System.Nullable<T>`` written as ``T?`` (WI-zagon
+    part 2, owner decision C5, scheme v21: the sugar is the canonical
+    spelling), at any depth. It reads a text already written through the
+    file's names (:func:`canonical_type_names`), where a bare ``Nullable``
+    is ``System.Nullable`` under ``using System;`` unless the file declares
+    or aliases its own (:func:`_csharp_type_names`), and ``global::`` is
+    gone. ``int?`` itself is left as written, so only the long forms move."""
+    while True:
+        match = _CSHARP_NULLABLE.search(text)
+        if match is None:
+            return text
+        depth, end = 0, -1
+        for index in range(match.end() - 1, len(text)):
+            if text[index] == "<":
+                depth += 1
+            elif text[index] == ">":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        if end < 0:
+            return text  # an unclosed argument list: left as written
+        argument = text[match.end():end].strip()
+        text = f"{text[:match.start()]}{argument}?{text[end + 1:]}"
 
 
 def _csharp_explicit_interface(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -755,7 +787,7 @@ def _normalize_csharp_type(
         )
         assert shared is not None  # the text opens with its own parameter list
         written = shared[1:-1] if parameter else shared[2:]
-    return " ".join([*modifiers, written])
+    return " ".join([*modifiers, _csharp_nullable_sugar(written)])
 
 
 def normalize_csharp_signature(
@@ -1513,7 +1545,10 @@ def _csharp_type_names(
     Defaults: the alias table (``_CSHARP_KEYWORD_TYPES``), so
     ``System.String``, ``global::System.String`` and that bare ``String`` are
     hashed as the keyword ``string``, the spelling C# code writes most. A
-    ``String`` the file declares keeps its name. Declared: every type the file
+    ``String`` the file declares keeps its name, and so does a ``Nullable``
+    (under ``using System;`` a bare ``Nullable`` is bound to
+    ``System.Nullable``, whose ``System.Nullable<T>`` the hash writes as
+    ``T?``: :func:`_csharp_nullable_sugar`). Declared: every type the file
     declares.
 
     ``global::`` (the root namespace) is left out of a path whose head the
@@ -1533,6 +1568,10 @@ def _csharp_type_names(
     bindings = list(aliases.items())
     if "System" in namespaces:
         bindings += [(n, f"System.{n}") for n in _CSHARP_KEYWORD_TYPES if n not in aliases]
+        # WI-zagon part 2: a bare ``Nullable<T>`` is ``System.Nullable<T>``,
+        # which the hash writes as ``T?`` (``_csharp_nullable_sugar``).
+        if "Nullable" not in aliases:
+            bindings.append(("Nullable", "System.Nullable"))
     return file_type_names(
         bindings, declared=declared, root="global::", root_optional=True,
         defaults={f"System.{n}": kw for n, kw in _CSHARP_KEYWORD_TYPES.items()},
