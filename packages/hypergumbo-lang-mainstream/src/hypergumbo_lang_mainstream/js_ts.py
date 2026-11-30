@@ -377,6 +377,7 @@ from hypergumbo_core.analyze.base import (
     layout_free,
     node_text as _node_text,
     declares_async,
+    distinguish_same_line_ids,
     FileTypeNames,
     canonical_type_names,
     file_type_names,
@@ -6745,6 +6746,11 @@ def _extract_tree_symbols(
     _mark_exported_symbols(tree.root_node, source, symbols)
     for exported in commonjs_exported:
         exported.is_exported = True
+    # Two functions bound to one key on one line (``[{ canActivate: () =>
+    # true }, { canActivate: () => true }]``) are two declarations with one
+    # location id; the later one takes its ``@<column>`` (ADR-0036 Ruling 1).
+    # Before any edge reads an id: the edge pass reads them off these symbols.
+    distinguish_same_line_ids(symbols)
 
     return symbols
 

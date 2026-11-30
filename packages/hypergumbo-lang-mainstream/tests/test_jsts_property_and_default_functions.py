@@ -163,6 +163,24 @@ def test_commonjs_object_function_is_exported(tmp_path: Path) -> None:
     assert exported[("b.js", "handler")] is False
 
 
+def test_same_line_key_functions_get_distinct_node_ids(tmp_path: Path) -> None:
+    """Two functions bound to one key on one line are two symbols: the later
+    one's node id takes its start column (``@<column>``), and each is the
+    src of its own call (nest packages/core guards-consumer.spec.ts)."""
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "a.js").write_text(
+        "function t() {}\nconst guards = [{ can: () => t() }, { can: () => t() }]\n"
+    )
+    result = analyze_javascript(root)
+    cans = sorted((s for s in result.symbols if s.name == "can"), key=lambda s: s.span.start_col)
+    assert len(cans) == 2  # reach
+    assert cans[0].id != cans[1].id
+    assert cans[1].id.endswith(f"can@{cans[1].span.start_col}:function")
+    srcs = sorted(e.src for e in result.edges if e.edge_type == "calls" and e.dst.endswith(":t:function"))
+    assert srcs == sorted(s.id for s in cans)
+
+
 def test_locals_keep_their_labels(tmp_path: Path) -> None:
     """The ids of the locals inside a property function and a default export
     are what they were before the holders became symbols: these pins were

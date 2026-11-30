@@ -366,7 +366,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/js_ts.py"
         ),
-        line=8352,
+        line=8358,
         anchor="callee.signature",
         fact="return_type",
         note="Chained-call receiver typing.",
