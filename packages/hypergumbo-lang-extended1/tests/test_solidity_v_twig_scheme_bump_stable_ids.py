@@ -84,7 +84,8 @@ _V = (
 
 
 def test_v_methods_of_two_receivers_get_distinct_ids(tmp_path: Path) -> None:
-    runs = [s for s in _symbols(analyze_v, tmp_path, "src/demo.v", _V) if s.name == "run"]
+    runs = [s for s in _symbols(analyze_v, tmp_path, "src/demo.v", _V)
+            if s.name in ("A.run", "B.run")]
     assert len(runs) == 2 and len({s.stable_id for s in runs}) == 2
 
 
@@ -102,11 +103,11 @@ def test_v_parameters_exclude_the_receiver(tmp_path: Path) -> None:
     syms = {s.name: s for s in _symbols(analyze_v, tmp_path, "src/demo.v", _V)
             if s.kind in ("function", "method")}
     assert syms["helper"].meta[PARAMETERS_KEY] == []
-    push = syms["push"].meta[PARAMETERS_KEY]
+    push = syms["B.push"].meta[PARAMETERS_KEY]
     assert [(p["name"], p["type"], p.get("variadic", False)) for p in push] == [
         ("dx", "mut int", False), ("xs", "int", True)]
     run = next(s for s in _symbols(analyze_v, tmp_path / "again", "src/demo.v", _V)
-               if s.name == "run" and s.span.start_line == 9)
+               if s.name == "B.run" and s.span.start_line == 9)
     assert [(p["name"], p["type"]) for p in run.meta[PARAMETERS_KEY]] == [("x", "int")]
 
 

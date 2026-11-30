@@ -214,11 +214,11 @@ def test_v_method_signature_shows_the_receiver_type_not_its_name(tmp_path: Path)
                     "fn plain(y int) int {\n\treturn y\n}\n")
     callables = ("function", "method")  # a receiver makes it a method (WI-lilab)
     sigs = {s.name: s.signature for s in syms if s.kind in callables}
-    assert sigs == {"run": "fn (Box) (x) int", "plain": "fn(y) int"}
+    assert sigs == {"Box.run": "fn (Box) (x) int", "plain": "fn(y) int"}
     renamed = _symbols(analyze_v, tmp_path / "b", "src/m.v",
                        "module m\n\nstruct Box {}\n\nfn (other Box) run(x int) int {\n\treturn x\n}\n"
                        "fn plain(y int) int {\n\treturn y\n}\n")
-    assert [s.signature for s in renamed if s.name == "run"] == ["fn (Box) (x) int"]
+    assert [s.signature for s in renamed if s.name == "Box.run"] == ["fn (Box) (x) int"]
     assert ({s.name: s.stable_id for s in syms if s.kind in callables}
             == {s.name: s.stable_id for s in renamed if s.kind in callables})
 
