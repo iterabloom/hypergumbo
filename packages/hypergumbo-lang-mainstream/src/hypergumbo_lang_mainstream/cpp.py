@@ -2798,16 +2798,24 @@ def _extract_edges_from_tree(
             own_definitions.setdefault(_s.qualified_name, []).append(_s)
 
     def choose(
-        group: list[Symbol], call: "tree_sitter.Node",
+        group: list[Symbol], call: "tree_sitter.Node", caller: Symbol,
     ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
         """One of ``group`` (definitions of one declared name in this file)
         by the call's argument count. Several the count cannot separate: the
         pick is the first by position and the choice is returned for the
         edge's ambiguity record (WI-hilum); none that takes the count: one
         definition stands, several are not chosen among."""
-        choice = _prefer_non_template(
-            choose_overload([group], _cpp_call_arity(call)), template_ids,
-        )
+        choice = choose_overload([group], _cpp_call_arity(call))
+        if choice.ambiguous and any(c.id == caller.id for c in choice.admitted):
+            # ADR-0064's rule for a call of its own name (``best_by_arity``'s
+            # ``caller_id``): among definitions that take the call, the one it
+            # is written in is left out when another remains; an overload
+            # calling its name delegates to a sibling. Without it the pick
+            # could be the caller, a self-loop the map drops with the record.
+            choice = choose_overload(
+                [[c for c in choice.admitted if c.id != caller.id]], _cpp_call_arity(call),
+            )
+        choice = _prefer_non_template(choice, template_ids)
         if choice.symbol is None:
             return (group[0], None) if len(group) == 1 else None
         if choice.ambiguous and _alternatives_of_one_function(choice.admitted):
@@ -2828,7 +2836,7 @@ def _extract_edges_from_tree(
             return None
         owner = caller.qualified_name.rpartition("::")[0]
         group = own_definitions.get(f"{owner}::{short}", []) if owner else []
-        return choose(group, call) if group else None
+        return choose(group, call, caller) if group else None
 
     def own_internal(
         caller: Symbol, call: "tree_sitter.Node", short: str,
@@ -2850,7 +2858,7 @@ def _extract_edges_from_tree(
             hidden = f"{prefix}::{unit}::{short}" if prefix else f"{unit}::{short}"
             found = own_definitions.get(plain, []) + own_definitions.get(hidden, [])
             if found:
-                return choose(found, call) if all(unit in (f.qualified_name or "") for f in found) else None
+                return choose(found, call, caller) if all(unit in (f.qualified_name or "") for f in found) else None
         return None
 
     def construct_parts(
@@ -3112,7 +3120,12 @@ def _extract_edges_from_tree(
                 meta={
                     # ``this->f()`` is written on a receiver; ``f()`` is not.
                     "call_construct": "method" if receiver is not None else "function",
-                    **({"resolution_quality": "ambiguous"} if choice is not None else {}),
+                    **({
+                        "resolution_quality": "ambiguous",
+                        # Every definition the record admitted: a walk
+                        # asking what may run reaches each (WI-rosog).
+                        "overload_candidates": [c.id for c in choice.admitted],
+                    } if choice is not None else {}),
                 },
                 resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
             ))

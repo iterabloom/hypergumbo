@@ -184,6 +184,10 @@ A callable that reached code holds as a value (a `references` edge onto a functi
 or method: an argument, a dict or object-literal entry, a callback) is reached too,
 in `dead-code-maybe` only; an unreached holder reaches nothing, and importing a
 function is not holding it (`value_reference_hops`).
+A call recorded as an ambiguous overload choice (`resolution_quality: ambiguous`,
+the definitions its argument count admits in `meta.overload_candidates`; written
+by the C++ analyzer) reaches every candidate, not only the edge's pick, in
+`dead-code-maybe` only (`overload_candidate_hops`, WI-rosog).
 
 🟩 **`hypergumbo compact --input FILE [--out FILE] [--max-symbols N] [--min-symbols N] [--coverage C]`**
 Rewrites a behavior map into a compact form with coverage-based truncation.

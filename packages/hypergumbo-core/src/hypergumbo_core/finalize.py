@@ -150,11 +150,12 @@ def _relativize_ir_paths(
     idempotent backstop (the prefix-guarded ``str.replace`` is a no-op on already-relative
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only
-    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string + one-level dict-of-str
-    ``meta`` values are relativized; **list-valued and nested-dict meta shapes are
-    intentionally out of scope** because no current producer mints a repo-root-absolute path
-    in those shapes (``edge.meta['referring_paths']``, the only list-of-paths meta, is minted
-    AFTER this pass from already-relative ``edge.src`` slots — see ``_relativize_meta``).
+    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string, one-level dict-of-str and
+    flat list-of-str ``meta`` values are relativized (the list for an ambiguous overload
+    record's ``overload_candidates``, WI-rosog); **nested list and nested-dict meta shapes
+    are intentionally out of scope** because no current producer mints a repo-root-absolute
+    path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
+    already-relative ``edge.src`` slots — see ``_relativize_meta``).
     """
     prefix = str(repo_root) + "/"
 
@@ -162,12 +163,13 @@ def _relativize_ir_paths(
         """Relativize prefix-bearing ID strings in a meta dict, in place.
 
         SHAPE CONTRACT (load-bearing — read before threading a new id-embedding
-        meta key): an id/path-embedding meta value MUST be either a top-level
-        ``str`` (``handler_ref``, ``enclosing_class_id``, ``receiver_type_id``) or
-        a one-level ``{key: id_str}`` ``dict`` (``field_type_ids``). Those two
-        shapes are relativized here; LIST values and NESTED dicts are deliberately
+        meta key): an id/path-embedding meta value MUST be a top-level ``str``
+        (``handler_ref``, ``enclosing_class_id``, ``receiver_type_id``), a
+        one-level ``{key: id_str}`` ``dict`` (``field_type_ids``) or a flat
+        ``[id_str, ..]`` ``list`` (``overload_candidates``, WI-rosog). Those
+        three shapes are relativized here; NESTED lists and dicts are deliberately
         NOT (no current producer mints a repo-root-absolute path in them). If you
-        add a concrete symbol id to meta as a list element or a two-level dict,
+        add a concrete symbol id to meta in a nested list or a two-level dict,
         this helper will SILENTLY SKIP it — the stale absolute id then misses the
         relativized ``class_symbols`` index and the consumer inertly falls back
         to the name path, which masks the miss (WI-supat). So:
@@ -185,6 +187,13 @@ def _relativize_ir_paths(
                 for k2, v2 in list(value.items()):
                     if isinstance(v2, str) and prefix in v2:
                         value[k2] = v2.replace(prefix, "")
+            elif isinstance(value, list):
+                # A flat list of ids: an ambiguous overload record's
+                # ``overload_candidates`` (WI-rosog).
+                meta[key] = [
+                    v.replace(prefix, "") if isinstance(v, str) else v
+                    for v in value
+                ]
 
     for sym in symbols:
         if prefix in sym.id:
