@@ -692,6 +692,12 @@ def _extract_php_signature(
 def _normalize_php_parameter(param: str, type_params: list[str] | None) -> str:
     """One parameter by the PHP rule, with a variadic ``...`` kept.
 
+    The parameter is ``[type ][&][...]$name`` (:func:`_php_parameter_text`):
+    the name part holds no space, so the type is what stands before the last
+    one. An untyped ``$x`` hashes as ``mixed``, the type PHP gives it: it
+    hashed its name, so renaming it moved the id (WI-sikih, scheme v21). A
+    nullable type hashes in its sugar spelling (:func:`_php_nullable_sugar`).
+
     The rule hashes what stands before the ``$`` (the type, with a ``&``) and
     runs it through the shared FQN strip, which cuts a type at its last dot:
     ``int ...`` would hash as the empty string. A variadic parameter is
@@ -700,6 +706,11 @@ def _normalize_php_parameter(param: str, type_params: list[str] | None) -> str:
     an untyped ``...$xs`` -> ``...``).
     """
     from hypergumbo_core.analyze.base import normalize_signature_php
+    type_text, _, name = param.rpartition(" ")
+    if not type_text and name.startswith("$"):
+        return "mixed"
+    if type_text:
+        param = f"{_php_nullable_sugar(type_text)} {name}"
     variadic = "...$" in param
     if variadic:
         param = param.replace("...$", "$", 1)
@@ -709,6 +720,27 @@ def _normalize_php_parameter(param: str, type_params: list[str] | None) -> str:
     assert normalized is not None  # a parenthesized text always normalizes
     inner = normalized[1:-1]
     return inner + "..." if variadic else inner
+
+
+def _php_nullable_sugar(type_text: str) -> str:
+    """``T|null`` and ``null|T`` (``null`` in any case, as PHP reads type
+    names) as their sugar ``?T``; any other type as written.
+
+    One type, three texts: ``?int``, ``int|null`` and ``null|int`` hashed
+    apart (WI-sikih, scheme v21). The sugar is canonical, as in every other
+    language (``T?``, ``int?``): of the two spellings it is the one PHP code
+    writes most (koel: 183 callables against 2). Only a two-member union of
+    one plain type and ``null`` has a ``?`` spelling; ``A|B|null`` and a DNF
+    member ``(A&B)|null`` are kept, and a type already written ``?T`` is not
+    a union.
+    """
+    members = [m.strip() for m in type_text.split("|")]
+    if len(members) != 2:
+        return type_text
+    others = [m for m in members if m.lower() != "null"]
+    if len(others) != 1 or any(c in others[0] for c in "&()?"):
+        return type_text
+    return "?" + others[0]
 
 
 def normalize_php_signature(
@@ -739,7 +771,10 @@ def normalize_php_signature(
         _normalize_php_parameter(p, type_params)
         for p in split_params_top_level(signature[1:close]) if p
     ]
-    returned = normalize_signature_php("()" + signature[close + 1:], type_params)
+    rest = signature[close + 1:]
+    if rest.lstrip().startswith(":"):
+        rest = ": " + _php_nullable_sugar(rest.split(":", 1)[1].strip())
+    returned = normalize_signature_php("()" + rest, type_params)
     assert returned is not None  # "()" always closes
     return f"{by_ref}({','.join(params)}){returned[2:]}"
 
@@ -1268,6 +1303,18 @@ def _php_member_exported(modifiers: list[str]) -> bool:
     return "private" not in modifiers and "protected" not in modifiers
 
 
+def _php_member_id_visibility(modifiers: list[str]) -> str:
+    """The stable_id visibility slot of a method or a property: its
+    visibility, ``public`` when none is written (PHP's default). The slot was
+    empty then, so ``function f()`` and ``public function f()``, ``var $q``
+    and ``public $q``, hashed apart (WI-sikih, scheme v21); of the two
+    directions this moves the fewer ids (koel: about 24 unmodified methods
+    against 1,460 explicit ``public`` ones). A class constant keeps
+    :func:`_php_constant_id_visibility`, and a top-level function has no
+    visibility to read."""
+    return visibility_from_modifiers(modifiers) or "public"
+
+
 def _php_constant_id_visibility(modifiers: list[str]) -> str:
     """The stable_id visibility slot of a class constant.
 
@@ -1472,7 +1519,7 @@ def _extract_symbols(
                 # Typed stable_id (spec §6 typed tier)
                 norm_sig = normalize_php_signature(signature)
                 stable_id = make_typed_stable_id(
-                    "method", norm_sig, visibility_from_modifiers(modifiers),
+                    "method", norm_sig, _php_member_id_visibility(modifiers),
                     name=name,
                     qualified_name=_make_php_qualified_name(namespace_name, enclosing_class, name),
                     file_stable_id=file_stable_id,
@@ -1519,7 +1566,7 @@ def _extract_symbols(
                         file_path, el, f"{enclosing}.{pname}", "field",
                         qualified, modifiers, exported, run,
                         stable_id=make_typed_stable_id(
-                            "field", "", visibility_from_modifiers(modifiers),
+                            "field", "", _php_member_id_visibility(modifiers),
                             name=pname, qualified_name=qualified,
                             file_stable_id=file_stable_id,
                         ),
@@ -1546,7 +1593,7 @@ def _extract_symbols(
             else:
                 mname = _php_promoted_property_name(node, source)
                 modifiers = _extract_modifiers_php(node)
-                id_visibility = visibility_from_modifiers(modifiers)
+                id_visibility = _php_member_id_visibility(modifiers)
             if enclosing is not None and mname is not None:
                 qualified = _make_php_qualified_name(namespace_of(node), enclosing, mname)
                 symbols.append(_php_member_symbol(
