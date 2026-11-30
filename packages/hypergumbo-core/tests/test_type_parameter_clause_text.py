@@ -22,9 +22,11 @@ class _Node:
     start_byte: int
     end_byte: int
     children: list["_Node"] = field(default_factory=list)
+    #: Child index -> field name (Scala's clause names its parameters by field).
+    fields: dict[int, str] = field(default_factory=dict)
 
-    def field_name_for_child(self, _index: int) -> None:
-        return None
+    def field_name_for_child(self, index: int) -> str | None:
+        return self.fields.get(index)
 
 
 SOURCE = b"f<K = string>(x: K)"
@@ -51,3 +53,50 @@ def test_a_caller_reads_the_clause_its_own_way() -> None:
         clause_text=hashed,
     )
     assert got == "<$0 = ...>(['K'])"
+
+
+# The two other shapes the reader takes, which only the analyzers' tests reached:
+# Scala's clause has no ``type_parameter`` nodes (its names are the clause's
+# children in the ``name`` field), and Kotlin / Swift / C# write constraints in a
+# separate ``where`` clause that is hashed with the type-parameter clause.
+
+SCALA = b"def f[A, B <: Ordered[B]](x: A): B"
+
+
+def _scala_decl() -> _Node:
+    bound = _Node("upper_bound", 11, 24, [_Node("type_identifier", 14, 21)])
+    clause = _Node(
+        "type_parameters", 5, 25,
+        [_Node("[", 5, 6), _Node("identifier", 6, 7), _Node(",", 7, 8),
+         _Node("identifier", 9, 10), bound, _Node("]", 24, 25)],
+        fields={1: "name", 3: "name"},
+    )
+    return _Node("function_definition", 0, len(SCALA), [_Node("identifier", 4, 5), clause])
+
+
+def test_a_clause_without_type_parameter_nodes_declares_its_name_fields() -> None:
+    """``B`` in the bound is a use of ``B``, renamed; ``Ordered`` (not in the
+    ``name`` field) declares nothing and is kept."""
+    assert declared_type_parameters(_scala_decl(), SCALA) == (
+        ["A", "B"], "[$0, $1 <: Ordered[$1]]")
+
+
+KOTLIN = b"fun <T> f(x: T) where  T :\n    Comparable<T> {}"
+
+
+def _kotlin_decl(*, where: bool = True) -> _Node:
+    parameter = _Node("type_parameter", 5, 6, [_Node("type_identifier", 5, 6)])
+    clause = _Node("type_parameters", 4, 7, [_Node("<", 4, 5), parameter, _Node(">", 6, 7)])
+    children = [_Node("fun", 0, 3), clause, _Node("simple_identifier", 8, 9),
+                _Node("function_value_parameters", 9, 15)]
+    if where:
+        children.append(_Node("type_constraints", 16, 44))
+    return _Node("function_declaration", 0, len(KOTLIN), children + [_Node("function_body", 45, 47)])
+
+
+def test_a_where_clause_is_hashed_with_the_type_parameter_clause() -> None:
+    """Whitespace-collapsed and renamed by position; the value parameters and
+    the body are not the clause."""
+    assert declared_type_parameters(_kotlin_decl(), KOTLIN) == (
+        ["T"], "<$0> where $0 : Comparable<$0>")
+    assert declared_type_parameters(_kotlin_decl(where=False), KOTLIN) == (["T"], "<$0>")

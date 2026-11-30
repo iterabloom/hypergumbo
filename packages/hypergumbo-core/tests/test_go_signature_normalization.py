@@ -152,3 +152,20 @@ def test_a_rename_moves_no_hashed_text(left: str, right: str) -> None:
 ])
 def test_a_type_still_moves_it(left: str, right: str) -> None:
     assert normalize_signature_go(left) != normalize_signature_go(right)
+
+
+# An UNNAMED result list keeps the scheme-v20 split (``_go_split_tuple_result``):
+# at its top-level commas only. A comma inside an element's brackets stays in
+# that element, and the comma after the bracket closes splits again. Only
+# unnamed lists reach this split since names left the hash, so it is pinned
+# here directly: a named list is split elsewhere (``_go_split_top_level``).
+@pytest.mark.parametrize(("signature", "type_params", "hashed"), [
+    ("() (pkg.List[int, string], error)", None, "()(List[int, string],error)"),
+    ("() (func(int, string) error, error)", None, "()(func(int, string) error,error)"),
+    ("() (Pair[K, V], error)", ["K", "V"], "()(Pair[$0, $1],error)"),
+    ("() (int, string, error)", None, "()(int,string,error)"),  # control: no bracket
+])
+def test_an_unnamed_result_list_splits_at_its_top_level_commas(
+    signature: str, type_params: list[str] | None, hashed: str,
+) -> None:
+    assert normalize_signature_go(signature, type_params) == hashed
