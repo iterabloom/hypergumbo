@@ -585,7 +585,7 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
                 origin=PASS_ID,
                 is_exported=is_exported,
             )
-            analysis.symbols.append(sym)
+            analysis.add_symbol(sym)
             return sym
 
         def scope_of(node: "tree_sitter.Node") -> list[str]:

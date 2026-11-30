@@ -70,6 +70,10 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     node_text,
+    SymbolsAt,
+    distinguish_same_line_ids,
+    enclosing_declared_symbol,
+    symbols_at,
 )
 from hypergumbo_core.ir import Edge, NodeId, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.edge_target import external_target
@@ -524,36 +528,22 @@ def _extract_fortran_signature(
     return signature
 
 
+#: The program units a Fortran call or ``use`` is anchored on.
+_FORTRAN_UNITS = frozenset({"module", "program", "function", "subroutine"})
+
+
 def _get_enclosing_fortran_symbol(
     node: "tree_sitter.Node",
-    source: bytes,
-    symbol_registry: dict[str, NodeId],
+    units_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Walk up to find the enclosing symbol (module, program, function, subroutine)."""
-    current = node.parent
-    while current is not None:
-        if current.type == "module":  # pragma: no cover - call context
-            for child in current.children:  # pragma: no cover - call context
-                if child.type == "module_statement":  # pragma: no cover - call context
-                    name = _get_name(child, source)  # pragma: no cover - call context
-                    if name and name in symbol_registry:  # pragma: no cover - call context
-                        return symbol_registry[name]  # pragma: no cover - call context
-        elif current.type == "program":
-            for child in current.children:
-                if child.type == "program_statement":
-                    name = _get_name(child, source)
-                    if name and name in symbol_registry:
-                        return symbol_registry[name]
-        elif current.type == "function":  # pragma: no cover - call context
-            name = _get_statement_name(current, source, "function_statement")  # pragma: no cover - call context
-            if name and name in symbol_registry:  # pragma: no cover - call context
-                return symbol_registry[name]  # pragma: no cover - call context
-        elif current.type == "subroutine":  # pragma: no cover - call context
-            name = _get_statement_name(current, source, "subroutine_statement")  # pragma: no cover - call context
-            if name and name in symbol_registry:  # pragma: no cover - call context
-                return symbol_registry[name]  # pragma: no cover - call context
-        current = current.parent  # pragma: no cover - loop continuation
-    return None  # pragma: no cover - defensive
+    """The id of the innermost enclosing program unit that is a symbol.
+
+    Found by the unit's POSITION (:func:`symbols_at` over the file's symbols),
+    not its name: two subroutines of one name on one line are two symbols,
+    the later with ``@<column>``, and each anchors its own calls.
+    """
+    sym = enclosing_declared_symbol(node, units_at, _FORTRAN_UNITS)
+    return sym.id if sym is not None else None
 
 
 def _extract_fortran_symbols(
@@ -834,7 +824,7 @@ def _extract_fortran_edges(
     root_node: "tree_sitter.Node",
     source: bytes,
     edges: list[Edge],
-    local_symbols: dict[str, Symbol],
+    file_symbols: list[Symbol],
     resolver: "NameResolver",
     run_id: str,
     import_aliases: dict[str, str] | None = None,
@@ -847,15 +837,16 @@ def _extract_fortran_edges(
         root_node: Root tree-sitter node to process
         source: Source file bytes
         edges: List to append edges to
-        local_symbols: Local symbol registry for finding enclosing functions
+        file_symbols: Every symbol of the file, for finding enclosing units
         resolver: NameResolver for callee resolution
         run_id: The execution ID for provenance
         import_aliases: Mapping of alias -> module.original for path_hint (ADR-0007)
     """
     if import_aliases is None:
         import_aliases = {}  # pragma: no cover - always passed by caller
-    # Build local ID registry for _get_enclosing_fortran_symbol
-    local_id_registry: dict[str, NodeId] = {name: sym.id for name, sym in local_symbols.items()}
+    # The file's program units by declaration position, for
+    # _get_enclosing_fortran_symbol.
+    units_at = symbols_at(file_symbols)
 
     for node in iter_tree(root_node):
         # Use statements (imports)
@@ -866,7 +857,7 @@ def _extract_fortran_edges(
                     mod_name = node_text(child, source).lower()
                     break
 
-            current_symbol = _get_enclosing_fortran_symbol(node, source, local_id_registry)
+            current_symbol = _get_enclosing_fortran_symbol(node, units_at)
             if mod_name and current_symbol:
                 start_line = node.start_point[0] + 1
                 # Use resolver for callee resolution
@@ -904,7 +895,7 @@ def _extract_fortran_edges(
                     call_name = node_text(child, source).lower()
                     break
 
-            current_symbol = _get_enclosing_fortran_symbol(node, source, local_id_registry)
+            current_symbol = _get_enclosing_fortran_symbol(node, units_at)
             if call_name and current_symbol:
                 start_line = node.start_point[0] + 1
                 # Use path_hint from import aliases if available (ADR-0007)
@@ -973,6 +964,10 @@ class FortranAnalyzer(TreeSitterAnalyzer):
             tree.root_node, source, rel_path, run.execution_id,
             analysis.symbols, analysis.symbol_by_name,
         )
+        # Two same-name units on one line are two symbols with one location
+        # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), before
+        # the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         return analysis
 
@@ -993,7 +988,7 @@ class FortranAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         _extract_fortran_edges(
             tree.root_node, source, edges,
-            local_symbols, resolver, run.execution_id,
+            self.file_symbols(local_symbols), resolver, run.execution_id,
             import_aliases=import_aliases,
         )
         return edges

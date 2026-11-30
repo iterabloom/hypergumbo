@@ -163,7 +163,7 @@ class BibtexAnalyzer(TreeSitterAnalyzer):
             if node.type == "entry":
                 sym = _extract_entry(node, rel_path, run.execution_id)
                 if sym:
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
 
         return analysis
 

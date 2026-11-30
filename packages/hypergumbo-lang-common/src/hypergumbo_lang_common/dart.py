@@ -178,6 +178,8 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     normalize_type,
     resolving_type_names,
+    distinguish_same_line_ids,
+    SymbolsAt,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -1253,21 +1255,26 @@ def _extract_parsed_symbols(
 
 def _find_enclosing_function(
     node: "tree_sitter.Node",
-    function_scopes: dict[int, Symbol],
+    function_scopes: SymbolsAt,
 ) -> Optional[Symbol]:
-    """Find the function/method that contains this node."""
+    """Find the function/method that contains this node.
+
+    By the declaration's POSITION (:func:`symbols_at`), not its line: two
+    functions on one line are two symbols. A symbol's span starts at its
+    signature, and a body's signature is the named sibling before it.
+    """
     current = node.parent
     while current:
         if current.type in ("function_signature", "function_body"):
-            # Get the line number and look up
-            line = current.start_point[0] + 1
-            if line in function_scopes:
-                return function_scopes[line]
-            # Also check if this is part of a method_signature
+            decl = current.prev_named_sibling if current.type == "function_body" else current
+            sym = symbol_declared_by(decl, function_scopes) if decl is not None else None
+            if sym is not None:
+                return sym
+            # A signature inside a method_signature: the method's start.
             if current.parent and current.parent.type == "method_signature":  # pragma: no cover
-                line = current.parent.start_point[0] + 1  # pragma: no cover
-                if line in function_scopes:  # pragma: no cover
-                    return function_scopes[line]  # pragma: no cover
+                sym = symbol_declared_by(current.parent, function_scopes)  # pragma: no cover
+                if sym is not None:  # pragma: no cover
+                    return sym  # pragma: no cover
         current = current.parent
     return None  # pragma: no cover - no enclosing function
 
@@ -1417,20 +1424,15 @@ def _extract_edges_from_file(
     edges: list[Edge] = []
     file_id = make_file_id("dart", file_path)
 
-    # Track functions by their enclosing scope
-    function_scopes: dict[int, Symbol] = {}  # line -> symbol
+    # Functions and methods by their declaration's position (a span-less
+    # symbol has none and is left out; callers skip attribution then).
+    function_scopes = symbols_at(
+        [s for s in file_symbols if s.kind in ("function", "method")],
+    )
 
     # Variable type tracking: variable_name -> class_name
     # Used for resolving method calls like db.save() to Database.save
     var_types: dict[str, str] = {}
-
-    # First pass: map lines to their symbols. A span-less symbol has no
-    # line to key on, so it is omitted from the scope map; consumers
-    # (_find_enclosing_function callers) already handle a missing scope
-    # by skipping caller attribution.
-    for sym in file_symbols:
-        if sym.kind in ("function", "method") and sym.span is not None:
-            function_scopes[sym.span.start_line] = sym
 
     for node in iter_tree(tree.root_node):
         # Track parameter types from function declarations
@@ -2015,6 +2017,10 @@ class DartAnalyzer(TreeSitterAnalyzer):
         """Extract symbols from a Dart file, recording its heritage clauses."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym

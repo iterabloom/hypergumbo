@@ -11,6 +11,15 @@
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/commonlisp.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/scheme.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/racket.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/handlebars.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hcl.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/proto.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/puppet.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/scss.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/thrift.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/wgsl.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fortran.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -144,6 +153,42 @@ _CONTROLLED = [
      '#lang racket\n(define (a) 1)\n(define (b) 2)\n(define (f) (a)) (define (f) (b))\n',
      '#lang racket\n(define (a) 1)\n(define (b) 2)\n(define (f) (a))\n(define (f) (b))\n',
      [('f', 'function', 4)]),
+    ('dart', 'analyze_dart', 'a.dart',
+     'void a() {}\nvoid b() {}\nvoid f() { a(); } void f() { b(); }\nclass K { void m() { a(); } void m() { b(); } }\n',
+     'void a() {}\nvoid b() {}\nvoid f() { a(); }\nvoid f() { b(); }\nclass K { void m() { a(); }\nvoid m() { b(); } }\n',
+     [('K.m', 'method', 4), ('f', 'function', 3)]),
+    ('handlebars', 'analyze_handlebars', 'a.hbs',
+     '{{#*inline "p"}}x{{/inline}}{{#*inline "p"}}y{{/inline}}\n',
+     '{{#*inline "p"}}x{{/inline}}\n{{#*inline "p"}}y{{/inline}}\n',
+     [('inline', 'block', 1)]),
+    ('hcl', 'analyze_hcl', 'a.tf',
+     'variable "x" {} variable "x" {}\n',
+     'variable "x" {}\nvariable "x" {}\n',
+     [('var.x', 'variable', 1)]),
+    ('proto', 'analyze_proto', 'a.proto',
+     'syntax = "proto3";\nmessage A {} message A {}\nservice S { rpc M (A) returns (A); rpc M (A) returns (A); }\n',
+     'syntax = "proto3";\nmessage A {}\nmessage A {}\nservice S { rpc M (A) returns (A);\nrpc M (A) returns (A); }\n',
+     [('A', 'message', 2), ('M', 'method', 3)]),
+    ('puppet', 'analyze_puppet', 'a.pp',
+     'class a {} class a {}\n',
+     'class a {}\nclass a {}\n',
+     [('a', 'class', 1)]),
+    ('scss', 'analyze_scss', 'a.scss',
+     '@mixin m {} @mixin m {}\n',
+     '@mixin m {}\n@mixin m {}\n',
+     [('m', 'mixin', 1)]),
+    ('thrift', 'analyze_thrift', 'a.thrift',
+     'service S { void m(), void m() }\nstruct A {} struct A {}\n',
+     'service S { void m(),\nvoid m() }\nstruct A {}\nstruct A {}\n',
+     [('A', 'struct', 2), ('m', 'function', 1)]),
+    ('wgsl', 'analyze_wgsl_files', 'a.wgsl',
+     'fn a() {}\nfn b() {}\nfn f() { a(); } fn f() { b(); }\n',
+     'fn a() {}\nfn b() {}\nfn f() { a(); }\nfn f() { b(); }\n',
+     [('f', 'function', 3)]),
+    ('fortran', 'analyze_fortran_files', 'a.f90',
+     'module m\ncontains\nsubroutine a(); end subroutine a\nsubroutine b(); end subroutine b\nsubroutine s(); call a(); end subroutine s; subroutine s(); call b(); end subroutine s; subroutine t(); end subroutine t\nend module m\n',
+     'module m\ncontains\nsubroutine a(); end subroutine a\nsubroutine b(); end subroutine b\nsubroutine s(); call a(); end subroutine s;\nsubroutine s(); call b(); end subroutine s; subroutine t(); end subroutine t\nend module m\n',
+     [('s', 'subroutine', 5)]),
 ]
 
 

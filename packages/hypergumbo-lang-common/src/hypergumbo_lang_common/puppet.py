@@ -581,7 +581,7 @@ class PuppetAnalyzer(TreeSitterAnalyzer):
                 continue
             sym = builder(node, rel_path)
             if sym is not None:
-                analysis.symbols.append(sym)
+                analysis.add_symbol(sym)
                 analysis.symbol_by_name[sym.name] = sym
         return analysis
 

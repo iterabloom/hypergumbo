@@ -77,6 +77,7 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbol_declared_by,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -704,6 +705,10 @@ class ZigAnalyzer(TreeSitterAnalyzer):
             tree.root_node, source, rel_path, analysis.symbols, symbol_table, run,
             self,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         # Populate symbol_by_name for callable symbols
         for sym in analysis.symbols:

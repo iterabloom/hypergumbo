@@ -80,6 +80,7 @@ from hypergumbo_core.ir import (
 )
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_symbol_id, node_text,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -211,7 +212,7 @@ def _process_cmake_tree(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
     edges: list[Edge],
     target_registry: dict[str, NodeId],
     *,
@@ -223,7 +224,9 @@ def _process_cmake_tree(
         root_node: Root tree-sitter node to process
         source: Source file bytes
         rel_path: Relative path to file
-        symbols: List to append symbols to
+        declared: The file's symbols; each goes through ``add_symbol`` (two
+            same-name declarations on one line get two ids, ADR-0036 Ruling 1),
+            so ``target_registry`` records the id each symbol holds after it.
         edges: List to append edges to
         target_registry: Registry mapping target names to symbol IDs
     """
@@ -256,8 +259,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[project_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[project_name.lower()] = sym.id
 
             elif cmd_name == "add_library" and args:
                 # Library target
@@ -283,8 +286,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[lib_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[lib_name.lower()] = sym.id
 
             elif cmd_name == "add_executable" and args:
                 # Executable target
@@ -310,8 +313,8 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                target_registry[exe_name.lower()] = symbol_id
+                declared.add_symbol(sym)
+                target_registry[exe_name.lower()] = sym.id
 
             elif cmd_name == "target_link_libraries" and len(args) >= 2:
                 # Link dependency edges
@@ -384,7 +387,7 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                declared.add_symbol(sym)
 
             elif cmd_name == "find_package" and args:
                 # External package dependency
@@ -410,7 +413,7 @@ def _process_cmake_tree(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
+                declared.add_symbol(sym)
 
         elif node.type == "function_def":
             # Function definition
@@ -451,8 +454,8 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        symbols.append(sym)
-                        target_registry[func_name.lower()] = symbol_id
+                        declared.add_symbol(sym)
+                        target_registry[func_name.lower()] = sym.id
                     break
 
         elif node.type == "macro_def":
@@ -493,8 +496,8 @@ def _process_cmake_tree(
                             ),
                             line_span=end_line - start_line + 1,
                         )
-                        symbols.append(sym)
-                        target_registry[macro_name.lower()] = symbol_id
+                        declared.add_symbol(sym)
+                        target_registry[macro_name.lower()] = sym.id
                     break
 
 
@@ -568,16 +571,18 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
                 files_analyzed += 1
 
+                declared = FileAnalysis()
                 _process_cmake_tree(
                     tree.root_node,
                     source,
                     rel_path,
-                    symbols,
+                    declared,
                     edges,
                     target_registry,
 
                     run_id=run.execution_id,
                 )
+                symbols.extend(declared.symbols)
 
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover

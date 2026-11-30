@@ -81,6 +81,7 @@ from hypergumbo_core.analyze.base import (
     make_doc_symbol_ids,
     make_file_id,
     make_module_import_dst,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -583,6 +584,10 @@ class TwigAnalyzer(TreeSitterAnalyzer):
             tree.root_node, rel_path, run.execution_id,
             analysis.symbols, edges, _Scopes(),
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
         # Serialise the collected edges into import_aliases (unread).
         for i, edge in enumerate(edges):
             analysis.import_aliases[f"__edge_{i}__"] = (

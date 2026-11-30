@@ -14,6 +14,25 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/haxe.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gdscript.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/odin.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/bibtex.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/capnp.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/circom.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/cobol.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/fish.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gleam.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/hack.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/lean.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/llvm_ir.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pony.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/smithy.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/sparql.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tlaplus.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/twig.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/v_lang.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/verilog.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/vhdl.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/zig.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/kdl.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -159,6 +178,82 @@ _CONTROLLED = [
      'package a\na :: proc() {}\nb :: proc() {}\nf :: proc() { a() }; f :: proc() { b() }\n',
      'package a\na :: proc() {}\nb :: proc() {}\nf :: proc() { a() };\nf :: proc() { b() }\n',
      [('f', 'function', 4)]),
+    ('bibtex', 'analyze_bibtex', 'a.bib',
+     '@article{k, title={x}} @article{k, title={y}}\n',
+     '@article{k, title={x}}\n@article{k, title={y}}\n',
+     [('k', 'entry', 1)]),
+    ('capnp', 'analyze_capnp', 'a.capnp',
+     '@0xdbb9ad1f14bf0b36;\nstruct A {} struct A {}\n',
+     '@0xdbb9ad1f14bf0b36;\nstruct A {}\nstruct A {}\n',
+     [('A', 'struct', 2)]),
+    ('circom', 'analyze_circom', 'a.circom',
+     'pragma circom 2.0.0;\ntemplate A() {} template A() {}\n',
+     'pragma circom 2.0.0;\ntemplate A() {}\ntemplate A() {}\n',
+     [('A', 'class', 2)]),
+    ('cobol', 'analyze_cobol', 'a.cob',
+     '       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n       PROCEDURE DIVISION.\n       A. DISPLAY 1. A. DISPLAY 2.\n',
+     '       IDENTIFICATION DIVISION.\n       PROGRAM-ID. P.\n       PROCEDURE DIVISION.\n       A. DISPLAY 1.\n       A. DISPLAY 2.\n',
+     [('A', 'paragraph', 4)]),
+    ('fish', 'analyze_fish', 'a.fish',
+     'function a; end\nfunction b; end\nfunction f; a; end; function f; b; end\n',
+     'function a; end\nfunction b; end\nfunction f; a; end;\nfunction f; b; end\n',
+     [('f', 'function', 3)]),
+    ('gleam', 'analyze_gleam', 'a.gleam',
+     'pub fn a() { 1 }\npub fn b() { 2 }\npub fn f() { a() } pub fn f() { b() }\n',
+     'pub fn a() { 1 }\npub fn b() { 2 }\npub fn f() { a() }\npub fn f() { b() }\n',
+     [('f', 'function', 3)]),
+    ('hack', 'analyze_hack', 'a.hack',
+     '<?hh\nfunction a(): void {}\nfunction b(): void {}\nfunction f(): void { a(); } function f(): void { b(); }\n',
+     '<?hh\nfunction a(): void {}\nfunction b(): void {}\nfunction f(): void { a(); }\nfunction f(): void { b(); }\n',
+     [('f', 'function', 4)]),
+    ('lean', 'analyze_lean', 'a.lean',
+     'def a : Nat := 1\ndef b : Nat := 2\ndef f : Nat := a def f : Nat := b\n',
+     'def a : Nat := 1\ndef b : Nat := 2\ndef f : Nat := a\ndef f : Nat := b\n',
+     [('f', 'function', 3)]),
+    ('llvm_ir', 'analyze_llvm_ir', 'a.ll',
+     'define void @a() { ret void }\ndefine void @b() { ret void }\ndefine void @f() { call void @a() ret void } define void @f() { call void @b() ret void }\n',
+     'define void @a() { ret void }\ndefine void @b() { ret void }\ndefine void @f() { call void @a() ret void }\ndefine void @f() { call void @b() ret void }\n',
+     [('f', 'function', 3)]),
+    ('pony', 'analyze_pony', 'a.pony',
+     'actor A\n  fun a() => None\n  fun b() => None\n  fun f() => a() fun f() => b()\n',
+     'actor A\n  fun a() => None\n  fun b() => None\n  fun f() => a()\n  fun f() => b()\n',
+     [('A.f', 'method', 4)]),
+    ('smithy', 'analyze_smithy', 'a.smithy',
+     'namespace a\nstructure A {} structure A {}\n',
+     'namespace a\nstructure A {}\nstructure A {}\n',
+     [('a#A', 'struct', 2)]),
+    ('sparql', 'analyze_sparql', 'a.sparql',
+     'PREFIX a: <http://x/> PREFIX a: <http://y/>\nSELECT * WHERE { ?s ?p ?o }\n',
+     'PREFIX a: <http://x/>\nPREFIX a: <http://y/>\nSELECT * WHERE { ?s ?p ?o }\n',
+     [('a', 'prefix', 1)]),
+    ('tlaplus', 'analyze_tlaplus', 'M.tla',
+     '---- MODULE M ----\na == 1\nb == 2\nf == a f == b\n====\n',
+     '---- MODULE M ----\na == 1\nb == 2\nf == a\nf == b\n====\n',
+     [('f', 'operator', 4)]),
+    ('twig', 'analyze_twig', 'a.twig',
+     '{% block a %}{% endblock %}{% block a %}{% endblock %}\n',
+     '{% block a %}{% endblock %}\n{% block a %}{% endblock %}\n',
+     [('a', 'block', 1)]),
+    ('v_lang', 'analyze_v', 'a.v',
+     'fn a() {}\nfn b() {}\nfn f() { a() } fn f() { b() }\n',
+     'fn a() {}\nfn b() {}\nfn f() { a() }\nfn f() { b() }\n',
+     [('f', 'function', 3)]),
+    ('verilog', 'analyze_verilog_files', 'a.sv',
+     'module m; endmodule module m; endmodule\n',
+     'module m; endmodule\nmodule m; endmodule\n',
+     [('m', 'module', 1)]),
+    ('vhdl', 'analyze_vhdl_files', 'a.vhd',
+     'entity e is end entity; entity e is end entity;\n',
+     'entity e is end entity;\nentity e is end entity;\n',
+     [('e', 'entity', 1)]),
+    ('zig', 'analyze_zig', 'a.zig',
+     'fn a() void {}\nfn b() void {}\nfn f() void { a(); } fn f() void { b(); }\n',
+     'fn a() void {}\nfn b() void {}\nfn f() void { a(); }\nfn f() void { b(); }\n',
+     [('f', 'function', 3)]),
+    ('kdl', 'analyze_kdl', 'a.kdl',
+     'a 1; a 2; b 3\n',
+     'a 1;\na 2; b 3\n',
+     [('a', 'node', 1)]),
 ]
 
 

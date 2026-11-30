@@ -74,6 +74,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     node_text,
     populate_docstrings_from_tree,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -152,7 +153,11 @@ def _extract_symbols_and_edges(
     ``file_path`` is the repository-relative path, ``abs_path`` the file on
     disk (the include lookup derives the repository root from the two).
     """
-    symbols: list[Symbol] = []
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     root = tree.root_node
@@ -226,7 +231,7 @@ def _extract_symbols_and_edges(
                 service_sym = make_symbol(
                     node, service_name, "interface", framework_role="service",
                 )
-                symbols.append(service_sym)
+                declared.add_symbol(service_sym)
                 service_by_pos[(node.start_byte, node.end_byte)] = service_sym
 
         elif node.type == "function_definition":
@@ -242,7 +247,7 @@ def _extract_symbols_and_edges(
                         prefix=service_sym.name,
                         signature=func_sig
                     )
-                    symbols.append(func_sym)
+                    declared.add_symbol(func_sym)
 
                     # Create contains edge from service to function.
                     # make_symbol (above) always builds a real Span.
@@ -261,27 +266,27 @@ def _extract_symbols_and_edges(
             struct_name_node = find_child_by_type(node, "identifier")
             if struct_name_node:
                 struct_name = node_text(struct_name_node, source).strip()
-                symbols.append(make_symbol(node, struct_name, "struct"))
+                declared.add_symbol(make_symbol(node, struct_name, "struct"))
 
         elif node.type == "enum_definition":
             enum_name_node = find_child_by_type(node, "identifier")
             if enum_name_node:
                 enum_name = node_text(enum_name_node, source).strip()
-                symbols.append(make_symbol(node, enum_name, "enum"))
+                declared.add_symbol(make_symbol(node, enum_name, "enum"))
 
         elif node.type == "typedef_definition":
             # typedef: typedef Type typedef_identifier
             typedef_id_node = find_child_by_type(node, "typedef_identifier")
             if typedef_id_node:
                 typedef_name = node_text(typedef_id_node, source).strip()
-                symbols.append(make_symbol(node, typedef_name, "typedef"))
+                declared.add_symbol(make_symbol(node, typedef_name, "typedef"))
 
         elif node.type == "const_definition":
             # const: const Type Name = value
             const_name_node = find_child_by_type(node, "identifier")
             if const_name_node:
                 const_name = node_text(const_name_node, source).strip()
-                symbols.append(make_symbol(node, const_name, "const"))
+                declared.add_symbol(make_symbol(node, const_name, "const"))
 
         elif node.type == "include_statement":
             # Extract include path

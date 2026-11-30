@@ -17,6 +17,7 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/rust.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/sql.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/objc.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cmake.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -283,6 +284,10 @@ _CONTROLLED = [
      '@implementation A\n- (void)a { }\n- (void)b { }\n- (void)m { [self a]; } - (void)m { [self b]; }\n@end\n',
      '@implementation A\n- (void)a { }\n- (void)b { }\n- (void)m { [self a]; }\n- (void)m { [self b]; }\n@end\n',
      [('A.m', 'method', 4)]),
+    ('cmake', 'analyze_cmake_files', 'CMakeLists.txt',
+     'function(a) endfunction()\nfunction(b) endfunction()\nfunction(f) a() endfunction() function(f) b() endfunction()\nmacro(m) endmacro() macro(m) endmacro()\n',
+     'function(a) endfunction()\nfunction(b) endfunction()\nfunction(f) a() endfunction()\nfunction(f) b() endfunction()\nmacro(m) endmacro()\nmacro(m) endmacro()\n',
+     [('f', 'function', 3), ('m', 'macro', 4)]),
 ]
 
 

@@ -84,6 +84,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     find_matching_paren,
     make_symbol_id,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
@@ -347,4 +348,7 @@ def analyze_handlebars(
                 origin_run_id="",
             ))
 
+    # Two same-name declarations on one line are two symbols with one location
+    # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1).
+    distinguish_same_line_ids(symbols)
     return AnalysisResult(symbols=symbols, edges=[], usage_contexts=[])

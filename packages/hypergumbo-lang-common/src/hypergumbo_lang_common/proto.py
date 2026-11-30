@@ -71,6 +71,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     node_text,
     populate_docstrings_from_tree,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.edge_target import in_tree_file_id, search_path_candidates
 from hypergumbo_core.discovery import find_files
@@ -242,7 +243,11 @@ def _extract_symbols_and_edges(
     ``file_path`` is the repository-relative path, ``abs_path`` the file on
     disk (the import lookup derives the repository root from the two).
     """
-    symbols: list[Symbol] = []
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     root = tree.root_node
@@ -261,7 +266,7 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     service_name, "interface", framework_role="service",
                 )
-                symbols.append(service_sym)
+                declared.add_symbol(service_sym)
                 service_symbols[service_name] = service_sym
 
         elif node.type == "rpc":
@@ -282,7 +287,7 @@ def _extract_symbols_and_edges(
                     signature=rpc_sig,
                     framework_role="rpc",
                 )
-                symbols.append(rpc_sym)
+                declared.add_symbol(rpc_sym)
 
                 # Create contains edge from service to rpc.
                 # _make_proto_symbol always builds a real Span.
@@ -307,7 +312,7 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     message_name, "message", prefix=_scope_chain(node, source),
                 )
-                symbols.append(message_sym)
+                declared.add_symbol(message_sym)
 
         elif node.type == "enum":
             # Extract enum name
@@ -318,7 +323,7 @@ def _extract_symbols_and_edges(
                     file_path, run_id, package_name, node, source,
                     enum_name, "enum", prefix=_scope_chain(node, source),
                 )
-                symbols.append(enum_sym)
+                declared.add_symbol(enum_sym)
 
         elif node.type == "import":
             # Extract import path

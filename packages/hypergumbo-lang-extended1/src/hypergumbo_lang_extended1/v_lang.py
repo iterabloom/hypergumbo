@@ -76,6 +76,9 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -166,9 +169,9 @@ def _function_kind(node: "tree_sitter.Node") -> str:
     """``method`` for a function declared with a receiver, else ``function``.
 
     The Go analyzer reports a function with a receiver as ``method``; V's
-    ``fn (p Point) norm()`` is the same construct. The symbol and the caller
-    id a call edge starts on (:func:`_find_enclosing_function`) both read it,
-    so the two cannot disagree.
+    ``fn (p Point) norm()`` is the same construct. A call edge starts on the
+    symbol itself (:func:`_find_enclosing_function` finds it by position), so
+    the two cannot disagree.
     """
     receiver, _ = _receiver_and_parameter_lists(node)
     return "function" if receiver is None else "method"
@@ -330,18 +333,16 @@ def _enclosing_function_node(
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = _enclosing_function_node(node)
     if current is None:
         return None  # pragma: no cover
-    name = _get_identifier(current) or ""
-    return make_symbol_id(
-        "v", str(path.relative_to(repo_root)), current.start_point[0] + 1,
-        current.end_point[0] + 1, _display_name(current, name),
-        _function_kind(current),
-    )
+    sym = symbol_declared_by(current, functions_at)
+    return sym.id if sym is not None else None
 
 
 def _declared_type_name(type_node: "tree_sitter.Node") -> Optional[str]:
@@ -579,8 +580,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "v"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[display] = sym
 
         elif node.type == "struct_declaration":
@@ -608,8 +608,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub, "field_count": field_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "enum_declaration":
             name = _get_type_identifier(node)
@@ -633,8 +632,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub, "variant_count": variant_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "interface_declaration":
             name = _get_type_identifier(node)
@@ -657,8 +655,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "ERROR" and (recovered := _recover_single_letter_type(node)):
             keyword, name, body, is_pub = recovered
@@ -685,8 +682,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                 origin_run_id=run.execution_id,
                 meta=rec_meta,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:
@@ -708,10 +704,15 @@ class VAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function", "method",)
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, rel_path,
             global_symbols, run, edges, _imported_modules(tree.root_node),
             local_symbols,
+            functions_at,
         )
         return edges
 
@@ -720,6 +721,7 @@ class VAnalyzer(TreeSitterAnalyzer):
         rel_path: str, global_symbols: dict[str, Symbol],
         run: "AnalysisRun", edges: list[Edge], modules: dict[str, str],
         local_symbols: dict[str, Symbol],
+        functions_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively."""
         if node.type == "import_declaration":
@@ -743,7 +745,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     edges.append(edge)
 
         elif node.type == "call_expression":
-            caller_id = _find_enclosing_function(node, path, repo_root)
+            caller_id = _find_enclosing_function(node, functions_at)
             callee = node.named_children[0] if node.named_children else None
             if caller_id and callee is not None and callee.type == "selector_expression":
                 edges.append(_selector_call_edge(
@@ -780,6 +782,7 @@ class VAnalyzer(TreeSitterAnalyzer):
             self._extract_edges_recursive(
                 child, path, repo_root, rel_path, global_symbols, run, edges,
                 modules, local_symbols,
+                functions_at,
             )
 
 

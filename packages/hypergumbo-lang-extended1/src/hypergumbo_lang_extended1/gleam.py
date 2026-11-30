@@ -58,6 +58,9 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -145,15 +148,18 @@ def _count_constructors(node: "tree_sitter.Node") -> int:
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", rel_path: str,
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "function":
             name = _get_identifier(current)
             if name:
-                return make_symbol_id("gleam", rel_path, current.start_point[0]+1, current.end_point[0]+1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
@@ -221,8 +227,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "gleam"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "type_definition":
@@ -246,8 +251,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     origin=PASS_ID,
                     meta={"is_public": is_pub, "constructor_count": constructor_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "type_alias":
             name = _get_type_name(node)
@@ -269,8 +273,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     origin=PASS_ID,
                     meta={"is_public": is_pub, "is_alias": True},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:
@@ -285,14 +288,20 @@ class GleamAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract import and call edges from Gleam."""
         edges: list[Edge] = []
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         self._extract_edges_recursive(
             tree.root_node, rel_path, run.execution_id, global_symbols, edges,
+            functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", rel_path: str, run_id: str,
         global_symbols: dict[str, Symbol], edges: list[Edge],
+        functions_at: SymbolsAt,
     ) -> None:
         """Recursively extract edges from Gleam AST."""
         if node.type == "import":
@@ -316,7 +325,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
                     edges.append(edge)
 
         elif node.type == "function_call":
-            caller_id = _find_enclosing_function(node, rel_path)
+            caller_id = _find_enclosing_function(node, functions_at)
             if caller_id:
                 callee_name = None
                 is_qualified = False
@@ -368,7 +377,7 @@ class GleamAnalyzer(TreeSitterAnalyzer):
 
         # Recursively process children
         for child in node.children:
-            self._extract_edges_recursive(child, rel_path, run_id, global_symbols, edges)
+            self._extract_edges_recursive(child, rel_path, run_id, global_symbols, edges, functions_at)
 
 
 _analyzer = GleamAnalyzer()
