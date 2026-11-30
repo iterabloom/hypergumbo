@@ -442,7 +442,9 @@ def _selector_call_edge(
     On an imported module (``os.getenv``): an unresolved call of that module.
     On a variable whose struct type the caller writes
     (:func:`_written_receiver_type`): the method ``T.m`` when the run
-    declares it, bound on that evidence (``receiver_type``); *symbols* is
+    declares it, bound on that evidence (``resolved_by="receiver_type"``, the
+    one mark of a typed bind: the ``resolution_quality`` spellings are folded
+    into it, audit 0030); *symbols* is
     (this file's, the run's), so the caller's own file's ``T.m`` comes first.
     Otherwise an
     unresolved METHOD call: the method is not chosen by its name among the
@@ -475,7 +477,7 @@ def _selector_call_edge(
             origin_run_id=run.execution_id,
             evidence_type="ast_call",
             evidence_lang="v",
-            meta={"call_construct": "method", "resolution_quality": "typed_receiver"},
+            meta={"call_construct": "method"},
             resolved_by=resolved_by.RECEIVER_TYPE,
         )
     return make_unresolved_edge(
