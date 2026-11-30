@@ -673,24 +673,61 @@ def _extract_dart_return_type_name(signature: str | None) -> str | None:
     return None
 
 
+#: The declarations whose members a Dart member symbol is named and hashed
+#: under (:func:`_dart_owner_label`).
+_DART_OWNER_TYPES: Final = frozenset({
+    "class_definition", "mixin_declaration", "extension_declaration",
+    "enum_declaration", "extension_type_declaration",
+})
+
+
+def _dart_owner_label(n: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The label ``n`` gives the members it declares, or None when ``n`` is
+    no owner (:data:`_DART_OWNER_TYPES`).
+
+    A class, mixin, named extension, enum or extension type is labelled by
+    its name; an unnamed extension (``extension on String``) by the type it
+    extends, as written without comments and in canonical spacing
+    (``String``, ``List<int>``), the receiver its methods are called on. Until
+    scheme v21 an enum and an extension type were no owner and an unnamed
+    extension had no name, so their methods were named and hashed bare: the
+    ``m`` of two enums, of two extension types and the ``ext`` of two unnamed
+    extensions tied (WI-zahub). Two unnamed extensions on one type still
+    share a label (the members of both are the type's).
+    """
+    if n.type not in _DART_OWNER_TYPES:
+        return None
+    name_node = find_child_by_type(n, "identifier")
+    if name_node is not None:
+        return node_text(name_node, source)
+    on = next((c for c in n.children if c.type == "on"), None)
+    if on is None:  # pragma: no cover - only an unnamed extension has no name
+        return None
+    extended = [c for c in n.children if c.start_byte > on.start_byte and c.type != "extension_body"]
+    text = _dart_type_text(extended, source)
+    return layout_free(text) if text else None
+
+
 def _find_enclosing_class(
     node: "tree_sitter.Node",
     source: bytes,
 ) -> Optional[str]:
-    """Find the enclosing class/mixin/extension name for a given node."""
+    """The label of the nearest declaration that owns ``node``
+    (:func:`_dart_owner_label`): a class, mixin, extension, enum or
+    extension type."""
     current = node.parent
     while current:
-        if current.type in ("class_definition", "mixin_declaration", "extension_declaration"):
-            name_node = find_child_by_type(current, "identifier")
-            if name_node:
-                return node_text(name_node, source)
+        label = _dart_owner_label(current, source)
+        if label is not None:
+            return label
         current = current.parent
     return None
 
 
 def _dart_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
-    """The classes, mixins, extensions and functions enclosing ``node``,
-    outermost first (INV-fabih).
+    """The owners (:func:`_dart_owner_label`: classes, mixins, extensions,
+    enums, extension types) and functions enclosing ``node``, outermost first
+    (INV-fabih).
 
     A local function (``int inner() => 1;`` in a function body) was emitted
     under its bare name (``C.inner`` inside a method of ``C``), so two local
@@ -709,9 +746,8 @@ def _dart_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     two operators tied (WI-finam).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
-        if n.type in ("class_definition", "mixin_declaration", "extension_declaration"):
-            name_node = find_child_by_type(n, "identifier")
-            return node_text(name_node, source) if name_node is not None else None
+        if n.type in _DART_OWNER_TYPES:
+            return _dart_owner_label(n, source)
         if n.type == "function_body" and n.prev_named_sibling is not None:
             sig = n.prev_named_sibling
             if sig.type == "method_signature":
