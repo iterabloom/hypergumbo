@@ -62,15 +62,19 @@ Several records under one moniker:
   each define a local ``fake`` give one Document two ``SymbolInformation``
   records with ONE symbol string, and a Definition occurrence at each
   ``def``. The nth record of a moniker is placed at the moniker's nth
-  Definition occurrence, both in document order, so each node has its own
-  span and its own node id. (Every record used to take the FIRST
-  Definition's range: N nodes under one node id and one span, 29 such ids
-  on hypergumbo's own tree.) A single record with several Definitions
-  keeps the first, as before; a record beyond the Definitions names none of
-  its own and is skipped. The records still share a moniker, so their
-  ``stable_id`` is one value until the per-file occurrence split, and an
-  edge endpoint naming the moniker stays ambiguous
-  (``resolve.MonikerResolver``): that is not decided here.
+  Definition occurrence, both in document order (``placed_definitions``),
+  so each node has its own span and its own node id. (Every record used
+  to take the FIRST Definition's range: N nodes under one node id and one
+  span, 29 such ids on hypergumbo's own tree.) A single record with
+  several Definitions keeps the first, as before; a record beyond the
+  Definitions names none of its own and is skipped. The records still
+  share a moniker, so their ``stable_id`` is one value until the per-file
+  occurrence split (not decided here). An edge endpoint naming the moniker
+  is resolved by POSITION (WI-pukar): the edge builders pass the
+  Definition it names (``resolve.MonikerResolver``, rule 2), the source's
+  own and, for a call's destination, the one visible at the call by
+  lexical scope (``calls.visible_definition``); two visible in one scope
+  stay ambiguous and are dropped and counted.
 
 Edge cases intentionally handled by skip rather than raise:
 
@@ -440,6 +444,41 @@ def _build_meta(sym_info: scip_pb2.SymbolInformation) -> Dict[str, Any]:
     return meta
 
 
+def placed_definitions(doc: Any) -> "List[Optional[Any]]":
+    """Each record's Definition occurrence, aligned with ``doc.symbols``.
+
+    The nth record of a moniker is placed at its nth Definition, both in
+    document order (module docstring, "Several records under one moniker");
+    ``None`` for a record with no Definition of its own. The one pairing
+    both the Symbol translation and the relationship edges read, so an
+    edge's source is the record the node was made from (WI-pukar).
+    ``doc`` is a ``scip_pb2.Document``, typed ``Any`` as elsewhere here (the
+    generated module has no stubs; naming it grows the mypy ratchet).
+    """
+    def_occs: Dict[str, List[Any]] = {}
+    for occ in doc.occurrences:
+        if occ.symbol_roles & _ROLE_DEFINITION:
+            def_occs.setdefault(occ.symbol, []).append(occ)
+    records_seen: Dict[str, int] = {}
+    placed: "List[Optional[Any]]" = []
+    for sym_info in doc.symbols:
+        definitions = def_occs.get(sym_info.symbol, [])
+        nth = records_seen.get(sym_info.symbol, 0)
+        if definitions:
+            records_seen[sym_info.symbol] = nth + 1
+        placed.append(definitions[nth] if nth < len(definitions) else None)
+    return placed
+
+
+def definition_count(doc: Any) -> "Dict[str, int]":
+    """How many Definition occurrences each symbol has in ``doc``."""
+    counts: Dict[str, int] = {}
+    for occ in doc.occurrences:
+        if occ.symbol_roles & _ROLE_DEFINITION:
+            counts[occ.symbol] = counts.get(occ.symbol, 0) + 1
+    return counts
+
+
 def scip_index_to_symbols(index: scip_pb2.Index) -> List[Symbol]:
     """Walk a parsed SCIP ``Index`` and emit hypergumbo ``Symbol`` objects.
 
@@ -452,22 +491,11 @@ def scip_index_to_symbols(index: scip_pb2.Index) -> List[Symbol]:
     out: List[Symbol] = []
     for doc in index.documents:
         lang = _resolve_language(doc)
-        def_occs: Dict[str, List[scip_pb2.Occurrence]] = {}
-        for occ in doc.occurrences:
-            if occ.symbol_roles & _ROLE_DEFINITION:
-                def_occs.setdefault(occ.symbol, []).append(occ)
-        records_seen: Dict[str, int] = {}
-        for sym_info in doc.symbols:
-            definitions = def_occs.get(sym_info.symbol)
-            if not definitions:
-                continue
+        for sym_info, occ in zip(doc.symbols, placed_definitions(doc), strict=True):
             # The nth record of a moniker is placed at its nth Definition
             # (module docstring, "Several records under one moniker").
-            nth = records_seen.get(sym_info.symbol, 0)
-            records_seen[sym_info.symbol] = nth + 1
-            if nth >= len(definitions):
+            if occ is None:
                 continue
-            occ = definitions[nth]
             if is_local_symbol(sym_info.symbol):
                 # A function-local binding is not part of the map — see
                 # the module docstring (WI-jikok / INV-kukiz).

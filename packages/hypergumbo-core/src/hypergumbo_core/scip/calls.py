@@ -122,8 +122,11 @@ from .. import resolved_by
 from ..ir import Edge
 from ._generated import scip_pb2
 from .descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
-from .index import symbol_information_kind_values
-from .resolve import ExternalDstResolver, NodeResolver, resolve_dst
+from .index import definition_count, symbol_information_kind_values
+from .resolve import (
+    DefinedAt, ExternalDstResolver, NodeResolver, defined_at, resolve_dst,
+    resolve_node,
+)
 
 
 _ROLE_DEFINITION = 0x01
@@ -250,6 +253,50 @@ def _area(span: Tuple[int, int, int, int]) -> Tuple[int, int]:
     return (el - sl, ec - sc)
 
 
+#: One Definition occurrence of a Document: its extent, its symbol and where
+#: its name starts (the record :mod:`.index` places there carries that).
+_Definition = Tuple[Tuple[int, int, int, int], str, DefinedAt]
+
+
+def visible_definition(
+    target: str, ref: Tuple[int, int, int, int], defs: "list[_Definition]",
+) -> Optional[DefinedAt]:
+    """Which of ``target``'s Definitions in this Document a reference at ``ref`` sees.
+
+    Asked only when the Document holds several Definitions of one symbol
+    (scip-python's nested ``def fake`` in two methods, WI-pukar). Lexical
+    scope decides, as it does in the language: a Definition's SCOPE is the
+    innermost other Definition whose extent contains it (the method a
+    nested ``def`` sits in), or the whole Document when none does. A
+    Definition is visible where its scope contains the reference, and the
+    innermost visible scope wins. Two Definitions visible in one scope (a
+    method defined twice in one class) are still not told apart: ``None``,
+    and the endpoint stays ambiguous -- never "the first" or "the last".
+    """
+    best: Optional[DefinedAt] = None
+    best_area: Optional[Tuple[float, float]] = None
+    tied = False
+    for index, (extent, symbol, at) in enumerate(defs):
+        if symbol != target:
+            continue
+        scope: Optional[Tuple[int, int, int, int]] = None
+        for other, (o_extent, _o_symbol, _o_at) in enumerate(defs):
+            if other == index or not _contains(o_extent, extent):
+                continue
+            if scope is None or _area(o_extent) < _area(scope):
+                scope = o_extent
+        if scope is not None and not _contains(scope, ref):
+            continue
+        area: Tuple[float, float] = (
+            _area(scope) if scope is not None else (float("inf"), float("inf"))
+        )
+        if best_area is None or area < best_area:
+            best, best_area, tied = at, area, False
+        elif area == best_area:
+            tied = True
+    return None if tied else best
+
+
 def scip_index_to_call_edges(
     index: scip_pb2.Index,
     *,
@@ -267,7 +314,7 @@ def scip_index_to_call_edges(
         # Build the definition list once per document, ordered to make
         # tie-breaking deterministic (equal-area ties go to the first
         # defined symbol).
-        defs: "list[tuple[Tuple[int,int,int,int], str]]" = []
+        defs: "list[_Definition]" = []
         for occ in doc.occurrences:
             if not (occ.symbol_roles & _ROLE_DEFINITION):
                 continue
@@ -276,7 +323,10 @@ def scip_index_to_call_edges(
             span = _definition_extent(occ)
             if span is None:
                 continue
-            defs.append((span, occ.symbol))
+            defs.append((span, occ.symbol, defined_at(occ.range)))
+        # Symbols this Document defines more than once: their endpoints
+        # say WHICH Definition they name (resolve.py, rule 2; WI-pukar).
+        several = {sym for sym, n in definition_count(doc).items() if n > 1}
 
         for occ in doc.occurrences:
             if occ.symbol_roles & _ROLE_DEFINITION:
@@ -288,13 +338,15 @@ def scip_index_to_call_edges(
                 continue
 
             enclosing: Optional[str] = None
+            enclosing_at: Optional[DefinedAt] = None
             enclosing_area: Optional[Tuple[int, int]] = None
-            for d_span, d_sym in defs:
+            for d_span, d_sym, d_at in defs:
                 if not _contains(d_span, ref_span):
                     continue
                 area = _area(d_span)
                 if enclosing_area is None or area < enclosing_area:
                     enclosing = d_sym
+                    enclosing_at = d_at
                     enclosing_area = area
 
             if enclosing is None or enclosing == occ.symbol:
@@ -302,9 +354,17 @@ def scip_index_to_call_edges(
 
             # INV-sipod: both ends are read in this Document. The enclosing
             # Definition is in it by construction; the target may not be.
-            src_resolved = resolve_symbol(enclosing, doc.relative_path)
+            # A symbol defined here more than once is named by position: the
+            # source by its enclosing Definition, the destination by the
+            # Definition the occurrence sees (``visible_definition``).
+            src_resolved = resolve_node(
+                resolve_symbol, enclosing, doc.relative_path,
+                enclosing_at if enclosing in several else None,
+            )
             dst_resolved = resolve_dst(
                 occ.symbol, doc.relative_path, resolve_symbol, resolve_external_dst,
+                visible_definition(occ.symbol, ref_span, defs)
+                if occ.symbol in several else None,
             )
             if src_resolved is None or dst_resolved is None:
                 continue

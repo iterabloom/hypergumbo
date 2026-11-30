@@ -89,6 +89,11 @@ endpoint. The resolver is REQUIRED: the shim used to pass the raw SCIP
 symbol through when it was omitted, and an edge whose src is a SCIP
 symbol string names no node (WI-tatop, ahead of typing ``Edge.src`` as a
 node id). A test that wants the raw strings passes an identity resolver.
+A source whose moniker the Document defines more than once is also told
+``defined_at``, the Definition :mod:`.index` placed that record at
+(``placed_definitions``), so the edge starts at that record's node
+(WI-pukar). A destination names a moniker only, so several local records
+of it stay ambiguous.
 
 The resolver answers in-repo only and returns a ``NodeId`` (an edge's src is
 one, WI-gisun). A caller with an external arm (scip-python's unresolved
@@ -102,7 +107,10 @@ from typing import List, Optional
 from ..ir import Edge
 from ._generated import scip_pb2
 from .descriptor import is_local_symbol
-from .resolve import ExternalDstResolver, NodeResolver, resolve_dst
+from .index import definition_count, placed_definitions
+from .resolve import (
+    ExternalDstResolver, NodeResolver, defined_at, resolve_dst, resolve_node,
+)
 
 
 _RELATION_EDGE_TYPES: "list[tuple[str, str]]" = [
@@ -141,11 +149,18 @@ def scip_index_to_edges(
     """
     out: List[Edge] = []
     for doc in index.documents:
-        for sym_info in doc.symbols:
+        # A symbol defined here more than once names its record by where
+        # :mod:`.index` placed it (resolve.py, rule 2; WI-pukar).
+        counts = definition_count(doc)
+        for sym_info, placed in zip(doc.symbols, placed_definitions(doc), strict=True):
             src_raw = sym_info.symbol
             if is_local_symbol(src_raw):
                 continue
-            src_resolved = resolve_symbol(src_raw, doc.relative_path)
+            src_resolved = resolve_node(
+                resolve_symbol, src_raw, doc.relative_path,
+                defined_at(placed.range)
+                if placed is not None and counts.get(src_raw, 0) > 1 else None,
+            )
             if src_resolved is None:
                 continue
             for rel in sym_info.relationships:

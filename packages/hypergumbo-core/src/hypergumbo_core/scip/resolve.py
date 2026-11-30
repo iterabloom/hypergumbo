@@ -24,6 +24,15 @@ THE ORDER (owner ruling 2026-10-23):
    occurrence's compilation unit. For Rust that is the crate target whose
    ``mod`` tree reaches the Document; the rust-analyzer translator builds it.
    Exactly one such candidate: that record.
+   Rule 2 can find SEVERAL records: scip-python names a ``def`` nested in a
+   method by the class and the ``def`` alone, so two methods that each
+   define a local ``fake`` give one Document two records under one moniker
+   (WI-pukar). The edge builders then say which Definition the endpoint
+   names (``defined_at``, the Definition's name position, where
+   :mod:`.index` placed its record): the encloser's own Definition for a
+   source, and for a destination the one Definition visible at the
+   occurrence by lexical scope (:func:`.calls.visible_definition`). The
+   local record placed there is the answer.
 4. Anything else is AMBIGUOUS. ``None`` is returned (the builders drop the
    edge), and :attr:`MonikerResolver.ambiguous` counts it per moniker so the
    caller can report it.
@@ -37,7 +46,7 @@ ambiguous internal moniker must not fall through to it.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, Optional, Protocol, Sequence, Tuple
 
 from ..ir import NodeId, Symbol
 
@@ -45,10 +54,35 @@ from ..ir import NodeId, Symbol
 #: compiled into one unit?
 SameUnit = Callable[[str, str], bool]
 
-#: ``resolve_symbol(moniker, document)``: the in-repo node a moniker names,
-#: read in that Document, or ``None``. It answers for BOTH endpoints of an
-#: edge, so it returns a ``NodeId``: an edge starts at a node (WI-gisun).
-NodeResolver = Callable[[str, str], Optional[NodeId]]
+#: Where a Definition's name starts, as the record placed there carries it in
+#: ``Symbol.span``: ``(start_line, start_col)``, the line 1-indexed.
+DefinedAt = Tuple[int, int]
+
+
+def defined_at(scip_range: Sequence[int]) -> DefinedAt:
+    """The :data:`DefinedAt` of a Definition occurrence's ``range``.
+
+    The same position :mod:`.index` gives the record it places at that
+    Definition (``_span_from_range``: line + 1, column as is).
+    """
+    return int(scip_range[0]) + 1, int(scip_range[1])
+
+
+class NodeResolver(Protocol):
+    """``resolve_symbol(moniker, document)``: the in-repo node a moniker names,
+    read in that Document, or ``None``.
+
+    It answers for BOTH endpoints of an edge, so it returns a ``NodeId``: an
+    edge starts at a node (WI-gisun). ``defined_at`` is passed only when the
+    Document holds several Definitions of the moniker (rule 2's several
+    records, module docstring), so a two-argument resolver serves every
+    other index.
+    """
+
+    def __call__(
+        self, moniker: str, document: str, /, *,
+        defined_at: Optional[DefinedAt] = None,
+    ) -> Optional[NodeId]: ...
 
 #: ``resolve_external_dst(moniker)``: the unresolved reference a DESTINATION
 #: the in-repo resolver did not answer for stands for, or ``None``. A plain
@@ -57,14 +91,25 @@ NodeResolver = Callable[[str, str], Optional[NodeId]]
 ExternalDstResolver = Callable[[str], Optional[str]]
 
 
+def resolve_node(
+    resolve_symbol: NodeResolver, moniker: str, document: str,
+    at: Optional[DefinedAt],
+) -> Optional[NodeId]:
+    """``resolve_symbol`` for one endpoint, told ``defined_at`` only when known."""
+    if at is None:
+        return resolve_symbol(moniker, document)
+    return resolve_symbol(moniker, document, defined_at=at)
+
+
 def resolve_dst(
     moniker: str,
     document: str,
     resolve_symbol: NodeResolver,
     resolve_external_dst: Optional[ExternalDstResolver],
+    at: Optional[DefinedAt] = None,
 ) -> Optional[str]:
     """An edge destination: the in-repo node, else the external reference, else ``None``."""
-    found = resolve_symbol(moniker, document)
+    found = resolve_node(resolve_symbol, moniker, document, at)
     if found is not None or resolve_external_dst is None:
         return found
     return resolve_external_dst(moniker)
@@ -77,10 +122,17 @@ class MonikerResolver:
         self, symbols: Iterable[Symbol], same_unit: Optional[SameUnit] = None,
     ) -> None:
         self._records: dict[str, list[tuple[str, NodeId]]] = {}
+        #: ``(moniker, path, defined_at) -> id``: where each record sits.
+        self._placed: dict[tuple[str, str, DefinedAt], NodeId] = {}
         for sym in symbols:
             moniker = (sym.meta or {}).get("scip_symbol")
             if moniker:
                 self._records.setdefault(moniker, []).append((sym.path, sym.id))
+                if sym.span is None:  # pragma: no cover - SCIP records always carry a span
+                    continue
+                self._placed[
+                    (moniker, sym.path, (sym.span.start_line, sym.span.start_col))
+                ] = sym.id
         self._same_unit = same_unit
         #: Endpoints refused as ambiguous, per moniker.
         self.ambiguous: Counter[str] = Counter()
@@ -89,7 +141,10 @@ class MonikerResolver:
         """Whether some record carries ``moniker`` (internal, perhaps ambiguous)."""
         return moniker in self._records
 
-    def __call__(self, moniker: str, document: str) -> Optional[NodeId]:
+    def __call__(
+        self, moniker: str, document: str, /, *,
+        defined_at: Optional[DefinedAt] = None,
+    ) -> Optional[NodeId]:
         records = self._records.get(moniker)
         if not records:
             return None
@@ -98,6 +153,10 @@ class MonikerResolver:
         local = [sym_id for path, sym_id in records if path == document]
         if len(local) == 1:
             return local[0]
+        if len(local) > 1 and defined_at is not None:
+            placed = self._placed.get((moniker, document, defined_at))
+            if placed is not None:
+                return placed
         if self._same_unit is not None and not local:
             unit = [
                 sym_id for path, sym_id in records
@@ -120,6 +179,6 @@ class MonikerResolver:
         )
         return (
             f"SCIP: {total} edge endpoint(s) dropped because their symbol names "
-            f"records in several Documents and neither the Document nor the "
-            f"compilation unit decided which (INV-sipod): {top}"
+            f"several records and neither the Document, the Definition named, "
+            f"nor the compilation unit decided which (INV-sipod): {top}"
         )
