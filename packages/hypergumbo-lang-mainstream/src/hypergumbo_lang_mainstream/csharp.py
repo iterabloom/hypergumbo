@@ -2003,8 +2003,7 @@ def _extract_parsed_symbols(
                     is_exported="public" in class_modifiers,
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
                 # WI-lusof: a positional record's parameters are its
                 # properties.
@@ -2012,8 +2011,7 @@ def _extract_parsed_symbols(
                     for p_sym, p_node in _csharp_record_properties(
                         node, source, run, file_path, file_stable_id,
                     ):
-                        analysis.symbols.append(p_sym)
-                        analysis.node_for_symbol[p_sym.id] = p_node
+                        analysis.add_symbol(p_sym, p_node)
                         analysis.symbol_by_name[p_sym.name] = p_sym
 
         # Interface declaration
@@ -2064,8 +2062,7 @@ def _extract_parsed_symbols(
                     is_exported="public" in iface_modifiers,
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
 
         # Struct declaration
@@ -2104,8 +2101,7 @@ def _extract_parsed_symbols(
                     is_exported="public" in struct_modifiers,
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
 
         # Enum declaration
@@ -2145,8 +2141,7 @@ def _extract_parsed_symbols(
                     is_exported="public" in enum_modifiers,
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
 
                 # WI-duguk: the enum's MEMBERS. Without them the enum is a
@@ -2203,8 +2198,7 @@ def _extract_parsed_symbols(
                         is_exported="public" in enum_modifiers,
                         qualified_name=m_qualified,
                     )
-                    analysis.symbols.append(m_sym)
-                    analysis.node_for_symbol[m_sym.id] = member
+                    analysis.add_symbol(m_sym, member)
                     analysis.symbol_by_name[m_full] = m_sym
 
         # Method declaration
@@ -2280,8 +2274,7 @@ def _extract_parsed_symbols(
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "csharp"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
@@ -2334,8 +2327,7 @@ def _extract_parsed_symbols(
                     qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "csharp"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
@@ -2385,8 +2377,7 @@ def _extract_parsed_symbols(
                     is_exported="public" in prop_modifiers,
                     qualified_name=prop_qualified,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
@@ -2446,8 +2437,7 @@ def _extract_parsed_symbols(
                         else compute_cyclomatic_complexity(node, "csharp")
                     ),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 # Only the qualified name: none of these is called by a bare name
                 # (``this[]``, ``operator+``, ``~A``), and an event with accessors
                 # cannot be invoked at all (CS0079).
@@ -2526,8 +2516,7 @@ def _extract_parsed_symbols(
                             is_exported="public" in modifiers,
                             qualified_name=qualified,
                         )
-                        analysis.symbols.append(f_sym)
-                        analysis.node_for_symbol[f_sym.id] = node
+                        analysis.add_symbol(f_sym, node)
                         analysis.symbol_by_name[field_name] = f_sym
                         analysis.symbol_by_name[full_name] = f_sym
                         if type_name:
@@ -2541,16 +2530,14 @@ def _extract_parsed_symbols(
         elif node.type == "event_field_declaration":
             symbol_list = _csharp_field_like_events(node, source, run, file_path, file_stable_id)
             for e_sym in symbol_list:
-                analysis.symbols.append(e_sym)
-                analysis.node_for_symbol[e_sym.id] = node
+                analysis.add_symbol(e_sym, node)
                 analysis.symbol_by_name[e_sym.name] = e_sym
 
         # WI-lusof: a delegate type, a type symbol named as a type is.
         elif node.type == "delegate_declaration":
             d_sym = _csharp_delegate(node, source, run, file_path, file_stable_id)
             if d_sym is not None:
-                analysis.symbols.append(d_sym)
-                analysis.node_for_symbol[d_sym.id] = node
+                analysis.add_symbol(d_sym, node)
                 analysis.symbol_by_name[d_sym.name] = d_sym
 
         # WI-lusof: a local function (in a member's body or a top-level
@@ -2560,8 +2547,7 @@ def _extract_parsed_symbols(
         elif node.type == "local_function_statement":
             l_sym = _csharp_local_function(node, source, run, file_path, file_stable_id)
             if l_sym is not None:
-                analysis.symbols.append(l_sym)
-                analysis.node_for_symbol[l_sym.id] = node
+                analysis.add_symbol(l_sym, node)
 
     # Post-pass (INV-jahiv) to populate docstrings on any
     # symbols (e.g. class/interface/struct/enum/property) whose emit

@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/java.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/kotlin.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/scala.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/groovy.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -18,6 +23,8 @@ not read the node id).
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 
 from hypergumbo_core.analyze.base import id_with_column
 from hypergumbo_lang_mainstream.py import analyze_python
@@ -95,3 +102,90 @@ def test_python_bindings_on_two_lines_are_unchanged(tmp_path: Path) -> None:
             s.stable_id for s in apart.symbols if s.name == name
         ]
 
+
+# (analyzer module, analyzer function, file, one-line source, the same
+# declarations on lines of their own, pairs). A pair is (name, kind, line,
+# the short names the first twin calls, the short names the later one calls).
+_CASES = [
+    ("java", "analyze_java", "A.java",
+     "class A { void a(){} void b(){}\n"
+     " /** doc */ void m(){ a(); } void m(int x){ b(); } A(){ a(); } A(int x){ b(); } }\n",
+     "class A { void a(){} void b(){}\n"
+     " /** doc */ void m(){ a(); }\n void m(int x){ b(); }\n A(){ a(); }\n A(int x){ b(); } }\n",
+     [("A.m", "method", 2, {"A.a"}, {"A.b"}),
+      ("A.A", "constructor", 2, {"A.a"}, {"A.b"})]),
+    ("kotlin", "analyze_kotlin", "a.kt",
+     "fun a() {}\nfun b() {}\n"
+     "class A { fun m() { a() }; fun m(x: Int) { b() } }\n"
+     "fun f() { a() }; fun f(x: Int) { b() }\n",
+     "fun a() {}\nfun b() {}\n"
+     "class A { fun m() { a() }\n fun m(x: Int) { b() } }\n"
+     "fun f() { a() }\nfun f(x: Int) { b() }\n",
+     [("A.m", "method", 3, {"a"}, {"b"}),
+      ("f", "function", 4, {"a"}, {"b"})]),
+    ("scala", "analyze_scala", "a.scala",
+     "object O { def a() = 1; def b() = 2\n def f() = a(); def f(x: Int) = b() }\n",
+     "object O { def a() = 1; def b() = 2\n def f() = a()\n def f(x: Int) = b() }\n",
+     [("O.f", "method", 2, {"O.a"}, {"O.b"})]),
+    ("groovy", "analyze_groovy", "a.groovy",
+     "def a() {}\ndef b() {}\n"
+     "def f() { a() }; def f(x) { b() }\n"
+     "class G { def m() { a() }; def m(x) { b() } }\n",
+     "def a() {}\ndef b() {}\n"
+     "def f() { a() }\ndef f(x) { b() }\n"
+     "class G { def m() { a() }\n def m(x) { b() } }\n",
+     [("f", "function", 3, {"a"}, {"b"}),
+      ("G.m", "method", 4, {"a"}, {"b"})]),
+    ("csharp", "analyze_csharp", "a.cs",
+     "class A { void a(){} void b(){}\n"
+     " /// doc\n void M(){ a(); } void M(int x){ b(); } A(){ a(); } A(int x){ b(); } }\n",
+     "class A { void a(){} void b(){}\n"
+     " /// doc\n void M(){ a(); }\n void M(int x){ b(); }\n A(){ a(); }\n A(int x){ b(); } }\n",
+     [("A.M", "method", 3, {"A.a"}, {"A.b"}),
+      ("A.A", "constructor", 3, {"A.a"}, {"A.b"})]),
+]
+
+
+def _run(module: str, function: str, root: Path):
+    import importlib
+
+    mod = importlib.import_module(f"hypergumbo_lang_mainstream.{module}")
+    return getattr(mod, function)(root)
+
+
+def _calls_from(result, src: str) -> set[str]:
+    return {e.dst.rsplit(":", 2)[1] for e in result.edges
+            if e.edge_type == "calls" and e.src == src}
+
+
+def _facts(result, name: str, kind: str):
+    """(stable id, shape id, docstring) of each ``name`` / ``kind``, in source order."""
+    return [(s.stable_id, s.shape_id, s.docstring)
+            for s in sorted((s for s in result.symbols if s.name == name and s.kind == kind),
+                            key=lambda s: (s.span.start_line, s.span.start_col))]
+
+
+@pytest.mark.parametrize("case", _CASES, ids=[c[0] for c in _CASES])
+def test_same_line_twins_get_two_ids_and_their_own_edges(case, tmp_path: Path) -> None:
+    module, function, name, text, _apart, pairs = case
+    result = _run(module, function, _write(tmp_path / "r", name, text))
+    for sym_name, kind, line, first_calls, twin_calls in pairs:
+        first, twin = _pair(result.symbols, sym_name, kind, line)
+        assert _calls_from(result, first.id) == first_calls, sym_name
+        assert _calls_from(result, twin.id) == twin_calls, sym_name
+    ids = [s.id for s in result.symbols]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize("case", _CASES, ids=[c[0] for c in _CASES])
+def test_declarations_on_two_lines_are_unchanged(case, tmp_path: Path) -> None:
+    """Control: on lines of their own the ids stay plain. Both forms give the
+    same stable ids, shape ids and docstrings, in order: a twin's first holder
+    loses neither its node (``node_for_symbol``) nor its stable id."""
+    module, function, name, text, apart, pairs = case
+    one = _run(module, function, _write(tmp_path / "one", name, text))
+    two = _run(module, function, _write(tmp_path / "two", name, apart))
+    for sym_name, kind, _line, _f, _t in pairs:
+        assert len(_facts(two, sym_name, kind)) == 2  # reach
+        assert _facts(one, sym_name, kind) == _facts(two, sym_name, kind), sym_name
+        assert all("@" not in s.id for s in two.symbols if s.name == sym_name)

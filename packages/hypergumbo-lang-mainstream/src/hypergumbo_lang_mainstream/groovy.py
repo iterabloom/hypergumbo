@@ -1061,8 +1061,7 @@ def _groovy_field_symbol(
         meta={"decorators": list(annotations)} if annotations else None,
         line_span=end_line - start_line + 1,
     )
-    analysis.symbols.append(symbol)
-    analysis.node_for_symbol[symbol.id] = span_node
+    analysis.add_symbol(symbol, span_node)
     analysis.symbol_by_name[full_name] = symbol
 
 
@@ -1186,8 +1185,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         ),
                         modifiers=_extract_modifiers_groovy(node),
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[class_name] = symbol
 
             # Interface declaration
@@ -1221,8 +1219,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         ),
                         modifiers=_extract_modifiers_groovy(node),
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[iface_name] = symbol
 
             # Enum declaration
@@ -1256,8 +1253,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         ),
                         modifiers=_extract_modifiers_groovy(node),
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[enum_name] = symbol
 
             # Record (Groovy 4; WI-fanup): a type, and each component a field.
@@ -1324,8 +1320,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[full_name] = symbol
 
             # Constructor (WI-fanup): ``A(int x) {..}``, named ``A.A`` as in Java.
@@ -1376,8 +1371,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[full_name] = symbol
 
             # Field or property (WI-fanup): one symbol per declarator. An
@@ -1442,8 +1436,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
                         line_span=end_line - start_line + 1,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[func_name] = symbol
 
         return analysis
@@ -1540,8 +1533,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
             ),
             modifiers=_extract_modifiers_groovy(node),
         )
-        analysis.symbols.append(symbol)
-        analysis.node_for_symbol[symbol.id] = node
+        analysis.add_symbol(symbol, node)
         analysis.symbol_by_name[record_name] = symbol
         components = node.child_by_field_name("parameters")
         for component in components.named_children if components is not None else ():
@@ -1606,8 +1598,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
             line_span=end_line - start_line + 1,
         )
-        analysis.symbols.append(symbol)
-        analysis.node_for_symbol[symbol.id] = node
+        analysis.add_symbol(symbol, node)
 
     def get_import_aliases(
         self,

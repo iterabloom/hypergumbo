@@ -262,6 +262,7 @@ from hypergumbo_core.analyze.base import (
     SymbolsAt,
     TreeSitterAnalyzer,
     ancestor_labels,
+    distinguish_same_line_ids,
     populate_docstrings_from_tree,
     find_child_by_type,
     iter_tree,
@@ -2253,6 +2254,9 @@ def _extract_parsed_symbols(
                 analysis.symbol_by_name[prop_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
+    # Two overloads on one line are two symbols with one location id: the
+    # later takes its ``@<column>`` (ADR-0036 Ruling 1), before an edge reads one.
+    distinguish_same_line_ids(analysis.symbols)
     populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 
     return analysis

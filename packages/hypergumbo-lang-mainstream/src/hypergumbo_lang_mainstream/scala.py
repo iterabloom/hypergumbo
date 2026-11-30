@@ -2102,8 +2102,7 @@ def _extract_parsed_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
                 if not is_secondary_ctor:
@@ -2158,8 +2157,7 @@ def _extract_parsed_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
                 _register_type(full_name, _extract_scala_return_type_name(node, source))
@@ -2178,8 +2176,7 @@ def _extract_parsed_symbols(
                 if _is_member_parameter(node):
                     symbol = _class_parameter_field(
                         node, source, member, _declared, file_path, run_id, file_stable_id)
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[member] = symbol
 
         elif node.type == "class_definition":
@@ -2222,8 +2219,7 @@ def _extract_parsed_symbols(
                     meta=class_meta or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "object_definition":
@@ -2261,8 +2257,7 @@ def _extract_parsed_symbols(
                     ),
                     modifiers=modifiers,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "trait_definition":
@@ -2293,8 +2288,7 @@ def _extract_parsed_symbols(
                     meta=_inheritance_meta(node) or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "enum_definition":
@@ -2336,8 +2330,7 @@ def _extract_parsed_symbols(
                     meta=_inheritance_meta(node) or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
                 # WI-dorop: one kind="field" per enum CASE, named
@@ -2411,8 +2404,7 @@ def _extract_parsed_symbols(
                                 for m in ("private", "protected")
                             ),
                         )
-                        analysis.symbols.append(case_sym)
-                        analysis.node_for_symbol[case_sym.id] = case_node
+                        analysis.add_symbol(case_sym, case_node)
                         # Qualified name only — scala.py deliberately does not
                         # register short names (see the note on the member
                         # branches below).
@@ -2468,8 +2460,7 @@ def _extract_parsed_symbols(
                     ),
                     modifiers=modifiers,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type in (
@@ -2543,8 +2534,7 @@ def _extract_parsed_symbols(
                     ),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 # Register a FIELD only under its qualified name (never its bare
                 # short name): symbol_by_name is the edge pass's local_symbols
                 # resolution index, and a short-name field/variable would shadow a

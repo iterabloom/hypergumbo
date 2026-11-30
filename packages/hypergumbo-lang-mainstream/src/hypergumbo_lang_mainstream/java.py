@@ -232,6 +232,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
+    distinguish_same_line_ids,
     emit_module_attribute_refs,
     symbols_by_path_index,
     symbols_for_path,
@@ -2237,9 +2238,15 @@ def _extract_symbols(
     repo_root: Optional[Path] = None,
 ) -> list[Symbol]:
     """Extract symbols from a parsed Java tree (pass 1), each hashed type
-    written through the file's imports (:func:`_java_type_names`)."""
+    written through the file's imports (:func:`_java_type_names`).
+
+    Two overloads or constructors on one line are two symbols with one
+    location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), here,
+    before the edge pass reads an id off a symbol."""
     with resolving_type_names(_java_type_names(tree, source)):
-        return _extract_file_symbols(tree, source, file_path, run, repo_root)
+        symbols = _extract_file_symbols(tree, source, file_path, run, repo_root)
+    distinguish_same_line_ids(symbols)
+    return symbols
 
 
 def _extract_file_symbols(
