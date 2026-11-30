@@ -30,6 +30,13 @@ Symbols Extracted
 - **helper**: Custom block helper invocations (``{{#formatDate date}}``),
   their inverse sections (``{{^items}}``) and raw blocks (``{{{{raw}}}}``)
 
+A block's name is its whole path as Handlebars' lexer reads it, so
+``{{#each-in obj}}`` is the helper ``each-in`` (it was cut to the built-in
+``each``) and ``{{#my.helper}}`` is ``my.helper``; a tag that does not open
+with a word character (``{{#@root.x}}``, ``{{#../up}}``) names nothing. A
+dynamic partial (``{{> (lookup . 'x')}}``) is named by its subexpression,
+whitespace collapsed as in a label (WI-tadam).
+
 Why This Design
 ---------------
 - Handlebars is widely used in Node.js web applications
@@ -73,7 +80,11 @@ from typing import Iterator
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import NodeId, Span, Symbol, make_pass_id
-from hypergumbo_core.analyze.base import AnalysisResult, make_symbol_id
+from hypergumbo_core.analyze.base import (
+    AnalysisResult,
+    find_matching_paren,
+    make_symbol_id,
+)
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.paths import to_relative_path
@@ -87,8 +98,14 @@ _BUILTIN_DECORATORS = frozenset({"inline"})
 
 # The partial name after ``>``: {{> partialName}} or {{> "path/to/partial"}}
 _PARTIAL_NAME_RE = re.compile(r""">\s*['"]?([^\s'"}\)]+)['"]?""")
-# A block helper's symbol name: the word that opens its path
-_HELPER_NAME_RE = re.compile(r"\s*(\w+)")
+# A dynamic partial: ``>`` and the ``(`` of its subexpression
+_DYNAMIC_PARTIAL_RE = re.compile(r">\s*\(")
+# A character of a Handlebars identifier, as its lexer reads one: anything
+# but whitespace and ``!"#%&'()*+,./;<=>@[\]^`{|}~`; so ``-`` is part of one
+_ID_CHAR = r"""[^\s!"#%-,./;->@\[-^`{-~]"""
+# A block helper's symbol name: its whole path, identifiers joined by ``.``
+# or ``/`` (``each-in``, ``my.helper``), opening with a word character
+_HELPER_NAME_RE = re.compile(rf"\s*(\w{_ID_CHAR}*(?:[./]{_ID_CHAR}+)*)")
 # A block's path as its closer names it: {{#each-in}} ... {{/each-in}}
 _PATH_RE = re.compile(r"\s*([^\s}()]+)")
 # {{{{raw args}}}}: the body of a raw block is text up to {{{{/raw}}}}
@@ -183,6 +200,25 @@ class _Found:
     end: int
 
 
+def _partial_name(body: str, at: int) -> tuple[str, int] | None:
+    """The name of the partial whose ``>`` is at ``body[at]`` and the offset
+    in ``body`` after it; None when no partial is named there.
+
+    A dynamic partial (``{{> (lookup . 'x')}}``) is named by its whole
+    subexpression, whitespace collapsed as in a block's label, up to its
+    balanced ``)`` (a ``)`` in a string is text) or to the tag's end when
+    that never comes. Read as a static name it was ``(lookup``, so two
+    different lookups in one scope tied (WI-tadam).
+    """
+    dynamic = _DYNAMIC_PARTIAL_RE.match(body, at)
+    if dynamic is not None:
+        close = find_matching_paren(body, dynamic.end() - 1, quotes="'\"")
+        end = close + 1 if close >= 0 else len(body)
+        return " ".join(body[dynamic.end() - 1:end].split()), end
+    m = _PARTIAL_NAME_RE.match(body, at)
+    return (m.group(1), m.end()) if m else None
+
+
 def _helper(path: str) -> str:
     """``block`` for a built-in block helper, else ``helper``."""
     return "block" if path in _BUILTIN_BLOCKS else "helper"
@@ -200,10 +236,10 @@ def _opener(tag: _Tag) -> tuple[str, str, str, str, int] | None:
                 word.group(1) if word else "", name, " ".join(body.split()),
                 tag.body_at + len(name))
     if body.startswith("#>"):
-        m = _PARTIAL_NAME_RE.match(body, 1)
-        name = m.group(1) if m else ""
+        partial = _partial_name(body, 1)
+        name = partial[0] if partial else ""
         return ("partial", name, name, " ".join(body[1:].split()),
-                tag.body_at + (m.end() if m else 2))
+                tag.body_at + (partial[1] if partial else 2))
     if body.startswith("#*"):
         sigil, kinds = 2, _BUILTIN_DECORATORS
     elif body.startswith("#"):
@@ -245,11 +281,11 @@ def _walk(content: str) -> Iterator[_Found]:
             if path and path.group(1) in names:
                 del stack[len(names) - 1 - names[::-1].index(path.group(1)):]
             continue
-        partial = _PARTIAL_NAME_RE.match(tag.body)
+        partial = _partial_name(tag.body, 0)
         if partial:
-            yield _Found("partial", partial.group(1),
+            yield _Found("partial", partial[0],
                          tuple(lab for _, lab in stack),
-                         tag.start, tag.body_at + partial.end())
+                         tag.start, tag.body_at + partial[1])
 
 
 def _make_symbol_id(path: str, line: int, name: str, kind: str) -> NodeId:
