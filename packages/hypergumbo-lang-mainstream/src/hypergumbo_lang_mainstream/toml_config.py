@@ -86,10 +86,12 @@ node (:func:`_extract_pyproject_dependencies`):
   pass gives the unsuffixed id to whichever tied node comes first in the
   file: a ``[build-system]`` or ``[dependency-groups]`` table above
   ``[project]`` would take the runtime node's id.
-- The name of a ``[project].dependencies`` node is still cut at the first
-  ``.`` (``zope.interface`` is named ``zope``); that name is in the node's
-  stable_id, so correcting it moves the id. Every other table uses
-  ``py_deps.pep508_name``, which keeps the whole name.
+- Every table, ``[project].dependencies`` included, names its entries with
+  ``py_deps.pep508_name``, which keeps the whole name. Until stable-id
+  scheme v21 that one table had its own parse, cut at the first ``.``
+  (``zope.interface`` was named ``zope``, and ``zope.interface`` beside
+  ``zope.schema`` was one name split by order); the name is in the node's
+  stable_id, so the fix moved a dotted name's id (WI-nitud).
 """
 
 import hashlib
@@ -621,27 +623,9 @@ def _extract_cargo_dependencies(
                 )
 
 
-def _parse_pyproject_dependency(dep_str: str) -> str:
-    """Parse a PEP 508 dependency string and extract the package name.
-
-    Examples:
-        "requests>=2.0" -> "requests"
-        "click" -> "click"
-        "pytest[testing]>=7.0" -> "pytest"
-        "numpy>=1.0,<2.0" -> "numpy"
-    """
-    import re
-    # PEP 508: package name is alphanumeric, underscores, hyphens
-    # followed by optional extras, version specifiers, etc.
-    match = re.match(r"^([a-zA-Z0-9_-]+)", dep_str.strip())
-    if match:
-        return match.group(1)
-    return dep_str.strip()  # pragma: no cover - fallback
-
-
 #: The one pyproject table whose nodes keep the backstop's unscoped stable_id
-#: and the name parse they had when it was the only table read (module
-#: docstring, "pyproject dependency tables").
+#: they had when it was the only table read (module docstring, "pyproject
+#: dependency tables").
 _UNSCOPED_PYPROJECT_TABLE = ("project", "dependencies")
 
 #: One step of the way from a table header down to a pair: the length of the
@@ -740,12 +724,7 @@ def _extract_pyproject_dependencies(
             for elem in value.children:
                 if elem.type != "string":
                     continue
-                requirement = _get_string_value(elem)
-                name = (
-                    _parse_pyproject_dependency(requirement)
-                    if path == _UNSCOPED_PYPROJECT_TABLE
-                    else pep508_name(requirement)
-                )
+                name = pep508_name(_get_string_value(elem))
                 if name is not None:
                     declared.append(_DeclaredDependency(name, elem, path, table.scope))
         elif len(path) > depth and not is_interpreter_constraint(path[depth]):

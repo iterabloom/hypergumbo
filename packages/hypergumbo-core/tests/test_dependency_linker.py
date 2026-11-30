@@ -546,6 +546,51 @@ def test_python_submodule_import():
     assert len(result.edges) == 1
 
 
+def _pyproject_dep(name: str, line: int) -> Symbol:
+    return Symbol(
+        id=f"toml:pyproject.toml:{line}-{line}:{name}:dependency",
+        stable_id=None, shape_id=None, qualified_name=None, fingerprint=None,
+        kind="dependency", name=name, path="pyproject.toml", language="toml",
+        span=Span(start_line=line, start_col=0, end_line=line, end_col=20),
+        origin="toml",
+    )
+
+
+def _py_import(module: str, i: int) -> Edge:
+    return Edge(
+        id=f"edge:sha256:imp{i}", src=f"python:m{i}.py:1-1:file:file",
+        dst=f"python:{module}:0-0:module:module", edge_type="imports",
+        line=1, confidence=0.95, origin="python", origin_run_id="test",
+    )
+
+
+def test_python_dotted_distribution_name():
+    """A dependency whose distribution name is dotted (``ruamel.yaml``,
+    ``zope.interface``: a namespace package's distribution) is the import of
+    that dotted module, not of its head (WI-nitud). The longest declared
+    dotted prefix of the imported module wins; an undotted name still matches
+    the import's root."""
+    deps = [_pyproject_dep("ruamel.yaml", 3), _pyproject_dep("zope.interface", 4),
+            _pyproject_dep("zope", 5), _pyproject_dep("requests", 6)]
+    imports = [_py_import("ruamel.yaml", 1), _py_import("ruamel.yaml.comments", 2),
+               _py_import("zope.interface.verify", 3), _py_import("zope.event", 4),
+               _py_import("requests.adapters", 5), _py_import("ruamel", 6)]
+    result = link_dependencies(toml_symbols=deps, code_edges=imports, code_symbols=[])
+    got = {(e.src, e.dst.split(":")[3]) for e in result.edges}
+    nested = link_dependencies(
+        toml_symbols=[_pyproject_dep("ns.pkg", 7), _pyproject_dep("ns.pkg.sub", 8)],
+        code_edges=[_py_import("ns.pkg.sub.mod", 7)], code_symbols=[],
+    )
+    assert [e.dst.split(":")[3] for e in nested.edges] == ["ns.pkg.sub"]
+    assert got == {
+        ("python:m1.py:1-1:file:file", "ruamel.yaml"),
+        ("python:m2.py:1-1:file:file", "ruamel.yaml"),
+        ("python:m3.py:1-1:file:file", "zope.interface"),
+        ("python:m4.py:1-1:file:file", "zope"),
+        ("python:m5.py:1-1:file:file", "requests"),
+    }
+
+
 def test_ignores_non_import_edges():
     """Test that non-import edges are ignored."""
     cargo_dep = Symbol(

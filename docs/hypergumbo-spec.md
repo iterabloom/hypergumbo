@@ -2177,9 +2177,9 @@ Not recognized in a `pyproject.toml`: `tool.uv.sources` and
 `tool.pixi.*`, the pre-PEP 621 `tool.flit.metadata` tables and Hatch build-hook
 dependencies; `optional = true` inside a Poetry list of constraints (the entry
 reads as a runtime dependency). Dependencies in `hatch.toml` or a `Pipfile`
-produce no declaration nodes. A `project.dependencies` name is cut at its
-first `.` (`zope.interface` is named `zope`); the other tables keep the whole
-name.
+produce no declaration nodes. Every table keeps a name whole
+(`zope.interface`; until stable-id scheme v21 a `project.dependencies` name was
+cut at its first `.`).
 
 **Workspace / monorepo detection → tier 1.** Workspace configuration files
 (npm/yarn/pnpm `workspaces`, Cargo `[workspace] members`, Maven `<modules>`,
