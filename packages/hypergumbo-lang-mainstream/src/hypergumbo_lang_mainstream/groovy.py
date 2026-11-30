@@ -146,6 +146,7 @@ from hypergumbo_core.analyze.base import (
     file_anchor_symbol,
     find_child_by_type,
     iter_tree,
+    layout_free,
     make_file_id,
     make_file_stable_id,
     make_symbol_id,
@@ -376,7 +377,8 @@ def _get_enclosing_function_groovy(
     node: "tree_sitter.Node",
     decl_index: SymbolsAt,
 ) -> Optional[Symbol]:
-    """The method, function or constructor whose declaration contains ``node``.
+    """The method, function, constructor or local closure (WI-rivin) whose
+    declaration contains ``node``.
 
     Keyed by the declaration's POSITION, not its name (INV-midag, WI-mapor).
     Overloads and one method name in two classes of a file share a name, and
@@ -384,7 +386,9 @@ def _get_enclosing_function_groovy(
     """
     current = node.parent
     while current is not None:
-        if current.type in _GROOVY_CALLABLE_DECLS:
+        if current.type in _GROOVY_CALLABLE_DECLS or (
+            current.type == "variable_declarator" and _groovy_local_closure(current)
+        ):
             sym = symbol_declared_by(current, decl_index)
             if sym is not None:
                 return sym
@@ -511,6 +515,60 @@ def normalize_groovy_signature(
         signature, type_params, skip_void_return=False, return_sep=":",
         keep_type_path=True,
     )
+
+
+def _groovy_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """What a method's, function's or constructor's typed stable id hashes
+    beside its name and scope: its normalized signature. The one reader for
+    the callable's own id and for its label in a local's scope chain
+    (:func:`_groovy_callable_label`)."""
+    return normalize_with_type_parameters(
+        normalize_groovy_signature, _extract_groovy_signature(node, source), node, source)
+
+
+def _groovy_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """A callable's label in a local's scope chain (:func:`_groovy_local_scope`):
+    its name and hashed signature, canonically spaced (``f(int)``), as Java's
+    ``_java_callable_label``: the locals of two overloads ``f(int)`` and
+    ``f(String)`` would tie under the name alone. A callable whose hashed
+    text is ``()`` keeps its bare name."""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:  # pragma: no cover - the grammar names every callable
+        return None
+    text = layout_free(_groovy_callable_hashed(node, source) or "", separators=True)
+    name = node_text(name_node, source)
+    return name if text in ("", "()") else name + text
+
+
+def _groovy_local_closure(node: "tree_sitter.Node") -> bool:
+    """Whether a ``variable_declarator`` binds a closure to a local variable
+    (``def h = { -> 1 }`` in a method, a constructor, a closure or a script's
+    top level; WI-rivin). A field's closure is the field's (a ``field``
+    symbol)."""
+    value = node.child_by_field_name("value")
+    return (
+        value is not None and value.type == "closure"
+        and node.parent is not None and node.parent.type == "local_variable_declaration"
+    )
+
+
+def _groovy_local_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The scopes enclosing a local closure, outermost first: the types by
+    name (:func:`_groovy_scope`), each method, function or constructor by
+    :func:`_groovy_callable_label`, and each closure-binding local by its
+    name. What a local closure's stable id hashes beside its own name: the
+    type chain alone is shared by every method of a type."""
+    def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type in _GROOVY_TYPE_DECLS:
+            name_node = find_child_by_type(n, "identifier")
+            return node_text(name_node, source) if name_node is not None else None
+        if n.type in _GROOVY_CALLABLE_DECLS:
+            return _groovy_callable_label(n, source)
+        if n.type == "variable_declarator" and _groovy_local_closure(n):
+            name_node = n.child_by_field_name("name")
+            return node_text(name_node, source) if name_node is not None else None
+        return None
+    return ancestor_labels(node, label)
 
 
 def _groovy_package(tree: "tree_sitter.Tree", source: bytes) -> str:
@@ -1029,8 +1087,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         method_meta[PARAMETERS_KEY] = parameters
 
                     # Typed stable_id (spec §6 typed tier)
-                    norm_sig = normalize_with_type_parameters(
-                        normalize_groovy_signature, signature, node, source)
+                    norm_sig = _groovy_callable_hashed(node, source)
                     stable_id = make_typed_stable_id(
                         "method", norm_sig, visibility_from_modifiers(modifiers),
                         name=method_name,
@@ -1084,8 +1141,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     parameters = _groovy_parameters(node, source)
                     if parameters is not None:
                         ctor_meta[PARAMETERS_KEY] = parameters
-                    norm_sig = normalize_with_type_parameters(
-                        normalize_groovy_signature, signature, node, source)
+                    norm_sig = _groovy_callable_hashed(node, source)
                     symbol = Symbol(
                         id=make_symbol_id("groovy", str(file_path), start_line, end_line, full_name, "constructor"),
                         name=full_name,
@@ -1128,6 +1184,12 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         node, source, owner, package, file_path, file_stable_id, run, analysis,
                     )
 
+            # A closure bound to a local (WI-rivin): ``def h = { -> 1 }``.
+            elif node.type == "variable_declarator" and _groovy_local_closure(node):
+                self._emit_groovy_local_closure(
+                    node, source, package, file_path, file_stable_id, run, analysis,
+                )
+
             # Function definition (def keyword at top level)
             elif node.type == "function_definition":
                 name_node = find_child_by_type(node, "identifier")
@@ -1141,8 +1203,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     modifiers = _extract_modifiers_groovy(node)
 
                     # Typed stable_id (spec §6 typed tier)
-                    norm_sig = normalize_with_type_parameters(
-                        normalize_groovy_signature, signature, node, source)
+                    norm_sig = _groovy_callable_hashed(node, source)
                     stable_id = make_typed_stable_id(
                         "function", norm_sig, visibility_from_modifiers(modifiers),
                         name=func_name, qualified_name=func_name,
@@ -1248,6 +1309,57 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
             analysis.node_for_symbol[symbol.id] = declarator
             analysis.symbol_by_name[full_name] = symbol
 
+    @staticmethod
+    def _emit_groovy_local_closure(
+        node: "tree_sitter.Node",
+        source: bytes,
+        package: str,
+        file_path: Path,
+        file_stable_id: str,
+        run: AnalysisRun,
+        analysis: FileAnalysis,
+    ) -> None:
+        """The ``function`` symbol of a closure bound to a local variable
+        (:func:`_groovy_local_closure`), named by the variable (``h``), as
+        JavaScript names an arrow function bound to a ``const``. Its typed
+        stable id hashes its name and :func:`_groovy_local_scope` (the
+        enclosing types, callables by name and signature, and closure-binding
+        locals), so the ``h`` of ``f(int)`` and the ``h`` of ``f(String)``
+        stay apart. The closure's parameters are not hashed: this grammar
+        reads typed closure parameters as a declaration and a call, and a
+        local is told apart from another by its name and scope alone."""
+        name_node = node.child_by_field_name("name")
+        if name_node is None:  # pragma: no cover - a declarator always names its variable
+            return
+        name = node_text(name_node, source)
+        start_line = node.start_point[0] + 1
+        end_line = node.end_point[0] + 1
+        symbol = Symbol(
+            id=make_symbol_id("groovy", str(file_path), start_line, end_line, name, "function"),
+            name=name,
+            kind="function",
+            language="groovy",
+            qualified_name=_groovy_member_qualified_name(package, node, source, name, file_path),
+            path=str(file_path),
+            span=Span(
+                start_line=start_line,
+                end_line=end_line,
+                start_col=node.start_point[1],
+                end_col=node.end_point[1],
+            ),
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            stable_id=make_typed_stable_id(
+                "function", "", "",
+                name=name, qualified_name=".".join((*_groovy_local_scope(node, source), name)),
+                file_stable_id=file_stable_id,
+            ),
+            cyclomatic_complexity=compute_cyclomatic_complexity(node, "groovy"),
+            line_span=end_line - start_line + 1,
+        )
+        analysis.symbols.append(symbol)
+        analysis.node_for_symbol[symbol.id] = node
+
     def get_import_aliases(
         self,
         tree: "tree_sitter.Tree",
@@ -1299,7 +1411,19 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
         # then narrowed by POSITION (``own_member``) and arity.
         methods_named: dict[str, list[Symbol]] = {}
         script_functions: dict[str, list[Symbol]] = {}
+        # Closures bound to locals (WI-rivin), by name: seen by a bare call
+        # in the scope they are declared in only (``local_closure``), never
+        # as the script's functions.
+        local_closures: dict[str, list[tuple["tree_sitter.Node", Symbol]]] = {}
+        for node in iter_tree(tree.root_node):
+            if node.type == "variable_declarator" and _groovy_local_closure(node):
+                closure_sym = symbol_declared_by(node, decl_index)
+                if closure_sym is not None:
+                    local_closures.setdefault(closure_sym.name, []).append((node, closure_sym))
+        closure_ids = {sym.id for found in local_closures.values() for _, sym in found}
         for sym in file_symbols:
+            if sym.id in closure_ids:
+                continue
             if sym.kind == "function" or (sym.kind == "method" and "." not in sym.name):
                 # Declared outside every type: a method of the script class
                 # (a method's name is ``Owner.m`` inside a type).
@@ -1369,7 +1493,26 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
             ]
             return last_fitting(inside, call)
 
-        def bind(caller: Symbol, target: Symbol, node: "tree_sitter.Node", construct: str) -> None:
+        def local_closure(call: "tree_sitter.Node", callee: str) -> Optional[Symbol]:
+            """The closure a bare ``callee(..)`` calls when a local of that
+            name holds one in scope: declared before the call in a block (or
+            closure, or script) that holds the call, the nearest such
+            declaration first. A local shadows a method of the same name."""
+            best: Optional[tuple["tree_sitter.Node", Symbol]] = None
+            for declarator, sym in local_closures.get(callee, ()):
+                home = declarator.parent.parent if declarator.parent is not None else None
+                if (
+                    home is not None and declarator.end_byte <= call.start_byte
+                    and home.start_byte <= call.start_byte < home.end_byte
+                    and (best is None or declarator.start_byte > best[0].start_byte)
+                ):
+                    best = (declarator, sym)
+            return best[1] if best is not None else None
+
+        def bind(
+            caller: Symbol, target: Symbol, node: "tree_sitter.Node", construct: str,
+            how: str = resolved_by.OWN_TYPE,
+        ) -> None:
             edges.append(Edge.create(
                 src=caller.id,
                 dst=target.id,
@@ -1379,7 +1522,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
                 meta={"call_construct": construct},
-                resolved_by=resolved_by.OWN_TYPE,
+                resolved_by=how,
             ))
 
         def report(
@@ -1407,12 +1550,18 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
             ))
 
         def bare_call(node: "tree_sitter.Node", callee: str, caller: Symbol) -> None:
-            """``m(..)`` with no receiver: the enclosing type's own method (or
-            the script's own function) when the file declares one that takes
+            """``m(..)`` with no receiver: a closure a local of that name holds
+            (:func:`local_closure`, ``lexical_scope``); else the enclosing
+            type's own method (or the script's own function) when the file
+            declares one that takes
             the call; else a stub with the enclosing type's simple name, for
             the hierarchy walk and, failing it, the function or statically
             imported member the name means from the file (the linker)."""
             if callee in _GROOVY_KEYWORDS:
+                return
+            closure = local_closure(node, callee)
+            if closure is not None:
+                bind(caller, closure, node, "function", resolved_by.LEXICAL_SCOPE)
                 return
             target = own_member(node, callee)
             if target is not None:

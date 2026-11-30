@@ -103,3 +103,75 @@ interface I { int LIMIT = 3 }
         retyped = field("3", "class A {\n  Integer name\n}\n")
         assert one.stable_id == moved.stable_id
         assert one.stable_id != retyped.stable_id
+
+
+class TestGroovyLocalClosures:
+    """A closure bound to a local variable (WI-rivin) is a ``function``."""
+
+    SOURCE = """class A {
+  void f(int a) {
+    def h = { -> g() }
+    h()
+  }
+  void f(String b) {
+    def h = { x -> x }
+    h(1)
+  }
+  void h() {}
+  void g() {
+    h()
+  }
+  def field = { -> 1 }
+}
+"""
+
+    def test_each_local_closure_is_a_function(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, self.SOURCE)
+        closures = [s for s in result.symbols if s.kind == "function"]
+        assert [(s.name, s.span.start_line) for s in closures] == [("h", 3), ("h", 7)]
+        assert {s.qualified_name for s in closures} == {"A.h"}
+        # The overloads' scopes keep the two apart: no tie.
+        assert len({s.stable_id for s in closures}) == 2
+        # Control: a field's closure is the field's.
+        assert "A.field" in _by(result, "field")
+
+    def test_a_bare_call_in_scope_calls_the_closure(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, self.SOURCE)
+        by_line = {(s.name, s.span.start_line): s for s in result.symbols}
+        calls = {(e.src, e.dst) for e in result.edges if e.edge_type == "calls"}
+        f_int, f_str = by_line[("A.f", 2)], by_line[("A.f", 6)]
+        h3, h7 = by_line[("h", 3)], by_line[("h", 7)]
+        method_h, g = by_line[("A.h", 10)], by_line[("A.g", 11)]
+        assert (f_int.id, h3.id) in calls
+        assert (f_str.id, h7.id) in calls
+        # The closure's own calls have it for caller.
+        assert (h3.id, g.id) in calls
+        # Control: out of the closure's scope, ``h()`` is the method.
+        assert (g.id, method_h.id) in calls
+        assert (g.id, h3.id) not in calls
+
+    def test_closure_id_does_not_move_with_its_line(self, tmp_path: Path) -> None:
+        def closure(sub: str, text: str):
+            (tmp_path / sub).mkdir()
+            return next(s for s in _symbols(tmp_path / sub, text).symbols if s.kind == "function")
+        one = closure("1", "class A {\n  void f() {\n    def h = { -> 1 }\n  }\n}\n")
+        two = closure("2", "class A {\n  void f() {\n\n    def h = { -> 1 }\n  }\n}\n")
+        other = closure("3", "class A {\n  void f(int a) {\n    def h = { -> 1 }\n  }\n}\n")
+        assert one.stable_id == two.stable_id
+        assert one.stable_id != other.stable_id
+
+    def test_a_closure_inside_a_closure_hashes_the_outer_local(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, """class A {
+  void f() {
+    def p = {
+      def inner = { -> 1 }
+    }
+    def q = {
+      def inner = { -> 1 }
+    }
+  }
+}
+""")
+        inner = [s for s in result.symbols if s.name == "inner"]
+        assert len(inner) == 2
+        assert inner[0].stable_id != inner[1].stable_id
