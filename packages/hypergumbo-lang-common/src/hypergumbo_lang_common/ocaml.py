@@ -107,6 +107,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
+    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -411,6 +412,10 @@ def _extract_symbols_from_tree(
                 if name:
                     add_symbol(node, ".".join([*_ocaml_module_chain(node, source), name]), "module")
 
+    # Two same-name declarations on one line are two symbols with one
+    # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+    # before the edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 

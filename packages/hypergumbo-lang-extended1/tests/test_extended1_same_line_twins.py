@@ -2,6 +2,7 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/d_lang.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -43,6 +44,11 @@ _CASES = [
      "program P;\nprocedure A; begin end;\nprocedure B; begin end;\n"
      "procedure F; begin A; end;\nprocedure F(x: Integer); begin B; end;\nbegin end.\n",
      [("F", "function", 4, {"A"}, {"B"})]),
+    # Redefinition on one line: legal, the later one wins at run time.
+    ("tcl", "analyze_tcl", "a.tcl",
+     "proc a {} {}\nproc b {} {}\nproc f {} { a }; proc f {} { b }\n",
+     "proc a {} {}\nproc b {} {}\nproc f {} { a }\nproc f {} { b }\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
 ]
 
 

@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/julia.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/clojure.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/graphql.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/matlab.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/ocaml.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/r_lang.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
-declarations on one line (two methods of one Julia function) held ONE id: the
-validator reported it as held by two nodes and an edge could not tell them
-apart (WI-jizus). The analyzer runs ``distinguish_same_line_ids`` over a
-file's symbols before its edge pass: the first keeps the plain id, a later
-twin carries ``@<its start column>`` (ADR-0036 Ruling 1 as amended). The same
-checks as the mainstream package's ``test_same_line_twins.py``: ids, each
-twin's own calls, and a control on separate lines whose ids stay plain and
-whose stable ids, shape ids and docstrings equal the twins'.
+declarations on one line (two methods of one Julia function, a definition
+repeated on one line) held ONE id: the validator reported it as held by two
+nodes and an edge could not tell them apart (WI-jizus). Each analyzer runs
+``distinguish_same_line_ids`` over a file's symbols before its edge pass:
+the first keeps the plain id, a later twin carries ``@<its start column>``
+(ADR-0036 Ruling 1 as amended). The same checks as the mainstream package's
+``test_same_line_twins.py``: ids, each twin's own calls, and a control on
+separate lines whose ids stay plain and whose stable ids, shape ids and
+docstrings equal the twins'.
 """
 from __future__ import annotations
 
@@ -31,6 +37,28 @@ _CASES = [
      # call to ``f``, resolved by name to the last method (as ``a() = 1``
      # gives ``a`` -> ``a``); that is not a node-id question.
      [("f", "function", 3, {"a", "f@12"}, {"b", "f@12"})]),
+    # Redefinition on one line: legal, the later one wins at run time; each is
+    # still a declaration with its own body.
+    ("clojure", "analyze_clojure", "a.clj",
+     "(defn a [] 1)\n(defn b [] 2)\n(defn f [] (a)) (defn f [] (b))\n",
+     "(defn a [] 1)\n(defn b [] 2)\n(defn f [] (a))\n(defn f [] (b))\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("graphql", "analyze_graphql_files", "a.graphql",
+     "type A {a: Int} type A {b: Int}\n",
+     "type A {a: Int}\ntype A {b: Int}\n",
+     [("A", "type", 1, set(), set())]),
+    ("matlab", "analyze_matlab", "a.m",
+     "function y = f(x), y = a(x); end, function y = f(x), y = b(x); end\n",
+     "function y = f(x), y = a(x); end\nfunction y = f(x), y = b(x); end\n",
+     [("f", "function", 1, {"a"}, {"b"})]),
+    ("ocaml", "analyze_ocaml", "a.ml",
+     "let a x = x\nlet b x = x\nlet f x = a x let f x = b x\n",
+     "let a x = x\nlet b x = x\nlet f x = a x\nlet f x = b x\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("r_lang", "analyze_r_files", "a.R",
+     "a <- function() 1\nb <- function() 2\nf <- function() a(); f <- function() b()\n",
+     "a <- function() 1\nb <- function() 2\nf <- function() a()\nf <- function() b()\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
 ]
 
 

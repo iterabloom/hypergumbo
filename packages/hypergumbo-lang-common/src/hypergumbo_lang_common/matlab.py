@@ -42,12 +42,16 @@ from typing import ClassVar, Iterator, Optional, TYPE_CHECKING
 
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
 from hypergumbo_core.ir import new_execution_id
-from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
-    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, make_symbol_id,
-    populate_docstrings_from_tree,
+    AnalysisResult, SymbolsAt, TreeSitterAnalyzer, ancestor_labels, make_symbol_id,
+    distinguish_same_line_ids, enclosing_declared_symbol,
+    populate_docstrings_from_tree, symbols_at,
 )
+
+#: The declarations a MATLAB call is anchored on.
+_FUNCTION_NODES = frozenset({"function_definition"})
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -233,48 +237,24 @@ def _extract_symbols_recursive(
         _extract_symbols_recursive(child, path, repo_root, symbols, run_id, analyzer, class_name)
 
 
-def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
-) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
-    current = node.parent
-    class_name = None
-    func_name = None
-    func_node = None
-    # Walk all the way up to find both function and class context
-    while current is not None:
-        if current.type == "class_definition":
-            if class_name is None:
-                class_name = _get_identifier(current)
-        if current.type == "function_definition":
-            if func_name is None:  # Capture innermost function
-                func_name = _get_identifier(current)
-                func_node = current
-        current = current.parent
-
-    if func_name and func_node:
-        qualified_name = f"{class_name}.{func_name}" if class_name else func_name
-        kind = "method" if class_name else "function"
-        return make_symbol_id(
-            "matlab", str(path.relative_to(repo_root)),
-            func_node.start_point[0] + 1, func_node.end_point[0] + 1,
-            qualified_name, kind,
-        )
-    return None  # pragma: no cover
-
-
 def _extract_edges_recursive(
     node: "tree_sitter.Node",
-    path: Path,
-    repo_root: Path,
+    functions_at: SymbolsAt,
     edges: list[Edge],
     symbol_registry: dict[str, str],
     run_id: str,
 ) -> None:
-    """Extract edges from a syntax tree node recursively."""
+    """Extract edges from a syntax tree node recursively.
+
+    A call's caller is the innermost enclosing function that has a symbol, found
+    by the declaration's POSITION (``functions_at``, :func:`symbols_at` over the
+    file's symbols), so two functions of one name on one line each anchor
+    their own calls.
+    """
     if node.type == "function_call":
-        caller_id = _find_enclosing_function(node, path, repo_root)
-        if caller_id:
+        caller = enclosing_declared_symbol(node, functions_at, _FUNCTION_NODES)
+        if caller is not None:
+            caller_id = caller.id
             callee_name = _get_identifier(node)
 
             if callee_name:
@@ -304,7 +284,7 @@ def _extract_edges_recursive(
 
     # Recursively process children
     for child in node.children:
-        _extract_edges_recursive(child, path, repo_root, edges, symbol_registry, run_id)
+        _extract_edges_recursive(child, functions_at, edges, symbol_registry, run_id)
 
 
 class MatlabAnalyzer(TreeSitterAnalyzer):
@@ -354,6 +334,10 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(content)
                 before = len(symbols)
                 _extract_symbols_recursive(tree.root_node, path, repo_root, symbols, run_id, self)
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
             except Exception:  # pragma: no cover
                 pass
@@ -368,7 +352,9 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_edges_recursive(
-                    tree.root_node, path, repo_root, edges, symbol_registry, run_id
+                    tree.root_node,
+                    symbols_at(symbols, str(path.relative_to(repo_root))),
+                    edges, symbol_registry, run_id,
                 )
             except Exception:  # pragma: no cover
                 pass
