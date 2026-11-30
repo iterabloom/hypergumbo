@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from _swift_linked import analyze_and_link
+from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 from hypergumbo_lang_mainstream.swift import _swift_unescaped
 
 SOURCE = (
@@ -117,3 +118,54 @@ class TestCallsReachThem:
         assert inits[0].meta["arg_labels"] == ["default"]
         dsts = _calls(result, by_name["build"][0].id)
         assert dsts == [inits[0].id], dsts
+
+
+def _ids(tmp_path: Path, tag: str, source: str) -> dict[str, list[str | None]]:
+    root = tmp_path / tag
+    root.mkdir()
+    (root / "a.swift").write_text(source)
+    out: dict[str, list[str | None]] = {}
+    for sym in analyze_and_link(root).symbols:
+        out.setdefault(sym.name, []).append(sym.stable_id)
+    return out
+
+
+class TestTheStableIdHashesTheName:
+    """Scheme v21: the hash reads the name without backquotes, in the symbol's
+    own slot and in the scope labels of what it encloses."""
+
+    QUOTED = (
+        "struct `T` {\n"
+        "    func `run`() { func h() {} }\n"
+        "    var `count`: Int { func k() -> Int { 0 }; return k() }\n"
+        "    let `store`: Int = 0\n"
+        "    subscript(`default` k: Int) -> Int { k }\n"
+        "}\n"
+        "enum E { case `foo` }\n"
+        "protocol P { func `go`() }\n"
+    )
+    PLAIN = (
+        "struct T {\n"
+        "    func run() { func h() {} }\n"
+        "    var count: Int { func k() -> Int { 0 }; return k() }\n"
+        "    let store: Int = 0\n"
+        "    subscript(default k: Int) -> Int { k }\n"
+        "}\n"
+        "enum E { case foo }\n"
+        "protocol P { func go() }\n"
+    )
+
+    def test_quoted_and_plain_spellings_hash_alike(self, tmp_path: Path) -> None:
+        quoted = _ids(tmp_path, "q", self.QUOTED)
+        plain = _ids(tmp_path, "p", self.PLAIN)
+        names = [
+            "T", "T.run", "T.h", "T.count", "T.k", "T.store", "T.subscript(default:)", "E.foo", "P.go",
+        ]
+        for name in names:
+            assert name in quoted and name in plain, (name, sorted(quoted), sorted(plain))
+            assert quoted[name] == plain[name], name
+
+    def test_an_unquoted_name_hashes_what_it_did(self, tmp_path: Path) -> None:
+        """Control: the probe's ``struct T { func run() {} }`` at ``a.swift``."""
+        ids = _ids(tmp_path, "c", "struct T { func run() {} }\n")
+        assert ids["T.run"] == [f"{STABLE_ID_PREFIX}71cc4fe4f6eab95c"]

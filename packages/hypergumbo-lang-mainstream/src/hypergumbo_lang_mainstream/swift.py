@@ -59,7 +59,10 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   ``SwiftAnalyzer.parse_source`` parses a copy with every inner ``$`` spelled
   ``_`` (``_swift_parse_bytes``, one byte for one) and names are read from
   the real bytes. Until scheme v16 ``func _$foo`` was emitted as ``_`` and a
-  call ``_$foo()`` called ``_``
+  call ``_$foo()`` called ``_``. A backquoted name is read without its
+  backquotes (``_swift_name``: ``func \\`default\\`()`` is ``S.default``,
+  reached by ``self.default()``); a raw identifier that is no identifier
+  without them keeps them. Until scheme v21 the stable id hashed them
 - Initialisers (``constructor``, ``Type.init``, with ``meta["arg_labels"]`` and
   ``meta["parameters"]``) and deinitialisers (``method``, ``Type.deinit``)
 - Enum cases and protocol requirements as ``field`` / member symbols
@@ -714,7 +717,7 @@ def _swift_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
         if node.type in ("class_declaration", "protocol_declaration", "typealias_declaration"):
             name = node.child_by_field_name("name")
             if name is not None and name.type == "type_identifier":
-                declared.add(node_text(name, source))
+                declared.add(_swift_name(name, source))
     defaults: dict[str, str] = {}
     if b"Swift." in source:  # a declared ``Swift`` keeps its chains (``resolve``)
         text = source.decode("utf-8", errors="replace")
@@ -748,7 +751,12 @@ def _swift_name(node: "tree_sitter.Node", source: bytes) -> str:
     Every place that compares a declared name with a used one -- a symbol's
     name and its owner's, a call's callee and receiver, a local binding and
     its use, a reference -- reads names through here, so the two sides agree
-    whatever either writes.
+    whatever either writes. Since scheme v21 the stable id hashes the name
+    read here too, in a symbol's own ``name`` slot and in the scope labels of
+    what it encloses (a type, a callable, a property, a subscript's argument
+    labels, the file's declared type names): ``func \\`run\\`()`` and ``func
+    run()`` are one function, and adding backquotes that are not needed
+    moved its id until then.
     """
     return _swift_unescaped(node_text(node, source))
 
@@ -781,13 +789,13 @@ def _recover_class_from_error_node(
             keyword_kind = child.type
             continue
         if keyword_kind and child.type == "simple_identifier":
-            name = node_text(child, source)
+            name = _swift_name(child, source)
             if name:
                 return (name, keyword_kind)
             return None
         # type_identifier also works (some grammar versions)
         if keyword_kind and child.type == "type_identifier":
-            name = node_text(child, source)
+            name = _swift_name(child, source)
             if name:
                 return (name, keyword_kind)
             return None
@@ -829,7 +837,7 @@ def _subscript_name(node: "tree_sitter.Node", source: bytes) -> str:
         if child.type == "parameter":
             id_node = find_child_by_type(child, "simple_identifier")
             if id_node:
-                labels.append(node_text(id_node, source) + ":")
+                labels.append(_swift_name(id_node, source) + ":")
     if labels:
         return f"subscript({''.join(labels)})"
     return "subscript()"  # pragma: no cover - subscripts always have params
@@ -1052,7 +1060,7 @@ def _swift_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
         name = _subscript_name(node, source)
     else:
         name_node = node.child_by_field_name("name")
-        name = node_text(name_node, source) if name_node is not None else ""
+        name = _swift_name(name_node, source) if name_node is not None else ""
     hashed, decorators = _swift_callable_hashed(node, source)
     text = layout_free(hashed or "", separators=True)
     label = name if text in ("", "()") else name + text
@@ -1075,7 +1083,7 @@ def _swift_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     if id_node is None:
         return None
     decorators = _swift_member_decorators(node)
-    name = node_text(id_node, source)
+    name = _swift_name(id_node, source)
     return f"{decorators} {name}" if decorators else name
 
 
@@ -1129,7 +1137,7 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             return None
         name_node = n.child_by_field_name("name")
         name = (
-            canonical_type_names(node_text(name_node, source))
+            canonical_type_names(_swift_name(name_node, source))
             if name_node is not None else None
         )
         clause = canonical_type_names(_swift_extension_clause(n, source) or "")
@@ -2084,9 +2092,6 @@ def _extract_parsed_symbols(
 
             if name_node:
                 func_name = _swift_name(name_node, source)
-                # WI-balib: the stable id hashes the name as written (with
-                # its backquotes) until the scheme moves it.
-                hashed_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
                 if enclosing_type:
                     full_name = f"{enclosing_type}.{func_name}"
@@ -2118,7 +2123,7 @@ def _extract_parsed_symbols(
                 stable_id = make_typed_stable_id(
                     kind, norm_sig, visibility_from_modifiers(modifiers),
                     decorators=decorators,
-                    name=hashed_name, qualified_name=_swift_chain(node, source, hashed_name),
+                    name=func_name, qualified_name=_swift_chain(node, source, func_name),
                     file_stable_id=file_stable_id,
                     is_async=declares_async(node),
                 ) if norm_sig else None
@@ -2186,7 +2191,6 @@ def _extract_parsed_symbols(
 
             if name_node:
                 type_name = _swift_name(name_node, source)
-                hashed_name = node_text(name_node, source)  # WI-balib: as written
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2212,7 +2216,7 @@ def _extract_parsed_symbols(
                     # INV-fabih: the table formula over the enclosing scopes
                     # (the backstop's own value for a top-level type).
                     stable_id=scoped_table_stable_id(
-                        kind=kind, lang="swift", path=file_path, name=hashed_name,
+                        kind=kind, lang="swift", path=file_path, name=type_name,
                         scope=_swift_scope(node, source),
                     ),
                     meta=meta,
@@ -2230,7 +2234,6 @@ def _extract_parsed_symbols(
 
             if name_node:
                 type_name = _swift_name(name_node, source)
-                hashed_name = node_text(name_node, source)  # WI-balib: as written
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2254,7 +2257,7 @@ def _extract_parsed_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     stable_id=scoped_table_stable_id(
-                        kind="protocol", lang="swift", path=file_path, name=hashed_name,
+                        kind="protocol", lang="swift", path=file_path, name=type_name,
                         scope=_swift_scope(node, source),
                     ),
                     meta=meta,
@@ -2273,8 +2276,7 @@ def _extract_parsed_symbols(
         elif node.type == "ERROR":
             recovered = _recover_class_from_error_node(node, source)
             if recovered:
-                hashed_name, kind = recovered  # WI-balib: hashed as written
-                type_name = _swift_unescaped(hashed_name)
+                type_name, kind = recovered
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2294,7 +2296,7 @@ def _extract_parsed_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     stable_id=scoped_table_stable_id(
-                        kind=kind, lang="swift", path=file_path, name=hashed_name,
+                        kind=kind, lang="swift", path=file_path, name=type_name,
                         scope=_swift_scope(node, source),
                     ),
                     line_span=end_line - start_line + 1,
@@ -2325,7 +2327,6 @@ def _extract_parsed_symbols(
                     if child.type != "simple_identifier":
                         continue
                     case_name = _swift_name(child, source)
-                    hashed_name = node_text(child, source)  # WI-balib: as written
                     full_name = f"{enclosing_type}.{case_name}"
                     qualified = _make_swift_qualified_name(
                         type_ancestors, case_name,
@@ -2351,8 +2352,8 @@ def _extract_parsed_symbols(
                         stable_id=make_typed_stable_id(
                             "field", "",
                             visibility_from_modifiers(modifiers),
-                            name=hashed_name,
-                            qualified_name=_swift_chain(node, source, hashed_name),
+                            name=case_name,
+                            qualified_name=_swift_chain(node, source, case_name),
                             file_stable_id=file_stable_id,
                         ),
                         line_span=end_line - start_line + 1,
@@ -2383,7 +2384,6 @@ def _extract_parsed_symbols(
             enclosing_type = _get_enclosing_type(node, source)
             if id_node is not None and enclosing_type:
                 member_name = _swift_name(id_node, source)
-                hashed_name = node_text(id_node, source)  # WI-balib: as written
                 full_name = f"{enclosing_type}.{member_name}"
                 kind = "method" if is_function else "property"
                 start_line = node.start_point[0] + 1
@@ -2427,8 +2427,8 @@ def _extract_parsed_symbols(
                             signature or "", declaration=is_function)),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
-                        name=hashed_name,
-                        qualified_name=_swift_chain(node, source, hashed_name),
+                        name=member_name,
+                        qualified_name=_swift_chain(node, source, member_name),
                         file_stable_id=file_stable_id,
                         # WI-lijuv: ``func f()`` and ``func f() async`` are
                         # two requirements, as two such methods are.
@@ -2450,7 +2450,6 @@ def _extract_parsed_symbols(
                 id_node = find_child_by_type(pat, "simple_identifier")
                 if id_node:
                     prop_name = _swift_name(id_node, source)
-                    hashed_name = node_text(id_node, source)  # WI-balib: as written
                     enclosing_type = _get_enclosing_type(node, source)
                     full_name = f"{enclosing_type}.{prop_name}" if enclosing_type else prop_name
 
@@ -2489,8 +2488,8 @@ def _extract_parsed_symbols(
                                 signature or "", declaration=True)),
                             visibility_from_modifiers(modifiers),
                             decorators=_swift_member_decorators(node),
-                            name=hashed_name,
-                            qualified_name=_swift_chain(node, source, hashed_name),
+                            name=prop_name,
+                            qualified_name=_swift_chain(node, source, prop_name),
                             file_stable_id=file_stable_id,
                         ),
                         line_span=end_line - start_line + 1,
@@ -2525,7 +2524,6 @@ def _extract_parsed_symbols(
             )
             if id_node is not None and (enclosing_type or is_top_level):
                 prop_name = _swift_name(id_node, source)
-                hashed_name = node_text(id_node, source)  # WI-balib: as written
                 if enclosing_type:
                     kind = "field"
                     full_name = f"{enclosing_type}.{prop_name}"
@@ -2570,8 +2568,8 @@ def _extract_parsed_symbols(
                         kind, canonical_type_names(_swift_without_function_type_names(prop_type or "")),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
-                        name=hashed_name,
-                        qualified_name=_swift_chain(node, source, hashed_name),
+                        name=prop_name,
+                        qualified_name=_swift_chain(node, source, prop_name),
                         file_stable_id=file_stable_id,
                     ),
                     line_span=end_line - start_line + 1,
