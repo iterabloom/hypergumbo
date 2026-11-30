@@ -2935,7 +2935,10 @@ def python_callable_stable_id(
             name=name, qualified_name=qualified_name,
             is_async=isinstance(node, ast.AsyncFunctionDef),
         )
-    return _compute_stable_id(
+    # Defensive since scheme v21: the hashed text is never cut, so it always
+    # has its closing paren and normalizes (WI-gikif); until then a signature
+    # past 60 characters took this untyped tier.
+    return _compute_stable_id(  # pragma: no cover
         node, containing_stable_id=containing_stable_id,
         name=name, qualified_name=qualified_name,
     )
@@ -3004,7 +3007,7 @@ def python_callable_label(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     decorators get one label: nothing they declare tells them apart.
     """
     norm_sig, decorators = _python_callable_hashed(node)
-    if norm_sig is None:
+    if norm_sig is None:  # pragma: no cover - defensive, as in python_callable_stable_id
         count, flags = _python_untyped_arity(node)
         label = f"{node.name} {count}:{flags}"
     else:
