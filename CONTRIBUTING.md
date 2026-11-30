@@ -379,6 +379,8 @@ FORGEJO_USER=your_username
 FORGEJO_TOKEN=your_token_here
 ```
 
+If a token ever lands in a transcript or log, rotate it: see [docs/sops/TOKEN_ROTATION_SOP.md](docs/sops/TOKEN_ROTATION_SOP.md).
+
 **Prerequisites:**
 - Must be on a feature branch (not `main` or `dev`)
 - Branch must have commits ahead of `dev`
