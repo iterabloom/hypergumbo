@@ -27,8 +27,11 @@ Why This Design
 Assembly-Specific Considerations
 -------------------------------
 - Labels are the primary symbols (no function keyword in assembly)
-- .global directives (which mark exported symbols in assembly) are not parsed;
-  all labels are treated uniformly and none is flagged as exported.
+- Export directives (NASM ``global``, GAS ``.globl`` / ``.global``, x86inc's
+  ``cglobal``) mark the labels of this file they name ``is_exported`` (public
+  API; the dead-code view seeds it), never a hashed input. ``extern`` and a
+  label no directive names leave the field unobserved (``None``): a project
+  macro may export it (``_exported_names``).
 - Call targets may be external (libc functions, syscalls)
 - Indirect calls through CPU registers (e.g. `call rax`) are skipped via the
   `_REGISTER_NAMES` set, since registers aren't function names and would
@@ -151,11 +154,12 @@ _CPU_SUFFIX_MACROS = frozenset({
 
 
 def _macro_operands(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, list[str]]]:
-    """``(macro word, comma-separated operand texts)`` of an instruction line.
+    """``(macro word, comma-separated operand texts)`` of an instruction line
+    (or a ``meta`` directive line: ``.globl a, b``, its word the directive).
 
     Read as text after the word: the grammar reads ``bar_%1`` as two operands
     and wraps commas of a macro's parameter list in ``ERROR`` nodes."""
-    word = find_child_by_type(node, "word")
+    word = find_child_by_type(node, "word") or find_child_by_type(node, "meta_ident")
     if word is None:
         return None  # pragma: no cover - the grammar gives an instruction its word
     operands = source[word.end_byte:node.end_byte].decode("utf-8", errors="replace")
@@ -205,6 +209,36 @@ def _find_enclosing_label(
         else:
             break
     return function or result
+
+
+#: Directives that make a label linkable from other object files: NASM's
+#: ``global`` (case-insensitive, as NASM's directives are), GAS's ``.globl`` /
+#: ``.global``. x86inc's ``cglobal`` expands to ``global name`` then ``name:``
+#: (x86inc.asm:820-848), so a cglobal function is exported too (``_labels``).
+#: ``extern`` imports and exports nothing.
+_EXPORT_DIRECTIVES = frozenset({"global", ".globl", ".global"})
+
+
+def _exported_names(tree: "tree_sitter.Tree", source: bytes) -> frozenset[str]:
+    """The names this file's export directives list.
+
+    Each operand of ``global a, b:function hidden`` / ``.globl a`` up to a
+    ``:`` (NASM's symbol type and visibility) or a space. A name the file
+    does not define as a label is marked nowhere: the caller only looks up
+    the labels it emits. (WI-nuhor-kozas)
+    """
+    names: set[str] = set()
+    for node in iter_tree(tree.root_node):
+        if node.type not in ("instruction", "meta"):
+            continue
+        read = _macro_operands(node, source)
+        if read is None or read[0].lower() not in _EXPORT_DIRECTIVES:
+            continue
+        for operand in read[1]:
+            name = operand.split(":", 1)[0].strip()
+            if name:
+                names.add(name.split()[0])
+    return frozenset(names)
 
 
 def _labels(
@@ -299,6 +333,7 @@ class AsmAnalyzer(TreeSitterAnalyzer):
         # analyzers leave containing_stable_id empty and carry scope only in
         # qualified_name). Additive — this analyzer passes no containing today.
         file_stable_id = self._file_anchor(rel_path)
+        exported = _exported_names(tree, source)
 
         for node, label_name, kind, owner in _labels(tree, source):
             start_line = node.start_point[0] + 1
@@ -331,6 +366,15 @@ class AsmAnalyzer(TreeSitterAnalyzer):
                     if kind == "function" else None
                 ),
                 line_span=(end_line - start_line + 1) if kind == "function" else None,
+                # An export directive (or a ``cglobal`` line, whose expansion
+                # is one) makes the label linkable: public API, a seed of the
+                # dead-code view. Not a stable-id input (the id above reads
+                # kind, name and owner only). No directive is no observation
+                # (INV-kubup): a project macro may export it.
+                is_exported=(
+                    True if node.type == "instruction" or label_name in exported
+                    else None
+                ),
             )
             analysis.symbols.append(sym)
             analysis.node_for_symbol[sym.id] = node
