@@ -47,7 +47,10 @@ has a separator belongs to Phase 1 and Phase 1.5 skips it.
 For every symbol whose ``name`` has no separator, and every dotted name
 that no earlier phase and no edge already in the graph placed, checks if
 any container symbol in the same file has a span that fully encloses it,
-and prefers the tightest (smallest span) enclosing container. Because
+and prefers the tightest (smallest span) enclosing container. Enclosure is
+by lines; only two spans on the very same lines are told apart by columns
+(``_span_holds``: in ``typedef struct s {...} t;`` the struct is inside the
+typedef, not the reverse). Because
 ``file`` is a container kind, this is also what roots a file's top-level
 functions, variables and classes at its ``kind="file"`` anchor. A file node
 encloses every line of its path whatever span its producer recorded (the
@@ -171,10 +174,20 @@ CONTAINABLE_KINDS = frozenset(
     # file. None of these kinds is callable, so dead-code-maybe counts none
     # of them; a ``contains`` edge only lets a walk that reaches one of them
     # reach its container (the reachability note above). (WI-supar)
+    #
+    # ``type_alias`` (Rust, Gleam, PureScript; Elm's ``type alias``),
+    # ``typedef`` (C, Thrift) and ``alias`` (bash, fish, just) bind a name to
+    # something declared elsewhere, as ``variable`` and ``const`` do, and are
+    # members of their file, module or owner the same way, by the same three
+    # phases. Without them no symbol of the three kinds, in any language, had
+    # a ``contains`` edge while the struct or function beside it did. None is
+    # callable or type-like, so no reachability hop leads from one; a walk
+    # that reaches one reaches its container (the note above). (WI-rirab)
     {
         "method", "getter", "setter", "message", "function", "variable", "const",
         "field", "subscript", "constructor",
         "directive", "slot", "prop", "event", "block", "style_block",
+        "type_alias", "typedef", "alias",
     }
 )
 
@@ -289,6 +302,29 @@ def _find_parent(
 
     # No language info: fall back to first (backward compat)
     return candidates[0]
+
+
+def _span_holds(container: Span, member: Span) -> bool:
+    """Whether ``container`` holds ``member`` for Phase 2.
+
+    :meth:`Span.encloses` (lines), except that two spans on the SAME lines
+    are told apart by their columns: a container whose line span equals
+    the member's holds it only if its columns enclose the member's. C's
+    ``typedef struct point { ... } point_t;`` gives the struct and the
+    typedef one line span, and the struct is the one nested inside (it
+    starts after ``typedef``, ends before ``point_t``), so the typedef is
+    the file's, not the struct's. Line granularity everywhere else is
+    unchanged (WI-rirab).
+    """
+    if not container.encloses(member):
+        return False
+    same_lines = (container.start_line, container.end_line) == (
+        member.start_line, member.end_line,
+    )
+    return not same_lines or (
+        container.start_col <= member.start_col
+        and member.end_col <= container.end_col
+    )
 
 
 def _may_be_contained(sym: Symbol) -> bool:
@@ -489,10 +525,7 @@ def link_containment(ctx: LinkerContext) -> LinkerResult:
             if container.id == sym.id:
                 continue
             assert container.span is not None  # guaranteed by filter above
-            if (
-                container.span.start_line <= sym.span.start_line
-                and sym.span.end_line <= container.span.end_line
-            ):
+            if _span_holds(container.span, sym.span):
                 span_size: float = container.span.end_line - container.span.start_line
             elif is_file_pseudo_symbol(container):
                 # A file node encloses every line of its file, whatever span
