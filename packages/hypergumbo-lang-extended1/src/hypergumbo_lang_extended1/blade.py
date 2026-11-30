@@ -65,8 +65,21 @@ Why This Design
   of the file. ``@yield('inner')`` in ``@section('a')`` and in
   ``@section('b')`` are two identities, and deleting the first section
   moves nothing. The same name twice in one block is a same-scope tie,
-  which the per-file split pass orders. Control-flow directives (``@if``,
-  ``@foreach``, ...), ``@slot``, ``@push`` and ``@once`` are not scopes
+  which the per-file split pass orders. A control-flow directive opens a
+  scope too (WI-tadam), labelled by its arm's keyword only, never its
+  condition: ``@if``, ``@elseif``, ``@else`` (and the ``@unless``,
+  ``@isset``, ``@empty``, ``@auth``, ``@guest``, ``@env``,
+  ``@production``, ``@hasSection``, ``@sectionMissing``, ``@can`` /
+  ``@cannot`` / ``@canany``, ``@error`` and ``@session`` conditionals with
+  their ``@else...`` arms), ``@switch`` with its ``@case`` / ``@default``
+  arms, and the ``@for``, ``@foreach``, ``@forelse`` (its bare ``@empty``
+  arm) and ``@while`` loops. An arm replaces the label of the block it
+  continues, so ``@yield('x')`` under ``@if`` and under ``@else`` are two
+  identities; two arms of one keyword (two ``@if`` blocks, two ``@case``
+  arms) still tie. Every conditional closer ends the innermost open
+  conditional (Blade compiles each to PHP's ``endif``). ``@slot``,
+  ``@push`` and ``@once`` are not scopes, and directive names are read
+  case-sensitively
 """
 from __future__ import annotations
 
@@ -97,9 +110,34 @@ _UNCOMPILED_RE = re.compile(
 _UNCOMPILED_END = {"{{--": "--}}", "@verbatim": "@endverbatim", "@php": "@endphp"}
 #: The directives that name a symbol or an edge
 _NAMED = frozenset({"section", "yield", "extends", "component"})
+#: The conditional directives. Each opens an ``if`` block that any
+#: conditional closer ends: Blade compiles every one of them to PHP's
+#: ``endif``, so ``@auth ... @endif`` is a template it accepts.
+_CONDITIONALS = frozenset({
+    "if", "unless", "isset", "empty", "auth", "guest", "env", "production",
+    "hasSection", "sectionMissing", "can", "cannot", "canany", "error", "session",
+})
+#: The directive that opens each control-flow block, by the block it opens.
+_FLOW_OPENS = {
+    **dict.fromkeys(_CONDITIONALS, "if"),
+    "switch": "switch", "for": "for", "foreach": "foreach", "forelse": "forelse",
+    "while": "while",
+}
+#: The directives that start another arm of an open block, by its kind
+#: (a bare ``@empty`` is the arm of a ``@forelse``; with arguments it opens
+#: a conditional).
+_FLOW_ARMS = {
+    "elseif": "if", "else": "if", "elseauth": "if", "elseguest": "if",
+    "elsecan": "if", "elsecannot": "if", "elsecanany": "if",
+    "case": "switch", "default": "switch", "empty": "forelse",
+}
 #: Which open block each closer ends.
 _CLOSES = {"endcomponent": "component", "endsection": "section", "stop": "section",
-           "show": "section", "overwrite": "section", "append": "section"}
+           "show": "section", "overwrite": "section", "append": "section",
+           **{f"end{name.lower()}": "if" for name in _CONDITIONALS
+              if name not in ("hasSection", "sectionMissing")},
+           "endswitch": "switch", "endfor": "for", "endforeach": "foreach",
+           "endforelse": "forelse", "endwhile": "while"}
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
 
 
@@ -181,6 +219,34 @@ def _directives(content: str) -> Iterator[tuple[str, list[str] | None, int, int]
             yield name, None, m.start(), m.end()
         elif name in _NAMED and parsed is not None:
             yield name, parsed[0], m.start(), parsed[1]
+        elif (name in _FLOW_OPENS or name in _FLOW_ARMS) and (paren is None) == (parsed is None):
+            yield name, parsed[0] if parsed else None, m.start(), pos
+
+
+def _flow(directive: str, args: list[str] | None) -> tuple[str, bool] | None:
+    """``(block kind, is an arm)`` for a control-flow directive, None for
+    any other: ``@if(...)`` opens an ``if`` block, ``@else`` starts an arm
+    of the innermost one; a bare ``@empty`` is an arm of a ``@forelse``,
+    ``@empty(...)`` a conditional."""
+    if directive == "empty":
+        return ("if", False) if args is not None else ("forelse", True)
+    if directive in _FLOW_OPENS:
+        return _FLOW_OPENS[directive], False
+    if directive in _FLOW_ARMS:
+        return _FLOW_ARMS[directive], True
+    return None
+
+
+def _close(open_blocks: list[tuple[str, str | None]], kind: str, arm: str | None = None) -> None:
+    """End the innermost open block of ``kind`` and what it holds; with
+    ``arm``, keep that block open, labelled by the arm. Nothing happens
+    when no block of ``kind`` is open."""
+    for i in range(len(open_blocks) - 1, -1, -1):
+        if open_blocks[i][0] == kind:
+            del open_blocks[i if arm is None else i + 1:]
+            if arm is not None:
+                open_blocks[i] = (kind, arm)
+            return
 
 
 def _make_symbol_id(path: str, line: int, name: str, kind: str) -> NodeId:
@@ -225,12 +291,19 @@ def analyze_blade(
         open_blocks: list[tuple[str, str | None]] = []
 
         for directive, args, start, end in _directives(content):
-            if args is None:
-                kind = _CLOSES[directive]
-                for i in range(len(open_blocks) - 1, -1, -1):
-                    if open_blocks[i][0] == kind:
-                        del open_blocks[i:]
-                        break
+            if directive in _CLOSES:
+                _close(open_blocks, _CLOSES[directive])
+                continue
+            flow = _flow(directive, args)
+            if flow is not None:
+                # A control-flow block is labelled by its arm's keyword
+                # only, never its condition (decision C1's rule).
+                if flow[1]:
+                    _close(open_blocks, flow[0], arm=f"@{directive}")
+                else:
+                    open_blocks.append((flow[0], f"@{directive}"))
+                continue
+            if args is None:  # pragma: no cover - only a closer or an arm has none
                 continue
             named = _NAME_ARG_RE.fullmatch(args[0])
             name = named.group(1) if named else None
