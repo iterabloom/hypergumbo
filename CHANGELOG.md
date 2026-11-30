@@ -43,6 +43,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **C calls reach header functions in trees with C++.**
 - **Library-name lists were checked against the language references.**
 - **Call confidence follows the resolution mark: schema 0.24.0.**
+- **Ambiguous C++ calls list their candidates: schema 0.24.1.**
 - **A Python import names one file or none**; a script's own `sys.path` entries are read.
 - **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
 - **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
@@ -170,6 +171,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Prisma datasource and generator blocks no longer collide.**
 - **Empty-text Markdown links are named by full URL.**
 - **Twig control flow scopes by keyword, like Blade.**
+- **Blade `@include` directives now link templates.**
+- **Blade `<x-component>` tags now link their components.**
+- **Glimmer `<Foo>` component tags now emit import edges.**
+- **C++ constructors are reached through base and member construction.**
+- **Dead-code reaches every candidate of an ambiguous overload.**
 - **Go methods on generic receivers carry their type's name.**
 - **Go parameter and result names no longer move ids.**
 - **PHP untyped, nullable and unmodified spellings hash alike.**
@@ -336,6 +342,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Documentation
 
+- **Spec lists the facts left out of stable ids.**
 - **ADR-0063** (entry kinds and roles) and [audit 0027](docs/audits/0027-entry-point-kinds.md); ADR-0039 ruling 3 and ADR-0017 §7b amended.
 - **ADR-0036 Ruling 1 amended**: a name slot may end `@<column>` and is never empty; ADR-0034 accepts the `wasm` language slot.
 - **The spec's stated schema versions match the code**; Appendix A states the 0.x version rule.
