@@ -469,11 +469,44 @@ def normalize_python_signature(
     signature: str | None,
     type_params: list[str] | None = None,
 ) -> str | None:
-    """Normalize a Python signature for typed stable_id (spec §6 typed tier)."""
-    from hypergumbo_core.analyze.base import normalize_signature_names_first
-    return normalize_signature_names_first(
+    """Normalize a Python signature for typed stable_id (spec §6 typed tier).
+
+    The shared names-first normalizer keeps each parameter's text after its
+    first ``:``, so it would drop the stars of an annotated ``*args: int`` /
+    ``**kw: str``. When such a parameter is present, each parameter is
+    normalized on its own by that same normalizer and the starred one is
+    written ``*<Type>`` / ``**<Type>`` (WI-gikif), as Kotlin writes
+    ``vararg <Type>`` (``normalize_kotlin_signature``):
+    ``(x: int, *a: str, **k: bytes)`` -> ``(int,*str,**bytes)``. A signature
+    with no annotated star parameter takes the shared result unchanged (an
+    unannotated ``*args`` keeps its name, as any unannotated parameter does).
+    """
+    from hypergumbo_core.analyze.base import (
+        find_matching_paren,
+        normalize_signature_names_first,
+        split_params_top_level,
+    )
+    norm = normalize_signature_names_first(
         signature, type_params, return_sep="->", skip_self=True,
     )
+    if norm is None or signature is None:
+        return norm
+    close = find_matching_paren(signature, 0)
+    params = [p.strip() for p in split_params_top_level(signature[1:close])]
+    if not any(p.startswith("*") and ":" in p for p in params):
+        return norm
+    types: list[str] = []
+    for p in params:
+        stars = len(p) - len(p.lstrip("*")) if ":" in p else 0
+        one = normalize_signature_names_first(
+            f"({p[stars:]})", type_params, return_sep="->", skip_self=True,
+        )
+        if one is not None and one != "()":  # ``self`` / ``cls`` hash nothing
+            types.append("*" * stars + one[1:-1])
+    tail = normalize_signature_names_first(
+        "()" + signature[close + 1:], type_params, return_sep="->", skip_self=True,
+    )
+    return f"({','.join(types)}){(tail or '()')[2:]}"
 
 
 def _make_symbol_id(path: str, line: int, end_line: int, name: str, kind: str) -> NodeId:
@@ -1565,8 +1598,9 @@ def _format_function_signature(
       ``normalize_python_signature`` returns ``None`` and the symbol falls back
       to the untyped stable_id — an established behavior). Annotations are
       the six-case rendering with holes filled
-      (``_format_annotation(..., fill_holes=True)``); ``*args`` / ``**kwargs``
-      are written by name alone, without their annotations.
+      (``_format_annotation(..., fill_holes=True)``); the ``/`` and bare
+      ``*`` markers are written, and ``*args`` / ``**kwargs`` with their
+      annotations (WI-gikif; before scheme v21 neither was).
     * **display ``Symbol.signature``** — called with ``render_defaults=True`` and
       a wide ``max_len``. Renders real default values and, when still over
       length, truncates the parameter list while PRESERVING the return type
@@ -1583,9 +1617,12 @@ def _format_function_signature(
     args = node.args
     all_args: list[str] = []
 
-    # Positional-only args (before /)
+    # Positional-only args (before /). The hashed text writes the ``/``
+    # marker (WI-gikif): ``f(a, /, b)`` and ``f(a, b)`` are two callables.
     for arg in args.posonlyargs:
         all_args.append(_format_arg(arg, display=render_defaults))
+    if args.posonlyargs and not render_defaults:
+        all_args.append("/")
 
     # Regular args
     for i, arg in enumerate(args.args):
@@ -1602,9 +1639,16 @@ def _format_function_signature(
             )
         all_args.append(arg_str)
 
-    # *args
+    # *args. The hashed text writes its annotation (``*args: int``) and,
+    # without one, the bare ``*`` that opens keyword-only parameters
+    # (WI-gikif).
     if args.vararg:
-        all_args.append(f"*{args.vararg.arg}")
+        all_args.append(
+            "*" + _format_arg(args.vararg) if not render_defaults
+            else f"*{args.vararg.arg}"
+        )
+    elif args.kwonlyargs and not render_defaults:
+        all_args.append("*")
 
     # Keyword-only args
     for i, arg in enumerate(args.kwonlyargs):
@@ -1617,9 +1661,12 @@ def _format_function_signature(
             )
         all_args.append(arg_str)
 
-    # **kwargs
+    # **kwargs (annotated in the hashed text, as ``*args``)
     if args.kwarg:
-        all_args.append(f"**{args.kwarg.arg}")
+        all_args.append(
+            "**" + _format_arg(args.kwarg) if not render_defaults
+            else f"**{args.kwarg.arg}"
+        )
 
     args_str = "(" + ", ".join(all_args) + ")"
 
@@ -2905,10 +2952,39 @@ def _python_callable_hashed(
     (:func:`python_callable_stable_id`) and for its label in the scope chain of
     what it declares (:func:`python_callable_label`), so the two cannot
     disagree."""
-    return (
-        normalize_python_signature(_format_function_signature(node)),
-        _extract_py_decorator_names(node),
+    names, clause = _python_type_parameters(node)
+    norm = normalize_python_signature(_format_function_signature(node), names or None)
+    if norm is not None and clause:
+        norm = clause + norm
+    return norm, _extract_py_decorator_names(node)
+
+
+def _python_type_parameters(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[list[str], str]:
+    """A ``def``'s own PEP 695 type parameters and their clause, renamed by
+    position: ``def f[T: int, *Ts, **P]`` -> ``(["T", "Ts", "P"],
+    "[$0: int, *$1, **$2]")``; ``([], "")`` without a clause (and on a
+    Python whose ``ast`` has no ``type_params``).
+
+    The steps of ``analyze.base.declared_type_parameters``, the tree-sitter
+    languages' reader (Kotlin ``fun <T : Number>``): the clause text, every
+    other name written through the file's imports (``canonical_type_names``)
+    and each type parameter as its position (``normalize_generic_params``),
+    so a bound or the number of type parameters is hashed and renaming ``T``
+    moves no id (WI-gikif). ``ast.unparse`` writes each parameter as Python
+    spells it, whatever the layout.
+    """
+    from hypergumbo_core.analyze.base import canonical_type_names, normalize_generic_params
+
+    params = getattr(node, "type_params", None) or []
+    if not params:
+        return [], ""
+    names = [p.name for p in params]
+    clause = canonical_type_names(
+        "[" + ", ".join(ast.unparse(p) for p in params) + "]", skip=names,
     )
+    return names, normalize_generic_params(clause, names)
 
 
 def python_callable_label(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
