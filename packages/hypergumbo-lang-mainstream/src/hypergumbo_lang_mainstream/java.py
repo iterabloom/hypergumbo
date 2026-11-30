@@ -1824,6 +1824,44 @@ def _java_anonymous_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     return "new " + layout_free(canonical_type_names(_node_text(type_node, source)))
 
 
+#: The scope label of each branch arm (decision C1), by the arm's keyword: an
+#: ``if`` statement's ``consequence`` and ``alternative`` fields, a ``try``
+#: statement's ``body`` field, and the clause nodes themselves. No Java name
+#: is a keyword, so none of these meets a type's, a member's or a variable's
+#: label.
+_JAVA_IF_ARM_LABELS: dict[str, str] = {"consequence": "if", "alternative": "else"}
+_JAVA_TRY_STATEMENTS: frozenset[str] = frozenset({"try_statement", "try_with_resources_statement"})
+_JAVA_CLAUSE_LABELS: dict[str, str] = {"catch_clause": "catch", "finally_clause": "finally"}
+#: A block statement directly inside another block is a plain block, ``{}``;
+#: a method's, constructor's, lambda's or initializer's own body is not one.
+_JAVA_PLAIN_BLOCK_PARENTS: frozenset[str] = frozenset({"block", "constructor_body"})
+_JAVA_PLAIN_BLOCK_LABEL = "{}"
+
+
+def _java_branch_arm_label(n: "tree_sitter.Node") -> Optional[str]:
+    """The keyword label of ``n`` when it is a branch arm (decision C1), else
+    None: ``if`` / ``else`` for an ``if`` statement's two arms (braced or
+    not: an anonymous class in a braceless arm is scoped by it too), ``try``
+    for a ``try`` block, ``catch`` / ``finally`` for those clauses, ``{}`` for
+    a plain block statement. Read off the node's place in the tree only."""
+    clause = _JAVA_CLAUSE_LABELS.get(n.type)
+    if clause is not None:
+        return clause
+    parent = n.parent
+    if parent is None:
+        return None  # the file's root node
+    if parent.type == "if_statement":
+        for field, label in _JAVA_IF_ARM_LABELS.items():
+            if parent.child_by_field_name(field) == n:
+                return label
+        return None
+    if parent.type in _JAVA_TRY_STATEMENTS:
+        return "try" if parent.child_by_field_name("body") == n else None
+    if n.type == "block" and parent.type in _JAVA_PLAIN_BLOCK_PARENTS:
+        return _JAVA_PLAIN_BLOCK_LABEL
+    return None
+
+
 #: The scope label of a ``static {}`` initializer (scheme v21, WI-nivap form
 #: 3). No other label holds a ``{``: a type, a field or a method is named by
 #: an identifier, an anonymous class by ``new`` and a type.
@@ -1864,6 +1902,17 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     in each) tied. An instance ``{}`` initializer has no keyword and stays
     unlabelled, so what it declares hashes what it did; two static
     initializers declaring the same thing still tie.
+
+    Since scheme v21 a branch arm is a label too, by its keyword alone
+    (:func:`_java_branch_arm_label`, owner decision C1, WI-nivap form 2): an
+    ``if`` statement's consequence ``if`` and its alternative ``else``, a
+    ``try`` block ``try``, a ``catch`` clause ``catch``, a ``finally`` clause
+    ``finally``, and a plain block statement ``{}``. Same-named local classes
+    in the ``if`` and ``else`` blocks of one method, and their members, tied
+    until then. The condition, the caught type and an ordinal are never
+    hashed, so two ``catch`` clauses of one ``try`` declaring the same thing
+    still tie. A loop, a ``switch``, a ``synchronized`` block and a lambda
+    body (a closure) are no label: C1 names none of them.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in _JAVA_NAMED_TYPE_NODES:
@@ -1877,7 +1926,7 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             return _node_text(name_node, source) if name_node is not None else None
         if n.type == "static_initializer":
             return _JAVA_STATIC_INITIALIZER_LABEL
-        return None
+        return _java_branch_arm_label(n)
     # An annotation type's element is scoped by its annotation type, which
     # labels nothing else (:data:`_JAVA_ANNOTATED_TYPE_DECLARATIONS`).
     owner = _java_element_owner(node, source)
