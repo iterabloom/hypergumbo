@@ -64,3 +64,22 @@ def test_parametric_struct_fields_are_emitted(tmp_path: Path) -> None:
 def test_parametric_and_subtyped_abstract_types_are_emitted(tmp_path: Path) -> None:
     abstract = {s.name: s.span.start_line for s in _symbols(tmp_path) if s.kind == "abstract"}
     assert abstract == {"Shape": 2, "AbsP": 3, "Sized": 4}
+
+
+def test_a_parametric_subtype_is_named_by_itself_not_its_supertype(
+    tmp_path: Path,
+) -> None:
+    """``struct A{T} <: B`` was named ``B`` (the first identifier of the
+    ``<:`` expression), and its field ``B.x``. Control: ``struct C <: B``."""
+    (tmp_path / "f.jl").write_text(
+        "module M\nabstract type B end\nstruct A{T} <: B\n    x::T\nend\n"
+        "struct C <: B\n    y::Int\nend\nend\n"
+    )
+    got = sorted(
+        (s.kind, s.name, s.span.start_line)
+        for s in analyze_julia(tmp_path).symbols if s.kind in ("struct", "field")
+    )
+    assert got == [
+        ("field", "A.x", 4), ("field", "C.y", 7),
+        ("struct", "A", 3), ("struct", "C", 6),
+    ]

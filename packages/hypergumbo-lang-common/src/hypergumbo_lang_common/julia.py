@@ -323,17 +323,6 @@ def _julia_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     return file_type_names(_julia_import_bindings(tree, source), declared=declared)
 
 
-def _julia_subtype_head_identifier(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
-    """The first identifier child of a ``<:`` struct head, as the struct was
-    always named: ``Circle`` for ``Circle <: Shape``, but ``B`` for
-    ``A{T} <: B``. Kept while that misname is a stable-id input of its own
-    (renaming moves the struct's and its fields' ids); a head this finds no
-    name in goes to :func:`_julia_type_head_name`."""
-    head = find_child_by_type(node, "type_head")
-    subtype = find_child_by_type(head, "binary_expression") if head is not None else None
-    return find_child_by_type(subtype, "identifier") if subtype is not None else None
-
-
 def _julia_type_head_name(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
     """The identifier naming a type declaration (struct, abstract, primitive).
 
@@ -342,7 +331,10 @@ def _julia_type_head_name(node: "tree_sitter.Node") -> Optional["tree_sitter.Nod
     them ``<: Super`` (a ``binary_expression``), and the name is the first
     named child down that chain. Reading only a bare identifier child of the
     head emitted no symbol for a parametric struct (``struct Para{T}``), its
-    fields, or a parametric or subtyped abstract type. (history: WI-rivin)
+    fields, or a parametric or subtyped abstract type (WI-rivin); and the
+    ``<:`` fallback the struct branch had took the first identifier of the
+    ``<:`` expression, naming ``struct A{T} <: B`` ``B`` (stable-id scheme
+    v21).
     """
     head = find_child_by_type(node, "type_head")
     name = head.named_children[0] if head is not None and head.named_children else None
@@ -882,7 +874,7 @@ def _extract_symbols_from_tree(
         # Struct definition
         elif node.type == "struct_definition":
             # The name through ``P{T}`` and ``Circle <: Shape`` alike.
-            id_node = _julia_subtype_head_identifier(node) or _julia_type_head_name(node)
+            id_node = _julia_type_head_name(node)
             if id_node:
                 struct_name = node_text(id_node, source)
                 struct_scope = _julia_module_chain(node, source)
