@@ -105,6 +105,7 @@ taken for the ``ZSTD_frameHeaderSize()`` defined in another file.
 from __future__ import annotations
 
 import re
+import threading
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .. import kept_work
@@ -803,8 +804,15 @@ def _text(source: bytes, start: int, end: int) -> str:
     return source[start:end].decode("utf-8", errors="replace")
 
 
-#: The last file's guard events, by the identity of its source and its root.
-_GUARD_CACHE: list[tuple[bytes, int, list[_GuardEvent]]] = []
+#: The last file's guard events, by the identity of its source and its root,
+#: ONE PER THREAD (attribute ``entry``). The C, C++, CUDA and Objective-C
+#: analyzers run at once, each on its own thread of ``run_all_analyzers``'
+#: pool, and all of them read this: a single module-wide slot let one thread
+#: replace it between another's check and its read, so that thread labelled
+#: its declaration with ANOTHER file's branches -- a stable id that changed
+#: with the machine's load (zstd ``xxhash.h`` ``XXH64_update`` hashed no
+#: branch in one of eight runs).
+_GUARD_CACHE = threading.local()
 
 
 def c_family_open_guards(node: "tree_sitter.Node", source: bytes) -> list[tuple[int, str]]:
@@ -822,11 +830,13 @@ def c_family_open_guards(node: "tree_sitter.Node", source: bytes) -> list[tuple[
     while root.parent is not None:
         root = root.parent
     kept_work.used(c_family_open_guards, id(source))
-    if not _GUARD_CACHE or _GUARD_CACHE[0][0] is not source or _GUARD_CACHE[0][1] != root.id:
+    cached: Optional[tuple[bytes, int, list[_GuardEvent]]] = getattr(_GUARD_CACHE, "entry", None)
+    if cached is None or cached[0] is not source or cached[1] != root.id:
         with kept_work.filling(c_family_open_guards, id(source)):
-            _GUARD_CACHE[:] = [(source, root.id, _guard_events(root, source))]
+            cached = (source, root.id, _guard_events(root, source))
+            _GUARD_CACHE.entry = cached
     stack: list[tuple[int, str, str]] = []  # (opening byte, the "#if X" head, the branch)
-    for event in _GUARD_CACHE[0][2]:
+    for event in cached[2]:
         if event.start >= node.start_byte:
             break
         if event.op == "open":
