@@ -1205,17 +1205,17 @@ def _receiver_declared_class(
     return property_types.get(f"{enclosing_class}.{name[1:]}")
 
 
-def _objc_merge_class_parts(symbols: list[Symbol]) -> dict[tuple[int, int], Symbol]:
+def _objc_merge_class_parts(symbols: list[Symbol]) -> list[tuple[Symbol, Symbol]]:
     """Merge the parts of one class in one file into one symbol (WI-juzit,
-    decision C3), in place; return the merged-away parts' positions, each
-    with the symbol that holds it now.
+    decision C3), in place; return each merged-away part with the symbol
+    that holds it now.
 
     Objective-C has one namespace of classes, and the ``@interface``, class
     extension (``@interface Foo ()``) and ``@implementation`` of ``Foo`` in a
     file each minted a ``class Foo``: one hashed text, so one pre-split id,
     told apart only by order. Those parts are exactly the file's class
-    symbols that share a stable id: same name (a named category is
-    ``Foo(Extra)``, and the parts of one category merge apart from the
+    symbols that share a stable id: same name (a named category's id hashes
+    ``Foo(Extra)``, so the parts of one category merge apart from the
     class), same branches, same file. The FIRST part in span order is kept
     (it holds the group's id, so no id renumbers) with its span; the others'
     base classes and protocols join its ``meta["base_classes"]``, in order.
@@ -1224,7 +1224,7 @@ def _objc_merge_class_parts(symbols: list[Symbol]) -> dict[tuple[int, int], Symb
     for sym in symbols:
         if sym.kind == "class" and sym.stable_id is not None:
             groups.setdefault(sym.stable_id, []).append(sym)
-    merged: dict[tuple[int, int], Symbol] = {}
+    merged: list[tuple[Symbol, Symbol]] = []
     dropped: set[int] = set()
     for parts in groups.values():
         if len(parts) < 2:
@@ -1240,10 +1240,59 @@ def _objc_merge_class_parts(symbols: list[Symbol]) -> dict[tuple[int, int], Symb
             kept.meta = {**(kept.meta or {}), "base_classes": bases}
         for part in parts[1:]:
             dropped.add(id(part))
-            if part.span is not None:
-                merged[(part.span.start_line, part.span.start_col)] = kept
+            merged.append((part, kept))
     symbols[:] = [s for s in symbols if id(s) not in dropped]
     return merged
+
+
+def _objc_merged_part_positions(
+    merged: list[tuple[Symbol, Symbol]],
+) -> dict[tuple[int, int], Symbol]:
+    """Each merged-away part's position with the symbol that holds it now,
+    for Pass 2's position index (a send in a removed part's body)."""
+    return {
+        (part.span.start_line, part.span.start_col): kept
+        for part, kept in merged if part.span is not None
+    }
+
+
+def _objc_merged_part_contains(
+    symbols: list[Symbol], merged: list[tuple[Symbol, Symbol]], run: AnalysisRun,
+) -> list[Edge]:
+    """``contains`` edges from the kept class symbol to the members of its
+    merged-away parts, in a file that also holds a same-name class symbol
+    (a category of the class, whose name is the class's).
+
+    The kept symbol has the first part's span. With a second ``Foo`` in the
+    file, the containment linker picks among same-file containers by span,
+    and none holds a member of a merged-away part (the ``@implementation``
+    after the ``@interface``): it rooted the member at the file. The analyzer
+    knows the member's part, so it says where the member belongs; the linker
+    places only what no edge placed. With no other ``Foo`` in the file the
+    linker's name match already reaches the one class, and nothing is
+    emitted. A part is a category's when the kept symbol is (its parts merge
+    with each other), so a category's members stay the category's. A member
+    inside a part's span is that part's (a method of an ``@implementation``
+    is named by its class), so the span decides alone.
+    """
+    edges: list[Edge] = []
+    for part, kept in merged:
+        if part.span is None or not any(
+            s.kind == "class" and s.name == kept.name and s is not kept for s in symbols
+        ):
+            continue
+        for member in symbols:
+            if (
+                member.kind in ("method", "property") and member.span is not None
+                and part.span.start_line <= member.span.start_line
+                and member.span.end_line <= part.span.end_line
+            ):
+                edges.append(Edge.create(
+                    src=kept.id, dst=member.id, edge_type="contains",
+                    line=member.span.start_line, evidence_type="enclosing_scope",
+                    origin=PASS_ID, origin_run_id=run.execution_id,
+                ))
+    return edges
 
 
 def _extract_edges_from_file(
@@ -1694,7 +1743,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         file_analyses: dict[Path, FileAnalysis] = {}
 
-        merged_parts: dict[Path, dict[tuple[int, int], Symbol]] = {}
+        merged_parts: dict[Path, list[tuple[Symbol, Symbol]]] = {}
         for objc_file in all_files:
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
@@ -1767,9 +1816,12 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 method_return_types=_method_return_types,
                 property_types=_property_types,
                 ivar_types=_ivar_types,
-                merged_parts=merged_parts[objc_file],
+                merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
             )
             all_edges.extend(edges)
+            all_edges.extend(_objc_merged_part_contains(
+                analysis.symbols, merged_parts[objc_file], run,
+            ))
 
         return AnalysisResult(
             symbols=all_symbols,
