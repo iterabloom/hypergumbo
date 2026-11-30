@@ -1111,6 +1111,64 @@ def _cpp_in_scope(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
     return parent
 
 
+def _cpp_template_parameter_names(node: "tree_sitter.Node", source: bytes) -> list[tuple[str, ...]]:
+    """The parameter names of each ``template <..>`` around ``node``, as a
+    template argument list spells them: ``T``, ``N``, a pack ``Ts...``."""
+    lists: list[tuple[str, ...]] = []
+    parent = node.parent
+    while parent is not None and parent.type == "template_declaration":
+        plist = parent.child_by_field_name("parameters")
+        names: list[str] = []
+        for param in plist.named_children if plist is not None else ():
+            # ``int N`` / ``size_t N``: the declarator; ``class T = int``: the
+            # name field; ``class T`` / ``class... Ts``: the type identifier.
+            held = param.child_by_field_name("declarator") or param.child_by_field_name("name")
+            ident = next(
+                (n for n in iter_tree(held) if n.type in ("identifier", "type_identifier")), None,
+            ) if held is not None else next(
+                (c for c in param.children if c.type == "type_identifier"), None,
+            )
+            if ident is None:
+                continue
+            pack = "..." if "variadic" in param.type else ""
+            names.append(_node_text(ident, source) + pack)
+        lists.append(tuple(names))
+        parent = parent.parent
+    return lists
+
+
+def _cpp_template_member_name(
+    node: "tree_sitter.Node", leaf: "tree_sitter.Node", source: bytes,
+) -> str:
+    """The name of an out-of-class member ``A<T>::f``: the class template's
+    name, ``A::f``, the name its in-class siblings have (WI-rosog, decision
+    C9). Only arguments that ARE the template's own parameters, in order, are
+    dropped (``template <class K, class V> .. M<K, V>::put`` is ``M::put``):
+    an explicit specialisation's (``A<int>::get``) and a partial
+    specialisation's (``A<T*>::get``) are kept, since they tell the
+    specialisations' members apart."""
+    parameter_lists = _cpp_template_parameter_names(node, source)
+    if not parameter_lists:
+        return _node_text(leaf, source)
+    cuts: list[tuple[int, int]] = []
+    current: Optional["tree_sitter.Node"] = leaf
+    while current is not None and current.type == "qualified_identifier":
+        scope = current.child_by_field_name("scope")
+        args = scope.child_by_field_name("arguments") if scope is not None and scope.type == "template_type" else None
+        if args is not None:
+            spelled = tuple(
+                "".join(_node_text(a, source).split()) for a in args.named_children
+                if a.type != "comment"
+            )
+            if spelled in parameter_lists:
+                cuts.append((args.start_byte, args.end_byte))
+        current = current.child_by_field_name("name")
+    text = source[leaf.start_byte:leaf.end_byte]
+    for start, end in reversed(cuts):
+        text = text[:start - leaf.start_byte] + text[end - leaf.start_byte:]
+    return text.decode("utf-8", errors="replace")
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1159,7 +1217,7 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
         if cast is not None:
             prefix = source[leaf.start_byte:cast.start_byte].decode("utf-8", errors="replace")
             return (prefix + _cpp_operator_cast_name(cast, source), "method")
-        return (_node_text(leaf, source), "method")
+        return (_cpp_template_member_name(node, leaf, source), "method")
     if leaf.type == "field_identifier":
         return (_node_text(leaf, source), "method")
     if leaf.type == "identifier":
