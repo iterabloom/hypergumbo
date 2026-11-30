@@ -1,0 +1,23 @@
+- op: create  # a753
+  at: '2026-11-30T18:22:18Z'  # a753
+  by: agent  # a753
+  actor: jgstern_agent  # a753
+  clock: 1  # a753
+  nonce: a753  # a753
+  data:  # a753
+    kind: work_item  # a753
+    title: "A stand-in node's name is read from its id's name slot, so `mail::message` is named `mail..message`"  # a753
+    status: todo_soft  # a753
+    priority: 4  # a753
+    parent:  # a753
+    tags:  # a753
+    - analysis_quality  # a753
+    - blade  # a753
+    - handlebars  # a753
+    - v21_residual  # a753
+    isbefore: []  # a753
+    duplicate_of: []  # a753
+    not_duplicate_of: []  # a753
+    pr_ref:  # a753
+    description: "Boundary synthesis names an external stand-in by the name slot of its id, where `:` is folded to `.`. Repro: a Blade file with `<x-mail::message>`; the map holds a node `blade:component:mail::message:0-0:mail..message:external_symbol` whose `name` is `mail..message`; a Glimmer `<Foo::Bar>` gives `Foo..Bar`. The edge's `meta.component_name` keeps the tag as written. The same held before for `@extends('pkg::v')`. Expected: the stand-in's `name` is the referenced name as written (`mail::message`); the id's name slot stays folded. `name` of a stand-in is no stable-id hash input for declared symbols; whether a stand-in fingerprint reads it was not checked. Count: vault `ui` has stand-ins with `..` for every `Ns::Component` tag (not counted). Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # a753
+    fields: {}  # a753

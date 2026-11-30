@@ -34,3 +34,10 @@
   clock: 3  # 376e
   nonce: 376e  # 376e
   message: "ADR-0064 batch 5d (PR #2431) moved C++ to the shared lookup, where two overloads of one count are bound to the first in the file. A blind judge found 4 of 15 retargeted C++ sites right before and wrong now through it (libzmq test_security_curve.cpp `send (s, zmtp_greeting_curve)` x3; options.cpp `do_getsockopt`, template against non-template). The cheap argument shapes this item names (an array of uint8_t against char; a std::string against a template parameter) would decide all four."  # 376e
+- op: discuss  # 73f9
+  at: '2026-11-30T18:23:11Z'  # 73f9
+  by: agent  # 73f9
+  actor: jgstern_agent  # 73f9
+  clock: 4  # 73f9
+  nonce: 73f9  # 73f9
+  message: "OWNER RULING 2026-11-30 (in session), verbatim: \"re rosog, Keep the pick as is\": on an arity tie the C++ analyzer's pick and its ambiguous mark stay (WI-rosog's last bullet); reading argument types is this item. Measured for it on top of PR #2476 (~/hypergumbo_lab_notebook/v21_followup_11302026/cppcalls/RESULTS.md, section N3): the sound shape `a declared object argument cannot deduce a T* template parameter` decides sherpa-onnx keyword-spotter-transducer-impl.h lines 300, 314 and 342 and not line 98, which needs the fact that `std::istream` is no pointer type (no table of standard-library class names exists). An instance of count-only admission: binaryen wasm-binary.h:288 admits `writeAt(size_t, uint32_t)` for a `U32LEB` argument. With no pick in the analyzer the `inherited_calls` own-type path binds most ties without a mark (sherpa-onnx 32 record sites -> 8 to the old pick, 17 to another candidate, 7 unbound; binaryen 930 -> 111 / 526 / 293), so a real refusal needs that linker path to refuse ties for every language (ADR-0064, Not decided here: Overloads)."  # 73f9

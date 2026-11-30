@@ -1,0 +1,22 @@
+- op: create  # b3eb
+  at: '2026-11-30T18:22:04Z'  # b3eb
+  by: agent  # b3eb
+  actor: jgstern_agent  # b3eb
+  clock: 1  # b3eb
+  nonce: b3eb  # b3eb
+  data:  # b3eb
+    kind: work_item  # b3eb
+    title: "Glimmer component tags end on a stand-in: no in-tree resolution; `{{foo-bar}}` is untracked; curly and angle spellings are not joined"  # b3eb
+    status: todo_soft  # b3eb
+    priority: 4  # b3eb
+    parent:  # b3eb
+    tags:  # b3eb
+    - handlebars  # b3eb
+    - analysis_quality  # b3eb
+    - v21_residual  # b3eb
+    isbefore: []  # b3eb
+    duplicate_of: []  # b3eb
+    not_duplicate_of: []  # b3eb
+    pr_ref:  # b3eb
+    description: "Since PR #2476 `<Foo @a={{x}} />` and `<Foo::Bar>` in a .hbs file emit an `imports` edge to `handlebars:component:<Tag>:0-0:<Tag>:component` (is_resolved false). Left: (1) no edge ends on the component's own file (Ember resolves a name across app/components, addons and engines); on vault `ui` all 3,117 new edges (454 component names) end on stand-ins. (2) The curly invocation without a block, `{{foo-bar a=1}}`, emits nothing. (3) The curly block form `{{#foo-bar}}` is a `helper` symbol and the angle form `<FooBar>` an edge; the two spellings of one component are not joined (`FooBar` is not read as `foo-bar`). Expected: an invocation ends on the component's template or class when the tree holds it, in either spelling. Not checked: strict-mode .gjs / .gts files (not read as Handlebars). Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # b3eb
+    fields: {}  # b3eb

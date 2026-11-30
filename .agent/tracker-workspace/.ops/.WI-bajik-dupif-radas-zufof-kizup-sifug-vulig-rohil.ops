@@ -34,3 +34,10 @@
   clock: 3  # 15de
   nonce: 15de  # 15de
   message: "Since PR #2473 (the v21 pull request) Kotlin secondary constructors are symbols (`C.constructor`, commit f4a9ea991), and a Kotlin construction `Entry(\"x\")` is still a `calls` edge to class `Entry` (fixture closure/jvm/fx/ktctor: `calls main -> Entry` resolved_by same_module, nothing reaches `Entry.constructor`); core `construction.initializer_hops` hops only from `instantiates` edges, so the calls inside a secondary constructor's body were left drawn from the class on purpose (okhttp `Cache.Entry.readCertificateList` became a dead-code candidate when they were moved to the constructor, builder's arm). Kotlin needs the `calls`-to-class form handled for the constructor to be reachable."  # 15de
+- op: discuss  # 8ac9
+  at: '2026-11-30T18:23:11Z'  # 8ac9
+  by: agent  # 8ac9
+  actor: jgstern_agent  # 8ac9
+  clock: 4  # 8ac9
+  nonce: 8ac9  # 8ac9
+  message: "Measured cost of this item on C++ after PR #2476, which draws the constructions a constructor makes of its bases and object members: because a construction reaches every constructor of its class, constructors no code calls stop being dead-code candidates. Read by the builder from 30 changed answers per tree: sherpa-onnx csrc 12 of 30 wrong for this reason (member-wise config constructors such as `OfflineCanaryModelConfig` with 5 arguments and `TensorrtConfig` with 10; at least 42 of the 157 changed answers take no argument count any construction passes), libzmq src 3 of 30 (`ws_address_t(sa, len)` reached through a copy), binaryen src 4 of 30 not decided (copy and move constructors). Repro: `struct C { C() {} C(int a, int b) {} int get() { return 0; } }; struct D { C c; }; int main() { D d; return d.c.get(); }` -> `C::C(int, int)` is not listed. The stubs carry `argument_count`, so the count is there to choose by."  # 8ac9
