@@ -35,7 +35,10 @@ cell hold two ids, the two ``def f`` of a ``try`` / ``except`` hold two, and
 deleting an earlier cell moves no other function's id.
 A redefinition with the SAME signature in the same scope is a same-scope tie,
 which the run's split pass numbers (ADR-0035 §1). A class takes the Python
-class formula (``py._compute_stable_id``) over the same chain.
+class formula (``py._compute_stable_id``) over the same chain, and since v21 a
+method takes py.py's method formula (``py.python_method_stable_id``: kind
+``method``, its class's id as owner; owner ruling 2026-11-30), so a notebook
+cell and the same code in a module hash every def alike on their own anchors.
 
 Why This Design
 ---------------
@@ -84,6 +87,7 @@ from hypergumbo_lang_mainstream.py import (
     _compute_stable_id,
     _python_visibility_modifiers,
     python_callable_stable_id,
+    python_method_stable_id,
     python_scope_labels,
     python_type_names,
 )
@@ -259,19 +263,31 @@ def _analyze_notebook_file(
 
     def function_symbol(
         node: ast.FunctionDef | ast.AsyncFunctionDef, name: str,
+        owner: tuple[ast.ClassDef, Symbol] | None = None,
     ) -> Symbol:
+        """A ``def``'s symbol: a function, or with ``owner`` (the class whose
+        body holds it, and that class's symbol) a method, with py.py's
+        method formula (``python_method_stable_id``: kind ``method``, the
+        class's id as owner; owner ruling 2026-11-30, WI-sinoz-mafid)."""
         end_line = node.end_lineno or node.lineno
         with resolving_type_names(type_names):
-            stable_id = python_callable_stable_id(
-                node, "function", file_stable_id,
-                _python_visibility_modifiers(node.name),
-                name=node.name,
-                qualified_name=".".join(scope_chain(node) + [node.name]),
-            )
+            if owner is None:
+                kind = "function"
+                stable_id = python_callable_stable_id(
+                    node, "function", file_stable_id,
+                    _python_visibility_modifiers(node.name),
+                    name=node.name,
+                    qualified_name=".".join(scope_chain(node) + [node.name]),
+                )
+            else:
+                kind = "method"
+                stable_id = python_method_stable_id(
+                    node, owner[0], owner[1].stable_id or "", parents,
+                )
         return Symbol(
-            id=_make_symbol_id(nb_path_str, node.lineno, end_line, name, "function"),
+            id=_make_symbol_id(nb_path_str, node.lineno, end_line, name, kind),
             name=name,
-            kind="function",
+            kind=kind,
             language="jupyter",
             path=nb_path_str,
             span=Span(
@@ -337,7 +353,7 @@ def _analyze_notebook_file(
             # py.py reads one (WI-sinoz-mafid).
             for item in _class_body_defs(node):
                 method_name = f"{class_name}.{item.name}"
-                method_symbol = function_symbol(item, method_name)
+                method_symbol = function_symbol(item, method_name, (node, class_symbol))
                 symbols.append(method_symbol)
                 symbol_by_name[method_name] = method_symbol
                 methods[id(item)] = method_symbol

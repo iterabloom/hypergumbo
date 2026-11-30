@@ -52,7 +52,7 @@ def _notebook(root: Path, cells: list[str]) -> None:
 
 def _functions(root: Path, cells: list[str]) -> list[Symbol]:
     _notebook(root, cells)
-    return [s for s in analyze_jupyter(root).symbols if s.kind == "function"]
+    return [s for s in analyze_jupyter(root).symbols if s.kind in ("function", "method")]
 
 
 def _at(symbols: list[Symbol]) -> dict[tuple[int, int], Symbol]:
@@ -95,9 +95,17 @@ def test_methods_are_emitted_once_with_the_class_in_the_chain(tmp_path: Path) ->
     assert sorted((s.name, pos) for pos, s in by_pos.items()) == [
         ("A.predict", (2, 4)), ("B.predict", (7, 4)),
         ("outer", (10, 0)), ("predict", (11, 4))]
-    assert by_pos[(2, 4)].stable_id == _typed("(x)", "predict", "A.predict")
-    assert by_pos[(7, 4)].stable_id == _typed(
-        "(x)", "predict", "B.predict", decorators="staticmethod")
+    # A method is py.py's method (owner ruling 2026-11-30): kind ``method``,
+    # its class's id as the owner, ``Class.name`` hashed.
+    classes = {s.name: s.stable_id for s in analyze_jupyter(tmp_path).symbols
+               if s.kind == "class"}
+    assert {by_pos[(2, 4)].kind, by_pos[(7, 4)].kind} == {"method"}
+    assert by_pos[(2, 4)].stable_id == make_typed_stable_id(
+        "method", "(x)", visibility_from_modifiers([]), classes["A"], "",
+        name="predict", qualified_name="A.predict")
+    assert by_pos[(7, 4)].stable_id == make_typed_stable_id(
+        "method", "(x)", visibility_from_modifiers([]), classes["B"], "staticmethod",
+        name="predict", qualified_name="B.predict")
     assert by_pos[(11, 4)].stable_id == _typed("()", "predict", "outer.predict")
     assert len({s.stable_id for s in funcs}) == len(funcs)
 

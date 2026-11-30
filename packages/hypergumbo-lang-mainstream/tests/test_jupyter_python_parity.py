@@ -154,3 +154,89 @@ def test_a_notebook_method_under_an_arm_has_the_arm_in_its_chain(tmp_path: Path)
                      "        def g(self): pass\n    else:\n        def g(self): pass\n")
     ids = [s.stable_id for s in syms if s.name == "C.g"]
     assert len(ids) == 2 and ids[0] != ids[1]
+
+
+METHODS = (
+    "import sys\n"
+    "class C:\n"
+    "    def plain(self, x: int): pass\n"
+    "    if sys.platform:\n        def g(self): pass\n"
+    "    class D:\n        def m(self): pass\n"
+    "try:\n    class K:\n        def k(self, y): pass\n"
+    "except ImportError:\n    pass\n"
+    "def top(x): return x\n"
+)
+
+
+def _method_formula(source: str, lang: str, path: str) -> dict[int, str]:
+    """py.py's method formula for each ``def`` of a class body, by line:
+    kind ``method``, its class's stable id as owner, the class's name, the
+    branch arms between class and ``def``, and its name hashed; the class's
+    id is the class formula of :func:`_formula`."""
+    tree = ast.parse(source)
+    parents = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
+    classes = _formula(source, lang, path)
+    out: dict[int, str] = {}
+    with resolving_type_names(python_type_names(tree)):
+        for cls in ast.walk(tree):
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            outer = len(python_scope_labels(cls, parents, arms=True)) + 1
+            for node in ast.walk(cls):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                owner = parents[id(node)]
+                while not isinstance(owner, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    owner = parents[id(owner)]
+                if owner is not cls:
+                    continue
+                arms = python_scope_labels(node, parents, arms=True)[outer:]
+                out[node.lineno] = python_callable_stable_id(
+                    node, "method", classes[cls.lineno],
+                    _python_visibility_modifiers(f"{cls.name}.{node.name}"),
+                    name=node.name, qualified_name=".".join([cls.name, *arms, node.name]),
+                )
+    return out
+
+
+def test_a_notebook_method_is_a_py_method(tmp_path: Path) -> None:
+    """A method in a cell takes py.py's method formula (kind ``method``, its
+    class as owner) on the notebook's own anchor: a plain method, one under
+    an ``if`` of the class body, one of a nested class, one of a class
+    under an arm. Controls: the cell's function and classes keep the
+    function and class formulas."""
+    nb_syms = _notebook(tmp_path / "n", METHODS)
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "m.py").write_text(METHODS)
+    py_syms = analyze_python(tmp_path / "p").symbols
+
+    def by_kind(syms: list, kind: str) -> dict[int, str]:
+        return {s.span.start_line: s.stable_id for s in syms if s.kind == kind}
+
+    nb_methods, py_methods = by_kind(nb_syms, "method"), by_kind(py_syms, "method")
+    assert set(nb_methods) == set(py_methods) == {3, 5, 7, 10}
+    assert nb_methods == _method_formula(METHODS, "jupyter", NB)
+    assert py_methods == _method_formula(METHODS, "python", "m.py")
+    assert {s.name for s in nb_syms if s.kind == "method"} == {
+        s.name for s in py_syms if s.kind == "method"}
+    # controls: function and class formulas, as before
+    nb_rest = {**by_kind(nb_syms, "function"), **by_kind(nb_syms, "class")}
+    formula = _formula(METHODS, "jupyter", NB)
+    assert nb_rest == {line: formula[line] for line in (2, 6, 9, 13)}
+
+
+def test_a_call_still_reaches_a_notebook_method(tmp_path: Path) -> None:
+    syms_edges = _notebook_result(tmp_path, (
+        "class Foo:\n    def bar(self): pass\n"
+        "def main():\n    Foo().bar()\n"
+    ))
+    syms, edges = syms_edges
+    ids = {s.name: s for s in syms}
+    assert ids["Foo.bar"].kind == "method"
+    assert (ids["main"].id, ids["Foo.bar"].id) in {(e.src, e.dst) for e in edges}
+
+
+def _notebook_result(root: Path, source: str) -> tuple[list, list]:
+    _notebook(root, source)
+    result = analyze_jupyter(root)
+    return result.symbols, result.edges

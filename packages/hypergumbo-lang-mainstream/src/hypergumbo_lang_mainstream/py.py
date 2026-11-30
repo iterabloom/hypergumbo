@@ -2944,6 +2944,29 @@ def python_callable_stable_id(
     )
 
 
+def python_method_stable_id(
+    item: ast.FunctionDef | ast.AsyncFunctionDef,
+    cls: ast.ClassDef,
+    class_stable_id: str,
+    parent_of: Mapping[int, ast.AST],
+) -> StableId:
+    """The stable_id of ``item``, a ``def`` of ``cls``'s body
+    (:func:`_class_body_defs`): kind ``method``, the class's id as the
+    owner, and the class's name, the branch arms between the class and the
+    ``def`` (decision C1, WI-vijov: ``C.if.g``; a direct method has none) and
+    the method's name hashed as its qualified name. The one method formula
+    for ``py.py`` and ``jupyter.py`` (a notebook method is a method of its
+    class, owner ruling 2026-11-30, WI-sinoz-mafid)."""
+    arms = python_scope_labels(item, parent_of, arms=True)[
+        len(python_scope_labels(cls, parent_of, arms=True)) + 1:
+    ]
+    return python_callable_stable_id(
+        item, "method", class_stable_id,
+        _python_visibility_modifiers(f"{cls.name}.{item.name}"),
+        name=item.name, qualified_name=".".join([cls.name, *arms, item.name]),
+    )
+
+
 def _python_callable_hashed(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[str | None, str]:
@@ -5099,17 +5122,8 @@ def _analyze_parsed_file(
                 # already in it through the class's own id. The Symbol's
                 # ``qualified_name`` field carries the whole chain
                 # (``A.B.go``) and is not a hash input.
-                # Decision C1 (WI-vijov): the branch arms between the class
-                # and a ``def`` under an ``if`` / ``try`` of its body are in
-                # the hashed name (``C.if.g``); a direct method has none.
-                _arms = python_scope_labels(item, parent_map, arms=True)[
-                    len(python_scope_labels(node, parent_map, arms=True)) + 1:
-                ]
-                stable_id = python_callable_stable_id(
-                    item, "method", symbol.stable_id or "",
-                    _python_visibility_modifiers(method_name),
-                    name=item.name,
-                    qualified_name=".".join([class_name, *_arms, item.name]),
+                stable_id = python_method_stable_id(
+                    item, node, symbol.stable_id or "", parent_map,
                 )
 
                 # Build rich metadata for method (ADR-3aaa)

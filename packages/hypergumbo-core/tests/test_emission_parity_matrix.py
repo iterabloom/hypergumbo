@@ -185,7 +185,7 @@ UNGATED_CODE_LANGUAGES: dict[str, str] = {
     "c": "no class/interface; struct + function only",
     "cpp": "WI-dorop: measured enum-member gap, ungated",
     "groovy": "full OOP surface (class/interface/trait/enum) — the strongest candidate",
-    "jupyter": "notebook container; emits class/function from code cells",
+    "jupyter": "notebook container; emits class/function/method from code cells",
     "kotlin": "WI-dorop: measured enum-member gap, ungated",
     "lua": "dynamic; tables rather than declared types",
     "objc": "emits class/method/protocol; shares the swift protocol path",
