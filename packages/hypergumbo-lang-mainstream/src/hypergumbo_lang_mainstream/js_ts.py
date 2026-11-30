@@ -5017,8 +5017,9 @@ def jsts_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name slot of a ``method_definition``: ``Class.method``, prefixed by
     the NEAREST enclosing ``class_declaration`` only, or the bare name outside
     one. ``None`` when the node carries no name. Shared for the reason given on
-    :func:`jsts_method_kind`."""
-    name = _find_name_in_children(node, source)
+    :func:`jsts_method_kind`. The member's own name is :func:`jsts_member_key`
+    (any key form, since v21)."""
+    name = jsts_member_key(node, source)
     if name is None:
         return None
     class_name = _get_class_context(node, source)
@@ -5055,6 +5056,12 @@ _JSTS_NAMED_SCOPES: frozenset[str] = frozenset({
 #: (:func:`_jsts_callable_label`).
 _JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
     "function_declaration", "generator_function_declaration", "method_definition",
+})
+#: Class fields: a field labels the scope of its initializer by its key, as
+#: a variable does (:func:`_jsts_bound_value_label`), ``static`` in front of
+#: a static field (since v21, WI-dokos point 2).
+_JSTS_FIELD_SCOPES: frozenset[str] = frozenset({
+    "public_field_definition", "field_definition",
 })
 #: A value that is a callable: the variable or property bound to it labels
 #: the scope with the callable's signature.
@@ -5131,15 +5138,28 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     Such a declarator adds nothing; same-named callbacks it would have told
     apart are numbered by occurrence, as at file scope.
 
+    A class field labels the chain by its key (:func:`jsts_member_key`),
+    with its function value's signature when it holds one and ``static`` in
+    front of a static field, so the callbacks of two field initializers no
+    longer tie; a method's key is read whatever its form (a computed, string,
+    numeric or private key), so its locals no longer tie with those of every
+    other such method (since v21, WI-dokos points 2 and 4).
+
     Left tied: two callables of one name and one signature (``function
-    s(a)`` declared twice), methods whose key is computed or a string (no
-    name is read for them), objects assigned to member expressions
-    (``x.a = { m() {} }``).
+    s(a)`` declared twice), two members with one key, objects assigned to
+    member expressions (``x.a = { m() {} }``).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in _JSTS_CALLABLE_SCOPES:
-            member = _find_name_in_children(n, source)
+            member = (jsts_member_key(n, source) if n.type == "method_definition"
+                      else _find_name_in_children(n, source))
             return None if member is None else _jsts_callable_label(member, n, source)
+        if n.type in _JSTS_FIELD_SCOPES:
+            field = jsts_member_key(n, source)
+            if field is None:
+                return None
+            bound = _jsts_bound_value_label(field, n.child_by_field_name("value"), source)
+            return f"static {bound}" if _jsts_is_static(n) else bound
         if n.type in _JSTS_NAMED_SCOPES:
             return _find_name_in_children(n, source)
         if n.type == "pair":
@@ -5901,6 +5921,15 @@ _JSTS_BOUND_FUNCTION_VALUES: frozenset[str] = frozenset({
 JS_DEFAULT_EXPORT_NAME = "default"
 
 
+def _jsts_string_key(key: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """A string key's text without its quotes (``'q-r'`` -> ``q-r``), or
+    ``None`` when it is empty."""
+    text = "".join(
+        _node_text(c, source) for c in key.named_children if c.type == "string_fragment"
+    )
+    return text or None
+
+
 def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name an object-literal ``pair``'s key declares: an identifier key
     (``k:``) or a non-empty string key (``'q-r':``, read without quotes).
@@ -5912,11 +5941,45 @@ def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str
     if key.type == "property_identifier":
         return _node_text(key, source)
     if key.type == "string":
-        text = "".join(
-            _node_text(c, source) for c in key.named_children if c.type == "string_fragment"
-        )
-        return text or None
+        return _jsts_string_key(key, source)
     return None
+
+
+#: The node types a class member's or object method's key is written as: its
+#: first such child is the key (a decorator, a modifier, the parameters, a
+#: type annotation and the value are other node types or come after it).
+_JSTS_MEMBER_KEY_NODES: frozenset[str] = frozenset({
+    "property_identifier", "private_property_identifier", "string", "number",
+    "computed_property_name",
+})
+
+
+def jsts_member_key(member: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The key a class member (``method_definition``, ``public_field_definition``
+    / ``field_definition``) or an object-literal method declares, whatever its
+    form (stable-id v21, WI-dokos points 2 and 4): an identifier or a private
+    name as written (``m``, ``#m``); a string or numeric key as its literal
+    text (``'s'`` -> ``s``, ``7``); a computed key whose expression is such a
+    literal as that literal (``['str']`` -> ``str``: the key ``'str'`` names
+    too); any other computed key as its expression in brackets, layout-free
+    (``[Symbol.iterator]``). ``None`` for an empty string key.
+
+    Public for the reason :func:`jsts_method_kind` is: the DDG spec keys a
+    method by :func:`jsts_method_name`, which reads its key here. Through
+    v20 only an identifier key was read: a method with any other key emitted
+    no symbol and labelled nothing, and a field labelled nothing at all."""
+    key = next((c for c in member.children if c.type in _JSTS_MEMBER_KEY_NODES), None)
+    if key is None:  # pragma: no cover - the grammar requires a member's key
+        return None
+    if key.type == "computed_property_name":
+        inner = next((c for c in key.named_children if c.type != "comment"), None)
+        if inner is not None and inner.type in ("string", "number"):
+            key = inner
+        else:
+            return f"[{layout_free(_node_text(key, source)[1:-1], separators=True)}]"
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return _node_text(key, source)
 
 
 def _jsts_default_export_function(
@@ -6537,7 +6600,7 @@ def _extract_tree_symbols(
 
         # Method definitions inside classes (including getters/setters)
         elif node.type == "method_definition":
-            name = _find_name_in_children(node, source)
+            name = jsts_member_key(node, source)
             if name:
                 kind = jsts_method_kind(node)
 

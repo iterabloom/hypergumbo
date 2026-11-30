@@ -142,10 +142,11 @@ def test_the_slots_themselves(tmp_path: Path, ext: str, language: str) -> None:
     } <= suffixes
 
 
-def test_a_computed_method_name_has_no_key_and_is_skipped(tmp_path: Path) -> None:
-    """``[Symbol.iterator]() {}`` carries no identifier. The shared namer answers
-    ``None`` and the walk skips the node, as a missing ``name`` field is by the
-    default, rather than minting a key the analyzer never emits."""
+def test_a_computed_method_name_is_keyed_as_the_analyzer_keys_it(tmp_path: Path) -> None:
+    """``[Symbol.iterator]() {}`` carries no identifier. Since v21 the shared
+    namer reads its key in brackets (``jsts_member_key``, WI-dokos point 4),
+    so the analyzer emits ``A.[Symbol.iterator]`` and the DDG stores the
+    method under that same key."""
     import tree_sitter
     import tree_sitter_javascript
 
@@ -162,10 +163,14 @@ def test_a_computed_method_name_has_no_key_and_is_skipped(tmp_path: Path) -> Non
             break
         stack.extend(node.children)
     assert method is not None
-    assert jsts_method_name(method, src) is None
+    assert jsts_method_name(method, src) == "A.[Symbol.iterator]"
 
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "c.js").write_text(src.decode())
     dataflow_scope.ensure_def_use_extractors_registered()
-    assert build_repo_ddg(proj, languages=("javascript",)).ddg_symbols == set()
+    analyzer = {
+        _basename_path_slot(s.id) for s in analyze_javascript(proj).symbols if s.kind == "method"
+    }
+    keys = {_basename_path_slot(k) for k in build_repo_ddg(proj, languages=("javascript",)).ddg_symbols}
+    assert len(analyzer) == 1 and analyzer <= keys

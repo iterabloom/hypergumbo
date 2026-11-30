@@ -184,7 +184,9 @@ def test_same_line_key_functions_get_distinct_node_ids(tmp_path: Path) -> None:
 def test_locals_keep_their_labels(tmp_path: Path) -> None:
     """The ids of the locals inside a property function and a default export
     are what they were before the holders became symbols: these pins were
-    read on the base arm (dev 1f7bc8914, scheme v20)."""
+    read on the base arm (dev 1f7bc8914, scheme v20), except the callback in
+    the arrow-valued field ``C.m``, which the field's label moved in v21
+    (WI-dokos point 2; was d76eed5f6153346c)."""
     root = tmp_path / "r"
     root.mkdir()
     (root / "a.ts").write_text(
@@ -194,7 +196,7 @@ def test_locals_keep_their_labels(tmp_path: Path) -> None:
     )
     syms = [s for s in analyze_javascript(root).symbols if s.kind != "file"]
     by = {(s.name, s.span.start_line): s.stable_id for s in syms}
-    assert by[("_cb_map", 2)] == STABLE_ID_PREFIX + "d76eed5f6153346c"
+    assert by[("_cb_map", 2)] == STABLE_ID_PREFIX + "55d3605848b1a393"
     assert by[("_cb_map", 6)] == STABLE_ID_PREFIX + "f16c5c4622dd8c72"
     assert by[("o", 4)] == STABLE_ID_PREFIX + "2a1d5ec9ad905f20"
     assert by[("C.m", 2)] == STABLE_ID_PREFIX + "6ab9fef7f95ad8fb"
