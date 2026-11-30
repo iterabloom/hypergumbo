@@ -14,6 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
+- **Calls are resolved by shared passes in 28 languages** (ADR-0064): fewer calls are bound by name alone, more through types and imports.
 - **More entry points are found**: code a program hands to a framework (middleware, CLI actions, IPC and WebSocket handlers, jobs) in JavaScript, Go, Python, Ruby, Elixir, Swift, Scala and Kotlin.
 - **Entry kinds mean one thing each** (ADR-0063): manifest executables, program starts and hosted applications are told apart, and every reader agrees which is which.
 - **Stable ids survive reformatting and respelling, and different declarations no longer share one.** Scheme v15 → v21 changes many digests.
@@ -24,55 +25,50 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Breaking and contract changes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.22.0**: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
-- **Behavior map `SCHEMA_VERSION` 0.22.0 → 0.22.3** (additions): `resolved_by` on resolved calls; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
-- **Resolved call edges change in 28 languages**: fewer binds by name alone, more through types and imports (ADR-0064). Assembly, C, C#, C++, Clojure, CUDA, Elixir, Erlang, GLSL, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Pascal, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift, Tcl.
-- **A C call binds its own file's function first**, then an included one.
-- **The Lua FFI linker reads Lua callers only.**
-- **Go modules below the repository root resolve their imports.**
-- **Calls in googletest fixture tests reach the fixture's methods.**
-- **Workspace packages with built entries resolve to their source.**
-- **A call is not bound through a guessed base type.**
-- **A bare PHP base class means its own namespace's.**
-- **Swift and Lua calls are not bound by name.**
-- **Python imports of a neighbouring file resolve.**
-- **`Edge.resolved_by` is a field; the JSON is unchanged.**
-- **The magnet check reads how a call was resolved.**
-- **Seven call evidence types fold into `ast_call`: schema 0.23.0.**
-- **A `.cljc` call reaches each platform's callee.**
-- **C calls reach header functions in trees with C++.**
-- **Library-name lists were checked against the language references.**
-- **Call confidence follows the resolution mark: schema 0.24.0.**
-- **Ambiguous C++ calls list their candidates: schema 0.24.1.**
-- **A Python import names one file or none**; a script's own `sys.path` entries are read.
-- **Perl symbols carry `qualified_name`**; a Lua call names the function that contains it.
-- **C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift symbols carry `qualified_name`**; no id changes.
-- **Clojure, OCaml and R report the calls they cannot bind**, as unresolved edges.
-- **Scala and Groovy report constructions** as `instantiates` edges.
-- **C++ no longer writes the receiver value `declared_type`**.
-- **A Go method outside its type's file joins its own type**, which moves `dispatches_to` edges.
-- **Java and PHP report every `new`**; one the tool cannot place is an unresolved `instantiates` edge.
-- **Java, Kotlin and C# calls land on an overload that takes the arguments written**; their callables carry `parameters`.
-- **Two workspace packages declaring one name resolve to neither** (the first in path order was kept).
+#### Versions and exit codes
+
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.1**:
+  - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
+  - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
+  - 0.23.0: seven call evidence types fold into `ast_call`.
+  - 0.24.0: a call's confidence follows its resolution mark.
+  - 0.24.1 (addition): an ambiguous C++ call lists its candidates in `overload_candidates`.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
 - **Exit codes**: a crash exits 70, a broken pipe 141 (both were 1); a missing `--input` or empty claims file exits 2, so `verify-claims` exit 1 always means a violated claim.
+
+#### Call edges (ADR-0064)
+
+- **Resolved call edges change in 28 languages**: analyzers report facts and shared passes decide, so fewer calls bind by name alone and more through types and imports. Assembly, C, C#, C++, Clojure, CUDA, Elixir, Erlang, GLSL, Go, Groovy, Java, JavaScript/TypeScript, Kotlin, Lua, Objective-C, OCaml, Pascal, Perl, PHP, Python, R, Robot Framework, Ruby, Rust, Scala, Swift, Tcl.
+- **Fewer guesses**: a call is not bound through a guessed base type; Swift and Lua calls are not bound by name; the Lua FFI linker reads Lua callers only; two workspace packages declaring one name resolve to neither (the first in path order was kept).
+- **More imports and calls reach their target**: Go modules below the repository root resolve their imports; workspace packages with built entries resolve to their source; a Python import names one file or none, a neighbouring file's import resolves, and a script's own `sys.path` entries are read; calls in googletest fixture tests reach the fixture's methods; a `.cljc` call reaches each platform's callee; a bare PHP base class means its own namespace's.
+- **C and C++**: a C call binds its own file's function first, then an included one, and reaches header functions in trees with C++; C++ edges to one external may share an `edge_key`; C++ no longer writes the receiver value `declared_type`.
+- **Java, Kotlin and C# calls land on an overload that takes the arguments written**; their callables carry `parameters`.
+- **More calls are reported**: Clojure, OCaml and R report the calls they cannot bind, as unresolved edges; Scala and Groovy report constructions as `instantiates` edges; Java and PHP report every `new`, and one the tool cannot place is an unresolved `instantiates` edge.
+- **A Go method outside its type's file joins its own type**, which moves `dispatches_to` edges.
+- **How a call was resolved is recorded and read**: `Edge.resolved_by` is a field (the JSON is unchanged), and the magnet check reads it.
+- **Library-name lists were checked against the language references.**
+- **More symbols carry `qualified_name`, with no id change**: Perl, C++, Clojure, Elixir, Groovy, Objective-C, OCaml, Scala and Swift. A Lua call names the function that contains it.
+
+#### Entry kinds (ADR-0063)
+
 - **Manifest executables are kind `package_executable`**: npm `bin`, Cargo `[[bin]]`, `[project.scripts]`.
 - **Server app objects (Flask, FastAPI, Tornado) and Verilog top modules are kind `hosted_application`**, ranked with routes; Swift `ParsableCommand` types are `cli_command`.
+
+#### Node ids, names and kinds
+
 - **Many node ids are respelled; their stable ids are not**: Rust and Perl members (`A..run`), Tcl, Julia, Robot, Maven, reStructuredText, tsconfig entries, linker stand-ins. More under Fixed, "Node ids".
 - **Linker stand-ins are named `<role>:<name>`** (`message_sender:ping`); the bare name is in `meta`.
 - **Every file node's `name` is its repo-relative path.**
 - **A Vue or Svelte component's file node is `vue:` / `svelte:`**, also when only its script was read (was `typescript:` / `javascript:`).
 - **Vue, Svelte and Astro member names include their element** (`button:v-on:click`).
 - **A go-swagger route marker's `name` is its route** (`GET /alerts`), not its handler, which is in `meta.handler_name`.
-- **Some node kinds are corrected**: Gleam custom types are `type` and aliases `type_alias`; Odin and V structs and unions are `struct`, `union`; a V function with a receiver is `method`.
-- **Stand-in `fingerprint` values carry the `hgstandinfp1:` label**; digests are unchanged.
 - **A build target's node id starts with its language**, not `manifest`.
+- **Some node kinds are corrected**: Gleam custom types are `type` and aliases `type_alias`; Elm type aliases are `type_alias`; Odin and V structs and unions are `struct`, `union`; a V function with a receiver is `method`.
+- **Stand-in `fingerprint` values carry the `hgstandinfp1:` label**; digests are unchanged.
 - **An npm package stand-in's `path` is `<external>`**, not empty.
 - **C-family parameter entries carry `declarator`**: the pointer, reference and array marks.
-- **Elm type aliases report kind type_alias.**
-- **C++ edges to one external may share an `edge_key`.**
 
 ### Added
 
@@ -87,6 +83,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Swift**: SwiftUI, UIKit and AppKit apps, detected by their import; Argument Parser commands; Vapor WebSocket handlers. Vapor `use:` handlers get callers.
 - **PHP**: Slim error-handler subclasses, Laravel queued jobs, PHPUnit tests.
 - **Also**: Yesod, Lapis, Shiny, Plumber and Saturn applications are hosted-application entries; C# and Rust tests and WGSL shaders are detected.
+
+#### Template links
+
+- **Blade `@include` directives link templates, and `<x-component>` tags link their components.**
+- **Glimmer `<Foo>` component tags emit import edges.**
 
 #### Output and configuration
 
@@ -107,12 +108,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Tied entry points list manifest executables, then program starts, then the rest** (ADR-0039 ruling 3), not by confidence.
 - **A `main`'s confidence is measured per language**, 0.90 (Python) or 0.95 (Go, Java, Rust, …).
 - **`compact` seeds entry points in the entry list's order**, not by confidence.
-- **`dead-code-maybe` 0.4.0 withholds callables of languages lacking call edges.**
+- **`dead-code-maybe` 0.4.0 withholds callables of languages lacking call edges.** Functions held as values are no longer dead code, and every candidate of an ambiguous C++ overload is reached.
 - **Sketch headings**: "Middleware & Error Handlers" and "Framework-Reflected Classes" are new; "Mobile" is now "Hosted Applications".
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed.**
 - **A framework row's `symbol_kind` binds every match type.**
-- **Functions held as values are no longer dead code.**
 
 ### Removed
 
@@ -125,77 +125,19 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 #### Stable ids
 
 - **Reformatting a declaration keeps its id.** Layout is not hashed in a TypeScript type's leading `&` or `|`, attribute text, F# primed types, an Elixir module name, a Vue or Svelte bound expression, or an untyped name in any language. A comment inside a declaration is not hashed either, nor a PHP `#` comment inside a type.
-- **Two spellings of one type hash alike**: an imported and a qualified name (Julia and Solidity too; TypeScript whatever the colon spacing), Rust `self` and `mut self`, and built-in spellings: C# `string` / `System.String`, Swift `Int` / `Swift.Int`, Go `byte` / `uint8`, Solidity `uint` / `uint256`, Rust `::std::X` / `std::X`.
-- **Renaming what callers never write keeps the id**: a callback type's inner parameter, a Dart positional parameter, a JS/TS destructuring pattern, TypeScript interface-member, object-type and type-predicate parameters, Go interface-literal parameters.
+- **Two spellings of one type hash alike**: an imported and a qualified name (Julia and Solidity too; TypeScript whatever the colon spacing), a C++ type spelled through a using-declaration, Rust `self` and `mut self`, Scala `_root_` spellings, C# `global::` spellings. Julia `<:` bounds and Solidity contract types fold correctly.
+- **Built-in spellings and their sugar hash alike**: C# `string` / `System.String` and `Nullable<int>` / `int?`; Swift `Int` / `Swift.Int` and `Array<T>`, `Optional<T>`, `Dictionary` / their sugar; Go `byte` / `uint8`; Solidity `uint` / `uint256`; Rust `::std::X` / `std::X`; PHP untyped, nullable and unmodified spellings.
+- **Renaming what callers never write keeps the id**: a callback type's inner parameter, a Dart positional parameter, a JS/TS destructuring pattern, TypeScript interface-member, object-type and type-predicate parameters, Go interface-literal, grouped and result parameter names, Rust pattern parameters (their type alone is hashed), Solidity parameter names, C# tuple element names, unneeded Swift backquotes.
 - **A JS/TS default value no longer changes the id**, nor does the argument order of a Rust `cfg` `any` / `all`.
-- **Declarations that differ no longer share a hash**: bounded generic overloads, Swift argument labels, static and instance members (Swift, JS/TS), constrained Swift extensions, Rust `impl` blocks, Java anonymous classes, Dart named parameters, C++ / CUDA / GLSL overloads apart only by pointer, reference or array marks, C++ `const` and ref-qualified members, TypeScript optional and rest parameters.
-- **Conditional-compilation alternatives no longer share a hash**: Rust `#[cfg]`, inner `#![cfg]` and `cfg_attr`; Swift `#if`; preprocessor branches in C, C++, CUDA, HLSL, GLSL and Objective-C (include guards are not hashed).
+- **Declarations that differ no longer share a hash**: bounded generic overloads, Swift argument labels and async overloads, static and instance members (Swift, JS/TS), constrained Swift extensions, Rust `impl` blocks, Java anonymous classes and static and instance initializers, Dart named parameters, C++ / CUDA / GLSL overloads apart only by pointer, reference or array marks, C++ `const` and ref-qualified members, TypeScript optional and rest parameters, D overloads by type or qualifier, C# explicit interface members, Kotlin extension properties on different receivers, Kotlin and Scala companion members and their class's, ObjC categories and their class, Prisma datasource and generator blocks.
+- **More of a signature is hashed**: Python parameter markers (`/`, `*`), varargs types, type parameters and signatures past 60 characters; TypeScript type parameters by position, with bounds, and signatures past a parameter decorator's colon; a destructured JS/TS parameter whole; Groovy parameter defaults and untyped parameters; a Scala given's type; Solidity parameter types, events included; C# event types read through using aliases, as field types are.
+- **Conditional-compilation alternatives no longer share a hash**: Rust `#[cfg]`, inner `#![cfg]` and `cfg_attr`; Swift `#if`; preprocessor branches in C, C++, CUDA, HLSL, GLSL and Objective-C (include guards are not hashed); `#if` / `version` / `when` in C#, D, Nim and Pascal.
+- **Branch arms and blocks label the scope of what they declare**: Java branch arms; Swift `if` / `else` and `do` / `catch` arms; Python `if` / `else` and `try` / `except` arms, in notebooks too; JS/TS class fields, any-key methods and static blocks; Blade conditionals and loops, and Twig control flow, by keyword.
 - **Same-named locals of different functions no longer share a hash**: Kotlin, Python, Scala, Dart, PHP, JS/TS, C++, HLSL.
+- **Members carry their real owner**: Vue and Svelte script members anchor on the component's file; Groovy record methods are owned by their record; Python defs under `if` or `try` in a class body are methods, and notebook methods are methods of their class; Dart enum and extension members, Go methods on generic receivers, C++ specialisation members and class-template members carry their type's name; one ObjC class per file is one symbol.
+- **Names are read as declared**: Swift names containing `$` whole, and subscripts by argument labels only; C typedefs and zlib-style functions; CUDA functions without their return type; Julia `struct A{T} <: B` is `A`; Haskell instances with their applied type; Agda multi-name signatures as one symbol per name; Handlebars block names whole and dynamic partials; empty-text Markdown links by full URL; dotted pyproject dependency names whole. Erlang comments are not parameters, and NASM `cglobal` functions own their local labels.
 - **Nine analyzers hash the kind they report**: Fennel, Gleam, Hack, Haxe, Janet, Odin, Prisma, Tcl, V.
-- **Vue and Svelte script members anchor on the component's file.**
-- **A destructured JS/TS parameter is in the signature whole.**
-- **Swift names containing `$` are read whole.**
-- **Java static and instance initializer members get distinct ids.**
-- **Java branch arms separate the declarations inside them.**
-- **Kotlin extension properties on different receivers get distinct ids.**
-- **Kotlin companion members no longer tie with class members.**
-- **Groovy record methods are owned by their record.**
-- **Adding a Groovy parameter default changes its id.**
-- **Untyped Groovy parameters now count in method ids.**
-- **Retyping a Scala given changes its id.**
-- **Scala companion members no longer tie with their class's.**
-- **Scala `_root_` type spellings hash like plain ones.**
-- **Parameter decorator colons no longer cut TypeScript signatures.**
-- **Class fields and any-key methods label their locals' scope.**
-- **Class static blocks label the scope of their locals.**
-- **TypeScript type parameters hash by position, with bounds.**
-- **Swift async overloads no longer share local ids.**
-- **Swift stable ids ignore unneeded backquotes in names.**
-- **Swift subscripts are named by argument labels only.**
-- **Swift if/else and do/catch arms separate local declarations.**
-- **Swift `Array<T>`, `Optional<T>`, `Dictionary` hash as sugar.**
-- **Python methods defined under if or try are methods.**
-- **Python ids hash parameter markers, varargs types, type parameters.**
-- **Long Python signatures are hashed whole.**
-- **Python defs in if/else or try/except arms stop tying.**
-- **Dotted pyproject dependency names are kept whole.**
-- **Notebook methods are methods of their class, as modules.**
-- **D overloads by type or qualifier no longer tie.**
-- **C# explicit interface members and tuple names stop colliding.**
-- **C# event ids follow using aliases like fields.**
-- **C# global:: prefix no longer changes ids.**
-- **#if/version/when alternatives in C#, D, Nim, Pascal stop tying.**
-- **C# Nullable<int> and int? share one id.**
-- **Handlebars reads whole block names and dynamic partials.**
-- **Blade conditionals and loops scope the symbols inside.**
-- **Prisma datasource and generator blocks no longer collide.**
-- **Empty-text Markdown links are named by full URL.**
-- **Twig control flow scopes by keyword, like Blade.**
-- **Blade `@include` directives now link templates.**
-- **Blade `<x-component>` tags now link their components.**
-- **Glimmer `<Foo>` component tags now emit import edges.**
-- **C++ constructors are reached through base and member construction.**
-- **Dead-code reaches every candidate of an ambiguous overload.**
-- **Go methods on generic receivers carry their type's name.**
-- **Go parameter and result names no longer move ids.**
-- **PHP untyped, nullable and unmodified spellings hash alike.**
-- **Dart enum and extension members carry their owner's name.**
-- **Rust pattern parameters hash their type alone.**
 - **C-family stable ids no longer depend on thread timing.**
-- **C++ specialisation members are named with their class.**
-- **C typedefs and zlib-style functions get their real names.**
-- **CUDA function names no longer include return types.**
-- **ObjC categories no longer share their class's id.**
-- **One ObjC class per file is one symbol.**
-- **C++ template members are named by their template.**
-- **C++ using-declared parameter types no longer move ids.**
-- **Julia `struct A{T} <: B` is named `A`.**
-- **Haskell instances are named with their applied type.**
-- **Erlang comments no longer count as parameters.**
-- **Agda multi-name signatures declare one symbol per name.**
-- **NASM `cglobal` functions own their local labels.**
-- **Solidity ids hash parameter types, not names; events included.**
-- **Julia `<:` bounds and Solidity contract types fold correctly.**
 
 #### Entry points
 
@@ -221,89 +163,62 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 #### Node ids
 
 - **A node id's name slot is its sanitized name**, optionally plus `@<column>` (JavaScript callbacks, same-line twins); a mismatch is a validation error.
-- **No two nodes share an id**: Vue nested templates, repeated Svelte events and Make targets, event and message stand-ins, same-line twins in Swift, Nix and Vue (`T.init@15`). The validator reports any.
+- **No two nodes share an id**: Vue nested templates, repeated Svelte events and Make targets, event and message stand-ins, same-line object-literal functions, and same-line twins (`T.init@15`) in Swift, Nix, Vue and 74 more analyzers. The validator reports any.
 - **A colon in a name no longer breaks a node id**: event names (`mouse:up`), BibTeX keys, Blade views, Handlebars partials.
 - **No id slot is empty or holds a newline** (JavaScript, Tcl, Markdown); boundary ids never carry an empty path or name.
 - **Every analysis run id has the `uuid:` prefix.**
-- **Same-line object-literal functions get distinct node ids.**
 - **Blade templates get their own file node slot.**
 - **A C or C++ library function is one node.**
-- **Same-line declarations get separate ids in 74 more analyzers.**
 
 #### Edges and resolution
 
+- **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
+- **An imported function is bound through its import**, barrel files and `pub use` followed.
+- **A name several declarations hold no longer binds a call** in those three languages.
+- **A name one declaration holds binds only as a last resort** (JS/TS, Rust), marked `resolved_by: name`.
+- **Variable types no longer cross functions in ten languages.**
+- **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
+- **An imported macro or multimethod is a callee; a behaviour callback declaration is never bound as the function called; a `super` call is never bound to a constructed class.**
+- **C#** tells `Policy` from `Policy<T>`, reads project-wide usings and types declared locals; delegate fields and extension methods are call targets.
+- **C++**: a method defined out of class joins its class; prototype defaults apply only to their own overload; constructors are reached through base and member construction.
+- **Scala**: class-body calls reach the class's own methods; methods and fields passed as arguments are referenced; a class and its companion object are told apart.
+- **Rust** method calls no longer bind by declaration order, and every Cargo target is its own crate for `crate::` paths.
+- **JS/TS reads CommonJS classes and class-expression `this`.**
+- **Tcl calls resolve through namespaces and `namespace import`.**
+- **A Robot keyword call follows the suite's `Resource` imports**, not any keyword of that name.
+- **An Objective-C keyword send reaches its class's method.**
+- **Namespaced Ruby class methods sit under their own class.**
+- **Swift calls reach backquoted declarations like `default`.**
+- **Elixir Kernel helpers like `then` no longer stub.**
+- **V methods are named `Type.method`; selector calls make edges.**
+- **Solidity call resolution uses the hashing type aliases.**
+- **IPC and WebSocket channels reach their handlers**; a cobra handler's edge starts at its command.
+- **An OpenAPI document alone yields operation nodes**, with `basePath` applied and real line spans.
+- **N-API names registered in several addons link every target**; a C-extension registration binds its own file's function.
+- **DI edges carry the highest-confidence binding**; FFI edges keep one order across runs.
+- **Node and edge list order no longer depends on thread timing.**
+- **Type aliases and typedefs join their file's containment tree.**
+- **SCIP keeps calls into same-named nested functions.**
 - **LaTeX and eleven more analyzers (Nix, Robot, Meson, Fortran, …) start edges at a file node and end them on a real node or stand-in.**
 - **Edge endpoints are valid ids** for Bash commands, Bazel labels, Terraform module sources, Ansible includes, qualified Rust attributes.
 - **An unresolved name gets its own stand-in node in thirteen languages**; all of Racket's shared one.
 - **Imports reach the imported file**: proto, Thrift, Cap'n Proto, Make, requirements, Terraform, Ruby `require_relative`. Phantom file nodes are gone.
 - **Component imports resolve on Svelte-only and Astro-only projects**; component and CSS imports skip ignored files.
 - **Template members are contained by their file**: Vue, Svelte, Astro, Solidity events, reStructuredText directives.
-- **Tcl calls resolve through namespaces and `namespace import`.**
-- **Scala class-body calls reach the class's own methods**; methods and fields passed as arguments are referenced.
-- **Rust method calls no longer bind by declaration order.**
-- **Variable types no longer cross functions in ten languages.**
-- **Resolved calls say what scoped their target: `resolved_by`.**
-- **Calls in twenty-one languages are resolved by shared passes** (ADR-0064): analyzers report facts, linkers decide.
-- **A Robot keyword call follows the suite's `Resource` imports**, not any keyword of that name.
-- **An imported macro or multimethod is a callee.**
-- **A behaviour callback declaration is never bound as the function called.**
-- **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
-- **An Objective-C keyword send reaches its class's method.**
-- **A C++ method defined out of class joins its class.**
-- **A Scala class and its companion object are told apart.**
-- **A `super` call is never bound to a constructed class.**
-- **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
-- **An imported function is bound through its import**, barrel files and `pub use` followed.
-- **A name several declarations hold no longer binds a call** in those three languages.
-- **A name one declaration holds binds only as a last resort** (JS/TS, Rust), marked `resolved_by: name`.
-- **C# tells `Policy` from `Policy<T>`**, reads project-wide usings, types declared locals.
-- **C# delegate fields and extension methods are call targets.**
-- **JS/TS reads CommonJS classes and class-expression `this`.**
-- **Every Cargo target is its own crate** for `crate::` paths.
-- **Namespaced Ruby class methods sit under their own class.**
-- **IPC and WebSocket channels reach their handlers**; a cobra handler's edge starts at its command.
-- **An OpenAPI document alone yields operation nodes**, with `basePath` applied and real line spans.
-- **N-API names registered in several addons link every target**; a C-extension registration binds its own file's function.
-- **DI edges carry the highest-confidence binding**; FFI edges keep one order across runs.
-- **Node and edge list order no longer depends on thread timing.**
-- **C++ prototype defaults apply only to their own overload.**
-- **Swift calls reach backquoted declarations like `default`.**
-- **Type aliases and typedefs join their file's containment tree.**
-- **SCIP keeps calls into same-named nested functions.**
-- **Elixir Kernel helpers like `then` no longer stub.**
-- **V methods are named `Type.method`; selector calls make edges.**
-- **Solidity call resolution uses the hashing type aliases.**
 
 #### Symbols and files read
 
 - **EEx, HEEx, LEEx, FreeMarker, Velocity, JSP and Jinja templates are files of their own language.**
-- **Vue 3.4 shorthand directives (`:album`) are read one by one.**
-- **V unions named by one capital letter are emitted.**
-- **SCIP: same-named local functions of one class get separate nodes.**
 - **Babashka `.bb` scripts are analysed as Clojure**, and their guarded code reaches what it calls.
 - **BitBake no longer parses C, PHP or assembler `.inc` files.**
-- **C++ forward declarations are no classes; unions are types.**
-- **C macro calls no longer read as prototypes.**
-- **CUDA macro calls no longer appear as functions.**
-- **C++ members under `#if` and ObjC C functions appear.**
-- **Java annotation types and varargs record fields are symbols.**
-- **Kotlin constructor properties and secondary constructors are symbols.**
-- **Groovy constructors and fields now appear in the map.**
-- **Groovy closures assigned to locals are now functions.**
-- **Scala anonymous givens and constructor fields now appear.**
-- **Groovy traits are parsed and mapped.**
-- **Scala operators and spaced Ruby class paths are named.**
-- **Object-literal function values and anonymous default exports are symbols.**
-- **Python class bases and decorators are named as written.**
-- **C# delegates, local functions, record parameters now get symbols.**
-- **Markdown links sit on their own line.**
-- **PHP promoted constructor properties and enum cases are fields.**
-- **Dart operators, factories, const constructors and typedefs are symbols.**
-- **ObjC members under `#ifdef` now appear.**
-- **C++ classes behind export and final macros now parse.**
-- **Haskell newtypes and standalone deriving instances are symbols.**
-- **Julia parametric structs and abstract types are emitted.**
+- **C family**: C++ forward declarations are no classes, and unions are types; C and CUDA macro calls no longer read as prototypes or functions; C++ members under `#if`, C++ classes behind export and final macros, ObjC C functions and ObjC members under `#ifdef` appear.
+- **JVM languages**: Java annotation types and varargs record fields; Kotlin constructor properties and secondary constructors; Groovy constructors, fields, traits and closures assigned to locals; Scala anonymous givens and constructor fields are symbols.
+- **More symbols elsewhere**: C# delegates, local functions and record parameters; PHP promoted constructor properties and enum cases, as fields; Dart operators, factories, const constructors and typedefs; Haskell newtypes and standalone deriving instances; Julia parametric structs and abstract types; V unions named by one capital letter; JS/TS object-literal function values and anonymous default exports.
+- **Names as written**: Python class bases and decorators; Scala operators; spaced Ruby class paths.
 - **Assembly labels named by global/.globl/cglobal are exported.**
+- **Vue 3.4 shorthand directives (`:album`) are read one by one.**
+- **Markdown links sit on their own line.**
+- **SCIP: same-named local functions of one class get separate nodes.**
 
 ### Development tools and CI
 
@@ -320,7 +235,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The coverage summary claims 100% only over a report it read.**
 - **`coverage-select statement-bar` and `budget-report`** report the selector's record and a test cut's cost. The bar ignores failures in edited test files; run records name unjudged files even when no source changed.
 - **Test ids are stored under one name** (xdist groups, the timing store).
+
+#### Tests
+
+- **One call-resolution program is pinned cell by cell in 17 languages**, in two file layouts.
 - **Tests no longer leak environment variables to later tests**, nor put the clock in a test id.
+- **Test processes remove the PATH directory they build**; left behind, 839 of them held most of `/tmp`'s inodes.
 
 #### Scheduled runs
 
@@ -339,13 +259,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`release-check` runs the release workflow's gates before tagging.**
 - **Session hooks no longer time out on large transcripts**; checkouts no longer reopen transcripts to the group.
 - **Regenerating `docs/ARCHITECTURE.md` skips vendored grammars and side files.**
+- **The network allowlist adds language reference sites**, among them the Elixir and Laravel documentation.
 
 ### Documentation
 
-- **Spec lists the facts left out of stable ids.**
+- **ADR-0064** (shared call resolution) and [audit 0030](docs/audits/0030-call-target-resolution.md), how a call's target was chosen; ADR-0006 amended: variable types are scoped to their function.
 - **ADR-0063** (entry kinds and roles) and [audit 0027](docs/audits/0027-entry-point-kinds.md); ADR-0039 ruling 3 and ADR-0017 §7b amended.
 - **ADR-0036 Ruling 1 amended**: a name slot may end `@<column>` and is never empty; ADR-0034 accepts the `wasm` language slot.
-- **The spec's stated schema versions match the code**; Appendix A states the 0.x version rule.
+- **The spec lists the facts left out of stable ids**, states the schema versions the code has, and states the 0.x version rule (Appendix A).
 - **`docs/VERIFY-CLAIMS-SCOPE.md`** lists alias and closure forms followed and not.
 - **Docs state the full suite's schedule**: 01:00, 09:00 and 21:00 UTC.
 - **The smart-test playbook states explicit-run gating and new-def refusals.**

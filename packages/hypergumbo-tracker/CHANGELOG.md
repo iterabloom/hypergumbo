@@ -11,6 +11,10 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 - **Auto-sync no longer puts the forge token on git's command line.**
 
+### Documentation
+
+- **The store's module docstring is corrected and extended.**
+
 ## [0.12.0] - 2026-11-16
 
 ### Added
