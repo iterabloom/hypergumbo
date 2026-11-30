@@ -2018,6 +2018,22 @@ def _ts_parameter_mark_edits(parameter: "tree_sitter.Node") -> list[tuple[int, i
     return [(type_node.start_byte, type_node.start_byte, mark.type) for mark in marks]
 
 
+def _ts_parameter_decorators(parameter: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The decorators of a TYPED outer parameter, which its hashed text
+    leaves out (stable-id v21, WI-jizos): ``@Up({ t: 'jpeg' }) file?: F``
+    hashes as ``file?: F``.
+
+    The names-first normalizer keeps a typed parameter's text after its
+    first ``:`` and drops what precedes it, so a decorator was dropped with
+    the name, unless its arguments hold a ``:`` (``@Args({ name: 'id' })``,
+    ``@Up('a:b')``): there the cut fell inside the decorator, and the
+    decorator's tail and the parameter's own name were hashed. An untyped
+    parameter is hashed whole, decorator included, and keeps it."""
+    if parameter.child_by_field_name("type") is None:
+        return []
+    return [child for child in parameter.children if child.type == "decorator"]
+
+
 def _jsts_hashed_text(
     node: "tree_sitter.Node", source: bytes, *, outer_parameter: bool = False,
 ) -> str:
@@ -2029,7 +2045,9 @@ def _jsts_hashed_text(
     - ``outer_parameter``: ``node`` is a parameter of the callable whose
       signature is hashed, and its optional or rest mark is written before
       its type (:func:`_ts_parameter_mark_edits`; since v20). A parameter
-      of a function type inside it already hashes that spelling.
+      of a function type inside it already hashes that spelling. A typed
+      one's decorators are left out (:func:`_ts_parameter_decorators`;
+      since v21).
     - A parameter's default value is written ``...``, at any depth of the
       parameter (``x: number = 5`` -> ``x: number = ...``, ``{ a = 1 } = {}``
       -> ``{ a = ... } = ...``): owner ruling 2026-11-23, stable-id v19. A
@@ -2067,15 +2085,20 @@ def _jsts_hashed_text(
       parameter moves nothing, and which parameter is narrowed stays.
       ``this is T`` is kept.
 
-    None occurs in a text that had no marked outer parameter, no default value, no type predicate, no
+    None occurs in a text that had no marked or decorated typed outer parameter, no default value, no type predicate, no
     ``:`` without a space after it (or, in a conditional type, before it), no
     leading ``&`` or ``|``, no comment and no whitespace or ``/`` in a regex, so every other
     hashed text is the displayed one, byte for byte.
     """
     edits = _ts_parameter_mark_edits(node) if outer_parameter else []
+    dropped = _ts_parameter_decorators(node) if outer_parameter else []
+    edits += [(decorator.start_byte, decorator.end_byte, "") for decorator in dropped]
+    dropped_ids = {decorator.id for decorator in dropped}
     pending = [node]
     while pending:
         current = pending.pop()
+        if current.id in dropped_ids:
+            continue
         if current.type in ("type_predicate", "asserts"):
             subject = (current.child_by_field_name("name") if current.type == "type_predicate"
                        else next((c for c in current.children if c.type == "identifier"), None))
