@@ -195,9 +195,11 @@ PASS_ID = make_pass_id("dart")
 
 #: Kinds that record no signature yet mint the producer stable_id over their
 #: owner-qualified name (WI-tusad). Classes and enums take the backstop's
-#: table formula.
+#: table formula. A ``typedef`` (``type_alias``) hashes its name and no type,
+#: as a constructor hashes no parameter list: Dart has no overloading, so a
+#: type would separate nothing.
 _UNSIGNED_PRODUCER_KINDS = frozenset({
-    "constructor", "getter", "setter", "mixin", "extension",
+    "constructor", "getter", "setter", "mixin", "extension", "type_alias",
 })
 
 
@@ -270,14 +272,17 @@ def _dart_type_text(
 def _dart_return_type(
     func_sig_node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
 ) -> Optional[str]:
-    """The declared return type of a ``function_signature``, as written
-    (``hashed``: as the hash reads it, :func:`_dart_type_text`).
+    """The declared return type of a ``function_signature`` or an
+    ``operator_signature``, as written (``hashed``: as the hash reads it,
+    :func:`_dart_type_text`).
 
-    Every child before the ``name`` field is part of it, whatever node kind
-    spells it: a plain or prefixed name, type arguments, ``?``, a function
-    type, a record type, ``void``. None when no return type is declared.
+    Every child before the ``name`` field (an operator's: before its
+    ``operator`` keyword) is part of it, whatever node kind spells it: a plain
+    or prefixed name, type arguments, ``?``, a function type, a record type,
+    ``void``. None when no return type is declared.
     """
-    name = func_sig_node.child_by_field_name("name")
+    name = func_sig_node.child_by_field_name("name") or next(
+        (c for c in func_sig_node.children if c.type == "operator"), None)
     if name is None:  # pragma: no cover - the grammar names every function_signature
         return None
     return _dart_type_text(
@@ -722,6 +727,31 @@ _DART_CONSTRUCTOR_SIGNATURES: Final = frozenset({
     "redirecting_factory_constructor_signature",
 })
 
+#: The signatures a constructor symbol is emitted for: those above and a
+#: ``const`` constructor's, which has no body to label (WI-fohuj, WI-zahub).
+_DART_CONSTRUCTOR_NODES: Final = _DART_CONSTRUCTOR_SIGNATURES | {"constant_constructor_signature"}
+
+
+def _dart_constructor_name(sig: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """A constructor's name, its identifiers joined (``C``, ``C.named``):
+    ``const`` and ``factory`` are keywords, and a redirecting factory's target
+    (``= D.other``) is a ``type_identifier``, so neither is read into it."""
+    names = [node_text(c, source) for c in sig.children if c.type == "identifier"]
+    return ".".join(names) if names else None
+
+
+def _dart_type_alias_name(alias: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name a ``typedef`` declares: the last ``type_identifier`` before
+    its type parameters, its ``=`` (``typedef F = int Function(int)``) or its
+    parameter list (``typedef int F(int x)``, whose return type comes first)."""
+    name: Optional[str] = None
+    for child in alias.children:
+        if child.type in ("=", "type_parameters", "formal_parameter_list"):
+            break
+        if child.type == "type_identifier":
+            name = node_text(child, source)
+    return name
+
 
 def _dart_member_label(sig: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The scope label of the body after signature ``sig``
@@ -731,8 +761,7 @@ def _dart_member_label(sig: "tree_sitter.Node", source: bytes) -> Optional[str]:
     as ``operator`` and its token (``operator +``). Dart has no overloading,
     so the name is the whole discriminant."""
     if sig.type in _DART_CONSTRUCTOR_SIGNATURES:
-        names = [node_text(c, source) for c in sig.children if c.type == "identifier"]
-        return ".".join(names) if names else None
+        return _dart_constructor_name(sig, source)
     if sig.type == "operator_signature":
         # The text between ``operator`` and the parameter list, whatever
         # nodes the grammar makes of it (``+``, ``==``, ``[]``, ``[]=``, ``~``).
@@ -961,6 +990,27 @@ def _extract_parsed_symbols(
             line_span=(end_line - start_line + 1) if complexity else None,
         )
 
+    def operator_symbol(
+        sig: "tree_sitter.Node",
+        holder: "tree_sitter.Node",
+        body: Optional["tree_sitter.Node"],
+        class_name: Optional[str],
+    ) -> Symbol:
+        """A method symbol for ``operator_signature`` ``sig`` (``holder`` is
+        the node its span starts at): named as its body's scope label names it
+        (``operator +``, :func:`_dart_member_label`), its signature and hashed
+        text read as a function's (:func:`_dart_return_type` stops at the
+        ``operator`` keyword). Unary and binary ``-`` share the name; their
+        parameter lists tell them apart."""
+        start_line, end_line, start_col, end_col = _get_combined_span(holder, body)
+        return make_symbol(
+            start_line, end_line, start_col, end_col,
+            _dart_member_label(sig, source) or "operator", "method", class_name,
+            signature=_extract_dart_signature(sig, source),
+            hashed_signature=_dart_hashed_signature(sig, source),
+            complexity=True, def_node=(body if body is not None else holder),
+        )
+
     for node in iter_tree(tree.root_node):
         # Class declaration
         if node.type == "class_definition":
@@ -1025,18 +1075,23 @@ def _extract_parsed_symbols(
                     symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "setter", class_name, complexity=True, def_node=(body if body is not None else node)))
                 continue
 
-            # Check for constructor_signature (rare in method_signature)
-            ctor_sig = find_child_by_type(node, "constructor_signature")
-            if ctor_sig:  # pragma: no cover - constructor in method_signature
-                name_parts = []
-                for child in ctor_sig.children:
-                    if child.type == "identifier":
-                        name_parts.append(node_text(child, source))
-                if name_parts:
-                    name = ".".join(name_parts)
+            # A constructor with a body: a factory (``factory C.f() => ...``);
+            # a generative one sits in a ``declaration`` (the branch below).
+            ctor_sig = next((c for c in node.children if c.type in _DART_CONSTRUCTOR_NODES), None)
+            if ctor_sig is not None:
+                ctor_name = _dart_constructor_name(ctor_sig, source)
+                if ctor_name:
                     body = _find_next_sibling_by_type(node, "function_body")
                     start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+                    symbols.append(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+                continue
+
+            # An operator, named as its body's scope label names it
+            # (``operator +``), hashed as a method (WI-zahub).
+            op_sig = find_child_by_type(node, "operator_signature")
+            if op_sig is not None:
+                body = _find_next_sibling_by_type(node, "function_body")
+                symbols.append(operator_symbol(op_sig, node, body, class_name))
                 continue
 
             # Regular function_signature inside method_signature
@@ -1064,18 +1119,28 @@ def _extract_parsed_symbols(
                 symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "function" if not class_name else "method", class_name, signature=sig, hashed_signature=_dart_hashed_signature(node, source), complexity=True, def_node=(body if body is not None else node), scope_node=node))
             continue
 
-        # Constructor signature at top level of class body (rare but possible)
-        if node.type == "constructor_signature" and (node.parent is None or node.parent.type != "method_signature"):
+        # A constructor in a ``declaration``: a generative one (its body
+        # follows it), a ``const`` one, a redirecting or ``external`` factory.
+        if node.type in _DART_CONSTRUCTOR_NODES and (node.parent is None or node.parent.type != "method_signature"):
             class_name = _find_enclosing_class(node, source)
-            name_parts = []
-            for child in node.children:
-                if child.type == "identifier":
-                    name_parts.append(node_text(child, source))
-            if name_parts:
-                name = ".".join(name_parts)
+            ctor_name = _dart_constructor_name(node, source)
+            if ctor_name:
                 body = _find_next_sibling_by_type(node, "function_body")
                 start_line, end_line, start_col, end_col = _get_combined_span(node, body)
-                symbols.append(make_symbol(start_line, end_line, start_col, end_col, name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+                symbols.append(make_symbol(start_line, end_line, start_col, end_col, ctor_name, "constructor", class_name, complexity=True, def_node=(body if body is not None else node)))
+            continue
+
+        # An abstract operator (``A operator *(A o);``), in a ``declaration``.
+        if node.type == "operator_signature" and (node.parent is None or node.parent.type != "method_signature"):
+            symbols.append(operator_symbol(node, node, None, _find_enclosing_class(node, source)))
+            continue
+
+        # A ``typedef``: a ``type_alias`` hashing its name (WI-zahub).
+        if node.type == "type_alias":
+            alias_name = _dart_type_alias_name(node, source)
+            if alias_name:
+                start_line, end_line, start_col, end_col = _get_combined_span(node, None)
+                symbols.append(make_symbol(start_line, end_line, start_col, end_col, alias_name, "type_alias"))
             continue
 
         # Value declarations (WI-jusus emission-parity): field / top-level variable.
