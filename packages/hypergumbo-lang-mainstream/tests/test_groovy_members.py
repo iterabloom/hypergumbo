@@ -175,3 +175,48 @@ class TestGroovyLocalClosures:
         inner = [s for s in result.symbols if s.name == "inner"]
         assert len(inner) == 2
         assert inner[0].stable_id != inner[1].stable_id
+
+
+class TestGroovyTraits:
+    """A trait (WI-fanup): parsed with ``trait`` spelled ``class``."""
+
+    SOURCE = """package p
+class A {
+  int a() { return 1 }
+}
+abstract trait T {
+  String tf
+  int t() { return 1 }
+  static class Inner {
+    void i() {}
+  }
+}
+class B {
+  String s = "trait X {"
+  int b() { return 2 }
+}
+"""
+
+    def test_trait_members_and_nested_types(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, self.SOURCE)
+        kinds = {s.name: s.kind for s in result.symbols}
+        assert kinds["T"] == "trait"
+        assert kinds["T.t"] == "method" and kinds["T.tf"] == "field"
+        inner = next(s for s in result.symbols if s.name == "Inner")
+        assert inner.qualified_name == "p.T.Inner"
+        # The text is the file's: a trait's span, its keyword read from it.
+        trait = next(s for s in result.symbols if s.name == "T")
+        assert (trait.span.start_line, trait.span.end_line) == (5, 11)
+        assert trait.modifiers == ["abstract"]
+
+    def test_a_trait_in_a_string_is_no_trait(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, self.SOURCE)
+        assert [s.name for s in result.symbols if s.kind == "trait"] == ["T"]
+        assert {"A", "B"} <= {s.name for s in result.symbols if s.kind == "class"}
+        assert "B.b" in {s.name for s in result.symbols}
+
+    def test_trait_member_id_does_not_tie_with_a_class_member(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, "trait T {\n  int m() { return 1 }\n}\nclass C {\n  int m() { return 1 }\n}\n")
+        methods = [s for s in result.symbols if s.kind == "method"]
+        assert {s.name for s in methods} == {"T.m", "C.m"}
+        assert len({s.stable_id for s in methods}) == 2

@@ -36,9 +36,14 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
 - Function call relationships
 - Import statements
 
-Note: Trait declarations are not currently supported by tree-sitter-groovy v0.1.2
-(the grammar parses 'trait X' as a function call). Support will be added when
-the grammar is updated.
+Traits (stable-id scheme v21, WI-fanup): tree-sitter-groovy 0.1.2 has no
+trait rule and parses ``trait X {`` as the call ``trait X`` and a closure,
+losing the trait and its members. The analyzer parses each file with every
+``trait`` keyword spelled ``class`` (``parse_source``, five bytes for five)
+and emits such a class as ``kind="trait"``: its members, its nested types and
+the types after it are read as declared. This moved ids (members of a trait
+now hash the trait in their scope chain; methods the grammar's recovery had
+put under the class before the trait are the trait's).
 
 The same grammar ends an enum's body after its constants unless a ``;``
 follows them (``RED, GREEN;``): without it the enum closes early and its
@@ -104,8 +109,8 @@ decides through the caller's file's table):
 - Not bound by name: no call is looked up in a run-wide table, and no
   library names are screened (``ImportScope.library_names_screened`` is
   False: the name step does not run for Groovy).
-- Not a call: a "call" named by a reserved word (``trait T {`` and
-  ``extends B`` as this grammar reads them) and ``{ Item i -> ..}``, which
+- Not a call: a "call" named by a reserved word (``extends B`` as this
+  grammar reads it) and ``{ Item i -> ..}``, which
   it reads as the call ``Item i``.
 
 Why This Design
@@ -821,7 +826,7 @@ def _groovy_import_scope(tree: "tree_sitter.Tree", source: bytes) -> ImportScope
 #: written from that table as remembered, not checked against the page). A
 #: bare call can have none of them for its name: where tree-sitter-groovy 0.1.2
 #: reads one as a call it is a declaration or a statement it did not parse
-#: (``trait T {`` is the call ``trait T``, ``extends B`` the call ``extends``,
+#: (``extends B`` is the call ``extends``,
 #: an ``if`` after an error the call ``if``), and no stub is made.
 _GROOVY_KEYWORDS = frozenset({
     "abstract", "as", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
@@ -875,6 +880,35 @@ def _groovy_written_type(type_node: Optional["tree_sitter.Node"], source: bytes)
     return "" if text == "def" else text
 
 
+#: ``trait`` where it opens a declaration (``trait T {``, ``abstract trait
+#: T``): not after a name character, a ``$`` or a dot, and followed by a name.
+_GROOVY_TRAIT_KEYWORD_RE = re.compile(rb"(?<![\w$.])trait(?=[ \t\r\n]+[A-Za-z_$])")
+
+
+def _groovy_parse_bytes(source: bytes) -> bytes:
+    """The bytes the grammar parses: ``source`` with each ``trait`` keyword
+    spelled ``class`` (WI-fanup).
+
+    tree-sitter-groovy 0.1.2 has no trait rule: ``trait T { int t() {..} }``
+    parsed as the call ``trait T`` and a closure, whose methods came out as
+    local variables and errors (no symbol for the trait or its members), and
+    inside a class's error recovery as methods of the class before it. A
+    trait's body is a class body (Groovy reference, "Traits"), so the grammar
+    reads it right as one. Both words are five bytes, so every span is the
+    file's; the analyzer reads text from the real bytes and tells a trait
+    from a class by its keyword there (:func:`_groovy_is_trait`). A ``trait``
+    in a string or a comment changes nothing: the literal stays one node.
+    """
+    return _GROOVY_TRAIT_KEYWORD_RE.sub(b"class", source)
+
+
+def _groovy_is_trait(node: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether a ``class_declaration`` is a trait: its keyword reads ``trait``
+    in the real bytes (:func:`_groovy_parse_bytes`)."""
+    keyword = find_child_by_type(node, "class")
+    return keyword is not None and node_text(keyword, source) == "trait"
+
+
 #: The bodies whose ``field_declaration`` declares a member of the type.
 _GROOVY_MEMBER_BODIES = frozenset({"class_body", "interface_body", "enum_body_declarations"})
 
@@ -899,6 +933,14 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
     def __init__(self) -> None:
         super().__init__()
         self._import_scopes = {}
+
+    def parse_source(
+        self, parser: "tree_sitter.Parser", source: bytes,
+    ) -> "tuple[bytes, tree_sitter.Tree]":
+        """The real bytes, and the parse of :func:`_groovy_parse_bytes` of
+        them (a trait read as a class). Length-preserving and idempotent:
+        Pass 2's re-parse of the returned bytes gives the same tree."""
+        return source, parser.parse(_groovy_parse_bytes(source))
 
     def extract_symbols_from_file(
         self,
@@ -965,10 +1007,12 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     if not meta:
                         meta = None
 
+                    # A trait parses as a class (``_groovy_parse_bytes``).
+                    type_kind = "trait" if _groovy_is_trait(node, source) else "class"
                     symbol = Symbol(
-                        id=make_symbol_id("groovy", str(file_path), start_line, end_line, class_name, "class"),
+                        id=make_symbol_id("groovy", str(file_path), start_line, end_line, class_name, type_kind),
                         name=class_name,
-                        kind="class",
+                        kind=type_kind,
                         language="groovy",
                         qualified_name=_groovy_qualified_name(package, node, source, class_name),
                         path=str(file_path),
@@ -983,7 +1027,7 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                         meta=meta,
                         # INV-fabih: the table formula over the enclosing types.
                         stable_id=scoped_table_stable_id(
-                            kind="class", lang="groovy", path=rel_path,
+                            kind=type_kind, lang="groovy", path=rel_path,
                             name=class_name, scope=_groovy_scope(node, source),
                         ),
                         modifiers=_extract_modifiers_groovy(node),
