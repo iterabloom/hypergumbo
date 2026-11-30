@@ -109,7 +109,7 @@ def test_a_file_with_a_raw_identifier_and_a_dollar_name(tmp_path: Path) -> None:
         "struct T {\n    func `a b`() {}\n    func _$m() {}\n    func run() { _$m() }\n}\n")
     res = analyze_swift(tmp_path)
     syms = {s.name: s for s in res.symbols}
-    assert {"T.`a_b`", "T._$m"} <= set(syms), sorted(syms)
+    assert {"T.a_b", "T._$m"} <= set(syms), sorted(syms)
     assert any(
         e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "_$m"
         and (e.meta or {}).get("enclosing_class") == "T" for e in res.edges

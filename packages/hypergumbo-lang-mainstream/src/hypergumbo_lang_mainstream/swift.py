@@ -722,6 +722,37 @@ def _swift_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     return file_type_names(bindings, declared=declared, defaults=defaults, labels=False)
 
 
+#: A backquoted identifier that Swift also accepts without its backquotes
+#: (`default`, `Type`, `run` in backquotes): the backquotes only escape a
+#: keyword, so `run` backquoted and run bare are one name. A raw identifier
+#: that is no identifier without them (a.b or 1st in backquotes) is not
+#: matched and keeps them: no unquoted spelling of it exists.
+_SWIFT_ESCAPED_IDENTIFIER_RE = re.compile(r"`([^\W\d][\w$]*)`")
+
+
+def _swift_unescaped(text: str) -> str:
+    """``text`` with the backquotes of each escaped identifier in it taken
+    off (WI-balib): ``\\`default\\``` reads ``default``, and a dotted name
+    each segment (an extension of ``Outer.\\`Type\\```). A raw identifier that
+    needs its backquotes keeps them."""
+    return _SWIFT_ESCAPED_IDENTIFIER_RE.sub(r"\1", text)
+
+
+def _swift_name(node: "tree_sitter.Node", source: bytes) -> str:
+    """The NAME an identifier node spells, backquotes of an escaped
+    identifier off (:func:`_swift_unescaped`).
+
+    WI-balib. ``func \\`default\\`()`` declares the method a call spells
+    ``self.default()`` or ``self.\\`default\\`()``; read with ``node_text`` the
+    declaration was ``S.\\`default\\``` and only the backquoted call reached it.
+    Every place that compares a declared name with a used one -- a symbol's
+    name and its owner's, a call's callee and receiver, a local binding and
+    its use, a reference -- reads names through here, so the two sides agree
+    whatever either writes.
+    """
+    return _swift_unescaped(node_text(node, source))
+
+
 def _find_child_by_field(node: "tree_sitter.Node", field_name: str) -> Optional["tree_sitter.Node"]:
     """Find child by field name."""
     return node.child_by_field_name(field_name)
@@ -782,7 +813,7 @@ def _extract_base_classes_swift(node: "tree_sitter.Node", source: bytes) -> list
             if user_type:
                 type_id = find_child_by_type(user_type, "type_identifier")
                 if type_id:
-                    base_classes.append(node_text(type_id, source))
+                    base_classes.append(_swift_name(type_id, source))
 
     return base_classes
 
@@ -929,7 +960,7 @@ def _get_enclosing_type(node: "tree_sitter.Node", source: bytes) -> Optional[str
         if current.type in ("class_declaration", "protocol_declaration"):
             name_node = current.child_by_field_name("name")
             if name_node:
-                return node_text(name_node, source)
+                return _swift_name(name_node, source)
         current = current.parent
     return None  # pragma: no cover - defensive
 
@@ -950,7 +981,7 @@ def _get_swift_type_ancestors(
             # ``extension T``'s user_type-wrapped name resolves (WI-kudir).
             name_node = current.child_by_field_name("name")
             if name_node:
-                chain.append(node_text(name_node, source))
+                chain.append(_swift_name(name_node, source))
         current = current.parent
     return list(reversed(chain))
 
@@ -1424,7 +1455,7 @@ def _register_swift_field_type(
     name_node = decl.child_by_field_name("name") if decl is not None else None
     if name_node is None:
         return
-    owner = node_text(name_node, source)
+    owner = _swift_name(name_node, source)
     vname, vtype = _extract_var_type(node, source)
     vtype = _swift_member_type(node, source, vtype)
     if vname and vtype:
@@ -1447,7 +1478,7 @@ def _swift_parameter_labels(
     for child in node.children:
         if child.type == "parameter":
             ids = [c for c in child.children if c.type == "simple_identifier"]
-            label = node_text(ids[0], source) if ids else None
+            label = _swift_name(ids[0], source) if ids else None
             labels.append(None if label == "_" else label)
     return labels
 
@@ -1499,7 +1530,7 @@ def _swift_parameter_entries(
                 break
             default = default or node.field_name_for_child(j) == "default_value"
         entries.append(parameter_entry(
-            node_text(ids[-1], source) if ids else "_",
+            _swift_name(ids[-1], source) if ids else "_",
             node_text(ptype, source) if ptype is not None else None,
             default=default,
             variadic=any(c.type == "..." for c in child.children),
@@ -1517,7 +1548,7 @@ def _swift_call_argument_labels(
     for arg in (args.children if args is not None else []):
         if arg.type == "value_argument":
             label = find_child_by_type(arg, "value_argument_label")
-            labels.append(node_text(label, source) if label is not None else None)
+            labels.append(_swift_name(label, source) if label is not None else None)
     return labels
 
 
@@ -1536,7 +1567,7 @@ def _swift_call_arguments(
     pending: str | None = None
     for child in suffix.children if suffix is not None else []:
         if child.type == "simple_identifier":
-            pending = node_text(child, source)
+            pending = _swift_name(child, source)
         elif child.type == "lambda_literal":
             args.append((pending, pending is None))
             pending = None
@@ -1997,7 +2028,7 @@ def _swift_local_chain(node: "tree_sitter.Node", source: bytes, qualified: str) 
         if current.type in ("class_declaration", "protocol_declaration"):
             name = current.child_by_field_name("name")
             if name is not None:
-                labels.append((False, node_text(name, source)))
+                labels.append((False, _swift_name(name, source)))
         elif current.type in _SWIFT_NAMED_BODY_NODES:
             if current.type == "init_declaration":
                 labels.append((True, "init"))
@@ -2007,7 +2038,7 @@ def _swift_local_chain(node: "tree_sitter.Node", source: bytes, qualified: str) 
                 labels.append((True, _subscript_name(current, source)))
             else:
                 name = current.child_by_field_name("name")
-                labels.append((True, node_text(name, source) if name is not None else ""))
+                labels.append((True, _swift_name(name, source) if name is not None else ""))
         current = current.parent
     if not any(is_body for is_body, _ in labels):
         return qualified
@@ -2045,7 +2076,10 @@ def _extract_parsed_symbols(
                 name_node = find_child_by_type(node, "simple_identifier")
 
             if name_node:
-                func_name = node_text(name_node, source)
+                func_name = _swift_name(name_node, source)
+                # WI-balib: the stable id hashes the name as written (with
+                # its backquotes) until the scheme moves it.
+                hashed_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
                 if enclosing_type:
                     full_name = f"{enclosing_type}.{func_name}"
@@ -2077,7 +2111,7 @@ def _extract_parsed_symbols(
                 stable_id = make_typed_stable_id(
                     kind, norm_sig, visibility_from_modifiers(modifiers),
                     decorators=decorators,
-                    name=func_name, qualified_name=_swift_chain(node, source, func_name),
+                    name=hashed_name, qualified_name=_swift_chain(node, source, hashed_name),
                     file_stable_id=file_stable_id,
                     is_async=declares_async(node),
                 ) if norm_sig else None
@@ -2144,7 +2178,8 @@ def _extract_parsed_symbols(
             name_node = find_child_by_type(node, "type_identifier")
 
             if name_node:
-                type_name = node_text(name_node, source)
+                type_name = _swift_name(name_node, source)
+                hashed_name = node_text(name_node, source)  # WI-balib: as written
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2170,7 +2205,7 @@ def _extract_parsed_symbols(
                     # INV-fabih: the table formula over the enclosing scopes
                     # (the backstop's own value for a top-level type).
                     stable_id=scoped_table_stable_id(
-                        kind=kind, lang="swift", path=file_path, name=type_name,
+                        kind=kind, lang="swift", path=file_path, name=hashed_name,
                         scope=_swift_scope(node, source),
                     ),
                     meta=meta,
@@ -2187,7 +2222,8 @@ def _extract_parsed_symbols(
             name_node = find_child_by_type(node, "type_identifier")
 
             if name_node:
-                type_name = node_text(name_node, source)
+                type_name = _swift_name(name_node, source)
+                hashed_name = node_text(name_node, source)  # WI-balib: as written
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2211,7 +2247,7 @@ def _extract_parsed_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     stable_id=scoped_table_stable_id(
-                        kind="protocol", lang="swift", path=file_path, name=type_name,
+                        kind="protocol", lang="swift", path=file_path, name=hashed_name,
                         scope=_swift_scope(node, source),
                     ),
                     meta=meta,
@@ -2230,7 +2266,8 @@ def _extract_parsed_symbols(
         elif node.type == "ERROR":
             recovered = _recover_class_from_error_node(node, source)
             if recovered:
-                type_name, kind = recovered
+                hashed_name, kind = recovered  # WI-balib: hashed as written
+                type_name = _swift_unescaped(hashed_name)
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
 
@@ -2250,7 +2287,7 @@ def _extract_parsed_symbols(
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     stable_id=scoped_table_stable_id(
-                        kind=kind, lang="swift", path=file_path, name=type_name,
+                        kind=kind, lang="swift", path=file_path, name=hashed_name,
                         scope=_swift_scope(node, source),
                     ),
                     line_span=end_line - start_line + 1,
@@ -2280,7 +2317,8 @@ def _extract_parsed_symbols(
                 for child in node.children:
                     if child.type != "simple_identifier":
                         continue
-                    case_name = node_text(child, source)
+                    case_name = _swift_name(child, source)
+                    hashed_name = node_text(child, source)  # WI-balib: as written
                     full_name = f"{enclosing_type}.{case_name}"
                     qualified = _make_swift_qualified_name(
                         type_ancestors, case_name,
@@ -2306,8 +2344,8 @@ def _extract_parsed_symbols(
                         stable_id=make_typed_stable_id(
                             "field", "",
                             visibility_from_modifiers(modifiers),
-                            name=case_name,
-                            qualified_name=_swift_chain(node, source, case_name),
+                            name=hashed_name,
+                            qualified_name=_swift_chain(node, source, hashed_name),
                             file_stable_id=file_stable_id,
                         ),
                         line_span=end_line - start_line + 1,
@@ -2337,7 +2375,8 @@ def _extract_parsed_symbols(
                 )
             enclosing_type = _get_enclosing_type(node, source)
             if id_node is not None and enclosing_type:
-                member_name = node_text(id_node, source)
+                member_name = _swift_name(id_node, source)
+                hashed_name = node_text(id_node, source)  # WI-balib: as written
                 full_name = f"{enclosing_type}.{member_name}"
                 kind = "method" if is_function else "property"
                 start_line = node.start_point[0] + 1
@@ -2381,8 +2420,8 @@ def _extract_parsed_symbols(
                             signature or "", declaration=is_function)),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
-                        name=member_name,
-                        qualified_name=_swift_chain(node, source, member_name),
+                        name=hashed_name,
+                        qualified_name=_swift_chain(node, source, hashed_name),
                         file_stable_id=file_stable_id,
                     ),
                     line_span=end_line - start_line + 1,
@@ -2400,7 +2439,8 @@ def _extract_parsed_symbols(
             if pat:
                 id_node = find_child_by_type(pat, "simple_identifier")
                 if id_node:
-                    prop_name = node_text(id_node, source)
+                    prop_name = _swift_name(id_node, source)
+                    hashed_name = node_text(id_node, source)  # WI-balib: as written
                     enclosing_type = _get_enclosing_type(node, source)
                     full_name = f"{enclosing_type}.{prop_name}" if enclosing_type else prop_name
 
@@ -2439,8 +2479,8 @@ def _extract_parsed_symbols(
                                 signature or "", declaration=True)),
                             visibility_from_modifiers(modifiers),
                             decorators=_swift_member_decorators(node),
-                            name=prop_name,
-                            qualified_name=_swift_chain(node, source, prop_name),
+                            name=hashed_name,
+                            qualified_name=_swift_chain(node, source, hashed_name),
                             file_stable_id=file_stable_id,
                         ),
                         line_span=end_line - start_line + 1,
@@ -2474,7 +2514,8 @@ def _extract_parsed_symbols(
                 else None
             )
             if id_node is not None and (enclosing_type or is_top_level):
-                prop_name = node_text(id_node, source)
+                prop_name = _swift_name(id_node, source)
+                hashed_name = node_text(id_node, source)  # WI-balib: as written
                 if enclosing_type:
                     kind = "field"
                     full_name = f"{enclosing_type}.{prop_name}"
@@ -2519,8 +2560,8 @@ def _extract_parsed_symbols(
                         kind, canonical_type_names(_swift_without_function_type_names(prop_type or "")),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
-                        name=prop_name,
-                        qualified_name=_swift_chain(node, source, prop_name),
+                        name=hashed_name,
+                        qualified_name=_swift_chain(node, source, hashed_name),
                         file_stable_id=file_stable_id,
                     ),
                     line_span=end_line - start_line + 1,
@@ -2688,7 +2729,7 @@ def _swift_call_is_value_chain(call_node: "tree_sitter.Node", source: bytes) -> 
         node = node.children[0] if node.children else None
     if depth < 2 or node is None or node.type != "simple_identifier":
         return False
-    head = node_text(node, source)
+    head = _swift_name(node, source)
     return head != "self" and _swift_is_value_spelling(head)
 
 
@@ -2720,7 +2761,7 @@ def _extract_call_target(
     # Case 1: Direct call — call_expression has a simple_identifier child
     id_node = find_child_by_type(call_node, "simple_identifier")
     if id_node:
-        return (node_text(id_node, source), None, False)
+        return (_swift_name(id_node, source), None, False)
 
     # Case 2: Navigation call — call_expression has a navigation_expression child
     nav_node = find_child_by_type(call_node, "navigation_expression")
@@ -2738,11 +2779,11 @@ def _extract_call_target(
             if child.type == "simple_identifier":
                 # Collect as receiver part; the last one seen at the
                 # top-level navigation_suffix is the method name.
-                receiver_parts.append(node_text(child, source))
+                receiver_parts.append(_swift_name(child, source))
             elif child.type == "navigation_suffix":
                 suffix_id = find_child_by_type(child, "simple_identifier")
                 if suffix_id:
-                    method_name = node_text(suffix_id, source)
+                    method_name = _swift_name(suffix_id, source)
             elif child.type == "navigation_expression":
                 _walk_nav(child)
 
@@ -2784,7 +2825,7 @@ def _swift_implicit_member(call: "tree_sitter.Node", source: bytes) -> str | Non
     if prefix is None or not prefix.children or prefix.children[0].type != ".":
         return None
     name = find_child_by_type(prefix, "simple_identifier")
-    return node_text(name, source) if name is not None else None
+    return _swift_name(name, source) if name is not None else None
 
 
 def _swift_nav_receiver(
@@ -2925,7 +2966,7 @@ def _swift_receiver_expr_type(
         if node.type == "simple_identifier":
             # WI-mofil: a bare NAME (``let t = s``, ``guard let fm = maybe``)
             # evaluates to whatever the scope map says that name is.
-            return env.name(node_text(node, source))
+            return env.name(_swift_name(node, source))
         if node.type == "call_expression":
             if _is_subscript(node, source):
                 return None  # an element's type is not tracked
@@ -2939,7 +2980,7 @@ def _swift_receiver_expr_type(
             )
             if head is None or ident is None:
                 return None
-            member = node_text(ident, source)
+            member = _swift_name(ident, source)
             if head.type == "self_expression":
                 return env.field(member)
             owner = _swift_receiver_expr_type(head, source, env)
@@ -3189,10 +3230,10 @@ def _extract_var_type(
             # The pattern contains the variable name
             id_node = find_child_by_type(child, "simple_identifier")
             if id_node:
-                var_name = node_text(id_node, source)
+                var_name = _swift_name(id_node, source)
             elif child.named_child_count == 0:  # pragma: no cover
                 # pattern IS the identifier text
-                var_name = node_text(child, source)  # pragma: no cover
+                var_name = _swift_name(child, source)  # pragma: no cover
         elif child.type == "type_annotation":
             # Explicit type: `: Store`, `: String`, `: Int`
             type_node = find_child_by_type(child, "user_type")
@@ -3211,7 +3252,7 @@ def _extract_var_type(
             # Extract the type from the constructor name
             id_node = find_child_by_type(child, "simple_identifier")
             if id_node:
-                ctor_name = node_text(id_node, source)
+                ctor_name = _swift_name(id_node, source)
                 # Constructor calls start with uppercase (WI-hojib: after any
                 # leading ``_`` -- ``_URLEncodedFormDecoder(...)``).
                 if ctor_name == "Self":
@@ -3230,10 +3271,10 @@ def _extract_var_type(
             suffix = find_child_by_type(child, "navigation_suffix")
             member = find_child_by_type(suffix, "simple_identifier") if suffix else None
             if head is not None and member is not None:
-                head_text = node_text(head, source)
+                head_text = _swift_name(head, source)
                 if (
                     _swift_is_type_spelling(head_text)
-                    and _swift_is_value_spelling(node_text(member, source))
+                    and _swift_is_value_spelling(_swift_name(member, source))
                 ):
                     type_name = head_text
 
@@ -3404,7 +3445,7 @@ def _extract_edges_from_file(
             _decl_members.setdefault(
                 (decl.type, decl.start_byte, decl.end_byte), {},
             ).setdefault(name, vtype)
-            _file_members.setdefault(node_text(name_node, source), {}).setdefault(name, vtype)
+            _file_members.setdefault(_swift_name(name_node, source), {}).setdefault(name, vtype)
             return
         _scoped_types.setdefault(chain[0], {}).setdefault(name, []).append(
             (visible_from, visible_to, vtype),
@@ -3419,7 +3460,7 @@ def _extract_edges_from_file(
         name_node = cur.child_by_field_name("name") if cur is not None else None
         if cur is None or name_node is None:
             return None
-        return node_text(name_node, source), (cur.type, cur.start_byte, cur.end_byte)
+        return _swift_name(name_node, source), (cur.type, cur.start_byte, cur.end_byte)
 
     def _mro(owner: str) -> Iterator[str]:
         # WI-higob: a type, then its bases breadth-first (class symbols carry
@@ -3534,7 +3575,7 @@ def _extract_edges_from_file(
     def _declare(at: "tree_sitter.Node", name_node: "tree_sitter.Node", visible_from: int,
                  visible_to: int = _forever) -> None:
         # WI-silos: a name no reader types, bound as what it is -- unknown.
-        name = node_text(name_node, source)
+        name = _swift_name(name_node, source)
         declared_names.add(name)
         _bind(at, name, None, visible_from, visible_to)
 
@@ -3603,7 +3644,7 @@ def _extract_edges_from_file(
         receiver = _swift_nav_receiver(call, source)
         if receiver is None:  # pragma: no cover - a .init call has a receiver
             return None, None
-        spelled = node_text(receiver, source)
+        spelled = _swift_name(receiver, source)
         if receiver.type == "self_expression" or spelled == "Self":
             owner = ".".join(_get_swift_type_ancestors(call, source)) or None
             built = enclosing_declared_symbol(call, decl_index, _SWIFT_TYPE_DECL_NODES)
@@ -3746,7 +3787,7 @@ def _extract_edges_from_file(
                 if _else is not None and node.type == "if_statement" else _forever
             )
             for _name, _ann, _rhs in _swift_condition_bindings(node):
-                _bound = node_text(_name, source)
+                _bound = _swift_name(_name, source)
                 declared_names.add(_bound)
                 if _ann is None and _rhs is None:
                     continue
@@ -4052,7 +4093,7 @@ def _extract_edges_from_file(
         elif node.type == "value_argument":
             id_node = find_child_by_type(node, "simple_identifier")
             if id_node and len(node.named_children) == 1:
-                ref_name = node_text(id_node, source)
+                ref_name = _swift_name(id_node, source)
                 target = local_symbols.get(ref_name)
                 if target is None:
                     lookup = resolver.lookup(ref_name, caller_path=_caller_path)
@@ -4083,7 +4124,7 @@ def _extract_edges_from_file(
             if eq_idx >= 0 and eq_idx + 1 < len(children):
                 rhs = children[eq_idx + 1]
                 if rhs.type == "simple_identifier":
-                    ref_name = node_text(rhs, source)
+                    ref_name = _swift_name(rhs, source)
                     target = local_symbols.get(ref_name)
                     if target is None:
                         lookup = resolver.lookup(ref_name, caller_path=_caller_path)
@@ -4306,7 +4347,7 @@ def _swift_param_name_and_type(
 ) -> tuple[Optional[str], Optional[str]]:
     """Internal parameter name (last identifier before the type) and its type text."""
     idents = [c for c in param_node.children if c.type == "simple_identifier"]
-    name = node_text(idents[-1], source) if idents else None
+    name = _swift_name(idents[-1], source) if idents else None
     ptype: Optional[str] = None
     user_type = find_child_by_type(param_node, "user_type")
     if user_type is not None:
