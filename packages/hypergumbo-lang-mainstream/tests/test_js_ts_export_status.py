@@ -63,8 +63,14 @@ class TestCommonJsExports:
             "};\n"
         ))
         assert got["foo"] is True
-        # ``bar:`` names a function EXPRESSION, not the local ``bar``.
-        assert got["bar"] is False
+        # ``bar:`` names a function EXPRESSION, not the local ``bar``: the
+        # expression is its own symbol and is exported, by position, and the
+        # local ``function bar`` is not (WI-tobuf part 2).
+        bars = sorted(
+            (s.span.start_line, s.is_exported)
+            for s in analyze_javascript(tmp_path).symbols if s.name == "bar"
+        )
+        assert bars == [(1, False), (5, True)]
 
     def test_exports_and_module_exports_member(self, tmp_path: Path) -> None:
         got = _exported(tmp_path, "lib.js", (

@@ -85,7 +85,7 @@ def test_every_file_hands_over_a_table_of_files(tmp_path: Path) -> None:
         ),
         "src/util.ts": "export function helper() { return 1; }\n",
         "src/svc.ts": "export default class Service { run() {} }\n",
-        "src/anon.ts": "export default () => 1;\n",
+        "src/anon.ts": "export default 1;\n",  # a function would be the symbol `default`
         "src/tools.js": "function tool() {}\nmodule.exports = { tool };\n",
         "src/data.json": "{}\n",
         "src/empty.ts": "export const k = 1;\n",
@@ -145,7 +145,7 @@ def test_a_barrel_file_records_what_it_passes_on(tmp_path: Path) -> None:
         ),
         "src/lib/impl.ts": "export function helper() {}\nexport class Conn {}\n",
         "src/lib/def.ts": "export default class Store {}\n",
-        "src/lib/anon.ts": "export default () => 1;\n",
+        "src/lib/anon.ts": "export default 1;\n",  # a function would be `default`
         "src/lib/again.ts": "export { default } from './def';\n",
         "src/lib/conn.ts": "export { Conn as default } from './impl';\n",
         "src/main.ts": "import D from './lib/again';\nimport C from './lib/conn';\n",

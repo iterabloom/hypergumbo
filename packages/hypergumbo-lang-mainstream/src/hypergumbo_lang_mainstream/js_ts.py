@@ -1133,14 +1133,19 @@ def _default_export_name(tree: "tree_sitter.Tree", source: bytes) -> str | None:
     """The name a file's top-level ``export default`` binds, or None.
 
     A declaration (``export default function f`` / ``class C``) binds its own
-    name; ``export default f;`` re-exports a binding by name. An anonymous
-    default (``export default () => 1``) binds nothing nameable here.
+    name; ``export default f;`` re-exports a binding by name; an anonymous
+    function (``export default () => 1``) is the symbol named ``default``
+    (:data:`JS_DEFAULT_EXPORT_NAME`, WI-tobuf part 2). Any other anonymous
+    default (``export default 42``, ``export default class {}``) binds
+    nothing nameable here.
     """
     for node in tree.root_node.named_children:
         if node.type != "export_statement":
             continue
         if not any(child.type == "default" for child in node.children):
             continue
+        if _jsts_default_export_function(node) is not None:
+            return JS_DEFAULT_EXPORT_NAME
         for child in node.named_children:
             if child.type in (
                 "function_declaration", "generator_function_declaration",
@@ -1311,6 +1316,25 @@ def _commonjs_target(stmt: "tree_sitter.Node", source: bytes) -> "tuple[str, str
                 found = ("named", _node_text(prop, source))
         expr = expr.child_by_field_name("right")
     return (found[0], found[1], expr) if found is not None and expr is not None else None
+
+
+def _commonjs_exported_objects(root: "tree_sitter.Node", source: bytes) -> frozenset[int]:
+    """The node ids of the object literals a top-level ``module.exports =
+    {...}`` assigns (through a chain too, :func:`_commonjs_target`): a
+    function value bound to one of their keys is exported (WI-tobuf part 2).
+
+    By position, not by name: ``module.exports = { bar: function () {} }``
+    exports that function, not a local ``function bar`` the file also
+    declares, which the name ``bar`` would mark too
+    (:func:`_mark_exported_symbols` matches names)."""
+    found: set[int] = set()
+    for stmt in root.children:
+        if stmt.type != "expression_statement":
+            continue
+        target = _commonjs_target(stmt, source)
+        if target is not None and target[0] == "whole" and target[2].type == "object":
+            found.add(target[2].id)
+    return frozenset(found)
 
 
 def _export_forms(tree: "tree_sitter.Tree", source: bytes) -> _ExportForms:
@@ -5730,11 +5754,12 @@ def _classify_anon_function(
     * ``("iife", "_iife")`` — an immediately-invoked function expression
       ``(function () {})()`` / ``(() => {})()``.
 
-    Returns ``None`` for any other position — variable-bound (extracted by the
-    ``lexical_declaration`` path), object property, or return / ternary /
-    template-substitution position — which is not extracted here (those have
-    no call-site anchor for a companion incoming edge, so extracting them
-    would inflate dead-code false-positives).
+    Returns ``None`` for any other position. A variable-bound, an
+    object-property or an ``export default`` function is extracted by its own
+    branch, named after its binding (:func:`_bound_function_symbol`). A
+    return / ternary / template-substitution function is not extracted at all
+    (it has no call-site anchor for a companion incoming edge and no name, so
+    extracting it would inflate dead-code false-positives).
     """
     parent = node.parent
     if parent is None:  # pragma: no cover - defensive: root is always 'program'
@@ -5807,6 +5832,109 @@ def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
             if name is not None:
                 declared.add(_node_text(name, source))
     return file_type_names(bindings, declared=declared)
+
+
+#: The function values a variable, an object-literal key or ``export
+#: default`` binds, each emitted as a ``function`` named after its binding
+#: (:func:`_bound_function_symbol`).
+_JSTS_BOUND_FUNCTION_VALUES: frozenset[str] = frozenset({
+    "arrow_function", "function_expression", "generator_function",
+})
+
+#: The name of the symbol an anonymous ``export default`` function is: the
+#: export name a default import binds (``import f from './m'`` binds ``f`` to
+#: ``m``'s ``default``), never a valid declared name.
+JS_DEFAULT_EXPORT_NAME = "default"
+
+
+def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name an object-literal ``pair``'s key declares: an identifier key
+    (``k:``) or a non-empty string key (``'q-r':``, read without quotes).
+    ``None`` for a computed key (``[k]:``), whose text is an expression, and a
+    numeric one (``7:``), which names no member a call spells."""
+    key = pair.child_by_field_name("key")
+    if key is None:  # pragma: no cover - the grammar requires a key
+        return None
+    if key.type == "property_identifier":
+        return _node_text(key, source)
+    if key.type == "string":
+        text = "".join(
+            _node_text(c, source) for c in key.named_children if c.type == "string_fragment"
+        )
+        return text or None
+    return None
+
+
+def _jsts_default_export_function(
+    export: "tree_sitter.Node",
+) -> "tree_sitter.Node | None":
+    """The anonymous function an ``export default`` statement exports
+    (``export default function (q) {}``, ``export default (r) => r``,
+    ``export default async function* () {}``), or ``None``. A named
+    ``export default function f`` is a ``declaration`` and keeps its name."""
+    value = export.child_by_field_name("value")
+    if (
+        value is not None and value.type in _JSTS_BOUND_FUNCTION_VALUES
+        and any(child.type == "default" for child in export.children)
+    ):
+        return value
+    return None
+
+
+def _bound_function_symbol(
+    name: str,
+    value_node: "tree_sitter.Node",
+    binder: "tree_sitter.Node",
+    source: bytes,
+    file_path: Path,
+    lang: str,
+    run: AnalysisRun,
+    line_offset: int,
+    file_stable_id: str,
+) -> Symbol:
+    """The ``function`` symbol of a function VALUE bound to ``name``: by a
+    variable (``const f = () => 1``, ``binder`` the declaration), an
+    object-literal key (``{ k: function (a) {} }``, the ``pair``) or ``export
+    default`` (the ``export_statement``; WI-tobuf part 2).
+
+    Positioned at the value, so the call pass finds it where the function
+    is (``_get_enclosing_function``, ``_registration_handlers``). Its stable
+    id hashes the scope chain enclosing ``binder``, which never holds the
+    binding's own label; the doc comment is the one before ``binder``."""
+    span = Span(
+        start_line=value_node.start_point[0] + 1 + line_offset,
+        end_line=value_node.end_point[0] + 1 + line_offset,
+        start_col=value_node.start_point[1],
+        end_col=value_node.end_point[1],
+    )
+    # Typed stable_id (spec §6 typed tier)
+    norm_sig = _jsts_callable_hashed(value_node, source)
+    stable_id = make_typed_stable_id(
+        "function", norm_sig,
+        name=name,
+        qualified_name=_jsts_chain(binder, source, name, lang),
+        file_stable_id=file_stable_id,
+        is_async=declares_async(value_node),
+    ) if norm_sig else None
+    return Symbol(
+        id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
+        name=name,
+        kind="function",
+        language=lang,
+        path=str(file_path),
+        span=span,
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=stable_id,
+        signature=_extract_jsts_signature(value_node, source),
+        docstring=extract_preceding_doc_comment(binder, source, lang),
+        shape_id=_jsts_analyzer.compute_shape_id(value_node),
+        line_span=span.end_line - span.start_line + 1,
+        qualified_name=_make_jsts_qualified_name(
+            _jsts_qualified_ancestors(binder, source), name, lang,
+        ),
+        cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
+    )
 
 
 def _extract_symbols(
@@ -5907,6 +6035,9 @@ def _extract_tree_symbols(
 
     # Track nodes we've already processed as route handlers (to avoid duplicates)
     processed_handlers: set[int] = set()
+    # ``module.exports = { k: function () {} }``: the key functions it exports.
+    commonjs_objects = _commonjs_exported_objects(tree.root_node, source)
+    commonjs_exported: list[Symbol] = []
 
     # Pre-pass: collect React.lazy(() => import('./path')) declarations.
     # Maps variable name → dynamic import path for lazy_import metadata on routes.
@@ -6126,45 +6257,10 @@ def _extract_tree_symbols(
                                     if value_node:
                                         break
                     if name_node and value_node:
-                        name = _node_text(name_node, source)
-                        span = Span(
-                            start_line=value_node.start_point[0] + 1 + line_offset,
-                            end_line=value_node.end_point[0] + 1 + line_offset,
-                            start_col=value_node.start_point[1],
-                            end_col=value_node.end_point[1],
-                        )
-                        signature = _extract_jsts_signature(value_node, source)
-
-                        # Typed stable_id (spec §6 typed tier)
-                        norm_sig = _jsts_callable_hashed(value_node, source)
-                        stable_id = make_typed_stable_id(
-                            "function", norm_sig,
-                            name=name,
-                            qualified_name=_jsts_chain(node, source, name, lang),
-                            file_stable_id=file_stable_id,
-                            is_async=declares_async(value_node),
-                        ) if norm_sig else None
-
-                        symbol = Symbol(
-                            id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
-                            name=name,
-                            kind="function",
-                            language=lang,
-                            path=str(file_path),
-                            span=span,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            stable_id=stable_id,
-                            signature=signature,
-                            docstring=extract_preceding_doc_comment(node, source, lang),
-                            shape_id=_jsts_analyzer.compute_shape_id(value_node),
-                            line_span=span.end_line - span.start_line + 1,
-                            qualified_name=_make_jsts_qualified_name(
-                                _jsts_qualified_ancestors(node, source), name, lang,
-                            ),
-                            cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
-                        )
-                        symbols.append(symbol)
+                        symbols.append(_bound_function_symbol(
+                            _node_text(name_node, source), value_node, node, source,
+                            file_path, lang, run, line_offset, file_stable_id,
+                        ))
                         # This arrow/function-expression is already extracted
                         # (named after its variable), so mark it processed to
                         # keep the bare anonymous-callback branch below from
@@ -6505,10 +6601,40 @@ def _extract_tree_symbols(
                 )
                 symbols.append(symbol)
 
+        # A function value bound to an object-literal key: ``{ k: function
+        # (a) {} }``, ``{ j: (b) => b }`` (WI-tobuf part 2). Named after its
+        # key, as a variable-bound function is after its variable. No other
+        # branch emits it: a route handler and an anonymous callback are call
+        # arguments, never a key's value. ``processed_handlers`` is not
+        # consulted: it holds ``id()`` of node wrappers that may be gone, and
+        # a new wrapper can reuse one.
+        elif node.type == "pair":
+            value_node = node.child_by_field_name("value")
+            key_name = _jsts_pair_key_name(node, source)
+            if (
+                key_name is not None and value_node is not None
+                and value_node.type in _JSTS_BOUND_FUNCTION_VALUES
+            ):
+                symbols.append(_bound_function_symbol(
+                    key_name, value_node, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
+                if node.parent is not None and node.parent.id in commonjs_objects:
+                    commonjs_exported.append(symbols[-1])
+
         # Export default function - extract the function symbol
         # (incl. ``export function* g() {}``: the direct branch above skips
         # export children, so generators must be matched here too; WI-zavad)
         elif node.type == "export_statement":
+            default_value = _jsts_default_export_function(node)
+            if default_value is not None:
+                # ``export default function (q) {}`` / ``export default (r)
+                # => r``: the function the module's ``default`` binds,
+                # named ``default`` (WI-tobuf part 2).
+                symbols.append(_bound_function_symbol(
+                    JS_DEFAULT_EXPORT_NAME, default_value, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
             for child in node.children:
                 if child.type in ("function_declaration", "generator_function_declaration"):
                     name = _find_name_in_children(child, source)
@@ -6617,6 +6743,8 @@ def _extract_tree_symbols(
     # Mark symbols as is_exported=True when their defining declaration sits
     # under a top-level export_statement (WI-nimug / WI-zimum).
     _mark_exported_symbols(tree.root_node, source, symbols)
+    for exported in commonjs_exported:
+        exported.is_exported = True
 
     return symbols
 
@@ -6646,9 +6774,10 @@ def _collect_exported_names(
     ANOTHER module and declares nothing here, so collecting ``foo`` would mark
     an unrelated same-named local declaration (WI-sinol).
 
-    Default exports without an explicit name (e.g. ``export default
-    () => {}`` or ``export default 42``) are NOT added because there's
-    no symbol name to match against the analyzer's Symbol.name field.
+    An anonymous default-exported function (``export default () => {}``)
+    is the symbol named ``default`` and adds that name (WI-tobuf part 2).
+    Any other default without an explicit name (``export default 42``) is
+    NOT added: there is no symbol name to match.
 
     Only the *top-level* statements of the root module are considered.
     Nested re-exports inside a function body are rare and not part of the
@@ -6700,8 +6829,10 @@ def _extract_commonjs_export_names(
     ``module.exports = require('./x')`` re-exports another module and binds no
     local declaration; a computed ``exports[k] = f`` has no static name. All
     three collect nothing. Function and class EXPRESSIONS on the right-hand
-    side are not collected either: the analyzer emits no symbol for them, so
-    there is nothing for a name to match.
+    side are not collected either: ``exports.k = function () {}`` has no
+    symbol, and the symbol of ``{ k: function () {} }`` is marked by its
+    position, not by the name ``k``, which would mark a local ``function k``
+    too (:func:`_commonjs_exported_objects`).
     """
     expr = stmt.child(0)
     whole = named = False
@@ -6779,6 +6910,8 @@ def _extract_export_names_from_statement(
         elif ctype == "identifier":
             # ``export default foo`` — bare identifier after ``default``.
             out.add(_node_text(child, source))
+    if _jsts_default_export_function(node) is not None:
+        out.add(JS_DEFAULT_EXPORT_NAME)
 
 
 def _mark_exported_symbols(
@@ -7240,6 +7373,16 @@ def _get_enclosing_function(
             path_fns = [current]
             parent = current.parent
             while parent is not None:
+                if parent.type == "pair" and symbol_by_position and parent.child_by_field_name(
+                    "value",
+                ) in path_fns:
+                    # ``{ k: (a) => g(a, (x) => h(x)) }``: the function bound
+                    # to the key is a symbol positioned at that function
+                    # (WI-tobuf part 2), the innermost holder a declarator
+                    # would otherwise be credited for.
+                    key = (file_path_str, path_fns[-1].start_point[0] + 1 + line_offset, path_fns[-1].start_point[1])
+                    if key in symbol_by_position:
+                        return symbol_by_position[key]
                 if parent.type == "variable_declarator":
                     # INV-midag: the declarator's symbol is positioned at the
                     # OUTERMOST function node between it and the call: the
@@ -7833,6 +7976,34 @@ def _extract_edges(
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
                 evidence_type=evidence,
+            ))
+
+    def _emit_bound_value_reference(pair: "tree_sitter.Node") -> None:
+        """The ``references`` edge to the function an object-literal key
+        binds inline (``{ create: function () {} }``; WI-tobuf part 2), from
+        the enclosing function or the module: what ``{ create: make }``
+        already gets, so the function and what it calls stay reachable from
+        the code that builds the object."""
+        value = pair.child_by_field_name("value")
+        if value is None or value.type not in _JSTS_BOUND_FUNCTION_VALUES or symbol_by_position is None:
+            return
+        target = symbol_by_position.get((
+            str(file_path), value.start_point[0] + 1 + line_offset, value.start_point[1],
+        ))
+        if target is None or (target.meta or {}).get("anonymous") is True:
+            return
+        holder = _get_enclosing_function(
+            pair, source, file_path, global_symbols, symbol_by_position, line_offset,
+        ) or module_symbol
+        if holder is not None and holder.id != target.id:
+            edges.append(Edge.create(
+                src=holder.id,
+                dst=target.id,
+                edge_type="references",
+                line=pair.start_point[0] + 1 + line_offset,
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                evidence_type="object_field_reference",
             ))
 
     edges: list[Edge] = []
@@ -9018,6 +9189,8 @@ def _extract_edges(
             # cross npm package boundaries (inside the helper).
             if value_node is not None:
                 _emit_value_reference(node, value_node, "object_field_reference")
+            else:
+                _emit_bound_value_reference(node)
 
         # Shorthand property: {handleClick} — equivalent to {handleClick: handleClick}
         elif node.type == "shorthand_property_identifier":

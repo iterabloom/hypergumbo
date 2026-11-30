@@ -247,12 +247,16 @@ class TestWhatIsNotRecorded:
             ("koa-mount", 5)]
 
     def test_an_inline_function_without_a_symbol(self, tmp_path: Path) -> None:
-        # An object-property arrow is not a symbol: nothing to point at.
+        # A computed-key arrow is not a symbol: nothing to point at. An
+        # object-property arrow under a named key is one (WI-tobuf part 2),
+        # and is recorded at ``args[0].<key>`` as a named handler is.
         result = _analyze(tmp_path, {"server.js": (
             "const server = require('@hapi/hapi').server();\n"
+            "server.ext({ type: 'onRequest', [k]: (request, h) => h.continue });\n"
             "server.ext({ type: 'onRequest', method: (request, h) => h.continue });\n"
         )})
-        assert _registrations(result) == []
+        assert _seen(result) == [("server.ext", "args[0].method", "method")]
+        assert [c.span.start_line for c in _registrations(result)] == [3]
 
 
 class TestShippedRowsStampTheHandler:
