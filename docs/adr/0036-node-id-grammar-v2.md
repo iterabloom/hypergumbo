@@ -122,8 +122,12 @@ Producers routed through the twin rule on the day of the ruling: Swift, Nix and 
 (the three measured over 42 trees). Added 2026-11-29 (WI-jizus), each the analyzer
 shown by a one-line fixture to produce same-line twins: JavaScript / TypeScript,
 Python, Java, Kotlin, Scala, Groovy, C#, C, C++, D, Solidity, Pascal, Julia, Ruby, Lua,
-Perl, Bash, PowerShell, PHP, Go, Rust, SQL, Clojure, GraphQL, MATLAB, OCaml, R and Tcl.
-Any other producer's same-line twins still share an id and are reported by the
+Perl, Bash, PowerShell, PHP, Go, Rust, SQL, Clojure, GraphQL, MATLAB, OCaml, R and Tcl;
+then CUDA, GLSL, HLSL, Apex, Ada, Wolfram, Common Lisp, Scheme, Racket, Janet, Fennel,
+Luau, Jsonnet, Prisma, Haxe, Objective-C, GDScript, Odin, BibTeX, Cap'n Proto, Circom,
+CMake, COBOL, Dart, Fish, Gleam, Hack, Handlebars, HCL, Lean, LLVM IR, Pony, Proto,
+Puppet, SCSS, Smithy, SPARQL, Thrift, TLA+, Twig, V, Verilog, VHDL, WGSL, Zig, Fortran
+and KDL. Any other producer's same-line twins still share an id and are reported by the
 uniqueness check (`node_id_uniqueness`, an error).
 
 **Anchored parsing.** Because exactly one slot is colon-tolerant, parsing is anchored
