@@ -59,6 +59,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      non-callable value (``int``, ``str``, ``list`` ...; see
      ``_declares_non_callable_value`` / ``_NON_CALLABLE_VALUE_TYPES``),
      since calling one cannot be what the site dispatched to (WI-fihun).
+  3c. Drop any candidate that is a property of a language whose member
+     call never reads a property (PHP; ``_is_a_property_no_call_reaches``).
   4. Disambiguate by line proximity when multiple classes match. Such a
      tie-broken edge is capped at confidence 0.5 and marked
      ``meta["disambiguation_fallback"]`` (INV-zuhub).
@@ -242,6 +244,27 @@ def _declares_non_callable_value(member: "Symbol") -> bool:
     return bool(bases) and bases <= _NON_CALLABLE_VALUE_TYPES
 
 
+#: Languages whose member call ``o.m()`` never calls the value of a property
+#: named ``m``. PHP's ``$o->m()`` calls the method ``m`` (or ``__call``);
+#: calling a property's value needs ``($o->m)()``.
+_MEMBER_CALL_NEVER_READS_A_PROPERTY = frozenset({"php"})
+
+
+def _is_a_property_no_call_reaches(member: "Symbol") -> bool:
+    """Is ``member`` a property that a call by its name cannot dispatch to?
+
+    A positive refusal like :func:`_declares_non_callable_value`, but from the
+    language's call syntax instead of a declared type: a ``field`` of a
+    language in :data:`_MEMBER_CALL_NEVER_READS_A_PROPERTY`. It is read before
+    the overloads are chosen, so a class declaring both a property and a
+    method ``m`` offers the method. Measured on koel once PHP emitted its
+    promoted constructor properties: ``$this->user()`` and the global
+    ``config()`` were bound to the properties ``user`` and ``config`` of a
+    class the caller constructs (WI-sikih).
+    """
+    return member.kind == "field" and member.language in _MEMBER_CALL_NEVER_READS_A_PROPERTY
+
+
 def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
     """Does this class hint name the type the producer declared for the receiver?
 
@@ -421,7 +444,10 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # the call writes (``overload_arity``); of those the last, as
                 # before the count was read. None taking it: no candidate.
                 overloads = best_by_arity(
-                    class_methods.get(hint.dst, {}).get(name, []),
+                    [
+                        member for member in class_methods.get(hint.dst, {}).get(name, [])
+                        if not _is_a_property_no_call_reaches(member)
+                    ],
                     (ucall.meta or {}).get("argument_count"),
                 )
                 if not overloads:

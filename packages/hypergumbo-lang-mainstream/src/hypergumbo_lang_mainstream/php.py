@@ -445,6 +445,33 @@ def _php_const_element_name(
     return None  # pragma: no cover - defensive: a const_element always names
 
 
+def _php_promoted_property_name(
+    param: "tree_sitter.Node", source: bytes
+) -> Optional[str]:
+    """The property a promoted constructor parameter (a
+    ``property_promotion_parameter``) declares (``private int $a`` declares
+    ``a``), or None when it is written outside a constructor.
+
+    PHP allows promotion in ``__construct`` only (its name is
+    case-insensitive); the grammar parses it in any parameter list, where PHP
+    rejects it, so the analyzer reads no property into it there. A
+    by-reference promotion (``public &$r``) holds its ``variable_name`` under
+    the ``by_ref`` node.
+    """
+    parameters = param.parent
+    method = parameters.parent if parameters is not None else None
+    if method is None or method.type != "method_declaration":
+        return None
+    method_name = method.child_by_field_name("name")
+    if method_name is None or node_text(method_name, source).lower() != "__construct":
+        return None
+    holder = next((c for c in param.children if c.type == "by_ref"), param)
+    for variable in holder.children:
+        if variable.type == "variable_name":
+            return _find_name_in_children(variable, source)
+    return None  # pragma: no cover - defensive: a parameter always names a var
+
+
 def _php_member_symbol(
     file_path: Path,
     el: "tree_sitter.Node",
@@ -1497,6 +1524,40 @@ def _extract_symbols(
                             file_stable_id=file_stable_id,
                         ),
                     ))
+
+        # A promoted constructor parameter (``__construct(private int $a)``)
+        # declares the property ``$a`` as ``private int $a;`` does, and hashes
+        # as that property; an enum's ``case A`` is a member of the enum, and
+        # hashes as a constant with no modifier (an enum cannot declare both,
+        # so the two never meet). Neither had a branch, so a class whose
+        # properties are all promoted showed no field, and an enum none of its
+        # cases (WI-sikih). The type is the NEAREST container: a promotion in
+        # an anonymous class (``new class { __construct(private $a) }``) has
+        # no name to be a member of, and is not emitted (a declared property
+        # there takes the enclosing named type's name and ties with that
+        # type's own property of the same name).
+        elif node.type in ("property_promotion_parameter", "enum_case"):
+            enclosing = _container_name(_enclosing_container(node), source)
+            if node.type == "enum_case":
+                case_name = node.child_by_field_name("name")
+                mname = node_text(case_name, source) if case_name is not None else None
+                modifiers = []
+                id_visibility = _php_constant_id_visibility(modifiers)
+            else:
+                mname = _php_promoted_property_name(node, source)
+                modifiers = _extract_modifiers_php(node)
+                id_visibility = visibility_from_modifiers(modifiers)
+            if enclosing is not None and mname is not None:
+                qualified = _make_php_qualified_name(namespace_of(node), enclosing, mname)
+                symbols.append(_php_member_symbol(
+                    file_path, node, f"{enclosing}.{mname}", "field",
+                    qualified, modifiers, _php_member_exported(modifiers), run,
+                    stable_id=make_typed_stable_id(
+                        "field", "", id_visibility,
+                        name=mname, qualified_name=qualified,
+                        file_stable_id=file_stable_id,
+                    ),
+                ))
 
         # Constants: a class/interface/trait/enum constant is a ``field``; a
         # top-level (global) constant is a ``variable``. A class constant's
