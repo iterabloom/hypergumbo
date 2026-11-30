@@ -114,6 +114,11 @@
 # (found 2026-11-29: the redirect was not followed, and the owner approved
 # the host the same day). Same scope limit as the list above.
 - elixir.hexdocs.pm
+# Laravel's documentation (the Blade template directives). Approved by the
+# owner on 2026-11-30. Same scope limit as the list above; the host name was
+# written from memory before it could be opened: a redirect to an unlisted
+# host is not followed and goes back to the owner.
+- laravel.com
 - www.tcl-lang.org
 - www.freepascal.org
 - www.nasm.us
