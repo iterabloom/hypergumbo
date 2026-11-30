@@ -117,11 +117,11 @@ def test_go_function_types_name_no_parameter(text: str, expected: str) -> None:
 
 
 def test_go_signature_hashes_a_function_types_types_only() -> None:
-    """The declaration's own names and result names are the normalizer's,
-    as before; the function types inside it name nothing."""
+    """The function types inside a signature name nothing, and the
+    declaration's own result names are not hashed either (since v21)."""
     first = normalize_signature_go("(cb func(x int) error, m map[string]func(k string) int) (n int, err error)")
     second = normalize_signature_go("(cb func(y int) error, m map[string]func(j string) int) (n int, err error)")
-    assert first == second == "(func(int) error,map[string]func(string) int)(n int,err error)"
+    assert first == second == "(func(int) error,map[string]func(string) int)(int,error)"
     assert normalize_signature_go("(x int") is None
 
 
