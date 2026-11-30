@@ -215,10 +215,24 @@ def test_untyped_parameters_the_grammar_cannot_parse_are_left_out(
     assert syms["C.g"].signature == "(): def"
 
 
-def test_a_default_value_is_not_written(tmp_path: Path) -> None:
-    a, b = _pair(tmp_path, "C.f", "void f(int a = 1) {}", "void f(int a) {}")
-    assert a.signature == "(int a)"
-    assert a.stable_id == b.stable_id
+def test_a_default_is_hashed_by_its_presence_not_its_value(tmp_path: Path) -> None:
+    """Scheme v21 (WI-fanup): Groovy compiles one overload per default, so
+    whether a parameter has one is part of the signature (as TypeScript and
+    Python hash it); the value is not."""
+    a, b = _pair(tmp_path / "presence", "C.f", "void f(int a = 1) {}", "void f(int a) {}")
+    assert a.signature == "(int a = ...)"
+    assert b.signature == "(int a)"
+    assert a.stable_id != b.stable_id
+    c, d = _pair(tmp_path / "value", "C.f", "void f(int a = 1) {}", "void f(int a = 2) {}")
+    assert c.stable_id == d.stable_id
+
+
+def test_a_default_marker_survives_a_varargs_neighbour() -> None:
+    assert normalize_groovy_signature("(Map<String, Integer> m = ..., String... r)") == (
+        "(Map<String, Integer>=,String[])"
+    )
+    # Control: a varargs parameter alone is still its array type.
+    assert normalize_groovy_signature("(String... r)") == "(String[])"
 
 
 # Hashed texts and stable ids of declarations whose types all use a node

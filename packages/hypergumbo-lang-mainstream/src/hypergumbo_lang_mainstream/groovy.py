@@ -422,8 +422,11 @@ def _groovy_parameter_text(
     (``spread_parameter``, which has no fields: its type is its first
     named child that is not ``modifiers``, and its declarator follows the
     ``...``) is written ``Type... name``. Modifiers (``final``) and annotations are not written:
-    neither changes the type or the overload set. A default value is not
-    written. A receiver parameter (``C this``) and a parameter the grammar
+    neither changes the type or the overload set. A parameter with a default
+    value is written ``Type name = ...``: its PRESENCE is part of the
+    signature (Groovy compiles one overload per default, so ``f(int x = 1)``
+    is also ``f()``) and the value is not (scheme v21, as TypeScript and
+    Python hash it; WI-fanup). A receiver parameter (``C this``) and a parameter the grammar
     could not parse (an ``ERROR`` node: an untyped ``x`` in ``f(x)``) give
     ``None``.
     """
@@ -441,7 +444,8 @@ def _groovy_parameter_text(
         dims = param.child_by_field_name("dimensions")
         if dims is not None:
             type_text += node_text(dims, source)
-        return f"{type_text} {name}"
+        default = f" = {_GROOVY_DEFAULT_WRITTEN}" if any(c.type == "=" for c in param.children) else ""
+        return f"{type_text} {name}{default}"
     if param.type == "spread_parameter":
         spread_type = next(
             (c for c in param.named_children if c.type != "modifiers"), None,
@@ -497,6 +501,14 @@ def _extract_groovy_signature(
     return signature
 
 
+#: What a default value is written as (:func:`_groovy_parameter_text`), the
+#: spelling TypeScript's ``_DEFAULT_VALUE_HASHED`` hashes.
+_GROOVY_DEFAULT_WRITTEN = "..."
+
+#: `` name = ...`` followed by the next parameter or the list's end: a
+#: parameter with a default (:func:`normalize_groovy_signature`).
+_GROOVY_DEFAULT_RE = re.compile(r"\s+([A-Za-z_$][\w$]*)\s*=\s*\.\.\.(?=\s*[,)])")
+
 #: ``Type... name`` followed by the next parameter or the list's end: how
 #: ``_groovy_parameter_text`` writes a varargs parameter.
 _GROOVY_VARARGS_RE = re.compile(r"\.\.\.(\s+[A-Za-z_$][\w$]*)(?=\s*[,)])")
@@ -519,10 +531,14 @@ def normalize_groovy_signature(
     ``(Object)``). Only a ``...`` followed by a parameter name and then
     ``,`` or ``)`` is rewritten; a signature without one reaches the shared
     rule unchanged. A nested type keeps its enclosing types, as in Java
-    (``keep_type_path``: ``Foo.Bar`` and ``Baz.Bar`` hash apart).
+    (``keep_type_path``: ``Foo.Bar`` and ``Baz.Bar`` hash apart). A
+    parameter with a default (``int x = ...``) is hashed as its type with
+    ``=`` after it (``(int=)``): ``k(int x)`` and ``k(int x = 7)`` hash apart,
+    ``h(int x = 5)`` and ``h(int x = 6)`` alike (scheme v21).
     """
     from hypergumbo_core.analyze.base import normalize_signature_types_first
     if signature and "..." in signature:
+        signature = _GROOVY_DEFAULT_RE.sub(r"= \1", signature)
         signature = _GROOVY_VARARGS_RE.sub(r"[]\1", signature)
     return normalize_signature_types_first(
         signature, type_params, skip_void_return=False, return_sep=":",
