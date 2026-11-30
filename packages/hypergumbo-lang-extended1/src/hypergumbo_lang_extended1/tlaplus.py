@@ -54,7 +54,8 @@ Why This Design
 - TreeSitterAnalyzer eliminates ~150 lines of boilerplate
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-tlaplus package for grammar
-- Two-pass allows cross-file resolution (by bare name; see the known gap above)
+- Two-pass allows cross-file resolution (by bare name, after a LET-local and
+  this spec's own definitions; see above)
 - References model fits formal specification languages better than calls
 
 TLA+-Specific Considerations

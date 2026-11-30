@@ -36,11 +36,12 @@ An analyzer does three things:
 2. ``var_types.open_scope(node)`` when the node is a function;
 3. nothing else for a local or a parameter: plain item assignment is scoped.
    A binding that belongs to the TYPE but is written inside a function's span
-   (a TypeScript parameter property, a field of an anonymous class) says so
-   with :meth:`ScopedVarTypes.bind_outer`.
+   (a field of a Java anonymous class, a class parameter of a Kotlin or Scala
+   class declared inside a function) says so with
+   :meth:`ScopedVarTypes.bind_outer`.
 
 TWO-WALK ANALYZERS. Where the types are gathered by one walk and read by
-another (Rust, Ruby, Lua), construct with ``remember=True``: each scope's
+another (Rust, Ruby), construct with ``remember=True``: each scope's
 visible bindings are kept when it closes, and the reading walk asks
 :meth:`ScopedVarTypes.at` for the bindings a node sees. Inside one function
 this is as flow-insensitive as before (a binding types a use above it); across
@@ -121,7 +122,10 @@ class ScopedVarTypes(dict[str, str]):
         super().__setitem__(name, type_name)
 
     def bind_outer(self, name: str, type_name: str) -> None:
-        """Bind ``name`` for the rest of the file, whatever scope is open."""
+        """Bind ``name`` past the open scopes: no shadow is recorded, so the
+        binding outlives them. If an open scope had already bound ``name``
+        itself, closing that scope restores what it replaced, and this
+        binding goes with it."""
         super().__setitem__(name, type_name)
 
     def bound_here(self, name: str) -> bool:

@@ -98,8 +98,11 @@ Analysis proceeds in two passes for cross-file resolution:
 - Create import edges from files to imported symbols
 - Annotate call edges with dataflow access modes (``annotate_dataflow_ast``)
 
-After both passes, every ``pyproject.toml`` under the repo is parsed
-(``py_deps.parse_python_dependencies``) into the ``AnalysisResult.dependency_manifest``,
+Between the passes, every ``pyproject.toml`` under the repo is parsed once
+(``py_deps.parse_python_dependencies``). The module lookup reads it, so a module
+whose top-level name is a declared dependency is never taken for a file near the
+importer (``_ModuleFiles``). It is also returned as the
+``AnalysisResult.dependency_manifest``,
 which ``ir.create_boundary_nodes`` uses to stamp boundary nodes for declared
 dependencies with ``meta["directness"]``; every boundary node stays tier 3 (ADR-0041).
 
@@ -249,18 +252,28 @@ import is settled between the passes (``_settle_registrations``).
 ID Schemes
 ----------
 - **stable_id**: sha256 over the v6 tuple, anchored on the file-anchored
-  ``containing_stable_id`` (ADR-0035 §1). Functions and methods with a normalizable
-  signature use the typed tier (``make_typed_stable_id``: kind, normalized signature,
-  visibility, decorators, ``name``, ``qualified_name``, plus an ``:async`` marker
-  for an ``async def``); the untyped fallback hashes kind, param count, arity
+  ``containing_stable_id`` (ADR-0035 §1). Functions and methods use the typed tier
+  (``make_typed_stable_id``: kind, normalized signature, visibility, decorators,
+  ``name``, ``qualified_name``, plus an ``:async`` marker for an ``async def``);
+  since scheme v21 the hashed signature text is never cut, so every ``def``
+  normalizes. The untyped formula (``_compute_stable_id``: kind, param count, arity
   flags, decorators, ``name``, ``qualified_name``, ``occurrence_index`` and the
-  same ``:async`` marker. Both tiers are chosen in one place,
+  same ``:async`` marker) is the one a class takes; for a ``def`` it is only a
+  defensive fallback. The tier of a ``def`` is chosen in one place,
   ``python_callable_stable_id``, which ``jupyter.py`` also calls for a notebook's
   functions. The ``qualified_name`` hashed is the chain of enclosing classes and
   functions, each ``def`` labelled by its name, hashed signature, decorators and
   ``async`` (``python_scope_labels``), so the locals of a ``@property`` getter and its
   setter, or of two redefinitions of ``def f``, do not tie (they did until
-  scheme v19, WI-finam). It does NOT survive a rename or a move (ADR-0035 §2): both the name and
+  scheme v19, WI-finam). Since scheme v21 the chain also has each branch arm
+  between two scopes, by its keyword (``if`` / ``else`` / ``try`` / ``except`` /
+  ``finally``; ``python_scope_labels(..., arms=True)``), so the two ``def f`` of a
+  ``try`` / ``except`` do not tie either; two arms of one keyword in one scope
+  still do. A method hashes its class's name, the arms between the class and the
+  ``def``, and its own name (``python_method_stable_id``); the rest of the chain
+  reaches it through its ``containing_stable_id``, the class's id. The chain is
+  identity only: the ``Symbol.qualified_name`` field keeps the in-module names.
+  It does NOT survive a rename or a move (ADR-0035 §2): both the name and
   the containing file feed the hash. Use ``fingerprint`` to join a symbol across a
   rename (INV-zudob).
 - **shape_id**: sha256 of AST structure (control flow, nesting).

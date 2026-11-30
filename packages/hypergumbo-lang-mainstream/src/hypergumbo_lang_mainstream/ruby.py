@@ -96,7 +96,10 @@ How It Works
      ``Const.new(...)`` or on a variable assigned one), and, for a send to
      ``self`` (``self.m``, a receiverless ``m(x)``, a bare ``m`` that is not
      a local), the enclosing class's own method declared in this file
-     (``own_type``; ``_bare_send``). Every other call is REPORTED with its
+     (``own_type``), or, from a top-level method or the file, whose
+     ``self`` is ``main``, the top-level ``def`` of this file when no other
+     file defines one of that name (``same_file``; ``_bare_send``). Every
+     other call is REPORTED with its
      facts (``make_unresolved_edge``) and the shared linkers decide with
      the file's table: a project constant whose class lacks the method, or
      whose method two files declare, gives ``qualifier`` (``Const.m``,
@@ -106,17 +109,18 @@ How It Works
      ``self`` gives ``enclosing_class`` (the class's ``Symbol.name``, which
      the linker matches against the caller's own qualified name), and
      ``super`` adds ``super_receiver``. No call is looked up by its name
-     among the repository's methods, nor in a table of the file's other
-     names: a same-named method of another class, or a top-level ``def`` of
-     another file, is not the callee by any rule of Ruby's. A constant the
+     among the repository's methods: a same-named method of another class,
+     or a top-level ``def`` of another file, is not the callee by any rule
+     of Ruby's. A constant the
      project does not declare (``JSON.parse``)
      yields an unresolved ``calls`` edge with
      ``meta["receiver"] = "constant_external"`` and an ``ExternalRef`` whose
      module is the constant as written, less a root ``::`` (``Net::HTTP``,
      the owner path ADR-0051 asks for; WI-surar). A send to ``self`` from
-     a top-level method or the file (``puts "x"``), or of a name Kernel
-     defines (:data:`_RUBY_KERNEL_NAMES`), takes the ``external`` module
-     slot, ``ruby:external:0-0:<name>:unresolved`` (WI-napaf, python's
+     a top-level method or the file that binds no top-level ``def`` of this
+     file (``puts "x"``), or an unbound one of a name Kernel defines
+     (:data:`_RUBY_KERNEL_NAMES`), takes the ``external`` module slot,
+     ``ruby:external:0-0:<name>:unresolved`` (WI-napaf, python's
      INV-foluz residual shape), which the I/O catalogue's Kernel rows
      read; any other takes its class. A bare ``identifier`` -- also a
      call's receiver and a ``[]`` object (``current_user.name``,
@@ -1062,9 +1066,11 @@ def _super_edge(
     that name, the usual caller, is never the callee. A ``super`` in a
     module's method reaches the next ancestor of whatever class includes the
     module, which no declaration says: it carries no class. The module slot
-    keeps the superclass as written, never ``external``: the method is the
-    project's (or its gem parent's), and ``external`` would let a Kernel
-    catalogue row of the same short name match it."""
+    keeps the superclass as written when one is, not ``external``: that
+    method is the project's (or its gem parent's), and ``external`` would
+    let a Kernel catalogue row of the same short name match it. With no
+    superclass to name (a class none of whose declarations writes one, or a
+    module's method), the slot is ``external``."""
     parent = _superclass_of(class_sym, superclass_by_qualified)
     own = class_sym.name if class_sym is not None and class_sym.kind == "class" else None
     return _ruby_stub(

@@ -75,18 +75,23 @@ Each ``MetaKeySpec`` also carries three optional contracts:
   :func:`filter_meta_key` is the one sanctioned way to narrow a
   ``merge_union`` key. Asserting disciplines owe a ``discipline_note``.
 - **Per-call-site keys (INV-vukiv).** ``per_call_site=True`` marks a key whose
-  value varies by call site. When ``ir.deduplicate_edges`` or
-  ``ir.apply_external_id_remap`` collapses sites that disagree, the singular key is dropped and a derived ``<key>_values``
-  companion holds the distinct values; those companions are generated into
-  ``META_KEYS`` by ``_per_call_site_values_specs`` rather than hand-listed
-  (see :func:`per_call_site_keys`).
+  value varies by call site. When ``ir.deduplicate_edges``,
+  ``ir.apply_external_id_remap`` or the merge pass
+  (``analyze/merge_producers.py``) collapses sites that disagree (all three
+  route through ``ir._absorb_call_site``), the singular key is dropped and a
+  derived ``<key>_values`` companion holds the distinct values; those
+  companions are generated into ``META_KEYS`` by
+  ``_per_call_site_values_specs`` rather than hand-listed (see
+  :func:`per_call_site_keys`).
 - **Edge-type applicability (ADR-0038 ruling 2).** ``applicable_edge_types``
   / ``na_edge_types`` say where a ``None`` value means missing data versus
   "does not arise". ``access_mode`` carries the complete matrix
   (:func:`access_mode_applicable_edge_types`,
-  :func:`access_mode_na_edge_types`); ``call_construct``, ``callee_name``
-  and ``call_arg_shape`` are scoped to :func:`call_family_edge_types`
-  (``calls`` / ``instantiates``).
+  :func:`access_mode_na_edge_types`); the call-site keys — ``call_construct``,
+  ``callee_name``, ``call_arg_shape``, the ADR-0064 call facts such as
+  ``qualifier`` and ``argument_count``, and others — are scoped to
+  :func:`call_family_edge_types` (``calls`` / ``instantiates``); the registry
+  entries are the full list.
 
 Drift detection
 ---------------
@@ -1928,9 +1933,9 @@ def _per_call_site_values_specs() -> tuple[MetaKeySpec, ...]:
             f"as absence of ``call_lines`` means there was one site.",
             write_discipline=DISCIPLINE_SINGLE_WRITER,
             discipline_note=(
-                "Sole writer: ir._absorb_call_site, at both collapse sites "
-                "(deduplicate_edges and apply_external_id_remap, which route "
-                "through the same function)."
+                "Sole writer: ir._absorb_call_site, at every collapse site "
+                "(deduplicate_edges, apply_external_id_remap and the merge "
+                "pass, which route through the same function)."
             ),
         )
         for spec in _BASE_META_KEYS

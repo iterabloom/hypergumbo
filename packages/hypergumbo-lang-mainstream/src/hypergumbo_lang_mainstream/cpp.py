@@ -107,26 +107,29 @@ Call-edge details:
   bare call in its body binds its own member. A union owns its members
   (``U::U``, ``U::um``). An explicit receiver whose declared type names a
   class nested in the caller's class (``unique_ptr<Impl> impl_`` in
-  ``OnlineStream``) is that nested class (``_cpp_nested_class``), so the
-  pimpl forward ``impl_->Run()`` reaches ``OnlineStream::Impl::Run``.
-- **Member calls**: ``this->a->b()`` is resolved through class field types
-  (``_resolve_cpp_field_chain``). A member call whose receiver is not
+  ``OnlineStream``) goes out unresolved with that type (``Impl``) in
+  ``receiver_type_hint``, and the inherited_calls linker binds the pimpl
+  forward ``impl_->Run()`` to ``OnlineStream::Impl::Run``.
+- **Member calls**: ``this->a->b()`` is typed through class field types
+  (``_resolve_cpp_field_chain``), and that type is its
+  ``receiver_type_hint``. A member call whose receiver is not
   typed -- neither by the ``this->`` field chain nor by a declared receiver
   type (see **Explicit receivers**) -- goes out as an unresolved call, marked
   ``stdlib_member_name`` when its method name is in ``_CPP_STL_METHODS``
   (``v.clear()``); no step binds it by its name, whatever the name
-  (``LIBRARY_NAMES_SCREENED`` is off). A bare call whose only match is a
-  DIFFERENT class's method on weak evidence is withheld
-  (``defer_bare_method_call``, INV-fahub) and emitted unresolved with
-  ``enclosing_class``.
+  (``LIBRARY_NAMES_SCREENED`` is off). A bare or ``this->`` call that is
+  neither a member of the caller's own class defined in this file
+  (``own_member``) nor an internal-linkage function of this file
+  (``own_internal``) goes out unresolved, with ``enclosing_class`` in a
+  member function; the linkers decide it.
 - **Explicit receivers** (WI-lamij): ``impl_->Generate()`` / ``m.Forward()`` is
   a call on a VALUE. Its receiver is typed where the source declares it -- a
   local or parameter of the enclosing function, else a field of the caller's
   class (``class_field_types``, which unwraps ``unique_ptr<T>`` / ``T*``); a
   smart pointer's own ``.`` member is not the pointee's
-  (``_cpp_receiver_class``). A typed call binds ``T::m``, or, for a project
-  class that does not declare ``m``, an unresolved edge with
-  ``receiver_type_hint`` the inherited_calls linker walks. An untyped one
+  (``_cpp_receiver_class``). A typed call is not bound here: it goes out
+  unresolved with its type in ``receiver_type_hint``, which the
+  inherited_calls linker looks up and walks. An untyped one
   never takes the enclosing class as its hint, a same-file short-name hit or
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
@@ -137,7 +140,8 @@ Call-edge details:
   (``declared_by_an_included_header``). It is emitted unresolved with the
   include-set module hint, so a same-named shim elsewhere in the repo does
   not capture a libc/STL call.
-- **Unresolved module hint**: when the file has any ``#include``, the hint
+- **Unresolved module hint**: for a call on no receiver, when the file has
+  any ``#include``, the hint
   is the comma-joined set of headers it can see -- its own includes, quoted
   and angled, and everything a header found in the repository includes,
   transitively (``include_closure``, INV-zikul), less the names of in-repo
@@ -149,7 +153,9 @@ Call-edge details:
   once in the map's ``module_sets`` (``hypergumbo_core.module_sets``,
   INV-jahuf); io_boundary expands it back, so the two quantifiers read the
   same list.
-  Member calls carry ``call_construct="method"``.
+  Member calls carry ``call_construct="method"``; an unresolved one carries
+  the ``external`` sentinel: its home is the receiver's type, which no
+  header names.
 - **Scope** (INV-fabih): every stable_id's qualified-name slot holds the
   enclosing namespaces and classes the name does not already spell
   (``_cpp_scope_slot``), so two nested ``class Inner`` (or two in sibling
@@ -173,13 +179,18 @@ Call-edge details:
   under the declarator, where ``compute_stable_id`` alone does not find them
   and would tie ``run()`` / ``run(int)`` on ``param_count 0``), with a
   default written only on a separate prototype merged in at registration
-  (``_merge_prototype_defaults``). The callee the name gives is then
-  re-chosen among its same-named definitions by the call's argument count
-  (``overload_choice``): its own file first, the run's others only when
-  none there can take the call. Several that can is an ambiguous record
-  (``meta.resolution_quality="ambiguous"``, confidence scaled by ``1/sqrt(N)``),
-  except ``#if`` alternatives with one signature; none that can keeps the
-  name's pick. The overload set includes member templates and constructors,
+  (``_merge_prototype_defaults``). The stable id hashes each parameter type
+  as the file's using-declarations spell it out (``_cpp_hashed_parameters``);
+  ``meta["parameters"]`` keeps the type as written. A call the analyzer
+  binds itself (a member of the caller's own class, or an internal-linkage
+  function, that this file defines) is chosen among those definitions by
+  the call's argument count (``choose``, over ``choose_overload``); every
+  other call carries ``argument_count`` and the linkers choose. Several that
+  can take the call is an ambiguous record
+  (``meta.resolution_quality="ambiguous"`` with ``overload_candidates``,
+  confidence scaled by ``1/sqrt(N)``), except ``#if`` alternatives with one
+  signature; when none can, a single definition is still bound, and of
+  several none is. The overload set includes member templates and constructors,
   which are members of their class (WI-rugin), so ``Init()`` in a constructor
   binds the zero-parameter ``Init``, not ``template <class M> Init(M*)``
   (WI-jidot). Among candidates the count cannot separate, exactly one
@@ -187,15 +198,15 @@ Call-edge details:
   tie-breaker for an equally good non-template and template
   (``_prefer_non_template``); the record stays ambiguous, because argument
   types are not read and a ``Manager*`` argument makes only the template
-  viable. An ambiguous constructor choice draws no edge to one constructor,
-  so the construction reaches all of them. A ``new`` that lands on a
-  constructor is re-chosen the same way
-  by its argument count (``new T`` and ``new T[n]`` pass none, ``new T{a, b}``
-  two). A call on an explicit receiver other than ``this`` is not
+  viable. A ``new`` is an ``instantiates`` stub with its argument count
+  (``new T`` and ``new T[n]`` pass none, ``new T{a, b}`` two); no
+  constructor is chosen for it, and the construction reaches all of them.
+  A call on an explicit receiver other than ``this`` is not
   re-chosen: with no receiver type the overload set is a guess, and in the
   pimpl idiom its arity match is the caller itself.
-- **Callbacks**: a bare identifier argument that resolves to a function
-  becomes a ``calls`` edge with ``evidence_type="function_pointer_arg"``.
+- **Callbacks**: a bare identifier argument that names a function of the
+  run, and no local value of the caller, is reported as an unresolved call
+  of that name (a callback the callee will make); the linkers bind it.
 - **I/O stamps**: ``stamp_io_mode_from_call`` records a literal mode
   argument as ``io_mode``, and ``_cpp_stream_target_kind`` stamps
   ``io_target_kind`` on ``std::getline`` from ``std::cin`` or the stream's
@@ -211,7 +222,9 @@ How It Works
 2. If not available, return skipped result (not an error)
 3. Two-pass analysis:
    - Pass 1: Parse all files, extract all symbols into global registry
-   - Pass 2: Detect calls, instantiations, and resolve against global symbol registry
+   - Pass 2: Report calls and instantiations with their facts; bind only a
+     call of the caller's own class's member or of an internal-linkage
+     function this file defines (the linkers decide the rest, ADR-0064)
 4. Detect include directives and new expressions
 5. Header dedup: a ``.h`` file is included only when ``header_owner``
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``
@@ -222,7 +235,9 @@ Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-cpp package for grammar
-- Two-pass allows cross-file call resolution
+- Two passes let a file ask the run's class and function names: a filter
+  on which calls and constructions it reports, and the target of a
+  function named as a value (``&f``, ``= f``)
 - Same pattern as other language analyzers for consistency
 - Header dedup avoids phantom C++ symbols in pure C repos (e.g., git, Linux kernel)
 - Uses iterative traversal to avoid RecursionError on deeply nested code
@@ -3352,7 +3367,7 @@ def _extract_edges_from_tree(
         # (``int (*f)(void) = g;``, at file scope too), an assignment, a return
         # operand, a designated or positional aggregate element
         # (``{ .run = g }``). An array table's elements are the dispatch-table
-        # pass's (below); a call argument is the function_pointer_arg arm's.
+        # pass's (below); a call argument is ``report_callback_arguments``'s.
         elif (
             node.type in ("identifier", "qualified_identifier")
             and c_family_is_value_operand(node)

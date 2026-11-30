@@ -13,7 +13,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Documentation
 
-- **The store's module docstring is corrected and extended.**
+- **Module docstrings corrected: store, stop hook, password checks.**
 
 ## [0.12.0] - 2026-11-16
 

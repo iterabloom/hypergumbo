@@ -14,9 +14,9 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   ``meta["ffi_import"]``), so a call to one binds to its declaration instead
   of reaching an I/O catalogue row by short name (INV-lopus). Only a BARE
   call (or the module path it is declared under) reaches one: it has no
-  owner, so it is kept out of the method / ``Type::`` fallbacks, and in
-  another file it does not capture a name that file ``use``-binds to a path
-  outside the crate (``use std::fs::write``)
+  owner, so a method or ``Type::`` call of its name (``SystemTime::now()``)
+  is not a call to it, and a name another file ``use``-binds to a path
+  outside the crate (``use std::fs::write``) stays that path's
 - Named struct fields and enum variants (``field`` symbols)
 - Module-level ``const`` items (``const`` symbols) and ``static`` items
   (``variable`` symbols); associated, trait and function-body consts are
@@ -79,13 +79,16 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      type is known; ``receiver_type`` / ``own_type``); and, for a receiver of
      no type or of a type parameter, the trait's own declaration when every
      method of the name in the tree is that trait's (INV-hupis; ``name``).
-   - Every other call is REPORTED: an unresolved stub with
+   - Every other call is REPORTED (but for the generic trait-method names
+     below): an unresolved stub with
      ``qualifier`` (the owner a path call writes, ``db::connect``,
      ``Conn::new``) or ``receiver_type_hint`` (the receiver's type), or no
      fact for a bare name, which the linker looks up in the import table. A
      name looked up among every declaration of the run, a nearness hint (the
      caller's directory) or this file's one-symbol-per-name table is no
-     reason to bind, and none is consulted for a call outside macro bodies.
+     reason to bind on its own; outside macro bodies the only such lookup is
+     the trait check above, which binds on what every holder of the name
+     shares.
    - Local types come from a var-type map kept per function
      (``ScopedVarTypes``): parameters, ``let`` annotations, constructor /
      struct-literal initializers, enum-variant destructuring patterns,
@@ -94,8 +97,14 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      declared return type of the one function the name reaches from this
      file. A binding belongs to the ``fn`` that makes it, first writer in
      the function wins (INV-zabud).
-   - Generic trait methods (``into``, ``clone``, ...; the shared
-     ``SUPPRESSED_METHOD_NAMES`` set) emit no stub on an untyped receiver.
+   - Generic trait methods (``into``, ``clone``, ``new``, ``parse``, ...;
+     the shared ``SUPPRESSED_METHOD_NAMES`` set) emit no stub when the call
+     gives the linker nothing to bind on: an untyped receiver, a library's
+     receiver type or owner (``s.to_string()`` on a ``&str``,
+     ``Vec::new()``, ``String::from(s)``), or a bare name no ``use`` binds
+     (``parse()``). A ``use`` binding or a path written from a crate root, a
+     library module the call is attributed to, or an owner or receiver type
+     not provably a library's keeps the stub.
    - An unresolved external call still records its owning module on the
      ``ExternalRef``, rebuilt from ``use`` aliases, written type paths, and
      the inferred type of a field or chained receiver, so I/O-primitive

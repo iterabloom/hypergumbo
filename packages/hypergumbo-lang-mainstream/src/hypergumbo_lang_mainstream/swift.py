@@ -41,7 +41,9 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   two function-local ``struct Inner`` in ``f`` and ``g`` differ (they hashed
   the type chain alone until scheme v15). Every declaration that owns code
   labels the chain: a type by its name, a ``func`` / ``init`` / ``deinit`` /
-  ``subscript`` by its name and hashed text (``_swift_callable_label``), a
+  ``subscript`` by its name and hashed text, its decorators and ``async``
+  written in front (``_swift_callable_label``; ``async`` since scheme v21, so
+  the locals of ``func f()`` and ``func f() async`` do not tie), a
   property by its name, a setter / observer by its word -- so a local
   function in an ``init``, an accessor or one of two overloads is scoped by
   that callable (until scheme v17 only types and ``func`` names labelled it,
@@ -68,7 +70,8 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   without them keeps them. Until scheme v21 the stable id hashed them
 - Initialisers (``constructor``, ``Type.init``, with ``meta["arg_labels"]`` and
   ``meta["parameters"]``) and deinitialisers (``method``, ``Type.deinit``)
-- Enum cases and protocol requirements as ``field`` / member symbols
+- Enum cases and protocol requirements as ``field`` / member symbols (a
+  requirement's id hashes ``async`` since scheme v21, as a method's does)
 - Stored properties (``field``) and top-level bindings (``variable``)
 - Route-marker symbols, extracted per file and appended in ``post_process``
 - Function call relationships, and ``references`` edges where a symbol is

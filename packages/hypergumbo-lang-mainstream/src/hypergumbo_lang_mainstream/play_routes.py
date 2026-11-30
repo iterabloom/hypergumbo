@@ -110,8 +110,10 @@ def parse_play_routes(
     """Parse Play routes file content into symbols and edges.
 
     Returns:
-        Tuple of (route_symbols, edges). Edges are empty for now;
-        the route_handler linker creates dispatches_to edges later.
+        Tuple of (route_symbols, edges). Edges are always empty: the
+        route markers carry ``controller_action``, which the route_handler
+        linker does not yet resolve for Play's dotted ``controllers.Foo.bar``
+        form, so no dispatches_to edge is made (module docstring).
     """
     symbols: list[Symbol] = []
     edges: list[Edge] = []

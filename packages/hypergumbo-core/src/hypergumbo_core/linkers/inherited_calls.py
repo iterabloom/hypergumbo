@@ -46,8 +46,10 @@ The linker dispatches per unresolved-call edge by which hint(s)
   Walks the enclosing class's MRO via the registered per-language
   walker. Emits an ``own_type`` bind at 0.90.
 
-Every edge this linker makes has ``evidence_type="ast_call"``: the pathway is
-a call expression. WHICH site bound it is the resolution mark
+Every edge the three Sites make has ``evidence_type="ast_call"``: the pathway
+is a call expression. A construction bound by name (``new Conn()``) carries
+``ast_new``, and a function bound through its imported name carries
+``ast_call_direct``. WHICH site bound it is the resolution mark
 (``Edge.resolved_by``: ``own_type`` for Site 1, ``receiver_type`` or
 ``qualified`` for Sites 2 and 3) and the confidence above. The four
 receiver-flavoured evidence types the sites once carried
@@ -55,8 +57,10 @@ receiver-flavoured evidence types the sites once carried
 ``ast_call_inherited_method``, ``ast_call_inherited_field``) said the same
 thing a second time and were folded (ADR-0064, open question 3).
 
-Each unresolved edge produces at most one resolved edge from this
-linker. Site 3 takes priority when both ``enclosing_class`` and
+Each unresolved edge produces at most one resolved edge from the three
+Sites. A call by imported name in a file compiled once per build (a Clojure
+``.cljc`` file) gets one edge per build that binds it. Site 3 takes priority
+when both ``enclosing_class`` and
 ``inherited_field_receiver`` are present; Site 3 finding nothing does
 NOT fall through to Site 1 (the call shape is structurally
 ``field.method``, not bare).
@@ -76,9 +80,9 @@ for static language semantics):
 - ``_walk_insertion_order``: Ruby, Groovy, Go, Rust, C++. BFS through
   inheritance edges in declaration order. Per-source visited set guards
   against cycles.
-- ``_walk_single_then_interfaces``: Java, PHP, JavaScript, TypeScript, C#,
-  Objective-C. Single superclass (``extends``) walked before interfaces
-  (``implements``/``includes``) via edge-type priority.
+- ``_walk_single_then_interfaces``: Java, Kotlin, PHP, JavaScript,
+  TypeScript, C#, Objective-C. Single superclass (``extends``) walked
+  before interfaces (``implements``/``includes``) via edge-type priority.
 - ``_walk_c3`` (Python): true C3 linearization over the in-tree
   ``extends`` chain. Python's MRO is C3, not insertion-order BFS — the two
   diverge on uneven-depth diamonds, where BFS picks the wrong ancestor.
@@ -108,32 +112,37 @@ typed-receiver dispatch never crosses a language boundary (cross-language
 edges are the FFI/bridge linkers' job), so every place a Site turns a
 receiver / enclosing-class / field-type NAME into candidate class ids goes
 through ``_same_language_class_ids``, which restricts the candidates to the
-call's own ``src_lang``. This is one chokepoint (not a per-Site sweep) and it
-closes two failures at once: a confidently-wrong cross-language ``calls`` edge
-(the Java legacy-permissive Site-2 skips the same-name ambiguity guard and
-would otherwise bind to a foreign namesake), and a false-negative where a
-foreign namesake inflates the strict ``len(...) > 1`` ambiguity count and
-suppresses a legitimate same-language resolution.
+call's own language (``type_visibility.call_language``, under which
+JavaScript, TypeScript, Vue and Svelte are one). This is one chokepoint (not
+a per-Site sweep) and it closes two failures at once: a confidently-wrong
+cross-language ``calls`` edge (the Java legacy-permissive Site-2 skips the
+same-name ambiguity guard and would otherwise bind to a foreign namesake),
+and a false-negative where a foreign namesake inflates the strict
+``len(...) > 1`` ambiguity count and suppresses a legitimate same-language
+resolution.
 
 Same-name ambiguity guards and class-id hints (INV-fahub, WI-supat)
 -------------------------------------------------------------------
 Name hints under-determine the class when two same-language classes share a
-short name. Site-2 refuses such a collision for every language outside
-``_LEGACY_SITE2_LANGS`` (Java). At Site-1 and Site-3 the guard is limited to
-``_SITE1_STRICT_LANGS`` (Python only): Python's module namespaces make
-same-name classes distinct, while in Ruby they are one reopened class, and
-guarding there would drop the Ruby ``X.new`` -> inherited ``#initialize``
-resolution. Site-3 applies the guard twice, to the enclosing class and to the
-field's type name.
+short name. On the name path, Site-2 refuses such a collision for every
+language outside ``_LEGACY_SITE2_LANGS`` (Java). At Site-1 and Site-3 the
+guard is limited to ``_SITE1_STRICT_LANGS`` (Python only): Python's module
+namespaces make same-name classes distinct, while in Ruby they are one
+reopened class, and guarding there would drop the Ruby ``X.new`` ->
+inherited ``#initialize`` resolution. Site-3 applies the guard twice, to the
+enclosing class and to the field's type name.
 
 To recover the recall the guard gives up, a producer can attach concrete
 class ids next to the names: ``enclosing_class_id`` (an exact lexical
 method-to-class map) and ``receiver_type_id`` (stamped only when the type's
 short name is unique within the file) on the edge meta, and
 ``meta["field_type_ids"]`` (``{field: class_id}``) on the parent class
-symbol for Site-3. The Python analyzer stamps all three. The Java analyzer
-stamps ``enclosing_class_id`` only, found by the call's position, so a Java
-typed receiver still goes by name. An id
+symbol for Site-3. The Python analyzer stamps all three; the Scala and
+JavaScript/TypeScript analyzers stamp ``enclosing_class_id``. The Java
+analyzer stamps ``enclosing_class_id`` only, found by the call's position. A
+Java typed receiver is settled instead by its file's import table (next
+section); it goes by name, with Java's first match, only where visibility
+cannot judge. An id
 that is a known class symbol in the call's language replaces the name lookup
 and skips that guard; a missing, stale or foreign-language id falls back to
 the name path and its guard.
@@ -423,8 +432,8 @@ def _walk_single_then_interfaces(
     superclass's own superclass at depth 2 — an approximation of Java's
     rule, which exhausts the whole superclass chain first.
 
-    Registered for Java, PHP, JavaScript, TypeScript, C# and Objective-C
-    (``_MRO_WALKERS``).
+    Registered for Java, Kotlin, PHP, JavaScript, TypeScript, C# and
+    Objective-C (``_MRO_WALKERS``).
     """
     visited: set[str] = {start_class_id}
     queue: deque[tuple[str, int]] = deque([(start_class_id, 0)])
@@ -838,13 +847,15 @@ def _python_stdlib_base_shadows(
 # on evidence rather than precedent: Java has no ``receiver_type_id``
 # producer, and most Java first-match bindings agree with Java's own name
 # rule (same file, single-type import, same package), so the guard would
-# drop far more right edges than wrong ones (history: WI-jomik). Once the
-# Java analyzer stamps an import-resolved ``receiver_type_id`` (the WI-supat
-# channel, module docstring), Java can leave this set.
+# drop far more right edges than wrong ones (history: WI-jomik). Java's
+# files hand over import tables, so a Java receiver is settled by visibility
+# (``_type_meant``) and a visible tie stays unresolved; this set governs only
+# the name path, taken when visibility cannot judge.
 #
-# Every OTHER language — Python (WI-noham) and any future emitter —
-# gets the STRICT INV-fahub mode: a same-name-class collision is unresolved
-# (an under-determined receiver must stay ambiguous/external). No language
+# Every OTHER language that emits ``receiver_type_hint`` (Python, WI-noham,
+# and the other analyzers that stamp it) gets the STRICT INV-fahub mode: a
+# same-name-class collision is unresolved (an under-determined receiver
+# must stay ambiguous/external). No language
 # gets a ``calls→class`` fallback (module docstring, Site 2).
 #
 # DELIBERATELY DECOUPLED from ``_MRO_WALKERS``: this is NOT ``set(_MRO_WALKERS)``.

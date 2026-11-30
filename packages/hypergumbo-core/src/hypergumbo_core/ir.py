@@ -2683,7 +2683,8 @@ def apply_external_id_remap(
         # referring_paths it does not depend on the src having been remapped
         # (a dst-only remap collapses edges just as effectively). Routed
         # through the SAME function as ``deduplicate_edges`` so the per-site
-        # rule (INV-vukiv) holds at both collapse sites, not just one —
+        # rule (INV-vukiv) holds at every collapse site (this one,
+        # ``deduplicate_edges`` and the producer-merge pass) —
         # this remap runs on the final graph, where a boundary-id rewrite
         # merges edges the analyzers kept apart.
         _absorb_call_site(kept, edge)

@@ -45,8 +45,12 @@ How It Works
 2. If not available, return skipped result (not an error)
 3. Two-pass analysis:
    - Pass 1: Parse all files, extract all symbols into global registry
-   - Pass 2: Detect calls and resolve against global symbol registry,
-     then annotate each file's edges with dataflow (ADR-0015 Tier 1)
+   - Pass 2: Detect calls and report them, with the facts the call site
+     has, for the shared linkers (only a bare ``m()`` / ``this.m()`` on the
+     enclosing type's own member is bound here; see "Which declaration a
+     call means" below); callable references are still looked up in the
+     global symbol registry. Then annotate each file's edges with dataflow
+     (ADR-0015 Tier 1)
 4. Detect function calls and import statements
 5. Post-passes over the assembled result: inheritance edges, annotation
    edges, and the Gradle/Maven ``dependency_manifest`` from
@@ -56,7 +60,9 @@ Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-kotlin package for grammar
-- Two-pass allows cross-file call resolution
+- Two passes give every file all files' declarations and import tables:
+  callable references, annotation targets and the return type that types a
+  call-initialised variable are found across files
 - Same pattern as Go/Ruby/Rust/Elixir/Java/PHP/C analyzers for consistency
 
 Receiver typing (WI-nasuf). An instance-method call on an external
@@ -140,10 +146,14 @@ through each file's import table (``_kotlin_import_scope``, handed over in
 Nothing here looks a callee up by its name among the run's declarations any
 more: the run-wide name table, the same-file name table and the explicit
 import's re-check of their answer (WI-tipoh) are the import table's work now.
-What is lost with them: a variable initialised by a call the linkers bind
-(``val r = Factory.make()``) is no longer typed by that callee's declared
-return type, except where this file declares the callee as a top-level
-function or as a member of the enclosing type.
+A variable initialised by a call the linkers bind (``val r =
+Factory.make()``) is still typed by that callee's declared return type: the
+callee is found, binding nothing, by the rule the linkers apply
+(``_visible_declaration`` through the file's imports and package,
+``_member_of`` for a member of a type), and the return type is read where the
+callee is declared. A name that means no declaration, or more than one,
+leaves the variable untyped, and so does a return type no declaration of the
+run answers.
 
 The process's own standard streams (WI-rabum). ``System.err.println(k)`` is
 a call on the ``java.io.PrintStream`` the field declares, emitted with that
@@ -209,8 +219,8 @@ declarations that differ only in that type share one id.
 
 Population of ``is_exported`` follows Kotlin's default-public rule: a
 declaration is exported unless its modifier list contains ``private``,
-``internal``, or ``protected``. Extension functions are unconditionally
-treated as exported (see the ``receiver_type`` branch).
+``internal``, or ``protected``. An extension function follows the same
+rule: a ``private`` or ``internal`` extension is not exported.
 
 OVERLOADS BY ARGUMENT COUNT (WI-tosut). Every ``fun`` symbol (function,
 method, local function, abstract interface member) declares its parameters in
@@ -218,10 +228,12 @@ method, local function, abstract interface member) declares its parameters in
 from its ``function_value_parameters`` node (``_kt_parameters_meta``; never
 from ``signature``, ADR-0058): ``p: Int = 0`` has ``default``, ``vararg xs:
 T`` is ``variadic``, an extension's receiver is not a parameter. A list that
-does not parse writes no key (unknown arity, never excluded). Constructors
-have no symbol of their own (the primary one's parameters sit on the class
-declaration, a secondary one emits nothing), so a class declares none and is
-never narrowed. Every stub a call makes carries ``argument_count``
+does not parse writes no key (unknown arity, never excluded). A secondary
+constructor is a symbol of its own (``kind="constructor"``, named
+``C.constructor``) and declares its parameters the same way; a primary
+constructor has no symbol (its parameters sit on the class declaration). A
+construction ``C(x)`` goes to the class, which declares no parameters, so a
+construction is never narrowed. Every stub a call makes carries ``argument_count``
 (``_kt_argument_count``: a trailing lambda is one, named arguments count, a
 spread makes it unknown), which the shared linkers read to leave out the
 overloads that cannot take it. The bind made here, the enclosing type's own

@@ -442,7 +442,8 @@ class AsmAnalyzer(TreeSitterAnalyzer):
 
             # Resolve call target: this file's label of that name; else the
             # one other file's (``name``: no ``global`` / ``extern`` directive
-            # is read, so nothing scopes it); a label SEVERAL files define and
+            # scopes resolution; ``global`` only sets ``is_exported``); a
+            # label SEVERAL files define and
             # this one does not is unresolved (``core.own_file_first``).
             # A local label (``.loop``, ``1:``) is not visible outside its
             # file, and inside it belongs to one function: the function the

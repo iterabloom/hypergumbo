@@ -15,7 +15,10 @@ extract:
 - TypeScript-only declarations as their own kinds: ``interface``, ``type``,
   ``enum``, and the members of interfaces and enums
 - stable_ids over the FULL scope chain (``_jsts_scope``: classes, TypeScript
-  namespaces/modules, named functions and methods, every variable declarator
+  namespaces/modules, named functions, methods by their key in any form
+  (identifier, string, number, computed or private), class fields by their
+  key, ``static {}`` blocks (``JSTS_STATIC_BLOCK_LABEL``; fields, static
+  blocks and non-identifier method keys since v21), every variable declarator
   that binds a single identifier, and the identifier property key that holds
   an object literal or a callable; INV-fabih), so two ``class Inner`` in two
   namespaces or functions get distinct ids and deleting the first does not
@@ -263,7 +266,12 @@ How It Works
      the receiver was bound to, ``receiver_source`` / ``receiver_module``.
      It is recorded only when a shipped ``usage:`` row names the call at
      that argument's position (``framework_patterns.usage_row_names_call``;
-     no call name is listed here), when the callee is not resolved to repository code, and never
+     no call name is listed here), when the call's own edges do not name
+     repository code (``_names_repository_code``: bound here to a symbol of
+     the repository, or handed to the shared pass with a fact that points
+     into it: ``enclosing_class``, ``qualifier``, a ``receiver_type_hint``
+     whose head this file's table or classes bind, or a bare non-method call
+     name its table binds), and never
      for the positional handler of an Express-style route call (the route
      extractor's). The rows of express, koa, fastify, hapi, socketio,
      cli-js and electron turn them into middleware, error handlers,
@@ -1424,8 +1432,10 @@ def _import_scopes(
       object, ``add_namespace(m, "m")``.
     - ``import d from './m'``: the default export's VALUE, which is the
       declaration ``m``'s default names (``_file_defaults``):
-      ``add_named(m, "f", alias="d")``. An anonymous default export names no
-      declaration and is left out.
+      ``add_named(m, "f", alias="d")``. An anonymous default-export function
+      is the symbol named ``default`` and is bound under that name; any other
+      anonymous default (``export default 42``, ``export default class {}``)
+      names no declaration and is left out.
     - ``const X = require('./m')`` where ``m`` assigns ``module.exports = X``
       a class or function it declares (``declarations``: each file's class
       and function names): the value is that declaration,
@@ -7997,7 +8007,8 @@ def _extract_edges(
         array, the same under ``<position>.<key>`` / ``<position>[<i>]``
         (``server.ext({method: h})`` -> ``args[0].method``,
         ``{preHandler: [a]}`` -> ``args[1].preHandler[0]``). An inline
-        function with no symbol (an object-property arrow) is not recorded.
+        function with no symbol is not recorded; one bound to an
+        object-literal key has a symbol named after the key, and is.
         """
         if arg.type == "identifier":
             target = _resolve_value_ref(arg, _node_text(arg, source))

@@ -47,11 +47,12 @@ typed by subtype mark (``_ada_parameters``), and their stable_id hashes them
 hashes its result subtype (``_ada_result_type``; the typed tier over
 ``(T1,...)->R``), which is part of Ada's overload profile: ``function F
 return Integer`` and ``function F return Float`` tied on everything else.
-Every stable_id hashes the packages and subprograms enclosing the symbol
-below the library-level unit (``_ada_scope``; INV-fabih): ``procedure Inner``
-nested in two procedures tied. A library-level declaration's chain is empty,
-so the scope moved only nested declarations' ids, and the result type only
-functions'.
+Every stable_id hashes the packages and subprograms enclosing the symbol,
+minus a library-level package (``_ada_scope``; INV-fabih): ``procedure Inner``
+nested in two procedures tied. A library-level subprogram is not dropped, so
+a declaration nested in library-level ``procedure Main`` hashes the chain
+``[Main]``. A library-level declaration's own chain is empty, so the scope
+moved only nested declarations' ids, and the result type only functions'.
 
 Why This Design
 ---------------

@@ -115,8 +115,12 @@ How It Works
    - An explicitly instantiated generic callee (``Map[int](x)``,
      ``pkg.Zero[int]()``) is read as its plain spelling
      (``_go_instantiated_callee``, WI-nulig).
-6. A method call on a receiver of unknown type is reported with nothing
-   said of the receiver; one whose name starts lowercase is marked
+6. A method call on a receiver of unknown type is reported unresolved to
+   the ``external`` placeholder. A tracked local of unknown type is marked
+   ``meta["receiver"]="external"``, and an untracked receiver of a
+   standard-library method name ``meta["receiver"]="stdlib"``. On an
+   untracked receiver (not a tracked local and not a call's result), a
+   method whose name starts lowercase is also marked
    ``meta["visibility"]="unexported"`` (an unexported method is of the
    caller's own package).
 7. The standard library's interface method names (``Lock``, ``Close``,
@@ -128,7 +132,10 @@ How It Works
    - Fiber: app.Get("/path", handler) (lowercase methods)
    - Gorilla mux: router.HandleFunc("/path", handler), router.Handle("/path", handler)
    - Gorilla mux builder: router.Path("/path").Methods("GET").Handler(handler)
-   - Creates route symbols with stable_id = sha256("route:{method}:{path}")
+   - Creates route symbols through ``make_route_symbol``, whose stable_id is
+     the short hash of ``route:{METHOD}:{path}`` (method upper-cased, an
+     empty path read as ``/``; ADR-0035 §3); the run later folds the
+     declaring file and language into it (``widen_route_stable_ids``)
    - Group prefix composition: routes inside Group/Route closures get the
      group path prepended (e.g., Group("/api") > GET("/users") → /api/users).
      Handles nested groups via AST ancestor walk. Variable-based groups
@@ -347,8 +354,9 @@ PASS_ID = make_pass_id("go")
 
 # Well-known Go standard library interface and concrete-type methods.
 # When a method call ``x.Lock()`` has no inferred receiver type and
-# the method name is in this set, the call is treated as ambiguous even
-# if only 1 candidate exists in the repo. Without this guard,
+# the method name is in this set, the call is marked ``stdlib_member_name``
+# so that no shared step binds it to the repository's one method of that
+# name. Without this guard,
 # ``DirLocker.Lock`` (the only repo-defined Lock method) absorbs 255+
 # false in-degree edges from unrelated ``sync.Mutex.Lock()`` calls,
 # making it falsely rank #1 in centrality.
@@ -4224,11 +4232,12 @@ def _go_result_type(
       declared on that type (a method the type has only by embedding is not
       followed).
 
-    A library callee is typed from the library catalogue (WI-lalot:
-    ``net.Listen`` -> ``net.Listener``; ``Listener.Accept`` -> ``net.Conn``)
-    or, failing a row, by the ``NewXxx`` convention for ``pkg.NewXxx()``
-    (``bufio.NewReader`` -> ``bufio.Reader``, WI-vutav): the module slot of a
-    library stub, which the I/O catalogue reads. No callee of this tree is
+    A library callee ``pkg.F()`` is typed by the ``NewXxx`` convention
+    (``bufio.NewReader`` -> ``bufio.Reader``, WI-vutav), failing that from
+    the library catalogue (WI-lalot: ``net.Listen`` -> ``net.Listener``); a
+    method on a library type (``Listener.Accept`` -> ``net.Conn``) from the
+    catalogue only: the module slot of a library stub, which the I/O
+    catalogue reads. No callee of this tree is
     typed by a name: a function or a method found among everything would
     carry the type of whichever declaration was registered first.
     """
@@ -5861,7 +5870,8 @@ def _extract_go_routes(
     - Group prefix composition (variable): api := r.Group("/api"); api.GET("/users", h) → /api/users
     - Mount points: r.Mount("/api/v1", apiRoutes()) → route_mount symbol + edge
 
-    Creates symbols with stable_id = sha256("route:{method}:{path}") per ADR-0035 §3.
+    Creates symbols through ``make_route_symbol`` (stable_id from ``route:{METHOD}:{path}``,
+    ADR-0035 §3; the run later folds in the declaring file, ``widen_route_stable_ids``).
     Uses iterative tree traversal to avoid RecursionError on deeply nested code.
 
     Also detects closure wrapper patterns: when a route handler argument

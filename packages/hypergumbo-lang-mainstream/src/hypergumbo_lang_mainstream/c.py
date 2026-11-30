@@ -1459,7 +1459,7 @@ def _extract_edges(
     for node in iter_tree(tree.root_node):
         if node.type != "init_declarator":
             continue
-        # Must be inside a declaration (not inside a function body)
+        # Must be a declaration's declarator (at file scope or in a function body)
         if not node.parent or node.parent.type != "declaration":
             continue  # pragma: no cover - defensive
         # Look for array declarator with initializer list. WI-dirij: through
@@ -2092,8 +2092,10 @@ class CAnalyzer(TreeSitterAnalyzer):
     Uses tree-sitter-c to parse C files and extract functions, structs, enums,
     typedefs, and call edges. Overrides ``analyze`` to use
     custom file discovery that takes only the .h files ``header_owner``
-    gives to C (avoids duplicates with the C++ and ObjC analyzers). Overrides ``register_symbol`` to prefer
-    definitions in .c files over declarations in .h files.
+    gives to C (avoids duplicates with the C++ and ObjC analyzers). Overrides ``register_symbol`` to record
+    each function for the name rule (``_c_register``), with the linkage pass 1
+    read for it; a prototype is recorded apart from a definition and is
+    asked only when the name finds no definition.
     """
 
     lang = "c"
@@ -2363,6 +2365,6 @@ def analyze_c(repo_root: Path) -> AnalysisResult:
     2. Detect calls and resolve against global symbol registry
 
     Returns a AnalysisResult with symbols, edges, and provenance.
-    If tree-sitter-c is not available, returns empty result (silently skipped).
+    If tree-sitter-c is not available, warns and returns a skipped result.
     """
     return _analyzer.analyze(repo_root)

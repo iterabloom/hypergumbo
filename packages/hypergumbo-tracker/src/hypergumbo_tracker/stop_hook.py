@@ -4,12 +4,16 @@
 Provides count_todos, hash_todos, and generate_guidance functions for
 the stop hook governance system (count_todos and generate_guidance are
 called by stop_logic.sh via ``scripts/tracker count-todos`` / ``guidance``).
-These functions wrap TrackerSet with fail-closed semantics: all exceptions
-are caught and result in exit code 1, preventing silent governance failures.
+These functions read TrackerSet and raise on failure. The CLI subcommands
+that call them (``cli.py``) catch every exception and exit 1. The ``*_safe``
+wrappers here catch every exception and return -1 / None instead; only tests
+call them.
 
 Design rationale:
-- Fail-closed: if the tracker is broken, the stop hook blocks. This is
-  intentional — a broken tracker should not silently allow stopping.
+- Fail-closed on the count: when ``count-todos`` fails, stop_logic.sh exits 1
+  instead of reporting zero TODOs. This is intentional — a broken tracker
+  should not silently allow stopping. ``guidance`` is fail-open: when it
+  fails, the hook warns and continues without a guidance file.
 - Hard/soft distinction: --hard returns only statuses containing "hard"
   from the blocking_statuses list. --soft returns the remainder.
   This matches the hard/soft TODO convention.
