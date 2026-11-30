@@ -1,0 +1,9 @@
+Original commit body from b083650096a1bc5a3ec59c91d6a09391451db48d:
+
+`laravel.com` joins `ALLOWED_WEBSITES.md`. Approved by the owner on 2026-11-30; this is a governance file.
+
+**Why.** The Blade analyzer's list of control-flow directives (which opens a scope, which is an arm, which closes) was written with no manual at hand. This opens the route to read it against the Blade documentation.
+
+**Scope, as the file states it for the other documentation hosts.** Reference and manual pages only, read-only GET. No package or toolchain download. The host name was written from memory: a redirect to an unlisted host is not followed, and goes back to the owner.
+
+**Not done by this.** The check itself.
