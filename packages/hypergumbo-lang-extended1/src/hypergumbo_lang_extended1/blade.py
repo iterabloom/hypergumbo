@@ -69,17 +69,21 @@ Why This Design
   scope too (WI-tadam), labelled by its arm's keyword only, never its
   condition: ``@if``, ``@elseif``, ``@else`` (and the ``@unless``,
   ``@isset``, ``@empty``, ``@auth``, ``@guest``, ``@env``,
-  ``@production``, ``@hasSection``, ``@sectionMissing``, ``@can`` /
-  ``@cannot`` / ``@canany``, ``@error`` and ``@session`` conditionals with
-  their ``@else...`` arms), ``@switch`` with its ``@case`` / ``@default``
+  ``@production``, ``@hasSection``, ``@sectionMissing``, ``@hasstack``,
+  ``@can`` / ``@cannot`` / ``@canany``, ``@error``, ``@session`` and
+  ``@context`` conditionals with their ``@else...`` arms; which of these the
+  Blade page documents is stated at ``_CONDITIONALS``), ``@switch`` with its
+  ``@case`` / ``@default``
   arms, and the ``@for``, ``@foreach``, ``@forelse`` (its bare ``@empty``
   arm) and ``@while`` loops. An arm replaces the label of the block it
   continues, so ``@yield('x')`` under ``@if`` and under ``@else`` are two
   identities; two arms of one keyword (two ``@if`` blocks, two ``@case``
   arms) still tie. Every conditional closer ends the innermost open
-  conditional (Blade compiles each to PHP's ``endif``). ``@slot``,
-  ``@push`` and ``@once`` are not scopes, and directive names are read
-  case-sensitively
+  conditional. A directive none of the tables knows whose ``@endX`` comes
+  later in the file (a ``Blade::if`` custom conditional ``@disk``,
+  ``@push``, ``@once``, ``@slot``) is an opaque block: it adds no label,
+  and arms and closers inside it do not reach the blocks around it
+  (:func:`_opaque_name`). Directive names are read case-sensitively
 """
 from __future__ import annotations
 
@@ -112,12 +116,38 @@ _UNCOMPILED_END = {"{{--": "--}}", "@verbatim": "@endverbatim", "@php": "@endphp
 #: The directives that name a symbol or an edge
 _NAMED = frozenset({"section", "yield", "extends", "component"})
 #: The conditional directives. Each opens an ``if`` block that any
-#: conditional closer ends: Blade compiles every one of them to PHP's
-#: ``endif``, so ``@auth ... @endif`` is a template it accepts.
+#: conditional closer ends.
+#:
+#: Source: the Laravel Blade page, https://laravel.com/docs/12.x/blade and
+#: https://laravel.com/framework/docs/13.x/blade (identical control-flow
+#: sections), read 2026-11-30 (a documentation check of this table). The
+#: page documents ``if`` / ``elseif`` / ``else`` / ``endif``, ``unless``,
+#: ``isset``, ``empty(...)``, ``auth``, ``guest``, ``env``, ``production``,
+#: ``hasSection``, ``sectionMissing`` and ``hasstack`` (all three closed by
+#: ``@endif``), ``session``, ``context``, ``error`` (with ``@else``),
+#: ``switch`` / ``case`` / ``default``, and the ``for``, ``foreach``,
+#: ``forelse`` (bare ``@empty`` arm) and ``while`` loops. NOT on the pages
+#: read, kept until checked (an entry for a directive that never appears
+#: changes no id): ``can``, ``cannot``, ``canany``, their ``@elsecan...``
+#: arms and ``@end...`` closers (the authorization page was not read), and
+#: the ``@elseauth`` / ``@elseguest`` arms.
+#:
+#: Stated limits (not established by the pages): that every conditional
+#: closer ends the innermost open conditional whatever opened it (the pages
+#: never say ``@endauth`` may close an ``@if``; ``@hasSection`` closing with
+#: ``@endif`` is consistent with it); that a bare ``@empty`` followed on its
+#: line by text starting with ``(`` (``@empty (no rows)``) is read as the
+#: conditional ``@empty(...)``, not as the ``@forelse`` arm; and that
+#: directive names are matched case-sensitively, in the pages' spellings
+#: (``hasSection``, ``hasstack``). A custom ``Blade::if`` conditional is no
+#: scope: see :func:`_opaque_name`.
 _CONDITIONALS = frozenset({
     "if", "unless", "isset", "empty", "auth", "guest", "env", "production",
-    "hasSection", "sectionMissing", "can", "cannot", "canany", "error", "session",
+    "hasSection", "sectionMissing", "hasstack", "can", "cannot", "canany",
+    "error", "session", "context",
 })
+#: The conditionals the page closes with ``@endif``, not ``@end<name>``.
+_ENDIF_CLOSED = frozenset({"hasSection", "sectionMissing", "hasstack"})
 #: The directive that opens each control-flow block, by the block it opens.
 _FLOW_OPENS = {
     **dict.fromkeys(_CONDITIONALS, "if"),
@@ -136,10 +166,12 @@ _FLOW_ARMS = {
 _CLOSES = {"endcomponent": "component", "endsection": "section", "stop": "section",
            "show": "section", "overwrite": "section", "append": "section",
            **{f"end{name.lower()}": "if" for name in _CONDITIONALS
-              if name not in ("hasSection", "sectionMissing")},
+              if name not in _ENDIF_CLOSED},
            "endswitch": "switch", "endfor": "for", "endforeach": "foreach",
            "endforelse": "forelse", "endwhile": "while"}
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
+#: Every directive the tables give a meaning
+_KNOWN = frozenset(_NAMED | _FLOW_OPENS.keys() | _FLOW_ARMS.keys() | _CLOSES.keys())
 
 
 def _uncompiled(content: str) -> list[tuple[int, int]]:
@@ -220,8 +252,46 @@ def _directives(content: str) -> Iterator[tuple[str, list[str] | None, int, int]
             yield name, None, m.start(), m.end()
         elif name in _NAMED and parsed is not None:
             yield name, parsed[0], m.start(), parsed[1]
-        elif (name in _FLOW_OPENS or name in _FLOW_ARMS) and (paren is None) == (parsed is None):
+        elif (paren is None) == (parsed is None):
+            # A control-flow directive, or another one (a possible opaque
+            # block or its closer); one whose argument list never closes is
+            # none.
             yield name, parsed[0] if parsed else None, m.start(), pos
+
+
+#: The kind prefix of an opaque block (:func:`_opaque_name`).
+_OPAQUE = "opaque:"
+
+
+def _is_opaque(kind: str) -> bool:
+    """Whether a block of ``kind`` is opaque: the barrier of ``close_block``."""
+    return kind.startswith(_OPAQUE)
+
+
+def _opaque_name(directive: str, start: int, last_at: dict[str, int]) -> str | None:
+    """The name ``X`` when ``directive``, at ``start``, opens an OPAQUE block,
+    else None: a directive none of the tables knows (a ``Blade::if`` custom
+    conditional ``@disk``, ``@push``, ``@once``) whose closer ``@endX``
+    appears later in the file; for ``@unlessX``, ``@endX`` (the page's
+    ``@unlessdisk ... @enddisk``).
+
+    An opaque block adds no label: the template cannot tell a custom
+    conditional from a package's block directive, and an id must not depend
+    on that guess. It only keeps the arms and conditional closers inside it
+    (``@else``, ``@elsedisk``, ``@endif``) from relabelling or ending the
+    blocks outside it, up to its own closer. So the two arms of a custom
+    conditional are not told apart (a stated limit). The closer is matched
+    by its exact spelling: ``@pushOnce`` closes with ``@endPushOnce`` and is
+    no opaque block.
+    """
+    if directive in _KNOWN or directive.startswith("end"):
+        return None
+    if last_at.get(f"end{directive}", -1) > start:
+        return directive
+    rest = directive[len("unless"):] if directive.startswith("unless") else ""
+    if rest and last_at.get(f"end{rest}", -1) > start:
+        return rest
+    return None
 
 
 def _flow(directive: str, args: list[str] | None) -> tuple[str, bool] | None:
@@ -279,20 +349,30 @@ def analyze_blade(
         # the name is None for one whose name is not a literal.
         open_blocks: list[tuple[str, str | None]] = []
 
-        for directive, args, start, end in _directives(content):
+        found = list(_directives(content))
+        last_at = {name: start for name, _, start, _ in found}
+        for directive, args, start, end in found:
             if directive in _CLOSES:
-                close_block(open_blocks, (_CLOSES[directive],))
+                close_block(open_blocks, (_CLOSES[directive],), barrier=_is_opaque)
                 continue
             flow = _flow(directive, args)
             if flow is not None:
                 # A control-flow block is labelled by its arm's keyword
                 # only, never its condition (decision C1's rule).
                 if flow[1]:
-                    close_block(open_blocks, (flow[0],), arm=f"@{directive}")
+                    close_block(open_blocks, (flow[0],), arm=f"@{directive}",
+                                barrier=_is_opaque)
                 else:
                     open_blocks.append((flow[0], f"@{directive}"))
                 continue
-            if args is None:  # pragma: no cover - only a closer or an arm has none
+            opaque = _opaque_name(directive, start, last_at)
+            if opaque is not None:
+                open_blocks.append((_OPAQUE + opaque, None))
+                continue
+            if directive.startswith("end") and directive not in _KNOWN:
+                close_block(open_blocks, (_OPAQUE + directive[len("end"):],))
+                continue
+            if directive not in _NAMED or args is None:
                 continue
             named = _NAME_ARG_RE.fullmatch(args[0])
             name = named.group(1) if named else None

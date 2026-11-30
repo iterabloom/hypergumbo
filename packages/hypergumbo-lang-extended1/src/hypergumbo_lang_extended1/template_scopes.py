@@ -24,7 +24,7 @@ live here once (:func:`close_block`):
 """
 from __future__ import annotations
 
-from typing import Collection, Optional, TypeVar
+from typing import Callable, Collection, Optional, TypeVar
 
 Label = TypeVar("Label")
 
@@ -33,13 +33,18 @@ def close_block(
     open_blocks: list[tuple[str, Label]],
     kinds: Collection[str],
     arm: Optional[Label] = None,
+    barrier: Optional[Callable[[str], bool]] = None,
 ) -> Optional[int]:
     """End the innermost open block whose kind is in ``kinds``, and every
     block opened inside it; with ``arm``, keep that block open, labelled by
     the arm. Returns the block's index in ``open_blocks`` (the blocks before
     it are the chain it sits in), or None when no such block is open (then
-    nothing changes)."""
+    nothing changes). The search stops at a block whose kind ``barrier``
+    accepts (Blade's opaque blocks): a closer or arm inside it does not
+    reach the blocks outside it."""
     for i in range(len(open_blocks) - 1, -1, -1):
+        if barrier is not None and barrier(open_blocks[i][0]):
+            return None
         if open_blocks[i][0] in kinds:
             del open_blocks[i if arm is None else i + 1:]
             if arm is not None:

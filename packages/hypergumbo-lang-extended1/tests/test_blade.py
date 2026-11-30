@@ -338,3 +338,71 @@ class TestControlFlowScopes:
         result = analyze_blade(tmp_path)
         assert _at(result, 5, "yield", "a").stable_id == _sid("yield", "a", ())
         assert _at(result, 7, "yield", "b").stable_id == _sid("yield", "b", ())
+
+
+class TestDocumentedConditionalsAndOpaqueBlocks:
+    """Corrections from the Blade documentation check (laravel.com/docs 12.x
+    and 13.x, read 2026-11-30): ``@context`` / ``@endcontext`` and
+    ``@hasstack`` (closed by ``@endif``) are conditionals, and an unknown
+    paired directive (a ``Blade::if`` custom conditional, ``@push``) is an
+    opaque block that arms and closers inside it cannot reach past."""
+
+    def _sids(self, tmp_path: Path, text: str) -> dict[str, str]:
+        (tmp_path / "t.blade.php").write_text(text)
+        return {s.name: s.stable_id for s in analyze_blade(tmp_path).symbols}
+
+    def test_context_is_a_conditional(self, tmp_path: Path) -> None:
+        got = self._sids(tmp_path, "@context('canonical')\n@yield('c')\n@endcontext\n@yield('after')\n")
+        assert got == {"c": _sid("yield", "c", ("@context",)),
+                       "after": _sid("yield", "after", ())}
+
+    def test_hasstack_endif_does_not_close_the_outer_if(self, tmp_path: Path) -> None:
+        """``@hasstack`` was skipped while its ``@endif`` closed the
+        ENCLOSING ``@if``: ``x``, still inside that ``@if``, lost its label."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@hasstack('list')\n@yield('in')\n@endif\n@yield('x')\n@endif\n"
+            "@yield('out')\n")
+        assert got == {"in": _sid("yield", "in", ("@if", "@hasstack")),
+                       "x": _sid("yield", "x", ("@if",)),
+                       "out": _sid("yield", "out", ())}
+
+    def test_an_else_inside_a_custom_conditional_stays_inside(self, tmp_path: Path) -> None:
+        """``p``, ``q`` and ``r`` all carry exactly the outer ``@if`` label.
+        Stated limit: a custom conditional is not a scope (its name says
+        nothing a template can check), so ``p`` and ``q``, in its two arms,
+        are not told apart; before, the ``@else`` relabelled the outer
+        ``@if`` and ``q`` and ``r`` took ``@else``."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@disk('s')\n@yield('p')\n@else\n@yield('q')\n@enddisk\n"
+            "@yield('r')\n@else\n@yield('s')\n@endif\n")
+        assert {n: got[n] for n in ("p", "q", "r")} == {
+            n: _sid("yield", n, ("@if",)) for n in ("p", "q", "r")}
+        # Once ``@enddisk`` ends the opaque block, an arm reaches the ``@if``.
+        assert got["s"] == _sid("yield", "s", ("@else",))
+
+    def test_negated_custom_and_closers_inside_opaque_blocks(self, tmp_path: Path) -> None:
+        """``@unlessdisk ... @enddisk`` is opaque too; an ``@endif`` and an
+        ``@elsedisk`` inside it leave the outer ``@if`` alone; a known
+        conditional opened inside an opaque block works as anywhere."""
+        got = self._sids(
+            tmp_path,
+            "@if($a)\n@unlessdisk('l')\n@elsedisk('m')\n@endif\n@yield('u')\n@enddisk\n"
+            "@push('js')\n@if($b)\n@yield('in_push')\n@endif\n@endpush\n@yield('v')\n@endif\n")
+        assert got == {"u": _sid("yield", "u", ("@if",)),
+                       "in_push": _sid("yield", "in_push", ("@if", "@if")),
+                       "v": _sid("yield", "v", ("@if",))}
+
+    def test_an_unknown_directive_without_its_closer_changes_nothing(self, tmp_path: Path) -> None:
+        """Control: with no ``@enddisk`` in the file, ``@disk`` is no block,
+        and the ``@else`` is the outer ``@if``'s arm, as before."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@disk('s')\n@yield('p')\n@else\n@yield('q')\n@endif\n@yield('r')\n")
+        assert got == {"p": _sid("yield", "p", ("@if",)), "q": _sid("yield", "q", ("@else",)),
+                       "r": _sid("yield", "r", ())}
+
+    def test_hasstack_has_no_closer_of_its_own(self, tmp_path: Path) -> None:
+        """The page closes ``@hasstack`` with ``@endif`` only; an
+        ``@endhasstack`` is no directive and ends nothing."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@hasstack('l')\n@endhasstack\n@yield('x')\n@endif\n@endif\n")
+        assert got == {"x": _sid("yield", "x", ("@if", "@hasstack"))}
