@@ -522,3 +522,109 @@ class TestIncludeEdges:
         dsts = [dst for _, _, dst in _includes(analyze_blade(tmp_path))]
         assert [symbol_name_slot(d) for d in dsts] == ["pkg..a.b", "x.y"]
         assert not any("<unknown>" in d for d in dsts)
+
+
+def _component_edges(result) -> list[tuple[int, str, str, bool]]:
+    """``(line, tag, dst, is_resolved)`` of each component ``imports`` edge."""
+    return [(e.line, e.meta["component_name"], e.dst, e.is_resolved) for e in result.edges
+            if e.edge_type == "imports"]
+
+
+def _component_stand_in(name: str) -> str:
+    from hypergumbo_core.analyze.base import make_symbol_id
+
+    return make_symbol_id("blade", f"component:{name}", 0, 0, name, "component")
+
+
+class TestComponentTags:
+    """A ``<x-name>`` component tag emits an ``imports`` edge from the
+    template to the component, as a Vue, Svelte or Astro component tag does
+    (WI-tadam): to its class (``app/View/Components/<Studly path>.php``) or
+    else its view (``resources/views/components/<path>.blade.php``, then
+    ``.../<path>/index.blade.php``) when that file is in the tree, else to a
+    component stand-in."""
+
+    def _tree(self, tmp_path: Path, files: dict[str, str]) -> None:
+        for rel, text in files.items():
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_text(text)
+
+    def test_class_view_index_and_stand_in(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_file_id
+
+        self._tree(tmp_path, {
+            "resources/views/page.blade.php": (
+                "<x-alert type=\"error\" />\n<x-forms.input name=\"a\"/>\n"
+                "<x-card>\n  body\n</x-card>\n<x-alert-box/>\n<x-missing/>\n"),
+            "app/View/Components/Alert.php": "<?php class Alert {}\n",
+            "resources/views/components/alert.blade.php": "<div></div>\n",
+            "resources/views/components/forms/input.blade.php": "<input>\n",
+            "resources/views/components/card/index.blade.php": "<div></div>\n",
+            "app/View/Components/AlertBox.php": "<?php class AlertBox {}\n",
+        })
+        result = analyze_blade(tmp_path)
+        assert _component_edges(result) == [
+            (1, "x-alert", make_file_id("php", "app/View/Components/Alert.php"), True),
+            (2, "x-forms.input", make_file_id(
+                "blade", "resources/views/components/forms/input.blade.php"), True),
+            (3, "x-card", make_file_id(
+                "blade", "resources/views/components/card/index.blade.php"), True),
+            (6, "x-alert-box", make_file_id("php", "app/View/Components/AlertBox.php"), True),
+            (7, "x-missing", _component_stand_in("missing"), False),
+        ]
+        page = tmp_path / "resources/views/page.blade.php"
+        edges = [e for e in result.edges if e.edge_type == "imports"]
+        assert {e.src for e in edges} == {make_file_id("blade", str(page))}
+        assert {e.meta["source_path"] for e in edges} == {"resources/views/page.blade.php"}
+        assert {e.evidence_type for e in edges} == {"import"}
+
+    def test_nested_class_names_are_studly_per_segment(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_file_id
+
+        self._tree(tmp_path, {
+            "t.blade.php": "<x-user.profile-card/>\n<x-user_menu/>\n",
+            "app/View/Components/User/ProfileCard.php": "<?php\n",
+            "app/View/Components/UserMenu.php": "<?php\n",
+        })
+        assert [dst for _, _, dst, _ in _component_edges(analyze_blade(tmp_path))] == [
+            make_file_id("php", "app/View/Components/User/ProfileCard.php"),
+            make_file_id("php", "app/View/Components/UserMenu.php"),
+        ]
+
+    def test_package_component_is_a_stand_in_that_parses_back(self, tmp_path: Path) -> None:
+        from hypergumbo_core.ir import symbol_name_slot
+
+        self._tree(tmp_path, {"t.blade.php": "<x-mail::message>\nHi\n</x-mail::message>\n"})
+        ((line, tag, dst, resolved),) = _component_edges(analyze_blade(tmp_path))
+        assert (line, tag, dst, resolved) == (
+            1, "x-mail::message", _component_stand_in("mail::message"), False)
+        assert symbol_name_slot(dst) == "mail..message"
+
+    def test_not_components(self, tmp_path: Path) -> None:
+        """A slot of the enclosing component, the dynamic component (its
+        name is an expression), a closing tag, a tag in a Blade comment or
+        a ``@verbatim`` block, and ordinary elements emit nothing."""
+        self._tree(tmp_path, {"t.blade.php": (
+            "<x-panel>\n<x-slot name=\"title\">T</x-slot>\n<x-slot:footer>F</x-slot>\n"
+            "<x-dynamic-component :component=\"$c\" />\n</x-panel>\n"
+            "{{-- <x-alert/> --}}\n@verbatim\n<x-alert/>\n@endverbatim\n"
+            "<div x-data=\"{}\"></div><xalert/>\n")})
+        assert _component_edges(analyze_blade(tmp_path)) == [
+            (1, "x-panel", _component_stand_in("panel"), False)]
+
+    def test_tags_add_no_symbol_and_move_no_id(self, tmp_path: Path) -> None:
+        """Control: a component tag is no symbol and opens no scope; the same
+        template with the tags blanked has the same symbols and ids."""
+        with_tags = ("@section('s')\n<x-alert>\n@yield('y')\n</x-alert>\n"
+                     "@component('c')\n<x-b/>\n@endcomponent\n@endsection\n")
+        blanked = "\n".join("" if "<x-" in line or "</x-" in line else line
+                            for line in with_tags.split("\n"))
+        self._tree(tmp_path, {"t.blade.php": with_tags})
+        first = analyze_blade(tmp_path)
+        assert len(_component_edges(first)) == 2
+        self._tree(tmp_path, {"t.blade.php": blanked})
+        second = analyze_blade(tmp_path)
+        assert _component_edges(second) == []
+        assert [(s.id, s.stable_id) for s in first.symbols] == [
+            (s.id, s.stable_id) for s in second.symbols]
+        assert len(first.symbols) == 3

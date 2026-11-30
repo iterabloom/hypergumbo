@@ -1769,11 +1769,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "Astro frontmatter ``imports`` edge: the default-import name "
                 "bound to the ``.astro`` component."),
     MetaKeySpec("component_name", AXIS_EDGE_META,
-                "Component ``imports`` edge (astro / svelte / vue): the tag "
-                "name used at the reference site."),
+                "Component ``imports`` edge (astro / blade / svelte / vue): "
+                "the tag name used at the reference site."),
     MetaKeySpec("source_path", AXIS_EDGE_META,
-                "Component ``imports`` edge (astro / svelte / vue): the "
-                "repo-relative path of the file containing the reference."),
+                "Component ``imports`` edge (astro / blade / svelte / vue): "
+                "the repo-relative path of the file containing the reference."),
     MetaKeySpec("client_directive", AXIS_EDGE_META,
                 "Astro component edge: the ``client:*`` hydration directive on "
                 "the tag, '' when none."),

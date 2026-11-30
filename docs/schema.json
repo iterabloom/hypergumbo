@@ -1764,7 +1764,7 @@
               "description": "The cobra ``Command`` field the handler was assigned to (e.g. 'Run', 'RunE', 'PreRunE')."
             },
             "component_name": {
-              "description": "Component ``imports`` edge (astro / svelte / vue): the tag name used at the reference site."
+              "description": "Component ``imports`` edge (astro / blade / svelte / vue): the tag name used at the reference site."
             },
             "controller": {
               "description": "Route->handler edge (Phoenix): the controller module the route named."
@@ -2025,7 +2025,7 @@
               "description": "Server-side framework of a WebSocket edge \u2014 same vocabulary as ``client_framework``, naming the endpoint that accepts the connection."
             },
             "source_path": {
-              "description": "Component ``imports`` edge (astro / svelte / vue): the repo-relative path of the file containing the reference."
+              "description": "Component ``imports`` edge (astro / blade / svelte / vue): the repo-relative path of the file containing the reference."
             },
             "sourced_path": {
               "description": "Bash sources edge: the path given to ``source`` / ``.`` as written (the dst id carries only its basename)."
