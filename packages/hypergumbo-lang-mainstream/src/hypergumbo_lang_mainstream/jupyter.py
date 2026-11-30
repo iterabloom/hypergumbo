@@ -16,8 +16,10 @@ How It Works
    is followed by a blank line); spans are lines of the concatenated source
 6. Parse concatenated source with ast.parse
 7. Walk AST to extract symbols and call edges: functions (nested ones
-   included) and classes; a method is emitted once, by its class, as
-   ``Class.method``, and also answers to its bare name for ``obj.method()``
+   included) and classes; a method (a ``def`` of a class body, through any
+   ``if`` / ``try`` / ``with`` of it: ``py._class_body_defs``) is emitted
+   once, by its class, as ``Class.method``, and also answers to its bare
+   name for ``obj.method()``
 
 Identity (WI-tusad)
 -------------------
@@ -73,6 +75,7 @@ from hypergumbo_core.paths import normalize_path
 # Python-AST complexity walkers (the tree-sitter `compute_cyclomatic_complexity`
 # dispatcher operates on tree-sitter nodes, not `ast.AST`). Same package.
 from hypergumbo_lang_mainstream.py import (
+    _class_body_defs,
     _compute_cyclomatic_complexity,
     _compute_line_span,
     _compute_stable_id,
@@ -324,14 +327,15 @@ def _analyze_notebook_file(
             symbols.append(class_symbol)
             symbol_by_name[class_name] = class_symbol
 
-            # Extract methods
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    method_name = f"{class_name}.{item.name}"
-                    method_symbol = function_symbol(item, method_name)
-                    symbols.append(method_symbol)
-                    symbol_by_name[method_name] = method_symbol
-                    methods[id(item)] = method_symbol
+            # Extract methods: every ``def`` of the class body's own scope,
+            # through any ``if`` / ``try`` / ``with`` / loop / ``match``, as
+            # py.py reads one (WI-sinoz-mafid).
+            for item in _class_body_defs(node):
+                method_name = f"{class_name}.{item.name}"
+                method_symbol = function_symbol(item, method_name)
+                symbols.append(method_symbol)
+                symbol_by_name[method_name] = method_symbol
+                methods[id(item)] = method_symbol
 
     # Extract call edges
     edges: list[Edge] = []
