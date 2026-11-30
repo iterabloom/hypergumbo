@@ -203,6 +203,7 @@ from hypergumbo_core.overload_arity import (
     scoped_table_stable_id,
 )
 from hypergumbo_core.paths import normalize_path
+from hypergumbo_core.analyze.c_family import c_family_with_guards
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_lang_mainstream.symbol_introspection import (
@@ -1018,16 +1019,28 @@ def _csharp_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     ``init``, ``add``, ``remove``). A lambda or an anonymous method has no
     name and adds nothing. Nothing else C# declares sits in a member, so no
     other symbol's chain holds a member label.
+
+    Conditional compilation (WI-zisam, owner decision C2, scheme v21): the
+    ``#if`` / ``#elif`` / ``#else`` branches open at ``node`` are in the
+    chain at the level each opens in, named as C's and C++'s are
+    (``analyze.c_family.c_family_with_guards`` over
+    ``c_family_open_guards``: ``#if FAST``, ``#if FAST #else``), so two
+    alternatives of one declaration no longer tie. A declaration in no
+    branch has the chain it had.
     """
+    scopes: list[tuple[int, str]] = []
+
     def label(n: "tree_sitter.Node") -> Optional[str]:
-        if n.type == "namespace_declaration":
+        if n.type == "namespace_declaration" or n.type in _CSHARP_TYPE_DECLS:
             name = n.child_by_field_name("name")
-        elif n.type in _CSHARP_TYPE_DECLS:
-            name = n.child_by_field_name("name")
+            found = node_text(name, source) if name is not None else None
         else:
-            return _csharp_member_label(n, source)
-        return node_text(name, source) if name is not None else None
-    return ancestor_labels(node, label)
+            found = _csharp_member_label(n, source)
+        if found is not None:
+            scopes.append((n.start_byte, found))
+        return found
+    ancestor_labels(node, label)
+    return c_family_with_guards(node, source, scopes)
 
 
 #: Member declarations whose body can declare a symbol (a local function),

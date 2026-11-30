@@ -14,7 +14,8 @@ Detects:
   variables/constants (kind=variable)
 - stable_ids that hash the enclosing aggregates, enums and functions the
   name does not spell (``_d_scope``; INV-fabih): two nested ``class Inner``
-  and their members no longer tie
+  and their members no longer tie; and the ``version`` / ``static if`` /
+  ``debug`` branch they sit in (WI-zisam)
 
 Call edges additionally use UFCS-aware receiver resolution (WI-situj /
 INV-vigaf): a ``thing.method()`` that is really the free function
@@ -204,8 +205,19 @@ def _d_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     the second's ids. ``overload_arity.nested_member_qualified_name`` over
     this chain keeps ``""`` for a top-level symbol and a member of a
     top-level type.
+
+    Conditional compilation (WI-zisam, owner decision C2, scheme v21): a
+    ``version``, ``static if`` or ``debug`` declaration enclosing ``node``
+    labels its chain by its condition as written in one spacing
+    (``version (Windows)``, ``static if (true)``, ``debug``), and its
+    ``else`` part by the condition and ``else``, the C family's naming
+    (``#if X``, ``#if X #else``); ``else version (B)`` nests a second label.
+    So two alternatives of one declaration no longer tie; a declaration in
+    no branch has the chain it had.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type == "conditional_declaration":
+            return _d_branch_label(n, node, source)
         if n.type not in _CONTAINER_NODE_TYPES and n.type not in (
             "enum_declaration", "function_declaration",
         ):
@@ -213,6 +225,22 @@ def _d_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
         name_node = find_child_by_type(n, "identifier")
         return node_text(name_node, source) if name_node is not None else None
     return ancestor_labels(node, label)
+
+
+def _d_branch_label(
+    conditional: "tree_sitter.Node", node: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The branch of ``conditional`` (a ``conditional_declaration``) that
+    ``node`` sits in (:func:`_d_scope`): its condition in canonical spacing,
+    followed by ``else`` when ``node`` is after the ``else`` keyword."""
+    condition = find_child_by_type(conditional, "condition")
+    if condition is None:
+        return None  # pragma: no cover - the grammar gives every conditional one
+    head = layout_free(node_text(condition, source))
+    otherwise = find_child_by_type(conditional, "else")
+    if otherwise is not None and node.start_byte >= otherwise.end_byte:
+        return f"{head} else"
+    return head
 
 
 def _find_parent_container(

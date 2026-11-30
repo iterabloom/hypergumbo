@@ -183,3 +183,44 @@ def test_unguarded_chain_is_unchanged() -> None:
     fn = next(n for n in iter_tree(tree.root_node) if n.type == "function_definition")
     assert c_family_scope_chain(fn, source, guards=True) == c_family_scope_chain(fn, source)
     assert c_family_scope_chain(fn, source) == ["a", "B"]
+
+
+def _pascal_guards(code: str) -> dict[int, list[str]]:
+    """Line -> open branches of the first routine (``defProc``) on it."""
+    source = code.encode()
+    tree = tlp.get_parser("pascal").parse(source)
+    return {
+        node.start_point[0] + 1: [label for _start, label in c_family_open_guards(node, source)]
+        for node in iter_tree(tree.root_node) if node.type == "defProc"
+    }
+
+
+def test_pascal_directives_are_read_as_branches() -> None:
+    """WI-zisam (decision C2): Pascal's ``{$IFDEF}`` family are directive
+    tokens (``pp``) in source order, as C's are; the reader names their
+    branches the same way, each directive in one spacing."""
+    guards = _pascal_guards("""\
+unit a;
+interface
+implementation
+{$IFDEF  FAST}
+procedure A; begin end;
+{$ELSE}
+procedure A; begin end;
+{$ENDIF}
+{$ifndef X}
+{$IF Defined(Y)}
+procedure B; begin end;
+{$ELSEIF Defined(Z)}
+procedure B; begin end;
+{$IFEND}
+{$endif}
+{$mode objfpc}
+procedure C; begin end;
+end.
+""")
+    assert guards[5] == ["{$IFDEF FAST}"]
+    assert guards[7] == ["{$IFDEF FAST} {$ELSE}"]
+    assert guards[11] == ["{$ifndef X}", "{$IF Defined(Y)}"]
+    assert guards[13] == ["{$ifndef X}", "{$IF Defined(Y)} {$ELSEIF Defined(Z)}"]
+    assert guards[17] == []

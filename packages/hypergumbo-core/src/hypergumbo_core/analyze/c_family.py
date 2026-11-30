@@ -78,6 +78,10 @@ at the level it opens in, so two alternatives of one declaration hash apart.
 The branches are read off the directive tokens in source order, not off the
 tree's nesting, which tree-sitter's error recovery bends (``#ifdef
 __cplusplus extern "C" { #endif``); a whole-file include guard is left out.
+C# (whose ``#if`` / ``#elif`` / ``#else`` / ``#endif`` are tokens of the same
+names) and Pascal (``{$IFDEF X}`` ... ``{$ENDIF}``, one ``pp`` token each:
+:func:`_pascal_guard_event`) read their branches through the same reader
+(WI-zisam, owner decision C2).
 
 Function values
 ---------------
@@ -734,6 +738,11 @@ def _guard_events(root: "tree_sitter.Node", source: bytes) -> list[_GuardEvent]:
     """
     events: list[_GuardEvent] = []
     for node in iter_tree(root):
+        if node.type == "pp":  # a Pascal directive token (WI-zisam), in no C grammar
+            pascal = _pascal_guard_event(node, source)
+            if pascal is not None:
+                events.append(pascal)
+            continue
         if node.type == "preproc_directive":  # a stray ``#endif``, ``#else``, ``#elif``
             keyword = "".join(_text(source, node.start_byte, node.end_byte).split())
         elif node.child_count == 0 and not node.is_missing:
@@ -752,6 +761,35 @@ def _guard_events(root: "tree_sitter.Node", source: bytes) -> list[_GuardEvent]:
         events.append(_GuardEvent(node.start_byte, op, label, line_end))
     events.sort()
     return _without_include_guard(root, source, events)
+
+
+#: Pascal's conditional directives, by what each does to the open branches
+#: (WI-zisam, decision C2): tree-sitter-pascal reads ``{$IFDEF X}`` as one
+#: ``pp`` token, in source order like C's directive tokens.
+_PASCAL_GUARD_OPS = {
+    "IF": "open", "IFDEF": "open", "IFNDEF": "open", "IFOPT": "open",
+    "ELSE": "branch", "ELSEIF": "branch", "ENDIF": "close", "IFEND": "close",
+}
+_PASCAL_DIRECTIVE = re.compile(r"\{\$\s*(\w+)")
+
+
+def _pascal_guard_event(node: "tree_sitter.Node", source: bytes) -> Optional[_GuardEvent]:
+    """A Pascal ``pp`` token as a :class:`_GuardEvent` (``{$IFDEF X}``
+    opens, ``{$ELSE}`` / ``{$ELSEIF ...}`` branch, ``{$ENDIF}`` / ``{$IFEND}``
+    close), labelled by the whole directive, its text between ``{$`` and
+    ``}`` in canonical spacing, as written (``{$IFDEF FAST}``; the keyword's
+    case is kept); None for any
+    other directive (``{$mode objfpc}``, ``{$I file}``). Read for Pascal's
+    routines (``pascal.py``) through :func:`c_family_open_guards`, so its
+    branches are named as C's are. The ``(*$IFDEF X*)`` spelling is a comment
+    to the grammar and is not read."""
+    text = _text(source, node.start_byte, node.end_byte)
+    match = _PASCAL_DIRECTIVE.match(text)
+    op = _PASCAL_GUARD_OPS.get(match.group(1).upper()) if match is not None else None
+    if op is None:
+        return None
+    inner = text[2:].removesuffix("}")
+    return _GuardEvent(node.start_byte, op, f"{{${layout_free(inner)}}}", node.end_byte)
 
 
 def _without_include_guard(
