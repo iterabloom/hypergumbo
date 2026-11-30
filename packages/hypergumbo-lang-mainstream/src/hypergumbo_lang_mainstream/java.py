@@ -372,12 +372,21 @@ _JAVA_NAMED_TYPE_NODES: frozenset[str] = frozenset({
 })
 
 #: The type declarations emitted by one arm, with the symbol kind each takes.
-#: Enums have their own arm (they also emit their constants).
+#: Enums have their own arm (they also emit their constants). An annotation
+#: type (``@interface Ann``) is an interface (JLS 9.6) and emitted as one
+#: (WI-sikab); it is NOT in :data:`_JAVA_NAMED_TYPE_NODES`, so a class or
+#: constant nested in it keeps the name (and id) it had without it. Its
+#: elements are named on it by :func:`_java_member_ancestors`.
 _JAVA_ANNOTATED_TYPE_DECLARATIONS: dict[str, str] = {
     "class_declaration": "class",
     "interface_declaration": "interface",
     "record_declaration": "record",
+    "annotation_type_declaration": "interface",
 }
+
+#: An annotation type's element (``int v() default 1;``): a method of the
+#: annotation interface with no parameters (JLS 9.6.1), emitted as a method.
+_JAVA_ANNOTATION_ELEMENT = "annotation_type_element_declaration"
 
 #: Symbol kinds that name a type: what ``class_symbols`` is built from and
 #: what a type lookup may resolve to. Derived, so a type arm added above is a
@@ -423,12 +432,13 @@ def java_callable_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]
 
     None for a callable with no enclosing class, interface, enum or record,
     which the analyzer emits no symbol for; a method of an anonymous class
-    takes the name of the named type around it.
+    takes the name of the named type around it, and an annotation type's
+    element the annotation type's (:func:`_java_member_ancestors`).
     Shared with ``java_def_use``'s DDG spec (WI-gotun) so the ids the DDG mints
     are the ids this analyzer emitted; two copies of the rule could drift.
     """
     name = _get_method_name(node, source)
-    ancestors = _get_class_ancestors(node, source)
+    ancestors = _java_member_ancestors(node, source)
     if name and ancestors:
         return f"{'.'.join(ancestors)}.{name}"
     return None
@@ -441,13 +451,15 @@ def _extract_type_text(node: "tree_sitter.Node", source: bytes) -> str:
 
 class _JavaParameter(NamedTuple):
     """One declared parameter: its type as written (a varargs parameter's
-    element type), its name, whether it takes any number of arguments, and
-    the text the signature writes for it."""
+    element type), its name, whether it takes any number of arguments, the
+    text the signature writes for it, and the node that declares it (a record
+    component's field is spanned and annotated by it)."""
 
     type: str
     name: str
     variadic: bool
     written: str
+    node: "tree_sitter.Node"
 
 
 def _java_declared_parameters(
@@ -484,7 +496,7 @@ def _java_declared_parameters(
                 # Array notation after the name: String args[]
                 param_type += _node_text(dims, source)
             name = _node_text(name_node, source)
-            params.append(_JavaParameter(param_type, name, False, f"{param_type} {name}"))
+            params.append(_JavaParameter(param_type, name, False, f"{param_type} {name}", child))
         elif child.type == "spread_parameter":
             # Varargs: String... args. The type is the one named child that
             # is neither a modifier nor the declarator.
@@ -504,13 +516,13 @@ def _java_declared_parameters(
                 continue  # pragma: no cover - the grammar requires both
             element = _extract_type_text(spread_type, source)
             name = _node_text(spread_name, source)
-            params.append(_JavaParameter(element, name, True, f"{element}... {name}"))
+            params.append(_JavaParameter(element, name, True, f"{element}... {name}", child))
         elif child.type == "ERROR" and "..." in _node_text(child, source):
             # tree-sitter-java cannot parse an annotation before a varargs
             # marker (`String @Nullable ... keys`) and leaves an ERROR node.
             text = " ".join(_node_text(child, source).split())
             element, _, name = text.partition("...")
-            params.append(_JavaParameter(element.strip(), name.strip(), True, text))
+            params.append(_JavaParameter(element.strip(), name.strip(), True, text, child))
     return params
 
 
@@ -522,7 +534,7 @@ def _java_parameters(node: "tree_sitter.Node", source: bytes) -> list[dict[str, 
     its record's components (:func:`_java_signature_node`). Java has no
     default arguments; the varargs parameter is ``variadic``."""
     params_node = _java_signature_node(node).child_by_field_name("parameters")
-    if params_node is None:  # pragma: no cover - a callable always has a parameter list
+    if params_node is None:  # an annotation type's element declares none
         return []
     return [
         parameter_entry(p.name, p.type, variadic=p.variadic)
@@ -567,9 +579,13 @@ def _extract_java_signature(
     purpose: it is not a formal parameter and not part of the method's
     signature (JLS 8.4).
 
+    An annotation type's element (``int v() default 1;``) writes no
+    parameter list node and declares no parameter: ``() int``.
+
     Args:
         node: The method_declaration or constructor_declaration node (or the
-            record_declaration whose components a compact constructor takes).
+            record_declaration whose components a compact constructor takes,
+            or an annotation type's element).
         source: The source code bytes.
         is_constructor: True if this is a constructor (no return type).
 
@@ -577,10 +593,12 @@ def _extract_java_signature(
         The signature string, or None if extraction fails.
     """
     params_node = node.child_by_field_name("parameters")
-    if params_node is None:
+    if params_node is None and node.type != _JAVA_ANNOTATION_ELEMENT:
         return None  # pragma: no cover
 
-    params = [p.written for p in _java_declared_parameters(params_node, source)]
+    params = [
+        p.written for p in _java_declared_parameters(params_node, source)
+    ] if params_node is not None else []
     params_str = ", ".join(params)
     signature = f"({params_str})"
 
@@ -1738,6 +1756,29 @@ def _get_class_ancestors(
     return list(reversed(ancestors))
 
 
+def _java_member_ancestors(node: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The named types a method's name is dotted under: those of
+    :func:`_get_class_ancestors`, and for an annotation type's element the
+    annotation type it belongs to, innermost (``Ann.v``; WI-sikab).
+
+    The annotation type is added for its elements only: it is no ancestor to
+    :func:`_get_class_ancestors` (see :data:`_JAVA_ANNOTATED_TYPE_DECLARATIONS`).
+    """
+    ancestors = _get_class_ancestors(node, source)
+    owner = _java_element_owner(node, source)
+    return ancestors + [owner] if owner is not None else ancestors
+
+
+def _java_element_owner(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name of the annotation type declaring ``node`` when ``node`` is an
+    element of one (``int v();`` in ``@interface Ann { ... }`` is ``Ann``),
+    else None."""
+    body = node.parent
+    if node.type != _JAVA_ANNOTATION_ELEMENT or body is None or body.parent is None:
+        return None
+    return _get_class_name(body.parent, source)
+
+
 def _java_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The normalized signature a method's or constructor's typed stable_id
     hashes: its signature text (a compact constructor's read off its record's
@@ -1821,7 +1862,11 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             name_node = n.child_by_field_name("name")
             return _node_text(name_node, source) if name_node is not None else None
         return None
-    return ancestor_labels(node, label)
+    # An annotation type's element is scoped by its annotation type, which
+    # labels nothing else (:data:`_JAVA_ANNOTATED_TYPE_DECLARATIONS`).
+    owner = _java_element_owner(node, source)
+    chain = ancestor_labels(node, label)
+    return chain + [owner] if owner is not None else chain
 
 
 def _java_type_stable_id(
@@ -1869,7 +1914,10 @@ def _get_parent_class_base_classes(
     """
     current = node.parent
     while current is not None:
-        if current.type in ("class_declaration", "interface_declaration", "record_declaration"):
+        if current.type in (
+            "class_declaration", "interface_declaration", "record_declaration",
+            "annotation_type_declaration",
+        ):
             return _extract_base_classes(current, source)
         current = current.parent
     return []  # pragma: no cover - defensive: methods always inside a class in valid Java
@@ -2218,22 +2266,22 @@ def _extract_file_symbols(
 
                 # A record's components ARE its fields (each is a private
                 # final field; JLS 8.10.3), so they are emitted as the field
-                # declarations a class spells out would be (WI-pidos).
+                # declarations a class spells out would be (WI-pidos). They
+                # are read by the one parameter-list reader, so a varargs
+                # component (``String... xs``, a ``spread_parameter``) is a
+                # field too, of the array type (JLS 8.10.1: ``String[]``);
+                # until WI-sikab it was skipped.
                 components = (
                     node.child_by_field_name("parameters")
                     if node.type == "record_declaration" else None
                 )
-                for component in components.named_children if components else ():
-                    if component.type != "formal_parameter":
-                        continue  # pragma: no cover - a varargs component
-                    comp_name = component.child_by_field_name("name")
-                    comp_type = component.child_by_field_name("type")
-                    if comp_name is None:
-                        continue  # pragma: no cover - grammar always names one
+                for component in (
+                    _java_declared_parameters(components, source) if components else ()
+                ):
                     symbols.append(_java_field_symbol(
-                        _node_text(comp_name, source), component, ancestors + [name],
-                        _node_text(comp_type, source) if comp_type is not None else None,
-                        ["private", "final"], _extract_annotations(component, source),
+                        component.name, component.node, ancestors + [name],
+                        component.type + "[]" if component.variadic else component.type,
+                        ["private", "final"], _extract_annotations(component.node, source),
                         False, package_name, file_stable_id, file_path, run,
                         hash_scope=[*hash_scope, name],
                     ))
@@ -2333,10 +2381,11 @@ def _extract_file_symbols(
                         line_span=const_span.end_line - const_span.start_line + 1,
                     ))
 
-        # Method declarations
-        elif node.type == "method_declaration":
+        # Method declarations, and an annotation type's elements (WI-sikab),
+        # which are its methods (JLS 9.6.1).
+        elif node.type in ("method_declaration", _JAVA_ANNOTATION_ELEMENT):
             name = _get_method_name(node, source)
-            ancestors = _get_class_ancestors(node, source)
+            ancestors = _java_member_ancestors(node, source)
             callable_name = java_callable_name(node, source)
             if name and callable_name:
                 full_name = callable_name
