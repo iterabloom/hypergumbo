@@ -106,6 +106,7 @@ from hypergumbo_core.analyze.base import (
     record_partial_parse,
     AnalysisResult,
     SymbolsAt,
+    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     ancestor_labels,
     enclosing_declared_symbol,
@@ -1501,12 +1502,18 @@ class LuaAnalyzer(TreeSitterAnalyzer):
 
             # Extract symbols
             file_symbols = _extract_symbols_from_file(tree, source, rel_path, run_id)
-            all_symbols.extend(file_symbols)
             # File-scope subclass tables and constructed values. Kept OUT of
             # ``file_symbols`` and call resolution: they carry what framework
             # rows key on (``base_classes`` / ``constructed_from``) and are
             # not call targets, so call resolution is unchanged by them.
-            all_symbols.extend(_binding_symbols(tree, source, rel_path, run_id))
+            bindings = _binding_symbols(tree, source, rel_path, run_id)
+            # Two same-name declarations on one line (``function f() end
+            # function f() end``) are two symbols with one location id: the
+            # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
+            # edge pass reads an id off a symbol.
+            distinguish_same_line_ids([*file_symbols, *bindings])
+            all_symbols.extend(file_symbols)
+            all_symbols.extend(bindings)
 
             file_analyses.append(FileAnalysis(
                 path=rel_path,

@@ -2732,8 +2732,7 @@ def _emit_ruby_data_symbol(
         ),
         shape_id=_analyzer.compute_shape_id(node),
     )
-    analysis.symbols.append(symbol)
-    analysis.node_for_symbol[symbol.id] = node
+    analysis.add_symbol(symbol, node)
 
 
 def _emit_ruby_data_symbols(
@@ -2884,8 +2883,7 @@ def _extract_symbols_from_file(
                     qualified_name=_make_ruby_qualified_name(ruby_chain, method_name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "ruby"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[method_name] = symbol
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
@@ -2932,8 +2930,7 @@ def _extract_symbols_from_file(
                     qualified_name=_make_ruby_qualified_name(ruby_chain, method_name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "ruby"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[method_name] = symbol
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
@@ -2995,8 +2992,7 @@ def _extract_symbols_from_file(
                     is_exported=not _is_nested_in_method(node),
                     qualified_name=_make_ruby_qualified_name(ruby_chain, class_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
         # Module definition
@@ -3041,8 +3037,7 @@ def _extract_symbols_from_file(
                     is_exported=not _is_nested_in_method(node),
                     qualified_name=_make_ruby_qualified_name(ruby_chain, module_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[_registry_key(symbol)] = symbol
 
     # Extract require hints for disambiguation (stored in import_aliases)

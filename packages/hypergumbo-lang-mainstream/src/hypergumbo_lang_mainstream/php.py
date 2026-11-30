@@ -106,6 +106,7 @@ from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Spa
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    distinguish_same_line_ids,
     find_matching_paren,
     record_partial_parse,
     AnalysisResult,
@@ -1664,6 +1665,11 @@ def _extract_symbols(
     # overrides analyze() and bypasses the base run_pipeline path, so
     # we re-implement the same post-pass here.
     populate_docstrings_from_tree(tree.root_node, source, symbols)
+    # Two same-name declarations on one line (``if (x) { function f(){} }
+    # else { function f(){} }``) are two symbols with one location id: the
+    # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+    # reads an id off a symbol.
+    distinguish_same_line_ids(symbols)
 
     return symbols
 

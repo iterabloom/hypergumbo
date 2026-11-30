@@ -102,6 +102,8 @@ from hypergumbo_core.analyze.base import (
     make_file_id,
     make_symbol_id,
     node_text,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_qualified_name, scoped_stable_id
@@ -1037,7 +1039,7 @@ class BashAnalyzer(TreeSitterAnalyzer):
             origin_run_id=run.execution_id,
             meta={"concepts": [{"concept": "shell_script", "framework": "bash"}]},
         )
-        analysis.symbols.append(module_symbol)
+        analysis.add_symbol(module_symbol)
 
         # Names this file already has an export Symbol for (WI-nasil).
         exported_names: set[str] = set()
@@ -1085,8 +1087,7 @@ class BashAnalyzer(TreeSitterAnalyzer):
                             file_stable_id=file_anchor,
                         ),
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[func_name] = symbol
 
             elif node.type == "declaration_command":
@@ -1121,8 +1122,7 @@ class BashAnalyzer(TreeSitterAnalyzer):
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
 
             elif node.type == "command":
                 cmd_name_node = find_child_by_type(node, "command_name")
@@ -1157,8 +1157,7 @@ class BashAnalyzer(TreeSitterAnalyzer):
                                     origin=PASS_ID,
                                     origin_run_id=run.execution_id,
                                 )
-                                analysis.symbols.append(symbol)
-                                analysis.node_for_symbol[symbol.id] = node
+                                analysis.add_symbol(symbol, node)
 
         return analysis
 
@@ -1235,14 +1234,21 @@ class BashAnalyzer(TreeSitterAnalyzer):
         # (INV-kokaj).
         module_symbol: Symbol | None = global_symbols.get(rel_path)
 
+        # By the declaration's POSITION, never its name (:func:`symbols_at`):
+        # two definitions of one function, on one line or two, are two symbols
+        # and each anchors its own calls.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind == "function"
+        ])
+
         def _get_enclosing_function(node: "tree_sitter.Node") -> Optional[Symbol]:
             """Walk up the tree to find enclosing function."""
             current = node.parent
             while current is not None:
                 if current.type == "function_definition":
-                    func_name = _extract_function_name(current, source)
-                    if func_name and func_name in local_symbols:
-                        return local_symbols[func_name]
+                    sym = symbol_declared_by(current, functions_at)
+                    if sym is not None:
+                        return sym
                 current = current.parent
             return None  # pragma: no cover - defensive
 

@@ -7,6 +7,15 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/ruby.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/lua.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/perl.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/bash.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/powershell.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/php.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/go.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/rust.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/sql.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -162,6 +171,54 @@ _CASES = [
       ("S::m", "method", 4, {"a"}, {"b"}),
       ("S::S", "method", 4, {"a"}, {"b"}),
       ("V::p", "method", 5, set(), set())]),
+    # Redefinition on one line: legal, the later one wins at run time; each is
+    # still a declaration with its own body.
+    ("ruby", "analyze_ruby", "a.rb",
+     "def a; end\ndef b; end\ndef f; a; end; def f; b; end\n"
+     "class K; def m; a; end; def m; b; end; end\n",
+     "def a; end\ndef b; end\ndef f; a; end\ndef f; b; end\n"
+     "class K; def m; a; end\ndef m; b; end; end\n",
+     [("f", "method", 3, {"a"}, {"b"}),
+      ("K#m", "method", 4, {"a"}, {"b"})]),
+    ("lua", "analyze_lua", "a.lua",
+     "function a() end\nfunction b() end\n"
+     "function f() a() end function f() b() end\n"
+     "local function g() a() end local function g() b() end\n",
+     "function a() end\nfunction b() end\n"
+     "function f() a() end\nfunction f() b() end\n"
+     "local function g() a() end\nlocal function g() b() end\n",
+     [("f", "function", 3, {"a"}, {"b"}),
+      ("g", "function", 4, {"a"}, {"b"})]),
+    ("perl", "analyze_perl", "a.pl",
+     "sub a {}\nsub b {}\nsub f { a(); } sub f { b(); }\n",
+     "sub a {}\nsub b {}\nsub f { a(); }\nsub f { b(); }\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("bash", "analyze_bash", "a.sh",
+     "a() { :; }\nb() { :; }\nf() { a; }; f() { b; }\n",
+     "a() { :; }\nb() { :; }\nf() { a; }\nf() { b; }\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("powershell", "analyze_powershell", "a.ps1",
+     "function a { }\nfunction b { }\nfunction f { a }; function f { b }\n",
+     "function a { }\nfunction b { }\nfunction f { a }\nfunction f { b }\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("php", "analyze_php", "a.php",
+     "<?php\nfunction a(){}\nfunction b(){}\n"
+     "if (1) { function f(){ a(); } } else { function f(){ b(); } }\n",
+     "<?php\nfunction a(){}\nfunction b(){}\n"
+     "if (1) { function f(){ a(); } }\nelse { function f(){ b(); } }\n",
+     [("f", "function", 4, {"a"}, {"b"})]),
+    ("go", "analyze_go", "a.go",
+     "package a\nfunc a() {}\nfunc b() {}\nfunc init() { a() }; func init() { b() }\n",
+     "package a\nfunc a() {}\nfunc b() {}\nfunc init() { a() }\nfunc init() { b() }\n",
+     [("init", "function", 4, {"a"}, {"b"})]),
+    ("rust", "analyze_rust", "a.rs",
+     "fn a() {}\nfn b() {}\n#[cfg(x)] fn f() { a() } #[cfg(not(x))] fn f() { b() }\n",
+     "fn a() {}\nfn b() {}\n#[cfg(x)] fn f() { a() }\n#[cfg(not(x))] fn f() { b() }\n",
+     [("f", "function", 3, {"a"}, {"b"})]),
+    ("sql", "analyze_sql_files", "a.sql",
+     "CREATE TABLE t(a int); CREATE TABLE t(a int);\n",
+     "CREATE TABLE t(a int);\nCREATE TABLE t(a int);\n",
+     [("t", "table", 1, set(), set())]),
 ]
 
 

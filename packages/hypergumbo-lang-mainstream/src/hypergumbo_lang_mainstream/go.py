@@ -302,6 +302,7 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     constructed_from_callee,
+    distinguish_same_line_ids,
     AnalysisResult,
     FileAnalysis,
     FileTypeNames,
@@ -2507,6 +2508,11 @@ def _extract_parsed_go_symbols(
                     analysis.symbols.append(vsymbol)
                     analysis.symbol_by_name[vname] = vsymbol
 
+    # Two same-name declarations on one line (``func init() {}; func init()
+    # {}``, ``var _, _ = 1, 2``) are two symbols with one location id: the
+    # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+    # reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     # Populate docstrings from tree-sitter comments in a single pass
     populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 

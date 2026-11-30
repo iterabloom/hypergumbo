@@ -267,14 +267,14 @@ def _extract_powershell_symbols(
     source: bytes,
     file_path: str,
     run_id: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     symbol_registry: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"] | None = None,
 ) -> None:
     """Extract symbols from a parsed PowerShell file (pass 1).
 
-    Optionally populates *node_for_symbol* to enable base-class shape_id
-    auto-wiring (spec §6 shape_id).
+    Each symbol goes through ``analysis.add_symbol`` with its node (base-class
+    shape_id auto-wiring, spec §6 shape_id): two same-name functions on one
+    line get two ids, the later with its ``@<column>`` (ADR-0036 Ruling 1).
     """
     # WI-bokab (v7): file-identity anchor for this file's symbols. ``file_path``
     # is the repo-relative path here — the ``extract_symbols_from_file`` override
@@ -317,9 +317,7 @@ def _extract_powershell_symbols(
                     qualified_name=nested_qualified_name(enclosing, func_name),
                     file_stable_id=file_stable_id,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 # Register functions for call resolution
                 if kind in ("function", "filter", "workflow"):
                     symbol_registry[func_name] = sym
@@ -441,8 +439,7 @@ class PowerShellAnalyzer(TreeSitterAnalyzer):
 
         _extract_powershell_symbols(
             tree, source, rel_path, run.execution_id,
-            analysis.symbols, symbol_registry,
-            node_for_symbol=analysis.node_for_symbol,
+            analysis, symbol_registry,
         )
 
         # Populate symbol_by_name for edge resolution (functions/filters/workflows)
