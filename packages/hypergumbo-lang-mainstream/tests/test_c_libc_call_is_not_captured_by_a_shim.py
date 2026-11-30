@@ -152,3 +152,77 @@ def test_cpp_member_call_is_not_rebound(
         ),
     })
     assert "sys/socket.sendto" not in _net_send(repo, tmp_path, monkeypatch)
+
+
+def _calls(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> set[tuple[str, str]]:
+    """(caller file, callee id) of every RESOLVED calls edge of the map."""
+    out = tmp_path / "map.json"
+    _run(["run", str(repo), "--out", str(out)], tmp_path / "cache", monkeypatch)
+    m = json.loads(out.read_text())
+    paths = {n["id"]: n.get("path") for n in m["nodes"]}
+    return {
+        (paths.get(e["src"]), e["dst"]) for e in m["edges"]
+        if e.get("type") == "calls" and e.get("is_resolved")
+    }
+
+
+_PRINTF_CALLER = '#include <cstdio>\nvoid f() { printf("hi\\n"); }\n'
+_PRINTF_SHIM = "int printf(const char *fmt, ...) { return 0; }\n"
+
+
+def test_cpp_call_graph_is_held_to_the_rule_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The call GRAPH, not only the I/O report: ``printf`` after
+    ``#include <cstdio>`` is the header's, not ``lib/shim.cpp``'s (WI-sinot:
+    the shared pass bound it by global-namespace visibility after the C++
+    analyzer's own check was deleted). io-boundaries and verify-claims never
+    saw the difference, which is how it went unnoticed."""
+    repo = _repo(tmp_path, {"src/a.cpp": _PRINTF_CALLER, "lib/shim.cpp": _PRINTF_SHIM})
+    assert not any("lib/shim.cpp" in dst for _, dst in _calls(repo, tmp_path, monkeypatch))
+
+
+def test_cpp_call_graph_keeps_a_same_file_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _repo(tmp_path, {
+        "src/a.cpp": "#include <cstdio>\n" + _PRINTF_SHIM + 'void g() { printf("x"); }\n',
+    })
+    assert any(
+        caller == "src/a.cpp" and "src/a.cpp" in dst and ":printf:" in dst
+        for caller, dst in _calls(repo, tmp_path, monkeypatch)
+    )
+
+
+def test_cpp_call_graph_keeps_an_enclosing_namespaces_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``read()`` in ``mylib`` is ``mylib::read``: the namespace answers
+    before the global one the header declares ``::read`` in."""
+    repo = _repo(tmp_path, {
+        "src/a.cpp": "#include <unistd.h>\nnamespace mylib {\nint read(int x);\nint g() { return read(1); }\n}\n",
+        "src/io.cpp": "namespace mylib {\nint read(int x) { return x; }\n}\n",
+    })
+    assert any(
+        caller == "src/a.cpp" and dst.startswith("cpp:src/io.cpp:") and ":read:" in dst
+        for caller, dst in _calls(repo, tmp_path, monkeypatch)
+    )
+
+
+def test_cpp_call_graph_keeps_an_inherited_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """libzmq's ``ws_engine_t``: a bare ``read()`` in a member function is the
+    inherited ``stream_engine_base_t::read``, class scope before ``::read``."""
+    repo = _repo(tmp_path, {
+        "src/base.hpp": "class Base {\nprotected:\n  int read(int n);\n};\n",
+        "src/base.cpp": '#include "base.hpp"\nint Base::read(int n) { return n; }\n',
+        "src/ws.cpp": (
+            '#include <unistd.h>\n#include "base.hpp"\n'
+            "class Ws : public Base {\npublic:\n  int go() { return read(1); }\n};\n"
+        ),
+    })
+    assert any(
+        caller == "src/ws.cpp" and dst == "cpp:src/base.cpp:2-2:Base..read:method"
+        for caller, dst in _calls(repo, tmp_path, monkeypatch)
+    )

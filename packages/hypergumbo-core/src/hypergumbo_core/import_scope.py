@@ -153,6 +153,15 @@ class ImportScope:
     #: PHP: a function called by a bare name that the caller's namespace does
     #: not declare is the global namespace's (a class is not looked for there).
     global_functions_visible: bool = False
+    #: Names a library header the file includes declares in the GLOBAL
+    #: namespace (C++: ``printf`` after ``#include <cstdio>``, by the I/O
+    #: catalogue's rows for the file's headers). Where the declared-name rule
+    #: reaches the global namespace for such a name, only a definition in the
+    #: caller's own file answers: a same-named global definition in another
+    #: file is a platform replacement or an interposer the build may not link,
+    #: and the call is the header's (owner ruling WI-rimon, 2026-09-29). An
+    #: enclosing namespace that declares the name still answers first.
+    library_globals: set[str] = field(default_factory=set)
     #: One table per BUILD of a file that is compiled more than once (a
     #: Clojure ``.cljc`` file: once for the JVM, once for ClojureScript),
     #: where the builds do not read the same table. The scope itself holds

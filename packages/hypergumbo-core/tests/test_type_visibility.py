@@ -504,3 +504,37 @@ def test_a_c_file_can_call_what_a_file_it_names_holds_under_the_cpp_label() -> N
     assert not callable_("cpp", "c")
     assert callable_("cpp", "cpp") and callable_("vue", "typescript")
     assert not callable_("c", "go") and not callable_("go", "cpp") and not callable_("c", "cuda")
+
+
+def _function(qualified_name: str, path: str) -> Symbol:
+    found = _type(qualified_name, path=path)
+    found.kind = "function"
+    return found
+
+
+def test_a_library_global_answers_only_from_the_callers_own_file() -> None:
+    """A name a header the file includes declares in the global namespace
+    (``printf`` after ``#include <cstdio>``) is that header's: where the walk
+    reaches the global namespace, a same-named definition in ANOTHER file is
+    not the callee (owner ruling WI-rimon, 2026-09-29); one in the caller's
+    own file still is."""
+    shim = _function("printf", "lib/shim.cpp")
+    own = _function("printf", "src/a.cpp")
+    scope = ImportScope()
+    scope.library_globals.add("printf")
+    assert _how("printf", "f", scope, [shim], caller_path="src/a.cpp") == ([], None)
+    assert _how("printf", "f", scope, [shim, own], caller_path="src/a.cpp") == (["printf"], "same_module")
+    # The control: without the fact the walk binds the other file's global.
+    assert _how("printf", "f", ImportScope(), [shim], caller_path="src/a.cpp") == (["printf"], "same_module")
+
+
+def test_a_library_global_does_not_hide_an_enclosing_namespaces_function() -> None:
+    """Unqualified lookup stops at the first scope that declares the name:
+    ``read()`` in a function of ``mylib`` is ``mylib::read`` before the
+    global ``::read`` the header declares, whichever file defines it."""
+    mine = _function("mylib.read", "src/io.cpp")
+    scope = ImportScope()
+    scope.library_globals.add("read")
+    assert _how("read", "mylib.g", scope, [mine], caller_path="src/a.cpp") == (["mylib.read"], "same_module")
+    # A written owner is not the global namespace either.
+    assert _how("mylib.read", "f", scope, [mine], caller_path="src/a.cpp") == (["mylib.read"], "qualified")
