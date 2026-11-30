@@ -657,7 +657,7 @@ def _emit_cpp_pure_virtual(
     file_path: "Path",
     file_stable_id: str,
     source: bytes,
-    analysis: "AnalysisResult",
+    analysis: FileAnalysis,
     run: AnalysisRun,
     unit: Optional[str],
 ) -> None:
@@ -688,7 +688,7 @@ def _emit_cpp_pure_virtual(
         {PARAMETERS_KEY: c_family_parameters(param_list, source)}
         if param_list is not None else None
     )
-    analysis.symbols.append(Symbol(
+    analysis.add_symbol(Symbol(
         id=_make_symbol_id(str(file_path), start_line, end_line, full_name, "method"),
         name=full_name,
         qualified_name=_cpp_full_name(field_decl, source, full_name, unit),
@@ -1502,8 +1502,7 @@ def _emit_cpp_field_symbols(
                     file_stable_id=file_stable_id,
                 ),
             )
-            analysis.symbols.append(symbol)
-            analysis.node_for_symbol[symbol.id] = child
+            analysis.add_symbol(symbol, child)
 
 
 #: The specifiers ``_emit_cpp_type_definition`` mints a type for: the kind
@@ -1630,8 +1629,7 @@ def _emit_cpp_type_definition(
             file_stable_id=file_stable_id,
         ),
     )
-    analysis.symbols.append(symbol)
-    analysis.node_for_symbol[symbol.id] = node
+    analysis.add_symbol(symbol, node)
     analysis.symbol_by_name[name] = symbol
 
     # Extract field types for chained member resolution
@@ -1744,8 +1742,7 @@ def _extract_file_symbols(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
 
                 # WI-dorop: one kind="field" per enumerator, named
@@ -1803,8 +1800,7 @@ def _extract_file_symbols(
                         ),
                         line_span=m_end - m_start + 1,
                     )
-                    analysis.symbols.append(m_sym)
-                    analysis.node_for_symbol[m_sym.id] = member
+                    analysis.add_symbol(m_sym, member)
 
         # Function definition
         elif node.type == "function_definition":
@@ -1868,8 +1864,7 @@ def _extract_file_symbols(
                         qualifiers=c_family_function_qualifiers(node, source),
                     ),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 # Store by both full name and short name
                 analysis.symbol_by_name[name] = symbol
                 short_name = name.split("::")[-1] if "::" in name else name
@@ -1932,8 +1927,7 @@ def _extract_file_symbols(
                                 file_stable_id=file_stable_id,
                             ),
                         )
-                        analysis.symbols.append(symbol)
-                        analysis.node_for_symbol[symbol.id] = node
+                        analysis.add_symbol(symbol, node)
 
     return analysis
 

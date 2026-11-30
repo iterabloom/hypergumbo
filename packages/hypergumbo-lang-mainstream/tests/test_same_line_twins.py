@@ -5,6 +5,8 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/scala.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/groovy.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -143,6 +145,23 @@ _CASES = [
      " /// doc\n void M(){ a(); }\n void M(int x){ b(); }\n A(){ a(); }\n A(int x){ b(); } }\n",
      [("A.M", "method", 3, {"A.a"}, {"A.b"}),
       ("A.A", "constructor", 3, {"A.a"}, {"A.b"})]),
+    ("c", "analyze_c", "a.c",
+     "static void f(void); static void f(void);\n",
+     "static void f(void);\nstatic void f(void);\n",
+     [("f", "function", 1, set(), set())]),
+    ("cpp", "analyze_cpp", "a.cpp",
+     "void a() {}\nvoid b() {}\n"
+     "void f(int) { a(); } void f(double) { b(); }\n"
+     "struct S { void m() { a(); } void m(int) { b(); } S() { a(); } S(int) { b(); } };\n"
+     "struct V { virtual void p() = 0; virtual void p(int) = 0; };\n",
+     "void a() {}\nvoid b() {}\n"
+     "void f(int) { a(); }\nvoid f(double) { b(); }\n"
+     "struct S { void m() { a(); }\n void m(int) { b(); }\n S() { a(); }\n S(int) { b(); } };\n"
+     "struct V { virtual void p() = 0;\n virtual void p(int) = 0; };\n",
+     [("f", "function", 3, {"a"}, {"b"}),
+      ("S::m", "method", 4, {"a"}, {"b"}),
+      ("S::S", "method", 4, {"a"}, {"b"}),
+      ("V::p", "method", 5, set(), set())]),
 ]
 
 

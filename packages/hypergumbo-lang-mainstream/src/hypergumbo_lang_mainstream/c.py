@@ -663,7 +663,12 @@ def _extract_symbols(
     path has only an absolute ``file_path`` in scope and passes the
     empty-string default; a single-file path cannot collide cross-file.
     """
-    symbols: list[Symbol] = []
+    # Every symbol goes through ``add_symbol``: two prototypes of one name on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before its node is keyed by it.
+    analysis = FileAnalysis(
+        node_for_symbol=node_for_symbol if node_for_symbol is not None else {},
+    )
 
     for node in iter_tree(tree.root_node):
         # Function definitions
@@ -699,9 +704,7 @@ def _extract_symbols(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                symbols.append(symbol)
-                if node_for_symbol is not None:
-                    node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
 
         # Function declarations (prototypes)
         elif node.type == "declaration":
@@ -748,9 +751,7 @@ def _extract_symbols(
                                 file_stable_id=file_stable_id,
                             ),
                         )
-                        symbols.append(symbol)
-                        if node_for_symbol is not None:
-                            node_for_symbol[symbol.id] = node
+                        analysis.add_symbol(symbol, node)
 
         # Struct definitions (with body only — skip references like
         # ``struct stat sb;`` and forward declarations ``struct Foo;``)
@@ -779,9 +780,7 @@ def _extract_symbols(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                symbols.append(symbol)
-                if node_for_symbol is not None:
-                    node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
 
         # Enum definitions (with body only — skip references like
         # ``enum Color c;`` and forward declarations ``enum Color;``)
@@ -810,9 +809,7 @@ def _extract_symbols(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                symbols.append(symbol)
-                if node_for_symbol is not None:
-                    node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
 
         # Typedef declarations, named by the identifier their declarator
         # declares at any depth: ``typedef U32 Table[16];`` is ``Table``,
@@ -851,11 +848,9 @@ def _extract_symbols(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                symbols.append(symbol)
-                if node_for_symbol is not None:
-                    node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
 
-    return symbols
+    return analysis.symbols
 
 
 #: The declaration a C call is drawn from.

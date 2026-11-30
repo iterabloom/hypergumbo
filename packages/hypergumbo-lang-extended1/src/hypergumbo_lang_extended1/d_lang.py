@@ -981,8 +981,7 @@ class DAnalyzer(TreeSitterAnalyzer):
                     pairs.append((sym, node))
 
             for sym, sym_node in pairs:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = sym_node
+                analysis.add_symbol(sym, sym_node)
                 if sym.kind in ("function", "method"):
                     analysis.symbol_by_name[sym.name] = sym
 
