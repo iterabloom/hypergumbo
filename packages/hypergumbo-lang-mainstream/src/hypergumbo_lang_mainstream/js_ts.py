@@ -381,6 +381,8 @@ from hypergumbo_core.analyze.base import (
     FileTypeNames,
     canonical_type_names,
     file_type_names,
+    normalize_generic_params,
+    normalize_with_type_parameters,
     resolving_type_names,
 )
 from hypergumbo_core.analyze.registry import MergeDisjoint, register_analyzer
@@ -2458,10 +2460,20 @@ def _jsts_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[s
     scope: its normalized signature (:func:`normalize_jsts_signature`), or
     ``None`` when it does not normalize.
 
+    The callable's own type-parameter clause is hashed in front, each type
+    parameter written as its position with its bound
+    (``normalize_with_type_parameters``, the path Java, Groovy, Kotlin,
+    Scala, Swift and C# took in v16; TypeScript since v21, WI-pumut):
+    ``f<T extends string>(x: T): T`` hashes ``<$0 extends string>($0):$0``,
+    so two overloads that differ only in a bound no longer tie and renaming
+    ``T`` moves no id. A callable without a clause hashes what it did.
+
     The one reader for the callable's own id and for its label in the scope
     chain of what it declares (:func:`_jsts_callable_label`), so the two
     cannot disagree."""
-    return normalize_jsts_signature(_extract_jsts_signature(node, source, hashed=True))
+    return normalize_with_type_parameters(
+        normalize_jsts_signature, _extract_jsts_signature(node, source, hashed=True), node, source,
+    )
 
 
 def _extract_jsts_return_type_name(signature: str | None) -> str | None:
@@ -5560,6 +5572,30 @@ def _container_member_specs(
     return specs
 
 
+def _jsts_member_hashed(
+    member: "tree_sitter.Node", kind: str, hashed_signature: Optional[str], source: bytes,
+) -> str:
+    """What an interface or enum member's typed stable id hashes beside its
+    name: its type, or for a method member its signature, function-type
+    names out and written through the file's imports. A method member's own
+    type-parameter clause is hashed in front, by position with its bounds
+    (``normalize_with_type_parameters``, as for every other TypeScript
+    callable, :func:`_jsts_callable_hashed`; since v21, WI-pumut): the
+    bound-only overloads ``f<T extends string>(x: T): T`` and ``f<T extends
+    number>(x: T): T`` of one interface no longer tie."""
+    method = kind == "method"
+
+    def normalize(text: Optional[str], type_params: Optional[list[str]]) -> str:
+        hashed = canonical_type_names(
+            _jsts_without_function_type_names(text or "", declaration=method, member=method),
+            skip=type_params or ())
+        return normalize_generic_params(hashed, type_params or [])
+
+    if not method:
+        return normalize(hashed_signature, None)
+    return normalize_with_type_parameters(normalize, hashed_signature, member, source) or ""
+
+
 def _make_container_member_symbols(
     container: "tree_sitter.Node",
     body_type: str,
@@ -5615,8 +5651,7 @@ def _make_container_member_symbols(
             signature=signature,
             stable_id=make_typed_stable_id(
                 kind,
-                canonical_type_names(_jsts_without_function_type_names(
-                    hashed_signature or "", declaration=kind == "method", member=kind == "method")),
+                _jsts_member_hashed(member, kind, hashed_signature, source),
                 name=member_name,
                 qualified_name=_make_jsts_qualified_name(owner_scope, member_name, lang),
                 file_stable_id=file_stable_id,
