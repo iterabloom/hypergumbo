@@ -3,9 +3,13 @@
 
 This analyzer uses tree-sitter to parse Haskell files and extract:
 - Function declarations (with and without type signatures)
-- Data type definitions (including records)
+- Data type definitions (including records), and ``newtype`` declarations as
+  the same kind ``data``
 - Type class definitions
-- Instance declarations
+- Instance declarations, and standalone ``deriving instance`` declarations as
+  the same kind ``instance`` (a deriving instance whose type is applied,
+  ``deriving instance Eq (T a)``, is not emitted yet: named by its class alone,
+  it would take the name of an applied ``instance`` of the class)
 - Import statements, and the module's export list — parsed into a tri-state
   that drives ``is_exported`` (an explicit list, an open module, or absent),
   with an instance following the visibility of its class
@@ -24,8 +28,8 @@ This analyzer uses tree-sitter to parse Haskell files and extract:
   declared, the symbol the ``implements`` edge leaves from, and always in the
   file being read, while the type may live in another module or package. Only
   the instance HEAD's class counts: context constraints (``Yesod m =>``), a
-  class's superclasses and ``deriving`` clauses are not recorded, and a
-  standalone ``deriving instance`` emits no symbol
+  class's superclasses and ``deriving`` clauses are not recorded (a standalone
+  ``deriving instance`` is an instance, so it records its class)
 
 If tree-sitter with Haskell support is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -309,6 +313,15 @@ def _instance_head(
     return node_text(class_node, source), type_name
 
 
+#: Declarations of a type, kind ``data``. A ``newtype`` is a ``data`` with one
+#: constructor of one field, so it is the same kind of symbol.
+_HS_DATA_DECLARATIONS = frozenset({"data_type", "newtype"})
+
+#: Declarations of an instance, kind ``instance``. A standalone ``deriving
+#: instance Eq Foo`` declares the same instance ``instance Eq Foo where`` does,
+#: with a body the compiler writes; its head is read by ``_instance_head``.
+_HS_INSTANCE_DECLARATIONS = frozenset({"instance", "deriving_instance"})
+
 #: Kinds minted here with the producer formula (``class`` takes its table
 #: formula downstream).
 _HS_PRODUCER_KINDS = frozenset({"function", "data", "instance"})
@@ -481,8 +494,9 @@ def _extract_symbols_from_file(
                 sig = type_signatures.get(name)
                 add_symbol(node, name, "function", signature=sig)
 
-        elif node.type == "data_type":
-            # Data type definition
+        elif node.type in _HS_DATA_DECLARATIONS:
+            # Data type definition (``data``, or a ``newtype``: one
+            # constructor with one field, a type all the same)
             name_node = find_child_by_type(node, "name")
             if name_node:
                 name = node_text(name_node, source)
@@ -495,11 +509,16 @@ def _extract_symbols_from_file(
                 name = node_text(name_node, source)
                 add_symbol(node, name, "class")
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Instance declaration
             head = _instance_head(node, source)
             if head:
                 class_name, type_name = head
+                if node.type == "deriving_instance" and not type_name:
+                    # Named by its class alone, it would take the name of an
+                    # applied ``instance`` of the same class written below
+                    # it, and that instance would be dropped (``seen_names``).
+                    continue
                 instance_name = f"{class_name} {type_name}".strip()
                 add_symbol(
                     node, instance_name, "instance", instance_class=class_name,
@@ -1125,7 +1144,7 @@ def _extract_edges_from_file(
                 )
                 edges.append(edge)
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Typeclass instance → typeclass 'implements' edge
             head = _instance_head(node, source)
             if head:
