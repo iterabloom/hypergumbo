@@ -1958,6 +1958,9 @@ _LEADING_OPERATOR_TYPES = {"intersection_type": "&", "union_type": "|"}
 _DEFAULT_VALUE_FIELDS = {
     "required_parameter": "value",
     "optional_parameter": "value",
+    # A type parameter's default type (``<K = string>``), since v21: hashed
+    # as its presence, as a value parameter's default is (WI-pumut).
+    "type_parameter": "value",
     "assignment_pattern": "right",
     "object_assignment_pattern": "right",
 }
@@ -2466,13 +2469,17 @@ def _jsts_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[s
     Scala, Swift and C# took in v16; TypeScript since v21, WI-pumut):
     ``f<T extends string>(x: T): T`` hashes ``<$0 extends string>($0):$0``,
     so two overloads that differ only in a bound no longer tie and renaming
-    ``T`` moves no id. A callable without a clause hashes what it did.
+    ``T`` moves no id. A type parameter's default is hashed as its presence
+    (``<K = ...>``: the clause is read by :func:`_jsts_hashed_text`, which
+    writes a value parameter's default so). A callable without a clause
+    hashes what it did.
 
     The one reader for the callable's own id and for its label in the scope
     chain of what it declares (:func:`_jsts_callable_label`), so the two
     cannot disagree."""
     return normalize_with_type_parameters(
         normalize_jsts_signature, _extract_jsts_signature(node, source, hashed=True), node, source,
+        clause_text=_jsts_hashed_text,
     )
 
 
@@ -5593,7 +5600,8 @@ def _jsts_member_hashed(
 
     if not method:
         return normalize(hashed_signature, None)
-    return normalize_with_type_parameters(normalize, hashed_signature, member, source) or ""
+    return normalize_with_type_parameters(
+        normalize, hashed_signature, member, source, clause_text=_jsts_hashed_text) or ""
 
 
 def _make_container_member_symbols(

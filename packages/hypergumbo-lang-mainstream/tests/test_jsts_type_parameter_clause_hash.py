@@ -16,7 +16,10 @@ its NAME and its bound not at all, so:
   arrow and interface member.
 
 TypeScript now takes the same path. A callable without a clause hashes what
-it did. A class's own clause is not a method's (the method writes the class's
+it did. A type parameter's DEFAULT is hashed as its presence, not its type
+(``<K = string>`` = ``<K = number>``, ``<K>`` != ``<K = string>``), as a value
+parameter's default is (owner ruling 2026-11-23, v19; for type parameters,
+orchestrator decision 2026-11-29). A class's own clause is not a method's (the method writes the class's
 ``T`` as written), as for the other six languages.
 """
 from __future__ import annotations
@@ -78,6 +81,40 @@ _CLAUSE_ONLY = [
 
 @pytest.mark.parametrize(("case", "a", "b", "name"), _CLAUSE_ONLY, ids=[c[0] for c in _CLAUSE_ONLY])
 def test_the_clause_separates(tmp_path: Path, case: str, a: str, b: str, name: str) -> None:
+    assert _ids(tmp_path / "a", a, name) != _ids(tmp_path / "b", b, name)
+
+
+#: (case, declaration A, declaration B, name): one id.
+_DEFAULT_ALIKE = [
+    ("default-type-edited", "function f<K = string>(x: K) {}", "function f<K = number>(x: K) {}", "f"),
+    ("default-names-a-parameter", "function f<T, U = T>(x: U) {}", "function f<A, B = A>(x: B) {}", "f"),
+    ("member-default-edited", "interface I { f<K = string>(x: K): K }", "interface I { f<K = number>(x: K): K }", "I.f"),
+    ("bounded-default-edited", "function f<K extends A = A>(x: K) {}", "function f<K extends A = B>(x: K) {}", "f"),
+    # the type parameter of a function TYPE in a parameter's type, too
+    ("function-type-default-edited", "function f(cb: <T = A>(d: T) => void) {}",
+     "function f(cb: <T = B>(d: T) => void) {}", "f"),
+]
+
+
+@pytest.mark.parametrize(("case", "a", "b", "name"), _DEFAULT_ALIKE, ids=[c[0] for c in _DEFAULT_ALIKE])
+def test_a_type_parameter_default_is_hashed_as_its_presence(
+    tmp_path: Path, case: str, a: str, b: str, name: str,
+) -> None:
+    assert _ids(tmp_path / "a", a, name) == _ids(tmp_path / "b", b, name)
+
+
+#: (case, declaration A, declaration B, name): two ids.
+_DEFAULT_APART = [
+    ("default-added", "function f<K>(x: K) {}", "function f<K = string>(x: K) {}", "f"),
+    ("bound-with-default", "function f<K extends A = A>(x: K) {}", "function f<K extends B = A>(x: K) {}", "f"),
+    ("default-on-the-other", "function f<T = A, U>(x: T) {}", "function f<T, U = A>(x: T) {}", "f"),
+]
+
+
+@pytest.mark.parametrize(("case", "a", "b", "name"), _DEFAULT_APART, ids=[c[0] for c in _DEFAULT_APART])
+def test_a_default_present_or_absent_and_the_bound_separate(
+    tmp_path: Path, case: str, a: str, b: str, name: str,
+) -> None:
     assert _ids(tmp_path / "a", a, name) != _ids(tmp_path / "b", b, name)
 
 

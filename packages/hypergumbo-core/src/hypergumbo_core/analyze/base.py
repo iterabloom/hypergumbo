@@ -3399,7 +3399,11 @@ def _type_parameter_names(clause: "tree_sitter.Node", source: bytes) -> list[str
     return names
 
 
-def declared_type_parameters(decl: "tree_sitter.Node", source: bytes) -> tuple[list[str], str]:
+def declared_type_parameters(
+    decl: "tree_sitter.Node",
+    source: bytes,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
+) -> tuple[list[str], str]:
     """A declaration's own type parameters and its clause, renamed by position.
 
     Returns ``(names, clause)``: the names its type-parameter clause declares,
@@ -3410,13 +3414,18 @@ def declared_type_parameters(decl: "tree_sitter.Node", source: bytes) -> tuple[l
     imports (:func:`canonical_type_names`). ``([], "")`` when the declaration
     has none. Only the declaration's own children are read: a class's or an
     extension's clause is not the declaration's (WI-bubak).
+
+    ``clause_text`` reads the type-parameter clause's text: a language whose
+    hashed text differs from the displayed one passes its own (TypeScript
+    writes a type parameter's default as its presence, as it does a value
+    parameter's; WI-pumut). The default reads it as written.
     """
     names: list[str] = []
     texts: list[str] = []
     for child in decl.children:
         if child.type in _TYPE_PARAMETER_CLAUSE_NODES:
             names.extend(_type_parameter_names(child, source))
-            texts.append(" ".join(node_text(child, source).split()))
+            texts.append(" ".join(clause_text(child, source).split()))
         elif child.type in _TYPE_CONSTRAINT_CLAUSE_NODES:
             texts.append(" ".join(node_text(child, source).split()))
     clause = canonical_type_names(" ".join(texts), skip=names)
@@ -3428,6 +3437,8 @@ def normalize_with_type_parameters(
     signature: Optional[str],
     decl: "tree_sitter.Node",
     source: bytes,
+    *,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
     **kwargs: Any,
 ) -> Optional[str]:
     """Normalize ``signature`` with ``decl``'s own type-parameter clause hashed.
@@ -3440,8 +3451,9 @@ def normalize_with_type_parameters(
     ``where`` constraint or the number of type parameters hash apart, and
     renaming a type parameter moves no id. A declaration without a clause
     gets exactly the normalizer's result, so its id does not move.
+    ``clause_text``: as for :func:`declared_type_parameters`.
     """
-    names, clause = declared_type_parameters(decl, source)
+    names, clause = declared_type_parameters(decl, source, clause_text)
     normalized = normalize(signature, names or None, **kwargs)
     if normalized is None or not clause:
         return normalized
