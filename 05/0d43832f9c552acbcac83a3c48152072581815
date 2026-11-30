@@ -1,0 +1,11 @@
+Original commit body from 8c371a6104393fe3ca47fa497f220bc181576154:
+
+Docstring staleness audit of 2026-11-30, first bundle: wrong claims (A, B) and minor drift (D). Comments and docstrings only; no code changes.
+
+**Pool**: 66 files: 9 flagged by `check-docstring-drift`, 30 from `--rolling 30`, and the 30 with the most code churn since the last audit (b264adaba), 3 of them overlapping. 27 reviewers read them; 16 verifiers, defaulting to reject, re-read the code for every finding; a blind re-review read five files the first pass had cleared.
+
+**What changed**: 31 module docstrings corrected, plus function docstrings and comments in six more files. Most drift came from the shared call resolution (ADR-0064): docstrings still said an analyzer binds calls against the run's registry, and cpp.py's named four helpers the rewrite deleted. The rest is stable-id v21 rules missing from the descriptions of hashed text, and counts that moved.
+
+**Left as statements of intent** (the code is wrong, and is being filed): the C# struct base list, Ruby bare sends outside a method, Rust typing a variable from a name no `use` binds, and the C++ included-header rule.
+
+**Checked**: line-pinned citations re-pinned (11) and `repin-line-citations --check` clean; first lines of every module docstring unchanged; ruff clean; the pre-PR run passed 46,565 tests (12 skipped, 29 xfailed). All 66 files are recorded in the review ledger. Omissions (severity C) follow in a separate pull request.
