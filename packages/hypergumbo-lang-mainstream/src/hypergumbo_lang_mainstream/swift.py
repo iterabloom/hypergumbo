@@ -145,6 +145,14 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      tree holds its name. An EXTERNAL receiver type (``FileManager``)
      fills the stub's module slot, a project type rides only in the facts.
      An implicit member call (``.make()``) is reported with its name.
+   - A ``references`` edge, unlike a call, is not reported but bound here,
+     by short name: a function named as a value (``xs.map(process)``,
+     ``let handler = transform``) is this file's declaration of that name,
+     else the one the run's ``NameResolver`` suffix lookup returns; only a
+     function or method counts. Its source is found by position, as a
+     call's is below, and a reference in no function, initialiser,
+     subscript or accessor draws no edge. The scope map is not asked, so a
+     local or parameter of that name does not shadow the declaration.
    - A call's source is the declaration whose body holds it, found by
      POSITION (INV-midag): a function, subscript, ``init`` or ``deinit``, or
      the property owning a computed accessor or a ``willSet`` / ``didSet``

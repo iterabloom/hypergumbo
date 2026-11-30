@@ -14,7 +14,10 @@ This analyzer uses tree-sitter-php to parse PHP files and extract:
   ``meta.base_classes`` lists the ``extends`` / ``implements`` names as
   written, and ``meta.base_class_imports`` maps each bare base to the
   qualified name of the ``use`` it came through, so the inheritance linker
-  checks that name rather than any in-repo type with the same short name
+  checks that name rather than any in-repo type with the same short name;
+  ``meta.visible_namespaces`` names the declaration's own namespace, where
+  PHP resolves an unqualified base, so of several in-repo types with the
+  same short name the linker keeps those in that namespace
 - Method declarations (symbols)
 - The signature of a function and a method (``_extract_php_signature``),
   which is also the text hashed into the typed stable_id
@@ -29,11 +32,18 @@ This analyzer uses tree-sitter-php to parse PHP files and extract:
   promoted parameter's visibility and ``readonly`` are not written (they
   declare a property, not the parameter's type); neither are attributes
   and default values. Property and class-constant types are not hashed
-  (their stable_id has an empty signature slot).
+  (their stable_id has an empty signature slot). The hash normalizes each
+  parameter (``_normalize_php_parameter``): an untyped ``$x`` hashes as
+  ``mixed``, the type PHP gives it, and a parameter or return type written
+  ``T|null`` or ``null|T`` hashes as its sugar ``?T``
+  (``_php_nullable_sugar``), so renaming an untyped parameter or respelling
+  a nullable type moves no id.
 - Properties and class constants (``field``, whose stable_id is the ADR-0035
   producer formula, ``make_typed_stable_id`` over the namespace/type chain;
-  WI-tusad: they rode the backstop floor key) and global constants
-  (``variable``)
+  WI-tusad: they rode the backstop floor key), a constructor's promoted
+  parameter (``__construct(private int $a)`` declares the property ``$a``
+  and hashes as one) and an enum's ``case`` (hashed as an unmodified class
+  constant), also ``field``; and global constants (``variable``)
 - The namespace of each declaration, read per declaration
   (``_php_namespace_resolver``): braced ``namespace A { }`` blocks and
   repeated ``namespace A;`` statements. It was read once from the first
@@ -90,7 +100,10 @@ declaration carries ``private`` or ``protected``. Class constants follow
 the same rule (their modifier is read like a property's); in a constant's
 stable_id only ``private`` / ``protected`` fill the visibility slot, and an
 explicit ``public`` hashes the same empty slot as an unmodified constant
-(``_php_constant_id_visibility``).
+(``_php_constant_id_visibility``). A method or a property works the other
+way round: with no visibility written, its slot hashes ``public``, PHP's
+default (``_php_member_id_visibility``), so ``function f()`` and
+``public function f()`` share an id.
 """
 from __future__ import annotations
 

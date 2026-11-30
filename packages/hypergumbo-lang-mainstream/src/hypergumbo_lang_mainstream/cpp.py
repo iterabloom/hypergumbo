@@ -39,7 +39,23 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   (WI-dorop)
 - Namespace- and module-scope variables (``variable`` Symbols)
 - Namespace aliases (used as resolution path hints, ADR-0007)
-- Function call relationships
+- An import table per file (``_cpp_import_scope``, ADR-0064), handed to
+  the linkers in ``AnalysisResult.import_scopes``: a using-directive
+  (``using namespace N;``) is an open wildcard, a using-declaration
+  (``using N::f;``) or a namespace alias a named binding, and the file's
+  unnamed namespace and namespace-scope ``static`` declarations a wildcard
+  on the file's own unit (``_cpp_unit``)
+- Each declaration's full declared name in ``qualified_name``
+  (``_cpp_full_name``): the enclosing namespaces and classes, then the
+  name, template arguments dropped (``N::C::f``). A source file's unnamed
+  namespace and namespace-scope ``static`` declarations sit under a scope
+  named after the file (``(anonymous namespace of a.cpp)``), so two files'
+  internal ``helper`` stay apart; a header's get no such scope
+- Function call relationships: a call is bound here only to a member of
+  the caller's own class (``own_member``) or an internal-linkage function
+  (``own_internal``) that this file defines; every other call goes out as
+  an unresolved stub with its facts, and the linkers bind it (ADR-0064;
+  details below)
 - Include directives
 - Object instantiation (new expressions, ``std::make_unique<T>`` /
   ``make_shared<T>``, stack construction, and compound literals). Each is

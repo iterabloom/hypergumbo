@@ -13,7 +13,7 @@ kept a reader that looked for a ``function_declarator`` as a DIRECT child of the
 definition: every CUDA function returning a pointer (``float *f()``) got no
 symbol and every call in it was dropped (WI-fohuh). One walk in the package all
 three can reach is the cure; ``c.py``, ``cpp.py`` and ``cuda.py`` now import it
-from here.
+from here, as does ``objc.py`` (for its C functions).
 
 How it works
 ------------
@@ -38,6 +38,12 @@ returns no declarator rather than let a caller mint a symbol named after the
 macro. Calls inside such a definition are anchored by the caller's rule for an
 unnamed definition (``hypergumbo_core.analyze.edge_source``), never on an
 invented name.
+
+A second rule refuses a ``parameter_list`` that is a macro call's argument
+list (:func:`c_family_is_macro_argument_list`): parse recovery left a
+number, string or character literal where a parameter must be, and no
+parameter is a literal. ``c.py`` mints no prototype, and ``cuda.py`` no
+function, from such a list.
 
 The parameters, too
 -------------------
@@ -66,6 +72,19 @@ tree-sitter-glsl extends tree-sitter-c) and cannot import
 :func:`c_family_scope_chain`, the enclosing namespaces and classes an
 inline member's identity needs beside its bare name (and, on request, the
 enclosing functions a block-scope declaration's identity needs).
+A C++ member function's cv- and ref-qualifiers (``const``, ``volatile``,
+``&``, ``&&``) are identity input too: :func:`c_family_function_qualifiers`
+reads them, sorted, off the function's own declarator for ``cpp.py`` and
+CUDA, so ``T& data()`` and ``const T& data() const`` hash apart.
+
+Other shared readers
+--------------------
+:func:`c_family_is_static` says whether a definition or declaration carries
+the ``static`` storage-class specifier; the caller says what it means
+(internal linkage, or a member with no ``this``). :func:`c_family_reparse`
+keeps the parse of a respelled source only when it has strictly fewer ERROR
+and MISSING nodes than the original; ``cpp.py`` (class macros) and
+``objc.py`` (members under ``#ifdef``) use it.
 
 Preprocessor branches
 ---------------------
