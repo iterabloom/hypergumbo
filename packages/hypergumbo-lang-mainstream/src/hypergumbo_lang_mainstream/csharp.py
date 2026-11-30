@@ -67,6 +67,17 @@ This analyzer uses tree-sitter to parse C# files and extract:
   were written and the rest of the parameter, or the return type, was
   dropped.
 - Enum members, each a ``field`` symbol named ``Enum.Member`` (WI-duguk)
+- Delegates (``type``, named as a type is, hashing the delegate's
+  signature), local functions (``function``, named ``Type.Member.Local``,
+  their chain labelling each enclosing member by name and hashed signature,
+  an accessor by its keyword), the properties a positional record's
+  parameters declare (``R.A``, minted as the property they declare) and
+  field-like events (``event``, one per declarator) (WI-lusof)
+- The halves of one ``partial`` declaration in one file (a partial class's
+  two bodies, a partial method's declaration and implementation) are ONE
+  symbol, the first half, which keeps its ids and absorbs the others' base
+  lists, attributes and modifiers (``_merge_partial_halves``; WI-lusof).
+  Halves in two files stay two symbols (their paths differ).
 - Function call relationships (including chained field type resolution)
 - ``decorated_by`` edges from C# attributes
 - ``references`` edges for method-group references (a method named as a
@@ -107,8 +118,9 @@ How It Works
        member whose declaration contains it, found by POSITION
        (``_CSHARP_MEMBER_BODY_NODES``, INV-midag): a method, constructor,
        property (its accessors and its initialiser), indexer, operator,
-       destructor or event. A local function or lambda has no symbol and is
-       walked past (WI-binap).
+       destructor, event or local function. A lambda has no symbol and is
+       walked past (WI-binap). A bare call to a local function in scope is
+       bound to it (``lexical_scope``; WI-lusof).
      - A call in no member (a field initialiser's lambda) is anchored on its
        enclosing type (``_CSHARP_TYPE_BODY_NODES``), else on the file
        (INV-bamij). An object creation or method-group reference there is
@@ -167,6 +179,7 @@ from hypergumbo_core.analyze.base import (
     find_child_by_type,
     iter_tree,
     enclosing_declared_symbol,
+    symbol_declared_by,
     file_anchor_symbol,
     make_file_id,
     make_file_stable_id,
@@ -383,8 +396,13 @@ def _extract_csharp_signature(
 
     # The declared return type, whatever node kind spells it (a tuple, an
     # alias-qualified name and a function pointer included); ``void`` and a
-    # constructor's absent one are omitted.
-    returns = None if is_constructor else node.child_by_field_name("returns")
+    # constructor's absent one are omitted. A local function and a delegate
+    # write it in their ``type`` field, a method in ``returns``.
+    returns = None if is_constructor else (
+        node.child_by_field_name("type")
+        if node.type in ("local_function_statement", "delegate_declaration")
+        else node.child_by_field_name("returns")
+    )
     if returns is not None:
         return_type = node_text(returns, source)
         if return_type != "void":
@@ -511,11 +529,12 @@ _CSHARP_BODY_MEMBER_DECLS: dict[str, str] = {
 
 #: INV-midag / WI-binap: every declaration whose BODY makes it the enclosing
 #: member of a call in it, found by POSITION. A property owns its accessors and
-#: its initialiser. A local function or a lambda has no symbol and is walked
-#: past to the member that declares it.
+#: its initialiser. A local function owns its body (WI-lusof: it has a
+#: symbol); a lambda has none and is walked past to the member that declares
+#: it.
 _CSHARP_MEMBER_BODY_NODES: frozenset[str] = frozenset({
     "method_declaration", "constructor_declaration", "property_declaration",
-    *_CSHARP_BODY_MEMBER_DECLS,
+    "local_function_statement", *_CSHARP_BODY_MEMBER_DECLS,
 })
 
 #: What a local variable or a parameter is scoped to (INV-zabud): a member, a
@@ -773,8 +792,8 @@ def _track_csharp_return_type(
     The invocation_expression is the declarator's value:
     ``variable_declaration (type: implicit_type) > variable_declarator``.
     """
-    if resolved_sym.kind != "method":
-        return  # pragma: no cover - callers resolve to methods
+    if resolved_sym.kind not in ("method", "function"):
+        return  # pragma: no cover - callers resolve to methods and local functions
     ret_name = _declared_return_type(resolved_sym)
     if not ret_name:
         return
@@ -916,6 +935,16 @@ def _csharp_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     anchor, and left out. Types: every enclosing class, interface, struct,
     enum and record, not only the nearest (``_get_enclosing_class``), which
     two nested ``Inner`` share.
+
+    Members (WI-lusof, with local functions): a declaration inside a
+    member's body (a local function) has that member in its chain, labelled
+    by what tells it from its siblings (:func:`_csharp_member_label`): a
+    callable by its name and hashed signature, so the locals of two
+    overloads do not tie (the WI-finam rule of Kotlin and Dart), a property
+    or an event by its name, an accessor by its keyword (``get``, ``set``,
+    ``init``, ``add``, ``remove``). A lambda or an anonymous method has no
+    name and adds nothing. Nothing else C# declares sits in a member, so no
+    other symbol's chain holds a member label.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type == "namespace_declaration":
@@ -923,9 +952,68 @@ def _csharp_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
         elif n.type in _CSHARP_TYPE_DECLS:
             name = n.child_by_field_name("name")
         else:
-            return None
+            return _csharp_member_label(n, source)
         return node_text(name, source) if name is not None else None
     return ancestor_labels(node, label)
+
+
+#: Member declarations whose body can declare a symbol (a local function),
+#: and which therefore label the scope chain of what they declare.
+_CSHARP_CALLABLE_SCOPE_NODES: frozenset[str] = frozenset({
+    "method_declaration", "constructor_declaration", "local_function_statement",
+    "indexer_declaration", "operator_declaration", "conversion_operator_declaration",
+    "destructor_declaration",
+})
+
+
+def _csharp_member_name(n: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The short name of a member or local-function declaration (``Run``,
+    ``this[]``, ``operator+``, ``~A``, a property's or an event's name), None
+    for any other node and for an accessor."""
+    if n.type in _CSHARP_BODY_MEMBER_DECLS:
+        found = _csharp_body_member(n, source)
+        return found[1] if found is not None else None
+    if n.type in _CSHARP_CALLABLE_SCOPE_NODES or n.type == "property_declaration":
+        name = n.child_by_field_name("name")
+        return node_text(name, source) if name is not None else None
+    return None
+
+
+def _csharp_enclosing_member_names(node: "tree_sitter.Node", source: bytes) -> list[str]:
+    """The short names of the members and local functions enclosing ``node``
+    up to its nearest type, outermost first: ``["Outer", "L1"]`` for a local
+    function in ``L1`` in method ``Outer``. A local function's displayed
+    name is its type, these and its own (``C.Outer.L1.L2``)."""
+    names: list[str] = []
+    current = node.parent
+    while current is not None and current.type not in _CSHARP_TYPE_DECLS:
+        name = _csharp_member_name(current, source)
+        if name is not None:
+            names.append(name)
+        current = current.parent
+    names.reverse()
+    return names
+
+
+def _csharp_member_label(n: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The scope label of a member (:func:`_csharp_scope`): a callable's
+    name followed by its hashed signature text (``F(int)``, ``this[](int)int``),
+    a property's or an event's name, an accessor's keyword; None for any
+    other node."""
+    if n.type == "accessor_declaration":
+        keyword = n.child_by_field_name("name")
+        return node_text(keyword, source) if keyword is not None else None
+    name = _csharp_member_name(n, source)
+    if name is None or n.type in ("property_declaration", "event_declaration"):
+        return name
+    if n.type in _CSHARP_BODY_MEMBER_DECLS:
+        found = _csharp_body_member(n, source)
+        signature = found[2] if found is not None else None
+    else:
+        signature = _extract_csharp_signature(
+            n, source, is_constructor=n.type == "constructor_declaration")
+    hashed = normalize_with_type_parameters(normalize_csharp_signature, signature, n, source)
+    return name + (hashed or "()")
 
 
 def _csharp_member_chain(node: "tree_sitter.Node", source: bytes, name: str) -> str:
@@ -1377,15 +1465,284 @@ def _csharp_base_hints(
     return hints
 
 
+def _csharp_symbol(
+    node: "tree_sitter.Node", run: AnalysisRun, file_path: Path, *,
+    name: str, kind: str, **fields: object,
+) -> Symbol:
+    """A C# symbol declared by ``node``: its node id, span and provenance;
+    ``fields`` are the rest of the ``Symbol``."""
+    start_line, end_line = node.start_point[0] + 1, node.end_point[0] + 1
+    return Symbol(
+        id=make_symbol_id("csharp", str(file_path), start_line, end_line, name, kind),
+        name=name,
+        kind=kind,
+        language="csharp",
+        path=str(file_path),
+        span=Span(
+            start_line=start_line, end_line=end_line,
+            start_col=node.start_point[1], end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        line_span=end_line - start_line + 1,
+        **fields,  # type: ignore[arg-type]
+    )
+
+
+def _csharp_field_like_events(
+    node: "tree_sitter.Node", source: bytes, run: AnalysisRun, file_path: Path,
+    file_stable_id: str,
+) -> list[Symbol]:
+    """The ``event`` symbols of an ``event_field_declaration``, one per
+    declarator (``event H E1, E2;``), named ``Type.E1``; each mints the
+    formula of an event with accessors (kind, delegate type, visibility,
+    name and chain)."""
+    var_decl = find_child_by_type(node, "variable_declaration")
+    type_node = var_decl.child_by_field_name("type") if var_decl is not None else None
+    enclosing = _get_enclosing_class(node, source)
+    if var_decl is None or type_node is None or enclosing is None:
+        return []  # pragma: no cover - the grammar puts an event in a type, typed
+    type_text = node_text(type_node, source)
+    modifiers = _extract_modifiers(node)
+    annotations = _extract_annotations(node, source)
+    ns_name = _get_csharp_enclosing_namespace(node, source)
+    cls_ancestors = _get_csharp_class_ancestors(node, source)
+    found: list[Symbol] = []
+    for declarator in var_decl.children:
+        name_node = declarator.child_by_field_name("name") if declarator.type == "variable_declarator" else None
+        if name_node is None:
+            continue
+        e_name = node_text(name_node, source)
+        found.append(_csharp_symbol(
+            node, run, file_path, name=f"{enclosing}.{e_name}", kind="event",
+            meta={"annotations": annotations} if annotations else None,
+            stable_id=make_typed_stable_id(
+                "event", type_text, visibility_from_modifiers(modifiers),
+                name=e_name, qualified_name=_csharp_member_chain(node, source, e_name),
+                file_stable_id=file_stable_id,
+            ),
+            signature=type_text,
+            docstring=extract_preceding_doc_comment(node, source, "csharp"),
+            modifiers=modifiers,
+            is_exported="public" in modifiers,
+            qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, e_name),
+        ))
+    return found
+
+
+def _csharp_delegate(
+    node: "tree_sitter.Node", source: bytes, run: AnalysisRun, file_path: Path,
+    file_stable_id: str,
+) -> Optional[Symbol]:
+    """A ``delegate_declaration`` as a ``type`` symbol, named as a type is
+    (``D``, qualified ``N.C.D``), whose signature is the delegate's
+    (``(int x) int``). Its stable id hashes that signature over the
+    namespace/type chain: ``D`` and ``D<T>`` are two types."""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        return None  # pragma: no cover - the grammar names a delegate
+    name = node_text(name_node, source)
+    signature = _extract_csharp_signature(node, source)
+    norm_sig = normalize_with_type_parameters(normalize_csharp_signature, signature, node, source)
+    modifiers = _extract_modifiers(node)
+    annotations = _extract_annotations(node, source)
+    meta: dict[str, object] = {"type_arity": len(declared_type_parameters(node, source)[0])}
+    if annotations:
+        meta["annotations"] = annotations
+    return _csharp_symbol(
+        node, run, file_path, name=name, kind="type",
+        meta=meta,
+        stable_id=make_typed_stable_id(
+            "type", norm_sig or "()", visibility_from_modifiers(modifiers),
+            name=name, qualified_name=_csharp_member_chain(node, source, name),
+            file_stable_id=file_stable_id,
+        ),
+        signature=signature,
+        docstring=extract_preceding_doc_comment(node, source, "csharp"),
+        modifiers=modifiers,
+        is_exported="public" in modifiers,
+        qualified_name=_make_csharp_qualified_name(
+            _get_csharp_enclosing_namespace(node, source),
+            _get_csharp_class_ancestors(node, source), name,
+        ),
+    )
+
+
+def _csharp_local_function(
+    node: "tree_sitter.Node", source: bytes, run: AnalysisRun, file_path: Path,
+    file_stable_id: str,
+) -> Optional[Symbol]:
+    """A ``local_function_statement`` as a ``function`` symbol, named by its
+    type, the members and local functions it sits in and its own name
+    (``C.Outer.Local``; a top-level statement's is ``Local``). Its stable id
+    is a method's formula over the chain that labels each enclosing member
+    (:func:`_csharp_scope`). A local function has no access modifier."""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        return None  # pragma: no cover - the grammar names a local function
+    name = node_text(name_node, source)
+    owners = _csharp_enclosing_member_names(node, source)
+    cls_ancestors = _get_csharp_class_ancestors(node, source)
+    signature = _extract_csharp_signature(node, source)
+    norm_sig = normalize_with_type_parameters(normalize_csharp_signature, signature, node, source)
+    annotations = _extract_annotations(node, source)
+    meta: dict[str, object] = {"annotations": annotations} if annotations else {}
+    meta.update(_csharp_parameters(node, source))
+    return _csharp_symbol(
+        node, run, file_path, name=".".join([*cls_ancestors[-1:], *owners, name]),
+        kind="function",
+        meta=meta or None,
+        stable_id=make_typed_stable_id(
+            "function", norm_sig or "()", "",
+            name=name, qualified_name=_csharp_member_chain(node, source, name),
+            file_stable_id=file_stable_id, is_async=declares_async(node),
+        ),
+        signature=signature,
+        docstring=extract_preceding_doc_comment(node, source, "csharp"),
+        modifiers=_extract_modifiers(node),
+        is_exported=False,
+        qualified_name=_make_csharp_qualified_name(
+            _get_csharp_enclosing_namespace(node, source), [*cls_ancestors, *owners], name,
+        ),
+        cyclomatic_complexity=compute_cyclomatic_complexity(node, "csharp"),
+    )
+
+
+def _csharp_record_properties(
+    node: "tree_sitter.Node", source: bytes, run: AnalysisRun, file_path: Path,
+    file_stable_id: str,
+) -> list[tuple[Symbol, "tree_sitter.Node"]]:
+    """The properties a positional record's parameters declare (``record
+    R(int A)`` declares ``public int A { get; init; }``; a ``record struct``
+    one ``{ get; set; }``), each with the node of its parameter. A parameter
+    whose name the body declares as a property or a field declares nothing:
+    that member is the one. Each mints the formula of the property it
+    declares (kind, type, ``public``, name, chain), so writing it out keeps
+    its id. A class's or a struct's primary-constructor parameter is no
+    member and is not read here."""
+    params_node = find_child_by_type(node, "parameter_list")
+    if params_node is None:
+        return []
+    record = node.child_by_field_name("name")
+    body = node.child_by_field_name("body")
+    declared: set[str] = set()
+    for member in body.children if body is not None else ():
+        if member.type == "property_declaration":
+            prop_name = member.child_by_field_name("name")
+            if prop_name is not None:
+                declared.add(node_text(prop_name, source))
+        elif member.type == "field_declaration":
+            var_decl = find_child_by_type(member, "variable_declaration")
+            for declarator in var_decl.children if var_decl is not None else ():
+                d_name = declarator.child_by_field_name("name") if declarator.type == "variable_declarator" else None
+                if d_name is not None:
+                    declared.add(node_text(d_name, source))
+    if record is None:
+        return []  # pragma: no cover - the grammar names a record
+    record_name = node_text(record, source)
+    ns_name = _get_csharp_enclosing_namespace(node, source)
+    cls_ancestors = [*_get_csharp_class_ancestors(node, source), record_name]
+    found: list[tuple[Symbol, "tree_sitter.Node"]] = []
+    for param in _csharp_parameter_nodes(params_node, source):
+        p_name = node_text(param.name_node, source)
+        if param.type_node is None or p_name in declared:
+            continue  # pragma: no branch - a record parameter is typed
+        p_node = param.name_node.parent if param.name_node.parent is not None else param.name_node
+        type_text = node_text(param.type_node, source)
+        found.append((_csharp_symbol(
+            p_node, run, file_path, name=f"{record_name}.{p_name}", kind="property",
+            stable_id=make_typed_stable_id(
+                "property", canonical_type_names(type_text), "public",
+                name=p_name, qualified_name=_csharp_member_chain(p_node, source, p_name),
+                file_stable_id=file_stable_id,
+            ),
+            signature=type_text,
+            modifiers=["public"],
+            is_exported=True,
+            qualified_name=_make_csharp_qualified_name(ns_name, cls_ancestors, p_name),
+        ), p_node))
+    return found
+
+
+def _absorb_partial_half(kept: Symbol, other: Symbol) -> None:
+    """Fold a later half of a partial declaration into the kept one: the
+    modifiers either writes, a base list or attribute list as the union of
+    both (a list value gains the other's items it lacks, a mapping the
+    other's keys), any other meta value the kept half lacks, and the
+    docstring when the kept half has none."""
+    kept.modifiers = list(dict.fromkeys([*(kept.modifiers or []), *(other.modifiers or [])]))
+    kept.is_exported = bool(kept.is_exported or other.is_exported)
+    if other.meta:
+        meta = dict(kept.meta or {})
+        for key, value in other.meta.items():
+            mine = meta.get(key)
+            if mine is None:
+                meta[key] = value
+            elif isinstance(mine, list) and isinstance(value, list):
+                meta[key] = [*mine, *(v for v in value if v not in mine)]
+            elif isinstance(mine, dict) and isinstance(value, dict):
+                meta[key] = {**value, **mine}
+        kept.meta = meta
+    if kept.docstring is None:
+        kept.docstring = other.docstring
+
+
+def _merge_partial_halves(analysis: FileAnalysis) -> SymbolsAt:
+    """WI-lusof: the halves of ONE ``partial`` declaration in one file are
+    one symbol. Halves are symbols that write ``partial`` and share a kind
+    and a stable id (one name, signature and chain: a partial class's two
+    ``class P``, a partial method's declaration and implementation); before
+    this pass the occurrence split gave each its own id. The first half in
+    source order is kept, with the node id and the stable id it had (the
+    split gave the first of a group the unsuffixed id), and absorbs the others
+    (:func:`_absorb_partial_half`); the others are removed. Halves in two
+    files differ by path and stay two symbols.
+
+    Returns where each removed half was declared, mapped to the kept
+    symbol, so a call in a removed half's body is credited to it
+    (``_extract_edges_from_file``).
+    """
+    groups: dict[tuple[str, str], list[Symbol]] = {}
+    for sym in analysis.symbols:
+        if sym.stable_id is not None and "partial" in (sym.modifiers or []):
+            groups.setdefault((sym.kind, sym.stable_id), []).append(sym)
+    def declared_at(sym: Symbol) -> tuple[int, int, int, int]:
+        """Where ``sym`` is declared, the order the occurrence split reads."""
+        span = sym.span
+        if span is None:
+            return (0, 0, 0, 0)  # pragma: no cover - every C# symbol has a span
+        return (span.start_line, span.start_col, span.end_line, span.end_col)
+
+    absorbed: SymbolsAt = {}
+    removed: dict[str, Symbol] = {}
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        kept, *others = sorted(group, key=lambda s: (declared_at(s), s.id))
+        for other in others:
+            _absorb_partial_half(kept, other)
+            absorbed[declared_at(other)[:2]] = kept
+            removed[other.id] = kept
+    if removed:
+        analysis.symbols[:] = [s for s in analysis.symbols if s.id not in removed]
+        for sid in removed:
+            analysis.node_for_symbol.pop(sid, None)
+        for key, sym in list(analysis.symbol_by_name.items()):
+            if sym.id in removed:
+                analysis.symbol_by_name[key] = removed[sym.id]
+    return absorbed
+
+
 def _extract_symbols_from_file(
     file_path: Path,
     parser: "tree_sitter.Parser",
     run: AnalysisRun,
     rel_path: str,
-) -> tuple[FileAnalysis, Optional[_CSharpUsings]]:
-    """Extract symbols from a single C# file, and what its ``using``
+) -> tuple[FileAnalysis, Optional[_CSharpUsings], SymbolsAt]:
+    """Extract symbols from a single C# file, what its ``using``
     directives say (:func:`_csharp_usings`; ``None`` for a file that could not
-    be read).
+    be read), and where each partial half merged into another was declared
+    (:func:`_merge_partial_halves`).
 
     Uses iterative tree traversal to avoid RecursionError on deeply nested code.
 
@@ -1403,12 +1760,13 @@ def _extract_symbols_from_file(
         tree = parser.parse(source)
     except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
         run.record_failed_file(str(file_path), f"{type(e).__name__}: {e}")
-        return FileAnalysis(), None
+        return FileAnalysis(), None, {}
     record_partial_parse(run, rel_path, tree)  # WI-bulaz
     usings = _csharp_usings(tree, source)
     # WI-palus: every type a stable id hashes is written through the aliases.
     with resolving_type_names(_csharp_type_names(tree, source, usings)):
-        return _extract_parsed_symbols(file_path, source, tree, run, rel_path, usings), usings
+        analysis = _extract_parsed_symbols(file_path, source, tree, run, rel_path, usings)
+    return analysis, usings, _merge_partial_halves(analysis)
 
 
 def _extract_parsed_symbols(
@@ -1516,6 +1874,15 @@ def _extract_parsed_symbols(
                 analysis.symbols.append(symbol)
                 analysis.node_for_symbol[symbol.id] = node
                 analysis.symbol_by_name[name] = symbol
+                # WI-lusof: a positional record's parameters are its
+                # properties.
+                if type_kind == "record":
+                    for p_sym, p_node in _csharp_record_properties(
+                        node, source, run, file_path, file_stable_id,
+                    ):
+                        analysis.symbols.append(p_sym)
+                        analysis.node_for_symbol[p_sym.id] = p_node
+                        analysis.symbol_by_name[p_sym.name] = p_sym
 
         # Interface declaration
         elif node.type == "interface_declaration":
@@ -2029,6 +2396,34 @@ def _extract_parsed_symbols(
                                 analysis.class_field_types[enclosing] = {}
                             analysis.class_field_types[enclosing][field_name] = type_name
 
+        # WI-lusof: a field-like event (``event H E1, E2;``), one ``event``
+        # symbol per declarator, minted as an event with accessors is, so
+        # rewriting one form as the other keeps its id.
+        elif node.type == "event_field_declaration":
+            symbol_list = _csharp_field_like_events(node, source, run, file_path, file_stable_id)
+            for e_sym in symbol_list:
+                analysis.symbols.append(e_sym)
+                analysis.node_for_symbol[e_sym.id] = node
+                analysis.symbol_by_name[e_sym.name] = e_sym
+
+        # WI-lusof: a delegate type, a type symbol named as a type is.
+        elif node.type == "delegate_declaration":
+            d_sym = _csharp_delegate(node, source, run, file_path, file_stable_id)
+            if d_sym is not None:
+                analysis.symbols.append(d_sym)
+                analysis.node_for_symbol[d_sym.id] = node
+                analysis.symbol_by_name[d_sym.name] = d_sym
+
+        # WI-lusof: a local function (in a member's body or a top-level
+        # statement). Not entered in ``symbol_by_name``: a call reaches it by
+        # lexical scope (``_extract_edges_from_file``), never by a name a
+        # member of the type could share.
+        elif node.type == "local_function_statement":
+            l_sym = _csharp_local_function(node, source, run, file_path, file_stable_id)
+            if l_sym is not None:
+                analysis.symbols.append(l_sym)
+                analysis.node_for_symbol[l_sym.id] = node
+
     # Post-pass (INV-jahiv) to populate docstrings on any
     # symbols (e.g. class/interface/struct/enum/property) whose emit
     # site does not call extract_preceding_doc_comment inline. CSharp
@@ -2157,12 +2552,13 @@ def _local_declarations(
 
 def _local_function_in_scope(
     node: "tree_sitter.Node", name: str, source: bytes,
-) -> bool:
-    """Whether a local function called ``name`` is visible at ``node``: one
-    declared in a block (or a top-level statement) that encloses ``node``. C#
-    makes a local function visible throughout its block, before its
-    declaration too, and it hides a member of the same name. A local function
-    has no symbol, so such a call is to nothing the graph holds."""
+) -> Optional["tree_sitter.Node"]:
+    """The declaration of the local function called ``name`` visible at
+    ``node``, or None: the one declared in the nearest block (or top-level
+    statement) that encloses ``node``. C# makes a local function visible
+    throughout its block, before its declaration too, and it hides a member
+    of the same name; it cannot be overloaded (CS0128), so the name is the
+    whole key. A call to it is bound to its symbol (WI-lusof)."""
     current = node.parent
     while current is not None and current.type not in _CSHARP_TYPE_DECLS:
         for child in current.children:
@@ -2171,9 +2567,9 @@ def _local_function_in_scope(
             if child.type == "local_function_statement":
                 declared = child.child_by_field_name("name")
                 if declared is not None and node_text(declared, source) == name:
-                    return True
+                    return child
         current = current.parent
-    return False
+    return None
 
 
 def _dotted_receiver(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -2312,6 +2708,7 @@ def _extract_edges_from_file(
     field_type_registry: dict[str, dict[str, str]] | None = None,
     global_ctors: dict[str, list[Symbol]] | None = None,
     file_symbols: list[Symbol] | None = None,
+    absorbed: SymbolsAt | None = None,
 ) -> list[Edge]:
     """Extract call, import, and instantiation edges from a file.
 
@@ -2368,6 +2765,8 @@ def _extract_edges_from_file(
     decl_index = symbols_at(
         file_symbols if file_symbols is not None
         else list({s.id: s for s in local_symbols.values()}.values()))
+    # A merged partial half's body is the kept half's (WI-lusof).
+    decl_index.update(absorbed or {})
     if resolver is None:  # pragma: no cover - defensive
         resolver = NameResolver(global_symbols)
     if using_aliases is None:  # pragma: no cover - defensive default
@@ -2592,9 +2991,22 @@ def _extract_edges_from_file(
             # variable of that name hides every member: the call reaches
             # nothing the graph holds.
             if receiver is None or receiver.type == "this":
+                # A local function in scope is the callee, by lexical scope
+                # (WI-lusof: it has a symbol now).
+                local_function = (
+                    _local_function_in_scope(node, callee_name, source)
+                    if receiver is None else None
+                )
+                local_target = (
+                    symbol_declared_by(local_function, decl_index)
+                    if local_function is not None else None
+                )
+                if local_target is not None:
+                    bind(current_function, node, local_target, resolved_by.LEXICAL_SCOPE,
+                         {"call_construct": "function"})
+                    continue
                 hidden = receiver is None and (
-                    callee_name in declared_locals
-                    or _local_function_in_scope(node, callee_name, source)
+                    callee_name in declared_locals or local_function is not None
                 )
                 own = (
                     member(f"{enclosing_cls}.{callee_name}", node)
@@ -3020,6 +3432,8 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
         # What each file's ``using`` directives say; its table (ADR-0064,
         # piece b) is handed over once its project's usings are added.
         file_usings: dict[Path, _CSharpUsings] = {}
+        # Where each merged partial half was declared (WI-lusof).
+        file_absorbed: dict[Path, SymbolsAt] = {}
         files_skipped = 0
 
         for cs_file in find_csharp_files(repo_root):
@@ -3031,9 +3445,10 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             # find_csharp_files(repo_root) is ABSOLUTE; folding it would make
             # stable_ids location-dependent (the absolute-path regression trap).
             rel_path = str(cs_file.relative_to(repo_root))
-            analysis, usings = _extract_symbols_from_file(cs_file, parser, run, rel_path)
+            analysis, usings, absorbed = _extract_symbols_from_file(cs_file, parser, run, rel_path)
             if usings is not None:
                 file_usings[cs_file] = usings
+            file_absorbed[cs_file] = absorbed
             if analysis.symbols:
                 # WI-lutob: this override bypasses the base analyze()'s shape_id
                 # auto-stamp loop; stamp it here from node_for_symbol.
@@ -3083,6 +3498,7 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
                 field_type_registry=field_type_registry,
                 global_ctors=global_ctors,
                 file_symbols=analysis.symbols,
+                absorbed=file_absorbed[cs_file],
             )
             # ADR-0015 Tier 1: annotate edges with dataflow access modes
             try:

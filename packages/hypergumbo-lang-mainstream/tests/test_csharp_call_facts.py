@@ -235,13 +235,15 @@ def test_every_type_symbol_says_how_many_type_parameters_it_takes(tmp_path: Path
             "}\n"
         ),
     }))
+    # The two halves of ``partial class Map`` in one file are one symbol
+    # (WI-lusof).
     types = {"class", "record", "interface", "struct", "enum"}
     arities = sorted((s.name, s.kind, (s.meta or {}).get("type_arity"))
                      for s in result.symbols if s.kind in types)
     assert arities == [
         ("Box", "record", 1), ("Cell", "struct", 0), ("Color", "enum", 0),
         ("IMap", "interface", 0), ("IStore", "interface", 1), ("Inner", "class", 0),
-        ("Map", "class", 2), ("Map", "class", 2), ("Outer", "class", 1),
+        ("Map", "class", 2), ("Outer", "class", 1),
         ("Pair", "struct", 2), ("Point", "record", 0), ("Policy", "class", 0),
         ("Policy", "class", 1),
     ]
@@ -481,8 +483,9 @@ def test_every_declaration_that_writes_a_type_types_its_variable(tmp_path: Path)
     or without a value, ``new()``, several declarators), ``using``,
     ``using (...)``, ``for``, ``foreach``, ``out``, a declaration pattern, a
     recursive pattern, a ``case`` label, a switch arm, ``catch``, a lambda's
-    and a local function's explicitly typed parameters."""
-    hints = _hints(_calls(tmp_path, {
+    and a local function's explicitly typed parameters (the local function's
+    own call, WI-lusof)."""
+    edges = _calls(tmp_path / "run", {
         "Main.cs": (
             "class Main {\n"
             "    void Run(object e, Foo[] xs) {\n"
@@ -506,7 +509,11 @@ def test_every_declaration_that_writes_a_type_types_its_variable(tmp_path: Path)
             "    }\n"
             "}\n"
         ),
-    }, "Main.Run"), skip=("Open", "Take", "Each"))
+    }, "Main.Run")
+    local = analyze_csharp(tmp_path / "run")
+    local_id = next(s.id for s in local.symbols if s.name == "Main.Run.Local")
+    edges += [e for e in local.edges if e.edge_type == "calls" and e.src == local_id]
+    hints = _hints(edges, skip=("Open", "Take", "Each"))
     assert hints == {
         "A": "Foo<int>", "B": "Foo<int>", "C": "Acme.Conn<int>", "D": "Acme.Db", "R": "Foo",
         "U": "Foo", "S": "Foo", "F": "Foo", "J": "Foo", "O": "Foo", "K": "Foo", "P": "Foo",
@@ -734,6 +741,8 @@ def test_base_call_from_its_own_override_is_not_the_override(tmp_path: Path) -> 
 
 
 def test_a_local_function_or_variable_hides_every_member(tmp_path: Path) -> None:
+    """``Helper()`` calls the local function, never the member it hides (by
+    lexical scope, WI-lusof); ``callback()`` calls a variable: no fact."""
     edges = _calls(tmp_path, {
         "Main.cs": (
             "class Main {\n"
@@ -746,8 +755,12 @@ def test_a_local_function_or_variable_hides_every_member(tmp_path: Path) -> None
             "}\n"
         ),
     }, "Main.Run")
-    assert not any(e.is_resolved for e in edges)
-    assert all(_facts(e) == {} for e in edges), [_facts(e) for e in edges]
+    resolved = [e for e in edges if e.is_resolved]
+    assert [(e.dst.split(":")[-2], e.resolved_by) for e in resolved] == [
+        ("Main.Run.Helper", "lexical_scope")]
+    assert resolved[0].line == 4
+    stubs = [e for e in edges if not e.is_resolved]
+    assert len(stubs) == 1 and _facts(stubs[0]) == {}, [_facts(e) for e in stubs]
 
 
 def test_a_top_level_statement_call_has_no_enclosing_type(tmp_path: Path) -> None:
