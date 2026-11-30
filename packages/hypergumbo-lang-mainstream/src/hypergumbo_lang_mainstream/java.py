@@ -3,7 +3,9 @@
 
 This analyzer uses tree-sitter-java to parse Java files and extract:
 - Class declarations (symbols)
-- Interface declarations (symbols)
+- Interface declarations (symbols), and annotation type declarations
+  (``@interface``), emitted as ``kind="interface"``, whose elements
+  (``int v() default 1;``) are emitted as methods
 - Enum declarations (symbols)
 - Record declarations (Java 16; ``kind="record"``), a type like any other
   (``_JAVA_ANNOTATED_TYPE_DECLARATIONS``, ``_JAVA_TYPE_SYMBOL_KINDS``)
@@ -25,7 +27,11 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   (``_java_callable_label``; overloads differ), and the field or variable an
   initializer binds, an anonymous class (``new Builder<String>``) and an enum
   constant's body are labels too, so anonymous-class members in two fields
-  of one type, two overloads or two enum constants no longer tie
+  of one type, two overloads or two enum constants no longer tie. Since
+  scheme v21 a ``static {}`` initializer and a branch arm (``if``, ``else``,
+  ``try``, ``catch``, ``finally`` or a plain ``{}`` block, by keyword alone)
+  are labels too, so same-named local classes in the two arms of one ``if``
+  no longer tie
 - A method's or constructor's typed stable_id hashes its signature text
   (``_extract_java_signature``), which writes every parameter and return
   type as its source text whatever the type's node kind; a type left out
@@ -47,8 +53,10 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
 - Instantiation: new ClassName() and ``ClassName::new``, reported as
   unresolved ``instantiates`` stubs naming the type as written
 - Method references: ``Type::method`` / ``this::method`` (``references`` edges)
-- Annotations: ``decorated_by`` edges to the annotation type (unresolved for
-  project/framework annotations; standard ones like ``@Override`` are skipped)
+- Annotations: ``decorated_by`` edges to the annotation type, resolved when
+  the analyzed code declares a type of that bare name (an ``@interface`` is
+  emitted as an ``interface``) and unresolved otherwise; a standard
+  annotation such as ``@Override`` gets no unresolved edge
 - Static field reads on imported classes and ``System`` (``System.out``):
   ``module_attr_ref`` edges, so I/O catalog ``attributes:`` entries match
 - Import relationships: file → external ref, one per import declaration (edges)
@@ -129,9 +137,11 @@ How It Works
      declarations win) so a receiver assigned from a call
      (``var w = f.make(); w.write()``) or a chain followed link by link
      (``s.getOutputStream().write(b)``) gets typed
-   - Pass 2: Detect calls/inheritance, resolve against global symbol
-     registry, attach canonical ``dst_ref`` for cross-translation-unit
-     edges
+   - Pass 2: Detect calls/inheritance. Resolve base classes, method
+     references and annotations against the run-wide symbol registries;
+     bind a call only to the enclosing class's own member and report the
+     rest for the shared pass (step 4), with canonical ``dst_ref`` for
+     cross-translation-unit edges
 4. Detect method calls, inheritance, and instantiation patterns
    (ADR-0064: the analyzer binds only on Java's own evidence and REPORTS the
    rest for the shared pass). A ``this.m()`` / bare ``m()`` call binds the

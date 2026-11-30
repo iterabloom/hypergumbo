@@ -33,8 +33,10 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
   ``f(a, b)`` hashed ``a`` as a type.
 - Identity over the FULL type chain (``_groovy_scope``; INV-fabih): methods
   hashed their emitted nearest-owner name (``Inner.go``) and types the
-  backstop's bare-name table key, so two nested ``class Inner`` tied; types
-  now mint ``overload_arity.scoped_table_stable_id``
+  backstop's bare-name table key, so two nested ``class Inner`` tied;
+  classes, traits, interfaces and enums now mint
+  ``overload_arity.scoped_table_stable_id``, and a record
+  ``overload_arity.scoped_stable_id`` (``record`` is no table kind)
 - Inheritance metadata for the inheritance linker: a class's
   ``base_classes`` (extends and implements, generics stripped) and
   ``base_class_imports`` (the single-type import each bare base came
@@ -74,13 +76,15 @@ gracefully degrades and returns an empty result.
 How It Works
 ------------
 Uses the TreeSitterAnalyzer base class for two-pass orchestration:
-1. extract_symbols_from_file: extracts classes, interfaces, enums, methods, constructors, fields,
-   functions. Every symbol carries its declared name in ``qualified_name``:
+1. extract_symbols_from_file: extracts classes, traits, interfaces, enums,
+   records, methods, constructors, fields, functions and local closures.
+   Every symbol carries its declared name in ``qualified_name``:
    ``package.Outer.Inner`` for a type, ``package.Outer.Inner.m`` for a
    method, and for a method or ``def`` function outside every type the class
    its script compiles to, named after the file (``package.Build.f``,
    ``_groovy_script_class``). ``Symbol.name`` is unchanged (``Inner.m``,
-   ``f``): it is a stable-id hash input and ``qualified_name`` is not (ADR-0064,
+   ``f``): it is written into ``id`` (and, for a function, hashed into the
+   stable id), and ``qualified_name`` is in neither (ADR-0064,
    batch 5d, "no id moves"). Methods and functions carry
    ``meta["parameters"]`` (``_groovy_parameters``) when the grammar parsed
    their parameter list.

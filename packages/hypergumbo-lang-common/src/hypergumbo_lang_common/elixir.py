@@ -734,8 +734,9 @@ def _bare_call_source_module(
     3. an importable name whose OWNING stdlib module is imported takes that
        module.
 
-    Anything else returns ``None`` and no edge is emitted. Declining is the
-    withholding direction, which is the safe one: a wrong module here is a
+    Anything else returns ``None``: the call keeps no module, and its stub is
+    reported on ``external`` for the shared linkers (a Kernel name gets no
+    stub at all). Declining is the withholding direction, which is the safe one: a wrong module here is a
     false edge into a catalogue, and the catalogue is what a security verdict
     is read off.
     """

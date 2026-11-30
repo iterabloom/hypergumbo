@@ -57,8 +57,11 @@ Calls: ``f(x)`` binds the run's ``f`` by name. ``x.m(...)`` on an imported
 module (``os.getenv``) is an unresolved call of that module; on a variable
 whose struct type the caller writes (the receiver, a typed parameter,
 ``x := T{...}``) it binds ``T.m`` (``resolved_by="receiver_type"``), and is an
-unresolved method call otherwise (:func:`_selector_call_edge`). Generic
-receivers (``fn (s Stack[T]) push``) are not parsed by the grammar at all.
+unresolved method call otherwise (:func:`_selector_call_edge`). The grammar
+does not parse a generic receiver (``fn (s Stack[T]) push``) or a generic
+function in ``[T]`` syntax (``fn id[T](x T) T``): it turns the declaration
+and everything after it in the file into one ``ERROR``, so those
+declarations emit no symbols.
 """
 
 from __future__ import annotations

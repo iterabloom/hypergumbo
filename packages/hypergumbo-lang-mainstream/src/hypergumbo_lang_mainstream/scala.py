@@ -101,8 +101,11 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``enclosing_class`` with ``enclosing_class_id`` (the type found by
      position: a class and its companion share a name and a qualified name)
      for a bare call and ``this.m()``, ``super_receiver`` for ``super.m()``,
-     and ``argument_count`` on every stub (``meta["parameters"]`` of a ``def``
-     is its FIRST clause: a call writes one clause at a time). ``new Foo(x)``
+     and ``argument_count`` on every stub of a call that writes an argument
+     clause (``meta["parameters"]`` of a ``def`` is its FIRST clause: a call
+     writes one clause at a time); a sequence passed whole (``xs: _*``) and a
+     parameterless library call written without parentheses carry none.
+     ``new Foo(x)``
      is an unresolved ``instantiates`` stub of the type as written. ``xs map
      f`` (an alphanumeric infix operator) and ``f[T](x)`` are calls like
      ``xs.map(f)`` and ``f(x)``. A bare ``Foo(x)`` that names no ``def``
@@ -188,8 +191,10 @@ parameter moves no id.
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides the Scala-specific extraction
 logic, plus a per-run file-to-package map (reset at the start of each
-``analyze()``, since the analyzer is a module singleton) that the import
-check above reads.
+``analyze()``, since the analyzer is a module singleton) that decides
+whether a name is a project type (``_is_project_type``) for the module-slot
+and ``System`` / ``Console`` rules above: an explicit import of a path outside
+the project outranks a same-named project type.
 
 Why This Design
 ---------------
@@ -969,7 +974,8 @@ def _import_names_elsewhere(
     import_aliases: "dict[str, str] | None" = None,
 ) -> bool:
     """Whether the file's explicit import of a name cannot be the project symbol
-    ``sym`` the resolver returned (WI-tipoh).
+    ``sym`` (the one ``global_symbols`` holds for the name,
+    :func:`_is_project_type`) (WI-tipoh).
 
     An explicit import outranks a same-named project symbol in another package:
     ``import scala.sys.process.Process`` then ``Process(cmd)`` must not bind to
@@ -1558,8 +1564,8 @@ def _scala_scope(
     hashes: a ``def`` is its bare name, a ``val`` / ``var`` is no part of
     it, and a ``package object`` is (its members are the package's:
     ``a.util.f``). ``Symbol.qualified_name`` of every kind is built from
-    that chain (:func:`_scala_declared_name`): the labels above are hash
-    inputs, and a name such as ``pkg.Obj.val cache.Deferred`` or
+    that chain (``_declared`` in :func:`_extract_parsed_symbols`): the
+    labels above are hash inputs, and a name such as ``pkg.Obj.val cache.Deferred`` or
     ``pkg.Obj.f[$0]()T.Local`` is not one a reader or a name lookup can use.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
@@ -1980,7 +1986,7 @@ def _extract_parsed_symbols(
     # needs no import -- still gets the path. java's registry does the same
     # (WI-gajuh). Pass 2 keeps the path, which tells same-named project types
     # apart, and looks a member up by the simple name
-    # (:meth:`_ScalaReceiverTyper.symbol_type_name`).
+    # (:meth:`_ScalaReceiverTyper._member`).
     import_hints = _extract_import_hints(tree, source)
     # WI-pivap, ADR-0064: the full declared name of every symbol, which the
     # inheritance linker checks an imported or qualified base against and the
@@ -2821,7 +2827,7 @@ class _ScalaReceiverTyper:
     ``Env``, ``env.tournament.version(id)`` must not bind to
     ``lila.challenge.Env.version``, and the call site checks the bind against
     ``lila.tournament.Env`` (:func:`_import_names_elsewhere`, WI-tipoh). The simple name is
-    derived where a symbol is looked up (:meth:`symbol_type_name`).
+    derived where a member is looked up (:meth:`_member`).
 
     KNOWN IMPRECISION, shared with every registry in the tree: keys are simple
     owner names, first writer wins, so two same-named types in different
@@ -3317,9 +3323,10 @@ def _extract_edges_from_file(
     :class:`_ScalaReceiverTyper`).
 
     ``file_packages`` maps each analysed file to its package and the types it
-    declares (:class:`_ScalaFile`). It lets a symbol
-    the resolver returns be checked against the file's explicit import, which
-    outranks a same-named project symbol in another package (WI-tipoh).
+    declares (:class:`_ScalaFile`). It lets :func:`_is_project_type` check
+    the project type ``global_symbols`` holds for a name against the file's
+    explicit import, which outranks a same-named project symbol in another
+    package (WI-tipoh).
     ``project_packages`` (:func:`_package_readings`) says whether an import names
     a project path at all.
     """

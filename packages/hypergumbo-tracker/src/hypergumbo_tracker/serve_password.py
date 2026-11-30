@@ -18,8 +18,9 @@ failure, the next attempt is delayed by ``base_delay * 2^(failures-1)`` seconds
 lockout), the credential is locked and ``is_allowed()`` returns False. The lock
 is not permanent: state lives in an in-process dict, so a restart clears it,
 and ``record_success()`` resets ``locked`` to False. Nothing outside this
-module constructs a ``PasswordVerifier`` or ``RateLimiter`` yet -- the serve
-auth modules are not wired into ``serve.py`` (WI-hopip).
+module constructs a ``PasswordVerifier`` or ``RateLimiter`` yet -- the login
+flow is not wired into ``serve.py``, which guards its routes and fails closed
+without it (history: WI-hopip).
 
 Why This Design
 ---------------

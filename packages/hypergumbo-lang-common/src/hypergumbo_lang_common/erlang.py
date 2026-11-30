@@ -20,8 +20,11 @@ This analyzer uses tree-sitter to parse Erlang files and extract:
   also keeps its ``imports`` edge (evidence ``behaviour``)
 - Type declarations (-type). ``-spec`` is NOT extracted — no dispatch
   branch matches a spec node.
-- Function call relationships (ADR-0064): the analyzer binds a call only to
-  the caller's own module's function of that name AND arity; every other
+- Function call relationships (ADR-0064): the analyzer binds a call to the
+  caller's own module's function of that name AND arity, and a remote
+  ``m:f(..)`` to ``m``'s ``f/N`` when ``m``'s file declares ``-callback f/N``
+  beside it (``qualified``; the shared lookup would take the body-less
+  callback for a second candidate and leave the call open); every other
   call is reported with its facts and the file's table of FILES
   (``_import_scope``: ``-import``, included headers, the modules remote calls
   name), for the shared linkers; a remote call to a module the tree does not

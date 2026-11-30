@@ -23,7 +23,7 @@ placeholder without that literal (the Erlang logger expansion, a minted
 stdlib symbol) passes ``resolved_by=None`` with a comment saying so: the
 keyword is what this check reads, so the absence is a statement rather than
 an omission. A site whose ``edge_type`` is any
-other expression is not judged: seventeen such sites exist, most of them
+other expression is not judged: fifteen such sites exist, most of them
 passing a parameter that is never a call-family type, and the run-time side
 of the promise (a resolved call edge with no mark) is what the census over
 real repositories counts. A site missing the mark is an

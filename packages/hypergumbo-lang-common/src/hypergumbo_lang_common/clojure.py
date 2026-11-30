@@ -37,7 +37,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
 The base class handles grammar checking, parser creation and result
 assembly. This module provides the Clojure-specific extraction logic and
 overrides ``_find_source_files`` so ``.edn`` data files are not parsed as
-source, and ``analyze`` so that the tables are handed over.
+source and a ``.bb`` file is read when it is a Babashka script rather than
+BitBake, and ``analyze`` so that the tables are handed over.
 
 Call resolution (ADR-0064)
 --------------------------
@@ -51,8 +52,9 @@ unresolved stub with the facts of its site (``qualifier`` as written,
 ``call_construct``, ``argument_count``, ``instantiates``), and each file
 hands over one ``ImportScope`` of FILES (:func:`_tables`): one file is
 one namespace, found by its ``ns`` form at the path the namespace names,
-the platform's load order deciding between ``.clj``, ``.cljs`` and
-``.cljc``. A ``.cljc`` file is compiled for the JVM and for ClojureScript;
+the platform's load order deciding between ``.clj``, ``.cljs``, ``.cljc``
+and a Babashka script's ``.bb`` (Babashka looks for ``.bb`` first, then
+``.clj``, then ``.cljc``). A ``.cljc`` file is compiled for the JVM and for ClojureScript;
 where the two builds do not load the same files (``log.clj`` and
 ``log.cljs``, or two branches of a reader conditional), the table carries
 one table per build, and a call is bound to each build's callee (owner
@@ -1379,9 +1381,10 @@ def _extract_usage_contexts(
 class ClojureAnalyzer(TreeSitterAnalyzer):
     """Clojure language analyzer using tree-sitter-language-pack.
 
-    Handles .clj, .cljs, .cljc, and .edn files. EDN files are discovered
-    but skipped during symbol extraction (they are data files). The analyzer
-    uses create_file_symbols=True so the base class creates file-level symbols
+    Handles .clj, .cljs and .cljc files, and .bb files that are Babashka
+    scripts. .edn matches the file patterns, but ``_find_source_files``
+    drops it before parsing (it is data). The analyzer uses
+    create_file_symbols=True so the base class creates file-level symbols
     automatically.
     """
 

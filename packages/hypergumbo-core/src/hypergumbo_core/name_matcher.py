@@ -24,11 +24,14 @@ linker target resolution, io-boundary tagging).
 ``NameMatcher`` wraps a pattern string and provides ``matches(source) -> bool``.
 Two modes, chosen by inspecting the pattern:
 
-- **Canonical mode** — pattern is alphanumeric + dots only. The matcher
+- **Canonical mode** — pattern has no regex metacharacter other than the dot
+  (a plain dotted name such as ``pydantic.BaseModel``). The matcher
   splits both sides on ``.`` and checks that one segment list is a suffix of
   the other. ``pydantic.BaseModel`` and ``BaseModel`` match; ``pydantic.BaseModel``
   and ``django.db.models.Model`` do not.
-- **Regex mode** — pattern contains any regex metacharacter. The compiled
+- **Regex mode** — pattern contains a regex metacharacter other than the dot
+  (an anchor, alternation, group, character class, quantifier, brace or
+  backslash). The compiled
   regex is tried against the raw source string first, then against the
   terminal dotted segment as a fallback (so an anchored pattern like
   ``^get$`` still matches a source spelling of ``app.get``). Callers that

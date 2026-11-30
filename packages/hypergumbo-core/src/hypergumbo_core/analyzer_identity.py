@@ -3,9 +3,13 @@
 
 The hypergumbo results cache is keyed by:
 
-    ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>/<analyzer_identity>/
+    ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>[-<run-config suffixes>]/<analyzer_identity>/
 
-This module computes the ``<analyzer_identity>`` segment. Without it,
+This module computes the ``<analyzer_identity>`` segment (the state
+segment's optional suffixes, for the resolved backend set, traced
+dependencies, catalogue channels, config files and ``--exclude``
+patterns, are added by ``sketch_embeddings._get_results_cache_dir``).
+Without it,
 two hypergumbo installs analyzing the same source tree share a cache
 entry — which is wrong because:
 
@@ -48,8 +52,9 @@ each one to read its ``__path__``. This is robust to pipx, pip,
 editable installs, and virtualenv layouts.
 
 Performance: the walk runs once per process; the result is memoized.
-On a typical install (~7 packages, hundreds of ``.py`` files) it's
-single-digit milliseconds.
+On a development install (9 ``hypergumbo*`` distributions, about 430
+``.py`` files) the first call costs on the order of a hundred
+milliseconds, more than a quarter of it the tree-sitter version probe.
 """
 
 from __future__ import annotations

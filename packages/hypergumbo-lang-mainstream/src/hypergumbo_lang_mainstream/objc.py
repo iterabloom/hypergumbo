@@ -23,7 +23,8 @@ syntax is a syntax error to it, and its error recovery falls back to C: a
 ``@property`` under a ``NS_ASSUME_NONNULL_BEGIN`` becomes ``@`` plus a C
 ``function_declarator``, and no ``property_declaration`` node is produced at
 all. No published grammar release fixes this, so
-:func:`_objc_parse_source` retries a failing file through a
+:func:`_objc_macro_parse` (reached by both passes through
+:func:`_objc_parse`) retries a failing file through a
 byte-length-preserving rewrite of the three macro families that actually break
 the parse (``NS_ASSUME_NONNULL_BEGIN``/``_END`` in the wrapping position,
 ``NS_ENUM``/``NS_OPTIONS``/``NS_CLOSED_ENUM``, and availability/deprecation
@@ -41,11 +42,11 @@ it has less damage, while the branches are still named from the directives as
 written.
 
 Preprocessor branches in identity (WI-sifar, scheme v19): a class, protocol,
-method or property hashes the ``#if`` / ``#ifdef`` / ``#else`` branches open
-at it (``_objc_branch_slot`` over ``c_family_open_guards``), so two whole
-``@implementation Foo`` under ``#ifdef A`` and its ``#else`` no longer tie; a
-declaration outside every branch, and every declaration of a header whose
-only conditional is its include guard, hashes what it did.
+method, property or C function hashes the ``#if`` / ``#ifdef`` / ``#else``
+branches open at it (``_objc_branch_slot`` over ``c_family_open_guards``), so
+two whole ``@implementation Foo`` under ``#ifdef A`` and its ``#else`` no
+longer tie; a declaration outside every branch, and every declaration of a
+header whose only conditional is its include guard, hashes what it did.
 
 Three-pass analysis:
 - Pass 1: Extract all symbols from all files; per file, the methods of each class
@@ -75,19 +76,23 @@ declared class in ``receiver_type_hint`` for a receiver whose type the code
 states (a local, a parameter of a method, of a C function or of a block, a
 fast-enumeration variable, an instance variable or the ``_name`` a property
 synthesises, ``self.<property>``, a nested send whose return type is
-registered); nothing for ``id`` or any receiver nobody types. Deleted: the
-bind by selector among the methods of the caller's file whatever the receiver,
-and the bind by selector among every file's methods (the suffix index split a
-keyword selector so that ``[self y:1]`` reached ``setX:y:``).
+registered or whose selector is of the ``alloc`` / ``new`` / ``init`` family,
+which returns its receiver's class); nothing for ``id`` or any receiver nobody
+types. Deleted: the bind by selector among the methods of the caller's file
+whatever the receiver, and the bind by selector among every file's methods
+(the suffix index split a keyword selector so that ``[self y:1]`` reached
+``setX:y:``).
 
-A send outside every method (a C function, a file-scope initialiser) is
-anchored on the class whose ``@implementation`` holds it, else on the file.
+A send in a C function is drawn from that function. A send outside every
+method and C function (a file-scope initialiser) is anchored on the class or
+protocol whose body holds it, else on the file.
 
 A keyword selector: the stub's id folds its ``:`` to ``.`` (``make_symbol_id``),
 so ``setX:y:`` is whole only in ``meta["callee_name"]``, which is where the
 inherited-calls linker reads a stub's callee (``stub_callee_name``). Of a type
-declared several times the linker binds the first declaration holding the
-method: the ``@interface``'s, not the ``@implementation``'s definition.
+declared several times the linker asks the declarations in source files before
+those in headers, and binds the first that holds the method: a ``.m`` file's
+``@implementation`` definition before a header ``@interface``'s declaration.
 
 Declared names: Objective-C has no package or namespace. ``qualified_name`` is
 the name each kind already carries (``Foo``, ``Foo.setX:y:``, ``Foo.prop``),

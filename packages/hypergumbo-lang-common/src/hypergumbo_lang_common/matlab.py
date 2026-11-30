@@ -29,9 +29,12 @@ Pass 1 collects symbols from every file and fills their docstrings with
 bare symbol name (methods too, not ``Class.method``) to its id across
 functions, methods and classes; it is last-writer-wins, so same-named symbols
 in different files or classes collapse to whichever was collected last.
-Pass 2 emits a ``calls`` edge for each ``function_call`` inside a function: a
-registry hit at confidence 1.0, otherwise an ``edge_target.external_target``
-stand-in at 0.6 (it was ``matlab:unresolved:<name>``, no id, WI-tatop).
+Pass 2 emits a ``calls`` edge for each ``function_call`` inside a function, with
+evidence ``ast_call_direct`` and no confidence of its own: confidence is derived
+from the evidence (ADR-0039). A registry hit is a resolved edge (``resolved_by``
+name); a miss is an unresolved edge to an ``edge_target.external_target``
+stand-in (ADR-0037) and gets the lower unresolved base. The stand-in was once
+``matlab:unresolved:<name>``, with no id.
 Calls outside any function are dropped.
 """
 

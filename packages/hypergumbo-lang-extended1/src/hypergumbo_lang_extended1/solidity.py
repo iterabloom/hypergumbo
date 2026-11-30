@@ -106,10 +106,12 @@ one of ``X``. A base that is not in the tree contributes nothing, which
 leaves a call to its members unresolved.
 
 The walk is done here and not by the shared ``inherited_calls`` linker
-because that linker indexes class-like kinds and ``calls`` edges only: it
-does not know ``contract`` / ``library``, an emit is a ``references`` edge,
-and the choice between an inherited member and a file-level function has to
-be made at the call site.
+because that linker indexes only ``module`` and the kinds the symbol-kind
+registry calls type-like (``contract`` and ``interface`` are, ``library`` is
+not), it binds
+``calls`` (and ``instantiates``) edges only while an emit is a
+``references`` edge, and the choice between an inherited member and a
+file-level function has to be made at the call site.
 An inherited call carries that linker's evidence type, mark and confidence
 (``ast_call``, ``own_type``, a stated 0.90; a call bound to the contract's
 own member derives the mark's 0.95).

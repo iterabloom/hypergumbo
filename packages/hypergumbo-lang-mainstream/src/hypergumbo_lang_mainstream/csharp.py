@@ -17,7 +17,10 @@ This analyzer uses tree-sitter to parse C# files and extract:
 - Every method, constructor, operator, conversion operator and destructor
   records ``meta["parameters"]`` (``_csharp_parameters``: one
   ``overload_arity.parameter_entry`` per parameter its declaration node
-  lists, ``[]`` for none, never absent): ``int p = 0`` has a default,
+  lists, ``[]`` for none; the key is left out when the list does not parse
+  or holds a preprocessor directive, ``#if`` / ``#else`` around a
+  parameter, which ``overload_arity`` reads as an unknown arity):
+  ``int p = 0`` has a default,
   ``params T[] xs`` and ``__arglist`` are variadic, an extension method's
   ``this`` parameter is the receiver. An indexer, a property, a field and an
   event write no key. Every call stub records ``argument_count``, the
@@ -132,7 +135,10 @@ Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-c-sharp package for grammar
-- Two-pass allows cross-file call resolution
+- Two-pass lets an object creation (``new T()``), a method-group
+  reference and an attribute land on a type or member another file
+  declares; a call is bound across files by the shared linkers, not here
+  (ADR-0064)
 - Same pattern as other language analyzers for consistency
 
 Population of ``is_exported`` follows C#'s access-modifier rule: a type

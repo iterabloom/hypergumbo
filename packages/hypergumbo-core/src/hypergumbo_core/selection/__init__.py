@@ -11,7 +11,8 @@ filters : Path classification and symbol-kind / framework-role filtering
     - is_test_path: detect test files across many languages
     - is_example_path: detect example/demo directories
     - is_excluded_kind: dual-shape predicate matching either
-      ``Symbol.kind in EXCLUDED_KINDS`` or
+      ``Symbol.kind in EXCLUDED_KINDS`` (a ``section`` of a known language
+      only in the document languages) or, for a ``function`` / ``method``,
       ``Symbol.meta["framework_role"] in EXCLUDED_FRAMEWORK_ROLES``
       (ADR-0027 Phase-4b axis split)
     - EXCLUDED_KINDS / EXCLUDED_FRAMEWORK_ROLES: the two filter sets
@@ -22,10 +23,14 @@ language_proportional : Language-stratified symbol selection
     - group_files_by_language: group files by dominant language
     - allocate_language_budget: proportional budget allocation
     - select_proportionally: convenience function for proportional selection
+    - find_underrepresented_language_seeds: seeds for languages the BFS
+      frontier cannot reach
 
 token_budget : Token estimation and budget management
     - estimate_tokens: estimate token count for text
     - estimate_json_tokens: estimate tokens for JSON data
+    - written_json_text / estimate_written_json_tokens: the text a survey
+      artifact is written as, and its token estimate
     - truncate_to_tokens: truncate text to fit token budget
     - parse_tier_spec: parse tier specs like "4k", "16k"
     - CHARS_PER_TOKEN: the ~4 chars/token heuristic constant
