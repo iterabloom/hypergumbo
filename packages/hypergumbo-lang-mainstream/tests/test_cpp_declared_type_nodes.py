@@ -10,7 +10,10 @@ became a ``class`` node beside the definition. Same-named ones in one file
 tied in the stable id and were told apart by occurrence order only. A
 ``struct_specifier`` already needed its body; the class branch now does too.
 A ``union_specifier`` with a body minted nothing: it is now a ``union`` with
-its members as fields, as a struct is.
+its members as fields, as a struct is. A class the analyzed files never
+define keeps ONE node, its first forward declaration
+(``test_cpp_forward_declared_class.py``); these fixtures define their classes
+unless a test says otherwise.
 """
 from __future__ import annotations
 
@@ -41,7 +44,8 @@ def test_forward_declarations_mint_no_class(tmp_path: Path) -> None:
     ))
     fwd = _named(syms, "class", "Fwd")
     assert [s.span.start_line for s in fwd] == [4]
-    assert not _named(syms, "class", "TF")
+    # TF is defined nowhere: its forward declaration is its one node.
+    assert [s.span.start_line for s in _named(syms, "class", "TF")] == [5]
 
 
 def test_forward_declarations_leave_the_definition_id_alone(tmp_path: Path) -> None:
@@ -70,9 +74,11 @@ def test_elaborated_and_friend_specifiers_mint_no_class(tmp_path: Path) -> None:
         "void f(class X *p, class X *q) {}\n"
         "void g(class X &r) {}\n"
         "class H { friend class Y; int v; };\n"
+        "class X {};\n"
+        "class Y {};\n"
     ), name="a.cpp")
-    assert not _named(syms, "class", "X")
-    assert not _named(syms, "class", "Y")
+    assert [s.span.start_line for s in _named(syms, "class", "X")] == [4]
+    assert [s.span.start_line for s in _named(syms, "class", "Y")] == [5]
     assert {s.name for s in syms if s.kind == "function"} == {"f", "g"}
     assert _named(syms, "class", "H")
 
@@ -118,8 +124,9 @@ def test_every_elaborated_form_mints_no_class(tmp_path: Path) -> None:
         "int n = sizeof(class X);\n"
         "template class V<int>;\n"
         "void k(const class X *, class X &&r) {}\n"
+        "class X {};\n"
     ), name="a.cpp")
-    assert not _named(syms, "class", "X")
+    assert [s.span.start_line for s in _named(syms, "class", "X")] == [10]
     assert not _named(syms, "class", "V")
     assert _named(syms, "struct", "N")
     assert {s.name for s in syms if s.kind == "function"} >= {"k"}

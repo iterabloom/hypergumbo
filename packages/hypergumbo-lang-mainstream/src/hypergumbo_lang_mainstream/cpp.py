@@ -7,7 +7,10 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   forward declaration (``class Fwd;``, nested ``class Impl;``), a ``friend
   class F;``, an elaborated type specifier (``void f(class X *p)``)
   (``_cpp_names_a_type``, WI-rosog). Before v21 each was a ``class`` node
-  beside the definition, and same-named ones tied in the stable id. A
+  beside the definition, and same-named ones tied in the stable id. A class
+  the analyzed files forward-declare and never define keeps ONE node, its
+  first forward declaration by path (``_cpp_undefined_forward_classes``):
+  rocksdb's ``db/`` defines ``DB::Put`` against ``class DB;`` alone. A
   bodiless class head that is parse recovery is still minted: it is the only
   symbol that class has. The three class macros that caused most of them
   (``class EXPORT X : B {``, ``class X FINAL : B {``, a member macro call
@@ -1565,6 +1568,19 @@ def _cpp_names_a_type(node: "tree_sitter.Node") -> bool:
     )
 
 
+def _cpp_forward_declares(node: "tree_sitter.Node") -> bool:
+    """Whether a bodiless class specifier is a forward DECLARATION: one that
+    ends its own declaration (``class DB;``, nested ``class Impl;`` in a
+    class body, ``template <class T> class TF;``). Such a declaration names
+    the class in the scope it stands in. An elaborated specifier (``class X
+    *p``) refers to a class of the enclosing namespace, which the scope
+    chain of its position does not spell (``class X *node;`` in ``struct
+    N`` is not ``N::X``), so it is not offered. (tree-sitter-cpp reads
+    ``friend class F;`` with no ``class_specifier`` at all.)"""
+    after = node.next_sibling
+    return after is not None and after.type == ";"
+
+
 def _emit_cpp_type_definition(
     node: "tree_sitter.Node",
     source: bytes,
@@ -1573,6 +1589,7 @@ def _emit_cpp_type_definition(
     run: AnalysisRun,
     unit: Optional[str],
     analysis: "FileAnalysis",
+    forward_classes: Optional[list[Symbol]] = None,
 ) -> None:
     """Mint the class / struct / union a specifier WITH a body defines, and
     its data members (WI-jusus). A struct or union without one mints nothing.
@@ -1582,9 +1599,21 @@ def _emit_cpp_type_definition(
     reads as a bodiless ``class X`` beside an ``ERROR``, and that symbol is
     the only one the misparsed class has (WI-divus). A union is a type as a
     struct is: its members are its fields, and a member function is its
-    member (``_get_enclosing_class``)."""
+    member (``_get_enclosing_class``).
+
+    A class only FORWARD-DECLARED here (``_cpp_forward_declares``) is
+    offered to ``forward_classes``, when given, as the symbol it would be:
+    the run keeps one for a class the analyzed files never define
+    (``_cpp_undefined_forward_classes``)."""
     has_body = any(c.type == "field_declaration_list" for c in node.children)
-    if not has_body and (node.type != "class_specifier" or _cpp_names_a_type(node)):
+    names_only = not has_body and (
+        node.type != "class_specifier" or _cpp_names_a_type(node)
+    )
+    if names_only and (
+        forward_classes is None
+        or node.type != "class_specifier"
+        or not _cpp_forward_declares(node)
+    ):
         return
     name = _cpp_type_name(node, source)
     if name is None:
@@ -1629,6 +1658,11 @@ def _emit_cpp_type_definition(
             file_stable_id=file_stable_id,
         ),
     )
+    if names_only:
+        assert forward_classes is not None  # checked above
+        symbol.shape_id = _analyzer.compute_shape_id(node)
+        forward_classes.append(symbol)
+        return
     analysis.add_symbol(symbol, node)
     analysis.symbol_by_name[name] = symbol
 
@@ -1650,11 +1684,14 @@ def _extract_symbols_from_tree(
     rel_path: str,
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
+    forward_classes: Optional[list[Symbol]] = None,
 ) -> FileAnalysis:
     """:func:`_extract_file_symbols` with the file's hashed parameter types
     written through its using-declarations (``_cpp_type_names``)."""
     with resolving_type_names(_cpp_type_names(tree.root_node, source)):
-        return _extract_file_symbols(tree, source, file_path, rel_path, run, prototypes)
+        return _extract_file_symbols(
+            tree, source, file_path, rel_path, run, prototypes, forward_classes,
+        )
 
 
 def _extract_file_symbols(
@@ -1664,11 +1701,14 @@ def _extract_file_symbols(
     rel_path: str,
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
+    forward_classes: Optional[list[Symbol]] = None,
 ) -> FileAnalysis:
     """Extract symbols from a single C++ file.
 
     ``prototypes``, when given, collects every function prototype's parameters
-    by qualified name (``_record_cpp_prototype``, WI-hilum).
+    by qualified name (``_record_cpp_prototype``, WI-hilum); ``forward_classes``
+    the class each forward declaration or elaborated specifier would mint
+    (``_emit_cpp_type_definition``).
     """
     analysis = FileAnalysis()
 
@@ -1701,6 +1741,7 @@ def _extract_file_symbols(
         if node.type in _CPP_TYPE_DEFINITIONS:
             _emit_cpp_type_definition(
                 node, source, file_path, file_stable_id, run, unit, analysis,
+                forward_classes,
             )
 
         # Enum definition (with body only — skip references and
@@ -3487,6 +3528,59 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     return bytes(out)
 
 
+#: The kinds that define a type a forward declaration names.
+_CPP_TYPE_KINDS = frozenset({"class", "struct", "union"})
+
+
+def _cpp_name_suffixes(name: str) -> list[str]:
+    """``a::b::C`` -> ``["a::b::C", "b::C", "C"]``."""
+    parts = name.split("::")
+    return ["::".join(parts[i:]) for i in range(len(parts))]
+
+
+def _cpp_undefined_forward_classes(
+    candidates: list[Symbol], symbols: list[Symbol],
+) -> list[Symbol]:
+    """One class node per class the analyzed files name but never define.
+
+    A forward declaration or elaborated specifier mints no class beside a
+    definition (WI-rosog). A tree may hold none: rocksdb's ``db/`` declares
+    ``class DB;`` and defines ``DB::Put`` out of class, the class itself
+    being in ``include/``, outside the tree. The type's node is what the
+    linkers bind ``DB::Open(..)``, a ``DB*`` receiver and the dispatch from
+    ``DB::Put`` through, so such a class keeps ONE: its first forward
+    declaration by path and position.
+    Decided once every file is read, so neither the read order nor which
+    file comes first decides it.
+
+    Matched by ``qualified_name`` (namespaces and enclosing classes, template
+    arguments dropped: a specialisation ``dbuffer_t<msg_t>`` defines
+    ``dbuffer_t``), as a definition of ``ns::Outer::Impl`` meets ``class
+    Impl;`` in ``Outer``; and when one of the two names is a ``::``-suffix
+    of the other, since parse recovery can drop the namespace around one of
+    them (libzmq's req.hpp reads ``namespace zmq { class socket_base_t; ..``
+    as an ERROR, so its forward declaration is ``socket_base_t`` beside the
+    definition ``zmq::socket_base_t``). ``a::X`` and ``b::X`` do not match.
+    """
+    defined: set[str] = set()
+    suffixes: set[str] = set()
+    for s in symbols:
+        if s.kind in _CPP_TYPE_KINDS and s.qualified_name:
+            name = _cpp_strip_template_args(s.qualified_name)
+            defined.add(name)
+            suffixes.update(_cpp_name_suffixes(name))
+    first: dict[Optional[str], tuple[tuple[str, int, int], Symbol]] = {}
+    for sym in candidates:
+        name = _cpp_strip_template_args(sym.qualified_name or "")
+        if name in suffixes or any(part in defined for part in _cpp_name_suffixes(name)):
+            continue
+        assert sym.span is not None  # minted with one
+        key = (sym.path, sym.span.start_line, sym.span.start_col)
+        if sym.qualified_name not in first or key < first[sym.qualified_name][0]:
+            first[sym.qualified_name] = (key, sym)
+    return [sym for _key, sym in sorted(first.values(), key=lambda pair: pair[0])]
+
+
 class CppAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C++ analyzer.
 
@@ -3534,6 +3628,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     _include_closure: Optional[IncludeClosure] = None
     #: Dispatch-table variables the edge pass emits, added in ``post_process``.
     _table_symbols: Optional[list[Symbol]] = None
+    #: The class every forward declaration or elaborated specifier would
+    #: mint; ``post_process`` keeps one per class the run never defines.
+    _forward_classes: Optional[list[Symbol]] = None
 
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
@@ -3545,6 +3642,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
+        self._forward_classes = []
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)
@@ -3556,6 +3654,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
+            self._forward_classes = None
 
     def post_process(
         self,
@@ -3564,8 +3663,11 @@ class CppAnalyzer(TreeSitterAnalyzer):
         usage_contexts: list[UsageContext],
         run: AnalysisRun,
     ) -> tuple[list[Symbol], list[Edge], list[UsageContext]]:
-        """Add the dispatch-table variables the edge pass emitted (WI-dirij)."""
-        return symbols + list(self._table_symbols or ()), edges, usage_contexts
+        """Add the dispatch-table variables the edge pass emitted (WI-dirij),
+        and the class nodes of the classes the run only forward-declares
+        (``_cpp_undefined_forward_classes``, WI-rosog)."""
+        kept = _cpp_undefined_forward_classes(self._forward_classes or [], symbols)
+        return symbols + list(self._table_symbols or ()) + kept, edges, usage_contexts
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield C++ files (headers before sources for declaration ordering)."""
@@ -3581,6 +3683,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
+            forward_classes=self._forward_classes,
         )
         if self._namespaces is not None:
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
