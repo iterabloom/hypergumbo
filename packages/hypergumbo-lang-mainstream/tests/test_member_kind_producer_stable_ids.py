@@ -105,7 +105,8 @@ def test_scala_objects_and_givens_hash_the_full_scope_chain(tmp_path: Path) -> N
         2: ("Inner", "", "", "A.Inner"),
         5: ("Inner", "", "", "B.Inner"),
         7: ("Helper", "", "private", "Helper"),
-        8: ("intOrd", "", "", "Helper.intOrd"),
+        # Since scheme v21 a given hashes its type as a def hashes its signature.
+        8: ("intOrd", "()Ordering[Int]", "", "Helper.intOrd"),
     })
     assert by_line[2].name == by_line[5].name == "Inner"  # names stay bare
     _assert_deletion_moves_nothing(
