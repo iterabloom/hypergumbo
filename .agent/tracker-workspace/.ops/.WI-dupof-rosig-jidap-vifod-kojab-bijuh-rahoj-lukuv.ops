@@ -1,0 +1,22 @@
+- op: create  # 910f
+  at: '2026-11-30T20:47:43Z'  # 910f
+  by: agent  # 910f
+  actor: jgstern_agent  # 910f
+  clock: 1  # 910f
+  nonce: 910f  # 910f
+  data:  # 910f
+    kind: work_item  # 910f
+    title: "Analyzer identity hashes only .py files: an edit to a bundled frameworks/ or dataflow_patterns/ YAML in an editable install keeps serving the stale cached survey"  # 910f
+    status: todo_hard  # 910f
+    priority: 3  # 910f
+    parent:  # 910f
+    tags:  # 910f
+    - docstring_audit  # 910f
+    - cache  # 910f
+    - code_hygiene  # 910f
+    isbefore: []  # 910f
+    duplicate_of: []  # 910f
+    not_duplicate_of: []  # 910f
+    pr_ref:  # 910f
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. _hash_package_py_files (analyzer_identity.py ~176) is pkg_path.rglob('*.py'); hypergumbo_core ships 117 files under frameworks/ plus dataflow_patterns/, io_primitives/, library_signatures/, loaded from the package directory (framework_patterns.py ~1145). A .yaml edit in a fake package gives `changes hash: False`, a .py edit True. Released installs are covered by __version__; the gap is dev/editable installs, the failure mode the module docstring names. Not WI-panih, INV-horob or INV-nofof. r21, v21."  # 910f
+    fields: {}  # 910f

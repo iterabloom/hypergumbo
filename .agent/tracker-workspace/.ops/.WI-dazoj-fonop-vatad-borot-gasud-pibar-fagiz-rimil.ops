@@ -1,0 +1,22 @@
+- op: create  # fb63
+  at: '2026-11-30T20:47:56Z'  # fb63
+  by: agent  # fb63
+  actor: jgstern_agent  # fb63
+  clock: 1  # fb63
+  nonce: fb63  # fb63
+  data:  # fb63
+    kind: work_item  # fb63
+    title: "go: edge meta visibility=unexported is stamped on only one of three unknown-receiver method-call branches, and no consumer reads it"  # fb63
+    status: todo_hard  # fb63
+    priority: 4  # fb63
+    parent:  # fb63
+    tags:  # fb63
+    - docstring_audit  # fb63
+    - go  # fb63
+    - code_hygiene  # fb63
+    isbefore: []  # fb63
+    duplicate_of: []  # fb63
+    not_duplicate_of: []  # fb63
+    pr_ref:  # fb63
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. Only the final branch stamps it (go.py ~5160-5163); the tracked-local-of-unknown-type branch (~5033-5062) and the call-result field_chain branch (~5117-5136) do not. No reader of the EDGE meta key was found (finalize reads symbol visibility only); its axis_meta_keys entry text is stale after ADR-0064. Stamp it uniformly or retire the key. r02, v01."  # fb63
+    fields: {}  # fb63

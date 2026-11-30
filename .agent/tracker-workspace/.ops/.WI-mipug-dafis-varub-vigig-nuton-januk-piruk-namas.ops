@@ -1,0 +1,21 @@
+- op: create  # 6196
+  at: '2026-11-30T20:47:37Z'  # 6196
+  by: agent  # 6196
+  actor: jgstern_agent  # 6196
+  clock: 1  # 6196
+  nonce: '6196'  # 6196
+  data:  # 6196
+    kind: work_item  # 6196
+    title: "value_flow counts return x / yield x of a collection as a harmless read, so an append through the returned alias is missed and the gate trusts an incomplete set"  # 6196
+    status: todo_hard  # 6196
+    priority: 3  # 6196
+    parent:  # 6196
+    tags:  # 6196
+    - docstring_audit  # 6196
+    - code_hygiene  # 6196
+    isbefore: []  # 6196
+    duplicate_of: []  # 6196
+    not_duplicate_of: []  # 6196
+    pr_ref:  # 6196
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. _is_harmless_read (value_flow.py ~996-999) lists ast.Return, ast.Yield, ast.YieldFrom with the reads that cannot add an element. `_L=[\"a\"]; def _get(): return _L; _get().append(\"b\"); for x in _L: Edge.create(edge_type=x)` resolves to {'a'}; the generator form likewise. Control `_M = _L; _M.append(\"b\")` gives None. The module docstring promises None for an aliased collection. Unsound, unlike WI-gajoz (sound refusals). r21, v21."  # 6196
+    fields: {}  # 6196

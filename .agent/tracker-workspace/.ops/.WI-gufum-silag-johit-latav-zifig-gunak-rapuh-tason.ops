@@ -1,0 +1,23 @@
+- op: create  # 803c
+  at: '2026-11-30T20:47:11Z'  # 803c
+  by: agent  # 803c
+  actor: jgstern_agent  # 803c
+  clock: 1  # 803c
+  nonce: 803c  # 803c
+  data:  # 803c
+    kind: work_item  # 803c
+    title: "rust: let x = f() is typed from the run's one function named f when the file's imports do not bind f, and a method call on x then binds as receiver_type"  # 803c
+    status: todo_hard  # 803c
+    priority: 3  # 803c
+    parent:  # 803c
+    tags:  # 803c
+    - docstring_audit  # 803c
+    - rust  # 803c
+    - call_graph  # 803c
+    - analysis_quality  # 803c
+    isbefore: []  # 803c
+    duplicate_of: []  # 803c
+    not_duplicate_of: []  # 803c
+    pr_ref:  # 803c
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. return_type (rust.py ~3927-3941) falls back to `everywhere`, the single function of that name in candidates_by_name, whenever the name is not in use_aliases. lib.rs `let db = get_db(); db.execute();` with get_db only in other.rs, never imported: get_db() stays external (single_holder_name refuses it), but db.execute() binds lib.rs Db::execute with resolved_by=receiver_type. Breaks ADR-0064 ruling 3 and the mark rule (the search was run-wide by name). Predates the Rust pilot (ae7df54b4). Related, not the same: WI-suniv. r03, v03."  # 803c
+    fields: {}  # 803c
