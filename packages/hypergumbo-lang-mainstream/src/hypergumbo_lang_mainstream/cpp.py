@@ -3232,22 +3232,40 @@ def _extract_edges_from_tree(
     return edges
 
 
+def _cpp_written_alike(
+    proto: list[dict[str, Any]], entries: list[dict[str, Any]],
+) -> bool:
+    """Whether a prototype writes each parameter as a definition does: the
+    same type name and declarator marks (``int`` / ``*``), names aside."""
+    return all(
+        (p.get("type"), p.get("declarator", "")) == (e.get("type"), e.get("declarator", ""))
+        for p, e in zip(proto, entries, strict=True)
+    )
+
+
 def _merge_prototype_defaults(
     symbol: Symbol, prototypes: dict[str, list[list[dict[str, Any]]]],
 ) -> None:
     """Mark a definition's parameters defaulted where a prototype defaults them.
 
     A prototype matches when it has the definition's qualified name and the
-    same parameter count (a different count is another overload). Several
-    matching prototypes contribute the UNION of their defaults: a looser bound
-    can only keep a candidate, never exclude one.
+    same parameter count (a different count is another overload), and, when
+    one of those writes every parameter as the definition does (type and
+    declarator marks, ``_cpp_written_alike``), only such prototypes: with
+    ``g(int a = 0)`` and ``g(int* a)`` declared, ``T::g(int* a)`` is not
+    given the other overload's default (WI-dujor). With none written alike
+    (a typedef or using-declared spelling) every same-count prototype
+    contributes, as before. Several matching prototypes contribute the UNION
+    of their defaults: a looser bound can only keep a candidate, never
+    exclude one. The merge runs after the stable id is minted; it changes
+    ``meta`` only.
     """
     entries = (symbol.meta or {}).get(PARAMETERS_KEY)
     if not entries:
         return
-    for proto in prototypes.get(symbol.name, ()):
-        if len(proto) != len(entries):
-            continue
+    same_count = [p for p in prototypes.get(symbol.name, ()) if len(p) == len(entries)]
+    alike = [p for p in same_count if _cpp_written_alike(p, entries)]
+    for proto in alike or same_count:
         for i, p_entry in enumerate(proto):
             if p_entry.get("default") and not entries[i].get("default"):
                 entries[i] = {**entries[i], "default": True}
