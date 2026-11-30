@@ -258,9 +258,24 @@ _OPERATOR_NODES: frozenset[str] = frozenset({
     "ternary_expression",
 })
 
-# Spellings of one elementary type, for comparing two declared types.
+#: The elementary-type aliases the Solidity documentation names, each alias ->
+#: the type it names, the spelling it is hashed by (WI-juzom, scheme v19):
+#: ``uint`` / ``int`` (``uint256`` / ``int256``), ``ufixed`` / ``fixed``
+#: (``ufixed128x18`` / ``fixed128x18``) and ``byte`` (``bytes1``, removed in
+#: 0.8.0). Each is a keyword, so no file declares a type of that name.
+_SOLIDITY_TYPE_ALIASES: dict[str, str] = {
+    "uint": "uint256", "int": "int256", "ufixed": "ufixed128x18",
+    "fixed": "fixed128x18", "byte": "bytes1",
+}
+
+# Spellings of one elementary type, for comparing two declared types (a
+# receiver's and an attached library function's first parameter): the
+# hashing aliases above, ONE vocabulary (WI-zagon part 5), plus the one fold
+# only a call makes. An ``address payable`` value converts implicitly to
+# ``address``, so a function of ``address`` is one of its members; the hash
+# keeps the two apart, as declared types they are not one spelling.
 _TYPE_ALIASES: dict[str, str] = {
-    "uint": "uint256", "int": "int256", "address payable": "address",
+    **_SOLIDITY_TYPE_ALIASES, "address payable": "address",
 }
 
 # Confidence of a member call bound without knowing the receiver's type.
@@ -742,16 +757,6 @@ def _solidity_import_bindings(tree: "tree_sitter.Tree", source: bytes) -> Iterat
             elif field_name == "alias":  # after its import_name, or alone (a namespace)
                 yield node_text(child, source), f"{module}.{named}" if named else module
 
-
-#: The elementary-type aliases the Solidity documentation names, each alias ->
-#: the type it names, the spelling it is hashed by (WI-juzom, scheme v19):
-#: ``uint`` / ``int`` (``uint256`` / ``int256``), ``ufixed`` / ``fixed``
-#: (``ufixed128x18`` / ``fixed128x18``) and ``byte`` (``bytes1``, removed in
-#: 0.8.0). Each is a keyword, so no file declares a type of that name.
-_SOLIDITY_TYPE_ALIASES: dict[str, str] = {
-    "uint": "uint256", "int": "int256", "ufixed": "ufixed128x18",
-    "fixed": "fixed128x18", "byte": "bytes1",
-}
 
 #: The nodes a Solidity file declares a type name with.
 _SOLIDITY_TYPE_DECLARATIONS = frozenset({
