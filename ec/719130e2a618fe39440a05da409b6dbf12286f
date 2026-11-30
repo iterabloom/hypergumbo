@@ -1,0 +1,21 @@
+Original commit body from 4c569d8c26bbb9b4aaff4d74fbc7ff256d3b04c6:
+
+On 2026-11-24 a process listing printed the forge token into an agent
+transcript, because the scripts then passed it on git's command line.
+PR #2384 fixed that cause; the token itself was never rotated.
+
+The SOP is written for the repository owner and covers that case and
+any like it: identify the key and every place its value is stored,
+stop any auto-pr watcher, save the old value to the scrub list before
+editing .env, mint a token with the same access, install and verify it
+with a read-only script, revoke the old one, audit the forge's
+security log for the leak window, scrub the local copies (the repo's
+transcript stores, the CLI's own session files, the lab notebook), and
+record the rotation on the tracker item without the value.
+
+It says why redaction alone does not remove the risk: the text was
+also sent with that session's model requests, and only revocation
+covers that. Every script, flag and file it names was checked against
+the repo; the procedure itself has not been run.
+
+CONTRIBUTING.md links to it from its .env section.
