@@ -115,3 +115,26 @@ class C(val a: Int, b: String, private val d: Long = 3) { val e: Int = 1 }
         param = next(s for s in _symbols(tmp_path / "x", "class C(val a: Int)\n") if s.name == "C.a")
         body = next(s for s in _symbols(tmp_path / "y", "class C { val a: Int = 0 }\n") if s.name == "C.a")
         assert param.stable_id == body.stable_id
+
+
+class TestGivenTypeHashed:
+    """Scheme v21 (WI-nugod part 3): a given's type is hashed, read as a
+    ``def``'s signature is; before, the slot was empty."""
+
+    def _given(self, root: Path, sub: str, text: str):
+        (root / sub).mkdir()
+        return next(s for s in _symbols(root / sub, text) if s.kind == "instance")
+
+    def test_retyping_a_given_moves_its_id_layout_does_not(self, tmp_path: Path) -> None:
+        a = self._given(tmp_path, "a", "object O {\n  given a: Ordering[Int] = null\n}\n")
+        b = self._given(tmp_path, "b", "object O {\n  given a: Ordering[Short] = null\n}\n")
+        c = self._given(tmp_path, "c", "object O {\n\n  given a:   Ordering[ Int ] = null\n}\n")
+        assert a.stable_id != b.stable_id
+        assert a.stable_id == c.stable_id
+
+    def test_type_parameters_and_using_clauses_are_hashed(self, tmp_path: Path) -> None:
+        a = self._given(tmp_path, "a", "object O {\n  given ol[T](using o: Ord[T]): Ord[List[T]] = null\n}\n")
+        b = self._given(tmp_path, "b", "object O {\n  given ol[U](using o: Ord[U]): Ord[List[U]] = null\n}\n")
+        c = self._given(tmp_path, "c", "object O {\n  given ol[T]: Ord[List[T]] = null\n}\n")
+        assert a.stable_id == b.stable_id
+        assert a.stable_id != c.stable_id

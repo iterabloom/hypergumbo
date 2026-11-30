@@ -9,7 +9,8 @@ This analyzer uses tree-sitter to parse Scala files and extract:
 - Method definitions (inside classes/objects/traits)
 - Secondary constructors (def this(...), kind=constructor)
 - Scala 3 enums (kind=enum) with one ``field`` symbol per case, and
-  ``given`` instances (kind=instance), so their bodies' val/var members have
+  ``given`` instances (kind=instance; the given's type, type parameters and
+  ``using`` clauses hashed as a ``def``'s signature, scheme v21), so their bodies' val/var members have
   an owner (a ``def`` in an enum or given body is not owned by it). An
   anonymous given is named as the compiler names it (``given Ord[Long]`` is
   ``given_Ord_Long``, ``_scala_given_name``; WI-nugod): before, it had no
@@ -2412,8 +2413,14 @@ def _extract_parsed_symbols(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run_id,
+                    # Since scheme v21 (WI-nugod) the given's type (and its type
+                    # parameters and ``using`` clauses) is hashed, read as a
+                    # ``def``'s signature is (:func:`_scala_callable_hashed`):
+                    # ``given a: Ordering[Int]`` -> ``()Ordering[Int]``. Before,
+                    # the slot was empty and retyping a given kept its id.
                     stable_id=make_typed_stable_id(
-                        "instance", "", visibility_from_modifiers(modifiers),
+                        "instance", _scala_callable_hashed(node, source) or "",
+                        visibility_from_modifiers(modifiers),
                         name=type_name,
                         qualified_name=_scala_scope_chain(node, source, type_name),
                         file_stable_id=file_stable_id,
