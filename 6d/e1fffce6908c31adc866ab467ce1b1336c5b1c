@@ -1,0 +1,11 @@
+Original commit body from a34ea4ffbad3030d209e71991f3a60301d124810:
+
+`elixir.hexdocs.pm` joins `ALLOWED_WEBSITES.md`. Approved by the owner on 2026-11-29; this is a governance file.
+
+**Why.** `hexdocs.pm` has been on the list since the seventeen documentation hosts were added, and it redirects the Elixir standard library's pages to `elixir.hexdocs.pm`. The redirect was not followed, so Elixir is the one language whose name list and scoping rule were not read against their reference.
+
+**Scope, as the file states it for the other documentation hosts.** Reference and manual pages only, read-only GET. No interpreter, toolchain or package download.
+
+**Not done by this.** The Elixir check itself. This opens the route.
+
+Addresses WI-dolut in part.
