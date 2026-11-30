@@ -1,0 +1,79 @@
+Original commit body from 28f3afc61553ecfbc80677d8fa0437678cdaa8c2:
+
+One pull request and one stable-id bump (v20 to v21) for the stable-id packet, as ruled on 2026-11-29 and 2026-11-30: the packet's include tables, its ten decisions as recommended, its no-bump fixes, and the remaining parts of eight items. 120 commits: each fix is its own commit with its own tests and measured figures; the last commit is the bump.
+
+**What a reader of a map sees**
+- `stable_id_scheme` is `hypergumbo-stableid-v21`; ids carry `hgstableid21:`. On 60 trees, 19,312 of 426,450 declared symbols have a new digest (Python 6,124, D 2,904, Solidity 2,847, Swift 1,657, TypeScript 1,440, Scala 1,411, Go 1,062, Kotlin 626, C++ 573, JavaScript 226, CUDA 124, others under 100 each). 629 declared symbols are gone (C++ 610, forward declarations of classes the tree also defines) and 7,638 are new (declarations not emitted before).
+- The spec's version history has one clause per fix with that fix's own figures (branch arms as scope labels, compile-time alternatives in C#, D, Nim and Pascal, companion objects, signature text in Python, TypeScript, Go, PHP, D, Solidity, C#, Swift, Kotlin, Scala, Rust, names in C, C++, CUDA, Objective-C, Haskell, Julia, templates and manifests).
+- A C or C++ external is one node per (language, name). Two call edges from one caller to one external that state different include sets are both kept and share an `edge_key` (297 pairs on the 60 trees, none before).
+- No node id is held by two nodes (2 before): two declarations on one line get separate node ids in 74 more analyzers.
+- `SCHEMA_VERSION` stays 0.24.0.
+
+**Consumers, before map against after map on the 60 trees**
+- `dead-code-maybe` now treats a function held as a value as reached from its holder. Candidates 75,783 to 67,389. Blind readers of the source judged 56 differing answers: the new map is right on 50.
+- `verify-claims`: 1,019 flows on each side, no claim verdict differs. Of the 12 flows that differ, the old map is right on 7, the new on 4 (three real flows in two JavaScript files are no longer listed: their sink now sits in an object-literal function that is a symbol of its own).
+- One Dart tree goes from 0 to 211 dead-code candidates: its first resolved Dart call edge opens the call-evidence gate, whose documented limit is that one edge clears a whole group.
+- One C++ tree (many externals) has a smaller entry-point list, 125 to 95: the list's cap is 1% of all nodes and externals are now fewer nodes.
+
+**Not in this pull request**
+- Java lambdas as scope labels, CUDA locals, three additions asked for templates (component tags, include edges, Glimmer tags), the C-to-assembly bridge, custom Blade conditionals as scopes: ruled out or left on their items.
+- Not measured: trees outside the 60; fixes marked "fixture" in the history entry have no tree on disk.
+
+**Checks run on the branch**
+Full suite, per-package coverage in isolation, the typed self-map gates, the static id and citation gates, and the pre-PR run (figures in the commit bodies and in the lab notebook directory v21_11292026).
+
+Addresses INV-mujov-soloj-tiraj-davig-tohis-gikir-tisiz-kipif
+Addresses WI-balib-pidor-tifar-palug-fipah-pahar-vilon-nuniv
+Addresses WI-bosor-jidud-sahib-luhap-latot-duzid-hanoh-lotam
+Addresses WI-dirus-patih-vahob-dobam-gokom-kodon-tisok-tulus
+Addresses WI-divus-garom-zojav-golog-sidod-hibit-kavit-tozij
+Addresses WI-dokos-fimij-gomuk-pamop-dutok-donuk-mupin-disip
+Addresses WI-dolut-ligis-bamid-zarij-pamoj-sugih-mimaj-lalit
+Addresses WI-dufoj-bupan-bajab-tumum-nudot-bapus-badak-runap
+Addresses WI-dujor-holan-duzuk-fidih-pozam-budip-zarur-zijus
+Addresses WI-fanup-ratum-kadis-zafom-kidij-pikud-dizih-kukud
+Addresses WI-fohuj-sodif-nubif-notin-ruguh-todon-hudid-basif
+Addresses WI-gikif-sipon-dotor-lipit-mibas-fafum-bulir-molal
+Addresses WI-jizos-tobuv-mupiz-jalij-kahim-vofut-sunal-pulof
+Addresses WI-jizus-gahoh-dazaz-lasul-bilun-sizup-havah-takin
+Addresses WI-joful-ropar-gakum-duvaf-gujoj-hizuk-gipoj-lotit
+Addresses WI-jogih-bogov-zodav-rodil-hisis-fafip-rapip-kohug
+Addresses WI-juzit-bamar-goluk-muhum-posih-damoh-nunuf-dasit
+Addresses WI-kafum-gohub-jinod-lotam-fagah-zotas-nomus-maduj
+Addresses WI-korur-holil-rosol-tujig-kapad-munil-gajis-zalor
+Addresses WI-kovoj-lurit-visil-banaj-tuput-zosuv-nutov-pimit
+Addresses WI-lijuv-bumor-lohob-nomat-mokof-pojus-nitum-ginan
+Addresses WI-lorit-dikih-goduv-lubok-zosib-rikuh-patip-huhuh
+Addresses WI-luroj-moviz-matob-makur-fidup-gafud-savoj-jikas
+Addresses WI-lusof-piziv-zimun-kajov-lunav-ziruv-monaf-vitus
+Addresses WI-mokuh-hifih-bofod-rular-sagot-bidit-filup-ginim
+Addresses WI-nitud-nipog-jirur-zikus-tufat-luhod-kimop-jokur
+Addresses WI-nivap-didof-pasot-nagor-bukin-rikum-sadon-lihob
+Addresses WI-nokuh-duzug-radis-pudat-gibam-todov-jimag-jasov
+Addresses WI-nugod-kagaf-palog-rasuk-vitab-karod-tarit-bivol
+Addresses WI-nuhor-kozas-libum-zovip-susub-dunuf-zimul-pamom
+Addresses WI-pinap-somil-vohoh-zomil-pipom-nipap-huvaz-pumif
+Addresses WI-pukar-hovis-fuhud-pubom-bifid-hajav-hovog-kunag
+Addresses WI-pumut-tutis-nopav-buguj-zomam-vupat-dupur-nuvok
+Addresses WI-rikum-goluz-gahol-tujuv-jujab-hukiz-nufin-kuhim
+Addresses WI-rirab-famur-sivod-pukod-ruhal-fahif-mupah-barun
+Addresses WI-rivin-dibat-konir-faraf-kohuv-tagid-bogak-gunuk
+Addresses WI-rosog-vuhup-sunul-votip-pirih-lunar-bonib-libig
+Addresses WI-ruduh-tufov-porok-kanah-zunas-haram-minag-zokaf
+Addresses WI-ruros-loziv-kasuh-tadar-tuzog-rijup-lahum-lahoj
+Addresses WI-saliz-mokik-ramap-gutit-mamij-dofuv-zovud-julin
+Addresses WI-sikab-vokoh-zuniv-dibog-silit-hikoj-lihug-gifaj
+Addresses WI-sikih-gitiv-fiham-vilot-dofof-falis-zakik-zudut
+Addresses WI-sinoz-mafid-nanoz-jokig-lujit-mafif-nimis-lafaj
+Addresses WI-sorir-dodup-monir-husoh-vafom-nigah-gipid-hobas
+Addresses WI-tadam-lajom-pitam-zizuj-lalas-tafav-dulal-tanop
+Addresses WI-tobuf-jiran-jagol-bogag-hikib-baroj-lakam-sahoz
+Addresses WI-tufih-kubum-lopaz-gadul-gimof-laloz-nalal-dolid
+Addresses WI-vijov-roham-momig-jovid-garat-hahov-bajih-tisat
+Addresses WI-virir-papor-fapin-kunun-kigir-zumuj-pokot-tonun
+Addresses WI-zabiv-dakak-zogok-girap-vajuj-kogaf-zabaj-dotol
+Addresses WI-zagon-fohad-zadod-gifar-jafoj-zusos-furap-balam
+Addresses WI-zahub-vozon-jusit-kufaj-zibiv-voguf-norad-rohor
+Addresses WI-zisam-sodaz-rosis-gutub-harug-gulih-lufat-gahus
+Addresses WI-zopan-fuviv-tuvam-foboz-rokof-jonod-kopus-julol
+Addresses WI-zumob-kujon-guhiz-kaluk-falug-tinaz-pikuh-lopit
