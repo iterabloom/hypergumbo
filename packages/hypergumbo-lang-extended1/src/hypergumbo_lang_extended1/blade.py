@@ -21,7 +21,7 @@ Regex-based extraction (no tree-sitter grammar available on PyPI):
    quoted strings (:func:`_arguments`), and tracking the block sections
    and components open around each directive
 4. Extract @section('name'), @component and @yield directives as symbols
-5. Extract @extends directives as edges
+5. Extract @extends and the include directives as edges
 
 Symbols Extracted
 -----------------
@@ -43,6 +43,17 @@ Edges Extracted
   through ``make_symbol_id``, so a ``package::view`` name keeps its ``::`` in
   ``Symbol.name`` / ``meta.template`` and reads ``package..view`` in the id's
   name slot, which parses back into its five slots.
+- **includes**: one per view an include directive names (WI-tadam):
+  ``@include``, ``@includeIf``, ``@includeWhen`` / ``@includeUnless`` (the
+  view is their second argument), ``@includeFirst`` (each view of its
+  array), ``@includeIsolated``, and ``@each`` (its item view and its
+  optional empty view, unless that is ``raw|`` text). ``src`` is the blade
+  file id; ``dst`` is the file node of ``resources/views/<the dotted name
+  as a path>.blade.php`` when that file is in the analysed tree, else the
+  same template stand-in ``@extends`` ends on. Evidence ``include``, meta
+  ``template`` and ``ref_construct`` as Twig's ``include``. A view named by
+  an expression emits nothing. An include is no symbol and opens no scope,
+  so it moves no stable id.
 
 Why This Design
 ---------------
@@ -88,6 +99,7 @@ Why This Design
 from __future__ import annotations
 
 import bisect
+import posixpath
 import re
 from pathlib import Path
 from typing import Iterator
@@ -95,6 +107,7 @@ from typing import Iterator
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import AnalysisResult, make_file_id, make_symbol_id
+from hypergumbo_core.analyze.file_records import file_reference_dst
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.paths import to_relative_path
@@ -170,6 +183,18 @@ _CLOSES = {"endcomponent": "component", "endsection": "section", "stop": "sectio
            "endswitch": "switch", "endfor": "for", "endforeach": "foreach",
            "endforelse": "forelse", "endwhile": "while"}
 _PAIRS = {"(": ")", "[": "]", "{": "}"}
+#: The directives that include another view, by the positions of the
+#: arguments that name one (the Blade page's "Including Subviews" and
+#: "Rendering Views for Collections"): ``@includeWhen($c, 'v')`` names it
+#: second, ``@includeFirst(['a', 'b'])`` names several, ``@each('v', $xs,
+#: 'x', 'empty')`` names the view for each item and the one for an empty
+#: collection.
+_INCLUDES = {"include": (0,), "includeIf": (0,), "includeWhen": (1,),
+             "includeUnless": (1,), "includeFirst": (0,), "includeIsolated": (0,),
+             "each": (0, 3)}
+#: Where Laravel looks a view up by its dotted name (the
+#: ``view_template_laravel`` linker probes the same root).
+_VIEWS_ROOT = "resources/views"
 #: Every directive the tables give a meaning
 _KNOWN = frozenset(_NAMED | _FLOW_OPENS.keys() | _FLOW_ARMS.keys() | _CLOSES.keys())
 
@@ -308,6 +333,48 @@ def _flow(directive: str, args: list[str] | None) -> tuple[str, bool] | None:
     return None
 
 
+def _view_names(arg: str) -> list[str]:
+    """The view names one include argument holds: a quoted string, or each
+    quoted string of an array (``@includeFirst``). A view @each renders from
+    raw text (``'raw|No jobs.'``) and an expression name none."""
+    text = arg.strip()
+    if text.startswith("[") and text.endswith("]"):
+        items = _arguments(f"({text[1:-1]})", 0)
+        parts = items[0] if items else []
+    else:
+        parts = [arg]
+    names = [m.group(1) for m in map(_NAME_ARG_RE.fullmatch, parts) if m]
+    return [name for name in names if not name.startswith("raw|")]
+
+
+def _template_stand_in(name: str) -> NodeId:
+    """The node a reference to the view ``name`` ends on when no file of the
+    tree is that view: a dangling 6-part template id, which finalize
+    materialises as an external symbol."""
+    return make_symbol_id("blade", f"template:{name}", 0, 0, name, "template")
+
+
+def _tree_file_dst(blade_file: Path, rel_path: str, target: str) -> str | None:
+    """The file id of ``target`` (repo-relative) when that file is in the
+    analysed tree, through the relative-import probe the component analyzers
+    use (``file_reference_dst``), else None."""
+    spec = posixpath.relpath(target, posixpath.dirname(rel_path) or ".")
+    if not spec.startswith("../"):
+        spec = f"./{spec}"
+    return file_reference_dst("blade", blade_file, rel_path, spec)
+
+
+def _view_dst(name: str, blade_file: Path, rel_path: str) -> NodeId:
+    """The node an include of the view ``name`` ends on: the file node of
+    ``resources/views/<name, dots as slashes>.blade.php`` when it is in the
+    tree, else the template stand-in. A package view (``pkg::v``) lives in
+    its package, so it ends on the stand-in (an override published under
+    ``resources/views/vendor/pkg/`` is not looked up)."""
+    found = _tree_file_dst(
+        blade_file, rel_path, f"{_VIEWS_ROOT}/{name.replace('.', '/')}.blade.php")
+    return NodeId(found) if found is not None else _template_stand_in(name)
+
+
 def _make_symbol_id(path: str, line: int, name: str, kind: str) -> NodeId:
     # Through the factory: a quoted name may hold ':' (Laravel's
     # ``package::view``), which the name slot folds to '.' so the id parses
@@ -372,6 +439,24 @@ def analyze_blade(
             if directive.startswith("end") and directive not in _KNOWN:
                 close_block(open_blocks, (_OPAQUE + directive[len("end"):],))
                 continue
+            index = bisect.bisect_right(line_starts, start) - 1
+            line_num = index + 1
+            if directive in _INCLUDES and args is not None:
+                # An include is no symbol and opens no scope: one edge per
+                # view it names, as Twig's ``include`` (WI-tadam).
+                for position in _INCLUDES[directive]:
+                    for view in _view_names(args[position]) if position < len(args) else []:
+                        edges.append(Edge.create(
+                            src=make_file_id("blade", path_str),
+                            dst=_view_dst(view, blade_file, rel_path),
+                            edge_type="includes",
+                            line=line_num,
+                            origin=PASS_ID,
+                            origin_run_id=run.execution_id,
+                            evidence_type="include",
+                            meta={"template": view, "ref_construct": "template"},
+                        ))
+                continue
             if directive not in _NAMED or args is None:
                 continue
             named = _NAME_ARG_RE.fullmatch(args[0])
@@ -382,8 +467,6 @@ def analyze_blade(
                 if directive in ("section", "component"):
                     open_blocks.append((directive, None))
                 continue
-            index = bisect.bisect_right(line_starts, start) - 1
-            line_num = index + 1
             if directive == "extends":
                 # ADR-0027 Cluster E sub-case (b) shape 3 (audit-findings
                 # 0010, WI-kunag): drop the per-extends Symbol and emit a
@@ -394,9 +477,7 @@ def analyze_blade(
                 # registry of layouts at this analyzer scope).
                 edges.append(Edge.create(
                     src=make_file_id("blade", path_str),
-                    dst=make_symbol_id(
-                        "blade", f"template:{name}", 0, 0, name, "template",
-                    ),
+                    dst=_template_stand_in(name),
                     edge_type="extends",
                     line=line_num,
                     origin=PASS_ID,
