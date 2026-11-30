@@ -105,7 +105,10 @@ MATRIX: dict[str, tuple[str, ...]] = {
                "unresolved", "unresolved"),
     "lua": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right", "right",
             "unresolved", "n/a"),
-    "objc": ("?", "?", "?", "?", "unresolved", "unresolved", "no_edge", "?", "unresolved", "n/a"),
+    # WI-juzit: one class in one file is one symbol, so the file's class is no
+    # longer two same-name candidates (every "?" of this row was that).
+    "objc": ("right", "right", "right", "right", "unresolved", "unresolved", "no_edge", "right",
+             "unresolved", "n/a"),
     "perl": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right",
              "right", "unresolved", "right"),
     "php": ("right", "right", "right", "right", "unresolved", "unresolved", "right", "right", "unresolved",

@@ -1205,6 +1205,47 @@ def _receiver_declared_class(
     return property_types.get(f"{enclosing_class}.{name[1:]}")
 
 
+def _objc_merge_class_parts(symbols: list[Symbol]) -> dict[tuple[int, int], Symbol]:
+    """Merge the parts of one class in one file into one symbol (WI-juzit,
+    decision C3), in place; return the merged-away parts' positions, each
+    with the symbol that holds it now.
+
+    Objective-C has one namespace of classes, and the ``@interface``, class
+    extension (``@interface Foo ()``) and ``@implementation`` of ``Foo`` in a
+    file each minted a ``class Foo``: one hashed text, so one pre-split id,
+    told apart only by order. Those parts are exactly the file's class
+    symbols that share a stable id: same name (a named category is
+    ``Foo(Extra)``, and the parts of one category merge apart from the
+    class), same branches, same file. The FIRST part in span order is kept
+    (it holds the group's id, so no id renumbers) with its span; the others'
+    base classes and protocols join its ``meta["base_classes"]``, in order.
+    """
+    groups: dict[Optional[str], list[Symbol]] = {}
+    for sym in symbols:
+        if sym.kind == "class" and sym.stable_id is not None:
+            groups.setdefault(sym.stable_id, []).append(sym)
+    merged: dict[tuple[int, int], Symbol] = {}
+    dropped: set[int] = set()
+    for parts in groups.values():
+        if len(parts) < 2:
+            continue
+        parts.sort(key=lambda p: (p.span.start_line, p.span.start_col) if p.span else (0, 0))
+        kept = parts[0]
+        bases: list[str] = []
+        for part in parts:
+            for base in (part.meta or {}).get("base_classes", []):
+                if base not in bases:
+                    bases.append(base)
+        if bases:
+            kept.meta = {**(kept.meta or {}), "base_classes": bases}
+        for part in parts[1:]:
+            dropped.add(id(part))
+            if part.span is not None:
+                merged[(part.span.start_line, part.span.start_col)] = kept
+    symbols[:] = [s for s in symbols if id(s) not in dropped]
+    return merged
+
+
 def _extract_edges_from_file(
     file_path: Path,
     parser: "tree_sitter.Parser",
@@ -1214,6 +1255,7 @@ def _extract_edges_from_file(
     method_return_types: dict[str, str] | None = None,
     property_types: dict[str, str] | None = None,
     ivar_types: dict[str, str] | None = None,
+    merged_parts: dict[tuple[int, int], Symbol] | None = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
 
@@ -1228,7 +1270,9 @@ def _extract_edges_from_file(
     edges: list[Edge] = []
     rel_path = str(file_path)
     file_id = make_file_id("objc", rel_path)
-    decl_index = symbols_at(analysis.symbols)
+    # A merged-away class part's body still draws its sends from its class
+    # (``_objc_merge_class_parts``).
+    decl_index = {**(merged_parts or {}), **symbols_at(analysis.symbols)}
 
     try:
         source = file_path.read_bytes()
@@ -1650,6 +1694,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         file_analyses: dict[Path, FileAnalysis] = {}
 
+        merged_parts: dict[Path, dict[tuple[int, int], Symbol]] = {}
         for objc_file in all_files:
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
@@ -1660,6 +1705,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             analysis = _extract_symbols_from_file(
                 objc_file, parser, run, repo_rel_path
             )
+            # One class in one file is one symbol (WI-juzit, decision C3).
+            merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
             file_analyses[objc_file] = analysis
             all_symbols.extend(analysis.symbols)
 
@@ -1720,6 +1767,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 method_return_types=_method_return_types,
                 property_types=_property_types,
                 ivar_types=_ivar_types,
+                merged_parts=merged_parts[objc_file],
             )
             all_edges.extend(edges)
 

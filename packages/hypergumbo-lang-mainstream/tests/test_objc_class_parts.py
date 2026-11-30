@@ -49,12 +49,12 @@ def _classes(root: Path, text: str, rel: str = "a.m") -> list:
 
 def test_a_named_category_is_its_own_symbol_with_its_name_hashed(tmp_path: Path) -> None:
     classes = _classes(tmp_path, _CAT)
-    assert [(s.span.start_line, s.name) for s in classes] == [
-        (1, "Foo"), (4, "Foo"), (7, "Foo"), (10, "Foo"),
-    ]
+    # The class extension and the @implementation are one symbol (the merge,
+    # test_objc_class_merge.py); the category's two parts are another.
+    assert [(s.span.start_line, s.name) for s in classes] == [(1, "Foo"), (4, "Foo")]
     cats = [s for s in classes if (s.meta or {}).get("category") == "Extra"]
     plain = [s for s in classes if not (s.meta or {}).get("category")]
-    assert [s.span.start_line for s in cats] == [4, 10]
+    assert [s.span.start_line for s in cats] == [4]
     assert not {s.stable_id for s in cats} & {s.stable_id for s in plain}
 
 
