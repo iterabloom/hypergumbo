@@ -382,7 +382,7 @@ def _tree_file_dst(blade_file: Path, rel_path: str, target: str) -> str | None:
     return file_reference_dst("blade", blade_file, rel_path, spec)
 
 
-def _view_dst(name: str, blade_file: Path, rel_path: str) -> NodeId:
+def _view_dst(name: str, blade_file: Path, rel_path: str) -> str:
     """The node an include of the view ``name`` ends on: the file node of
     ``resources/views/<name, dots as slashes>.blade.php`` when it is in the
     tree, else the template stand-in. A package view (``pkg::v``) lives in
@@ -390,7 +390,7 @@ def _view_dst(name: str, blade_file: Path, rel_path: str) -> NodeId:
     ``resources/views/vendor/pkg/`` is not looked up)."""
     found = _tree_file_dst(
         blade_file, rel_path, f"{_VIEWS_ROOT}/{name.replace('.', '/')}.blade.php")
-    return NodeId(found) if found is not None else _template_stand_in(name)
+    return found if found is not None else _template_stand_in(name)
 
 
 def _component_tags(content: str) -> Iterator[tuple[str, int]]:
@@ -416,7 +416,7 @@ def _studly(segment: str) -> str:
     return "".join(word[:1].upper() + word[1:] for word in re.split(r"[-_]", segment))
 
 
-def _component_dst(name: str, blade_file: Path, rel_path: str) -> tuple[NodeId, bool]:
+def _component_dst(name: str, blade_file: Path, rel_path: str) -> tuple[str, bool]:
     """The node the component tag ``<x-name>`` ends on, and whether it is a
     file of the tree. Laravel looks for the component's class first
     (``app/View/Components/<Studly segments>.php``), then its anonymous view
@@ -432,7 +432,7 @@ def _component_dst(name: str, blade_file: Path, rel_path: str) -> tuple[NodeId, 
     ):
         found = _tree_file_dst(blade_file, rel_path, target)
         if found is not None:
-            return NodeId(found), True
+            return found, True
     return make_symbol_id("blade", f"component:{name}", 0, 0, name, "component"), False
 
 
