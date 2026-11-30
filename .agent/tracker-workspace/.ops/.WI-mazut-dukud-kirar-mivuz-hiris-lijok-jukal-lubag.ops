@@ -1,0 +1,22 @@
+- op: create  # b0e7
+  at: '2026-11-30T14:33:48Z'  # b0e7
+  by: agent  # b0e7
+  actor: jgstern_agent  # b0e7
+  clock: 1  # b0e7
+  nonce: b0e7  # b0e7
+  data:  # b0e7
+    kind: work_item  # b0e7
+    title: "D: a prefix `const` / `immutable` on a member function is not read as a this-qualifier, so d() and const d() tie"  # b0e7
+    status: todo_soft  # b0e7
+    priority: 3  # b0e7
+    parent:  # b0e7
+    tags:  # b0e7
+    - stable_id  # b0e7
+    - v20_residual  # b0e7
+    - v21_residual  # b0e7
+    isbefore: []  # b0e7
+    duplicate_of: []  # b0e7
+    not_duplicate_of: []  # b0e7
+    pr_ref:  # b0e7
+    description: "48c71dd74 reads the this-qualifier only from the postfix position (`int d() const`). D also accepts the prefix form, `const int d()`, which qualifies `this` the same way. Repro (closure/dg/probes/d_resid/c/a.d): `struct S { int d() { return 0; } const int d() { return 0; } }`; `python -m hypergumbo_core run <dir>` gives S.d 561249560e643862 and S.d d8c91a312bc201df, the second an occurrence re-mint of the first (pre-split tie). Expected: two distinct pre-split ids, the const one equal to the postfix `int d() const` value. Seen on a fixture only; not counted on dub. Fixing it changes the hashed input of every prefix-qualified member function: a stable-id bump, owner-ruled. Not checked: `immutable`, `inout`, `shared` in prefix position; `const(int) d()` (a return-type qualifier, which must stay a type)."  # b0e7
+    fields: {}  # b0e7

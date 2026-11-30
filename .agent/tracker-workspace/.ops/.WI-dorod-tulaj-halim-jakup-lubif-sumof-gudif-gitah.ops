@@ -1,0 +1,22 @@
+- op: create  # a10b
+  at: '2026-11-30T14:30:28Z'  # a10b
+  by: agent  # a10b
+  actor: jgstern_agent  # a10b
+  clock: 1  # a10b
+  nonce: a10b  # a10b
+  data:  # a10b
+    kind: work_item  # a10b
+    title: "C++: a local's scope label spells its function's parameter types as written, not through using-declarations"  # a10b
+    status: todo_soft  # a10b
+    priority: 4  # a10b
+    parent:  # a10b
+    tags:  # a10b
+    - cpp  # a10b
+    - stable_id  # a10b
+    - v21_residual  # a10b
+    isbefore: []  # a10b
+    duplicate_of: []  # a10b
+    not_duplicate_of: []  # a10b
+    pr_ref:  # a10b
+    description: "Construct: a declaration local to a C++ function (struct, class, union, enum, dispatch table) whose scope label (`c_family_callable_label`) names the enclosing function with its parameter types. Since 081c8f65f (v21 pull request, WI-korur ruling C10) the function's own id hashes `string` under `using std::string;` as `std::string`, but the label of its locals spells the type as written. Repro (probe/korl): a/a.cpp `#include <string>` / `using std::string;` / `void f(string s) { struct L { int v; }; }` and b/a.cpp `#include <string>` / `void f(std::string s) { struct L { int v; }; }`, each run alone with `python -m hypergumbo_core run <dir> --out x.json` at 576d876dd: f is 46ebfbaa66e747d3 in both, struct L is 485ba2e2fa665e30 vs fa4eaa61d96c4a35 (field L::v differs too). Expected: L has one id in both. Fixing it changes the hashed scope label: a stable-id bump, owner-ruled. Not checked: the count of locals inside functions with using-bound parameter types on the C++ trees."  # a10b
+    fields: {}  # a10b

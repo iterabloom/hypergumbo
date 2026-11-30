@@ -1,0 +1,22 @@
+- op: create  # 6974
+  at: '2026-11-30T14:38:38Z'  # 6974
+  by: agent  # 6974
+  actor: jgstern_agent  # 6974
+  clock: 1  # 6974
+  nonce: '6974'  # 6974
+  data:  # 6974
+    kind: work_item  # 6974
+    title: "Twig: an `if` conditional symbol is named by its condition, so editing the condition moves its own id"  # 6974
+    status: todo_soft  # 6974
+    priority: 4  # 6974
+    parent:  # 6974
+    tags:  # 6974
+    - stable_id  # 6974
+    - analysis_quality  # 6974
+    - v21_residual  # 6974
+    isbefore: []  # 6974
+    duplicate_of: []  # 6974
+    not_duplicate_of: []  # 6974
+    pr_ref:  # 6974
+    description: "Since PR #2473 a Twig `if` / `elseif` / `else` / `for` arm is a scope LABEL by its keyword only, so what an arm declares keeps its id when the condition is edited. The conditional symbol itself is still named by its condition text. Repro (closure re-run at 576d876dd, lab notebook v21_11292026/closure/misc.md finding 3): a template with `{% if user.isAdmin %}...{% endif %}`; `python -m hypergumbo_core run <dir>` names the symbol `if user.isAdmin` (hgstableid21:57be1dfd93d1ef6e); with the condition changed to `user.isOwner` it is `if user.isOwner` (6bedd64d4f77cac3). Every call site inside keeps its id. Expected: decide whether a control-flow symbol is named by keyword (then two `if` in one scope tie and split by occurrence) or stays named by its text (then the spec says so as a stated limit). Either way the Blade and Twig conditionals follow one rule. Renaming changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: `for` loop symbols, and whether any consumer reads these symbols by name. No .twig file is on disk in the 60 measured trees."  # 6974
+    fields: {}  # 6974

@@ -1,0 +1,23 @@
+- op: create  # 65cd
+  at: '2026-11-30T14:33:21Z'  # 65cd
+  by: agent  # 65cd
+  actor: jgstern_agent  # 65cd
+  clock: 1  # 65cd
+  nonce: 65cd  # 65cd
+  data:  # 65cd
+    kind: work_item  # 65cd
+    title: "Swift Vapor: a backquoted sub-builder parameter (`{ \\`r\\` in r.get(...) }`) loses its grouped routes"  # 65cd
+    status: todo_soft  # 65cd
+    priority: 3  # 65cd
+    parent:  # 65cd
+    tags:  # 65cd
+    - swift  # 65cd
+    - frameworks  # 65cd
+    - analysis_quality  # 65cd
+    - v21_residual  # 65cd
+    isbefore: []  # 65cd
+    duplicate_of: []  # 65cd
+    not_duplicate_of: []  # 65cd
+    pr_ref:  # 65cd
+    description: "Construct: a Vapor grouped route builder whose trailing-closure parameter is written with backquotes: `app.group(\"api\") { \\`r\\` in r.get(\"x\") { req in \"x\" } }`. `_swift_lambda_param_name` returns the parameter text raw (`\\`r\\``), while call-site receivers are read unescaped (`r`, since commit 97713bea0), so the route walk does not match `r.get` to the sub-builder. Repro: Package.swift depending on vapor, Sources/App/routes.swift with the code above; CLI run on 576d876dd gives no route node; the same file with `{ r in ... }` gives `GET /api/x`. The base code 1f7bc8914 also gives no route for the backquoted form (the gap predates v21; the swift builder named the reader as not changed). Expected: the parameter name goes through `_swift_name`. Missing routes only: no stable id moves. Seen on a fixture; not counted on vapor or other trees."  # 65cd
+    fields: {}  # 65cd

@@ -1,0 +1,22 @@
+- op: create  # eb6c
+  at: '2026-11-30T14:35:22Z'  # eb6c
+  by: agent  # eb6c
+  actor: jgstern_agent  # eb6c
+  clock: 1  # eb6c
+  nonce: eb6c  # eb6c
+  data:  # eb6c
+    kind: work_item  # eb6c
+    title: "asm: x86inc's cglobal_label and cvisible make no symbol, and call m(func).label forms stay unresolved"  # eb6c
+    status: todo_soft  # eb6c
+    priority: 3  # eb6c
+    parent:  # eb6c
+    tags:  # eb6c
+    - call_graph  # eb6c
+    - analysis_quality  # eb6c
+    - v21_residual  # eb6c
+    isbefore: []  # eb6c
+    duplicate_of: []  # eb6c
+    not_duplicate_of: []  # eb6c
+    pr_ref:  # eb6c
+    description: "Construct: x86inc macros beyond `cglobal` (the owner ruled cglobal only for PR #2473 (the v21 pull request), decision C6): `cglobal_label .name` (x86inc.asm:864-873, exports `current_function.name`), `cvisible name` (823-825, an exported C-visible function), and calls written through a macro, `call m(func).label`. Repro: a NASM file `SECTION .text` / `INIT_XMM sse2` / `cglobal foo, 2` / `nop` / `cglobal_label .entry` / `RET` / `cvisible bar, 1` / `RET`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: one symbol, `foo_sse2` (exported); nothing for `.entry` nor `bar`. The `m(func).label` form was not re-run (the v21 builder's reading). Expected: a symbol for each, exported, owned by the enclosing function where x86inc makes it so; `m(func).label` bound when `m` is a macro the file defines. Seen: ffmpeg libavcodec/x86 (counts not made). Adding symbols adds ids; whether a cglobal_label's owner enters its hash (it would, as local labels do) makes it a stable-id bump, owner-ruled. Not checked: other macro packages (x264, dav1d variants)."  # eb6c
+    fields: {}  # eb6c

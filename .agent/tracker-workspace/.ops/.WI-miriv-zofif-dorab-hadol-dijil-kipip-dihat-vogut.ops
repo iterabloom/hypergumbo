@@ -1,0 +1,23 @@
+- op: create  # ceba
+  at: '2026-11-30T14:36:42Z'  # ceba
+  by: agent  # ceba
+  actor: jgstern_agent  # ceba
+  clock: 1  # ceba
+  nonce: ceba  # ceba
+  data:  # ceba
+    kind: work_item  # ceba
+    title: "121 registry symbol kinds are neither containable nor containers, so their symbols get no `contains` edge"  # ceba
+    status: todo_soft  # ceba
+    priority: 3  # ceba
+    parent:  # ceba
+    tags:  # ceba
+    - containment  # ceba
+    - symbol_kind  # ceba
+    - analysis_quality  # ceba
+    - v21_residual  # ceba
+    isbefore: []  # ceba
+    duplicate_of: []  # ceba
+    not_duplicate_of: []  # ceba
+    pr_ref:  # ceba
+    description: "After PR #2473 (the v21 pull request) added type_alias, typedef and alias to CONTAINABLE_KINDS, `all_symbol_kind_names() - CONTAINABLE_KINDS - CONTAINER_KINDS` still holds 121 kinds (builder's count, printed from the registry). Among them are declaration kinds of the same shape as the ones just added: macro, constant, property, attribute, simple_type, defined_type, generic, modifier, error_set, list, map, operator, procedure, subroutine, mixin, inductive, theorem, table. A symbol of such a kind is an orphan in the containment tree that slice and the sketch structure read. Repro on the v21 branch tip 576d876dd: `python -c \"from hypergumbo_core.symbol_kinds import all_symbol_kind_names; from hypergumbo_core.linkers.containment import CONTAINABLE_KINDS, CONTAINER_KINDS; print(len(all_symbol_kind_names()-CONTAINABLE_KINDS-CONTAINER_KINDS))\"` prints 121. Expected: a decision per kind (containable, container, or deliberately excluded), the general fix, not a list per tree. Adds edges, moves no id: no bump. Not checked: how many such symbols exist on corpus maps."  # ceba
+    fields: {}  # ceba

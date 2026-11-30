@@ -1,0 +1,22 @@
+- op: create  # d628
+  at: '2026-11-30T14:32:23Z'  # d628
+  by: agent  # d628
+  actor: jgstern_agent  # d628
+  clock: 1  # d628
+  nonce: d628  # d628
+  data:  # d628
+    kind: work_item  # d628
+    title: "Python: `*args: *Ts` and `**args: Ts` write the same hashed parameter text, so such a def pair ties"  # d628
+    status: todo_soft  # d628
+    priority: 4  # d628
+    parent:  # d628
+    tags:  # d628
+    - python  # d628
+    - stable_id  # d628
+    - v21_residual  # d628
+    isbefore: []  # d628
+    duplicate_of: []  # d628
+    not_duplicate_of: []  # d628
+    pr_ref:  # d628
+    description: "Construct: a variadic parameter annotated with an unpacked TypeVarTuple (`*args: *Ts`, Python 3.11+). The hashed signature writes it `**$0`, which is also what `**args: Ts` writes, so two defs that differ only so share one stable id. Repro, one file per directory at the same path m.py: `def f[*Ts](*args: *Ts): pass` and `def f[*Ts](**args: Ts): pass`; `python probe.py python <dir>` (analyze_python directly) on 576d876dd gives hgstableid21:5e1daed5a0b52c39 for both; expected two ids. Stated by the python builder in the v21 work (python/RESULTS.md B2, \"stated limit\"); seen on fixtures only, not counted on a corpus (the pair is unusual: `**args: Ts` is not a meaningful annotation). Fixing it changes hashed input of every def with an unpacked star annotation: a stable-id bump, owner-ruled. Not checked: `*args: *tuple[int, ...]`."  # d628
+    fields: {}  # d628

@@ -1,0 +1,22 @@
+- op: create  # df33
+  at: '2026-11-30T14:38:25Z'  # df33
+  by: agent  # df33
+  actor: jgstern_agent  # df33
+  clock: 1  # df33
+  nonce: df33  # df33
+  data:  # df33
+    kind: work_item  # df33
+    title: "dead-code-maybe demoters drop a candidate without reaching it, so what it holds or calls stays a candidate"  # df33
+    status: todo_soft  # df33
+    priority: 3  # df33
+    parent:  # df33
+    tags:  # df33
+    - dead_code  # df33
+    - analysis_quality  # df33
+    - v21_residual  # df33
+    isbefore: []  # df33
+    duplicate_of: []  # df33
+    not_duplicate_of: []  # df33
+    pr_ref:  # df33
+    description: "dead-code-maybe removes some unreached callables from its candidates by demotion (the cross-language demoter, the dispatch-inherited ancestor rule), but a demoted callable is not added to the reachable set, so the functions it calls or holds as values (the value-reference hop added by PR #2473 (the v21 pull request), commit 11b946424) stay candidates. Seen by the v21 core builder (fixture arms on knex, hocuspocus, nest/packages, vite, not re-run by me): of the candidates the value-reference rule added, knex 7 are held by cross-language-demoted holders (`Runner.stream` holds `transform`, listed), and others sit under holders that are unreached for other reasons. Repro: knex (`hypergumbo dead-code-maybe <tree> --input <map>`), `core/reach_of.py` in the v21 notebook shows the walk; observed `transform` listed while `Runner.stream` is demoted. Expected: either a demoted callable seeds the walk as \"maybe reached\", or what it holds is demoted with it, stated in the output contract. Moves no id. Not checked: dispatch-inherited cases counted separately."  # df33
+    fields: {}  # df33

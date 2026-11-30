@@ -27,3 +27,10 @@
   clock: 2  # f2e7
   nonce: f2e7  # f2e7
   message: "Two more languages with the same gap, from batch 5e (PR #2438): OCaml `let open M in ..`, `M.(e)` and an `open` in the middle of a file: 788 opens on vpnkit/src + datakit are in no table (the adapter withholds a bind where such an open stands between the call and a file-local binding, and reports the call with that open's module as qualifier); Elixir `import` / `alias` written inside one function or one module of a file: 58 directives on phoenix/lib + livebook/lib go into the one file table. A binding with a line range would carry all three languages.\n"  # f2e7
+- op: discuss  # e934
+  at: '2026-11-30T14:37:29Z'  # e934
+  by: agent  # e934
+  actor: jgstern_agent  # e934
+  clock: 3  # e934
+  nonce: e934  # e934
+  message: "Elixir is a second language with this limit: import/2 and alias/2 are lexical (\"import/2 is lexical\"; an alias inside `plus/2` does not reach `minus/2`), and the Elixir analyzer applies one file's imports and aliases to every module and function in it (WI-dolut reader, rulings_11292026/dolut/elixir.md 9d and 10a/10b, fixtures fx/lex8, fx/al2, fx/al3: `B.b -> M.f` where Elixir binds ExternalLib.f/1)."  # e934

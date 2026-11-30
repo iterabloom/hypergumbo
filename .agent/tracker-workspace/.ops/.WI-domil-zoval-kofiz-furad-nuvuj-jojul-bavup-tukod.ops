@@ -1,0 +1,22 @@
+- op: create  # 62eb
+  at: '2026-11-30T14:35:42Z'  # 62eb
+  by: agent  # 62eb
+  actor: jgstern_agent  # 62eb
+  clock: 1  # 62eb
+  nonce: 62eb  # 62eb
+  data:  # 62eb
+    kind: work_item  # 62eb
+    title: "Julia: a `>:` lower-bound type parameter hashes apart through an import (Vector{>:T} vs Vector{>:Foo.T})"  # 62eb
+    status: todo_soft  # 62eb
+    priority: 3  # 62eb
+    parent:  # 62eb
+    tags:  # 62eb
+    - stable_id  # 62eb
+    - analysis_quality  # 62eb
+    - v21_residual  # 62eb
+    isbefore: []  # 62eb
+    duplicate_of: []  # 62eb
+    not_duplicate_of: []  # 62eb
+    pr_ref:  # 62eb
+    description: "Construct: a Julia parameter type with a lower bound, `f(x::Vector{>:T})` under `import Foo: T`, against the same function written `Vector{>:Foo.T}`. PR #2473 (the v21 pull request) folds the `<:` form (`_julia_canonical_type` spaces `<:` before `canonical_type_names`, because the shared chain regex never reads a name right after `:`); `>:` has the same hole and is not handled. Repro: two roots, each with m.jl = `module M` / `import Foo: T` / `f(x::Vector{>:T}) = 1` / `end`, the second with `>:Foo.T`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: f = hgstableid21:feb67bb7bccd8d4d vs 3ab5188ea1d08483. Control with `<:`: both 9565cda4b6fba365. Expected: one id. Seen: probe fixture only. Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: `>:` in struct field types and in where-clauses."  # 62eb
+    fields: {}  # 62eb

@@ -1,0 +1,21 @@
+- op: create  # a5ce
+  at: '2026-11-30T14:35:36Z'  # a5ce
+  by: agent  # a5ce
+  actor: jgstern_agent  # a5ce
+  clock: 1  # a5ce
+  nonce: a5ce  # a5ce
+  data:  # a5ce
+    kind: work_item  # a5ce
+    title: "Julia: primitive type declarations emit no symbol"  # a5ce
+    status: todo_soft  # a5ce
+    priority: 3  # a5ce
+    parent:  # a5ce
+    tags:  # a5ce
+    - analysis_quality  # a5ce
+    - v21_residual  # a5ce
+    isbefore: []  # a5ce
+    duplicate_of: []  # a5ce
+    not_duplicate_of: []  # a5ce
+    pr_ref:  # a5ce
+    description: "Construct: Julia `primitive type Word24 24 end` and `primitive type W8 <: Integer 8 end`. The analyzer has branches for struct and abstract type heads and none for primitive types, so no symbol is emitted. Repro: `module M` / `primitive type Word24 24 end` / `primitive type W8 <: Integer 8 end` / `end`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: only module M is a symbol. Expected: a type symbol (kind as for abstract types) named Word24, contained by M. Seen by PR #2473 (the v21 pull request)'s builder while fixing parametric structs (WI-rivin part 4); probe fixture only, no Julia repository on this machine. Adding it adds ids and moves none. Not checked: primitive types used as parameter types in hashed signatures (a type the file declares may then canonicalise differently: if so, a stable-id bump, owner-ruled)."  # a5ce
+    fields: {}  # a5ce

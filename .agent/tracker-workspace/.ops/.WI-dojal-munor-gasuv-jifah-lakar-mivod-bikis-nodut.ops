@@ -1,0 +1,22 @@
+- op: create  # 140e
+  at: '2026-11-30T14:30:54Z'  # 140e
+  by: agent  # 140e
+  actor: jgstern_agent  # 140e
+  clock: 1  # 140e
+  nonce: 140e  # 140e
+  data:  # 140e
+    kind: work_item  # 140e
+    title: "C++: a `std::X` attribute reference and a call to `X` are two external nodes (`std::string`)"  # 140e
+    status: todo_soft  # 140e
+    priority: 4  # 140e
+    parent:  # 140e
+    tags:  # 140e
+    - cpp  # 140e
+    - identity  # 140e
+    - v21_residual  # 140e
+    isbefore: []  # 140e
+    duplicate_of: []  # 140e
+    not_duplicate_of: []  # 140e
+    pr_ref:  # 140e
+    description: "Construct: one external name reached both by a `module_attr_ref` edge (`std::string` as a qualified reference) and by calls or instantiations. Since f9acecdb9 (v21 pull request) a dangling id reached by a non-call reference keeps its module in the key by design, so `std::string` stays `cpp:std:0-0:string:external_symbol` while the calls reach `cpp:external:0-0:string:external_symbol`. Repro: `python -m hypergumbo_core run ~/curriculum_repos/libzmq/src --out m.json` at 576d876dd, list c/cpp external_symbol nodes by (language, name): `string` and `timeout` have one node of each kind (closure/cfam/tools/mujov.py). Seen on every C++ map of the final arm (binaryen also `vector`, rocksdb `value`, zstd `uint8_t`). This is outside INV-mujov's statement (the node does not depend on the include set) but inside its first sentence (\"the same external target has one id\"). Asked: decide whether a qualified attribute reference and a call to the same name are one target. Merging them changes external stable ids: a stable-id bump, owner-ruled. Not checked: whether the call and the attribute name the same entity in each case (a `string` call can be a project function)."  # 140e
+    fields: {}  # 140e

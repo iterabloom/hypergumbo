@@ -1,0 +1,22 @@
+- op: create  # 81ee
+  at: '2026-11-30T14:31:50Z'  # 81ee
+  by: agent  # 81ee
+  actor: jgstern_agent  # 81ee
+  clock: 1  # 81ee
+  nonce: 81ee  # 81ee
+  data:  # 81ee
+    kind: work_item  # 81ee
+    title: "scala: a backquoted name keeps its backticks in the symbol name (A.`my method`)"  # 81ee
+    status: todo_soft  # 81ee
+    priority: 3  # 81ee
+    parent:  # 81ee
+    tags:  # 81ee
+    - scala  # 81ee
+    - analysis_quality  # 81ee
+    - v21_residual  # 81ee
+    isbefore: []  # 81ee
+    duplicate_of: []  # 81ee
+    not_duplicate_of: []  # 81ee
+    pr_ref:  # 81ee
+    description: "A Scala identifier written in backquotes (`` def `my method`(x: Int) ``, also used to name a keyword such as `` `type` ``) is emitted with the backticks: name ``A.`my method` `` (gs/fixtures/WI-zumob_b4/a.scala line 7, `python probe.py scala <dir>` on 576d876dd). The compiler's name is `my method`; the backticks are quoting, not part of the name, so a consumer comparing names with other tools (SCIP, a compiler's symbol table) does not match it. Expected: the name without backticks, as WI-balib asks for Swift. Not counted on a corpus; not checked how calls to such names bind today. The name is hashed, so a fix changes a stable-id hash input: a stable-id bump, owner-ruled."  # 81ee
+    fields: {}  # 81ee

@@ -19,3 +19,10 @@
     pr_ref:  # 25d5
     description: "Repro (dev 77cca016e9): public @interface Tag { String value(); class Nested { void run() {} } } -> symbols Nested and Nested.run only: no Tag symbol, no Tag.value element, and Nested is not Tag.Nested. Consequence: annotation types are invisible to search/explain/dead-code, and a nested type's id can collide with a same-named top-level type. Found while fixing WI-fimim (PR #2091), whose export rule already treats annotation_type_body members as public."  # 25d5
     fields: {}  # 25d5
+- op: discuss  # b6e2
+  at: '2026-11-30T14:31:09Z'  # b6e2
+  by: agent  # b6e2
+  actor: jgstern_agent  # b6e2
+  clock: 2  # b6e2
+  nonce: b6e2  # b6e2
+  message: "PR #2473 (the v21 pull request) (commit 7958ff3e9) makes the annotation type and its elements symbols (`Tag`, `Tag.value`), which is this item's first half. Its second half stays, re-run on 576d876dd (fixture closure/jvm/fx/anno): a class or enum nested in an annotation type is named without it (`Nested`, `E`, not `Tag.Nested`), a constant of a top-level annotation type (`int X = 1;`) emits no symbol, and a constant of an annotation type nested in class `Outer` is named `Outer.Y`, not `Outer.In.Y`. Fixing it renames existing symbols, so it changes a stable-id hash input: a stable-id bump, owner-ruled."  # b6e2

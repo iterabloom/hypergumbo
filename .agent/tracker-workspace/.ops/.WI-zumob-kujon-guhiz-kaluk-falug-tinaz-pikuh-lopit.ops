@@ -27,3 +27,18 @@
   clock: 2  # 7ba2
   nonce: 7ba2  # 7ba2
   message: "RE-RUN 2026-11-24 on dev fc8c8cb19: both probes reproduce as filed (Scala: two A.this constructors, which also tie in the stable id; body = true / = 1 emits nothing; Ruby class Foo :: Bar is class Foo). One NOT CHECKED line answered: module Baz :: Qux has the same defect (emitted as module Baz, its method Baz.k)."  # 7ba2
+- op: discuss  # 44db
+  at: '2026-11-30T14:38:50Z'  # 44db
+  by: agent  # 44db
+  actor: jgstern_agent  # 44db
+  clock: 3  # 44db
+  nonce: 44db  # 44db
+  message: "PR #2473 (the v21 pull request) built both parts of this item (commit e68057e56). A Scala `def` with a symbolic name is emitted under that name, in classes, traits, objects and extensions (`A.&&`, `A.+:`, `A.unary_!`, `T.<=`, `O.++`, `Ops.+++`), and a body `= this` no longer makes it a constructor; Ruby `class Foo :: Bar` and `module A :: B :: C` are named `Foo::Bar` and `A::B::C`, and their methods carry that owner. Re-run on 576d876dd with the builder's fixture and the item's own three probes (v19 residuals/probes mixed and mixed2): every symbolic def is named, one real `A.this` constructor is left, and the Ruby classes read `Foo::Bar` and `Foo::Baz`. Builder's arms, not re-run: cats core 86 methods added, 0 ids moved at unchanged positions; scala3 library 912 added and 4 misnamed constructors gone; whisper's Ruby 0 differences. Not checked: whether any corpus Ruby file writes `::` with spaces. Residuals (new items): Scala infix operator calls make no call edge (cats core dead-code candidates rose by 93); Scala backquoted names keep their backticks; Ruby `class A :: B < Base` loses its superclass. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-vujaj-dudub-jabaz-pusop-najup-kotun-nihav-dofud (scala: an infix operator call (`x +++ y`) makes no calls edge, so operator methods read as dead code); WI-bufof-bahak-gosal-vipad-badij-kapab-nipam-tujug (scala: a backquoted name keeps its backticks in the symbol name (A.`my method`)); WI-ronat-gutog-pitov-mizom-kosas-zalor-luzab-lofib (ruby: `class Lone :: Path < Base` loses its superclass, while `class Two::Path < Base` keeps it)."  # 44db
+- op: update  # b6b2
+  at: '2026-11-30T14:38:51Z'  # b6b2
+  by: agent  # b6b2
+  actor: jgstern_agent  # b6b2
+  clock: 4  # b6b2
+  nonce: b6b2  # b6b2
+  set:  # b6b2
+    status: done  # b6b2

@@ -1,0 +1,23 @@
+- op: create  # 933c
+  at: '2026-11-30T14:30:41Z'  # 933c
+  by: agent  # 933c
+  actor: jgstern_agent  # 933c
+  clock: 1  # 933c
+  nonce: 933c  # 933c
+  data:  # 933c
+    kind: work_item  # 933c
+    title: "OWNER DECISION: one edge or two when a C/C++ caller reaches an external under two include sets"  # 933c
+    status: needs_human_review  # 933c
+    priority: 3  # 933c
+    parent:  # 933c
+    tags:  # 933c
+    - cpp  # 933c
+    - identity  # 933c
+    - io_boundary  # 933c
+    - v21_residual  # 933c
+    isbefore: []  # 933c
+    duplicate_of: []  # 933c
+    not_duplicate_of: []  # 933c
+    pr_ref:  # 933c
+    description: "OWNER DECISION. Construct: one C or C++ caller reaches one external name twice, once from a call whose dst_ref states one include set and once from another (or from a method call with no stated module, often already superseded by a linker edge). Since f9acecdb9 (v21 pull request, INV-mujov ruling C4) both reach the one node `cpp:external:0-0:<name>`; `apply_external_id_remap` keeps two edge records with one `edge_key` instead of folding them, so neither site's dst_ref, call_construct or superseded_by is lost. The spec says so since the bump commit (edge_key section: \"Two records can share one edge_key\"). Measured (arms/final2_dups.txt, 60 trees): 297 pairs, 0 before: rocksdb db 159, binaryen 111, pytorch's CUDA tree 14, libzmq 6, sherpa csrc 4, zstd 2, meson's C++ 1 (gmocktest.cc:24 `getValue()` with a module-set dst_ref and :26 `mock.getValue()` with none). Re-run at 576d876dd: libzmq src 5. Options: keep two records (today); or one edge with a per-site dst_ref list, a rule that does not exist today. No validator objects. Not checked: consumers that key by edge_key outside the four the builder compared."  # 933c
+    fields: {}  # 933c

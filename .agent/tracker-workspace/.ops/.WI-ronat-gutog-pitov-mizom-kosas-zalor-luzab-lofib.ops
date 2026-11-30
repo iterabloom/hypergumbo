@@ -1,0 +1,22 @@
+- op: create  # 6865
+  at: '2026-11-30T14:31:56Z'  # 6865
+  by: agent  # 6865
+  actor: jgstern_agent  # 6865
+  clock: 1  # 6865
+  nonce: '6865'  # 6865
+  data:  # 6865
+    kind: work_item  # 6865
+    title: "ruby: `class Lone :: Path < Base` loses its superclass, while `class Two::Path < Base` keeps it"  # 6865
+    status: todo_soft  # 6865
+    priority: 3  # 6865
+    parent:  # 6865
+    tags:  # 6865
+    - ruby  # 6865
+    - analysis_quality  # 6865
+    - v21_residual  # 6865
+    isbefore: []  # 6865
+    duplicate_of: []  # 6865
+    not_duplicate_of: []  # 6865
+    pr_ref:  # 6865
+    description: "Since PR #2473 (the v21 pull request) (commit e68057e56) a spaced class path `class Lone :: Path` is named `Lone::Path`, but tree-sitter-ruby reads `:: Path < Base` as an expression in the class body, so the superclass is not recorded. Repro (closure/jvm/fx/rbsup/c.rb, `analyze_ruby` on 576d876dd): `class Lone :: Path < Base; def m; end; end` gives `Lone::Path` with `meta['base_classes']` None; `class Two::Path < Base` gives `['Base']`. Expected: `['Base']` for both, read from the same line's bytes as the name tail is. No corpus file with this spelling was found by the builder (whisper's Ruby: 0); not counted elsewhere. Adding the superclass adds an extends edge and changes no stable-id hash input (not checked whether Ruby hashes base classes)."  # 6865
+    fields: {}  # 6865

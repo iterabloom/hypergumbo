@@ -48,3 +48,18 @@
   clock: 5  # 5da6
   nonce: 5da6  # 5da6
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C3 = one symbol per class (its @interface, class extension and @implementation in one file merge); a named category keeps its own symbol with the category name hashed."  # 5da6
+- op: discuss  # 7a36
+  at: '2026-11-30T14:38:45Z'  # 7a36
+  by: agent  # 7a36
+  actor: jgstern_agent  # 7a36
+  clock: 6  # 7a36
+  nonce: 7a36  # 7a36
+  message: "PR #2473 (the v21 pull request) builds the owner's ruling C3 in three commits: 4ccfa8667 hashes a named category's name (the symbol stays named Foo, meta.category carries the name), b4b60e775 merges the @interface, class extension and @implementation of one class in one file into the first part, which keeps its stable id, and a14fe5f75 keeps the members of a merged-away part inside their class. Re-run at 576d876dd: the merge fixture gives one Foo with base classes NSObject, P and Q and the stable id a lone @interface Foo has, plus one Foo(Extra) category symbol; the containment fixture puts every method under its class or category and none under the file. On ReactiveObjC (the item's tree): 0 extra class symbols per file and category, 0 class stable ids shared, 0 class tie groups, 0 methods contained only by their file. The closed guard part still holds: both arms of the 11-01 fixture resolve User.go to Base.frob. Parts in different files (RACSignal.h and RACSignal.m) stay two symbols, as the ruling covers one file. Not checked: SDWebImage and ResearchKit; CocoaLumberjack (26 methods contained only by their file before and after, builder's arm). An ObjC @property is hidden in the default view by the noise filter (WI-tisom), so the fixture's Foo.p shows only with --include-docs. Residuals: method declaration and definition in one file tie (WI-guguj); a trailing attribute macro in selector names; class and instance methods of one selector tie. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-tagan-pijig-lisaz-kajis-sivih-fogak-vudat-kojis (ObjC: a trailing attribute macro on a method declaration is read into the selector name (91 on ReactiveObjC)); WI-zipol-losar-vivuk-jurik-fapop-vokok-nahad-zilar (ObjC: a class method and an instance method with one selector share a pre-split stable id)."  # 7a36
+- op: update  # bca9
+  at: '2026-11-30T14:38:45Z'  # bca9
+  by: agent  # bca9
+  actor: jgstern_agent  # bca9
+  clock: 7  # bca9
+  nonce: bca9  # bca9
+  set:  # bca9
+    status: done  # bca9

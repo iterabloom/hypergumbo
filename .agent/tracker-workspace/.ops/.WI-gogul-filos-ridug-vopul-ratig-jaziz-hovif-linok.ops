@@ -1,0 +1,22 @@
+- op: create  # 83a0
+  at: '2026-11-30T14:38:04Z'  # 83a0
+  by: agent  # 83a0
+  actor: jgstern_agent  # 83a0
+  clock: 1  # 83a0
+  nonce: 83a0  # 83a0
+  data:  # 83a0
+    kind: work_item  # 83a0
+    title: "Astro frontmatter function declarations are not emitted (only variables and imports are)"  # 83a0
+    status: todo_soft  # 83a0
+    priority: 3  # 83a0
+    parent:  # 83a0
+    tags:  # 83a0
+    - emission_parity  # 83a0
+    - analysis_quality  # 83a0
+    - v21_residual  # 83a0
+    isbefore: []  # 83a0
+    duplicate_of: []  # 83a0
+    not_duplicate_of: []  # 83a0
+    pr_ref:  # 83a0
+    description: "The Astro analyzer's frontmatter pass extracts imports and const/let/var declarations; a `function` declared in the frontmatter produces no symbol, so calls to it from the template or from other frontmatter functions have nothing to land on. Repro on the v21 branch tip 576d876dd with `analyze_astro` called directly: `---` / `const a = 1;` / `function f() {}` / `function g() { return f(); }` / `---` / `<div>{a}</div>` gives one symbol `2-2:a:variable` and no f or g. Expected: function symbols for f and g and a calls edge g -> f (the JavaScript analyzer emits them for the same text in a .js file). Seen on a fixture (the twins builder's probe and this re-run); corpus counts not measured. Adds nodes, moves no existing id: no bump. Not checked: arrow functions bound to const in frontmatter (they are variables today), dead-code effect on Astro trees."  # 83a0
+    fields: {}  # 83a0

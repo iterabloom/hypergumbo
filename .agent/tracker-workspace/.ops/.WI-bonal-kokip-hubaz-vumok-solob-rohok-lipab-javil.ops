@@ -1,0 +1,22 @@
+- op: create  # a465
+  at: '2026-11-30T14:34:41Z'  # a465
+  by: agent  # a465
+  actor: jgstern_agent  # a465
+  clock: 1  # a465
+  nonce: a465  # a465
+  data:  # a465
+    kind: work_item  # a465
+    title: "dart: a static field of an extension type or an unnamed extension emits no symbol"  # a465
+    status: todo_soft  # a465
+    priority: 3  # a465
+    parent:  # a465
+    tags:  # a465
+    - dart  # a465
+    - analysis_quality  # a465
+    - v21_residual  # a465
+    isbefore: []  # a465
+    duplicate_of: []  # a465
+    not_duplicate_of: []  # a465
+    pr_ref:  # a465
+    description: "15cb70c10 gave extension types and unnamed extensions an owner label for methods, but the field owner lookup (`_dart_type_owner`) still omits them, so a static field declared there emits nothing (the path marked `# pragma: no cover` as always under a type declaration is reachable). Repro (closure/dg/probes/dart_rest/a/a.dart): `extension type Id(int v) { static int count = 0; }` and `extension on String { static int hits = 0; }`; `python -m hypergumbo_core run <dir>` emits neither Id.count nor String.hits. Expected: kind field named after the same owner label the methods use. Source: the gpdr builder's B4 residual, confirmed here; no Dart tree on disk has the construct. New nodes only: no existing hash input changes. Not checked: static fields of named extensions, the extension type's representation field `v`."  # a465
+    fields: {}  # a465

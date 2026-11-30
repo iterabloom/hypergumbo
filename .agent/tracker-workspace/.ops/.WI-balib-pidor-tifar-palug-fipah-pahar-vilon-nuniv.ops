@@ -18,3 +18,18 @@
     pr_ref:  # 015a
     description: "Swift: backtick-escaped names keep their backticks, so calls do not bind to them.\n\nREPRO: struct S { func `default`() {}; func run() { self.default(); self.`default`() } } - both calls go to stand-ins instead of S.default. A raw identifier containing a dot is emitted with the dot (`a.b`); downstream effect not checked. Found by PR 3 agent 6 (stable-id v16 branch, 2026-11-19) while sweeping Swift name extraction for WI-jujog: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent6/RESULTS.md."  # 015a
     fields: {}  # 015a
+- op: discuss  # 1136
+  at: '2026-11-30T14:38:55Z'  # 1136
+  by: agent  # 1136
+  actor: jgstern_agent  # 1136
+  clock: 2  # 1136
+  nonce: '1136'  # 1136
+  message: "Closed by PR #2473 (the v21 pull request). Commit 97713bea0 reads every Swift name through one unescaping reader, so `func \\`default\\`()` is named S.default and both `self.default()` and `self.\\`default\\`()` bind to it; 597ade76b takes the backquotes out of the hashed name too, so quoting a name that needs no quotes moves no id. A raw identifier that needs its backquotes (`a.b`, `1st`) keeps them, so it cannot be read as a dotted path. Re-run on the branch tip 576d876dd, CLI run on the fixture WI-balib_call: S.caller binds S.default at 0.9 (own_type) and the plain-spelled stand-in is superseded; `let \\`foo\\` = Foo(); foo.run()` binds Foo.run; a member of struct \\`Type\\` binds Type.m; `L(default: 1)` lands on the first L.init. analyze_swift on the quoted and plain trees of WI-balib_name gives the same id for all eleven symbols. The builder's four-tree figures (57 ids moved, the exact set that held a backquote) were not re-run. Not checked: the downstream effect of a raw identifier with a dot. Residuals filed: `a b` and a_b share a name and id; backquoted type texts; Vapor sub-builder names. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-mafum-disih-mitoj-zofof-hahid-bohos-mudib-dabis (Swift: a raw identifier with a space (`func \\`a b\\`()`) is named and hashed like `a_b`, so the two tie); WI-baziv-nopuh-vogob-rovih-sumim-vatub-zafij-jonod (Swift: a backquoted type annotation (`x: \\`Type\\``) is hashed and typed as written: id moves, calls unbound); WI-maniv-polib-mikil-fohuv-hobap-zagir-tabub-rodib (Swift Vapor: a backquoted sub-builder parameter (`{ \\`r\\` in r.get(...) }`) loses its grouped routes)."  # 1136
+- op: update  # 9c08
+  at: '2026-11-30T14:38:55Z'  # 9c08
+  by: agent  # 9c08
+  actor: jgstern_agent  # 9c08
+  clock: 3  # 9c08
+  nonce: 9c08  # 9c08
+  set:  # 9c08
+    status: done  # 9c08

@@ -1,0 +1,22 @@
+- op: create  # b3df
+  at: '2026-11-30T14:34:47Z'  # b3df
+  by: agent  # b3df
+  actor: jgstern_agent  # b3df
+  clock: 1  # b3df
+  nonce: b3df  # b3df
+  data:  # b3df
+    kind: work_item  # b3df
+    title: "dart: an unnamed extension's owner label hashes its type-parameter names, so renaming T moves its methods' ids"  # b3df
+    status: todo_soft  # b3df
+    priority: 4  # b3df
+    parent:  # b3df
+    tags:  # b3df
+    - dart  # b3df
+    - stable_id  # b3df
+    - v21_residual  # b3df
+    isbefore: []  # b3df
+    duplicate_of: []  # b3df
+    not_duplicate_of: []  # b3df
+    pr_ref:  # b3df
+    description: "15cb70c10 labels a member of an unnamed extension with the extended type's text, type parameters included as written. Repro (closure/dg/probes/dart_rest a and b): `extension<T> on Map<String, T> { int ext() => 3; }` gives Map<String, T>.ext 90cae951a97db207; the same with `<U>` gives Map<String, U>.ext e2942a10f356c781. Command: `python -m hypergumbo_core run <dir>`. Expected: one id (type parameters by position, as the spec renames them in signatures). The gpdr builder chose the spelling and flagged it to the owner (STATUS.md, \"SPELLING CHOICES\"); no ruling is recorded. No Dart tree on disk has an unnamed extension, so the count is 0 there. Fixing it changes the hashed name of every member of a generic unnamed extension: a stable-id bump, owner-ruled. Not checked: bounds (`<T extends num>`)."  # b3df
+    fields: {}  # b3df

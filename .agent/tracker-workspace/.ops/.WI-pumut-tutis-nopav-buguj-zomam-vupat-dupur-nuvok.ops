@@ -25,3 +25,18 @@
   clock: 2  # 716d
   nonce: 716d  # 716d
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: in v21: TypeScript type parameters are hashed by position with their bounds."  # 716d
+- op: discuss  # f0e8
+  at: '2026-11-30T14:38:54Z'  # f0e8
+  by: agent  # f0e8
+  actor: jgstern_agent  # f0e8
+  clock: 3  # f0e8
+  nonce: f0e8  # f0e8
+  message: "Closed by PR #2473 (the v21 pull request). Commit a4830c558 hashes a TypeScript callable's and an interface method's type-parameter clause by position with its bounds, the rule the six other languages took in v16, and c0e54d943 hashes a type parameter's default as its presence only (`<K = string>` and `<K = number>` alike, `<K>` apart), following the v19 ruling for value parameters; da21daa56 restates the spec. Re-run on the branch tip 576d876dd with analyze_javascript on the fixture: the two interface overloads `f<T extends string>` and `f<T extends number>` now have two ids (one before); renaming T to U in an interface method, a function and a class method moves no id (each moved before); the non-generic controls keep their ids. The default rule gives `q<K = string>` and `q<K = number>` one id and `q<K>` another. The builder's tree figures (nest/packages 478 ids moved inside generic callables, vite 88, hocuspocus 6, tie groups unchanged) were not re-run. Not checked: a function type's own type parameters on a real tree beyond the builder's one nest case. Residuals: none. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # f0e8
+- op: update  # a75a
+  at: '2026-11-30T14:38:54Z'  # a75a
+  by: agent  # a75a
+  actor: jgstern_agent  # a75a
+  clock: 4  # a75a
+  nonce: a75a  # a75a
+  set:  # a75a
+    status: done  # a75a

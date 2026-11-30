@@ -1,0 +1,23 @@
+- op: create  # 8628
+  at: '2026-11-30T14:36:02Z'  # 8628
+  by: agent  # 8628
+  actor: jgstern_agent  # 8628
+  clock: 1  # 8628
+  nonce: '8628'  # 8628
+  data:  # 8628
+    kind: work_item  # 8628
+    title: "get_language reads `.lagda.md` (Agda literate) as markdown; `.blade.php` is the only compound extension"  # 8628
+    status: todo_soft  # 8628
+    priority: 4  # 8628
+    parent:  # 8628
+    tags:  # 8628
+    - taxonomy  # 8628
+    - agda  # 8628
+    - analysis_quality  # 8628
+    - v21_residual  # 8628
+    isbefore: []  # 8628
+    duplicate_of: []  # 8628
+    not_duplicate_of: []  # 8628
+    pr_ref:  # 8628
+    description: "taxonomy.get_language reads the last suffix, with one compound exception: `_COMPOUND_EXTENSIONS = (\".blade.php\",)` (v21 pull request, commit 70817635e). The agda LanguageSpec lists `*.lagda.md`, but get_language(Path(\"a.lagda.md\")) returns markdown, so such a file is analyzed as documentation. Adding `.lagda.md` to the compound list flips its role from DOCUMENTATION to ANALYZABLE, which is why the builder did not generalize the tuple. Repro: `python -c \"from pathlib import Path; from hypergumbo_core.taxonomy import get_language; print(get_language(Path('a.lagda.md')))\"`; observed markdown (the builder's taxonomy test pins it); expected agda. Seen: 0 such files under curriculum_repos, whole_bunch_of_repos, repos, optattest_repos (ALL_REPOS not searched). A fix moves the file node from the markdown slot to the agda slot: a stable-id bump, owner-ruled. Not checked: other multi-suffix extensions any LanguageSpec lists (.html.erb, .spec.ts were named in WI-luroj and not enumerated)."  # 8628
+    fields: {}  # 8628

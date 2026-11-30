@@ -19,3 +19,10 @@
     pr_ref:  # 078f
     description: "WHAT. docs/audits/0028 (PR #2329) measured the 28 deleted route rows as 61 forms. Three are detected WRONGLY, not just missed:\n- fastify .route({method, url, handler}): only the path key is read, so the route is recorded as GET / (js_ts _extract_hapi_usage_contexts).\n- Go gorilla HandleFunc(...).Methods(\"GET\"): the chained .Methods is not read; the method is recorded ANY. microservices-demo frontend: 14 routes, 12 with .Methods, all 14 recorded ANY. PathPrefix(p).Subrouter(): the prefix is dropped.\n- Solid <Route path component>: a client-side route, labelled \"HTTP GET\".\n\nASK. Read url as well as path; read the chained .Methods and subrouter prefixes; give a client-side router's routes their own label or kind.\n\nFound during PR #2329 (2026-11-22). Evidence: ~/hypergumbo_lab_notebook/three_pr_plan_11222026/pr2/RESULTS.md and RESIDUALS_TO_FILE.md."  # 078f
     fields: {}  # 078f
+- op: discuss  # 3202
+  at: '2026-11-30T14:32:55Z'  # 3202
+  by: agent  # 3202
+  actor: jgstern_agent  # 3202
+  clock: 2  # 3202
+  nonce: '3202'  # 3202
+  message: "Re-run 2026-11-30 on the v21 branch tip 576d876dd (CLI run, fixture closure/pjs/rs/fr): `fastify.route({ method: 'POST', url: '/a', handler })` and `fastify.route({ method: 'GET', url: '/ws2', websocket: true, handler, wsHandler })` produce no route marker at all (not GET /); the handlers are now key-function symbols (`handler`, `wsHandler`, commit 7799d3777). When the `.route` form is read, read `websocket: true` into route_protocol as the shorthand form does since commit 7b4886ad5 (WI-rikum part 1), and the @fastify/websocket `wsHandler` option as the websocket handler."  # 3202

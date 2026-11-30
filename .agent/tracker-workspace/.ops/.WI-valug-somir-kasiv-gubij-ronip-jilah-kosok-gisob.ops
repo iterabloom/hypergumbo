@@ -1,0 +1,23 @@
+- op: create  # fccf
+  at: '2026-11-30T14:33:02Z'  # fccf
+  by: agent  # fccf
+  actor: jgstern_agent  # fccf
+  clock: 1  # fccf
+  nonce: fccf  # fccf
+  data:  # fccf
+    kind: work_item  # fccf
+    title: "JS/TS: an object-literal key function is marked exported when the file exports its short name"  # fccf
+    status: todo_soft  # fccf
+    priority: 3  # fccf
+    parent:  # fccf
+    tags:  # fccf
+    - javascript  # fccf
+    - typescript  # fccf
+    - analysis_quality  # fccf
+    - v21_residual  # fccf
+    isbefore: []  # fccf
+    duplicate_of: []  # fccf
+    not_duplicate_of: []  # fccf
+    pr_ref:  # fccf
+    description: "Construct: a file that exports a name and also holds an object literal with a function under the same key: `export function k() { return 1 }` and `const o = { k: function () { return 2 } }`. `_mark_exported_symbols` matches by short name, so the key function o.k (a symbol since PR #2473 (the v21 pull request), commit 7799d3777) is marked exported too; the same was already true of shorthand methods (`{ k() {} }`). Repro on 576d876dd: analyze_javascript on that file gives `function k` line 1 is_exported True and `function k` line 2 is_exported True; expected False for line 2 (a CommonJS `module.exports = { k: function }` object is exported by position, which commit 7799d3777 already does). Effect: an exported flag hides the key function from dead-code-maybe and any consumer that treats exported symbols as entry points. Reported by the jsts builder (RESULTS R6); seen on a fixture, not counted on a corpus. Not a stable-id input. Not checked: TypeScript namespaces."  # fccf
+    fields: {}  # fccf

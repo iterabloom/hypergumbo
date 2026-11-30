@@ -21,3 +21,18 @@
     pr_ref:  # 6f2c
     description: "WHAT\nCUDA: a macro call inside a function body is emitted as a function whose \"signature\" holds the rest of the body. pytorch aten/src/ATen/native/cuda/Indexing.cu lines 1227, 1402 and 1639: three function symbols named SMALL_INDEX, each with a signature of about a hundred source lines. Since PR #2370 the misparsed \"parameter\" also carries a declarator of 740 to 1,465 characters of body text, which is hashed: the symbol's stable id now moves when that body text changes.\n\nREPRO\npython -m hypergumbo_core run on pytorch/aten/src/ATen/native/cuda, nodes named SMALL_INDEX (seen 2026-11-24 on dev fc8c8cb19 and after PR #2370; cfamily/RESULTS.md).\n\nASKED\nEmit no symbol for it (WI-tikop's rule: a definition whose name comes from an unexpandable macro mints no symbol; this shape escapes it). Related: WI-virir form 3 (the zstd macro misparse sharing a node id).\n\nFound 2026-11-24 while building PR #2370 (stable-id v20). Detail: ~/hypergumbo_lab_notebook/v20_11242026/STATUS.md and the package RESULTS.md named above."  # 6f2c
     fields: {}  # 6f2c
+- op: discuss  # 2d0d
+  at: '2026-11-30T14:38:46Z'  # 2d0d
+  by: agent  # 2d0d
+  actor: jgstern_agent  # 2d0d
+  clock: 2  # 2d0d
+  nonce: 2d0d  # 2d0d
+  message: "PR #2473 (the v21 pull request) adds one shared test of the C-family analyzers (commit f8902a864, analyze/c_family.py): a parameter list whose parse holds an error with a literal inside is a macro's argument list, not parameters. The CUDA analyzer (commit f4c90bc78) mints no function for such a definition. Re-run at 576d876dd on the item's fixture: no SMALL_INDEX and no C10_LAUNCH_BOUNDS_2 function. On the item's own tree, pytorch aten/src/ATen/native/cuda: 0 SMALL_INDEX nodes (6 before, by the packet's reader) and 0 C10_LAUNCH_BOUNDS_2 nodes. Builder's arm, not re-run by me: on that tree 0 CUDA stable ids moved, 9 misnamed function nodes gone, dead-code candidates 2,197 to 2,188. Left out on purpose, filed as residuals: the macro loops CUDA_KERNEL_LOOP, CUDA_KERNEL_LOOP_TYPE and FOR_KERNEL_LOOP are still functions (38 on that tree; no literal in their arguments, and the builder found no structural signal that does not also match real functions); and the real functions around such a misparse have no symbol (index_add_cuda_impl and the rest of Indexing.cu 1114-1500, a kernel after C10_LAUNCH_BOUNDS_2). Not checked: ggml-cuda. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-jibor-jubih-pifad-tokud-zunan-dagoz-vaduz-suvor (CUDA: a loop macro in a kernel body (`CUDA_KERNEL_LOOP(i, n) {..}`) is emitted as a function); WI-gotup-notud-zivuk-sopit-zodat-zofir-rutuv-zubid (CUDA: a function whose parse a macro breaks (launch-bounds macro, body macro calls) gets no symbol)."  # 2d0d
+- op: update  # cb66
+  at: '2026-11-30T14:38:46Z'  # cb66
+  by: agent  # cb66
+  actor: jgstern_agent  # cb66
+  clock: 3  # cb66
+  nonce: cb66  # cb66
+  set:  # cb66
+    status: done  # cb66

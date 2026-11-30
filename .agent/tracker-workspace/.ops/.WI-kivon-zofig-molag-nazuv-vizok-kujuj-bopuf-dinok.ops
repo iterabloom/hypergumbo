@@ -1,0 +1,22 @@
+- op: create  # 3d16
+  at: '2026-11-30T14:33:41Z'  # 3d16
+  by: agent  # 3d16
+  actor: jgstern_agent  # 3d16
+  clock: 1  # 3d16
+  nonce: 3d16  # 3d16
+  data:  # 3d16
+    kind: work_item  # 3d16
+    title: "D: a template parameter is hashed by its name, so renaming T to U moves a templated function's id"  # 3d16
+    status: todo_soft  # 3d16
+    priority: 3  # 3d16
+    parent:  # 3d16
+    tags:  # 3d16
+    - stable_id  # 3d16
+    - v20_residual  # 3d16
+    - v21_residual  # 3d16
+    isbefore: []  # 3d16
+    duplicate_of: []  # 3d16
+    not_duplicate_of: []  # 3d16
+    pr_ref:  # 3d16
+    description: "A D function template hashes its template parameter's name inside parameter types. Repro (closure/dg/probes/d_resid/a and b): `module a; void f(T)(T x) {}` gives f hgstableid21:abcdf49ec4ecafa7; the same file with `void f(U)(U x) {}` gives a72dd467a0318abd. Command: `python -m hypergumbo_core run <dir>`, read node f. Expected: one id (type parameters renamed by position, as the spec states for other languages and as WI-bubak did for them). Seen on a fixture only; no count on dub (the builder's arm did not separate this case). Fixing it changes the hashed text of every templated D callable whose parameter types use a template parameter: a stable-id bump, owner-ruled. Not checked: template parameters of aggregates (`struct S(T)`), template value parameters, mixin templates."  # 3d16
+    fields: {}  # 3d16

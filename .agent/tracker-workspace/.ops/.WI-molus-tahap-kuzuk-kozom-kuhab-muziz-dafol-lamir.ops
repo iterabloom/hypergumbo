@@ -1,0 +1,23 @@
+- op: create  # 06b4
+  at: '2026-11-30T14:30:47Z'  # 06b4
+  by: agent  # 06b4
+  actor: jgstern_agent  # 06b4
+  clock: 1  # 06b4
+  nonce: 06b4  # 06b4
+  data:  # 06b4
+    kind: work_item  # 06b4
+    title: "io-boundaries `untraced_modules` and the coverage gate list a C/C++ module-set handle as a module name"  # 06b4
+    status: todo_soft  # 06b4
+    priority: 3  # 06b4
+    parent:  # 06b4
+    tags:  # 06b4
+    - io_boundary  # 06b4
+    - cpp  # 06b4
+    - verify_claims  # 06b4
+    - v21_residual  # 06b4
+    isbefore: []  # 06b4
+    duplicate_of: []  # 06b4
+    not_duplicate_of: []  # 06b4
+    pr_ref:  # 06b4
+    description: "Construct: a C or C++ unresolved call whose file includes several headers carries a `module-set-<16 hex>` handle in dst_ref.module_path (INV-jahuf). io-boundaries lists that handle, not the headers it names, under `untraced_modules.unknown`. Repro: `python -m hypergumbo_core run ~/curriculum_repos/libzmq/src --out m.json`, then `python -m hypergumbo_core io-boundaries ~/curriculum_repos/libzmq/src --input m.json --format json` at 576d876dd (v21 pull request): 193 unknown untraced modules, 192 of them `module-set-...` handles (builder: 212 on the whole libzmq tree, same on v20 and v21, so not caused by f9acecdb9). Expected: the handle expanded through the map's `module_sets` table (module_sets.expand_module_slot), each header listed once. The builder reports the verify-claims coverage gate shows the same handles; not re-run by me. Changes no stable-id input. Not checked: whether the expanded list is the set a reader wants (every header of the file, or only the ones no catalogue traces)."  # 06b4
+    fields: {}  # 06b4

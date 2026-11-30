@@ -28,3 +28,18 @@
   clock: 2  # 0b76
   nonce: 0b76  # 0b76
   message: "RE-RUN 2026-11-24 on dev fc8c8cb19 (analyze_c run directly): forms 1, 2 and 3 all reproduce (t.c fixtures; zstd zlibWrapper: 4 functions named _Z_OF; zstd lib/compress: one node id held by 3 nodes, zstd_opt.c 878-895). One NOT CHECKED line answered: C++ (analyze_cpp) emits NO symbol for any of typedef U32 Table[16], typedef U32 (*fp_t)(U32), typedef int (*handler_fn)(int), nor for a plain typedef unsigned int U32, so C++ does not share the wrong-name forms; whether C++ should emit typedefs at all is not asked here."  # 0b76
+- op: discuss  # 3d22
+  at: '2026-11-30T14:38:46Z'  # 3d22
+  by: agent  # 3d22
+  actor: jgstern_agent  # 3d22
+  clock: 3  # 3d22
+  nonce: 3d22  # 3d22
+  message: "PR #2473 (the v21 pull request) fixes the three forms. Form 3 (commit f8902a864): a declarator whose parameter list holds a parse error with a literal is a macro call, so zstd_opt.c no longer has three ZSTD_BT_GET_ALL_MATCHES_FN nodes under one node id. Forms 1 and 2 (commit 8f87b9b0f, bump v21): a typedef is named by its first declarator, and a function written `name _Z_OF((args))` is named `name`. Re-run at 576d876dd: the fixtures give the nine typedefs Table, handler_fn, Other, fp_t, PNTSTATUS, cstr and the rest with distinct ids, the functions z_zlibVersion, z_inflateMark and deflateEnd, and no form-3 node. On zstd lib/compress: no node id held twice, 0 pre-split tie groups. On zstd zlibWrapper: no C function named _Z_OF. Builder's arm, not re-run: zstd 22 renamed and 18 typedefs added, libzmq 1 renamed (PNTSTATUS). The item's NOT CHECKED line on C++ was answered on 11-24; since then the C++ analyzer reads variables under include guards (92fa509da, WI-rivin) and the final arm shows 15 C++ variables named _Z_OF on zstd (1 on v20). Residuals: second typedef declarators; zlib definitions with two or more parameters; the signature printing the name as the return type; C++ _Z_OF variables; a macro invocation read as a function in zstd_opt.c. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-ranaf-mogog-sulot-zilob-govar-nadof-nosim-horag (C: the second and later declarators of a typedef (`typedef int A, *PA, AA[4];`) emit no symbol); WI-hamuz-tobuk-suzik-kurud-rurob-luzas-nabiz-jonim (C: a zlib `_Z_OF((a, b))` definition with two or more parameters has no symbol (z_deflate)); WI-nurus-hahin-furin-rupun-vitof-rirub-nonil-jofov (C: a `_Z_OF` function's signature prints the macro argument as return type (`((void)) z_zlibVersion`)); WI-bofos-fisil-kotab-navan-habil-dapoz-rotah-mobuf (C++: a `_Z_OF((..))` prototype in an include-guarded header is a variable named `_Z_OF` (zstd 15); 1 before PR #2473); WI-kudod-gatol-katip-fusoz-somob-fobul-hobil-lataj (C: a file-scope macro invocation without `;` before a function is read as one function named after the macro)."  # 3d22
+- op: update  # 4717
+  at: '2026-11-30T14:38:47Z'  # 4717
+  by: agent  # 4717
+  actor: jgstern_agent  # 4717
+  clock: 4  # 4717
+  nonce: '4717'  # 4717
+  set:  # 4717
+    status: done  # 4717

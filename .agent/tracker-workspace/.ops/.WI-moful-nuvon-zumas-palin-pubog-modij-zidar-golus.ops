@@ -1,0 +1,23 @@
+- op: create  # 0969
+  at: '2026-11-30T14:35:55Z'  # 0969
+  by: agent  # 0969
+  actor: jgstern_agent  # 0969
+  clock: 1  # 0969
+  nonce: '0969'  # 0969
+  data:  # 0969
+    kind: work_item  # 0969
+    title: "Solidity: an unresolved member call in a binary expression names its stub by the whole operand (`1 + z.g`)"  # 0969
+    status: todo_soft  # 0969
+    priority: 3  # 0969
+    parent:  # 0969
+    tags:  # 0969
+    - solidity  # 0969
+    - call_graph  # 0969
+    - analysis_quality  # 0969
+    - v21_residual  # 0969
+    isbefore: []  # 0969
+    duplicate_of: []  # 0969
+    not_duplicate_of: []  # 0969
+    pr_ref:  # 0969
+    description: "Construct: a Solidity member call that the resolver leaves unresolved, written as the right operand of a binary expression: `return 1 + z.g();` (z an int, g attached by `using Fx for *` and `using Ux for *`, neither fitting int). Repro: a contract with libraries Fx.g(fixed128x18) and Ux.g(uint256), `int z;`, and `function h() public view returns (uint256) { return 1 + z.g(); }`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: edge `C.h -> solidity:external:0-0:1 + z.g:external_symbol`, meta callee_name `1 + z.g`; the same call as `uint r = z.g();` gives `z.g`. Also on the v21 fixture `small/fixtures/WI-zagon_part5-one-alias-vocabulary`: stub `v.g() + w.g() + z.g`; same on the merge base. Expected: callee name `z.g` (or `g` with the receiver in meta). Seen: fixtures only. The stub's name is its node id and, for an external stand-in, a stable-id input: if so, a stable-id bump, owner-ruled. Not checked: other binary and ternary shapes, other languages sharing the callee-text reader."  # 0969
+    fields: {}  # 0969

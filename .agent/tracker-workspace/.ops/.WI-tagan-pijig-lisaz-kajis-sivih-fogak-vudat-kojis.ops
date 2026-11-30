@@ -1,0 +1,23 @@
+- op: create  # 651c
+  at: '2026-11-30T14:28:31Z'  # 651c
+  by: agent  # 651c
+  actor: jgstern_agent  # 651c
+  clock: 1  # 651c
+  nonce: 651c  # 651c
+  data:  # 651c
+    kind: work_item  # 651c
+    title: "ObjC: a trailing attribute macro on a method declaration is read into the selector name (91 on ReactiveObjC)"  # 651c
+    status: todo_soft  # 651c
+    priority: 3  # 651c
+    parent:  # 651c
+    tags:  # 651c
+    - objc  # 651c
+    - analysis_quality  # 651c
+    - stable_id  # 651c
+    - v21_residual  # 651c
+    isbefore: []  # 651c
+    duplicate_of: []  # 651c
+    not_duplicate_of: []  # 651c
+    pr_ref:  # 651c
+    description: "Construct: an ObjC method declaration followed by an attribute macro, `- (RACSignal *)merge:(RACSignal *)signal RAC_WARN_UNUSED_RESULT;`. The analyzer names the method `RACSignal.merge:RAC_WARN_UNUSED_RESULT` (node id objc:ReactiveObjC/RACSignal+Operations.h:206-206:RACSignal.merge.RAC_WARN_UNUSED_RESULT:method), so the declaration and the definition `RACSignal.merge:` in the .m carry different names, and two declarations that differ only by +/- tie. Repro: `python -m hypergumbo_core run ~/whole_bunch_of_repos/ReactiveObjC --out x.json` at 576d876dd (v21 pull request), count method nodes whose name holds RAC_WARN_UNUSED_RESULT: 91 of 911 method nodes. Expected: the selector alone (`merge:`), the macro read as an attribute or dropped. Seen on ReactiveObjC only; other ObjC trees not counted. Fixing it renames symbols, and the name is hashed: a stable-id bump, owner-ruled. Related: WI-gafip (an argument-less macro in a declaration-attribute position breaks the parse). Not checked: macros with arguments (`NS_SWIFT_NAME(x)`), properties."  # 651c
+    fields: {}  # 651c

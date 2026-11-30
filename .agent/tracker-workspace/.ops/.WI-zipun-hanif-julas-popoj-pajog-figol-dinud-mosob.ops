@@ -1,0 +1,24 @@
+- op: create  # cf58
+  at: '2026-11-30T14:38:31Z'  # cf58
+  by: agent  # cf58
+  actor: jgstern_agent  # cf58
+  clock: 1  # cf58
+  nonce: cf58  # cf58
+  data:  # cf58
+    kind: work_item  # cf58
+    title: "The value-reference hop is in dead-code-maybe only: taint and test-coverage do not follow a held function"  # cf58
+    status: todo_hard  # cf58
+    priority: 2  # cf58
+    parent:  # cf58
+    tags:  # cf58
+    - dead_code  # cf58
+    - taint  # cf58
+    - verify_claims  # cf58
+    - analysis_quality  # cf58
+    - v21_residual  # cf58
+    isbefore: []  # cf58
+    duplicate_of: []  # cf58
+    not_duplicate_of: []  # cf58
+    pr_ref:  # cf58
+    description: "PR #2473 (the v21 pull request) (commit 11b946424) makes a `references` edge whose destination is a function or method a walk-only hop in dead-code-maybe (a reached holder reaches the value). verify-claims' taint walk, `test-coverage` and sketch's coverage line do not use it. Seen in the v21 consumer comparison (orchestrator, consumers/RESULT.md, not re-run): 3 real JavaScript flows are lost because their sink now sits in an object-literal function that became its own symbol (knex docs/scripts resolve-schema-snippets.mjs resolveDialect and main; metabase fixup-types-after-compilation.js getLogger); a callback that only a test hands to a library reads as untested (core builder, not measured). A holder does not call what it holds, so whether taint or coverage follows the hop is a design question for the owner, not decided. Repro: the knex file above, `hypergumbo verify-claims` on the base and v21 maps. Moves no id. Not checked: how many flows or covered callables change on the 60 trees.\n\nMeasured instance (verify-claims, JavaScript): Design question for the taint consumer. Construct: a holder function reads a source and returns or passes an object whose function value contains the sink: metabase bin/embedding-sdk/fixup-types-after-compilation.js `getLogger = (prefix) => { const verbose = process.env.X; return { verbose: (m) => verbose && console.log(...) } }`; knex docs/scripts/resolve-schema-snippets.mjs resolveDialect passes `{ warn: (message) => { console.warn(...) } }`. Before v21 the sink call was credited to the holder; PR #2473 (the v21 pull request) makes the value a symbol (commit 7799d3777) linked by a references edge (object_field_reference), and only dead-code-maybe follows that edge (commit 11b946424). Consumer comparison on 60 trees (builder's arm, not re-run): 3 real flows lost in 2 JavaScript files (knex resolveDialect and main, metabase getLogger), judged real by blind readers; 0 claim verdicts differ. Question: does taint follow a function held as a value from its holder (a holder does not always call what it holds), or credit the value's sinks to the holder? Not a stable-id input. Not checked: TypeScript trees, Python dict-held functions."  # cf58
+    fields: {}  # cf58

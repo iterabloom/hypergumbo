@@ -26,3 +26,18 @@
   clock: 2  # c3e1
   nonce: c3e1  # c3e1
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: in v21: event parameter types are hashed and parameter names leave the hash (openzeppelin: 154 events, up to 85% of methods move, as measured for the packet)."  # c3e1
+- op: discuss  # e9be
+  at: '2026-11-30T14:39:01Z'  # e9be
+  by: agent  # e9be
+  actor: jgstern_agent  # e9be
+  clock: 3  # e9be
+  nonce: e9be  # e9be
+  message: "Both parts are done in PR #2473 (the v21 pull request) (commit 1cec0be34, carried by the v21 scheme bump, as the owner ruled). The Solidity hashed signature is now the parameter types (type, data location and indexed), read from event_parameter as well as parameter, plus the return types of a function; parameter names are out of the hash. It applies to functions, methods, constructors, modifiers and events. The displayed signature still shows names. Re-run on tip 576d876dd with fixture small/fixtures/WI-tufih_event-types-and-names: event E(uint a), E(address a) and E(uint indexed a) no longer tie before the occurrence split (base: one tie group of three; tip: none); with each directory copied to the same path, the parameter-renamed contract gives identical ids for C.Sent, C.m, C.constructor, C.f and C.g, where the merge base moved four of them. The builder measured openzeppelin-contracts (2,847 of 4,949 ids moved) and zksync-era (371 of 965); I did not re-run those trees. Not checked: a corpus count of overloaded events. Residual: error declarations still emit no symbol (WI-palof). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # e9be
+- op: update  # 0579
+  at: '2026-11-30T14:39:01Z'  # 0579
+  by: agent  # 0579
+  actor: jgstern_agent  # 0579
+  clock: 4  # 0579
+  nonce: '0579'  # 0579
+  set:  # 0579
+    status: done  # 0579

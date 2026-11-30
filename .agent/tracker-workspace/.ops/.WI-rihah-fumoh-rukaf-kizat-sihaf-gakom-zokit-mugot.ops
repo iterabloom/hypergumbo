@@ -26,3 +26,10 @@
   clock: 2  # ccdd
   nonce: ccdd  # ccdd
   message: "Batch 5b, Ruby: of the 99 edges lost, the 10 that were not name binds were read by the adapter's author; 7 were right before: 4 are DNSResolver.local.x (the receiver is the result of a class method) and 3 are variables typed by a factory method. Lost because only a construction (Const.new) types a variable now and what a method returns is not in the stub."  # ccdd
+- op: discuss  # 9c11
+  at: '2026-11-30T14:31:08Z'  # 9c11
+  by: agent  # 9c11
+  actor: jgstern_agent  # 9c11
+  clock: 3  # 9c11
+  nonce: 9c11  # 9c11
+  message: "Kotlin since PR #2473 (the v21 pull request) (commit f4a9ea991 records `extension_receiver` on every extension): an extension called on a call result, `mapOf(..).toHeaders()`, waits for a receiver hint that never comes and is no longer bound by name; on okhttp 15 right `Headers.toHeaders` name binds were lost (HeadersTest.ofMapTrimsKey, builder's arm, not re-run). Re-run on 576d876dd, fixture closure/jvm/fx/ktext2 (two companion extensions `Map<String,String>.toHeaders` and `Array<String>.toHeaders`, call `mapOf(\"a\" to \"b\").toHeaders()`): the call stays on the unresolved stub `kotlin:external:0-0:toHeaders`."  # 9c11

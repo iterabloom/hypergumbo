@@ -1,0 +1,23 @@
+- op: create  # be6f
+  at: '2026-11-30T14:29:15Z'  # be6f
+  by: agent  # be6f
+  actor: jgstern_agent  # be6f
+  clock: 1  # be6f
+  nonce: be6f  # be6f
+  data:  # be6f
+    kind: work_item  # be6f
+    title: "C++: a field whose type is an elaborated specifier or an anonymous struct/union emits no field"  # be6f
+    status: todo_soft  # be6f
+    priority: 3  # be6f
+    parent:  # be6f
+    tags:  # be6f
+    - cpp  # be6f
+    - analysis_quality  # be6f
+    - receiver_typing  # be6f
+    - v21_residual  # be6f
+    isbefore: []  # be6f
+    duplicate_of: []  # be6f
+    not_duplicate_of: []  # be6f
+    pr_ref:  # be6f
+    description: "Construct: data members declared as `struct N *node;` / `class X *node;` (elaborated type) or `union { int a; float b; } _next;` (anonymous aggregate with a declarator). `_cpp_data_declarators` treats the specifier as a nested type. Repro (probe/anon/a.cpp): `struct N;` / `struct T {` / `  int plain;` / `  union { int a; float b; } _next;` / `  struct N *node;` / `  N *node2;` / `};`; `python -m hypergumbo_core run probe/anon --out x.json` at 576d876dd (v21 pull request): fields T::plain and T::node2 only. Expected: fields T::_next and T::node too, with their types for receiver hints. Seen: libzmq trie.hpp (`union { class trie_t *node; } _next;`, fixture N/cfam2/fixtures/WI-divus_macros); not counted on a tree. Fixing it adds field nodes (new stable ids; no existing hash input changes). Not checked: C (c.py emits no fields at all)."  # be6f
+    fields: {}  # be6f

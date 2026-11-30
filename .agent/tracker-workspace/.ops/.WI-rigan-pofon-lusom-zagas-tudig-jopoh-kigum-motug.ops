@@ -1,0 +1,24 @@
+- op: create  # c8ef
+  at: '2026-11-30T14:29:42Z'  # c8ef
+  by: agent  # c8ef
+  actor: jgstern_agent  # c8ef
+  clock: 1  # c8ef
+  nonce: c8ef  # c8ef
+  data:  # c8ef
+    kind: work_item  # c8ef
+    title: "C++: a function whose body holds `#if` / `#elif` / `#else` arms that each open a brace gets no symbol"  # c8ef
+    status: todo_soft  # c8ef
+    priority: 3  # c8ef
+    parent:  # c8ef
+    tags:  # c8ef
+    - cpp  # c8ef
+    - analysis_quality  # c8ef
+    - dead_code  # c8ef
+    - call_graph  # c8ef
+    - v21_residual  # c8ef
+    isbefore: []  # c8ef
+    duplicate_of: []  # c8ef
+    not_duplicate_of: []  # c8ef
+    pr_ref:  # c8ef
+    description: "Construct: preprocessor alternatives that each open a block, `#if defined A` / `if (p == 1) {` / `#else` / `if (p == 2) {` / `#endif` ... `}`. tree-sitter sees two `{` and one `}`, the function_definition breaks, and the function gets no symbol; its calls are drawn from the file anchor. Repro (probe/ifbr/a.cpp): `int g(int);` / `int bind(int p) {` / `  int rc = 0;` / `#if defined A` / `  if (p == 1) {` / `#else` / `  if (p == 2) {` / `#endif` / `    rc = g(p);` / `  }` / `  return rc;` / `}` / `int after(int q) { return g(q); }`; `python -m hypergumbo_core run probe/ifbr --out x.json` at 576d876dd (v21 pull request): only `after` is a function; `calls cpp:a.cpp:1-1:file:file -> g`. Seen: libzmq src/socket_base.cpp 536-1153 (bind, connect_internal ... at lines 570-578 and 987-988): 0 function symbols there, 66 calls file-anchored; this is why the four tipc/ipc address constructors are dead-code candidates (fwd/RESULTS.md). Expected: the function is a symbol (e.g. re-parse with the inactive arms blanked, as the ObjC analyzer does for #ifdef members). Fixing it adds symbols. Not checked: C (c.py) and CUDA with the same shape."  # c8ef
+    fields: {}  # c8ef

@@ -1,0 +1,23 @@
+- op: create  # c3e3
+  at: '2026-11-30T14:28:56Z'  # c3e3
+  by: agent  # c3e3
+  actor: jgstern_agent  # c3e3
+  clock: 1  # c3e3
+  nonce: c3e3  # c3e3
+  data:  # c3e3
+    kind: work_item  # c3e3
+    title: "CUDA: a function whose parse a macro breaks (launch-bounds macro, body macro calls) gets no symbol"  # c3e3
+    status: todo_soft  # c3e3
+    priority: 3  # c3e3
+    parent:  # c3e3
+    tags:  # c3e3
+    - cuda  # c3e3
+    - analysis_quality  # c3e3
+    - dead_code  # c3e3
+    - v21_residual  # c3e3
+    isbefore: []  # c3e3
+    duplicate_of: []  # c3e3
+    not_duplicate_of: []  # c3e3
+    pr_ref:  # c3e3
+    description: "Construct: a CUDA function whose head or body holds a macro tree-sitter cannot expand. Repro 1 (N/cfam1/fixtures/WI-nokuh/reduce.cu): `template <int nt, typename R>` / `C10_LAUNCH_BOUNDS_2(nt, 4)` / `__global__ void reduce_kernel(R reduction) { reduction.run(); }`; `python -m hypergumbo_core run <dir> --out x.json` at 576d876dd (v21 pull request): no function at all (before the v21 fix it was a function named C10_LAUNCH_BOUNDS_2); `__launch_bounds__(256) __global__ void lb_kernel(..)` is read right. Repro 2: pytorch aten/src/ATen/native/cuda/Indexing.cu has no cuda function between line 1114 and 1500 (index_add_cuda_impl and the functions around the SMALL_INDEX calls). Expected: the kernel and the enclosing functions are symbols and own their calls. Fixing it adds symbols (new stable ids; no existing hash input changes, unless a recovered enclosing function changes a nested symbol's scope chain: not checked). Not checked: a count over the whole tree, and whether a re-parse with the macro blanked (as c_family_reparse does for C++ class heads) recovers these."  # c3e3
+    fields: {}  # c3e3

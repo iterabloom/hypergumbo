@@ -20,3 +20,18 @@
     pr_ref:  # 8beb
     description: "WHAT\nD (d_lang.py) hashes no parameter types, only the parameter count: f(int) / f(double) / f(int*), g(ref int) / g(int), h(int[]) / h(int[3]) and d() / d() const all tie in the stable id and are split only by occurrence order.\n\nREPRO\n~/hypergumbo_lab_notebook/v20_11242026/cfamily/fixtures/sweep/d (cfamily agent, the sibling sweep of WI-pohom).\n\nMEASURED\nFixture only. The 51-tree comparison has one D tree (dub source, 4,759 declared symbols); its pre-split ties were not counted.\n\nA fix adds hashed input to every D callable with a parameter: needs a scheme bump and an owner ruling. Same sweep, no tie possible, recorded so it is not re-filed: C (c.py) hashes no parameter text at all (f(int a), f(int *a), f(double a) get one id; C has no overloads); Objective-C has no mark tie, but an @interface method and its @implementation share an id.\n\nFound 2026-11-24 while building PR #2370 (stable-id v20). Detail: ~/hypergumbo_lab_notebook/v20_11242026/STATUS.md and the package RESULTS.md named above."  # 8beb
     fields: {}  # 8beb
+- op: discuss  # d534
+  at: '2026-11-30T14:38:57Z'  # d534
+  by: agent  # d534
+  actor: jgstern_agent  # d534
+  clock: 2  # d534
+  nonce: d534  # d534
+  message: "Fixed in PR #2473 (the v21 pull request) by 48c71dd74 (v21): a D callable now hashes its parameter types with their storage classes (`ref` checked on this run) and the `const` / `immutable` / `inout` / `shared` qualifier of `this`, where v20 hashed only the parameter count; `meta.parameters` carries each type. Re-run at 576d876dd: fixture WI-zabiv_b1 gives distinct ids, with no occurrence split, for f(int) / f(double) / f(int*), g(ref int) / g(int), h(int[]) / h(int[3]) and S.d() / S.d() const (S.d() keeps 561249560e643862); the item's own repro (v20 cfamily sweep/d) gives five distinct ids. From the builder's arm, not re-run: dub/source 2,112 of 4,867 D symbols moved, function tie groups 43 -> 15, method tie groups 110 -> 35; dmd not measured. Not checked by me: the C and Objective-C notes in the item (recorded there as no-tie, not asks). Residuals: \"D: template parameters are hashed by name\", \"D: a prefix const on a member function is not read as a this-qualifier\", \"D: constructors and destructors emit no symbol\". Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-kivon-zofig-molag-nazuv-vizok-kujuj-bopuf-dinok (D: a template parameter is hashed by its name, so renaming T to U moves a templated function's id); WI-mazut-dukud-kirar-mivuz-hiris-lijok-jukal-lubag (D: a prefix `const` / `immutable` on a member function is not read as a this-qualifier, so d() and const d() tie); WI-tubih-sofuj-vasat-samif-pazos-lafon-jahaj-fivup (D: constructors (`this(...)`) and destructors (`~this()`) emit no symbol)."  # d534
+- op: update  # 8785
+  at: '2026-11-30T14:38:58Z'  # 8785
+  by: agent  # 8785
+  actor: jgstern_agent  # 8785
+  clock: 3  # 8785
+  nonce: '8785'  # 8785
+  set:  # 8785
+    status: done  # 8785
