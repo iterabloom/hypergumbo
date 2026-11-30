@@ -328,7 +328,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Callable, Iterator, Mapping, NamedTuple, Sequence, TypeVar
+from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, TypeVar
 
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
@@ -1369,6 +1369,31 @@ def _base_class_names(bases: list[ast.expr]) -> list[str]:
         if _dotted_parts(head) is not None:
             names.append(_format_annotation(base, fill_holes=True))
     return names
+
+
+def _class_body_defs(cls: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """The ``def`` statements of a class body's own scope, in source order:
+    its direct items and those under a compound statement of the body (the
+    arms of an ``if`` / ``try`` / ``match``, a ``with``, a loop's body and
+    ``else``). Each binds a name in the class namespace, as a direct
+    ``def`` does, so each is a method of the class (WI-sinoz-mafid: one
+    under ``if`` / ``try`` was emitted as a ``function`` with a bare name,
+    owned by the file). A nested ``class`` and a ``def``'s own body are
+    other scopes and are not entered."""
+    found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+
+    def walk(nodes: Iterable[ast.AST]) -> None:
+        for stmt in nodes:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.append(stmt)
+            elif not isinstance(stmt, ast.ClassDef):
+                walk(
+                    child for child in ast.iter_child_nodes(stmt)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
+
+    walk(cls.body)
+    return found
 
 
 def _extract_parameters_info(
@@ -4917,169 +4942,170 @@ def _analyze_parsed_file(
                     symbols.append(field_sym)
                     symbol_by_name[attr_qualified] = field_sym
 
-            # Extract methods inside the class
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    method_end_line = item.end_lineno or item.lineno
-                    method_end_col = item.end_col_offset or 0
-                    method_span = Span(
-                        start_line=item.lineno,
-                        end_line=method_end_line,
-                        start_col=item.col_offset,
-                        end_col=method_end_col,
+            # Extract methods inside the class: every ``def`` of the class
+            # body's own scope, through any ``if`` / ``try`` / ``with`` /
+            # loop / ``match`` (WI-sinoz-mafid).
+            for item in _class_body_defs(node):
+                method_end_line = item.end_lineno or item.lineno
+                method_end_col = item.end_col_offset or 0
+                method_span = Span(
+                    start_line=item.lineno,
+                    end_line=method_end_line,
+                    start_col=item.col_offset,
+                    end_col=method_end_col,
+                )
+                method_name = f"{class_name}.{item.name}"
+
+                # HTTP-verb-named methods of class-based views (get/post/...)
+                # flow through the SAME file-anchored identity path as every
+                # other method — make_typed_stable_id / _compute_stable_id with
+                # containing_stable_id=symbol.stable_id (the file-anchored
+                # parent class). A LOGICAL route id (make_route_stable_id(verb,
+                # class_scoped_name)) omits the file, so two same-named
+                # top-level CBVs' same verb method would collide cross-file
+                # (WI-bolup, INV-tazaj). The route/endpoint signal lives on the
+                # SEPARATE route-marker nodes (below), never on the method's
+                # own identity.
+                # The method's qualified name threads through
+                # name/qualified_name so two same-signature test methods in
+                # one class don't collide (INV-bazij). The hash takes the
+                # NEAREST-class form (``B.go``); the enclosing chain is
+                # already in it through the class's own id. The Symbol's
+                # ``qualified_name`` field carries the whole chain
+                # (``A.B.go``) and is not a hash input.
+                stable_id = python_callable_stable_id(
+                    item, "method", symbol.stable_id or "",
+                    _python_visibility_modifiers(method_name),
+                    name=item.name, qualified_name=method_name,
+                )
+
+                # Build rich metadata for method (ADR-3aaa)
+                method_meta: dict[str, object] = {}
+
+                # WI-sorop: a method carries its class's bases, the same
+                # list the class symbol holds (java/objc pass-1.5 shape),
+                # so a ``method_name`` + ``parent_base_class`` framework
+                # rule can fire on Python (flask-restful's ``get`` on a
+                # ``Resource``, Graphene's ``resolve_*`` on an
+                # ``ObjectType``). A method of a baseless class carries
+                # no key, as in java.
+                _class_bases = class_meta.get("base_classes")
+                if isinstance(_class_bases, list):
+                    method_meta["parent_base_classes"] = list(_class_bases)
+
+                # Extract decorators with arguments
+                if item.decorator_list:
+                    method_decorators = [
+                        _extract_decorator_info(dec) for dec in item.decorator_list
+                    ]
+                    method_meta["decorators"] = method_decorators
+                    method_receivers = _decorator_receivers(
+                        item.decorator_list, receiver_makers,
                     )
-                    method_name = f"{class_name}.{item.name}"
+                    if method_receivers is not None:
+                        method_meta["decorator_receivers"] = method_receivers
+                    # Check if any decorator references a prefixed APIRouter
+                    if router_prefixes:
+                        # iterate the typed local, not the object-typed
+                        # method_meta["decorators"] lookup
+                        for dec_info in method_decorators:
+                            name_val = dec_info.get("name", "")
+                            dec_name = name_val if isinstance(name_val, str) else ""
+                            dot_idx = dec_name.find(".")
+                            if dot_idx > 0:
+                                receiver = dec_name[:dot_idx]
+                                if receiver in router_prefixes:
+                                    method_meta["router_prefix"] = router_prefixes[receiver]
+                                    break
 
-                    # HTTP-verb-named methods of class-based views (get/post/...)
-                    # flow through the SAME file-anchored identity path as every
-                    # other method — make_typed_stable_id / _compute_stable_id with
-                    # containing_stable_id=symbol.stable_id (the file-anchored
-                    # parent class). A LOGICAL route id (make_route_stable_id(verb,
-                    # class_scoped_name)) omits the file, so two same-named
-                    # top-level CBVs' same verb method would collide cross-file
-                    # (WI-bolup, INV-tazaj). The route/endpoint signal lives on the
-                    # SEPARATE route-marker nodes (below), never on the method's
-                    # own identity.
-                    # The method's qualified name threads through
-                    # name/qualified_name so two same-signature test methods in
-                    # one class don't collide (INV-bazij). The hash takes the
-                    # NEAREST-class form (``B.go``); the enclosing chain is
-                    # already in it through the class's own id. The Symbol's
-                    # ``qualified_name`` field carries the whole chain
-                    # (``A.B.go``) and is not a hash input.
-                    stable_id = python_callable_stable_id(
-                        item, "method", symbol.stable_id or "",
-                        _python_visibility_modifiers(method_name),
-                        name=item.name, qualified_name=method_name,
-                    )
+                # Extract structured parameters (excluding self/cls)
+                params = _extract_parameters_info(item.args, exclude_self=True)
+                if params:
+                    method_meta["parameters"] = params
 
-                    # Build rich metadata for method (ADR-3aaa)
-                    method_meta: dict[str, object] = {}
+                # ADR-0058 / WI-ribak: the DECLARED return type goes to its
+                # home here, where the annotation is already in the AST.
+                # Verbatim -- ``Optional[Foo]`` included; narrowing is the
+                # consumer's policy (_declared_return_type_name), not the
+                # producer's.
+                if item.returns is not None:
+                    method_meta["return_type"] = ast.unparse(item.returns)
 
-                    # WI-sorop: a method carries its class's bases, the same
-                    # list the class symbol holds (java/objc pass-1.5 shape),
-                    # so a ``method_name`` + ``parent_base_class`` framework
-                    # rule can fire on Python (flask-restful's ``get`` on a
-                    # ``Resource``, Graphene's ``resolve_*`` on an
-                    # ``ObjectType``). A method of a baseless class carries
-                    # no key, as in java.
-                    _class_bases = class_meta.get("base_classes")
-                    if isinstance(_class_bases, list):
-                        method_meta["parent_base_classes"] = list(_class_bases)
-
-                    # Extract decorators with arguments
-                    if item.decorator_list:
-                        method_decorators = [
-                            _extract_decorator_info(dec) for dec in item.decorator_list
-                        ]
-                        method_meta["decorators"] = method_decorators
-                        method_receivers = _decorator_receivers(
-                            item.decorator_list, receiver_makers,
-                        )
-                        if method_receivers is not None:
-                            method_meta["decorator_receivers"] = method_receivers
-                        # Check if any decorator references a prefixed APIRouter
-                        if router_prefixes:
-                            # iterate the typed local, not the object-typed
-                            # method_meta["decorators"] lookup
-                            for dec_info in method_decorators:
-                                name_val = dec_info.get("name", "")
-                                dec_name = name_val if isinstance(name_val, str) else ""
-                                dot_idx = dec_name.find(".")
-                                if dot_idx > 0:
-                                    receiver = dec_name[:dot_idx]
-                                    if receiver in router_prefixes:
-                                        method_meta["router_prefix"] = router_prefixes[receiver]
-                                        break
-
-                    # Extract structured parameters (excluding self/cls)
-                    params = _extract_parameters_info(item.args, exclude_self=True)
-                    if params:
-                        method_meta["parameters"] = params
-
-                    # ADR-0058 / WI-ribak: the DECLARED return type goes to its
-                    # home here, where the annotation is already in the AST.
-                    # Verbatim -- ``Optional[Foo]`` included; narrowing is the
-                    # consumer's policy (_declared_return_type_name), not the
-                    # producer's.
-                    if item.returns is not None:
-                        method_meta["return_type"] = ast.unparse(item.returns)
-
-                    _mds = ast.get_docstring(item)
-                    _mds_line = _mds.split("\n")[0].strip()[:80] if _mds else None
-                    _method_modifiers = _python_visibility_modifiers(method_name)
-                    method_symbol = Symbol(
-                        id=_make_symbol_id(str(py_file), item.lineno, method_end_line, method_name, "method"),
-                        name=method_name,
-                        qualified_name=f"{class_scoped_name}.{item.name}",
-                        kind="method",
-                        language="python",
-                        path=str(py_file),
-                        span=method_span,
-                        stable_id=stable_id,
-                        shape_id=_compute_shape_id(item, "method"),
-                        cyclomatic_complexity=_compute_cyclomatic_complexity(item),
-                        line_span=_compute_line_span(item),
-                        signature=_format_function_signature(
-                            item, max_len=_DISPLAY_SIGNATURE_MAX_LEN, render_defaults=True
-                        ),
-                        docstring=_mds_line,
-                        meta=method_meta if method_meta else None,
-                        modifiers=_method_modifiers,
-                        # Methods get an explicit is_exported like every other
-                        # symbol kind here, so none is left ``null`` in the
-                        # tri-state field (WI-kohah, INV-kubup).
-                        #
-                        # THE RULE IS CONJUNCTIVE because reachability is: a
-                        # public method of an exported class is reachable from
-                        # outside the package, a public method of a PRIVATE
-                        # class is not. ``__all__`` never lists methods, so the
-                        # CLASS's membership is the authority here and
-                        # ``class_is_exported`` (computed above in this same
-                        # pass) is the left conjunct.
-                        #
-                        # The right conjunct reuses ``_method_modifiers`` — the
-                        # very list this symbol's ``modifiers`` field carries —
-                        # rather than re-deriving the leading-underscore
-                        # convention, so the two facts cannot disagree. Dunders
-                        # are deliberately NOT private there: ``__init__`` of an
-                        # exported class is reachable by constructing it.
-                        is_exported=(
-                            class_is_exported and not _method_modifiers
-                        ),
-                    )
-                    symbols.append(method_symbol)
-                    # Keyed by the class's chain plus the method name
-                    # (``Class.method``, ``A.B.go``), never the bare name
-                    # (WI-barip). A bare-name call ``open(...)`` reads
-                    # this table (Case 1), and Python scoping cannot reach a
-                    # method from a function body -- a class body is not an
-                    # enclosing scope -- so a bare key would bind builtins and
-                    # module functions to same-named methods and overwrite a
-                    # same-named module function outright. ``self.method()`` reads
-                    # ``methods_by_class_id`` (WI-kutal); member lookups read
-                    # this key (:func:`_class_member`).
-                    symbol_by_name[f"{class_scoped_name}.{item.name}"] = method_symbol
-                    # Also register the method under its AST node id
-                    # (collision-immune, mirroring the FunctionDef path below;
-                    # WI-jafat). Caller resolution in _extract_edges (the
-                    # `func_symbol_by_node_id.get(id(node))` lookup) reads this,
-                    # so same-short-name sibling methods (to_dict, __init__, ...)
-                    # each own their own call lines instead of each other's.
-                    func_symbol_by_node_id[id(item)] = method_symbol
-                    # WI-supat: record the AUTHORITATIVE method->enclosing
-                    # class link. ``symbol`` is the ClassDef's own class Symbol
-                    # (this loop iterates that class's body), so this is exact for
-                    # nested / same-short-name classes where a bare-name
-                    # symbol_by_name lookup would clobber.
-                    method_to_enclosing_class_id[method_symbol.id] = symbol.id
-                    # WI-kutal: the class's own body table.
-                    _put_class_body_def(
-                        methods_by_class_id.setdefault(symbol.id, {}),
-                        item.name, method_symbol,
-                    )
-                    # Track as processed to avoid duplicate extraction
-                    processed_functions.add((item.lineno, item.name))
+                _mds = ast.get_docstring(item)
+                _mds_line = _mds.split("\n")[0].strip()[:80] if _mds else None
+                _method_modifiers = _python_visibility_modifiers(method_name)
+                method_symbol = Symbol(
+                    id=_make_symbol_id(str(py_file), item.lineno, method_end_line, method_name, "method"),
+                    name=method_name,
+                    qualified_name=f"{class_scoped_name}.{item.name}",
+                    kind="method",
+                    language="python",
+                    path=str(py_file),
+                    span=method_span,
+                    stable_id=stable_id,
+                    shape_id=_compute_shape_id(item, "method"),
+                    cyclomatic_complexity=_compute_cyclomatic_complexity(item),
+                    line_span=_compute_line_span(item),
+                    signature=_format_function_signature(
+                        item, max_len=_DISPLAY_SIGNATURE_MAX_LEN, render_defaults=True
+                    ),
+                    docstring=_mds_line,
+                    meta=method_meta if method_meta else None,
+                    modifiers=_method_modifiers,
+                    # Methods get an explicit is_exported like every other
+                    # symbol kind here, so none is left ``null`` in the
+                    # tri-state field (WI-kohah, INV-kubup).
+                    #
+                    # THE RULE IS CONJUNCTIVE because reachability is: a
+                    # public method of an exported class is reachable from
+                    # outside the package, a public method of a PRIVATE
+                    # class is not. ``__all__`` never lists methods, so the
+                    # CLASS's membership is the authority here and
+                    # ``class_is_exported`` (computed above in this same
+                    # pass) is the left conjunct.
+                    #
+                    # The right conjunct reuses ``_method_modifiers`` — the
+                    # very list this symbol's ``modifiers`` field carries —
+                    # rather than re-deriving the leading-underscore
+                    # convention, so the two facts cannot disagree. Dunders
+                    # are deliberately NOT private there: ``__init__`` of an
+                    # exported class is reachable by constructing it.
+                    is_exported=(
+                        class_is_exported and not _method_modifiers
+                    ),
+                )
+                symbols.append(method_symbol)
+                # Keyed by the class's chain plus the method name
+                # (``Class.method``, ``A.B.go``), never the bare name
+                # (WI-barip). A bare-name call ``open(...)`` reads
+                # this table (Case 1), and Python scoping cannot reach a
+                # method from a function body -- a class body is not an
+                # enclosing scope -- so a bare key would bind builtins and
+                # module functions to same-named methods and overwrite a
+                # same-named module function outright. ``self.method()`` reads
+                # ``methods_by_class_id`` (WI-kutal); member lookups read
+                # this key (:func:`_class_member`).
+                symbol_by_name[f"{class_scoped_name}.{item.name}"] = method_symbol
+                # Also register the method under its AST node id
+                # (collision-immune, mirroring the FunctionDef path below;
+                # WI-jafat). Caller resolution in _extract_edges (the
+                # `func_symbol_by_node_id.get(id(node))` lookup) reads this,
+                # so same-short-name sibling methods (to_dict, __init__, ...)
+                # each own their own call lines instead of each other's.
+                func_symbol_by_node_id[id(item)] = method_symbol
+                # WI-supat: record the AUTHORITATIVE method->enclosing
+                # class link. ``symbol`` is the ClassDef's own class Symbol
+                # (this loop iterates that class's body), so this is exact for
+                # nested / same-short-name classes where a bare-name
+                # symbol_by_name lookup would clobber.
+                method_to_enclosing_class_id[method_symbol.id] = symbol.id
+                # WI-kutal: the class's own body table.
+                _put_class_body_def(
+                    methods_by_class_id.setdefault(symbol.id, {}),
+                    item.name, method_symbol,
+                )
+                # Track as processed to avoid duplicate extraction
+                processed_functions.add((item.lineno, item.name))
 
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # Skip if already processed as a class method

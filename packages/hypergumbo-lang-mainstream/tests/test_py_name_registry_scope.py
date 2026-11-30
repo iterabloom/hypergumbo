@@ -100,7 +100,7 @@ class TestRegistryKeys:
         registry = self._registry(tmp_path)
         expected = {
             "A": "class", "A.x": "field", "A.B": "class", "A.B.y": "field",
-            "A.B.go": "method", "A.cond": "function", "outer": "function",
+            "A.B.go": "method", "A.cond": "method", "outer": "function",
             "outer.Local": "class", "outer.Local.m": "method",
             "outer.inner": "function", "top": "function",
         }
