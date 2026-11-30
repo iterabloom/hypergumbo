@@ -20,3 +20,10 @@
     pr_ref:  # 3f98
     description: "From the WI-kosup reader census (2026-10-28; /home/jgstern_agent/hypergumbo_lab_notebook/kosup_reader_census_10282026/A_fields.md). WIRE verdicts: a reader is promised and missing.\n- Edge.evidence_lang: ADR-0040 says it feeds confidence scoring; nothing reads it.\n- Symbol.display_label: its docstring says cmd_explain shows it; it does not.\n- AnalysisRun.started_at: 10 analyzers build AnalysisRun(...) directly and leave it \"\", so those runs sort first, against the ordering spec :588 promises.\n- AnalysisRun.cpu_ms: nothing reads it; the per-pass cost script reads duration_ms, which the field note says is not the cost.\nPer field: wire the named reader, or (if the promise is wrong) correct the docstring/ADR/spec text and re-verdict it DECLARE EXTERNAL or DELETE."  # 3f98
     fields: {}  # 3f98
+- op: discuss  # 9f0a
+  at: '2026-11-30T14:31:01Z'  # 9f0a
+  by: agent  # 9f0a
+  actor: jgstern_agent  # 9f0a
+  clock: 2  # 9f0a
+  nonce: 9f0a  # 9f0a
+  message: "Since PR #2473 (the v21 pull request) (f9acecdb9, INV-mujov) a merged C/C++ external node's display_label reads `cpp:external:<name>:unresolved`, with no module; when a reader of display_label is wired, it will not see a call's headers there (they are on each edge's dst_ref.module_path)."  # 9f0a

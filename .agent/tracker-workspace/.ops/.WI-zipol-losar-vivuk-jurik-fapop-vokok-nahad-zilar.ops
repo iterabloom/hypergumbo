@@ -1,0 +1,23 @@
+- op: create  # 5527
+  at: '2026-11-30T14:28:38Z'  # 5527
+  by: agent  # 5527
+  actor: jgstern_agent  # 5527
+  clock: 1  # 5527
+  nonce: '5527'  # 5527
+  data:  # 5527
+    kind: work_item  # 5527
+    title: "ObjC: a class method and an instance method with one selector share a pre-split stable id"  # 5527
+    status: todo_soft  # 5527
+    priority: 4  # 5527
+    parent:  # 5527
+    tags:  # 5527
+    - objc  # 5527
+    - stable_id  # 5527
+    - identity  # 5527
+    - v21_residual  # 5527
+    isbefore: []  # 5527
+    duplicate_of: []  # 5527
+    not_duplicate_of: []  # 5527
+    pr_ref:  # 5527
+    description: "Construct: `+ (RACSignal *)merge:(id<NSFastEnumeration>)signals` and `- (RACSignal *)merge:(RACSignal *)signal` in one @implementation. Both are emitted as method `RACSignal.merge:` and get one pre-split stable id, split only by occurrence order, so inserting one moves the other's id. Repro: `python -m hypergumbo_core run ~/whole_bunch_of_repos/ReactiveObjC --out x.json` at 576d876dd (v21 pull request), then the pre-split tie recomputation of cfam1/cmp.py (closure/cfam/tools/ties.py): ReactiveObjC/RACSignal+Operations.m 469 (`-merge:`) and 475 (`+merge:`) are one group, as are 270 (`+try:`) and 281 (`-try:`). Observed: 19 objc method tie groups on ReactiveObjC, these among them. Expected: the class/instance marker is part of what the id hashes, so the two get distinct ids. Fixing it adds a hash input: a stable-id bump, owner-ruled. Not checked: whether the analyzer records the +/- marker anywhere in meta today, and the counts on AFNetworking and CocoaLumberjack."  # 5527
+    fields: {}  # 5527

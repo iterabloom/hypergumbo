@@ -1,0 +1,22 @@
+- op: create  # 6c0f
+  at: '2026-11-30T14:33:35Z'  # 6c0f
+  by: agent  # 6c0f
+  actor: jgstern_agent  # 6c0f
+  clock: 1  # 6c0f
+  nonce: 6c0f  # 6c0f
+  data:  # 6c0f
+    kind: work_item  # 6c0f
+    title: "csharp: partial-half merge assumes legal C# (partial plus non-partial of one name are not merged)"  # 6c0f
+    status: todo_soft  # 6c0f
+    priority: 4  # 6c0f
+    parent:  # 6c0f
+    tags:  # 6c0f
+    - csharp  # 6c0f
+    - stable_id  # 6c0f
+    - v21_residual  # 6c0f
+    isbefore: []  # 6c0f
+    duplicate_of: []  # 6c0f
+    not_duplicate_of: []  # 6c0f
+    pr_ref:  # 6c0f
+    description: "b17052652 merges declarations marked `partial` with the same kind and pre-split stable id in one file. Code the compiler rejects is not handled: `partial class P {}` next to `class P {}` (CS0260) keeps two nodes split by occurrence, and a tie group that holds a partial pair plus a non-partial member of the same id can renumber that member's occurrence when the pair is absorbed. Repro: one file with `partial class P { partial void M(int x); } partial class P { partial void M(int x) {} void M(int x) {} }`, run `python -m hypergumbo_core run <dir>`, read the ids of P.M. Source: the dotnet builder's report (v21 RESULTS.md N1); neither case was seen on a tree or tested, and I did not run the repro. A change to the merge rule can renumber occurrence ids: a stable-id bump, owner-ruled. Not checked: partial halves in two files (not merged by design)."  # 6c0f
+    fields: {}  # 6c0f

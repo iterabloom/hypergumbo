@@ -1,0 +1,22 @@
+- op: create  # c389
+  at: '2026-11-30T14:35:15Z'  # c389
+  by: agent  # c389
+  actor: jgstern_agent  # c389
+  clock: 1  # c389
+  nonce: c389  # c389
+  data:  # c389
+    kind: work_item  # c389
+    title: "asm: the %if / %else alternatives of one x86inc cglobal function tie on one pre-split stable id"  # c389
+    status: todo_soft  # c389
+    priority: 3  # c389
+    parent:  # c389
+    tags:  # c389
+    - stable_id  # c389
+    - analysis_quality  # c389
+    - v21_residual  # c389
+    isbefore: []  # c389
+    duplicate_of: []  # c389
+    not_duplicate_of: []  # c389
+    pr_ref:  # c389
+    description: "Construct: an x86inc function declared once per preprocessor branch, `%if ARCH_X86_64` / `cglobal foo, 3, 3, 8` / `%else` / `cglobal foo, 3, 3, 6` / `%endif`. Since PR #2473 (the v21 pull request) each cglobal line is a function named name + cpu suffix, so both branches give `foo_sse2` with the same hashed inputs. Repro: that file after `SECTION .text` / `INIT_XMM sse2`; `python small/tools/run_ties.py ties.json run <dir> --out m.json` on tip 576d876dd: one pre-split tie `[\"a.asm\",\"hgstableid21:6e79a0b97a049e28\",\"asm\",\"function\",[\"foo_sse2\",\"foo_sse2\"]]`; the occurrence split gives the two order-dependent ids. Expected: the branch is part of identity (the way C2 names a C preprocessor branch), or one symbol for the alternatives. Seen: libavcodec/x86, 49 tie groups after the change (42 before), e.g. alacdsp.asm:28-31 (from the v21 builder's arm). Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: the local labels after such a pair (only the second cglobal owns them in the probe)."  # c389
+    fields: {}  # c389

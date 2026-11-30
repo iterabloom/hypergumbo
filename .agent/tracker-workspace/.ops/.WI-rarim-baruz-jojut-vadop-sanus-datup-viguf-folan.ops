@@ -1,0 +1,23 @@
+- op: create  # d9d1
+  at: '2026-11-30T14:38:18Z'  # d9d1
+  by: agent  # d9d1
+  actor: jgstern_agent  # d9d1
+  clock: 1  # d9d1
+  nonce: d9d1  # d9d1
+  data:  # d9d1
+    kind: work_item  # d9d1
+    title: "Core's 12 `BRANCHES_test_*.py` files are not collected by per-package runs (no python_files in core)"  # d9d1
+    status: todo_soft  # d9d1
+    priority: 3  # d9d1
+    parent:  # d9d1
+    tags:  # d9d1
+    - ci_infrastructure  # d9d1
+    - test_infra  # d9d1
+    - coverage  # d9d1
+    - v21_residual  # d9d1
+    isbefore: []  # d9d1
+    duplicate_of: []  # d9d1
+    not_duplicate_of: []  # d9d1
+    pr_ref:  # d9d1
+    description: "The root pyproject.toml sets `python_files = [\"test_*.py\", \"*_test.py\", \"BRANCHES_*.py\"]`. packages/hypergumbo-core/pyproject.toml has its own `[tool.pytest.ini_options]` (filterwarnings only), so `pytest packages/hypergumbo-core/tests` stops there and collects only test_*.py and *_test.py: core's 12 BRANCHES_test_*.py files (compact, database_query, framework_patterns, graphql, graphql_resolver, http, ipc, openapi, phoenix_ipc, route_handler, slice, subprocess_cli) are not run by `scripts/check-package-coverage` (line 78) nor by full-suite.yml's core job (lines 237, 483). The three lang packages have no pytest section, so their runs fall through to the root config and collect their 104 BRANCHES files; nightly.yml runs `pytest packages/*/tests/` (root config); ci.yml runs the manifest's named files, which pytest collects by name. Read from the config files, not run (pytest not run here). Seen: covfix found route_handler.py 469 covered only by a core BRANCHES file. Expected: one python_files setting for core. No id moves. Not checked: which lines only these 12 files cover."  # d9d1
+    fields: {}  # d9d1

@@ -27,3 +27,10 @@
   clock: 2  # 4b0f
   nonce: 4b0f  # 4b0f
   message: "Part built in PR #2438 (batch 5e), for one kind of body-less declaration: a FUNCTION marked `abstract` (an Erlang -callback, an Elixir @callback: both analyzers already mark it) is left out of the function indexes of both table kinds (`_is_a_callable_function`). Cause found by a blind judge: 7 of 15 newly bound Elixir calls landed on Phoenix.Presence's / Phoenix.Endpoint's own @callback (calls written in the quote those modules inject); and the Erlang adapter had kept its own bind for 53 sites where a -callback beside the function of its name made a tie in the linker (48 right edges lost when handed over). That kept Erlang route is now redundant and can go.\nSTILL OPEN as filed: a METHOD declared without a body beside its definition in one file (Objective-C @interface / @implementation: 77 binds), which has no mark.\n"  # 4b0f
+- op: discuss  # 329a
+  at: '2026-11-30T14:28:31Z'  # 329a
+  by: agent  # 329a
+  actor: jgstern_agent  # 329a
+  clock: 3  # 329a
+  nonce: 329a  # 329a
+  message: "Stable-id side of the same pair (v21 pull request re-run at 576d876dd, ReactiveObjC): a method declared in an @interface and defined in the @implementation of one .m are two symbols with one pre-split stable id, told apart by occurrence order (e.g. RACTestScheduler.m:32 and :202 `initWithDate:block:`); the v21 class merge (b4b60e775) did not touch methods; 19 objc method pre-split tie groups remain on ReactiveObjC, part of them this shape."  # 329a

@@ -1,0 +1,24 @@
+- op: create  # 6117
+  at: '2026-11-30T14:32:55Z'  # 6117
+  by: agent  # 6117
+  actor: jgstern_agent  # 6117
+  clock: 1  # 6117
+  nonce: '6117'  # 6117
+  data:  # 6117
+    kind: work_item  # 6117
+    title: "JS/TS analyzer: processed_handlers keys transient node wrappers by id(), so a reused id skips a node"  # 6117
+    status: todo_soft  # 6117
+    priority: 3  # 6117
+    parent:  # 6117
+    tags:  # 6117
+    - javascript  # 6117
+    - typescript  # 6117
+    - analyzer  # 6117
+    - determinism  # 6117
+    - v21_residual  # 6117
+    isbefore: []  # 6117
+    duplicate_of: []  # 6117
+    not_duplicate_of: []  # 6117
+    pr_ref:  # 6117
+    description: "Construct: js_ts.py `_extract_tree_symbols` keeps `processed_handlers: set[int]` of Python `id()` values of tree-sitter node objects (route handlers, line 6233; variable-bound values, 6444; anonymous callbacks, 6917) and skips any later node whose `id()` is in the set (6222). Node wrappers are created on access and freed, so a new wrapper can reuse a freed id and a node that was never processed is skipped. Observed by the jsts builder in the v21 work: a first draft of the object-literal branch that consulted the set lost 11 key functions on knex (147 vs 158) and one in test_js_call_anchor's fixture, differing run to run; the shipped branch does not read the set (comment at line 6784). The three pre-existing uses were not seen to lose a node, and no run-to-run comparison of them was made. Expected: key the set by a stable node identity (start_byte, end_byte, type). Moves no stable id by itself (a skipped node is a missing symbol). Not checked: other analyzers with id()-keyed sets."  # 6117
+    fields: {}  # 6117

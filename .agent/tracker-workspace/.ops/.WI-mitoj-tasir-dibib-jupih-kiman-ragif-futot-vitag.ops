@@ -1,0 +1,22 @@
+- op: create  # 6f33
+  at: '2026-11-30T14:38:11Z'  # 6f33
+  by: agent  # 6f33
+  actor: jgstern_agent  # 6f33
+  clock: 1  # 6f33
+  nonce: 6f33  # 6f33
+  data:  # 6f33
+    kind: work_item  # 6f33
+    title: "The entry-point cap counts stand-in nodes, and dead-code-maybe seeds from that capped display list"  # 6f33
+    status: todo_hard  # 6f33
+    priority: 2  # 6f33
+    parent:  # 6f33
+    tags:  # 6f33
+    - entrypoints  # 6f33
+    - dead_code  # 6f33
+    - v21_residual  # 6f33
+    isbefore: []  # 6f33
+    duplicate_of: []  # 6f33
+    not_duplicate_of: []  # 6f33
+    pr_ref:  # 6f33
+    description: "`compute_entrypoint_cap(len(nodes))` (entrypoints.py 279) sets the entry list's size to 1% of ALL nodes, external stand-ins included, and `cmd_dead_code_maybe` seeds its walk from `detect_entrypoints` (the floored, capped ranking) rather than from the uncapped candidates (`detect_entrypoint_candidates`, which WI-vumig added for verify-claims' ingress list). So a change that only merges stand-ins shrinks the cap and turns live code into dead-code candidates. Seen on sherpa csrc in PR #2473 (the v21 pull request) (orchestrator's arms, not re-run): one node per C/C++ external took the map from 12,620 to 9,541 nodes, the cap from 126 to 95 (entries 125 to 95), 30 of 88 TEST entries fell off, seed_count 212 to 182, and 30 TEST functions became candidates; nodes and concepts of the 30 are identical in both maps. Two questions for the owner: do stand-ins count toward the cap, and does a display cap seed a reachability consumer at all. Moves no id. Not checked: other consumers of the capped list besides dead-code."  # 6f33
+    fields: {}  # 6f33

@@ -27,3 +27,10 @@
   clock: 2  # 0e9c
   nonce: 0e9c  # 0e9c
   message: "2026-11-29, a residual handed over from WI-biduj-sonuv-loloh-foziv-sibom-jodok-nivoj-visav (closed today on the owner's ruling). A Swift method declared `func f(\\`default\\` x: Int)` has meta.arg_labels ['`default`']: the backquotes are kept (run today on dev c11796ace, fixture /tmp/packet_f_rerun/biduj). No resolver reads labels today, so the call `s.f(default: 1)` binds. When this item makes the resolver choose an overload by its labels, strip the backquotes from arg_labels first, or `default` will not match `\\`default\\``."  # 0e9c
+- op: discuss  # 84a5
+  at: '2026-11-30T14:33:28Z'  # 84a5
+  by: agent  # 84a5
+  actor: jgstern_agent  # 84a5
+  clock: 3  # 84a5
+  nonce: 84a5  # 84a5
+  message: "The arg_labels part handed over from WI-biduj on 2026-11-29 is done by PR #2473 (the v21 pull request), commit 97713bea0 (Swift names read through one unescaping reader): re-run 2026-11-30 on the branch tip 576d876dd, analyze_swift on `struct S { func f(\\`default\\` x: Int) {}; init(\\`default\\` y: Int) {}; subscript(\\`default\\` k: Int) -> Int { k } }`: S.f and S.init carry meta.arg_labels ['default'] (the base code 1f7bc8914 gave ['`default`'] for both), and the subscript is named S.subscript(default:) (was S.subscript(\\`default\\`:)). A resolver that picks an overload by labels can now compare them as written at call sites; the overload-binding statement of this item is untouched."  # 84a5

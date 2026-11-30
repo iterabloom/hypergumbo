@@ -54,3 +54,18 @@
   clock: 6  # 9be2
   nonce: 9be2  # 9be2
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: the three small parts, and the 60-character cut (a longer signature is hashed whole), which moves poetry 38% of defs, meson 25%, fastapi 8%, django 1% as measured for the packet."  # 9be2
+- op: discuss  # c213
+  at: '2026-11-30T14:38:52Z'  # c213
+  by: agent  # c213
+  actor: jgstern_agent  # c213
+  clock: 7  # c213
+  nonce: c213  # c213
+  message: "Closed by PR #2473 (the v21 pull request). Every remaining part is built: commit c81fb39d8 hashes the `/` and bare `*` markers, the annotations of `*args` and `**kwargs`, and a def's PEP 695 clause (by position, with bounds, so renaming T moves nothing); commit e1e284c9e hashes the whole signature instead of cutting it at 60 characters, which also removes the tier change that re-minted an @overload sibling (cb420cbcf marks the old fallback defensive); e4d676e40 restates the spec. tuple[()] was closed on 2026-11-29; the base-class and decorator forms went to WI-bosor, closed by 7fd356ca7. Re-run on the branch tip 576d876dd, analyze_python per fixture directory: f(a, /, b), f(a, *, b), f(a, b) have three ids (one before); the two varargs-annotation variants two (one before); def f[T], def f[T: int], def f three (one before); the long @overload pair two (one before). On poetry/src/poetry the three long @overload tie groups are gone (3 to 0). Not checked: PEP 695 on a real tree. Residual filed: `*args: *Ts` hashes like `**args: Ts`. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-hupir-fasuh-nufot-fimor-jolob-jolab-homug-rasik (Python: `*args: *Ts` and `**args: Ts` write the same hashed parameter text, so such a def pair ties)."  # c213
+- op: update  # 3494
+  at: '2026-11-30T14:38:52Z'  # 3494
+  by: agent  # 3494
+  actor: jgstern_agent  # 3494
+  clock: 8  # 3494
+  nonce: '3494'  # 3494
+  set:  # 3494
+    status: done  # 3494

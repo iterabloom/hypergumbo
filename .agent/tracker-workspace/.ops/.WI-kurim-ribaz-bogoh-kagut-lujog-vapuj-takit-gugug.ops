@@ -1,0 +1,23 @@
+- op: create  # b757
+  at: '2026-11-30T14:36:56Z'  # b757
+  by: agent  # b757
+  actor: jgstern_agent  # b757
+  clock: 1  # b757
+  nonce: b757  # b757
+  data:  # b757
+    kind: work_item  # b757
+    title: "Elixir `import`: arity dropped from only/except, re-import not erasing, private names bound"  # b757
+    status: todo_soft  # b757
+    priority: 3  # b757
+    parent:  # b757
+    tags:  # b757
+    - elixir  # b757
+    - shared_call_resolution  # b757
+    - analysis_quality  # b757
+    - v21_residual  # b757
+    isbefore: []  # b757
+    duplicate_of: []  # b757
+    not_duplicate_of: []  # b757
+    pr_ref:  # b757
+    description: "The Elixir analyzer reads `import` against Kernel.SpecialForms import/2 and the alias-require-and-import guide as follows (reader file rulings_11292026/dolut/elixir.md section 9, each run on a fixture under rulings_11292026/dolut/fixtures/): (a) `except: [f: 2]` excepts every `f` (fx/imp4: `f(1)` stays an unresolved stub; Elixir binds M.f/1); (b) `only:` drops the arity and two directives on one name are first-wins in one table and last-wins in the linker (fx/two17: `foo(1)` unresolved, expected A.foo/1); (c) re-importing a module does not erase the previous import (fx/only13, the guide's own List example: code binds M.flatten, Elixir imports only keyfind/4); (e) `defp` and underscore-prefixed functions are bound through `import` (fx/priv15); (f) `only: :sigils` opens the whole module (read from code, not run). Repro: `hypergumbo run` on each fixture directory. Calls change binding only, no id moves: no bump. Not checked: how often any of these occurs on livebook or phoenix. File-wide (not lexical) scope is noted on WI-norim."  # b757
+    fields: {}  # b757

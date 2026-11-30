@@ -20,3 +20,10 @@
     pr_ref:  # 1653
     description: "Found by the 2026-11-01 P3 stale-item review (~/hypergumbo_lab_notebook/p3_review_11012026/gorc1/, dev 100b6fbb6e). _extract_receiver_type_from_node (go.py:1361) handles only type_identifier and pointer_type receiver nodes, so a generic_type receiver yields no type name and the method symbol is minted unqualified (go:a.go:5-5:Foo:method). Consequence: typed calls x.Foo() with x Box[int] resolve ambiguous. Fixture gorc1/fx_moloj2. Split out of WI-moloj (part 3)."  # 1653
     fields: {}  # 1653
+- op: discuss  # b3e3
+  at: '2026-11-30T14:34:27Z'  # b3e3
+  by: agent  # b3e3
+  actor: jgstern_agent  # b3e3
+  clock: 2  # b3e3
+  nonce: b3e3  # b3e3
+  message: "PR #2473 (the v21 pull request) (d7b229aad, WI-ruduh part 1) fixed this item's naming half: on its own fixture gorc1/fx_moloj2 the method is now Box.Foo. The consequence it names is still there and wider than \"ambiguous\": at 576d876dd `func UseVar(x Box[int]) { x.Foo() }` gives calls UseVar -> Foo external_symbol 0.4, and so do `s := &Stack[int]{}`, `var q Stack[string]` and `r := new(Stack[int])` followed by a method call (closure/dg/probes/go_generic_var), while the same three shapes on a non-generic type bind Plain.Put at 0.85 by receiver_type. Proposed rescope: the declared type of a variable or parameter strips its type arguments before the receiver lookup. No stable-id hash input changes. Counts on trees: not measured."  # b3e3

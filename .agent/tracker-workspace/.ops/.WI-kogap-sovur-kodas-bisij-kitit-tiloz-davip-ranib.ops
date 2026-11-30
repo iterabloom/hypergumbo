@@ -1,0 +1,23 @@
+- op: create  # c04c
+  at: '2026-11-30T14:36:29Z'  # c04c
+  by: agent  # c04c
+  actor: jgstern_agent  # c04c
+  clock: 1  # c04c
+  nonce: c04c  # c04c
+  data:  # c04c
+    kind: work_item  # c04c
+    title: "Blade custom `Blade::if` conditionals are opaque: arms not told apart; `@can` family unverified"  # c04c
+    status: todo_soft  # c04c
+    priority: 4  # c04c
+    parent:  # c04c
+    tags:  # c04c
+    - blade  # c04c
+    - stable_id  # c04c
+    - analysis_quality  # c04c
+    - v21_residual  # c04c
+    isbefore: []  # c04c
+    duplicate_of: []  # c04c
+    not_duplicate_of: []  # c04c
+    pr_ref:  # c04c
+    description: "Since PR #2473 (the v21 pull request) (commit 909a18c6d) an unknown Blade directive `@X` with a later `@endX` is an opaque block: no label, and arms inside it do not touch the blocks around it. A custom conditional registered with `Blade::if('disk', ...)` is such a block, so `@yield('p')` and `@yield('q')` on the two sides of its `@else` both hash `[content, @if]` (they tie when they share a name). Repro: `~/hypergumbo_lab_notebook/v21_11292026/tmpl/fixtures/WI-tadam_blade/c/a.blade.php`, run `closure/misc/scopes_probe.py blade <copy>`; observed p, q, r all `['content', '@if']`; expected p and q told apart by arm, as a built-in conditional's arms are. Also open: the `@can` / `@cannot` / `@canany` family and the `@elseauth` / `@elseguest` arms the table holds are on no page the documentation reader read (the authorization page was not read). Labelling custom arms changes hash inputs: a stable-id bump, owner-ruled. Not checked: any real tree using `Blade::if` (koel has none, builder)."  # c04c
+    fields: {}  # c04c

@@ -1,0 +1,23 @@
+- op: create  # 664f
+  at: '2026-11-30T14:37:44Z'  # 664f
+  by: agent  # 664f
+  actor: jgstern_agent  # 664f
+  clock: 1  # 664f
+  nonce: 664f  # 664f
+  data:  # 664f
+    kind: work_item  # 664f
+    title: "llvm_ir functions carry `display_label` ('@f') on Class A symbols: one cross_field warning per function"  # 664f
+    status: todo_soft  # 664f
+    priority: 4  # 664f
+    parent:  # 664f
+    tags:  # 664f
+    - llvm_ir  # 664f
+    - id_format  # 664f
+    - validation  # 664f
+    - v21_residual  # 664f
+    isbefore: []  # 664f
+    duplicate_of: []  # 664f
+    not_duplicate_of: []  # 664f
+    pr_ref:  # 664f
+    description: "The llvm_ir analyzer sets `display_label='@name'` on every function symbol, which is a real-source (Class A) declaration; ADR-0032 reserves display_label for Class B synthetic stand-ins, and the validator reports one cross_field warning per function. Repro on the v21 branch tip 576d876dd: `define void @a() {\\n  ret void\\n}` in a.ll, `analyze_llvm_ir` (or `hypergumbo run`); observed `display_label=@a` and the warning \"Symbol 'llvm_ir:a.ll:1-3:a:function' has display_label='@a' but is Class A\"; the twins fixture probed_later/llvm_ir (4 functions) shows 4 such warnings. Expected: no display_label on Class A symbols (the `@` sigil belongs in the name or nowhere). Pre-existing on the base arm (twins builder). display_label is not a node-id or stable-id input as far as read here (not verified): no bump expected. Not checked: real LLVM IR trees."  # 664f
+    fields: {}  # 664f

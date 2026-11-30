@@ -1,0 +1,23 @@
+- op: create  # 7969
+  at: '2026-11-30T14:30:34Z'  # 7969
+  by: agent  # 7969
+  actor: jgstern_agent  # 7969
+  clock: 1  # 7969
+  nonce: '7969'  # 7969
+  data:  # 7969
+    kind: work_item  # 7969
+    title: "C++: a return type on the line before the name is glued into the name (`XXH_errorcode\\nXXH64_update`)"  # 7969
+    status: todo_soft  # 7969
+    priority: 3  # 7969
+    parent:  # 7969
+    tags:  # 7969
+    - cpp  # 7969
+    - analysis_quality  # 7969
+    - stable_id  # 7969
+    - v21_residual  # 7969
+    isbefore: []  # 7969
+    duplicate_of: []  # 7969
+    not_duplicate_of: []  # 7969
+    pr_ref:  # 7969
+    description: "Construct: a C++ (or header read as C++) definition whose return type sits on its own line after a macro: `XXH_PUBLIC_API XXH_errorcode` / `XXH64_update (XXH_NOESCAPE XXH64_state_t* state, size_t len)` / `{ return 0; }`. cpp.py `_extract_function_name` keeps the return type in the name. Repro (probe/glue/x.hpp, those three lines + `int plain(int a) { return a; }`): `python -m hypergumbo_core run probe/glue --out x.json` at 576d876dd (v21 pull request): a cpp METHOD named `XXH_errorcode\\nXXH64_update`, node id `cpp:x.hpp:1-3:XXH_errorcode\\nXXH64_update:method` (a newline inside the id), next to function plain. Seen (builder's heuristic scan, cfam2 B5): zstd 59 and binaryen 23 cpp callables with whitespace in the name, conversion operators included; zstd lib/common/xxhash.h:3572. The CUDA analogue was fixed by 006de30fa (WI-saliz, C7). Expected: name XXH64_update, kind function. Fixing it renames symbols (name and kind are hashed): a stable-id bump, owner-ruled. Not checked: which of the 82 are conversion operators (whose names legitimately hold a type)."  # 7969
+    fields: {}  # 7969

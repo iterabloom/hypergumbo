@@ -20,3 +20,18 @@
     pr_ref:  # 4552
     description: "WHAT. Two forms that WI-dujor-papop-fupus-sutuf-bajaz-sivaj-salir-nivur's title named are left after its identity half shipped in PR #2200 (owner, 2026-11-16: close that item on the identity work and file these here). Both come from py.py `_format_annotation` called with its default `fill_holes=False`, which writes \"\" for an expression it has no case for.\n\n1. A call-expression base class. `class P(namedtuple(\"P\", \"x y\")): pass` gives `meta.base_classes == [\"\"]`: a consumer reads a base named nothing. WI-pusan (done) decided that no `extends` edge is emitted for such a base, because it names no class; it did not decide what `base_classes` should show. Options: omit the entry, or write the expression text (ast.unparse) so the list says what the source says.\n\n2. Decorator metadata. `_extract_decorator_info` names an attribute decorator with `_format_annotation`, so a decorator whose head is not a plain dotted name (`@a().b`) is named `.b`. Decorator ARGUMENT values the renderer cannot write become the placeholder `<complex>` / `<binop>` (a marker, not an empty string).\n\nNOT AN IDENTITY QUESTION. The stable id hashes decorator NAMES through a different function (`_extract_py_decorator_names`: plain names, module paths and arguments stripped), and base classes are not a hash input. Fixing either form here moves no stable id. (A note on WI-dujor dated 2026-11-16 said the decorator text is a hash input; that was wrong and is corrected on that item.)\n\nNOT MEASURED: how often either form occurs on a corpus.\n\nSeen on the WI-dujor repro fixture, dev 3da1f85b37 and PR #2200's code: ~/hypergumbo_lab_notebook/stable_id_items_review_11152026/pr2/tracker/repros.md section 7."  # 4552
     fields: {}  # 4552
+- op: discuss  # 7e83
+  at: '2026-11-30T14:38:51Z'  # 7e83
+  by: agent  # 7e83
+  actor: jgstern_agent  # 7e83
+  clock: 2  # 7e83
+  nonce: '7e83'  # 7e83
+  message: "Closed by PR #2473 (the v21 pull request), commit 7fd356ca7 (no stable-id change). A class whose base is not a dotted name, such as `class P(namedtuple(\"P\", \"x y\"))`, no longer records an empty base: the entry is left out of meta.base_classes, and named bases are kept as written. A decorator is named by its whole head, so `@a().b` is recorded as `a().b`, not `.b`. Re-run on the branch tip 576d876dd with the fixture WI-bosor_n1 (analyze_python called directly, compared with the base code 1f7bc8914): P has no base_classes (was [\"\"]); f's decorator is a().b (was .b) and g's is a().wraps (was .wraps); the six stable-id digests are identical in both runs. Decorator argument placeholders `<complex>` are unchanged on purpose (a marker, not a hole). Not checked: how often either form occurs on a corpus, and class keywords such as metaclass= (this code does not read them). Residual filed: Python decorator argument `x().y` is recorded as `.y`. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-fazos-vimif-hahud-kigit-puvob-tuzok-mijab-hunik (Python: a decorator ARGUMENT written as an attribute of a call (`x().y`) is recorded as `.y`)."  # 7e83
+- op: update  # a465
+  at: '2026-11-30T14:38:51Z'  # a465
+  by: agent  # a465
+  actor: jgstern_agent  # a465
+  clock: 3  # a465
+  nonce: a465  # a465
+  set:  # a465
+    status: done  # a465

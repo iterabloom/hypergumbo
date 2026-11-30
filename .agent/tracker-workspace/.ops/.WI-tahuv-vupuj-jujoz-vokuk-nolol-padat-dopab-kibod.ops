@@ -1,0 +1,22 @@
+- op: create  # c0fe
+  at: '2026-11-30T14:35:02Z'  # c0fe
+  by: agent  # c0fe
+  actor: jgstern_agent  # c0fe
+  clock: 1  # c0fe
+  nonce: c0fe  # c0fe
+  data:  # c0fe
+    kind: work_item  # c0fe
+    title: "V: a method with a generic receiver (fn (s Stack[T]) ...) is lost with every declaration after it in the file"  # c0fe
+    status: todo_soft  # c0fe
+    priority: 3  # c0fe
+    parent:  # c0fe
+    tags:  # c0fe
+    - analysis_quality  # c0fe
+    - partial_parse  # c0fe
+    - v21_residual  # c0fe
+    isbefore: []  # c0fe
+    duplicate_of: []  # c0fe
+    not_duplicate_of: []  # c0fe
+    pr_ref:  # c0fe
+    description: "Construct: a V method whose receiver is a generic type, `fn (s Stack[T]) peek() T { ... }`. tree-sitter-v reads the declaration as an ERROR node and the analyzer emits nothing for it nor for any declaration after it in the file. Repro: a file `module main` / `struct Point { x int }` / `fn (p Point) norm() int { return p.x }` / `fn (s Stack[T]) peek() T { return s.items[0] }` / `fn helper() int { return 1 }`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: symbols Point and Point.norm only; peek and helper are absent; `analysis_incomplete` is False (I found no per-file disclosure on the file node). Expected: peek as method `Stack.peek`, helper as a function, or a partial-parse disclosure naming the file. A generic struct declaration alone (`struct Stack[T] { items []T }`) parses and does not lose what follows. Seen: probe fixture only; no V repository on this machine. Adding the lost symbols adds ids and moves none, unless the method name of a generic receiver is spelled with its parameter (`Stack[T]`): the hashed spelling is a stable-id input, a stable-id bump, owner-ruled. Not checked: a newer tree-sitter-v grammar."  # c0fe
+    fields: {}  # c0fe

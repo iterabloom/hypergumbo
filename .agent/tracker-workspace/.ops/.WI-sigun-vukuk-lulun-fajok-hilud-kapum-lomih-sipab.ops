@@ -1,0 +1,22 @@
+- op: create  # 82e8
+  at: '2026-11-30T14:31:23Z'  # 82e8
+  by: agent  # 82e8
+  actor: jgstern_agent  # 82e8
+  clock: 1  # 82e8
+  nonce: '82e8'  # 82e8
+  data:  # 82e8
+    kind: work_item  # 82e8
+    title: "groovy: a one-line method body before an unmodified field swallows the rest of the class into the method"  # 82e8
+    status: todo_hard  # 82e8
+    priority: 2  # 82e8
+    parent:  # 82e8
+    tags:  # 82e8
+    - groovy  # 82e8
+    - analysis_quality  # 82e8
+    - v21_residual  # 82e8
+    isbefore: []  # 82e8
+    duplicate_of: []  # 82e8
+    not_duplicate_of: []  # 82e8
+    pr_ref:  # 82e8
+    description: "tree-sitter-groovy 0.1.2 reads `{ return 1 }` on one line, followed on the next line by a field with no modifier, as one open block: the field, every later member and every later top-level type fall inside the method. Repro (closure/jvm/fx/gd, `python probe.py groovy <dir>` on 576d876dd): `class A {\\n int n(int x) { return 1 }\\n String name\\n int k() { 2 }\\n}\\nclass B { int b() { 3 } }` gives A, A.n, then class B with qualified name p.A.B and B.b as p.A.B.b; `A.name` and `A.k` are missing. `private String name` instead, or the field first, or a multi-line method body, parse right. Seen in gs/fixtures/WI-fanup_b2_defaults/A1.groovy (fields name, cnt and constructor A.A lost; trait T and record R qualified p.A.T, p.A.R). Measured: a parse scan of gradle platforms finds a class inside a method block in 6 of 4,897 files (an upper bound: legitimate local classes count too). A fix moves the ids of the misnested types and their members: a stable-id bump, owner-ruled. Not checked: whether a text fallback (as for parameter lists) can recover the boundary."  # 82e8
+    fields: {}  # 82e8

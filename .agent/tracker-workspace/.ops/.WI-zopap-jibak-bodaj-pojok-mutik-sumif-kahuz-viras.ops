@@ -1,0 +1,24 @@
+- op: create  # 2949
+  at: '2026-11-30T14:32:49Z'  # 2949
+  by: agent  # 2949
+  actor: jgstern_agent  # 2949
+  clock: 1  # 2949
+  nonce: '2949'  # 2949
+  data:  # 2949
+    kind: work_item  # 2949
+    title: "JS/TS: computed-key methods (`[Symbol.iterator]`) are new symbols nothing reaches; dead-code lists them"  # 2949
+    status: todo_hard  # 2949
+    priority: 2  # 2949
+    parent:  # 2949
+    tags:  # 2949
+    - javascript  # 2949
+    - typescript  # 2949
+    - dead_code  # 2949
+    - analysis_quality  # 2949
+    - v21_residual  # 2949
+    isbefore: []  # 2949
+    duplicate_of: []  # 2949
+    not_duplicate_of: []  # 2949
+    pr_ref:  # 2949
+    description: "Construct: a class method with a computed key: `*[Symbol.iterator]() { yield inner() }` (run by `for ... of`), `[Symbol.asyncDispose]()`, `[asyncMethodKey]()`. PR #2473 (the v21 pull request) emits them as methods (commit 451d2a70e, WI-dokos point 4); before, they were not symbols and their calls were credited to the class or file. Nothing calls them by name, so dead-code-maybe lists them and every function only they call. Consumer comparison on the 60 trees (consumers2, builder's arm, not re-run): 9 new candidates of this shape, vite mixedModuleGraph.ts [Symbol.iterator] at 233, 550, 597, 689; shaka media/segment_index.js 421; nest and nest/packages configurable-module.builder.ts [self.staticMethodKey] 212 and [asyncMethodKey] 239; their callees are among ~25 new candidates credited to new unreached symbols (nest 10, shaka 7, cats 7, binaryen 1; not split). A small fixture (rs/dc2) did not reproduce the candidate (every function reached; reason not traced); the real trees are the repro. Expected: a well-known-symbol method of a reached class is reached (language dispatch); other computed keys at most lower-certainty. Not a stable-id input. Not checked: computed-key getters."  # 2949
+    fields: {}  # 2949

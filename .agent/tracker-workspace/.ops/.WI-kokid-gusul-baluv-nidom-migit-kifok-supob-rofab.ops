@@ -1,0 +1,23 @@
+- op: create  # 702d
+  at: '2026-11-30T14:37:30Z'  # 702d
+  by: agent  # 702d
+  actor: jgstern_agent  # 702d
+  clock: 1  # 702d
+  nonce: 702d  # 702d
+  data:  # 702d
+    kind: work_item  # 702d
+    title: "Dart: the first of two same-name definitions loses its calls (one line or separate lines)"  # 702d
+    status: todo_soft  # 702d
+    priority: 3  # 702d
+    parent:  # 702d
+    tags:  # 702d
+    - dart  # 702d
+    - call_graph  # 702d
+    - analysis_quality  # 702d
+    - v21_residual  # 702d
+    isbefore: []  # 702d
+    duplicate_of: []  # 702d
+    not_duplicate_of: []  # 702d
+    pr_ref:  # 702d
+    description: "When a Dart file defines one name twice (a redefinition, or two methods of one name in a class), the first definition's calls are dropped and only the later definition gets its calls edges. Repro on the v21 branch tip 576d876dd: `/tmp/a.dart` = `void a() {}` / `void b() {}` / `void f() { a(); }` / `void f() { b(); }`, `python -c \"from pathlib import Path; from hypergumbo_lang_common.dart import analyze_dart; ...\"`; observed one calls edge `4-4:f -> b`; expected also `3-3:f -> a`. With different names (`f` and `g`) both edges appear. Same on one line (`void f() { a(); } void f() { b(); }`: `f@18 -> b` only) and for `class K { void m() { a(); } void m() { b(); } }`. The base arm shows it too (twins builder). Cause not read (my guess, unverified: a name-keyed body or caller map in which the later definition overwrites the earlier). A fix adds edges, moves no id: no bump. Not checked: real Dart trees (the Dart analyzer emits few calls on sherpa-onnx flutter, WI-honoh)."  # 702d
+    fields: {}  # 702d

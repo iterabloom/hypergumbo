@@ -1,0 +1,25 @@
+- op: create  # 8350
+  at: '2026-11-30T14:36:36Z'  # 8350
+  by: agent  # 8350
+  actor: jgstern_agent  # 8350
+  clock: 1  # 8350
+  nonce: '8350'  # 8350
+  data:  # 8350
+    kind: work_item  # 8350
+    title: "Go `type A = B`, Kotlin `typealias` and Rust associated `type` items emit no symbol"  # 8350
+    status: todo_soft  # 8350
+    priority: 3  # 8350
+    parent:  # 8350
+    tags:  # 8350
+    - go  # 8350
+    - kotlin  # 8350
+    - rust  # 8350
+    - emission_parity  # 8350
+    - analysis_quality  # 8350
+    - v21_residual  # 8350
+    isbefore: []  # 8350
+    duplicate_of: []  # 8350
+    not_duplicate_of: []  # 8350
+    pr_ref:  # 8350
+    description: "Three type-alias constructs produce no node, so nothing can reference, contain or hash them. Repro on the v21 branch tip 576d876dd: a directory with `a.go` (`package a` / `type Alias = int` / `type Named int`), `k.kt` (`typealias K = Int` / `class C`), `src/lib.rs` (`trait T { type Unit; fn f(&self); }` / `impl T for S { type Unit = u8; fn f(&self) {} }` / `pub type Foo = u32;`); `hypergumbo run <dir> --out m.json`; observed `go:a.go:4-4:Named:type`, `kotlin:k.kt:2-2:C:class`, `rust:...:Foo:type_alias` and the trait and impl methods, and no node for Alias, K or either Unit; expected one type_alias symbol each. (Dart `typedef` was in the same report and is now emitted as type_alias by commit 1ea942737.) Seen on fixtures only; corpus counts not measured. Emitting new symbols adds nodes and moves no existing id: no bump. Not checked: Swift typealias (WI-moman names typealiases not being followed), Scala type members."  # 8350
+    fields: {}  # 8350

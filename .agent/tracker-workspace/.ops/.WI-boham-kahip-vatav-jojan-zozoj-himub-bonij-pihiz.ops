@@ -1,0 +1,22 @@
+- op: create  # 498e
+  at: '2026-11-30T14:35:08Z'  # 498e
+  by: agent  # 498e
+  actor: jgstern_agent  # 498e
+  clock: 1  # 498e
+  nonce: 498e  # 498e
+  data:  # 498e
+    kind: work_item  # 498e
+    title: "V: a selector call whose receiver type comes from a field or a call result stays unresolved"  # 498e
+    status: todo_soft  # 498e
+    priority: 3  # 498e
+    parent:  # 498e
+    tags:  # 498e
+    - call_graph  # 498e
+    - analysis_quality  # 498e
+    - v21_residual  # 498e
+    isbefore: []  # 498e
+    duplicate_of: []  # 498e
+    not_duplicate_of: []  # 498e
+    pr_ref:  # 498e
+    description: "Construct: V selector calls whose receiver's struct type is not written at a binding the caller holds: a field (`l.a.norm()` where `struct Line { a Point }`) or a call result (`mk().norm()` where `fn mk() Point`). PR #2473 (the v21 pull request) binds `x.m()` when the caller writes x's type (receiver, typed parameter, `x := T{...}`); these two shapes are left unresolved. Repro: the fixture `small/fixtures/WI-mokuh_selector-calls-and-names` (sel/m.v line 23, `l.a.norm(0)`) and a probe with `fn mk() Point` and `mk().norm()`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: `Line.norm -> v:external:0-0:norm:external_symbol` and `main -> norm` unresolved (confidence 0.5). Expected: resolved edges to `Point.norm` (field type and return type are written in the same file). Seen: fixtures only. Fixing it adds and retargets call edges; no stable-id input changes. Not checked: chained fields, generic structs, method results (`p.next().norm()`)."  # 498e
+    fields: {}  # 498e

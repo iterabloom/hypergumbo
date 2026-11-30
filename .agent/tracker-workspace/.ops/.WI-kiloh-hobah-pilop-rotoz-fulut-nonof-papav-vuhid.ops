@@ -1,0 +1,22 @@
+- op: create  # 976d
+  at: '2026-11-30T14:29:35Z'  # 976d
+  by: agent  # 976d
+  actor: jgstern_agent  # 976d
+  clock: 1  # 976d
+  nonce: 976d  # 976d
+  data:  # 976d
+    kind: work_item  # 976d
+    title: "C++: a bare macro line before a member function (`CUTLASS_DEVICE`) misparses into fields"  # 976d
+    status: todo_soft  # 976d
+    priority: 4  # 976d
+    parent:  # 976d
+    tags:  # 976d
+    - cpp  # 976d
+    - analysis_quality  # 976d
+    - v21_residual  # 976d
+    isbefore: []  # 976d
+    duplicate_of: []  # 976d
+    not_duplicate_of: []  # 976d
+    pr_ref:  # 976d
+    description: "Construct: an argument-less function-specifier macro on its own line before a member function in a class template, the CUTLASS idiom (`CUTLASS_DEVICE` / `result_type operator()(..) {..}`). The parse reads the macro and the next tokens as data members, so fields such as `...<..>::result_type` appear and the member function is lost; the same misparse shows on the primary templates on v20. Seen (builder cfam2 B1, measure/b1.txt; from the builder's arm, not re-run): pytorch native/cuda's cutlass_extensions, C++ field pre-split tie groups 8 -> 16 after f6f8b8dfe named the specialisations (v21 pull request). Repro to build: a class template with `CUTLASS_DEVICE` on the line before `int f() { return 0; }`, run `python -m hypergumbo_core run <dir> --out x.json`, expect method f and no field. Fixing it renames or removes field nodes and adds methods. The v21 macro re-parse (c809bd179) blanks a macro line only when it is one macro call with no `;`; an argument-less specifier line is not offered. Not checked: the minimal repro itself, and the count."  # 976d
+    fields: {}  # 976d

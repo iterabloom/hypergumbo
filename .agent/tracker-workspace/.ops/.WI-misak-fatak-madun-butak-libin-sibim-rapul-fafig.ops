@@ -25,3 +25,10 @@
   clock: 2  # 05c3
   nonce: 05c3  # 05c3
   message: "PR #2354 (stable-id v19, 2026-11-23/24): two package agents (types, jsts) met the two test_sketch embedding-mode failures while running under a private XDG_CACHE_HOME; the jsts agent showed they fail identically with its changed sources reverted (pre-existing). The coordinator's whole-suite run on 3aee701ff did not hit them (its cache setting not recorded in STATUS.md) (1 failed, an unrelated id-newtype gate fixed in 039a2f5f5; 44,630 passed). Detail: ~/hypergumbo_lab_notebook/v19_11232026/types/RESULTS.md \"Tests run\", jsts/RESULTS.md \"Gates\", STATUS.md lines 93 and 209."  # 05c3
+- op: discuss  # 785d
+  at: '2026-11-30T14:38:24Z'  # 785d
+  by: agent  # 785d
+  actor: jgstern_agent  # 785d
+  clock: 3  # 785d
+  nonce: 785d  # 785d
+  message: "Cause found (v21 core builder, confirmed by two runs): the tests' guard `_has_sentence_transformers()` reaches `sketch_embeddings._hf_model_is_cached`, which looks under `$HF_HOME` or `~/.cache/huggingface` and ignores `XDG_CACHE_HOME`, while huggingface_hub (and so the loader with local_files_only=True) reads `$HF_HOME` or `$XDG_CACHE_HOME/huggingface`; the same mismatch is a product defect: `install-embeddings` reports the weights present when XDG_CACHE_HOME points elsewhere, and analysis then takes the heuristic path without the models."  # 785d

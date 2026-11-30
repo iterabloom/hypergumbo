@@ -33,3 +33,10 @@
   clock: 3  # d481
   nonce: d481  # d481
   message: "Overload step, Java / Kotlin / C#. The recovery linker kept one member per name on a class (the last) and now keeps all and takes the ones the stub's argument_count admits (102 class_hint binds on okhttp moved to another overload of the same method). Its first version of that change made SECOND edges: once the pick differed from the overload the caller already reached, the already-resolved check no longer fired and a stub that belongs to another receiver (response.trailers() beside MockResponse.Builder().trailers(h)) was bound: a blind judge read 19 such new binds, 18 wrong (9 of 9 Java: Map.get on Jedis.get, ByteBuffer.position on a private long FIELD named position; 9 of 10 Kotlin). The linker now skips a stub when the caller already reaches any overload of that name on the chosen class; 16 of the 18 are gone. Still true and not changed: a class member that is a field can be the bind (position), and the premise that a class the caller constructs is the receiver of a later call of that name is not checked by anything but the name. Final class_hint counts against dev after batch 5a: Java 237 to 218, Kotlin 2,318 to 2,307, C# 47 to 46. Evidence: ~/hypergumbo_lab_notebook/overloads_11252026/judge/."  # d481
+- op: discuss  # 61ce
+  at: '2026-11-30T14:34:34Z'  # 61ce
+  by: agent  # 61ce
+  actor: jgstern_agent  # 61ce
+  clock: 4  # 61ce
+  nonce: 61ce  # 61ce
+  message: "PHP instance, found in PR #2473 (the v21 pull request) (a7e4eb464 stopped the property case only): at 576d876dd a method `Ctl::run` that does `$s = new Svc(); config(); $this->user();` gets calls Ctl.run -> Svc.config and Ctl.run -> Svc.user at 0.5, resolved_by class_hint from method-call-recovery-linker (closure/dg/probes/php_mcr), although `config()` is a bare function call and `$this->user()` has `$this` (Ctl) as its receiver; neither is a call on the constructed Svc. On koel the property form of this produced 11 wrong calls edges before a7e4eb464 (gpdr builder's arm); the method form was not counted."  # 61ce

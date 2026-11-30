@@ -36,3 +36,18 @@
   clock: 3  # abbc
   nonce: abbc  # abbc
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope, so parts 1 and 2 (the companion label, Kotlin and Scala) are built in v21. Recorded cost, said to the owner before the ruling: 611 ids on okhttp and up to 1,439 on cats core move, 0 ties fixed on the measured trees."  # abbc
+- op: discuss  # c399
+  at: '2026-11-30T14:38:49Z'  # c399
+  by: agent  # c399
+  actor: jgstern_agent  # c399
+  clock: 4  # c399
+  nonce: c399  # c399
+  message: "PR #2473 (the v21 pull request) built parts 1 and 2 of this item, as the owner ruled on 2026-11-29; part 3 was closed before. A Kotlin companion object, named or not, is now the label `companion` in its members' stable-id scope chain (commit caa052b8f), and a Scala object that has a same-named class, trait or enum is the label `companion A` (commit e6745ab26); emitted names and qualified names are unchanged (`K.f`, `p.A.m`). Re-run on 576d876dd: the Kotlin fixture and the item's own repro (v19 locals kt2/B.kt) give the companion `K.f` and `K.h` ids distinct from the class's, the named companion `N.f` likewise; the Scala fixture gives class A's `A.m` 26a649fcb4018757 and object A's `A.m` f9f0f3d54b714dec, and object T, not trait T, contains Deferred. Builder's arms, not re-run: okhttp 611 Kotlin ids moved, cats core 1,478 of 7,660 Scala ids, scala3 library 3,832, every moved symbol inside a companion; 0 ties fixed on these trees, the cost the owner accepted. Not checked: Kotlin or Scala ties on sbt or detekt. Residual: a Kotlin nested type literally named `companion` shares the label and ties with a companion member (new item). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-sikan-bifom-sabah-gavut-nopij-zakan-lutab-sobok (kotlin: a nested type named `companion` gets the companion label, so its members tie with companion members)."  # c399
+- op: update  # 5e79
+  at: '2026-11-30T14:38:49Z'  # 5e79
+  by: agent  # 5e79
+  actor: jgstern_agent  # 5e79
+  clock: 5  # 5e79
+  nonce: '5e79'  # 5e79
+  set:  # 5e79
+    status: done  # 5e79

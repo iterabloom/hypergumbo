@@ -29,3 +29,18 @@
   clock: 2  # 27aa
   nonce: 27aa  # 27aa
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C4 = a C / C++ external is keyed by (language, name), not by the call site's include set."  # 27aa
+- op: discuss  # c27b
+  at: '2026-11-30T14:38:48Z'  # c27b
+  by: agent  # c27b
+  actor: jgstern_agent  # c27b
+  clock: 3  # c27b
+  nonce: c27b  # c27b
+  message: "PR #2473 (the v21 pull request) (commit f9acecdb9, owner ruling C4) keys a C or C++ external reached only by calls or instantiations by (language, name): one node `cpp:external:0-0:fopen` for every caller, whatever its includes. Each call edge keeps its file's headers on dst_ref, and the readers that used the id's path slot read the edge instead (taint, the verify-claims coverage gate, io-boundaries untraced modules). Re-run at 576d876dd: the fixture gives one fopen node and one read node, each edge with its own headers, and io-boundaries reports fopen as stdio x3, read as unistd x2 and proj.h.read as external_potential. INV-valom's repro is unchanged: pq4 still reads NO-FSWRITE violated (2 chains), pq2 NO-NET-SEND violated. On libzmq src, zstd lib/compress and the seven C/C++ maps of the final arm: 0 external nodes keyed by an include set, 0 names with two call-reached nodes. Builder's arm, not re-run: io-boundaries, verify-claims and dead-code-maybe answers identical on libzmq, binaryen, zstd and rocksdb db, and 0 declared symbols moved. Not checked: the INV-jahuf A/B on the jahuf_10232026 corpus named in the acceptance (nobody ran it; the four-tree comparison stands in for it). Kept and documented: 297 pairs of edges on the 60 trees share an edge_key. Residuals filed: that pair as an owner question, module-set handles listed as untraced modules, std:: references as separate nodes. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-fagip-zoron-kikor-pukaj-dijir-ziviv-nozin-vizot (OWNER DECISION: one edge or two when a C/C++ caller reaches an external under two include sets); WI-molus-tahap-kuzuk-kozom-kuhab-muziz-dafol-lamir (io-boundaries `untraced_modules` and the coverage gate list a C/C++ module-set handle as a module name); WI-dojal-munor-gasuv-jifah-lakar-mivod-bikis-nodut (C++: a `std::X` attribute reference and a call to `X` are two external nodes (`std::string`))."  # c27b
+- op: update  # 6b69
+  at: '2026-11-30T14:38:48Z'  # 6b69
+  by: agent  # 6b69
+  actor: jgstern_agent  # 6b69
+  clock: 4  # 6b69
+  nonce: 6b69  # 6b69
+  set:  # 6b69
+    status: satisfied  # 6b69

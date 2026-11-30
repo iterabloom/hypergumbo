@@ -1,0 +1,23 @@
+- op: create  # 9acf
+  at: '2026-11-30T14:36:15Z'  # 9acf
+  by: agent  # 9acf
+  actor: jgstern_agent  # 9acf
+  clock: 1  # 9acf
+  nonce: 9acf  # 9acf
+  data:  # 9acf
+    kind: work_item  # 9acf
+    title: "Markdown link spans shift after invalid UTF-8 in the paragraph; a link's end can spill onto the next line"  # 9acf
+    status: todo_soft  # 9acf
+    priority: 3  # 9acf
+    parent:  # 9acf
+    tags:  # 9acf
+    - markdown  # 9acf
+    - identity  # 9acf
+    - analysis_quality  # 9acf
+    - v21_residual  # 9acf
+    isbefore: []  # 9acf
+    duplicate_of: []  # 9acf
+    not_duplicate_of: []  # 9acf
+    pr_ref:  # 9acf
+    description: "Since PR #2473 (the v21 pull request) (commit b05fab446) a Markdown link's span is computed from the inline node's byte offset (`_point_at(source, byte offset)`), in byte columns. The analyzer decodes the file with replacement, so one invalid byte becomes U+FFFD, which re-encodes to 3 bytes, and every offset after it in the paragraph is off by 2 per bad byte. Repro on the v21 branch tip 576d876dd: a.md = `# T`, blank line, `x \\xff [a](u) and [b](v)`; `analyze_markdown` called directly; observed link a start_col 6 (expected 4) and link b span line 3 col 17 to line 4 col 1, node id `markdown:a.md:3-4:b:link` (expected `3-3`, col 15 to 21); the control b.md with `z` in place of the bad byte gives 4 and 3-3. The end line enters the node id, so the defect moves node ids; whether the stable id reads the end line was not checked. Not checked on any real tree; other analyzers that compute byte columns after decoding with replacement were not reviewed."  # 9acf
+    fields: {}  # 9acf

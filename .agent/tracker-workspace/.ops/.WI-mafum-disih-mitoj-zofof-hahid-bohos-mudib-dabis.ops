@@ -1,0 +1,22 @@
+- op: create  # d609
+  at: '2026-11-30T14:33:08Z'  # d609
+  by: agent  # d609
+  actor: jgstern_agent  # d609
+  clock: 1  # d609
+  nonce: d609  # d609
+  data:  # d609
+    kind: work_item  # d609
+    title: "Swift: a raw identifier with a space (`func \\`a b\\`()`) is named and hashed like `a_b`, so the two tie"  # d609
+    status: todo_soft  # d609
+    priority: 4  # d609
+    parent:  # d609
+    tags:  # d609
+    - swift  # d609
+    - stable_id  # d609
+    - v21_residual  # d609
+    isbefore: []  # d609
+    duplicate_of: []  # d609
+    not_duplicate_of: []  # d609
+    pr_ref:  # d609
+    description: "Construct: a Swift 6 raw identifier containing a space, `func \\`a b\\`()`. The name canonicalisation (spaces to underscores, from INV-bisok's fix) and the v21 unescaping (commits 97713bea0, 597ade76b) make it T.a_b, the name of a different declaration `func a_b()`. Repro on 576d876dd, one file per directory at a.swift: `struct T { func \\`a b\\`() {} }` and `struct T { func a_b() {} }`; `python probe.py swift <dir>` gives T.a_b hgstableid21:cd7093ef44b4f51b for both; expected two names and two ids (both in one type tie today). Expected rule: a raw identifier that needs its backquotes keeps them, as `a.b` and `1st` already do. Fixing it changes the hashed name of such declarations: a stable-id bump, owner-ruled. Seen on a fixture; the builder found no instance on vapor, swift-nio, Alamofire or TCA (not counted on other trees). Not checked: raw identifiers with other characters that canonicalisation rewrites."  # d609
+    fields: {}  # d609

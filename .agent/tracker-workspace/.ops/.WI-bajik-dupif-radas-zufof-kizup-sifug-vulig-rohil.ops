@@ -20,3 +20,17 @@
     pr_ref:  # 46e4
     description: "WHAT. The shared lookup binds an `instantiates` stub, and a bare call that names a type (Kotlin, Swift, Scala), to the TYPE's declaration. The constructor or initialiser that runs is a declared function with a body, and no edge reaches it, so a slice from the caller stops at the type.\n\nMEASURED (ADR-0064 batch 5d, PR #2431). Swift: 1,727 construction sites on swift-composable-architecture + Alamofire landed on an initialiser chosen by labels when the analyzer bound them itself; they land on the type now (the shared layer carries no labels). C++: 626 resolved instantiates on libzmq + grpc/src/cpp, each to the class; the base analyzer had bound 2 judged sites to the constructor. Scala: built in the batch for the companion object's `apply` only (a bare `Name(x)` reaches the object's apply member when it declares one).\n\nWHAT IT TAKES. Constructors and initialisers in the method index under their type; the argument count (in hand) and, for Swift, the call's labels as a stub fact (the analyzer has them: `_swift_call_arguments`; each init's external labels are in meta arg_labels). Then the lookup returns the constructor when exactly one takes the call, the type otherwise.\n\nEXPECTED. On the two Swift trees the 1,727 sites reach an initialiser again where one is declared; `super.init(..)` to another file's superclass binds (10 lost in the batch).\n\nRELATED: WI-joror (Swift construction shapes that miss the init), WI-rupot (the recovery linker ignores an instantiates edge whose target is a constructor), WI-tosut (overload selection)."  # 46e4
     fields: {}  # 46e4
+- op: discuss  # d1de
+  at: '2026-11-30T14:29:55Z'  # d1de
+  by: agent  # d1de
+  actor: jgstern_agent  # d1de
+  clock: 2  # d1de
+  nonce: d1de  # d1de
+  message: "Seen again in PR #2473 (the v21 pull request) (fwd/RESULTS.md, libzmq): `tipc_address_t (reinterpret_cast<struct sockaddr *> (&ss), sl)` at tipc_listener.cpp:89 has an `instantiates` to the class and none to the 2-parameter constructor tipc_address.cpp:20, so the two tipc_address_t and two ipc_address_t constructors are dead-code candidates in v21 (they were reached in v20 only through a forward-declaration node in address.hpp that v21 removed); probe at 576d876dd: `A (1, 2)`, `A x(1, 2)`, `A y = A(1, 2)` and `new A ()` each bind the class A only."  # d1de
+- op: discuss  # 15de
+  at: '2026-11-30T14:31:08Z'  # 15de
+  by: agent  # 15de
+  actor: jgstern_agent  # 15de
+  clock: 3  # 15de
+  nonce: 15de  # 15de
+  message: "Since PR #2473 (the v21 pull request) Kotlin secondary constructors are symbols (`C.constructor`, commit f4a9ea991), and a Kotlin construction `Entry(\"x\")` is still a `calls` edge to class `Entry` (fixture closure/jvm/fx/ktctor: `calls main -> Entry` resolved_by same_module, nothing reaches `Entry.constructor`); core `construction.initializer_hops` hops only from `instantiates` edges, so the calls inside a secondary constructor's body were left drawn from the class on purpose (okhttp `Cache.Entry.readCertificateList` became a dead-code candidate when they were moved to the constructor, builder's arm). Kotlin needs the `calls`-to-class form handled for the constructor to be reachable."  # 15de

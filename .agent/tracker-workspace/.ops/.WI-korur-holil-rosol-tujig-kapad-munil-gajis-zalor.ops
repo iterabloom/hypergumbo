@@ -25,3 +25,18 @@
   clock: 2  # fd3e
   nonce: fd3e  # fd3e
   message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: decision C10 = YES, a parameter type spelled through a using-declaration hashes as its qualified name, on the same count-first condition as C9 (ask the owner again if over a thousand on the C++ trees)."  # fd3e
+- op: discuss  # 3032
+  at: '2026-11-30T14:38:47Z'  # 3032
+  by: agent  # 3032
+  actor: jgstern_agent  # 3032
+  clock: 3  # 3032
+  nonce: '3032'  # 3032
+  message: "PR #2473 (the v21 pull request) (commit 081c8f65f, bump v21) hashes a C++ parameter type through the file's using-declarations: with `using std::string;`, a parameter written `string` hashes as `std::string`. The displayed meta keeps the type as written. A `using namespace` directive is not read as a binding. Re-run at 576d876dd on the item's two files, each mapped alone: `void f(string s)` under `using std::string;` and `void f(std::string s)` both have stable id 46ebfbaa66e747d3 (v20: a681ae44c553ef6b against 46ebfbaa66e747d3). Count, from the builder's arm, not re-run: 58 moved ids on the seven C++ trees (rocksdb db 42, pytorch's CUDA tree 9, zstd 4, sherpa-onnx csrc 3, libzmq, binaryen and ggml-cuda 0), under the owner's 1,000 threshold. Each moved callable has a parameter type its file binds by a using-declaration (builder's source scan, 58 of 58). The same rule is applied to pure virtual declarations. Not changed, filed as a residual: the scope label of a local declared inside such a function still spells the type as written, so a local struct inside f(string) and inside f(std::string) get different ids (probe, re-run today). Not checked: using-declarations in a header that reach includers (WI-vafij part 1). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-dorod-tulaj-halim-jakup-lubif-sumof-gudif-gitah (C++: a local's scope label spells its function's parameter types as written, not through using-declarations)."  # 3032
+- op: update  # c371
+  at: '2026-11-30T14:38:47Z'  # c371
+  by: agent  # c371
+  actor: jgstern_agent  # c371
+  clock: 4  # c371
+  nonce: c371  # c371
+  set:  # c371
+    status: done  # c371

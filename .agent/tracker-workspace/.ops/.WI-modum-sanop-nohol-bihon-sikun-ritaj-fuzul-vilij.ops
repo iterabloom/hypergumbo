@@ -26,3 +26,18 @@
   clock: 2  # 226c
   nonce: 226c  # 226c
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/pyjs1/). VERDICT: CURRENT. Fixture fx_modum @100b6fbb6e: class C with def go(self) under if/else and def tr(self) under try: symbols `function go` (x2) and `function tr`, no Class. prefix; their self.helper() calls are external:helper with no enclosing_class; C.caller's self.go() is unresolved (enclosing_class stamped, nothing to land on). Premise reproduces exactly as filed. MECHANISM: only direct ClassDef.body children are methods; a def under if/try/for in a class body is kind=function with no method->class link. SHARES MECHANISM WITH: WI-mosof."  # 226c
+- op: discuss  # 145d
+  at: '2026-11-30T14:39:05Z'  # 145d
+  by: agent  # 145d
+  actor: jgstern_agent  # 145d
+  clock: 3  # 145d
+  nonce: 145d  # 145d
+  message: "Fixed by PR #2473, commit 7bf66e30b (a def under if / try / with / for / while / match in a class body is a method of the class; the WI-sinoz bullet of the same statement). Re-run on dev eb63adae8 with this item's repro (class C with `def go(self): self.helper()` under if/else, `def tr(self)` under try, `def w(self)` under with, and `def caller(self): self.go(); self.tr()`), command `python -m hypergumbo_core run <dir>`: C.go (two), C.tr and C.w are kind method, each contained by class C; calls C.go -> C.helper (both), C.caller -> C.go and C.caller -> C.tr at 0.95, resolved_by own_type. Not re-run by me: Django's RelatedManager.remove (the builder's arm counted 10 moved ids on django for this change). Still open and filed with the v21 residuals: an ASSIGNMENT under if/try in a class body emits no field, and a class nested under if in a class body is not found by self.D()."  # 145d
+- op: update  # bf1f
+  at: '2026-11-30T14:39:05Z'  # bf1f
+  by: agent  # bf1f
+  actor: jgstern_agent  # bf1f
+  clock: 4  # bf1f
+  nonce: bf1f  # bf1f
+  set:  # bf1f
+    status: done  # bf1f

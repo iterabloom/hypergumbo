@@ -1,0 +1,23 @@
+- op: create  # 8ac2
+  at: '2026-11-30T14:31:01Z'  # 8ac2
+  by: agent  # 8ac2
+  actor: jgstern_agent  # 8ac2
+  clock: 1  # 8ac2
+  nonce: 8ac2  # 8ac2
+  data:  # 8ac2
+    kind: work_item  # 8ac2
+    title: "Module-level caches shared by analyzer threads are not audited (c_family `_GUARD_CACHE` raced)"  # 8ac2
+    status: todo_hard  # 8ac2
+    priority: 2  # 8ac2
+    parent:  # 8ac2
+    tags:  # 8ac2
+    - determinism  # 8ac2
+    - concurrency  # 8ac2
+    - stable_id  # 8ac2
+    - v21_residual  # 8ac2
+    isbefore: []  # 8ac2
+    duplicate_of: []  # 8ac2
+    not_duplicate_of: []  # 8ac2
+    pr_ref:  # 8ac2
+    description: "Construct: a module-level mutable slot read and written by analyzers that `analyze/all_analyzers.py` runs on one ThreadPoolExecutor. analyze/c_family.py `_GUARD_CACHE` held the last file's preprocessor events in one module-wide slot; between a thread's check and its read another thread could refill it for another file, so a C, C++, CUDA or ObjC symbol could hash an empty or another file's branch list (zstd xxhash.h:3572 XXH64_update came out 45934cce44f24576 once and 5c4456b1a35786dc otherwise). Fixed by c5e648811 (v21 pull request, thread-local slot; deterministic test test_c_family_guards_threads.py; cfam2/measure/race_guards.py showed 0-2 wrong label lists per 3 s run before, 0 after). Asked: sweep every module-level cache the threaded analyzers share. Starting points: a grep for module-level `= {}` / `= None` / `set()` slots under packages/*/src finds 21 (not read one by one; c.py `_C_AMBIGUOUS_CACHE` is one); jsts reported `processed_handlers` keyed by `id()` of transient tree-sitter wrappers (its own residual). A race changes stable ids at random: no bump needed to fix one. Not checked: any slot other than `_GUARD_CACHE`."  # 8ac2
+    fields: {}  # 8ac2

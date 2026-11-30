@@ -1,0 +1,22 @@
+- op: create  # 82c9
+  at: '2026-11-30T14:37:37Z'  # 82c9
+  by: agent  # 82c9
+  actor: jgstern_agent  # 82c9
+  clock: 1  # 82c9
+  nonce: 82c9  # 82c9
+  data:  # 82c9
+    kind: work_item  # 82c9
+    title: "Wolfram: the last definition of a file gets no calls edge, and a definition's span runs onto the next line"  # 82c9
+    status: todo_soft  # 82c9
+    priority: 3  # 82c9
+    parent:  # 82c9
+    tags:  # 82c9
+    - call_graph  # 82c9
+    - analysis_quality  # 82c9
+    - v21_residual  # 82c9
+    isbefore: []  # 82c9
+    duplicate_of: []  # 82c9
+    not_duplicate_of: []  # 82c9
+    pr_ref:  # 82c9
+    description: "Repro on the v21 branch tip 576d876dd with `analyze_wolfram` called directly: (1) `a[] := 1` / `b[] := 2` / `g[x_, y_] := b[]` gives symbols a, b, g and NO calls edge; (2) the same with `h[x_] := b[]` as the last line: no calls edge either; (3) `h[x_] := b[];` / `g[x_, y_] := b[]` gives h with span 3-4 (one line too long) and one edge `3-4:h -> b`, and g (line 4) gets none. So the last definition in a file loses its call whatever its arity, and a definition followed by another line has its span extended over that line. The twins builder reported it as \"a two-argument definition gets no call\"; the fixture's two-argument definition was the file's last line. Expected: each definition spans its own statement and gets its own calls. Spans enter node ids (lines) and the stable id does not read the end line: a node-id change for multi-line spans, no stable-id bump (not verified against the Wolfram stable-id formula). Not checked: real Wolfram trees; the grammar's handling of a trailing newline."  # 82c9
+    fields: {}  # 82c9

@@ -1,0 +1,23 @@
+- op: create  # 1691
+  at: '2026-11-30T14:31:36Z'  # 1691
+  by: agent  # 1691
+  actor: jgstern_agent  # 1691
+  clock: 1  # 1691
+  nonce: '1691'  # 1691
+  data:  # 1691
+    kind: work_item  # 1691
+    title: "scala: given members are named without their given; an anonymous given's members go to the enclosing object"  # 1691
+    status: todo_soft  # 1691
+    priority: 3  # 1691
+    parent:  # 1691
+    tags:  # 1691
+    - scala  # 1691
+    - stable_id  # 1691
+    - analysis_quality  # 1691
+    - v21_residual  # 1691
+    isbefore: []  # 1691
+    duplicate_of: []  # 1691
+    not_duplicate_of: []  # 1691
+    pr_ref:  # 1691
+    description: "Since PR #2473 (the v21 pull request) (commit bb1fcbbd5) anonymous givens are instances named by the compiler's name, but they label no scope. Repro (closure/jvm/fx/giv/G.scala, `python probe.py scala <dir>` on 576d876dd): `given Show[Long] with` + `def show(a: Long): String` gives the instance `given_Show_Long` and a method named `Inst.show`, qualified `p.Inst.show`: the member belongs to the object, not to the given. For a NAMED given (`given intOrd: Ord[Int] with` + `def cmp`) the qualified name is `p.Inst.intOrd.cmp` while the display name is `Inst.cmp`, so the two disagree. The builder also lists: a named LOCAL given is emitted, an anonymous local one is not. Expected: a given's members named and owned by the given, in both slots. Labelling the anonymous given changes members' scope chains: a stable-id bump, owner-ruled. Not checked: whether the display-name gap predates the v21 pull request; extension members inside givens."  # 1691
+    fields: {}  # 1691

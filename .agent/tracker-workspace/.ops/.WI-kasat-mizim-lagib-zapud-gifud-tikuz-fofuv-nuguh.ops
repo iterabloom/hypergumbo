@@ -18,3 +18,10 @@
     pr_ref: '2442'  # 8a75
     description: "PURPOSE\nA defect of the assembly analyzer found while writing batch 5f's fixtures (PR #2442).\n\nSTATEMENT\nEvery label definition of an assembly file makes a symbol, whatever its spelling.\n\nWHAT HAPPENS NOW\nThe tree-sitter grammar reads a dotted label made of letters only (`.main:`, `.loop:`) as a directive word (node `meta_ident`), not as a label, and the analyzer makes no symbol of it. A dotted label with a digit in it (`.main1:`, `.pass1_main:`) is a label and gets a symbol. Seen on a two-line fixture: `.main:` followed by `ret` yields no symbol named `.main`; `.main1:` yields one. Consequence: a call to `.loop` has no target and is an unresolved stub, and the code under such a label is attributed to the label above it.\n\nWHAT IT NEEDS\nThe analyzer to treat a `meta_ident` followed by `:` at the start of a line as a label (or a grammar fix upstream). New symbols are new ids, none moves: additive, but to be proved on a tree.\n\nNOT CHECKED\nHow many such labels ffmpeg's x86 tree holds was not counted. Whether the same reading hits GAS `.L` labels was not looked at.\nRELATED: WI-kapir.\nSource: packages/hypergumbo-lang-extended1/tests/test_pascal_asm_call_facts.py (its fixtures use names with a digit for this reason)."  # 8a75
     fields: {}  # 8a75
+- op: discuss  # 2539
+  at: '2026-11-30T14:35:15Z'  # 2539
+  by: agent  # 2539
+  actor: jgstern_agent  # 2539
+  clock: 2  # 2539
+  nonce: '2539'  # 2539
+  message: "After PR #2473 (the v21 pull request)'s cglobal change, 26 calls to local labels stay unresolved on ffmpeg's libavcodec/x86 (48 before); the builder of that pull request attributes the remainder to letters-only labels such as `.main` and to `m(func).label` macro forms (from that builder's arm; the split between the two was not counted)."  # 2539

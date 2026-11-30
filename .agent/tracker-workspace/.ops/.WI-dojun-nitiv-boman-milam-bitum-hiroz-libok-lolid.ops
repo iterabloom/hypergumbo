@@ -1,0 +1,23 @@
+- op: create  # fdca
+  at: '2026-11-30T14:29:29Z'  # fdca
+  by: agent  # fdca
+  actor: jgstern_agent  # fdca
+  clock: 1  # fdca
+  nonce: fdca  # fdca
+  data:  # fdca
+    kind: work_item  # fdca
+    title: "C++: qualified_name of specialisation members drops or doubles it (`Tp::z`, `Tp<int>::Tp::z`)"  # fdca
+    status: todo_soft  # fdca
+    priority: 4  # fdca
+    parent:  # fdca
+    tags:  # fdca
+    - cpp  # fdca
+    - identity  # fdca
+    - analysis_quality  # fdca
+    - v21_residual  # fdca
+    isbefore: []  # fdca
+    duplicate_of: []  # fdca
+    not_duplicate_of: []  # fdca
+    pr_ref:  # fdca
+    description: "Construct: members of an explicit or partial class-template specialisation. Since f6f8b8dfe and 8b7b1c089 (v21 pull request) their `name` keeps the specialisation (`Tp<int>::z`, `A<int>::get`), but `qualified_name` does not agree. Repro (N/cfam2/fixtures/WI-rosog_specialisation/a.cpp, WI-rosog_C9/a.cpp, cfam1 WI-rosog_nodes/a.cpp), `python -m hypergumbo_core run <dir> --out x.json` at 576d876dd: in-class `template <> struct Tp<int> { int z() {..} };` gives qualified_name `Tp<int>::Tp::z` (the class name twice); out-of-class `int A<int>::get()` and `A<T*>::get()` give `A::get`, the same string as the primary template's `A::get`; `ns::Tp<int>::z` / `ns::Tp<double>::z` both give `ns::Tp::z`, while the specialisation structs have `ns::Tp<int>`. Expected: qualified_name = enclosing namespaces + the member's name (`Tp<int>::z`). Hash input: ADR-0064 records the owner ruling that declared qualified names need no bump; not re-checked for these members. Not checked: CUDA (qualified_name is None there)."  # fdca
+    fields: {}  # fdca

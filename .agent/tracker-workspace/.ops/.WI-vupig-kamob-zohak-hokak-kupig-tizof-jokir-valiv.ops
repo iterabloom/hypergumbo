@@ -1,0 +1,23 @@
+- op: create  # 2923
+  at: '2026-11-30T14:35:29Z'  # 2923
+  by: agent  # 2923
+  actor: jgstern_agent  # 2923
+  clock: 1  # 2923
+  nonce: '2923'  # 2923
+  data:  # 2923
+    kind: work_item  # 2923
+    title: "No bridge binds a C call to the asm function it names through x86inc's private_prefix (ff_foo_sse2)"  # 2923
+    status: todo_soft  # 2923
+    priority: 3  # 2923
+    parent:  # 2923
+    tags:  # 2923
+    - infrastructure_linkers  # 2923
+    - call_graph  # 2923
+    - analysis_quality  # 2923
+    - v21_residual  # 2923
+    isbefore: []  # 2923
+    duplicate_of: []  # 2923
+    not_duplicate_of: []  # 2923
+    pr_ref:  # 2923
+    description: "Construct: C code calling an x86inc assembly function by its linkage name. x86inc mangles `cglobal foo` (after `INIT_XMM sse2`) as `private_prefix _ foo_sse2`; ffmpeg defines `private_prefix ff` in libavutil/x86/x86util.asm:26, which each asm file reaches through `%include` (the analyzer reads no included file). C init files declare `void ff_foo_sse2(...)` and take its address. Repro: libavcodec/x86 whole directory (asm + C), tip vs base: 0 edges from a C node to an asm node in both arms; 123 references and 3 calls bind `ff_<name>` to the C prototype in the same init file (from the v21 builder's arm, not re-run). Expected: a Bridge linker (ADR-3bbb) joining the C name to the asm function, which needs a registered meta key for a definition's linkage name (none fits today: `ffi_import.foreign_name` is for declarations). Since PR #2473 (the v21 pull request) the cglobal functions are exported, so dead-code no longer lists them; the bridge would add the missing call evidence. No stable-id input changes. Not checked: GAS `.globl` symbols called from C, other projects' prefixes (x264, dav1d)."  # 2923
+    fields: {}  # 2923

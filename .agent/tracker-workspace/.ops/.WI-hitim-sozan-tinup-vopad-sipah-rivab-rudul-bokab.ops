@@ -1,0 +1,22 @@
+- op: create  # 9cd2
+  at: '2026-11-30T14:29:48Z'  # 9cd2
+  by: agent  # 9cd2
+  actor: jgstern_agent  # 9cd2
+  clock: 1  # 9cd2
+  nonce: 9cd2  # 9cd2
+  data:  # 9cd2
+    kind: work_item  # 9cd2
+    title: "dead-code-maybe: 26 rocksdb members of in-tree classes became candidates in v21 with no traced cause"  # 9cd2
+    status: todo_soft  # 9cd2
+    priority: 4  # 9cd2
+    parent:  # 9cd2
+    tags:  # 9cd2
+    - cpp  # 9cd2
+    - dead_code  # 9cd2
+    - v21_residual  # 9cd2
+    isbefore: []  # 9cd2
+    duplicate_of: []  # 9cd2
+    not_duplicate_of: []  # 9cd2
+    pr_ref:  # 9cd2
+    description: "Construct: members of C++ classes defined in the tree (Compaction, CompactionJob, VersionStorageInfo, InternalKey, JobContext, TargetCacheChargeTrackingCache) whose constructing callers (DBImpl::CompactFilesImpl, ::BackgroundCompaction, LevelCompactionBuilder::GetCompaction) are dead-code candidates in the v20 map, the v21 arm and the fixed map alike, and whose incoming edges are the same in v20 and v21 (checked for IsTrivialMove, base_level, GetEarliestSnapshotSequence, the CompactionJob constructor). They are candidates in v21 and were not in v20. From the builder's arm, not re-run (fwd/RESULTS.md, rocksdb db, `dead-code-maybe --input` on saved maps): before 3,894, arm 4,137, fixed 3,818 candidates; of the 345 the arm added, 302 are reachable again after 9b0ba05ec, 17 are kv_checksum.h members renamed by C9 (same verdict under a new node id) and 26 are these. Asked: find which hop reached them in the v20 map (step through the walk) and decide whether v20 or v21 is right. Not checked: a minimal repro; whether a node v20 had and v21 lacks (a forward declaration of another class, an external node merged by C4) carried the hop."  # 9cd2
+    fields: {}  # 9cd2

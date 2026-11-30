@@ -1,0 +1,23 @@
+- op: create  # 18c1
+  at: '2026-11-30T14:32:16Z'  # 18c1
+  by: agent  # 18c1
+  actor: jgstern_agent  # 18c1
+  clock: 1  # 18c1
+  nonce: 18c1  # 18c1
+  data:  # 18c1
+    kind: work_item  # 18c1
+    title: "Python: a decorator ARGUMENT written as an attribute of a call (`x().y`) is recorded as `.y`"  # 18c1
+    status: todo_soft  # 18c1
+    priority: 3  # 18c1
+    parent:  # 18c1
+    tags:  # 18c1
+    - python  # 18c1
+    - analyzer  # 18c1
+    - analysis_quality  # 18c1
+    - v21_residual  # 18c1
+    isbefore: []  # 18c1
+    duplicate_of: []  # 18c1
+    not_duplicate_of: []  # 18c1
+    pr_ref:  # 18c1
+    description: "Construct: a decorator argument (positional or keyword) that is an attribute access on a call, e.g. `@app.route(x().y, key=x().z)`. py.py `_ast_value_to_python` renders the Attribute case without its call head, the defect PR #2473 (the v21 pull request) fixed for decorator NAMES (commit 7fd356ca7) but not for argument values. Repro: m.py `def x(): pass` / `@app.route(x().y, key=x().z)` / `def f(): pass`; `python probe.py python <dir> --meta` (analyze_python directly) on 576d876dd gives decorators [{'name': 'app.route', 'args': ['.y'], 'kwargs': {'key': '.z'}}]; expected the expression as written (`x().y`, `x().z`) or the `<complex>` marker. Framework rules read decorator args[0] as a route path, so a route can be recorded as `.y`. Seen on a fixture only; not counted on a corpus. Not a stable-id input (decorator names are hashed through `_extract_py_decorator_names`, arguments are not): no bump. Not checked: which framework rules read these values on a real tree."  # 18c1
+    fields: {}  # 18c1

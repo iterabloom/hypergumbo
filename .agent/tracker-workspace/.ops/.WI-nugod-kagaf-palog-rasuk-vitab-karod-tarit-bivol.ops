@@ -26,3 +26,25 @@
   clock: 2  # b0b9
   nonce: b0b9  # b0b9
   message: "Owner ruling 2026-11-29 on the stable-id packet's section F (\"for F please close and rescope as you suggest\"). Re-run 2026-11-29 on dev c11796ace (scheme hypergumbo-stableid-v20), fixture copies under /tmp/packet_f_rerun (sources kept in ~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/).\nPART 1 CLOSED (\"type-parameter clauses and bounds are not hashed\"): does not reproduce. Fixture A.scala, class K: `def f[T](x: T): Int` is hgstableid20 5bd544bf8b9cd737 and `def f[T <: String](x: T): Int` is 61c6a994ddd04320; `def h[T](x: Int): Int` is 0a372f8fd3ac678b and `def h(x: Int): Int` is 24cffd9c688b3431. Distinct in both pairs. The packet's reader also ran context bounds, lower bounds and arity (g5.md); not re-run today. STILL OPEN: parts 2, 3 and 4."  # b0b9
+- op: discuss  # 8d3d
+  at: '2026-11-29T22:53:45Z'  # 8d3d
+  by: agent  # 8d3d
+  actor: jgstern_agent  # 8d3d
+  clock: 3  # 8d3d
+  nonce: 8d3d  # 8d3d
+  message: "OWNER RULING 2026-11-29 (in session) on the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). Owner: \"suppose we include all of A and B, and include C while following your recommendation for each item, and also address everything in E, plus everything remaining in WI-rosog, WI-juzit, WI-zopan, WI-tadam, WI-dokos, WI-fanup, WI-nugod, and WI-gikif. what is the minimum number of PRs ...\", then: \"go ahead with the one PR, as you suggest\". So ONE pull request carries scheme v21 and the no-bump parts. FOR THIS ITEM: everything remaining is in scope: the anonymous given named by the compiler's synthesised name, and parts 2, 3 and 4."  # 8d3d
+- op: discuss  # 9d70
+  at: '2026-11-30T14:38:50Z'  # 9d70
+  by: agent  # 9d70
+  actor: jgstern_agent  # 9d70
+  clock: 4  # 9d70
+  nonce: 9d70  # 9d70
+  message: "PR #2473 (the v21 pull request) built the three open parts of this item, as the owner ruled on 2026-11-29 (part 1 was closed before). An anonymous Scala given is named as the compiler names it (`given_Ordering_Long`, `given_Int_String`, `given_Ord_x_type`), a member class parameter is a field hashed like a body `val`, and a def or val inside a structural type or refinement is no longer a method (commit bb1fcbbd5); a given hashes its type, so `given a: Ordering[Int]` and `Ordering[Short]` get two ids (commit 8747f3925). Re-run on 576d876dd with both fixtures: five instances on the expected lines, no K.close/K.n/K.foo, fields P.a, P.b, C.a and C.d and no C.b, and instance `a` 9d15f32194c14c3b against 15155c586a1edffe while `b` and the anonymous given keep one id. Builder's arms, not re-run: scala3 library 330 of 330 givens moved, 547 fields and 8 instances added, 5 structural methods removed. The braced form `given T with { .. }` is a tree-sitter-scala misparse that also loses NAMED givens, so it is filed as its own item. Not checked: Scala 3.6 given syntax beyond the builder's note. Residuals: braced givens misparse (new); given members are named and owned without their given (new). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-goral-dilut-lasif-jikad-bikok-gurop-kilof-kizab (scala: a braced `given .. with { .. }` misparses and swallows the next given, named or anonymous); WI-nuliz-furib-lalip-pifon-punum-paras-pafad-mijav (scala: given members are named without their given; an anonymous given's members go to the enclosing object)."  # 9d70
+- op: update  # 041d
+  at: '2026-11-30T14:38:50Z'  # 041d
+  by: agent  # 041d
+  actor: jgstern_agent  # 041d
+  clock: 5  # 041d
+  nonce: 041d  # 041d
+  set:  # 041d
+    status: done  # 041d

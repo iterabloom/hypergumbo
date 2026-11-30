@@ -1,0 +1,23 @@
+- op: create  # b20d
+  at: '2026-11-30T14:31:43Z'  # b20d
+  by: agent  # b20d
+  actor: jgstern_agent  # b20d
+  clock: 1  # b20d
+  nonce: b20d  # b20d
+  data:  # b20d
+    kind: work_item  # b20d
+    title: "scala: an infix operator call (`x +++ y`) makes no calls edge, so operator methods read as dead code"  # b20d
+    status: todo_soft  # b20d
+    priority: 3  # b20d
+    parent:  # b20d
+    tags:  # b20d
+    - scala  # b20d
+    - call_graph  # b20d
+    - analysis_quality  # b20d
+    - v21_residual  # b20d
+    isbefore: []  # b20d
+    duplicate_of: []  # b20d
+    not_duplicate_of: []  # b20d
+    pr_ref:  # b20d
+    description: "Since PR #2473 (the v21 pull request) (commit e68057e56) Scala symbolic methods are symbols, but an infix application `a op b` (tree-sitter `infix_expression`) is not read as a call. Repro (closure/jvm/fx/zext/E.scala, on 576d876dd): `object Ops { extension (a: A) def +++(b: A): A = a; def use(x: A, y: A): A = x +++ y }`, `python probe.py scala fx/zext e`: Ops.+++ is emitted, Ops.use has no calls edge. Expected: `Ops.use -> Ops.+++` (receiver-typed where the left operand's type is known). Measured by the builder on cats core, not re-run: dead-code-maybe candidates 5,185 -> 5,278 (+93: operator methods and helpers only they call). Alphanumeric infix calls (`a max b`) are not checked. Fixing it adds edges only: no stable-id hash input changes. Related: WI-zokob (an infix TYPE is not read)."  # b20d
+    fields: {}  # b20d

@@ -1,0 +1,22 @@
+- op: create  # 6d26
+  at: '2026-11-30T14:37:16Z'  # 6d26
+  by: agent  # 6d26
+  actor: jgstern_agent  # 6d26
+  clock: 1  # 6d26
+  nonce: 6d26  # 6d26
+  data:  # 6d26
+    kind: work_item  # 6d26
+    title: "Elixir bare-function table holds one owner for `split` and `count`, which Enum and String both define"  # 6d26
+    status: todo_soft  # 6d26
+    priority: 4  # 6d26
+    parent:  # 6d26
+    tags:  # 6d26
+    - elixir  # 6d26
+    - analysis_quality  # 6d26
+    - v21_residual  # 6d26
+    isbefore: []  # 6d26
+    duplicate_of: []  # 6d26
+    not_duplicate_of: []  # 6d26
+    pr_ref:  # 6d26
+    description: "The table maps a bare function name to the one module that owns it under `import`. `split` and `count` are documented in both Enum and String (elixir.hexdocs.pm, read by the WI-dolut reader), and the table holds one owner for each; since PR #2473 (the v21 pull request) (commit 4e807b799) its comment says so. The table holds `\"split\": \"String\"` and `\"count\": \"Enum\"`. A file that imports only the other module gets no module on the stub. Repro on the v21 branch tip 576d876dd: lib/j.ex = `defmodule J do` / `import Enum` / `def run(s), do: split(s, 2)` / `def c(s), do: count(s)` / `end`, `analyze_elixir` called directly; observed `J.run -> elixir:external:0-0:split:unresolved` (expected `elixir:Enum:0-0:split`, Enum.split/2) while `J.c -> elixir:Enum:0-0:count`. The stub's module feeds the I/O catalogue's module_hint reading. Expected fix: key the table by (name, arity) or hold both owners and pick by the file's imports. Changes a stub's module slot (an external stand-in id), not a declared stable id; whether stand-in ids count for a bump was not checked. Not checked: counts on livebook or phoenix."  # 6d26
+    fields: {}  # 6d26

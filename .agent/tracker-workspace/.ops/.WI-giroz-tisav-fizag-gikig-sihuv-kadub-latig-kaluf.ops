@@ -34,3 +34,10 @@
   clock: 3  # 8198
   nonce: '8198'  # 8198
   message: "Batch 5g probe, D: of dub's 1,394 resolved calls only 8 are on a name several FILES define that the caller's file does not (the \"34 on a name several declarations hold\" of the 5f note counted one file's overloads). D is not guess-prone on that tree."  # 8198
+- op: discuss  # ef63
+  at: '2026-11-30T14:35:15Z'  # ef63
+  by: agent  # ef63
+  actor: jgstern_agent  # ef63
+  clock: 4  # ef63
+  nonce: ef63  # ef63
+  message: "Still seen on the v21 tip 576d876dd for V's bare calls: on `small/fixtures/WI-mokuh_selector-calls-and-names` the calls `helper(1)` / `helper(3)` of item/methods.v bind sel/m.v's `helper` (resolved_by name) although item/methods.v declares its own `helper`; the v21 V commits changed only selector calls."  # ef63

@@ -1,0 +1,23 @@
+- op: create  # 81da
+  at: '2026-11-30T14:32:03Z'  # 81da
+  by: agent  # 81da
+  actor: jgstern_agent  # 81da
+  clock: 1  # 81da
+  nonce: 81da  # 81da
+  data:  # 81da
+    kind: work_item  # 81da
+    title: "groovy: a call inside GString interpolation (\"${f(x)}\") is not read as a call"  # 81da
+    status: todo_soft  # 81da
+    priority: 3  # 81da
+    parent:  # 81da
+    tags:  # 81da
+    - groovy  # 81da
+    - call_graph  # 81da
+    - analysis_quality  # 81da
+    - v21_residual  # 81da
+    isbefore: []  # 81da
+    duplicate_of: []  # 81da
+    not_duplicate_of: []  # 81da
+    pr_ref:  # 81da
+    description: "A Groovy double-quoted string with `${..}` interpolation holds expressions, and groovy.py reads no call inside it. Repro (closure/jvm/fx/gstr/A.groovy, `python -m hypergumbo_core run fx/gstr --out out/gstr.json` on 576d876dd): `class A { String f(int x) { return \"v\" }; String g() { return \"result ${f(1)}\" }; String h() { return f(2) } }` gives `calls A.h -> A.f` and nothing from A.g. Expected: `A.g -> A.f`. Seen by the builder on gradle dependency-management (not re-run): DependencyHandlerApiResolveIntegrationTest.groovy:158 `expectedGradleApiIds` and one more local closure became dead-code candidates because their only calls are interpolated. Not counted on a corpus; not checked whether tree-sitter-groovy 0.1.2 parses the interpolation as an expression node or as text. Adding edges changes no stable-id hash input."  # 81da
+    fields: {}  # 81da

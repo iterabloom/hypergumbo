@@ -20,3 +20,10 @@
     pr_ref:  # 69dc
     description: "Two limits of the namespace-kind lookup reported by the Elixir adapter (ADR-0064 batch 5e, PR #2438):\n\n1. ONE `own_namespace` PER FILE. An Elixir file may hold several modules; the table has one own namespace, so such a file hands over none and the lookup falls back to the nesting walk C# uses. In the adapter's fixture a nested module's bare call reached its PARENT's function, which Elixir does not allow (a nested module sees only its own functions and its imports). On phoenix/lib + livebook/lib: 0 such binds (the analyzer binds the enclosing module's own function first).\n2. THE WALK STOPS AT THE FIRST SCOPE THAT DECLARES THE NAME, and applies the argument count only among that scope's declarations: `f/1` in the nearer scope hides `f/2` of an import when the call writes two arguments.\n\nAlso: when the argument count is unknown the first definition in the file is bound rather than a tie.\n\nEXPECTED. (1) the caller's enclosing namespace taken from the caller's own declared name where the table has none; a language flag for \"scopes do not nest\". (2) the count applied before a scope is taken as the answer."  # 69dc
     fields: {}  # 69dc
+- op: discuss  # 0a4c
+  at: '2026-11-30T14:37:30Z'  # 0a4c
+  by: agent  # 0a4c
+  actor: jgstern_agent  # 0a4c
+  clock: 2  # 0a4c
+  nonce: 0a4c  # 0a4c
+  message: "The Elixir documentation confirms part 1 (modules-and-functions: nested module names \"are effectively independent\"): in a file with `defmodule A` and `defmodule A.B` (which imports ExternalLib), A.B's bare `helper(1)` binds A.helper where Elixir binds the imported ExternalLib.helper/1 (WI-dolut reader, rulings_11292026/dolut/elixir.md section 8, fixture fx/walk7)."  # 0a4c

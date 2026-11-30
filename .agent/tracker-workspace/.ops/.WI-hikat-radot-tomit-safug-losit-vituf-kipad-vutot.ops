@@ -1,0 +1,23 @@
+- op: create  # 29d0
+  at: '2026-11-30T14:29:02Z'  # 29d0
+  by: agent  # 29d0
+  actor: jgstern_agent  # 29d0
+  clock: 1  # 29d0
+  nonce: 29d0  # 29d0
+  data:  # 29d0
+    kind: work_item  # 29d0
+    title: "C++: a forward-declared `struct X;` / `union X;` with no definition in the tree gets no node"  # 29d0
+    status: todo_soft  # 29d0
+    priority: 3  # 29d0
+    parent:  # 29d0
+    tags:  # 29d0
+    - cpp  # 29d0
+    - analysis_quality  # 29d0
+    - dead_code  # 29d0
+    - v21_residual  # 29d0
+    isbefore: []  # 29d0
+    duplicate_of: []  # 29d0
+    not_duplicate_of: []  # 29d0
+    pr_ref:  # 29d0
+    description: "Construct: a struct or union declared only by a forward declaration in the analyzed tree, with out-of-class members defined in it (the definition lives outside the tree). The v21 fix 9b0ba05ec keeps one node for a forward-declared `class` and deliberately not for `struct` / `union` (they never had nodes). Repro (probe/sfwd/a.cpp): `struct SD;` / `class CD;` / `int SD::f(int k) { return k; }` / `int CD::g(int k) { return k; }` / `int use(SD *s) { return s->f(1); }`; `python -m hypergumbo_core run probe/sfwd --out x.json` at 576d876dd (v21 pull request): class CD a.cpp:2 exists, no SD node, `use -> cpp:external:0-0:f` unresolved. Expected: SD keeps one node as CD does, so receiver-typed calls and dispatch reach SD::f. Fixing it adds nodes (new stable ids; no existing hash input changes). Not measured on any tree; trees to measure first: rocksdb db and grpc (WI-kogan part 2 names grpc `Server`, a class)."  # 29d0
+    fields: {}  # 29d0

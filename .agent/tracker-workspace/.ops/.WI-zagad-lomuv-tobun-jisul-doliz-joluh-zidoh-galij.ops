@@ -1,0 +1,22 @@
+- op: create  # 9f8a
+  at: '2026-11-30T14:34:28Z'  # 9f8a
+  by: agent  # 9f8a
+  actor: jgstern_agent  # 9f8a
+  clock: 1  # 9f8a
+  nonce: 9f8a  # 9f8a
+  data:  # 9f8a
+    kind: work_item  # 9f8a
+    title: "php: an untyped by-reference or variadic parameter hashes `&` / `...`, apart from the same parameter written `mixed`"  # 9f8a
+    status: todo_soft  # 9f8a
+    priority: 4  # 9f8a
+    parent:  # 9f8a
+    tags:  # 9f8a
+    - php  # 9f8a
+    - stable_id  # 9f8a
+    - v21_residual  # 9f8a
+    isbefore: []  # 9f8a
+    duplicate_of: []  # 9f8a
+    not_duplicate_of: []  # 9f8a
+    pr_ref:  # 9f8a
+    description: "2495284d1 hashes an untyped `$x` as `mixed`, PHP's meaning for it, but left the by-reference and variadic forms with their mark-only text, so two spellings of one signature hash apart. Repro (closure/dg/probes/misc/php1, php2): `function f(&$x) {}` gives f 6feaacc63ac32522 and `function f(mixed &$x) {}` gives d16e67ef85140111; `function g(...$xs) {}` and `function g(mixed ...$xs) {}` also differ. Command: `python -m hypergumbo_core run <dir>`. Expected: `&$x` hashes as `mixed&`, `...$xs` as `mixed...`, equal to the explicit form. Renaming the parameter does not move the id today, so this is a spelling-equivalence gap, not a rename instability. Source: the gpdr builder's B3 residual, confirmed here; koel's 5 variadic-only untyped callables are in this form. Fixing it changes the hashed text of every such callable: a stable-id bump, owner-ruled. Not checked: `&...$xs`."  # 9f8a
+    fields: {}  # 9f8a
