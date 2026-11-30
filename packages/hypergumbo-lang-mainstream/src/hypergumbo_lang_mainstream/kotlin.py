@@ -16,9 +16,11 @@ This analyzer uses tree-sitter to parse Kotlin files and extract:
   name already hashed. Every declaration that owns code labels the chain: a
   ``fun`` and a secondary constructor by name and hashed signature, a
   property, a setter, an ``init`` block and an enum entry each by what
-  tells it from its siblings, a companion member's label starting with
+  tells it from its siblings, and since scheme v21 a companion object by
   ``companion``, so the locals of two constructors, two overloads or two
-  getters do not tie (they did until scheme v19, WI-finam).
+  getters do not tie (they did until scheme v19, WI-finam), nor do a
+  companion member and the same-named member of its class (until v21,
+  WI-zopan).
 - Interface declarations (interface)
 - Method declarations (inside classes/objects)
 - Annotations on classes, functions, methods, objects, and properties
@@ -656,13 +658,13 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     (:func:`_kotlin_callable_hashed`), canonically spaced (``layout_free``):
     ``f(Int)``, ``f(vararg Int)``, ``ext String.(Int)``, ``<init>(String)``.
 
-    A name alone is shared by two overloads, by an extension function on
-    two receivers, and by a companion object's ``fun`` and its class's; the
-    declarations local to them tied (WI-finam, the defect WI-podor fixed for
-    Swift). A companion member's label starts with ``companion``
-    (:func:`_kotlin_companion_word`), as a Swift ``static`` one starts with
-    ``static``. A ``fun`` whose hashed text is ``()`` and that is no
-    companion member keeps its bare name, so what it declares hashes what it
+    A name alone is shared by two overloads and by an extension function
+    on two receivers; the declarations local to them tied (WI-finam, the
+    defect WI-podor fixed for Swift). (A companion object's ``fun`` and its
+    class's are told apart by the companion's own label, ``companion``, in
+    :func:`_kotlin_scope` since scheme v21; from v19 to v20 a companion
+    member's label started with the word instead.) A ``fun`` whose hashed
+    text is ``()`` keeps its bare name, so what it declares hashes what it
     did; a name followed by ``(`` or by a space is never a bare name, so the
     spellings cannot meet. A constructor has no name of its own: it is
     ``<init>`` followed by its hashed text, ``()`` included.
@@ -675,25 +677,14 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     if text not in ("", "()"):
         # A receiver's type starts with a word, which would run into the name.
         name = name + text if text.startswith("(") else f"{name} {text}"
-    return _kotlin_companion_word(node) + name
+    return name
 
 
-def _kotlin_companion_word(node: "tree_sitter.Node") -> str:
-    """``companion `` for a declaration in a companion object's body, else
-    ``""``: the word that tells a companion member's label from the label of
-    the same-named member of its class.
-
-    A word in the member's LABEL, not a label of the companion object itself:
-    so what a companion ``fun f()`` declares is not what the class's ``fun
-    f()`` declares, while the companion members' own ids hash what they did.
-    (A companion member and a same-named member of its class still tie with
-    each other: their chain is the class's in both; a label for the companion
-    object would split them and move every companion member's id.)
-    """
-    body = node.parent
-    if body is None or body.type != "class_body" or body.parent is None:
-        return ""
-    return "companion " if body.parent.type == "companion_object" else ""
+#: The scope label of a companion object (scheme v21, WI-zopan), named or
+#: not: a class has one companion, so its name tells nothing apart (and
+#: renaming it moves no id). The word PR #2354 put in front of a companion
+#: member's own label until v21, now the label of the object itself.
+_KOTLIN_COMPANION_LABEL: Final = "companion"
 
 
 def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -706,7 +697,7 @@ def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[
     are code the property owns, so what they declare is scoped by it: two
     getters' local ``fun g()`` tied, as did two lambdas bound to ``val a``
     and ``val b``. The keyword makes a property's label two words, which no
-    function's label is; a companion member's starts with ``companion``.
+    function's label is.
     """
     var_decl = find_child_by_type(node, "variable_declaration")
     name_node = find_child_by_type(var_decl, "identifier") if var_decl is not None else None
@@ -714,7 +705,7 @@ def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[
         return None
     keyword = next((c.type for c in node.children if c.type in ("val", "var")), "val")
     name = _kt_receiver_dotted_name(node, source, node_text(name_node, source))
-    return layout_free(f"{_kotlin_companion_word(node)}{keyword} {name}")
+    return layout_free(f"{keyword} {name}")
 
 
 def _kt_receiver_dotted_name(node: "tree_sitter.Node", source: bytes, name: str) -> str:
@@ -754,8 +745,12 @@ def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     tied (WI-finam); so did the members two enum entries override. A
     lambda, an ``object`` literal and a block have no name and add nothing:
     two same-named locals of two unbound lambdas, or of two ``init`` blocks,
-    still share a chain (split by occurrence order). A companion object is
-    no label (:func:`_kotlin_companion_word`).
+    still share a chain (split by occurrence order). Since scheme v21 a
+    companion object is a label, :data:`_KOTLIN_COMPANION_LABEL` (WI-zopan):
+    until then a companion member and the same-named member of its class
+    (``companion object { fun f() }`` beside ``fun f()``) shared the class's
+    chain and tied. Every companion member's id, and everything declared
+    under one, moved once with it.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in ("function_declaration", "secondary_constructor"):
@@ -766,6 +761,8 @@ def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             return _KOTLIN_INIT_BLOCK_LABEL
         if n.type == "setter":
             return "set"
+        if n.type == "companion_object":
+            return _KOTLIN_COMPANION_LABEL
         if n.type == "enum_entry":
             name_node = find_child_by_type(n, "identifier")
         elif n.type in _KOTLIN_TYPE_SCOPE_NODES:
