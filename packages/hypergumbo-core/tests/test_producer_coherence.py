@@ -367,6 +367,40 @@ def test_unknown_dict_name_subscript_is_silently_skipped(tmp_path: Path):
     assert result.advisory_dynamic_emits == ()
 
 
+def test_function_local_non_dict_shadows_module_dict(tmp_path: Path):
+    """A function that rebinds the name to something that is not a dict
+    literal does not fall through to the module dict of the same name:
+    the local never holds the module dict's values, so reporting them
+    would be a false positive. The control beside it reads the module
+    dict from a function that does not rebind the name, and is flagged."""
+    _write(
+        tmp_path / "packages" / "demo" / "src" / "demo.py",
+        '_MAP = {"cast": "otp_cast"}\n'
+        'def emit(kind, other):\n'
+        '    _MAP = other\n'
+        '    et = _MAP[kind]\n'
+        '    return Edge.create(src="a", dst="b", edge_type=et, line=1, '
+        'evidence_type="ast_call_direct", origin="test", origin_run_id="test")\n',
+    )
+    _write(
+        tmp_path / "packages" / "demo" / "src" / "control.py",
+        '_MAP = {"cast": "otp_cast"}\n'
+        'def emit(kind):\n'
+        '    et = _MAP[kind]\n'
+        '    return Edge.create(src="a", dst="b", edge_type=et, line=1, '
+        'evidence_type="ast_call_direct", origin="test", origin_run_id="test")\n',
+    )
+    result = find_producer_coherence_violations(
+        tmp_path,
+        constructor_names=frozenset({"Edge", "Edge.create"}),
+        keyword_arg="edge_type",
+        registry_names=frozenset({"calls"}),
+    )
+    assert len(result.strict_violations) == 1
+    assert "control.py" in result.strict_violations[0]
+    assert "'otp_cast'" in result.strict_violations[0]
+
+
 def test_function_local_dict_shadows_module_dict(tmp_path: Path):
     """Resolution order matches Python LEGB: a function-local dict
     literal shadows a module-level one of the same name."""
