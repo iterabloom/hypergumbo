@@ -151,6 +151,20 @@ def _link_text(raw: str) -> str:
     return " ".join(raw.split())
 
 
+def _point_at(source: bytes, offset: int) -> tuple[int, int]:
+    """The 1-based line and the 0-based byte column of ``offset``.
+
+    Links are found by a regex over a paragraph's inline text, which may run
+    over several lines (and, in a quote or a list item, holds each line's
+    ``>`` or indent prefix). A link sits where its own ``[`` is: reading the
+    line from the paragraph put every link on the paragraph's first line,
+    so two links of one paragraph shared that line's node id (WI-pinap).
+    The column counts bytes, as tree-sitter's points do.
+    """
+    line_start = source.rfind(b"\n", 0, offset) + 1
+    return source.count(b"\n", 0, offset) + 1, offset - line_start
+
+
 def _make_link_dst_id(url: str) -> str:
     """Build a properly-formed external symbol id for a markdown link target.
 
@@ -380,16 +394,12 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
         Creates link symbols for all links, and edges for internal links.
         Edges are accumulated on self._pending_edges for post_process.
         """
-        content = ""
-        for child in node.children:
-            if child.type == "inline":
-                content = node_text(child, source)
-                break
+        inline = next((c for c in node.children if c.type == "inline"), None)
+        content = node_text(inline, source) if inline is not None else ""
 
-        if not content:
+        if inline is None or not content:
             return  # pragma: no cover
 
-        line = node.start_point[0] + 1
         scope = _section_scope(node, source)
 
         for match in _LINK_PATTERN.finditer(content):
@@ -398,16 +408,22 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
             if not text and not url:
                 continue  # ``[]( )`` links nothing and has no name
 
+            line, start_col = _point_at(
+                source, inline.start_byte + len(content[:match.start()].encode()),
+            )
+            end_line, end_col = _point_at(
+                source, inline.start_byte + len(content[:match.end()].encode()),
+            )
             symbol_id = make_symbol_id(
-                "markdown", rel_path, line, line,
+                "markdown", rel_path, line, end_line,
                 text or url[:20], "link",
             )
 
             span = Span(
                 start_line=line,
-                start_col=node.start_point[1] + match.start(),
-                end_line=line,
-                end_col=node.start_point[1] + match.end(),
+                start_col=start_col,
+                end_line=end_line,
+                end_col=end_col,
             )
 
             is_internal = bool(url) and (
@@ -424,7 +440,7 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
                 # used (text or url[:20]), scoped by the enclosing sections.
                 stable_id=make_doc_stable_id(
                     "markdown", str(rel_path), "link", text or url[:20], line,
-                    line, scope,
+                    end_line, scope,
                 ),
                 name=text or url,
                 kind="link",
