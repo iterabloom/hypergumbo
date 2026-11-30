@@ -1,0 +1,22 @@
+- op: create  # e632
+  at: '2026-11-30T18:22:11Z'  # e632
+  by: agent  # e632
+  actor: jgstern_agent  # e632
+  clock: 1  # e632
+  nonce: e632  # e632
+  data:  # e632
+    kind: work_item  # e632
+    title: "Handlebars: a code-generation `.hbs` file is read as markup, so `Promise<Foo>` reads as a component tag"  # e632
+    status: todo_soft  # e632
+    priority: 4  # e632
+    parent:  # e632
+    tags:  # e632
+    - handlebars  # e632
+    - analysis_quality  # e632
+    - v21_residual  # e632
+    isbefore: []  # e632
+    duplicate_of: []  # e632
+    not_duplicate_of: []  # e632
+    pr_ref:  # e632
+    description: "A `.hbs` file that is no markup (a plop code template) is read for Glimmer component tags. Repro: a file `t.hbs` holding `async (): Promise<Foo> => {}`; `python -m hypergumbo_core run <dir>` gives one `imports` edge to `handlebars:component:Foo:0-0:Foo:component`. Expected: no component edge from a file that is not a template of markup. Built already: a tag name that runs into a mustache (`Promise<List{{pascalCase x}}sResponse>`) names no component, which removed the 5 false edges on growthbook's plop-templates. Instances of the plain form on disk: 0 in the 73 .hbs files outside vault `ui`. Rejected: skipping a tag that follows a word character drops a real vault edge (lib/pki/addon/components/pki-issuer-cross-sign.hbs:17). Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # e632
+    fields: {}  # e632

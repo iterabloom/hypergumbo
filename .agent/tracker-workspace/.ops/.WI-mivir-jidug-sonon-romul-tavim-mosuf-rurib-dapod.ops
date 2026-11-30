@@ -1,0 +1,23 @@
+- op: create  # 0696
+  at: '2026-11-30T18:22:31Z'  # 0696
+  by: agent  # 0696
+  actor: jgstern_agent  # 0696
+  clock: 1  # 0696
+  nonce: '0696'  # 0696
+  data:  # 0696
+    kind: work_item  # 0696
+    title: "C++: a construction through a template parameter is not followed (`make_unique<M>()` with M a parameter)"  # 0696
+    status: todo_soft  # 0696
+    priority: 3  # 0696
+    parent:  # 0696
+    tags:  # 0696
+    - cpp  # 0696
+    - dead_code  # 0696
+    - analysis_quality  # 0696
+    - v21_residual  # 0696
+    isbefore: []  # 0696
+    duplicate_of: []  # 0696
+    not_duplicate_of: []  # 0696
+    pr_ref:  # 0696
+    description: "Repro: `template <class M> struct W { std::unique_ptr<M> m_; W() : m_(std::make_unique<M>()) {} int get() { return 0; } }; struct A { A() {} }; int main() { W<A> w; return w.get(); }`; `dead-code-maybe` lists `A::A`. The construction names the parameter `M`, and the instantiation `W<A>` is not read as constructing `A`. Measured on sherpa-onnx csrc: 20 of the 25 `Impl`-named constructors still listed are `X::Impl::Impl` of platform models built only this way (offline-recognizer-impl.cc:156 `make_unique<OfflineRecognizerParaformerTplImpl<OfflineParaformerModelAscend>>` runs `make_unique<ParaformerModel>` at tpl-impl.h:32). Expected: the type arguments of an instantiated template reach what the template constructs through its parameters, in the dead-code walk at least. Related and not built either: a data member typed by a template parameter. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # 0696
+    fields: {}  # 0696

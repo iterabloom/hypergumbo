@@ -1,0 +1,22 @@
+- op: create  # d985
+  at: '2026-11-30T18:21:58Z'  # d985
+  by: agent  # d985
+  actor: jgstern_agent  # d985
+  clock: 1  # d985
+  nonce: d985  # d985
+  data:  # d985
+    kind: work_item  # d985
+    title: "Blade: `@extends` never ends on the in-tree layout; view and component lookups assume the app at the repository root"  # d985
+    status: todo_soft  # d985
+    priority: 4  # d985
+    parent:  # d985
+    tags:  # d985
+    - blade  # d985
+    - analysis_quality  # d985
+    - v21_residual  # d985
+    isbefore: []  # d985
+    duplicate_of: []  # d985
+    not_duplicate_of: []  # d985
+    pr_ref:  # d985
+    description: "Since PR #2476 a Blade `@include` and an `<x-component>` tag end on the file of the tree they name. Left: (1) `@extends('layouts.app')` with resources/views/layouts/app.blade.php in the tree still ends on the stand-in `blade:template:layouts.app:0-0:layouts.app:external_symbol` (the include helper `_view_dst` is not used for it). (2) Both lookups probe `resources/views/...` and `app/View/Components/...` from the repository root, as the `view_template_laravel` linker does; a Laravel application in a subdirectory (`backend/resources/views`) gets stand-ins only. (3) Forms not read: the `<x:name>` prefix, the anonymous `<path>/<last>.blade.php` component form, alias-registered components, and a package view overridden under `resources/views/vendor/<pkg>/` (`@include('pkg::v')` ends on a stand-in). The class-before-view lookup order is from memory of Laravel's component compiler and was not checked against its source. Stated choice, not a defect: `@includeFirst(['a', 'b'])` emits an edge to every listed view. Expected: one lookup rule for extends, include and component, rooted at the application the template belongs to. Changing an edge destination moves no stable id. Measured: koel (the only tree on disk with .blade.php files, 9 of them) has 0 `@include` and 2 `<x-mail::...>` tags; no count for (1) to (3) on a real tree. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # d985
+    fields: {}  # d985

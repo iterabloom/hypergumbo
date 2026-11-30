@@ -1,0 +1,21 @@
+- op: create  # 2ea9
+  at: '2026-11-30T18:22:24Z'  # 2ea9
+  by: agent  # 2ea9
+  actor: jgstern_agent  # 2ea9
+  clock: 1  # 2ea9
+  nonce: 2ea9  # 2ea9
+  data:  # 2ea9
+    kind: work_item  # 2ea9
+    title: "cli.py: the default-view noise block's comment says degree-0 symbols, the code drops every noise symbol"  # 2ea9
+    status: todo_soft  # 2ea9
+    priority: 4  # 2ea9
+    parent:  # 2ea9
+    tags:  # 2ea9
+    - docs_drift  # 2ea9
+    - v21_residual  # 2ea9
+    isbefore: []  # 2ea9
+    duplicate_of: []  # 2ea9
+    not_duplicate_of: []  # 2ea9
+    pr_ref:  # 2ea9
+    description: "In `cli.py`, the `if not include_docs:` block of the survey drops every symbol the noise filter marks, with its edges; its comment says it drops degree-0 noise. Seen through Blade: `analyze_blade` returns two `section content` symbols that the default map lacks (`noise_filter._NOISE_SECTION_LANGUAGES` holds `blade`); with `--include-docs` both are in the map. Expected: the comment states what the code does, or the code is narrowed to what the comment says; decide which from the filter's own ADR. Docs only unless the second. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # 2ea9
+    fields: {}  # 2ea9

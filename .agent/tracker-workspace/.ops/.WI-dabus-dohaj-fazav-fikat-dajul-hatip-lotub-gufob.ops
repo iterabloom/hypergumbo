@@ -1,0 +1,22 @@
+- op: create  # d87a
+  at: '2026-11-30T18:22:51Z'  # d87a
+  by: agent  # d87a
+  actor: jgstern_agent  # d87a
+  clock: 1  # d87a
+  nonce: d87a  # d87a
+  data:  # d87a
+    kind: work_item  # d87a
+    title: "Docs drift: construction.py and cpp.py describe a C++ edge to the chosen constructor that no producer draws"  # d87a
+    status: todo_soft  # d87a
+    priority: 4  # d87a
+    parent:  # d87a
+    tags:  # d87a
+    - docs_drift  # d87a
+    - cpp  # d87a
+    - v21_residual  # d87a
+    isbefore: []  # d87a
+    duplicate_of: []  # d87a
+    not_duplicate_of: []  # d87a
+    pr_ref:  # d87a
+    description: "`construction.py`'s docstring and `_CHOSEN_INITIALIZER_LANGUAGES` describe a companion `instantiates` edge from a C++ construction to the constructor its argument count chose. No producer draws it since ADR-0064 batch 5d: on sherpa-onnx csrc, libzmq src and binaryen src, 0 resolved `instantiates` edges end on a constructor. Two cpp.py docstring lines are stale the same way (`an ambiguous constructor choice draws no edge`, `a new ... is re-chosen`). Expected: the docstrings and the language set say what runs today (a construction binds the class; the walk reaches every constructor: WI-bajik), or the set is removed if nothing reads it. Not checked: whether another language still uses `_CHOSEN_INITIALIZER_LANGUAGES`. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # d87a
+    fields: {}  # d87a
