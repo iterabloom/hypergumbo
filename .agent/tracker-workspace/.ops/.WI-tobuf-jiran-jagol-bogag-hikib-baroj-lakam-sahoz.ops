@@ -28,3 +28,18 @@
   clock: 2  # bcd5
   nonce: bcd5  # bcd5
   message: "Part 2 is done by PR #2473 (the v21 pull request); part 1 is not, so the item stays open. Built: commit 7799d3777 emits an object-literal function value (`k: function (a) {}`, `j: (b) => ...`, a string key) and an anonymous default export (named `default`) as function symbols, credits the calls inside them to them, and links the holder to each with a references edge; 271ebd991 gives two such functions on one line their own node ids; 11b946424 (core) makes dead-code-maybe treat a function held as a value as reached from its holder. Re-run on the branch tip 576d876dd, CLI run on the fixture WI-tobuf_part2: k, j, str, deep, handler and three default functions are new nodes; every existing id is unchanged; the map calls of j and handler are credited to them. dead-code-maybe on a small holder fixture lists 0 candidates. Part 1 stays open: a class field `m = (x?: number) => x` and `m = (y: string, z: string) => y` still share one id (the packet declined it; the owner did not rule on it). Not checked: `exports.handler = function` (no symbol; WI-rikum part 2). Residuals filed: transient-wrapper ids in processed_handlers; export marking by short name; the taint walk and function values. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-nifak-ginor-dataj-kupif-mubaf-donaj-fuhon-gosoj (JS/TS analyzer: processed_handlers keys transient node wrappers by id(), so a reused id skips a node); WI-valug-somir-kasiv-gubij-ronip-jilah-kosok-gisob (JS/TS: an object-literal key function is marked exported when the file exports its short name)."  # bcd5
+- op: discuss  # 7c28
+  at: '2026-11-30T14:55:35Z'  # 7c28
+  by: agent  # 7c28
+  actor: jgstern_agent  # 7c28
+  clock: 3  # 7c28
+  nonce: 7c28  # 7c28
+  message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-fohuj, WI-zahub, WI-sikih, WI-tobuf, WI-zagon, WI-nivap and WI-sikab -- I accept the declines\". The declines are the rows of table D of the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). FOR THIS ITEM: part 1 (a class-field arrow's parameters enter the field's id) is declined: one field per name, so no tie is possible. It is a stated limit. Part 2 (object-literal function values and anonymous default exports are symbols) is built. The item is closed; `exports.handler = function` emitting no symbol stays on WI-rikum part 2. The built parts were re-run on the merged code today (the note above this one has the commands and the observed values)."  # 7c28
+- op: update  # 4dfa
+  at: '2026-11-30T14:55:36Z'  # 4dfa
+  by: agent  # 4dfa
+  actor: jgstern_agent  # 4dfa
+  clock: 4  # 4dfa
+  nonce: 4dfa  # 4dfa
+  set:  # 4dfa
+    status: done  # 4dfa
