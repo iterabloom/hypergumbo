@@ -127,6 +127,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.overload_arity import scoped_table_stable_id
 from hypergumbo_core.paths import normalize_path
+from hypergumbo_core.taxonomy import get_language
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
@@ -179,6 +180,19 @@ def find_php_files(repo_root: Path) -> Iterator[Path]:
     for path in find_files(repo_root, ["*.php"]):
         if classify_dot_php_file(path) == "php":
             yield path
+
+
+def _file_language(file_path: Path) -> str:
+    """The language slot of a PHP file's file node: ``blade`` for a Blade
+    template (``taxonomy.get_language``), else ``php``.
+
+    A ``.blade.php`` file is parsed as PHP, but its file node is the
+    template's, in its own slot, as a Vue component's is the component's
+    (WI-vavag): the Blade analyzer anchors on ``blade:<path>``, the one-file-
+    node pass keeps it, and the PHP the template holds folds that node's
+    stable id (WI-luroj). Its PHP symbols keep the ``php`` language.
+    """
+    return "blade" if get_language(file_path) == "blade" else "php"
 
 
 def _is_php_tree_sitter_available_legacy() -> bool:  # pragma: no cover - replaced by TreeSitterAnalyzer
@@ -1373,12 +1387,13 @@ def _extract_symbols(
     # stable_id (make_file_stable_id over the normalized repo-relative path). For the legacy
     # repo_root-less test path, ``file_name`` degrades to ``str(file_path)`` (same fallback
     # the file pseudo-node uses).
-    file_stable_id = make_file_stable_id("php", normalize_path(file_name))
+    file_language = _file_language(file_path)
+    file_stable_id = make_file_stable_id(file_language, normalize_path(file_name))
     module_symbol = Symbol(
-        id=make_file_id("php", str(file_path)),
+        id=make_file_id(file_language, str(file_path)),
         name=file_name,
         kind="file",
-        language="php",
+        language=file_language,
         path=str(file_path),
         span=Span(start_line=1, end_line=end_line, start_col=0, end_col=0),
         origin=PASS_ID,
@@ -2058,7 +2073,7 @@ def _extract_edges(
     # import-promote phase and a manifest-less PHP app surfaced no framework.
     # The dst carries the full backslash namespace path, which _module_match_kind
     # now prefix-matches against the PHP_FRAMEWORKS namespace patterns.
-    _file_id = make_file_id("php", str(file_path))
+    _file_id = make_file_id(_file_language(file_path), str(file_path))
     for _use in iter_tree(tree.root_node):
         if _use.type != "namespace_use_declaration":
             continue
