@@ -19,6 +19,8 @@ line (an opener's ``}}`` may sit on a later line):
 4. Walk the tags in source order, keeping the stack of open blocks, and
    emit partial references and block helpers (non-block ``{{helper args}}``
    calls are not extracted)
+5. Read the angle-bracket tags of the markup between them (``_angle_tags``)
+   in the same walk, and emit a Glimmer component invocation as an edge
 
 Symbols Extracted
 -----------------
@@ -29,6 +31,28 @@ Symbols Extracted
   decorator block
 - **helper**: Custom block helper invocations (``{{#formatDate date}}``),
   their inverse sections (``{{^items}}``) and raw blocks (``{{{{raw}}}}``)
+
+Edges Extracted
+---------------
+- **imports**: one per Glimmer angle-bracket invocation of a component by
+  name (``<Foo @arg={{x}} />``, ``<Foo::Bar>...</Foo::Bar>``; WI-tadam), the
+  edge an unimported Vue or Svelte component tag emits: ``src`` the
+  template's file, ``dst`` the stand-in
+  ``handlebars:component:<Tag>:0-0:<Tag>:component`` (never resolved:
+  Ember finds a component by its name at run time, in the app, its addons
+  and engines, which this analyzer does not read), meta ``component_name``
+  (the tag) and ``source_path``. A component's name starts with a capital
+  and holds no ``.``. No component by name: ``<this.x>`` and ``<@arg>``
+  (dynamic), ``<F.Input>`` (a path through a block param), a tag named
+  by a block param in scope (``{{#let ... as |C|}}<C />``, ``<Foo as
+  |C|><C /></Foo>``, ``<:body as |C|>``), a named block ``<:body>`` (a
+  block of the enclosing component's invocation), and an HTML or custom
+  element (``<div>``, ``<my-element>``). Markup inside a mustache, a
+  comment, a raw block or an HTML comment is no tag. An element is no
+  symbol and opens no scope (it is no hash input), so the curly block
+  invocation ``{{#foo-bar}}`` stays a ``helper`` symbol that scopes its
+  contents while ``<FooBar>`` does neither, and the two spellings of one
+  component are not joined (``FooBar`` is not rewritten ``foo-bar``).
 
 A block's name is its whole path as Handlebars' lexer reads it, so
 ``{{#each-in obj}}`` is the helper ``each-in`` (it was cut to the built-in
@@ -76,13 +100,16 @@ import bisect
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TypeVar
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import NodeId, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import (
+    AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id,
+)
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     find_matching_paren,
+    make_file_id,
     make_symbol_id,
     distinguish_same_line_ids,
 )
@@ -113,6 +140,16 @@ _PATH_RE = re.compile(r"\s*([^\s}()]+)")
 _RAW_OPEN_RE = re.compile(r"\{\{\{\{(?!/)\s*([^}]*?)\s*\}\}\}\}")
 # The end of a long comment: --}} or --~}}
 _LONG_COMMENT_END_RE = re.compile(r"--~?\}\}")
+# An HTML comment, which Glimmer does not read as markup
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+# An angle-bracket tag's start: ``<`` or ``</`` and the tag's name
+_ANGLE_TAG_RE = re.compile(r"<(/?)([^\s/>\"'=<]+)")
+# What a tag's end is looked for past: a quoted attribute value, or the ``>``
+_TAG_PART_RE = re.compile(r"""=\s*(?:"[^"]*"|'[^']*')|>""")
+# The block params a tag or block declares: ``as |a b|``
+_BLOCK_PARAMS_RE = re.compile(r"\bas\s*\|([^|]*)\|")
+
+_Entry = TypeVar("_Entry")
 
 
 @dataclass(frozen=True)
@@ -120,13 +157,17 @@ class _Tag:
     """One mustache tag: ``body`` is its text between the delimiters, with
     the whitespace-control tildes removed; ``body_at`` is the offset of
     ``body[0]`` in the file. ``closed`` is False for a tag whose ``}}``
-    never came. ``raw`` marks a raw block's opener."""
+    never came. ``raw`` marks a raw block's opener. ``end`` is the offset
+    after the text the tag takes from the file (its closing delimiter; a raw
+    block's body and closer; for an unclosed tag, up to what follows). A
+    comment is a tag with an empty body, which names nothing."""
 
     start: int
     body: str
     body_at: int
     closed: bool = True
     raw: bool = False
+    end: int = 0
 
 
 def _raw_block(content: str, start: int) -> tuple[_Tag, int] | None:
@@ -136,11 +177,11 @@ def _raw_block(content: str, start: int) -> tuple[_Tag, int] | None:
     m = _RAW_OPEN_RE.match(content, start)
     if m is None or not m.group(1):
         return None
-    tag = _Tag(start, m.group(1), m.start(1), raw=True)
     name = m.group(1).split()[0]
     close = re.compile(r"\{\{\{\{/\s*" + re.escape(name) + r"\s*\}\}\}\}").search(
         content, m.end())
-    return tag, close.end() if close else m.end()
+    end = close.end() if close else m.end()
+    return _Tag(start, m.group(1), m.start(1), raw=True, end=end), end
 
 
 def _comment_end(content: str, at: int) -> int:
@@ -156,8 +197,8 @@ def _comment_end(content: str, at: int) -> int:
 
 
 def _tags(content: str) -> Iterator[_Tag]:
-    """The mustache tags of ``content`` in source order, without comments,
-    escaped mustaches and the text of raw blocks."""
+    """The mustache tags and comments of ``content`` in source order,
+    without escaped mustaches and the text of raw blocks."""
     pos = 0
     while True:
         start = content.find("{{", pos)
@@ -176,6 +217,7 @@ def _tags(content: str) -> Iterator[_Tag]:
             at += 1
         if content.startswith("!", at):
             pos = _comment_end(content, at)
+            yield _Tag(start, "", at, end=pos)
             continue
         end = content.find("}}", at)
         following = content.find("{{", at)
@@ -185,8 +227,8 @@ def _tags(content: str) -> Iterator[_Tag]:
         body = content[at:end]
         if body.endswith("~"):
             body = body[:-1]
-        yield _Tag(start, body, at, closed)
         pos = end + 2 if closed else end
+        yield _Tag(start, body, at, closed, end=pos)
 
 
 @dataclass(frozen=True)
@@ -199,6 +241,73 @@ class _Found:
     scope: tuple[str, ...]
     start: int
     end: int
+
+
+@dataclass(frozen=True)
+class _Angle:
+    """An angle-bracket tag: its name, whether it closes an element
+    (``</x>``) or opens one that has content (not ``<x />``), and the block
+    params it declares (``<Foo as |a b|>``)."""
+
+    start: int
+    name: str
+    closing: bool
+    opens: bool
+    params: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Invocation:
+    """An angle-bracket invocation of a component by name (``<Foo />``,
+    ``<Foo::Bar>``), at ``start``."""
+
+    name: str
+    start: int
+
+
+def _block_params(text: str) -> frozenset[str]:
+    """The block params ``text`` declares (``as |a b|``), if any."""
+    m = _BLOCK_PARAMS_RE.search(text)
+    return frozenset(m.group(1).split()) if m else frozenset()
+
+
+def _angle_tags(content: str, tags: list[_Tag]) -> Iterator[_Angle]:
+    """The angle-bracket tags of ``content`` in source order, read from the
+    markup alone: the text of the mustache tags, comments and raw blocks
+    (``tags``) and of HTML comments is blanked first, so a mustache in an
+    attribute (``@a={{x}}``) is no markup. A tag runs to the first ``>``
+    past its quoted attribute values (to the end of the file when none)."""
+    parts: list[str] = []
+    pos = 0
+    for tag in tags:
+        parts += [content[pos:tag.start], " " * (tag.end - tag.start)]
+        pos = tag.end
+    parts.append(content[pos:])
+    text = _HTML_COMMENT_RE.sub(lambda m: " " * len(m.group(0)), "".join(parts))
+    pos = 0
+    while (m := _ANGLE_TAG_RE.search(text, pos)) is not None:
+        pos = next((part.end() for part in _TAG_PART_RE.finditer(text, m.end())
+                    if part.group(0) == ">"), len(text))
+        yield _Angle(m.start(), m.group(2), bool(m.group(1)),
+                     not m.group(1) and text[pos - 2:pos] != "/>",
+                     _block_params(text[m.end():pos]))
+
+
+def _is_component(name: str, local: set[str]) -> bool:
+    """Whether a tag invokes a component by its name, as Glimmer reads a
+    tag: a name starting with a capital (``Foo``, ``Foo::Bar``) that is no
+    path (``F.Input``) and no block param in scope. ``this.x``, ``@arg``
+    and a named block (``:body``) start otherwise, as does an HTML or
+    custom element (``div``, ``my-element``)."""
+    return "A" <= name[0] <= "Z" and "." not in name and name not in local
+
+
+def _close(stack: list[tuple[str, _Entry]], name: str) -> None:
+    """Pop ``stack`` back to its innermost entry named ``name``; nothing when
+    none is open (a stray closer)."""
+    names = [n for n, _ in stack]
+    if name in names:
+        del stack[len(names) - 1 - names[::-1].index(name):]
 
 
 def _partial_name(body: str, at: int) -> tuple[str, int] | None:
@@ -260,13 +369,30 @@ def _opener(tag: _Tag) -> tuple[str, str, str, str, int] | None:
             tag.body_at + (word.end() if word else sigil))
 
 
-def _walk(content: str) -> Iterator[_Found]:
-    """The symbols of one file, each with the chain of blocks open at it.
+def _walk(content: str) -> Iterator[_Found | _Invocation]:
+    """The symbols of one file, each with the chain of blocks open at it,
+    and its component invocations.
 
     The stack holds ``(closer name, label)`` for every open block, outermost
-    first; see the module docstring for the block rules."""
+    first; see the module docstring for the block rules. ``elements`` holds
+    ``(name, block params)`` for every open angle-bracket element, for the
+    block params in scope; a closing tag pops back to its element as a
+    block closer does. Elements open no scope: they are no hash input."""
     stack: list[tuple[str, str]] = []
-    for tag in _tags(content):
+    elements: list[tuple[str, frozenset[str]]] = []
+    tags = list(_tags(content))
+    events: list[_Tag | _Angle] = [*tags, *_angle_tags(content, tags)]
+    for tag in sorted(events, key=lambda t: t.start):
+        if isinstance(tag, _Angle):
+            if tag.closing:
+                _close(elements, tag.name)
+                continue
+            local = {p for _, label in stack for p in _block_params(label)}
+            if _is_component(tag.name, local.union(*(p for _, p in elements))):
+                yield _Invocation(tag.name, tag.start)
+            if tag.opens:
+                elements.append((tag.name, tag.params))
+            continue
         opener = _opener(tag)
         if opener is not None:
             kind, name, closer, label, name_end = opener
@@ -278,9 +404,8 @@ def _walk(content: str) -> Iterator[_Found]:
             continue
         if tag.body.startswith("/"):
             path = _PATH_RE.match(tag.body, 1)
-            names = [n for n, _ in stack]
-            if path and path.group(1) in names:
-                del stack[len(names) - 1 - names[::-1].index(path.group(1)):]
+            if path:
+                _close(stack, path.group(1))
             continue
         partial = _partial_name(tag.body, 0)
         if partial:
@@ -310,7 +435,10 @@ def analyze_handlebars(
     repo_root: Path, max_files: int | None = None
 ) -> AnalysisResult:
     """Analyze Handlebars templates for partials, blocks, and helpers."""
+    # Edge constructions stamp the run's id as origin_run_id (WI-higap).
+    run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
     symbols: list[Symbol] = []
+    edges: list[Edge] = []
 
     for hbs_file in find_handlebars_files(repo_root, max_files=max_files):
         try:
@@ -328,6 +456,22 @@ def analyze_handlebars(
         for found in _walk(content):
             index = bisect.bisect_right(starts, found.start) - 1
             line_num = index + 1
+            if isinstance(found, _Invocation):
+                # The edge an unimported Vue or Svelte component tag emits:
+                # Glimmer resolves a component by its name at run time.
+                edges.append(Edge.create(
+                    src=make_file_id("handlebars", rel_path),
+                    dst=make_symbol_id("handlebars", f"component:{found.name}",
+                                       0, 0, found.name, "component"),
+                    edge_type="imports",
+                    line=line_num,
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    evidence_type="import",
+                    is_resolved=False,
+                    meta={"source_path": rel_path, "component_name": found.name},
+                ))
+                continue
             start_col = found.start - starts[index]
             # A span stays on its opening line (the node id names one line)
             end_col = min(found.end, starts[index] + len(lines[index].rstrip("\r\n"))) \
@@ -351,4 +495,4 @@ def analyze_handlebars(
     # Two same-name declarations on one line are two symbols with one location
     # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1).
     distinguish_same_line_ids(symbols)
-    return AnalysisResult(symbols=symbols, edges=[], usage_contexts=[])
+    return AnalysisResult(symbols=symbols, edges=edges, usage_contexts=[], run=run)
