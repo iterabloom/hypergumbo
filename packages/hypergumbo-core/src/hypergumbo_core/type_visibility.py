@@ -69,6 +69,17 @@ name is settled, more when it is tied. ``None`` means the rule cannot be
 applied (a candidate records no qualified name) and the caller keeps whatever
 it did before.
 
+WHICH LANGUAGE A CALLER SEES. ``call_language`` is the language a
+declaration binds calls in, and every test of the shared call resolution
+that asks whether a declaration is in the caller's language compares it:
+the declaration's own language, except that TypeScript, Vue and Svelte
+bind calls as JavaScript. ``callable_in_a_named_file`` adds one rule for a
+declaration found in a file the caller's table names: a C caller may also
+reach one labelled ``cpp``, because in a tree that holds C++ files every
+header is the C++ analyzer's. The rule does not run the other way, and C
+and C++ are otherwise not one language for calls: joining them was
+measured to lose C++ binds and gain none (``_INCLUDES_FILES_LABELLED``).
+
 WHAT THIS DOES NOT DO. It does not hold an index: the caller supplies a
 function from a short name to the declarations of the kinds and language it
 wants.

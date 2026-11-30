@@ -104,6 +104,19 @@ The analyzer must opt in by emitting the hint. Without a registered walker
 for the source language, Site-2 still resolves a method directly on the
 typed receiver (its step 1); only the ancestor-chain steps need a walker.
 
+Every walk leaves out an ancestor the inheritance linker guessed
+(``_build_inheritance_index``: an edge marked ``disambiguation_fallback``
+whose namesakes are different types, not declarations of one type):
+unresolved beats a guess. Where the stub records ``argument_count``, the
+method index is first narrowed to the overloads that take that many
+arguments with the least help (a parameter per argument, before a default,
+before a variadic; ``_admitting`` via ``overload_arity.best_by_arity``), so
+a type whose overloads all refuse the count hands the walk on to its
+ancestors. Of several declarations of one type, one in a source file is
+asked before one in a header, and, where the call shows whether it names a
+value of the type or the type itself, a class before or after its
+companion singleton (``_definitions_first``).
+
 Language scoping (INV-milud)
 ----------------------------
 ``class_ids_by_name`` is a language-AGNOSTIC short-name index — a Python

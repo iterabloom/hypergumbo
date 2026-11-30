@@ -23,11 +23,17 @@ This analyzer uses tree-sitter to parse Kotlin files and extract:
   WI-zopan).
 - Interface declarations (interface)
 - Method declarations (inside classes/objects)
+- Secondary constructors (``constructor(..)`` in a class body), each a
+  ``kind="constructor"`` symbol named ``C.constructor``; a primary
+  constructor has no symbol (see OVERLOADS BY ARGUMENT COUNT below)
 - Annotations on classes, functions, methods, objects, and properties
   (meta.decorators), which
   also become ``decorated_by`` edges (``_extract_annotation_edges``)
 - Property declarations: a ``field`` Symbol for a class/object/interface
-  or enum-body property, a ``variable`` Symbol for a top-level one
+  or enum-body property, a ``variable`` Symbol for a top-level one. A
+  primary-constructor ``val`` / ``var`` parameter (``class C(val a: Int)``,
+  the data-class idiom) is a property too: a ``field`` Symbol ``C.a``,
+  hashed as that field; a plain parameter (``c: Long``) emits nothing
 - Enum entries, one ``field`` Symbol each, named ``Color.RED`` (WI-dorop)
 - Function call relationships
 - ``extends`` / ``implements`` inheritance edges

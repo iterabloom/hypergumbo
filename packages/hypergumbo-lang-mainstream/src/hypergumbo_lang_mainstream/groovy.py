@@ -17,6 +17,13 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
   ``A.name``; a Groovy property, declared with no access modifier, is a
   field too, as Kotlin's and Scala's are), WI-fanup. Before, neither was a
   symbol: a constructor's calls had the class for caller.
+- Local closures (``def h = { -> 1 }`` in a method, a constructor, a
+  closure or a script's top level; WI-rivin): a ``function`` symbol named
+  by the variable (``_emit_groovy_local_closure``), its typed stable id
+  hashing its name and ``_groovy_local_scope`` (the enclosing types,
+  callables by name and signature, and closure-binding locals), so an
+  ``h`` in each of two overloads does not tie. A field's closure is the
+  field's.
 - The signature of a method or function (``_extract_groovy_signature``)
   writes each parameter as ``Type name``, the type as its source text
   whatever node kind spells it (a primitive, a qualified ``java.util.List``,
@@ -97,6 +104,10 @@ Calls (ADR-0064: the analyzer binds on the language's own evidence in hand
 and reports every other call with facts; the ``inherited_calls`` linker
 decides through the caller's file's table):
 
+- Bound here, ``lexical_scope``: a bare ``h()`` naming a closure that a
+  local holds in scope (declared before the call in a block, closure or
+  script that holds it; the nearest first), checked before the type's own
+  methods, which such a local shadows (``local_closure``).
 - Bound here, ``own_type``: a bare ``m()`` or ``this.m()`` whose method the
   type around the call declares, that type found by POSITION and its methods
   among the declarations inside its span; outside every type, a ``def``
@@ -113,10 +124,10 @@ decides through the caller's file's table):
   (``qualifier``); ``new T()`` (an unresolved ``instantiates`` stub, the type
   as written); anything else, an untyped receiver, with no fact. Every stub
   says how many arguments it writes (``argument_count``).
-- The caller is found by position: the method, function or constructor
-  around the call, else the type whose body holds it (a field initialiser,
-  an initializer block), else the file (a script's top level, every ``.gradle``
-  DSL call).
+- The caller is found by position: the method, function, constructor or
+  local closure around the call, else the type whose body holds it (a
+  field initialiser, an initializer block), else the file (a script's top
+  level, every ``.gradle`` DSL call).
 - Not bound by name: no call is looked up in a run-wide table, and no
   library names are screened (``ImportScope.library_names_screened`` is
   False: the name step does not run for Groovy).

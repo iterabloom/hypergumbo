@@ -8,7 +8,7 @@ order and keeps the blocks open at each one as a stack of ``(kind, label)``
 pairs, outermost first. The labels are the scope chain a symbol's stable id
 hashes.
 
-Both analyzers close and continue blocks by the same rules, so the rules
+Both analyzers close and continue blocks with one function, so the rules
 live here once (:func:`close_block`):
 
 - a closer ends the innermost open block of its kind and every block opened
@@ -20,7 +20,11 @@ live here once (:func:`close_block`):
   keyword only, never its condition (the rule of decision C1; Twig since
   the owner's 2026-11-30 ruling), so editing a condition moves no id and the
   symbols of two arms are two identities; two arms of one keyword in one
-  scope still share a chain, which the per-file occurrence split orders.
+  scope still share a chain, which the per-file occurrence split orders;
+- an optional ``barrier`` stops the search at a block of a kind it accepts,
+  so a closer or arm inside that block does not reach the blocks outside
+  it. Only Blade passes one (its opaque blocks, ``_is_opaque``); Twig
+  passes none.
 """
 from __future__ import annotations
 

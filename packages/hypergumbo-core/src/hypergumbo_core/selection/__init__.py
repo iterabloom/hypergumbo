@@ -7,7 +7,8 @@ behavior-map node-level accounting).
 
 Submodules
 ----------
-filters : Path classification and symbol-kind / framework-role filtering
+filters : Path classification, symbol-kind / framework-role filtering, and
+    the key-symbol population
     - is_test_path: detect test files across many languages
     - is_example_path: detect example/demo directories
     - is_excluded_kind: dual-shape predicate matching either
@@ -17,6 +18,12 @@ filters : Path classification and symbol-kind / framework-role filtering
       (ADR-0027 Phase-4b axis split)
     - EXCLUDED_KINDS / EXCLUDED_FRAMEWORK_ROLES: the two filter sets
     - EXAMPLE_PATH_PATTERNS: directory-pattern regexes
+    - KEY_SYMBOL_KINDS / is_key_symbol / key_symbols: the declaration kinds
+      and the predicate that pick the symbols a reader is shown (not test
+      code, not named like a test, not tier 4); sketch and compact both
+      rank this one population
+    - production_edges: drop edges that originate in test code; applied
+      together with key_symbols
 
 language_proportional : Language-stratified symbol selection
     - group_symbols_by_language: group symbols by source language

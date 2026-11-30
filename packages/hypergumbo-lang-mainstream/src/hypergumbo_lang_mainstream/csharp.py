@@ -150,13 +150,34 @@ IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
 stable id hashes is written through the file's ``using`` aliases
 (``_csharp_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
-binds, or the file declares, is hashed as written.
+binds, or the file declares, is hashed as written, up to the rules below.
 
 BUILT-IN TYPE NAMES (stable-id scheme v19, WI-juzom). The same table holds the
 language's alias table (``_CSHARP_KEYWORD_TYPES``) as its defaults: a keyword
 type and its framework spelling (``string`` / ``System.String`` /
 ``global::System.String``, and a bare ``String`` under ``using System;``) are
 one type with one spelling in the hash, the keyword.
+
+LATER HASH RULES (stable-id scheme v21), each detailed in its
+function's docstring:
+
+- ``System.Nullable<T>``, and a bare ``Nullable<T>`` under ``using System;``
+  where the file neither declares nor aliases ``Nullable``, is hashed as
+  ``T?`` (``_csharp_nullable_sugar``); ``int?`` is left as written.
+- ``global::`` is left out of a path whose head the file neither declares
+  nor aliases (``_csharp_type_names``, ``root_optional``), so
+  ``global::App.Model`` and ``App.Model`` hash alike; where the file
+  declares or aliases the head, the root tells the two apart and is kept.
+- The ``#if`` / ``#elif`` / ``#else`` branches open at a declaration are in
+  its scope chain (``_csharp_scope``), so two alternatives of one
+  declaration do not tie.
+- A tuple type is hashed without its element names, at any depth
+  (``_csharp_without_tuple_names``): C# cannot overload on them.
+- A member that explicitly implements an interface (``void IA.F()``) has
+  that interface, written through the file's names, lead the name its
+  stable id hashes and its label in its locals' chain
+  (``_csharp_hashed_member_name``), so ``IA.F`` and ``IB.F`` of one class
+  do not tie; its displayed name is unchanged.
 """
 from __future__ import annotations
 

@@ -63,9 +63,14 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      into a FILE of the tree, as an ``ImportScope`` whose modules are files:
      a path ending at a module file is a namespace binding, a path going on
      to an item an explicit binding, ``use ...::*`` of a module file a
-     wildcard. Libraries are left out. ``analyze`` returns the tables in
-     ``AnalysisResult.import_scopes``; the ``inherited_calls`` linker reads
-     them.
+     wildcard. Libraries are left out. A path a call writes that the
+     analyzer followed to a module file, but that the table cannot read by
+     its head (``crate::db::f()`` where ``db.rs`` passes ``f`` on, a
+     receiver whose type is written ``crate::db::Conn``), is added as a
+     namespace binding too (``_follow``), when it reached exactly one file
+     and the table has no binding of that name. ``analyze`` returns the
+     tables in ``AnalysisResult.import_scopes``; the ``inherited_calls``
+     linker reads them.
    - A call is BOUND here only on Rust's own evidence in hand (ADR-0064): an
      item of the caller's own module (a bare ``f()`` or tuple-struct
      ``W(x)``, ``same_module``; INV-lopus), or of a module of this file a

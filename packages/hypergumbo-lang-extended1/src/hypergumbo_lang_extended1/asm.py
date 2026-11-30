@@ -21,8 +21,14 @@ Why This Design
 - TreeSitterAnalyzer eliminates ~150 lines of boilerplate
 - The tree-sitter-asm grammar produces label nodes and instruction nodes
 - Labels serve as both function entry points and data labels
-- Call instructions reference labels by name -- simple string matching resolves them
-- Two-pass allows cross-file resolution (common in multi-file assembly projects)
+- Call instructions reference labels by name, resolved own file first
+  (``core.own_file_first``): a local label of the calling function
+  (``_owned_local_label``), else this file's label of that name, else the
+  one label of that name in another file; a name several other files
+  define and this one does not stays unresolved
+- Two-pass allows cross-file resolution (common in multi-file assembly
+  projects); a local label (``.Lx``, ``.loop1``) never binds to another
+  file's
 
 Assembly-Specific Considerations
 -------------------------------

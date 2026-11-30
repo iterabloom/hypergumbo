@@ -4,7 +4,12 @@
 This analyzer uses tree-sitter to parse JS/TS/Svelte/Vue files and
 extract:
 - Function and class declarations (symbols), plus anonymous callbacks and
-  IIFEs so a handler passed inline is still a node
+  IIFEs so a handler passed inline is still a node. A function value bound
+  to an object-literal key, identifier or string (``{ k: function () {} }``,
+  ``{ j: (b) => b }``), is a ``function`` named after its key, and an
+  anonymous default-export function (``export default function () {}``,
+  ``export default (r) => r``) is a ``function`` named ``default``, the name
+  a default import of its file binds (``_bound_function_symbol``)
 - Class members as kind ``method``, ``getter`` or ``setter``
   (``jsts_method_kind`` reads the ``get`` / ``set`` keyword)
 - Route markers (Express-style registrations with an external handler,
@@ -47,12 +52,24 @@ extract:
   two functions. Through v19 the names-first normalizer dropped them with
   the name. An untyped parameter (``x?``, ``...xs``) is hashed whole, marks
   included
+- A callable's own type-parameter clause is hashed in front of its
+  signature, each type parameter written as its position with its bound
+  (``_jsts_callable_hashed`` via ``normalize_with_type_parameters``;
+  stable-id v21): ``f<T extends string>(x: T): T`` hashes
+  ``<$0 extends string>($0):$0``, so renaming ``T`` moves no id and two
+  overloads that differ only in a bound do not tie. A type parameter's
+  default (``<K = string>``) is hashed as ``...``, as a value parameter's
+  is. Also since v21 a typed parameter's decorators are left out of the
+  hash (``_ts_parameter_decorators``): ``@Up({ t: 'jpeg' }) file?: F``
+  hashes as ``file?: F``. Through v20 a decorator whose arguments held a
+  ``:`` leaked its tail and the parameter's name into the hash
 - The typed stable_id reads its texts from the syntax tree
   (``_jsts_hashed_text``), where ``layout_free`` (language-blind) cannot tell
   layout from code: the ``&`` or ``|`` that opens an intersection or union
   written one member per line is left out (``x:\\n  & A\\n  & B`` hashes as
   ``A & B``, ``() =>\\n  | A\\n  | B`` as ``() => A | B``), and a
-  hashed regex (a decorator argument) writes the whitespace of its pattern as escapes
+  hashed regex (a decorator argument on an untyped parameter) writes the
+  whitespace of its pattern as escapes
   (``/a b/`` hashes as ``/a\\x20b/``, so ``/a  b/`` stays apart), and a
   comment is left out. The displayed signature keeps all three
 - A static class member hashes ``static`` in the typed stable_id's
@@ -90,8 +107,10 @@ extract:
 - ``references`` edges for functions passed or stored rather than called:
   ``callback_argument_reference`` (a named function, or an inline anonymous
   callback, given as a call argument), ``object_field_reference``
-  (``{onClick: handleClick}`` and the shorthand ``{handleClick}``), and a
-  chain between consecutive route-handler arguments
+  (``{onClick: handleClick}``, the shorthand ``{handleClick}``, and a
+  function written inline under a key, ``{ create: function () {} }``, from
+  the code that builds the object), and a chain
+  between consecutive route-handler arguments
   (``app.post(p, auth, handler)``) tagged
   ``meta.framework_dispatch="middleware_chain"``. A function assigned to a
   property (``obj.h = fn``, ``module.exports = fn``) is an

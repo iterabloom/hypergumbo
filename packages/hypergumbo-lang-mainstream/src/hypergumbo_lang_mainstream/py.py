@@ -41,10 +41,15 @@ Analysis proceeds in two passes for cross-file resolution:
 - Map every dotted module to the ONE file it names (``_ModuleFiles``: the
   importer's own ``sys.path`` directory and pytest's configured
   ``pythonpath`` first, then the source roots, every ``src`` directory and
-  the repository root; several files are a tie, none is a library; a module
-  none of them holds, that is neither the standard library's nor a declared
-  dependency, is asked of the importer's own and ancestor directories). A file's
-  calls look an import up there (``_ImportedFileResolver``), never by a
+  the repository root, with each directory the importer's own module-level
+  code adds (``_sys_path_edits``) placed where that statement puts it:
+  ``sys.path.insert(n, d)`` at index ``n``, so ``insert(0, d)`` comes
+  before everything, and ``sys.path.append(d)`` last (a file's edits apply
+  to its own imports only); several files are a tie, none is a library; a
+  module none of them holds, that is neither the standard library's nor a
+  declared dependency, is asked of the importer's own and ancestor
+  directories). A file's calls look an import up there
+  (``_ImportedFileResolver``), never by a
   dotted-suffix match over every module of the run (ADR-0064)
 - Hand each file's imports to the shared call resolution as a table of files
   (``_import_scope``, ``AnalysisResult.import_scopes``)

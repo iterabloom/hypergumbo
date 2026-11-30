@@ -51,7 +51,15 @@ header whose only conditional is its include guard, hashes what it did.
 Three-pass analysis:
 - Pass 1: Extract all symbols from all files; per file, the methods of each class
   by selector and side (``FileAnalysis.members``) and the declared classes of
-  properties and instance variables.
+  properties and instance variables. The parts of one class in one file
+  (``@interface``, class extension, ``@implementation``, under the same
+  branches) are then merged into one class symbol: the first part is kept,
+  its base classes and protocols joined by the others'
+  (``_objc_merge_class_parts``). A named category hashes ``Foo(Extra)``, so
+  it merges apart from its class. A send in a merged-away part's body is
+  still drawn from the class, and where a same-name category shares the
+  file, the kept class gets ``contains`` edges to that part's members
+  (``_objc_merged_part_contains``).
 - Pass 1.5: Propagate each class's base_classes into its methods' meta['parent_base_classes'] (so .m @implementation methods inherit the .h @interface bases for framework pattern matching)
 - Pass 2: Emit #import edges and one call edge per message send.
 
