@@ -130,6 +130,12 @@ type writes a module's name: ``T`` under ``import {T} from "./Lib.sol"`` and
 A plain ``import "p";`` binds no name, and a type the file declares keeps its
 name.
 
+A callable's hashed signature is its parameter TYPES (data location and
+``indexed`` kept), and a function's return types, never the parameter names
+(``_solidity_hashed_signature``; stable-id scheme v21, WI-tufih): a rename
+moves no id, and an event's ``event_parameter`` list is read, so overloaded
+events no longer hash alike. ``Symbol.signature`` keeps the names.
+
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
@@ -689,6 +695,45 @@ def _extract_solidity_signature(
     return sig
 
 
+#: The parameter nodes of a callable's lists: a function's, modifier's and
+#: constructor's ``parameter`` (its return list's too), an event's
+#: ``event_parameter``.
+_PARAMETER_NODES = frozenset({"parameter", "event_parameter"})
+
+
+def _parameter_types(node: "tree_sitter.Node", source: bytes) -> str:
+    """A parameter list written as its TYPES: ``(uint256 a, address payable
+    to)`` is ``(uint256,address payable)``. A parameter's own ``identifier``
+    child is its name and is left out; the type, its data location
+    (``memory``) and ``indexed`` stay. Spacing is :func:`layout_free`'s, done
+    by the typed stable id."""
+    return "(" + ",".join(
+        " ".join(
+            node_text(part, source) for part in parameter.children
+            if part.type != "identifier"
+        )
+        for parameter in node.children if parameter.type in _PARAMETER_NODES
+    ) + ")"
+
+
+def _solidity_hashed_signature(node: "tree_sitter.Node", source: bytes) -> str:
+    """What a callable's stable id hashes: its parameter types, and for a
+    function its return types (WI-tufih, stable-id scheme v21).
+
+    Not the display ``signature`` (:func:`_extract_solidity_signature`),
+    which keeps the parameter names: every other typed language leaves a
+    parameter's name out of the hash, so a rename moves no id. And it reads
+    an event's ``event_parameter`` nodes, so overloaded events
+    (``E(uint)`` / ``E(address)``) no longer hash alike as ``()``.
+    """
+    returns = next(
+        (child for child in node.children if child.type == "return_type_definition"),
+        None,
+    )
+    hashed = _parameter_types(node, source)
+    return f"{hashed} returns {_parameter_types(returns, source)}" if returns else hashed
+
+
 def _extract_import_aliases(
     node: "tree_sitter.Node",
     source: bytes,
@@ -864,9 +909,9 @@ def _extract_symbols_from_tree(
                 scope=(prefix,) if prefix else (),
             )
         elif kind in _CALLABLE_STABLE_ID_KINDS:
-            # _extract_solidity_signature always returns a "(...)" string, so
-            # the fallback is a real signature, never empty.
-            norm_sig = signature or _extract_solidity_signature(node, source)
+            # The parameter TYPES, never their names (and an event's too):
+            # _solidity_hashed_signature always returns a "(...)" string.
+            norm_sig = _solidity_hashed_signature(node, source)
             callable_stable_id = make_typed_stable_id(
                 kind,
                 canonical_type_names(norm_sig),
