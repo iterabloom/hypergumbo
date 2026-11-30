@@ -135,8 +135,9 @@ FILLED = {
     "(ref System.Int32 x, params System.Object[] xs)": "(ref System.Int32,params System.Object[])",
     "(scoped System.Span<int> s)": "(scoped System.Span<int>)",
     "(__arglist)": "(__arglist)",
+    # A tuple's element names are not hashed (WI-lusof, scheme v21).
     "((int, System.String) t) (System.Int32 a, string b)":
-        "((int, System.String))(System.Int32 a, string b)",
+        "((int, System.String))(System.Int32, string)",
     "(ref (int, int) t)": "(ref (int, int))",
     "(A::B u, delegate*<int, void> p) A::B": "(A::B,delegate*<int, void>)A::B",
 }

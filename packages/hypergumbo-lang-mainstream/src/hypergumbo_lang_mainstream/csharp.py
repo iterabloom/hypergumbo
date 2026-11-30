@@ -171,6 +171,7 @@ from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
     declared_type_parameters,
     find_matching_paren,
+    split_params_top_level,
     record_partial_parse,
     AnalysisResult,
     FileAnalysis as _BaseFileAnalysis,
@@ -626,6 +627,78 @@ def _is_csharp_tuple_type(text: str) -> bool:
     return close > 0 and close == len(text) - 1
 
 
+def _tuple_element_type(element: str) -> str:
+    """One tuple element without its name: ``int a`` -> ``int``,
+    ``Dictionary<int, string> d`` -> ``Dictionary<int, string>``, ``int`` as
+    it is. The name is the identifier after the element's last space outside
+    every bracket."""
+    element = element.strip()
+    depth, cut = 0, -1
+    for index, ch in enumerate(element):
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        elif ch.isspace() and depth == 0:
+            cut = index
+    if cut >= 0 and re.fullmatch(r"@?[A-Za-z_]\w*", element[cut + 1:]):
+        return element[:cut].rstrip()
+    return element
+
+
+def _csharp_without_tuple_names(text: str) -> str:
+    """``text`` with every tuple type's element names left out, at any depth
+    (WI-lusof): ``(int a, (string s, int n) b) t`` -> ``(int, (string,
+    int)) t``. C# cannot overload on element names (CS0111) and converts
+    between tuples that differ only in them, so they are no identity input:
+    renaming one moved the id. In a C# type text every parenthesised group
+    is a tuple type (a function pointer's types are in ``<>``), so a
+    parameter's text (``ref (int a, int b) t``) can be passed whole. A tuple
+    without names is written as it was, up to spacing, which the hash does
+    not read (``layout_free``)."""
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        close = find_matching_paren(text, index) if text[index] == "(" else -1
+        if close < 0:
+            out.append(text[index])
+            index += 1
+            continue
+        elements = split_params_top_level(text[index + 1:close])
+        out.append("(" + ", ".join(
+            _csharp_without_tuple_names(_tuple_element_type(e)) for e in elements
+        ) + ")")
+        index = close + 1
+    return "".join(out)
+
+
+def _csharp_hashed_type(text: str) -> str:
+    """A type as a C# stable id hashes it outside a signature (a property's,
+    a field's, an explicit interface's): its tuple element names left out
+    (:func:`_csharp_without_tuple_names`), then written through the file's
+    names (:func:`canonical_type_names`)."""
+    return canonical_type_names(_csharp_without_tuple_names(text))
+
+
+def _csharp_explicit_interface(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The interface an explicit interface implementation names (``IA`` of
+    ``void IA.F()``, ``N.IList<int>`` of ``N.IList<int>.Add``), as hashed
+    (:func:`_csharp_hashed_type`), or None for any other member."""
+    spec = find_child_by_type(node, "explicit_interface_specifier")
+    if spec is None:
+        return None
+    return _csharp_hashed_type(node_text(spec, source).rstrip().rstrip(".").rstrip())
+
+
+def _csharp_hashed_member_name(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+    """The name a member's stable id hashes: its own, led by the interface
+    it explicitly implements (WI-lusof: ``void IA.F()`` and ``void IB.F()``
+    of one class tied as ``F``; they hash ``IA.F`` and ``IB.F``). The
+    displayed name stays the member's own."""
+    interface = _csharp_explicit_interface(node, source)
+    return name if interface is None else f"{interface}.{name}"
+
+
 def _normalize_csharp_type(
     text: str, type_params: list[str] | None, *, parameter: bool,
 ) -> str:
@@ -641,13 +714,15 @@ def _normalize_csharp_type(
     -> ``string``; :func:`_csharp_type_names`). A parameter's modifiers (``ref``, ``out``, ...) are taken off
     first and put back, a return type's ``ref`` / ``ref readonly`` likewise,
     and a tuple type is kept whole; the family would otherwise read a
-    modifier as the type and a tuple's element as its name.
+    modifier as the type and a tuple's element as its name. A tuple's
+    element names are left out first (:func:`_csharp_without_tuple_names`).
     """
     from hypergumbo_core.analyze.base import (
         normalize_generic_params,
         normalize_signature_types_first,
     )
 
+    text = _csharp_without_tuple_names(text)
     modifiers: list[str] = []
     if parameter:
         # A modifier comes off only while a type and a name remain after it:
@@ -700,8 +775,6 @@ def normalize_csharp_signature(
     close = find_matching_paren(signature, 0)
     if close < 0:
         return None
-    from hypergumbo_core.analyze.base import split_params_top_level
-
     params = [
         _normalize_csharp_type(p, type_params, parameter=True)
         for p in split_params_top_level(signature[1:close]) if p
@@ -1013,7 +1086,7 @@ def _csharp_member_label(n: "tree_sitter.Node", source: bytes) -> Optional[str]:
         signature = _extract_csharp_signature(
             n, source, is_constructor=n.type == "constructor_declaration")
     hashed = normalize_with_type_parameters(normalize_csharp_signature, signature, n, source)
-    return name + (hashed or "()")
+    return _csharp_hashed_member_name(n, source, name) + (hashed or "()")
 
 
 def _csharp_member_chain(node: "tree_sitter.Node", source: bytes, name: str) -> str:
@@ -1652,7 +1725,7 @@ def _csharp_record_properties(
         found.append((_csharp_symbol(
             p_node, run, file_path, name=f"{record_name}.{p_name}", kind="property",
             stable_id=make_typed_stable_id(
-                "property", canonical_type_names(type_text), "public",
+                "property", _csharp_hashed_type(type_text), "public",
                 name=p_name, qualified_name=_csharp_member_chain(p_node, source, p_name),
                 file_stable_id=file_stable_id,
             ),
@@ -2113,9 +2186,11 @@ def _extract_parsed_symbols(
                     normalize_csharp_signature, signature, node, source)
                 # INV-fabih: the full namespace/type chain, not the nearest
                 # owner (``full_name``) two nested owners share.
+                hashed_name = _csharp_hashed_member_name(node, source, name)
                 stable_id = make_typed_stable_id(
                     "method", norm_sig, visibility_from_modifiers(modifiers),
-                    name=name, qualified_name=_csharp_member_chain(node, source, name),
+                    name=hashed_name,
+                    qualified_name=_csharp_member_chain(node, source, hashed_name),
                     file_stable_id=file_stable_id,
                     is_async=declares_async(node),
                 ) if norm_sig else None
@@ -2238,10 +2313,12 @@ def _extract_parsed_symbols(
                     # namespace is single per file: the file anchor has it).
                     stable_id=make_typed_stable_id(
                         "property",
-                        canonical_type_names(node_text(prop_type, source))
+                        _csharp_hashed_type(node_text(prop_type, source))
                         if prop_type is not None else "",
                         visibility_from_modifiers(prop_modifiers),
-                        name=name, qualified_name=_csharp_member_chain(node, source, name),
+                        name=_csharp_hashed_member_name(node, source, name),
+                        qualified_name=_csharp_member_chain(
+                            node, source, _csharp_hashed_member_name(node, source, name)),
                         file_stable_id=file_stable_id,
                     ),
                     modifiers=prop_modifiers,
@@ -2292,8 +2369,9 @@ def _extract_parsed_symbols(
                     meta=_body_member_meta(node, source, m_kind, annotations),
                     stable_id=make_typed_stable_id(
                         m_kind, norm_sig, visibility_from_modifiers(modifiers),
-                        name=m_name,
-                        qualified_name=_csharp_member_chain(node, source, m_name),
+                        name=_csharp_hashed_member_name(node, source, m_name),
+                        qualified_name=_csharp_member_chain(
+                            node, source, _csharp_hashed_member_name(node, source, m_name)),
                         file_stable_id=file_stable_id,
                     ),
                     signature=m_signature,
@@ -2375,7 +2453,7 @@ def _extract_parsed_symbols(
                             origin_run_id=run.execution_id,
                             meta={"annotations": annotations} if annotations else None,
                             stable_id=make_typed_stable_id(
-                                "field", canonical_type_names(field_type or ""),
+                                "field", _csharp_hashed_type(field_type or ""),
                                 visibility_from_modifiers(modifiers),
                                 name=field_name,
                                 qualified_name=_csharp_member_chain(node, source, field_name),
