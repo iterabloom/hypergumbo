@@ -406,3 +406,119 @@ class TestDocumentedConditionalsAndOpaqueBlocks:
         got = self._sids(
             tmp_path, "@if($a)\n@hasstack('l')\n@endhasstack\n@yield('x')\n@endif\n@endif\n")
         assert got == {"x": _sid("yield", "x", ("@if", "@hasstack"))}
+
+
+def _includes(result) -> list[tuple[int, str, str]]:
+    """``(line, template, dst)`` of each ``includes`` edge, in order."""
+    return [(e.line, (e.meta or {}).get("template"), e.dst) for e in result.edges
+            if e.edge_type == "includes"]
+
+
+def _stand_in(name: str) -> str:
+    """The template stand-in an ``@extends`` of ``name`` ends on."""
+    from hypergumbo_core.analyze.base import make_symbol_id
+
+    return make_symbol_id("blade", f"template:{name}", 0, 0, name, "template")
+
+
+class TestIncludeEdges:
+    """``@include`` and its documented relatives emit an ``includes`` edge
+    from the including template to the included view (WI-tadam): its file
+    node when ``resources/views/<dotted name as a path>.blade.php`` is in the
+    tree, else the template stand-in ``@extends`` ends on."""
+
+    def _views(self, tmp_path: Path, files: dict[str, str]) -> Path:
+        views = tmp_path / "resources" / "views"
+        for rel, text in files.items():
+            (views / rel).parent.mkdir(parents=True, exist_ok=True)
+            (views / rel).write_text(text)
+        return views
+
+    def test_in_tree_view_and_stand_in(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_file_id
+
+        views = self._views(tmp_path, {
+            "page.blade.php": "@include('partials.row')\n@include('partials.gone', ['a' => 1])\n",
+            "partials/row.blade.php": "<tr></tr>\n",
+        })
+        result = analyze_blade(tmp_path)
+        page = views / "page.blade.php"
+        edges = [e for e in result.edges if e.edge_type == "includes"]
+        assert {e.src for e in edges} == {make_file_id("blade", str(page))}
+        assert _includes(result) == [
+            (1, "partials.row", make_file_id("blade", "resources/views/partials/row.blade.php")),
+            (2, "partials.gone", _stand_in("partials.gone")),
+        ]
+        assert all(e.evidence_type == "include" and e.meta["ref_construct"] == "template"
+                   for e in edges)
+
+    def test_relative_from_a_nested_template(self, tmp_path: Path) -> None:
+        """The view root is the tree's ``resources/views``, not the including
+        file's directory; a package view (``pkg::x``) is never in the tree."""
+        from hypergumbo_core.analyze.base import make_file_id
+
+        self._views(tmp_path, {
+            "admin/users/index.blade.php": "@include('partials.row')\n@include('row')\n"
+                                           "@include('pkg::partials.row')\n",
+            "partials/row.blade.php": "<tr></tr>\n",
+            "admin/users/row.blade.php": "<tr></tr>\n",
+        })
+        result = analyze_blade(tmp_path)
+        assert _includes(result) == [
+            (1, "partials.row", make_file_id("blade", "resources/views/partials/row.blade.php")),
+            (2, "row", _stand_in("row")),
+            (3, "pkg::partials.row", _stand_in("pkg::partials.row")),
+        ]
+
+    def test_documented_relatives(self, tmp_path: Path) -> None:
+        self._views(tmp_path, {"t.blade.php": (
+            "@includeIf('a', ['x' => 1])\n"
+            "@includeWhen($ok, 'b', ['x' => 1])\n"
+            "@includeUnless($ok, 'c')\n"
+            "@includeFirst(['d', \"e\"], ['x' => 1])\n"
+            "@includeIsolated('f')\n"
+            "@each('g', $jobs, 'job')\n"
+            "@each('h', $jobs, 'job', 'i')\n"
+            "@each('j', $jobs, 'job', 'raw|No jobs.')\n")})
+        result = analyze_blade(tmp_path)
+        assert [(line, name) for line, name, _ in _includes(result)] == [
+            (1, "a"), (2, "b"), (3, "c"), (4, "d"), (4, "e"), (5, "f"), (6, "g"),
+            (7, "h"), (7, "i"), (8, "j")]
+
+    def test_no_literal_no_edge(self, tmp_path: Path) -> None:
+        """A view named by an expression, a commented-out or escaped include,
+        and one in a ``@verbatim`` block emit nothing; neither does the
+        condition of ``@includeWhen`` when the view is not a literal."""
+        self._views(tmp_path, {"t.blade.php": (
+            "@include($view)\n@includeWhen($ok, $view)\n@includeFirst($views)\n"
+            "{{-- @include('a') --}}\n@@include('b')\n@verbatim\n@include('c')\n@endverbatim\n"
+            "@include('d'\n")})
+        assert _includes(analyze_blade(tmp_path)) == []
+
+    def test_includes_add_no_symbol_and_move_no_id(self, tmp_path: Path) -> None:
+        """Control: an include opens no scope and is no symbol. The same
+        template with each include line blanked has the same symbols, with
+        the same node ids and stable ids."""
+        with_includes = ("@section('s')\n@include('a')\n@yield('y')\n@if($a)\n"
+                         "@includeWhen($a, 'b')\n@component('c')\n@endcomponent\n@endif\n@endsection\n")
+        blanked = "\n".join("" if line.startswith("@include") else line
+                            for line in with_includes.split("\n"))
+        self._views(tmp_path, {"t.blade.php": with_includes})
+        first = analyze_blade(tmp_path)
+        assert len(_includes(first)) == 2
+        self._views(tmp_path, {"t.blade.php": blanked})
+        second = analyze_blade(tmp_path)
+        assert _includes(second) == []
+        assert [(s.id, s.stable_id) for s in first.symbols] == [
+            (s.id, s.stable_id) for s in second.symbols]
+        assert len(first.symbols) == 3
+
+    def test_destinations_parse_back(self, tmp_path: Path) -> None:
+        """No destination has an ``<unknown>`` slot: each parses into five
+        slots with the view's name in the name slot."""
+        from hypergumbo_core.ir import symbol_name_slot
+
+        self._views(tmp_path, {"t.blade.php": "@include('pkg::a.b')\n@include('x.y')\n"})
+        dsts = [dst for _, _, dst in _includes(analyze_blade(tmp_path))]
+        assert [symbol_name_slot(d) for d in dsts] == ["pkg..a.b", "x.y"]
+        assert not any("<unknown>" in d for d in dsts)
