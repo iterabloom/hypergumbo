@@ -1,0 +1,23 @@
+- op: create  # 0e5f
+  at: '2026-11-30T20:47:04Z'  # 0e5f
+  by: agent  # 0e5f
+  actor: jgstern_agent  # 0e5f
+  clock: 1  # 0e5f
+  nonce: 0e5f  # 0e5f
+  data:  # 0e5f
+    kind: work_item  # 0e5f
+    title: "c: a call binds to another file's static function through a header prototype"  # 0e5f
+    status: todo_hard  # 0e5f
+    priority: 3  # 0e5f
+    parent:  # 0e5f
+    tags:  # 0e5f
+    - docstring_audit  # 0e5f
+    - c  # 0e5f
+    - call_graph  # 0e5f
+    - analysis_quality  # 0e5f
+    isbefore: []  # 0e5f
+    duplicate_of: []  # 0e5f
+    not_duplicate_of: []  # 0e5f
+    pr_ref:  # 0e5f
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. a.c `static int helper(int x)`, lib.h `int helper(int);`, c.c includes lib.h and calls helper(2): c.c use_c -> a.c helper, resolved_by=import. Without the header the same call stays unresolved. _CNames._ask falls back to the prototype key when only another file's static defines the name (c.py ~1008, 1019-1023; a static is recorded without its bare key), and declaration dedup then remaps the prototype to definition_by_name[name], here the static (c.py ~2311-2327). The module docstring (L41-42) says a static function of another file is not one a call can link to. Found by the blind re-review b01; re-run by the orchestrator (scratchpad audit/orch_c1)."  # 0e5f
+    fields: {}  # 0e5f

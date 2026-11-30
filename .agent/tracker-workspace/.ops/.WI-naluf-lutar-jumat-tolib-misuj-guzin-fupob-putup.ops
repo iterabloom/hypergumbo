@@ -1,0 +1,24 @@
+- op: create  # f008
+  at: '2026-11-30T20:46:51Z'  # f008
+  by: agent  # f008
+  actor: jgstern_agent  # f008
+  clock: 1  # f008
+  nonce: f008  # f008
+  data:  # f008
+    kind: work_item  # f008
+    title: "A function or method named as a value (passed as an argument, assigned, eta-expanded) binds by short name and ignores a local or parameter that shadows it"  # f008
+    status: todo_hard  # f008
+    priority: 2  # f008
+    parent:  # f008
+    tags:  # f008
+    - docstring_audit  # f008
+    - call_graph  # f008
+    - analysis_quality  # f008
+    - swift  # f008
+    - scala  # f008
+    isbefore: []  # f008
+    duplicate_of: []  # f008
+    not_duplicate_of: []  # f008
+    pr_ref:  # f008
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. Swift: `let process = {...}; xs.map(process)` in run(), and a parameter named process, both give references run -> another file's Foo.process (a different type's instance method); a local `let helper` shadowing a same-file free function is ignored too (swift.py value_argument arm ~4250-4273 and property_declaration arm ~4275-4300 never call _local_binding, which the call arm uses). Scala: in `def g() = { val h = (x: Int) => x + 1; List(1).map(h _) }` the explicit eta-expansion binds to the same-file top-level def h (postfix_expression arm ~3856-3886, no typer._lexical check; the argument arm has one and `map(h)` emits nothing). C#: the same shape is WI-vazar. The general fix is one rule for every analyzer that binds a name used as a value: a binding in scope wins over a declaration of that name. Other analyzers not checked. r09, r07, v07."  # f008
+    fields: {}  # f008

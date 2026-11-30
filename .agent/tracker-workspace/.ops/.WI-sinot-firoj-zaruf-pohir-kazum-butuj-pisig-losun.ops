@@ -1,0 +1,23 @@
+- op: create  # c667
+  at: '2026-11-30T20:46:44Z'  # c667
+  by: agent  # c667
+  actor: jgstern_agent  # c667
+  clock: 1  # c667
+  nonce: c667  # c667
+  data:  # c667
+    kind: work_item  # c667
+    title: "cpp: a libc call after its #include binds to a same-named function defined in another file of the tree, undoing the included-header rule kept by the WI-rimon ruling"  # c667
+    status: todo_hard  # c667
+    priority: 2  # c667
+    parent:  # c667
+    tags:  # c667
+    - docstring_audit  # c667
+    - cpp  # c667
+    - call_graph  # c667
+    - analysis_quality  # c667
+    isbefore: []  # c667
+    duplicate_of: []  # c667
+    not_duplicate_of: []  # c667
+    pr_ref:  # c667
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. src/a.cpp `#include <cstdio>` + `void f() { printf(\"hi\"); }` and lib/shim.cpp defining printf: the map gets f -> lib/shim.cpp printf (inherited-calls-linker, resolved_by=same_module) and the stub is superseded. The WI-rimon sendto fixture written in C++ does the same; in C it binds nothing. Since 38cb8a2d8 (ADR-0064 batch 5d) deleted the analyzer's shim screen, the stub reaches inherited_calls, where C++ follows the C# namespace rule and every global-namespace free function is visible. The owner's WI-rimon decision (2026-09-29) kept the rule for c.py AND cpp.py; neither the commit nor ADR-0064's C++ section rules on dropping it, and no linker carries a header check. io-boundaries and verify-claims are unaffected (test_cpp_is_held_to_the_same_rule still passes, it checks only those); callers, slices and dead-code see a call into the shim. The cpp module docstring (L134-139) keeps stating the rule. r04, v04."  # c667
+    fields: {}  # c667

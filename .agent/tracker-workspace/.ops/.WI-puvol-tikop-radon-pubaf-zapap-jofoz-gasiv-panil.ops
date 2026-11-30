@@ -20,3 +20,10 @@
     pr_ref:  # 4733
     description: "WHAT\nScopedVarTypes (hypergumbo_core/analyze/var_scope.py) closes a function's bindings when the function ends. Three things it does not do, each stated in its module docstring, none measured on a real repository:\n\n1. A local the analyzer cannot type does not hide an outer binding of the same name. With a field Other db, the receiver of var db = lib.make(); db.execute() is typed Other. Nothing is written for an untyped local, so there is nothing to close. A fix needs every analyzer to report a binding it cannot type.\n2. Fields are bound per file, not per class: a field of one class types a same-named bare receiver in another class of the file.\n3. Scopes are transparent in every language. A Ruby def and a nested Rust fn do not see the locals around them; here they do.\n\nSEEN ONCE\njedis mcf/HealthCheckCollection.java: a parameter HealthCheck[] healthChecks typed the Map field healthChecks in four later methods before INV-zabud (5 uses edges to HealthCheck, gone with the fix). The same shape with an UNTYPED local over a typed field is case 1.\n\nWHERE THIS BELONGS\nThe shared resolution pass's call facts name a receiver's origin per function (~/hypergumbo_lab_notebook/shared_resolution_design_11242026.md, piece c): \"bound here, type unknown\" is a fact an analyzer reports there. Fixing it per analyzer first would be written twice."  # 4733
     fields: {}  # 4733
+- op: discuss  # b163
+  at: '2026-11-30T20:48:10Z'  # b163
+  by: agent  # b163
+  actor: jgstern_agent  # b163
+  clock: 2  # b163
+  nonce: b163  # b163
+  message: "2026-11-30 docstring audit (dev 050d43832), v27: a second witness for 'fields are per file': in Java, an anonymous class declared before a local of the same name in one method leaves its field typed for the rest of the file, so C.k's db.o() resolves to Anon.o (fixture scratchpad audit/v27/j2). The reverse order is right (j1)."  # b163

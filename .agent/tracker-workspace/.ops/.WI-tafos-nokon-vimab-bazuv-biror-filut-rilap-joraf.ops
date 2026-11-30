@@ -1,0 +1,23 @@
+- op: create  # 6ccb
+  at: '2026-11-30T20:47:24Z'  # 6ccb
+  by: agent  # 6ccb
+  actor: jgstern_agent  # 6ccb
+  clock: 1  # 6ccb
+  nonce: 6ccb  # 6ccb
+  data:  # 6ccb
+    kind: work_item  # 6ccb
+    title: "ruby: a bare no-argument send outside every method (class body, top level) emits no calls edge, though the parenthesised form does"  # 6ccb
+    status: todo_hard  # 6ccb
+    priority: 3  # 6ccb
+    parent:  # 6ccb
+    tags:  # 6ccb
+    - docstring_audit  # 6ccb
+    - ruby  # 6ccb
+    - call_graph  # 6ccb
+    - analysis_quality  # 6ccb
+    isbefore: []  # 6ccb
+    duplicate_of: []  # 6ccb
+    not_duplicate_of: []  # 6ccb
+    pr_ref:  # 6ccb
+    description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. The identifier arm anchors only on an enclosing method (ruby.py ~3806, skipped at ~3810); the call arm anchors on the class/module, else the file (~3710-3714). `class K; def self.setup; end; setup; setup(); end` gives K -> K.setup for setup() only. INV-bamij kept the arm method-only because a top-level bare identifier is usually a variable; WI-misir's _is_ruby_local now covers program, class and module scopes (~848-850), so that reason no longer applies. The module docstring (L121-126) states the intent. r10, v10."  # 6ccb
+    fields: {}  # 6ccb

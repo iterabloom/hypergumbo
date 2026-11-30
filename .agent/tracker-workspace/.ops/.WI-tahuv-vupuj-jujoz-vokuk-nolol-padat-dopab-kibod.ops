@@ -20,3 +20,10 @@
     pr_ref:  # c0fe
     description: "Construct: a V method whose receiver is a generic type, `fn (s Stack[T]) peek() T { ... }`. tree-sitter-v reads the declaration as an ERROR node and the analyzer emits nothing for it nor for any declaration after it in the file. Repro: a file `module main` / `struct Point { x int }` / `fn (p Point) norm() int { return p.x }` / `fn (s Stack[T]) peek() T { return s.items[0] }` / `fn helper() int { return 1 }`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: symbols Point and Point.norm only; peek and helper are absent; `analysis_incomplete` is False (I found no per-file disclosure on the file node). Expected: peek as method `Stack.peek`, helper as a function, or a partial-parse disclosure naming the file. A generic struct declaration alone (`struct Stack[T] { items []T }`) parses and does not lose what follows. Seen: probe fixture only; no V repository on this machine. Adding the lost symbols adds ids and moves none, unless the method name of a generic receiver is spelled with its parameter (`Stack[T]`): the hashed spelling is a stable-id input, a stable-id bump, owner-ruled. Not checked: a newer tree-sitter-v grammar."  # c0fe
     fields: {}  # c0fe
+- op: discuss  # e9bc
+  at: '2026-11-30T20:48:09Z'  # e9bc
+  by: agent  # e9bc
+  actor: jgstern_agent  # e9bc
+  clock: 2  # e9bc
+  nonce: e9bc  # e9bc
+  message: "2026-11-30 docstring audit (dev 050d43832), v22: still reproduces, and wider than receivers. A generic FREE FUNCTION in current [T] syntax does the same: `fn id[T](x T) T { return x }` then `fn other() {}` gives 0 symbols (one ERROR node to EOF); the old <T> spelling parses. The v_lang module docstring now states both."  # e9bc

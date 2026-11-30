@@ -25,3 +25,10 @@
   clock: 2  # 2539
   nonce: '2539'  # 2539
   message: "After PR #2473 (the v21 pull request)'s cglobal change, 26 calls to local labels stay unresolved on ffmpeg's libavcodec/x86 (48 before); the builder of that pull request attributes the remainder to letters-only labels such as `.main` and to `m(func).label` macro forms (from that builder's arm; the split between the two was not counted)."  # 2539
+- op: discuss  # 2c5d
+  at: '2026-11-30T20:48:10Z'  # 2c5d
+  by: agent  # 2c5d
+  actor: jgstern_agent  # 2c5d
+  clock: 3  # 2c5d
+  nonce: 2c5d  # 2c5d
+  message: "2026-11-30 docstring audit (dev 050d43832), v23: still reproduces (.loop: makes no symbol; call .loop is unresolved). Answer to NOT CHECKED: GAS .L labels are not hit. .Lx:, .L_end:, .Loop:, .LOOP:, .LBB0_1: parse as (label (ident)); .lx: and .loop_a: parse as meta_ident. The affected class is a dot followed by lowercase letters and underscores only."  # 2c5d
