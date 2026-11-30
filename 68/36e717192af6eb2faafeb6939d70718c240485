@@ -1,0 +1,39 @@
+Original commit body from 5fc3edef14ee7d7649dba0438a3fb72d9e53dc95:
+
+Restores the owner's WI-rimon ruling (2026-09-29) for C++: a file that
+includes the header declaring a catalogued function calls that function;
+a same-named global definition in ANOTHER file is a platform replacement
+or an interposer the build may not link, and does not capture the call.
+A definition in the calling file still wins.
+
+Commit 38cb8a2d8 (ADR-0064, C++ adapter) deleted the analyzer's screen
+with the rest of its lookup, and nothing in the linkers took its place:
+inherited_calls bound `printf` after `#include <cstdio>` to lib/shim.cpp's
+`printf` by global-namespace visibility (resolved_by=same_module). The
+existing rule test checked io-boundaries and verify-claims only, which
+never saw the difference.
+
+The rule now lives in the shared lookup. The C++ analyzer records each
+bare call's name that an included header declares
+(io_boundary.declared_by_an_included_header, the predicate c.py uses) in
+the file's ImportScope.library_globals; type_visibility's declared-name
+walk, where it reaches the global namespace for such a name, keeps only
+the calling file's definitions. An enclosing namespace or class that
+declares the name answers first, as C++ lookup does (mylib::read; an
+inherited Base::read, libzmq's stream engines).
+
+Measured, A/B against dev 170080092 (same commit, pinned PYTHONPATH,
+separate caches) on libzmq, sherpa-onnx csrc, binaryen src and rocksdb db:
+no node id, stable id or resolved call edge moved. The fact was recorded
+in 79 libzmq files and 46 sherpa-onnx files; none of the four trees
+defines such a name at global scope in another C++ file. On the saved
+maps of eight C, C++, CUDA and Objective-C trees the rule found 3 linker
+binds of an include-declared name across files, all libzmq's inherited
+`read`, which are right and stay. So this is a correctness fix with no
+measured effect on the corpus.
+
+Tests: the call graph is now asserted for C++ (the shim, the same-file
+definition, an enclosing namespace's function, an inherited member), and
+type_visibility's rule directly. ADR-0064's C++ bullet records the rule.
+
+Addresses WI-sinot.
