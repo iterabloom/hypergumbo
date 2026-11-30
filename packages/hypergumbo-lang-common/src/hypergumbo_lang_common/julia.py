@@ -76,6 +76,7 @@ Why This Design
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Collection, Iterator, Optional
 
@@ -224,6 +225,24 @@ def _julia_parameters(call_node: "tree_sitter.Node", source: bytes) -> list[dict
     return entries
 
 
+#: A ``<:`` followed by its bound with no space (``Vector{<:T}``).
+_SUBTYPE_BOUND_RE = re.compile(r"<:(?=\S)")
+
+
+def _julia_canonical_type(text: str, skip: Collection[str] = ()) -> str:
+    """A hashed type written through the file's imports (``canonical_type_names``),
+    the bound of ``<:`` included.
+
+    The shared name-chain rewrite reads no name right after ``:``, so
+    ``Vector{<:T}`` kept ``T`` as written while ``Vector{T}`` and ``Vector{<:
+    T}`` were rewritten. ``<:`` is one of the operators the typed stable id
+    spaces (``layout_free``: one space around it), so writing that space
+    first changes no layout the id hashes; it only lets the bound be read.
+    (WI-zagon part 3, stable-id scheme v21)
+    """
+    return canonical_type_names(_SUBTYPE_BOUND_RE.sub("<: ", text), skip=skip)
+
+
 def _julia_stable_id(
     kind: str, file_path: str, name: str, chain: list[str],
     meta: Optional[dict[str, Any]], decorators: str = "",
@@ -237,7 +256,7 @@ def _julia_stable_id(
     """
     if meta is not None:
         meta = {**meta, PARAMETERS_KEY: [
-            {**entry, "type": canonical_type_names(entry["type"], skip=type_params)}
+            {**entry, "type": _julia_canonical_type(entry["type"], skip=type_params)}
             if entry.get("type") else entry
             for entry in meta[PARAMETERS_KEY]
         ]}
@@ -658,7 +677,7 @@ def _extract_symbols_from_tree(
             # INV-fabih: the owner's module chain too (two ``struct Inner``
             # in modules ``A`` and ``B`` shared ``Inner.v``).
             stable_id=make_typed_stable_id(
-                "field", canonical_type_names(vtype or ""), visibility_from_modifiers(modifiers),
+                "field", _julia_canonical_type(vtype or ""), visibility_from_modifiers(modifiers),
                 name=name, qualified_name=".".join((*owner_scope, full_name)),
                 file_stable_id=file_stable_id,
             ),

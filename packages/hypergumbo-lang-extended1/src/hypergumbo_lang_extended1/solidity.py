@@ -127,8 +127,11 @@ through the file's imports (``_solidity_type_names``, set per file with
 ``resolving_type_names``; the mechanism WI-palus built), as TypeScript's import
 type writes a module's name: ``T`` under ``import {T} from "./Lib.sol"`` and
 ``L.T`` under ``import "./Lib.sol" as L`` are both ``import("./Lib.sol").T``.
-A plain ``import "p";`` binds no name, and a type the file declares keeps its
-name.
+A plain ``import "p";`` binds no name, and a type declared in scope keeps its
+name: per contract, a type the file declares at top level, the contract's own
+and those of its bases in the file (stable-id scheme v21, WI-zagon part 4:
+the set was the whole file's, so one contract's ``struct T`` kept another
+contract's imported ``T`` as written).
 
 A callable's hashed signature is its parameter TYPES (data location and
 ``indexed`` kept), and a function's return types, never the parameter names
@@ -810,27 +813,68 @@ _SOLIDITY_TYPE_DECLARATIONS = frozenset({
 })
 
 
-def _solidity_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-rafis, scheme v19;
-    the mechanism WI-palus built, :class:`FileTypeNames`).
+#: The nodes that open a contract scope.
+_SOLIDITY_CONTRACT_DECLARATIONS = frozenset({
+    "contract_declaration", "interface_declaration", "library_declaration",
+})
+
+
+def _solidity_type_names(
+    tree: "tree_sitter.Tree", source: bytes,
+) -> dict[str, FileTypeNames]:
+    """What the file's imports make a type name mean, per contract (WI-rafis,
+    scheme v19; the mechanism WI-palus built, :class:`FileTypeNames`).
 
     Bound: :func:`_solidity_import_bindings`, so ``T`` under ``import {T} from
     "./Lib.sol"`` and ``L.T`` under ``import "./Lib.sol" as L`` are one type.
-    Declared: every contract, interface, library, struct, enum and
-    user-defined value type the file declares, which keeps its name. Also
-    bound: each elementary-type alias to the type it names
+    Also bound: each elementary-type alias to the type it names
     (:data:`_SOLIDITY_TYPE_ALIASES`; WI-juzom), so ``uint`` and ``uint256``
     hash alike.
+
+    Declared, which keeps its name: at file level (key ``""``) every
+    contract, interface and library and every struct, enum and user-defined
+    value type written outside a contract; in a contract (key: its name)
+    those, its own types, and the types of its bases declared in this file.
+    Before stable-id scheme v21 the set was the whole file's, so a ``struct
+    T`` in contract ``A`` kept the imported ``T`` of contract ``B`` as
+    written (WI-zagon part 4). A base declared in another file is not read:
+    its types are not known here.
     """
-    declared = set()
+    file_level: set[str] = set()
+    own: dict[str, set[str]] = {}
+    bases: dict[str, list[str]] = {}
     for node in iter_tree(tree.root_node):
-        if node.type in _SOLIDITY_TYPE_DECLARATIONS:
-            name = node.child_by_field_name("name")
-            if name is not None:
-                declared.add(node_text(name, source))
-    return file_type_names(
-        [*_SOLIDITY_TYPE_ALIASES.items(), *_solidity_import_bindings(tree, source)],
-        declared=declared)
+        if node.type not in _SOLIDITY_TYPE_DECLARATIONS:
+            continue
+        name_node = node.child_by_field_name("name")
+        if name_node is None:
+            continue  # pragma: no cover - every declaration names itself
+        name = node_text(name_node, source)
+        if node.type in _SOLIDITY_CONTRACT_DECLARATIONS:
+            file_level.add(name)
+            own.setdefault(name, set())
+            bases[name] = _base_names(node, source)
+            continue
+        owner = _get_enclosing_contract(node, source)
+        if owner:
+            own.setdefault(owner, set()).add(name)
+        else:
+            file_level.add(name)
+
+    def in_scope(contract: str, seen: frozenset[str] = frozenset()) -> set[str]:
+        names = set(own.get(contract, ()))
+        for base in bases.get(contract, ()):
+            if base not in seen:
+                names |= in_scope(base, seen | {contract})
+        return names
+
+    bindings = [*_SOLIDITY_TYPE_ALIASES.items(), *_solidity_import_bindings(tree, source)]
+    scoped = {"": file_type_names(bindings, declared=file_level)}
+    for contract in own:
+        scoped[contract] = file_type_names(
+            bindings, declared=file_level | in_scope(contract),
+        )
+    return scoped
 
 
 def _extract_visibility_modifiers(node: "tree_sitter.Node", source: bytes) -> list[str]:
@@ -855,13 +899,25 @@ def _extract_visibility_modifiers(node: "tree_sitter.Node", source: bytes) -> li
 def _extract_symbols_from_tree(
     tree: "tree_sitter.Tree", source: bytes, file_path: str,
     run_id: str, analysis: FileAnalysis,
+    type_names: dict[str, FileTypeNames],
 ) -> _FileScopes:
     """Extract symbols from a single Solidity file's parse tree.
 
     Returns the file's scope tables (which contract declares which member,
     its ``is`` list, its state-variable types): Pass 2 resolves a name in the
     contract that uses it, and a base may live in another file.
+
+    *type_names* (:func:`_solidity_type_names`) are the per-contract type
+    names a member's hashed types are written through (``_in_contract``).
     """
+
+    def _in_contract(text: str, contract: str) -> str:
+        """*text* through the type names of *contract*; a name that is no
+        contract of the file (a file-level struct owning a member) is read
+        through the file's."""
+        with resolving_type_names(type_names.get(contract, type_names[""])):
+            return canonical_type_names(text)
+
     scopes = _FileScopes()
 
     def add_symbol(
@@ -914,7 +970,7 @@ def _extract_symbols_from_tree(
             norm_sig = _solidity_hashed_signature(node, source)
             callable_stable_id = make_typed_stable_id(
                 kind,
-                canonical_type_names(norm_sig),
+                _in_contract(norm_sig, prefix),
                 visibility_from_modifiers(modifiers),
                 name=name,
                 qualified_name=full_name,
@@ -996,7 +1052,7 @@ def _extract_symbols_from_tree(
         end_line = node.end_point[0] + 1
         if kind == "field":
             stable_id = make_typed_stable_id(
-                "field", canonical_type_names(vtype or ""),
+                "field", _in_contract(vtype or "", full_name.split(".", 1)[0]),
                 visibility_from_modifiers(modifiers),
                 name=name, qualified_name=full_name,
                 file_stable_id=file_stable_id,
@@ -1682,9 +1738,10 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
         # a constant's make_variable_stable_id). An absolute path would make
         # every Solidity stable_id depend on where the repo is checked out.
         # WI-rafis: every type a stable id hashes is written through the imports.
-        with resolving_type_names(_solidity_type_names(tree, source)):
+        type_names = _solidity_type_names(tree, source)
+        with resolving_type_names(type_names[""]):
             self._file_scopes[rel_path] = _extract_symbols_from_tree(
-                tree, source, rel_path, run.execution_id, analysis,
+                tree, source, rel_path, run.execution_id, analysis, type_names,
             )
         # Store full symbol list for position-based lookup in Pass 2
         self._file_symbols[rel_path] = list(analysis.symbols)
