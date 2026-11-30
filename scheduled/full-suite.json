@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "4feac74265cf86af3b13330493c3166ae9ddb064",
-  "pipeline": 7138,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7138",
-  "finished_at": "2026-11-29T21:40:13Z",
-  "status": "passed",
+  "commit": "6de1fffce6908c31adc866ab467ce1b1336c5b1c",
+  "pipeline": 7155,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7155",
+  "finished_at": "2026-11-30T01:43:25Z",
+  "status": "failed",
   "steps": [
     {
       "name": "prepare-git",
@@ -18,7 +18,7 @@
     },
     {
       "name": "test-all-packages",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "self-tree-validation",
@@ -42,10 +42,14 @@
     }
   ],
   "coverage": {
-    "percent": 100.0,
-    "statements": 111788,
-    "missing": 0,
-    "uncovered": {},
+    "percent": 99.99910554561717,
+    "statements": 111800,
+    "missing": 1,
+    "uncovered": {
+      "packages/hypergumbo-core/src/hypergumbo_core/producer_coherence.py": [
+        300
+      ]
+    },
     "uncovered_truncated": false
   }
 }
