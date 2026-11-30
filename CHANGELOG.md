@@ -232,6 +232,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A `SCHEMA_VERSION` bump no longer selects every test.**
 - **An explicit run names its ungated changed files; `--gate-changed` gates them.** A directory argument runs that directory and nothing else.
 - **Each local run reports its wall time against a 60 s target.**
+- **`scripts/cycle-log` logs each merge's cycle time and test volume.**
 - **The coverage summary claims 100% only over a report it read.**
 - **`coverage-select statement-bar` and `budget-report`** report the selector's record and a test cut's cost. The bar ignores failures in edited test files; run records name unjudged files even when no source changed.
 - **Test ids are stored under one name** (xdist groups, the timing store).

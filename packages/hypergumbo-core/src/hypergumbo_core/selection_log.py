@@ -370,6 +370,9 @@ def append_run_record(
     failed: Optional[Iterable[str]],
     exit_code: Optional[int],
     by_statement: Optional[Mapping[str, object]] = None,
+    branch: Optional[str] = None,
+    wall_s: Optional[float] = None,
+    tests_s: Optional[float] = None,
 ) -> None:
     """Append what one test run was and how it ended.
 
@@ -385,6 +388,12 @@ def append_run_record(
     and which of the failed tests it would have left out
     (``coverage-select run-record`` says what the keys hold). ``None`` when it
     was not asked: no changed package source, or no index.
+
+    ``branch`` is the branch checked out (``None`` on a detached HEAD);
+    ``wall_s`` is the run's wall seconds up to the end of its tests and
+    ``tests_s`` the tests' part of it, as ``smart-test`` timed them. Both are
+    ``None`` when not given: rows written before 2026-11-30 lack the three
+    keys, and the cycle log (``cycle_log.py``) reads either as "not measured".
     """
     _append(log_path, {
         "at": at,
@@ -398,6 +407,9 @@ def append_run_record(
         "failed": None if failed is None else sorted(failed),
         "exit": exit_code,
         "by_statement": None if by_statement is None else dict(by_statement),
+        "branch": branch,
+        "wall_s": wall_s,
+        "tests_s": tests_s,
     })
 
 

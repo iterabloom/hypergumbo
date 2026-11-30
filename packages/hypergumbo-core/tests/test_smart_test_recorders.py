@@ -407,8 +407,24 @@ def _record_run(tmp_path: Path, *, setup: list[str], targets: str = "t/test_a.py
 
 def test_an_explicit_run_is_recorded_as_one(tmp_path) -> None:
     (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "HAS_EXPLICIT_TESTS=true"])
-    assert call == (f"--repo-root|{tmp_path}|--junit|.ci/pytest-results.xml|run-record|"
-                    "--kind|explicit|--exit|1|--base-branch|origin/dev")
+    assert re.fullmatch(
+        re.escape(f"--repo-root|{tmp_path}|--junit|.ci/pytest-results.xml|run-record|"
+                  "--kind|explicit|--exit|1|--base-branch|origin/dev|") + r"--wall-s\|\d+\|"
+        r"--tests-s\|\d+", call), call
+
+
+def test_the_run_record_is_given_the_runs_wall_time_and_the_tests_part(tmp_path) -> None:
+    """``SECONDS`` is the run so far; ``pytest_start_s`` is where the tests
+    began (set by run_pytest; absent when a test drives the block alone, and
+    then the tests' part is 0, never an error under ``set -u``)."""
+    (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "SECONDS=50",
+                                           "pytest_start_s=20"])
+    assert re.search(r"\|--wall-s\|5\d\|--tests-s\|3\d$", call), call
+    (tmp_path / "helper.calls").unlink()
+    (tmp_path / "scripts" / "coverage-select").unlink()
+    (tmp_path / "scripts").rmdir()
+    (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "SECONDS=50"])
+    assert call.endswith("|--tests-s|0"), call
 
 
 def test_a_selected_run_and_a_full_run_are_told_apart(tmp_path) -> None:
@@ -425,7 +441,7 @@ def test_a_selected_run_and_a_full_run_are_told_apart(tmp_path) -> None:
 
 def test_the_branch_the_baseline_is_taken_from_is_passed_on(tmp_path) -> None:
     (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "BASE_BRANCH=origin/main"])
-    assert call.endswith("|--base-branch|origin/main")
+    assert "|--base-branch|origin/main|" in call
 
 
 def test_nothing_is_recorded_when_the_switch_is_off_or_absent(tmp_path) -> None:
@@ -434,6 +450,20 @@ def test_nothing_is_recorded_when_the_switch_is_off_or_absent(tmp_path) -> None:
     (tmp_path / "scripts" / "coverage-select").unlink()
     (tmp_path / "scripts").rmdir()
     assert _record_run(tmp_path, setup=["RUN_RECORDS=false"]) == []
+
+
+def test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run(tmp_path) -> None:
+    """``cycle_log.py``: each recorded run brings the cycle log up to date. A
+    collector that fails (exit 3 here) leaves the run's outcome alone, and a
+    tree without the script skips it (every other test in this file)."""
+    cycles = tmp_path / "cycle.calls"
+    stub = _STUB_HELPER.format(calls=cycles, root=tmp_path, rc=3).replace("'", "'\\''")
+    (call,) = _record_run(tmp_path, setup=[
+        "RUN_RECORDS=true",
+        f"printf '%s' '{stub}' > \"$TOOLS_ROOT/scripts/cycle-log\"",
+        'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
+    assert "|run-record|" in call
+    assert cycles.read_text().splitlines() == [f"--repo-root|{tmp_path}|collect|--quiet"]
 
 
 def test_a_dead_helper_does_not_change_the_runs_outcome(tmp_path) -> None:
@@ -523,6 +553,20 @@ def test_a_run_record_holds_the_commit_the_change_and_the_failures(repo: Path) -
     assert "+    assert 0" in patch, "the untracked test file"
     assert "A = 2" not in patch, "the committed change is in the commit, not the snapshot"
     assert "junk" not in patch and "op 2" not in patch
+
+
+def test_a_run_record_holds_the_branch_and_the_durations_it_was_given(repo: Path) -> None:
+    done = _helper(repo, "run-record", "--kind", "selected", "--exit", "0",
+                   "--base-branch", "base", "--wall-s", "41", "--tests-s", "30")
+    assert done.returncode == 0, done.stderr
+    (row,) = _rows(repo, "runs.jsonl")
+    assert (row["branch"], row["wall_s"], row["tests_s"]) == ("work", 41.0, 30.0)
+    _git(repo, "checkout", "-q", "--detach")
+    assert _helper(repo, "run-record", "--kind", "selected", "--exit", "0",
+                   "--base-branch", "base").returncode == 0
+    detached = _rows(repo, "runs.jsonl")[1]
+    assert detached["branch"] is None, "a detached HEAD is on no branch"
+    assert detached["wall_s"] is None and detached["tests_s"] is None, "not given: not measured"
 
 
 def test_a_run_on_a_committed_tree_needs_no_snapshot(repo: Path) -> None:
