@@ -32,6 +32,14 @@ strictly reduces ERROR nodes. **Both passes below go through it and both use the
 bytes it returns**: Pass 2 re-reads and re-parses the file, so rewriting in Pass 1
 alone would desynchronise the two passes' spans.
 
+Members under ``#ifdef`` (WI-rivin part 2): tree-sitter-objc reads the members
+of an ``@implementation`` / ``@interface`` / ``@protocol`` under ``#if`` as
+Objective-C but under ``#ifdef`` / ``#ifndef`` as C, so they were no symbols.
+:func:`_objc_parse` reparses such a file with those keywords spelled ``#if``
+(same bytes; :func:`_objc_member_branch_respelling`) and keeps the parse when
+it has less damage, while the branches are still named from the directives as
+written.
+
 Preprocessor branches in identity (WI-sifar, scheme v19): a class, protocol,
 method or property hashes the ``#if`` / ``#ifdef`` / ``#else`` branches open
 at it (``_objc_branch_slot`` over ``c_family_open_guards``), so two whole
@@ -591,14 +599,26 @@ def _get_enclosing_class_objc(
     return None
 
 
-def _objc_branch_slot(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+def _objc_branch_slot(
+    node: "tree_sitter.Node", source: bytes, name: str,
+    branches: "Optional[tree_sitter.Node]" = None,
+) -> str:
     """The qualified-name slot an Objective-C stable id hashes: the
     preprocessor branches open at ``node`` (``c_family_open_guards``,
     WI-sifar) and ``name``, or ``""`` outside every branch, so only a guarded
     declaration's id differs from what it was. Two ``@implementation Foo``
     (or ``@interface``, ``@protocol``) under ``#ifdef A`` and its ``#else``
     tied, with their methods and properties, until scheme v19; a whole-file
-    include guard is not a branch."""
+    include guard is not a branch.
+
+    ``branches`` is the root of the tree whose directives name the branches,
+    when it is not ``node``'s own (``_objc_parse``: a member-branch reparse
+    spells ``#ifdef`` as ``#if``): the branches are read at ``node``'s first
+    byte there."""
+    if branches is not None:
+        at = branches.descendant_for_byte_range(node.start_byte, node.start_byte + 1)
+        if at is not None and at.start_byte == node.start_byte:
+            node = at
     return nested_qualified_name(
         c_family_scope_chain(node, source, types=False, guards=True), name,
     )
@@ -634,7 +654,10 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
-    source, tree = _objc_parse_source(parser, source)
+    source, tree, branch_tree = _objc_parse(parser, source)
+    # The tree whose directives name the branches, when it is another one
+    # (a member-branch reparse, WI-rivin part 2).
+    branches = branch_tree.root_node if branch_tree is not tree else None
     # Recorded AFTER the macro-rewrite retry, so only the damage the retry
     # could not repair is reported (WI-bulaz).
     record_partial_parse(run, repo_rel_path, tree)
@@ -675,7 +698,7 @@ def _extract_symbols_from_file(
                     meta=meta,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="class", name=class_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, class_name),
+                        qualified_name=_objc_branch_slot(node, source, class_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -709,7 +732,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="protocol", name=protocol_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, protocol_name),
+                        qualified_name=_objc_branch_slot(node, source, protocol_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -752,7 +775,7 @@ def _extract_symbols_from_file(
                     signature=signature,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="method", name=full_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, full_name),
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
@@ -793,7 +816,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="function", name=fn_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, fn_name),
+                        qualified_name=_objc_branch_slot(node, source, fn_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
@@ -827,7 +850,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="property", name=full_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, full_name),
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -1428,7 +1451,98 @@ def _objc_count_errors(tree: "tree_sitter.Tree") -> int:
     return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR")
 
 
+def _objc_count_damage(tree: "tree_sitter.Tree") -> int:
+    """ERROR and MISSING nodes: a member read as C under ``#ifdef`` is
+    damaged by a MISSING ``;`` alone, with no ERROR node."""
+    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+
+
+#: The Objective-C bodies whose members tree-sitter-objc reads as Objective-C
+#: under ``#if`` and as C under ``#ifdef`` / ``#ifndef`` (WI-rivin part 2).
+_OBJC_MEMBER_BODIES = frozenset({
+    "class_interface", "class_implementation", "implementation_definition",
+    "protocol_declaration",
+})
+#: The nodes of one conditional, which a member body may hold nested.
+_OBJC_CONDITIONALS = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else",
+})
+
+
+def _objc_member_branch_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
+    """``source`` with each ``#ifdef X`` / ``#ifndef X`` that opens a
+    conditional in an Objective-C body (directly, or nested in another
+    conditional there) spelled ``#if    X`` / ``#if     X``: the same bytes
+    but the directive keyword, so every span stays where it is. The
+    condition is not kept (``#ifndef`` is not negated): the respelled parse
+    is read for its members only, and the branches are named from the parse
+    of the bytes as written (:func:`_objc_parse`).
+
+    tree-sitter-objc's ``#if`` holds Objective-C members and its ``#ifdef``
+    holds C only: ``- (int)run { .. }`` under ``#ifdef FAST`` in an
+    ``@implementation`` is an ``expression_statement`` (``-(int)run`` and a
+    MISSING ``;``) and a ``compound_statement``, ``@property int p;`` an
+    ``@`` expression, and no member is emitted (WI-rivin part 2). A
+    conditional at file scope or in a function holds C either way and is
+    left as written.
+    """
+    out = bytearray(source)
+    for node in iter_tree(tree.root_node):
+        if node.type != "preproc_ifdef" or not node.children:
+            continue
+        owner = node.parent
+        while owner is not None and owner.type in _OBJC_CONDITIONALS:
+            owner = owner.parent
+        if owner is None or owner.type not in _OBJC_MEMBER_BODIES:
+            continue
+        keyword = node.children[0]
+        out[keyword.start_byte:keyword.end_byte] = b"#if".ljust(
+            keyword.end_byte - keyword.start_byte,
+        )
+    return bytes(out)
+
+
+def _objc_parse(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree, tree_sitter.Tree]":
+    """:func:`_objc_parse_source`, and the tree whose directives name the
+    branches a declaration hashes (``_objc_branch_slot``).
+
+    The tree to read is, for a file whose Objective-C body holds an ``#ifdef``
+    or ``#ifndef`` the grammar reads as C, the parse of
+    :func:`_objc_member_branch_respelling`, kept only when it has strictly
+    less damage (:func:`_objc_count_damage`); the bytes returned are the
+    file's own either way (the respelling only changes directive keywords,
+    which the analyzer reads from the tree, never from the bytes). The
+    branches are still read off the parse of those bytes, so ``#ifdef FAST``
+    is hashed as ``#ifdef FAST``, and a member's id is the one it gets when
+    the same branch wraps its whole class. Every other file: the parse, and
+    the same tree twice.
+    """
+    source, tree = _objc_macro_parse(parser, source)
+    if not tree.root_node.has_error:
+        return source, tree, tree
+    respelled = _objc_member_branch_respelling(tree, source)
+    if respelled == source:
+        return source, tree, tree
+    retry = parser.parse(respelled)
+    if _objc_count_damage(retry) < _objc_count_damage(tree):
+        return source, retry, tree
+    return source, tree, tree
+
+
 def _objc_parse_source(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """The bytes to record for a file and the tree to read it from: the
+    macro retry (:func:`_objc_macro_parse`), then the member-branch reparse
+    (:func:`_objc_parse`). Both are pure functions of the bytes, so Pass 2's
+    reparse of the returned bytes gives the same tree."""
+    source, tree, _branches = _objc_parse(parser, source)
+    return source, tree
+
+
+def _objc_macro_parse(
     parser: "tree_sitter.Parser", source: bytes,
 ) -> "tuple[bytes, tree_sitter.Tree]":
     """Parse, and retry once through :func:`_objc_rewrite_unparseable`.
@@ -1440,9 +1554,9 @@ def _objc_parse_source(
     NAME inside a string, a comment or a ``#define`` from being rewritten in any
     file whose parse those bytes did not already break.
 
-    Both ObjC passes call this, and both use the bytes it returns. They must:
-    Pass 2 re-reads the file and re-parses it, so a rewrite applied in Pass 1
-    alone would desynchronise the two passes' spans.
+    Both ObjC passes call this (through :func:`_objc_parse`), and both use the
+    bytes it returns. They must: Pass 2 re-reads the file and re-parses it, so a
+    rewrite applied in Pass 1 alone would desynchronise the two passes' spans.
     """
     tree = parser.parse(source)
     if not tree.root_node.has_error:
