@@ -1568,8 +1568,8 @@ def _csharp_field_like_events(
 ) -> list[Symbol]:
     """The ``event`` symbols of an ``event_field_declaration``, one per
     declarator (``event H E1, E2;``), named ``Type.E1``; each mints the
-    formula of an event with accessors (kind, delegate type, visibility,
-    name and chain)."""
+    formula of an event with accessors (kind, delegate type hashed as a
+    field's type is, visibility, name and chain)."""
     var_decl = find_child_by_type(node, "variable_declaration")
     type_node = var_decl.child_by_field_name("type") if var_decl is not None else None
     enclosing = _get_enclosing_class(node, source)
@@ -1590,7 +1590,7 @@ def _csharp_field_like_events(
             node, run, file_path, name=f"{enclosing}.{e_name}", kind="event",
             meta={"annotations": annotations} if annotations else None,
             stable_id=make_typed_stable_id(
-                "event", type_text, visibility_from_modifiers(modifiers),
+                "event", _csharp_hashed_type(type_text), visibility_from_modifiers(modifiers),
                 name=e_name, qualified_name=_csharp_member_chain(node, source, e_name),
                 file_stable_id=file_stable_id,
             ),
@@ -2346,10 +2346,12 @@ def _extract_parsed_symbols(
                 annotations = _extract_annotations(node, source)
                 ns_name = _get_csharp_enclosing_namespace(node, source)
                 cls_ancestors = _get_csharp_class_ancestors(node, source)
-                # The event's "signature" is its delegate type (a field's is its
-                # type); the others' parameter lists normalise like a method's.
+                # The event's "signature" is its delegate type, hashed as a
+                # field's type is (WI-ruros: it was hashed as written, so an
+                # alias or a keyword spelling moved it); the others' parameter
+                # lists normalise like a method's.
                 norm_sig = (
-                    m_signature if m_kind == "event"
+                    _csharp_hashed_type(m_signature) if m_kind == "event"
                     else normalize_csharp_signature(m_signature) or m_signature
                 )
                 symbol = Symbol(
