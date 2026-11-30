@@ -53,6 +53,11 @@ Edges Extracted
   invocation ``{{#foo-bar}}`` stays a ``helper`` symbol that scopes its
   contents while ``<FooBar>`` does neither, and the two spellings of one
   component are not joined (``FooBar`` is not rewritten ``foo-bar``).
+  A tag name followed directly by a mustache (``<List{{x}}s>``) is built at
+  render time and names no component. Stated limit: a ``.hbs`` file that is
+  no markup (a code-generation template) is still read as markup, so a
+  TypeScript generic with a plain capitalised argument (``Promise<Foo>``)
+  reads as a component tag ``Foo``.
 
 A block's name is its whole path as Handlebars' lexer reads it, so
 ``{{#each-in obj}}`` is the helper ``each-in`` (it was cut to the built-in
@@ -288,7 +293,10 @@ def _angle_tags(content: str, tags: list[_Tag]) -> Iterator[_Angle]:
     while (m := _ANGLE_TAG_RE.search(text, pos)) is not None:
         pos = next((part.end() for part in _TAG_PART_RE.finditer(text, m.end())
                     if part.group(0) == ">"), len(text))
-        yield _Angle(m.start(), m.group(2), bool(m.group(1)),
+        # A name running straight into a mustache (``<List{{x}}``) is built
+        # at render time: it keeps the ``{{`` and so names no component.
+        name = m.group(2) + ("{{" if content.startswith("{{", m.end()) else "")
+        yield _Angle(m.start(), name, bool(m.group(1)),
                      not m.group(1) and text[pos - 2:pos] != "/>",
                      _block_params(text[m.end():pos]))
 
@@ -298,8 +306,11 @@ def _is_component(name: str, local: set[str]) -> bool:
     tag: a name starting with a capital (``Foo``, ``Foo::Bar``) that is no
     path (``F.Input``) and no block param in scope. ``this.x``, ``@arg``
     and a named block (``:body``) start otherwise, as does an HTML or
-    custom element (``div``, ``my-element``)."""
-    return "A" <= name[0] <= "Z" and "." not in name and name not in local
+    custom element (``div``, ``my-element``). A name that runs straight
+    into a mustache (``<List{{pascalCase x}}sResponse>`` in a code
+    template) is completed at render time, so it names none."""
+    return ("A" <= name[0] <= "Z" and "." not in name and "{" not in name
+            and name not in local)
 
 
 def _close(stack: list[tuple[str, _Entry]], name: str) -> None:
