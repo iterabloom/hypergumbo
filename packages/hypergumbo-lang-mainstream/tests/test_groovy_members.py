@@ -220,3 +220,42 @@ class B {
         methods = [s for s in result.symbols if s.kind == "method"]
         assert {s.name for s in methods} == {"T.m", "C.m"}
         assert len({s.stable_id for s in methods}) == 2
+
+
+class TestGroovyRecords:
+    """A Groovy 4 record (WI-fanup): a type, its components fields, its
+    methods owned."""
+
+    SOURCE = """package p
+import a.b.Marker
+@Deprecated
+record R(int x, /* note */ String y) implements Marker {
+  int rm() { return 1 }
+}
+record S(int x) {
+  int rm() { return 1 }
+}
+class C {
+  int rm() { return 1 }
+}
+"""
+
+    def test_record_components_and_methods(self, tmp_path: Path) -> None:
+        result = _symbols(tmp_path, self.SOURCE)
+        records = _by(result, "record")
+        assert set(records) == {"R", "S"}
+        assert records["R"].qualified_name == "p.R"
+        assert records["R"].meta["base_classes"] == ["Marker"]
+        assert records["R"].meta["base_class_imports"] == {"Marker": "a.b.Marker"}
+        assert [d["name"] for d in records["R"].meta["decorators"]] == ["Deprecated"]
+        fields = _by(result, "field")
+        assert set(fields) == {"R.x", "R.y", "S.x"}
+        assert fields["R.y"].signature == "String"
+        assert fields["R.x"].modifiers == ["private", "final"]
+        methods = _by(result, "method")
+        assert {"R.rm", "S.rm", "C.rm"} <= set(methods)
+        assert methods["R.rm"].qualified_name == "p.R.rm"
+
+    def test_two_records_methods_do_not_tie(self, tmp_path: Path) -> None:
+        methods = [s for s in _symbols(tmp_path, self.SOURCE).symbols if s.kind == "method"]
+        assert len({s.stable_id for s in methods}) == len(methods) == 3

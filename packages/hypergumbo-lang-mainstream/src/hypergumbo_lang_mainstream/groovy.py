@@ -5,6 +5,10 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
 - Class declarations
 - Interface declarations
 - Enum declarations
+- Record declarations (Groovy 4, ``kind="record"``, scheme v21, WI-fanup):
+  each component a ``field``, each method ``R.m`` hashing the record in its
+  scope (before: no record symbol, its methods bare ``rm``, two records'
+  ``rm`` tied)
 - Method declarations (inside classes and enums; an enum's are named
   ``Color.label``, WI-nomah)
 - Top-level function definitions (def keyword)
@@ -136,7 +140,8 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import (
-    PARAMETERS_KEY, best_by_arity, declared_around, parameter_entry, scoped_table_stable_id,
+    PARAMETERS_KEY, best_by_arity, declared_around, parameter_entry, scoped_stable_id,
+    scoped_table_stable_id,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core import resolved_by
@@ -347,10 +352,13 @@ def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> Optional[st
     return None
 
 
-#: Groovy type declarations a member or nested type can sit in.
+#: Groovy type declarations a member or nested type can sit in. A
+#: ``record`` (Groovy 4) is one since scheme v21 (WI-fanup): before, its
+#: methods were emitted bare (``rm``) and hashed no owner, so two records'
+#: ``rm`` tied.
 _GROOVY_TYPE_DECLS = frozenset({
     "class_declaration", "interface_declaration", "trait_declaration",
-    "enum_declaration",
+    "enum_declaration", "record_declaration",
 })
 
 
@@ -912,6 +920,59 @@ def _groovy_is_trait(node: "tree_sitter.Node", source: bytes) -> bool:
 #: The bodies whose ``field_declaration`` declares a member of the type.
 _GROOVY_MEMBER_BODIES = frozenset({"class_body", "interface_body", "enum_body_declarations"})
 
+def _groovy_field_symbol(
+    name: str,
+    written: str,
+    modifiers: list[str],
+    annotations: list[dict[str, object]],
+    declaration: "tree_sitter.Node",
+    span_node: "tree_sitter.Node",
+    owner: str,
+    package: str,
+    source: bytes,
+    file_path: Path,
+    file_stable_id: str,
+    run: AnalysisRun,
+    analysis: FileAnalysis,
+) -> None:
+    """Add one ``field`` symbol ``Owner.name`` to ``analysis``: a member
+    field's declarator, or a record's component (a ``private final`` field,
+    as Java emits it). The typed stable id hashes the type as written
+    (through the file's imports), the visibility, the name and the types
+    enclosing ``declaration``; the symbol spans ``span_node``."""
+    full_name = f"{owner}.{name}"
+    start_line = span_node.start_point[0] + 1
+    end_line = span_node.end_point[0] + 1
+    symbol = Symbol(
+        id=make_symbol_id("groovy", str(file_path), start_line, end_line, full_name, "field"),
+        name=full_name,
+        kind="field",
+        language="groovy",
+        qualified_name=_groovy_member_qualified_name(package, declaration, source, name, file_path),
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=span_node.start_point[1],
+            end_col=span_node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=make_typed_stable_id(
+            "field", canonical_type_names(written), visibility_from_modifiers(modifiers),
+            name=name, qualified_name=".".join((*_groovy_scope(declaration, source), name)),
+            file_stable_id=file_stable_id,
+        ),
+        signature=written or None,
+        modifiers=modifiers,
+        meta={"decorators": list(annotations)} if annotations else None,
+        line_span=end_line - start_line + 1,
+    )
+    analysis.symbols.append(symbol)
+    analysis.node_for_symbol[symbol.id] = span_node
+    analysis.symbol_by_name[full_name] = symbol
+
+
 class GroovyAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Groovy analyzer.
 
@@ -1105,6 +1166,15 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
                     analysis.symbols.append(symbol)
                     analysis.node_for_symbol[symbol.id] = node
                     analysis.symbol_by_name[enum_name] = symbol
+
+            # Record (Groovy 4; WI-fanup): a type, and each component a field.
+            elif node.type == "record_declaration":
+                name_node = node.child_by_field_name("name")
+                if name_node is not None:
+                    self._emit_groovy_record(
+                        node, source, node_text(name_node, source), package, type_imports,
+                        file_path, rel_path, file_stable_id, run, analysis,
+                    )
 
             # Method declaration (inside class/trait)
             elif node.type == "method_declaration":
@@ -1307,51 +1377,93 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
         fields do. Registered under the dotted name only, so a field never
         shadows a same-named method in a name lookup."""
         modifiers = _extract_modifiers_groovy(node)
-        kind = "field"
         annotations = _extract_annotations_groovy(node, source)
         type_node = node.child_by_field_name("type")
         field_type = node_text(type_node, source) if type_node is not None else ""
-        scope = _groovy_scope(node, source)
         for declarator in node.children:
             if declarator.type != "variable_declarator":
                 continue
             name_node = declarator.child_by_field_name("name")
             if name_node is None:  # pragma: no cover - a declarator always names its variable
                 continue
-            name = node_text(name_node, source)
             dims = declarator.child_by_field_name("dimensions")
             written = field_type + node_text(dims, source) if dims is not None else field_type
-            full_name = f"{owner}.{name}"
-            start_line = declarator.start_point[0] + 1
-            end_line = declarator.end_point[0] + 1
-            symbol = Symbol(
-                id=make_symbol_id("groovy", str(file_path), start_line, end_line, full_name, kind),
-                name=full_name,
-                kind=kind,
-                language="groovy",
-                qualified_name=_groovy_member_qualified_name(package, node, source, name, file_path),
-                path=str(file_path),
-                span=Span(
-                    start_line=start_line,
-                    end_line=end_line,
-                    start_col=declarator.start_point[1],
-                    end_col=declarator.end_point[1],
-                ),
-                origin=PASS_ID,
-                origin_run_id=run.execution_id,
-                stable_id=make_typed_stable_id(
-                    kind, canonical_type_names(written), visibility_from_modifiers(modifiers),
-                    name=name, qualified_name=".".join((*scope, name)),
-                    file_stable_id=file_stable_id,
-                ),
-                signature=written or None,
-                modifiers=modifiers,
-                meta={"decorators": list(annotations)} if annotations else None,
-                line_span=end_line - start_line + 1,
+            _groovy_field_symbol(
+                node_text(name_node, source), written, modifiers, annotations, node, declarator,
+                owner, package, source, file_path, file_stable_id, run, analysis,
             )
-            analysis.symbols.append(symbol)
-            analysis.node_for_symbol[symbol.id] = declarator
-            analysis.symbol_by_name[full_name] = symbol
+
+    @staticmethod
+    def _emit_groovy_record(
+        node: "tree_sitter.Node",
+        source: bytes,
+        record_name: str,
+        package: str,
+        type_imports: dict[str, str],
+        file_path: Path,
+        rel_path: str,
+        file_stable_id: str,
+        run: AnalysisRun,
+        analysis: FileAnalysis,
+    ) -> None:
+        """A ``record R(int x, String y) {..}``: a ``kind="record"`` symbol (its
+        stable id the ADR-0035 producer formula over its type chain, as Java's
+        record, ``record`` being no table kind) and a ``field`` per component
+        (``R.x``; Groovy, like Java, makes each a ``private final`` field).
+        Its methods are ``R.m`` (a record is in :data:`_GROOVY_TYPE_DECLS`)."""
+        start_line = node.start_point[0] + 1
+        end_line = node.end_point[0] + 1
+        base_classes = _extract_base_classes_groovy(node, source)
+        meta: dict[str, object] = {}
+        if base_classes:
+            meta["base_classes"] = base_classes
+            base_imports = {
+                b: type_imports[b] for b in base_classes if "." not in b and b in type_imports
+            }
+            if base_imports:
+                meta["base_class_imports"] = base_imports
+        annotations = _extract_annotations_groovy(node, source)
+        if annotations:
+            meta["decorators"] = annotations
+        symbol = Symbol(
+            id=make_symbol_id("groovy", str(file_path), start_line, end_line, record_name, "record"),
+            name=record_name,
+            kind="record",
+            language="groovy",
+            qualified_name=_groovy_qualified_name(package, node, source, record_name),
+            path=str(file_path),
+            span=Span(
+                start_line=start_line,
+                end_line=end_line,
+                start_col=node.start_point[1],
+                end_col=node.end_point[1],
+            ),
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            meta=meta or None,
+            stable_id=scoped_stable_id(
+                kind="record", lang="groovy", path=rel_path,
+                name=record_name, scope=_groovy_scope(node, source),
+            ),
+            modifiers=_extract_modifiers_groovy(node),
+        )
+        analysis.symbols.append(symbol)
+        analysis.node_for_symbol[symbol.id] = node
+        analysis.symbol_by_name[record_name] = symbol
+        components = node.child_by_field_name("parameters")
+        for component in components.named_children if components is not None else ():
+            if component.type != "formal_parameter":
+                continue
+            name_node = component.child_by_field_name("name")
+            type_node = component.child_by_field_name("type")
+            if name_node is None or type_node is None:  # pragma: no cover - the grammar requires both
+                continue
+            _groovy_field_symbol(
+                node_text(name_node, source), node_text(type_node, source),
+                ["private", "final"], _extract_annotations_groovy(component, source),
+                component, component, record_name, package, source, file_path,
+                file_stable_id, run, analysis,
+            )
 
     @staticmethod
     def _emit_groovy_local_closure(
