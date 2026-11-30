@@ -244,8 +244,10 @@ GUESSES: dict[tuple[str, str], str] = {
 }
 
 #: Declarations of the program an analyzer emits no symbol for. Objective-C: a
-#: C function defined in a ``.m`` file has none (WI-rivin).
-NO_SYMBOL: dict[str, set[str]] = {"objc": {"helper:right", "helper:decoy"}}
+#: C function in a ``.m`` file is a symbol since WI-rivin, but the decoy's
+#: ``.m`` holds C alone, so ``classify_dot_m_file`` does not give it to the
+#: Objective-C analyzer.
+NO_SYMBOL: dict[str, set[str]] = {"objc": {"helper:decoy"}}
 
 #: Languages with no untyped parameter: the ``amb_param`` caller is not written.
 NO_UNTYPED_PARAMETER = {"cpp", "csharp", "go", "java", "kotlin", "rust", "scala", "swift"}

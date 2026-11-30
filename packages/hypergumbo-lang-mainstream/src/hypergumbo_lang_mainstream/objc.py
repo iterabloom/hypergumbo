@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Objective-C analyzer using tree-sitter.
 
-This analyzer extracts classes, protocols, methods, and properties from
-Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
+This analyzer extracts classes, protocols, methods, properties and C
+functions from Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
 when available, falling back gracefully when the grammar is not installed.
 
 Node types handled:
@@ -12,6 +12,8 @@ Node types handled:
 - method_declaration: Method declarations in interfaces
 - method_definition: Method implementations
 - property_declaration: @property declarations
+- function_definition: C functions (WI-rivin), named by their function
+  declarator; a send in one is drawn from it
 - preproc_include: #import statements
 - message_expression: [receiver message] method calls
 
@@ -136,7 +138,7 @@ from hypergumbo_core.analyze.base import (
     node_text,
     symbols_at,
 )
-from hypergumbo_core.analyze.c_family import c_family_scope_chain
+from hypergumbo_core.analyze.c_family import c_family_declarator, c_family_scope_chain
 from hypergumbo_core.overload_arity import nested_qualified_name
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -762,6 +764,42 @@ def _extract_symbols_from_file(
                         (current_class, method_name, _is_class_method(node)), [],
                     ).append((symbol, node.type == "method_definition"))
 
+        elif node.type == "function_definition":
+            # A C function in an Objective-C file (WI-rivin part 3): a free
+            # function, inside an ``@implementation`` too, named by its
+            # declarator (``c_family_declarator``; a macro-call shape names
+            # nothing, and so does a recovered ``Class)aClass { .. }`` with
+            # no function declarator, the tail of a method header).
+            shape = c_family_declarator(node)
+            leaf = shape.name if shape.function_declarator is not None else None
+            if leaf is not None and leaf.type == "identifier":
+                fn_name = node_text(leaf, source)
+                start_line = node.start_point[0] + 1
+                end_line = node.end_point[0] + 1
+                analysis.symbols.append(Symbol(
+                    id=make_symbol_id("objc", rel_path, start_line, end_line, fn_name, "function"),
+                    name=fn_name,
+                    qualified_name=fn_name,
+                    kind="function",
+                    language="objc",
+                    path=rel_path,
+                    span=Span(
+                        start_line=start_line,
+                        end_line=end_line,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="function", name=fn_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, fn_name),
+                    ),
+                    shape_id=_analyzer.compute_shape_id(node),
+                    cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
+                    line_span=end_line - start_line + 1,
+                ))
+
         elif node.type == "property_declaration":
             prop_name = _extract_property_name(node, source)
             if prop_name:
@@ -923,11 +961,12 @@ def _extract_message_receiver(node: "tree_sitter.Node", source: bytes) -> str | 
 
 
 #: The declarations a send is anchored on, nearest first (INV-bamij, by
-#: POSITION: ``enclosing_declared_symbol``): its method, else the class or
-#: protocol whose body holds it (a C function written inside an
-#: ``@implementation``). A send in none of them has the FILE for its caller.
+#: POSITION: ``enclosing_declared_symbol``): its method or C function (a
+#: symbol since WI-rivin), else the class or protocol whose body holds it. A
+#: send in none of them has the FILE for its caller.
 _OBJC_CALLER_NODES = frozenset({
-    "method_definition", "class_implementation", "class_interface", "protocol_declaration",
+    "method_definition", "function_definition", "class_implementation", "class_interface",
+    "protocol_declaration",
 })
 
 

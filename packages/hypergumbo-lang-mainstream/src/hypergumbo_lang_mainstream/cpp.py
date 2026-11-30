@@ -440,7 +440,7 @@ def _cpp_has_pure_virtual(type_node: "tree_sitter.Node", source: bytes) -> bool:
     return any(
         child.type == "field_declaration"
         and _cpp_pure_virtual_name(child, source) is not None
-        for child in body.children
+        for child in _cpp_branch_members(body)
     )
 
 
@@ -751,7 +751,7 @@ def _extract_field_types_cpp(
     body = _find_child_by_type(class_node, "field_declaration_list")
     if body is None:
         return fields
-    for field_decl in body.children:
+    for field_decl in _cpp_branch_members(body):
         if field_decl.type != "field_declaration":
             continue
         type_node = field_decl.child_by_field_name("type")
@@ -1068,6 +1068,33 @@ def _cpp_in_class_body(node: "tree_sitter.Node") -> bool:
     return parent is not None and parent.type == "field_declaration_list"
 
 
+#: The ``#if`` / ``#ifdef`` / ``#else`` blocks of a body or a scope.
+_CPP_BRANCH_BLOCKS = _CPP_MEMBER_WRAPPERS - {"template_declaration"}
+
+
+def _cpp_branch_members(block: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """The children of a class body, an enumerator list or a scope, with
+    those of its ``#if`` / ``#ifdef`` / ``#else`` blocks in their place
+    (WI-rivin): ``struct Q { #ifdef A int x; #endif int y; }`` has the
+    members ``x`` and ``y``. Every branch's members are read, as the
+    analyzer reads every branch's definitions."""
+    for child in block.children:
+        if child.type in _CPP_BRANCH_BLOCKS:
+            yield from _cpp_branch_members(child)
+        else:
+            yield child
+
+
+def _cpp_in_scope(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The scope a declaration stands in, through the ``#if`` blocks
+    around it: ``int v;`` under a file-scope ``#ifdef A`` (an include guard
+    too) is at file scope (WI-rivin)."""
+    parent = node.parent
+    while parent is not None and parent.type in _CPP_BRANCH_BLOCKS:
+        parent = parent.parent
+    return parent
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1277,7 +1304,7 @@ def _cpp_member_dispatch_meta(
     virtual: set[str] = set()
     overrides: set[str] = set()
     static: set[str] = set()
-    for member in body.children if body is not None else ():
+    for member in _cpp_branch_members(body) if body is not None else ():
         if member.type not in ("field_declaration", "function_definition"):
             continue
         found = _cpp_member_keywords(member, source)
@@ -1346,7 +1373,7 @@ def _emit_cpp_field_symbols(
     if body is None:
         return
     current_visibility = default_visibility
-    for child in body.children:
+    for child in _cpp_branch_members(body):
         if child.type == "access_specifier":
             current_visibility = _node_text(child, source).strip()
             continue
@@ -1646,7 +1673,7 @@ def _extract_symbols_from_tree(
                 # both are covered. A forward declaration has no
                 # `enumerator_list` and is already excluded by `has_body`.
                 member_list = _find_child_by_type(node, "enumerator_list")
-                for member in member_list.children if member_list else ():
+                for member in _cpp_branch_members(member_list) if member_list else ():
                     if member.type != "enumerator":
                         continue
                     m_name_node = _find_child_by_type(member, "identifier")
@@ -1763,7 +1790,7 @@ def _extract_symbols_from_tree(
         # type declarations must not leak. Like fields, variables go to
         # analysis.symbols only, never symbol_by_name.
         elif node.type == "declaration":
-            parent = node.parent
+            parent = _cpp_in_scope(node)
             is_module_scope = parent is not None and (
                 parent.type == "translation_unit"
                 or (
