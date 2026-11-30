@@ -1029,8 +1029,12 @@ def _swift_callable_hashed(
 def _swift_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     """A callable's label in the scope chain (:func:`_swift_scope`): its name
     and what its own id hashes beside it (:func:`_swift_callable_hashed`),
-    canonically spaced (``layout_free``): ``f(from:Int)Int``,
-    ``init(a:Int)``, ``static g``, ``subscript(i:)(Int)Int``.
+    canonically spaced (``layout_free``), its decorators and ``async``
+    first, as :func:`~hypergumbo_lang_mainstream.py.python_callable_label`
+    writes them: ``f(from:Int)Int``, ``init(a:Int)``, ``static g``,
+    ``async f``, ``subscript(i:)(Int)Int``. Swift overloads ``func f()`` with
+    ``func f() async``, whose own ids differ by ``async``; until scheme v21
+    what they declare tied (WI-lijuv).
 
     A name alone is shared by two ``init``s of a type, two overloads, a
     ``static`` and an instance ``func``, and two subscripts; the declarations
@@ -1052,7 +1056,10 @@ def _swift_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     hashed, decorators = _swift_callable_hashed(node, source)
     text = layout_free(hashed or "", separators=True)
     label = name if text in ("", "()") else name + text
-    return f"{decorators} {label}" if decorators else label
+    words = [decorators] if decorators else []
+    if declares_async(node):
+        words.append("async")
+    return " ".join((*words, label))
 
 
 def _swift_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -2423,6 +2430,9 @@ def _extract_parsed_symbols(
                         name=hashed_name,
                         qualified_name=_swift_chain(node, source, hashed_name),
                         file_stable_id=file_stable_id,
+                        # WI-lijuv: ``func f()`` and ``func f() async`` are
+                        # two requirements, as two such methods are.
+                        is_async=is_function and declares_async(node),
                     ),
                     line_span=end_line - start_line + 1,
                     # Reachable exactly when the protocol is; a requirement
