@@ -155,10 +155,11 @@ is inconclusive and none violated; 70 and 141 come from ``main``.
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
 ``_compute_cross_language_hits``): production callables minus a BFS over
-``_REACHABILITY_EDGE_TYPES`` edges plus three walk-only hops (class to
+``_REACHABILITY_EDGE_TYPES`` edges plus four walk-only hops (class to
 initializer for each constructed class, container to the code anchored
-on it, ``anchor_execution_edges``, and holder to a callable it holds as a
-value, ``value_reference_hops``), from the ``--seeds`` set (plus ``view_func``
+on it, ``anchor_execution_edges``, holder to a callable it holds as a
+value, ``value_reference_hops``, and caller to every candidate of an
+ambiguous overload record, ``overload_candidate_hops``), from the ``--seeds`` set (plus ``view_func``
 dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
@@ -9369,6 +9370,33 @@ def value_reference_hops(
     ]
 
 
+def overload_candidate_hops(edges: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Walk-only ``(caller, candidate)`` pairs: every definition an ambiguous
+    overload record admitted (WI-rosog).
+
+    A call whose argument count several same-named definitions take is
+    recorded as ONE edge, to a pick no declared fact chose, with
+    ``resolution_quality='ambiguous'``, and its candidates in
+    ``meta["overload_candidates"]`` (``<key>_values`` when collapsed call
+    sites disagree). The call runs one of them and which is not known, so a
+    walk that asks what MAY run reaches each from the caller; read as the
+    edge alone, a candidate the call really runs read dead because the pick
+    was another. Like the other hops these pairs join only the walk's own
+    graph: no emitted edge changes.
+    """
+    hops: list[tuple[str, str]] = []
+    for edge in edges:
+        meta = edge.get("meta") or {}
+        sites = meta.get("overload_candidates_values")
+        lists = sites if isinstance(sites, list) else [meta.get("overload_candidates")]
+        hops.extend(
+            (edge["src"], candidate)
+            for candidates in lists if candidates
+            for candidate in candidates
+        )
+    return hops
+
+
 def call_evidence_groups(
     nodes: list[dict], edges: list[dict], callable_ids: set[str],
 ) -> tuple[dict[str, tuple[str, str]], set[tuple[str, str]]]:
@@ -9706,8 +9734,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     - ``all``: entrypoints + tests + exports.
 
     ``view_func`` framework-dispatch handlers (WI-vuton) seed every mode. Uses
-    BFS over call/dispatches_to/wraps edges, and from a reached holder onto a
-    callable it holds as a value (``value_reference_hops``); unvisited
+    BFS over call/dispatches_to/wraps edges, from a reached holder onto a
+    callable it holds as a value (``value_reference_hops``), and from a
+    caller onto every candidate of an ambiguous overload record
+    (``overload_candidate_hops``); unvisited
     production callables are flagged, ranked by cross-language-hit/shape/FFI signal then LOC. Under the
     default ``production`` view the summary discloses two cohorts the headline
     folds away: ``entrypoint_only_dead`` (the strict entrypoint-only view) and
@@ -9861,6 +9891,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # or object-literal entry, a callback) is not dead, walk-only as well.
     for _holder, _value in value_reference_hops(nodes, edges):
         call_graph.setdefault(_holder, []).append(_value)
+    # And a call recorded as an ambiguous overload choice runs one of its
+    # candidates, not only the edge's pick (WI-rosog), walk-only as well.
+    for _caller, _candidate in overload_candidate_hops(edges):
+        call_graph.setdefault(_caller, []).append(_candidate)
 
     reachable = _bfs_reachable(seed_ids, call_graph)
 

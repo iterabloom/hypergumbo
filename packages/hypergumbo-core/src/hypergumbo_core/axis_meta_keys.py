@@ -1512,6 +1512,22 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
                     "argument_count= argument."
                 )),
+    MetaKeySpec("overload_candidates", AXIS_EDGE_META,
+                "On a call edge whose overload choice is an ambiguous record "
+                "(``resolution_quality='ambiguous'``): the node ids of every "
+                "definition the call's argument count admitted, sorted by "
+                "position; the edge's ``dst`` is one of them, the record's "
+                "pick, which no declared fact chose. ``dead-code-maybe`` "
+                "reaches every one from the caller "
+                "(``cli.overload_candidate_hops``): the call runs one of them "
+                "and which is not known. PER CALL SITE (WI-rosog).",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: the C++ analyzer's ambiguous overload "
+                    "record (cpp.report_call)."
+                ),
+                per_call_site=True),
     MetaKeySpec("referring_paths", AXIS_EDGE_META,
                 "The list of source file paths that referred to a deduplicated "
                 "edge — the only list-of-paths meta value, minted at the "

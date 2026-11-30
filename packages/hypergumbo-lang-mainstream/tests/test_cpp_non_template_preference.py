@@ -90,19 +90,22 @@ def test_the_non_template_is_the_pick_and_the_record_stays_ambiguous(
     (tmp_path / "k.hpp").write_text(SHAPE)
     result = analyze_cpp(tmp_path)
     assert _targets(result, 5) == [(4, "ambiguous")]
-    assert _targets(result, 7) == [(4, "ambiguous")]
+    # The call in the template itself: the definition a call is written in
+    # is left out of its choice when another takes it (ADR-0064's
+    # ``best_by_arity`` rule), so one remains and nothing is ambiguous.
+    assert _targets(result, 7) == [(4, None)]
     # Two candidates: an arity tie's 1/sqrt(2) in the own_type band
     # (0.40 + (0.95 - 0.40) / sqrt(2)), nothing more confident.
     assert all(
         c == pytest.approx(0.40 + 0.55 * 2 ** -0.5)
-        for c in _confidences(result, 5) + _confidences(result, 7)
+        for c in _confidences(result, 5)
     )
 
 
 def test_the_pick_does_not_depend_on_definition_order(tmp_path: Path) -> None:
     (tmp_path / "k.hpp").write_text(SHAPE_TEMPLATE_FIRST)
     result = analyze_cpp(tmp_path)
-    assert _targets(result, 5) == [(6, "ambiguous")]
+    assert _targets(result, 5) == [(6, None)]  # the template's own call
     assert _targets(result, 7) == [(6, "ambiguous")]
 
 
