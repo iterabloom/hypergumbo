@@ -827,17 +827,24 @@ def _extract_base_classes_swift(node: "tree_sitter.Node", source: bytes) -> list
 
 
 def _subscript_name(node: "tree_sitter.Node", source: bytes) -> str:
-    """Build a subscript name like ``subscript(key:)`` from a subscript_declaration node.
+    """A subscript's name by its ARGUMENT LABELS, as Swift names it:
+    ``subscript(key:)`` for ``subscript(key k: K)``, ``subscript(_:)`` for
+    ``subscript(i: Int)`` and ``subscript(_ i: Int)``.
 
-    Uses parameter label names followed by colons, matching Swift's standard
-    subscript disambiguation convention (similar to function argument labels).
+    A subscript parameter takes no argument label unless it writes two names
+    (``key k``): ``s[0]`` calls ``subscript(i: Int)``, ``s[key: "a"]`` calls
+    ``subscript(key k: String)``. The one name of an unlabelled parameter is
+    the internal name, which no caller writes, so it is not the subscript's
+    name: until scheme v21 ``subscript(i: Int)`` was ``subscript(i:)`` and
+    renaming ``i`` moved its id (WI-sorir). The name is the symbol's, its
+    stable id's and the scope label of what it declares.
     """
     labels: list[str] = []
     for child in node.children:
         if child.type == "parameter":
-            id_node = find_child_by_type(child, "simple_identifier")
-            if id_node:
-                labels.append(_swift_name(id_node, source) + ":")
+            ids = [c for c in child.children if c.type == "simple_identifier"]
+            label = _swift_hashed_label(_swift_name(ids[0], source)) if len(ids) > 1 else None
+            labels.append(f"{label or '_'}:")
     if labels:
         return f"subscript({''.join(labels)})"
     return "subscript()"  # pragma: no cover - subscripts always have params
@@ -1040,7 +1047,7 @@ def _swift_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     canonically spaced (``layout_free``), its decorators and ``async``
     first, as :func:`~hypergumbo_lang_mainstream.py.python_callable_label`
     writes them: ``f(from:Int)Int``, ``init(a:Int)``, ``static g``,
-    ``async f``, ``subscript(i:)(Int)Int``. Swift overloads ``func f()`` with
+    ``async f``, ``subscript(_:)(Int)Int``. Swift overloads ``func f()`` with
     ``func f() async``, whose own ids differ by ``async``; until scheme v21
     what they declare tied (WI-lijuv).
 
@@ -1877,7 +1884,7 @@ def normalize_swift_signature(
     are two functions; until scheme v17 both hashed ``(Int)Int`` and tied. A
     function or an ``init`` passes it; a subscript does not (its word is the
     internal name unless a second one is written, and the subscript's name
-    already carries it, :func:`_subscript_name`), nor does an operator (an
+    carries its labels, :func:`_subscript_name`), nor does an operator (an
     operator's parameters take no labels).
     """
     from hypergumbo_core.analyze.base import find_matching_paren, split_params_top_level

@@ -193,8 +193,8 @@ def test_swift_computed_properties_and_subscripts_get_producer_ids(tmp_path: Pat
     assert sig_int != sig_str  # the overloads differ only in the parameter type
     _assert_pinned(by_line, "swift", "Mod.swift", {
         2: ("area", "() -> Int", "public", "Mod.area"),
-        3: ("subscript(i:)", sig_int, "", "Mod.subscript(i:)"),
-        4: ("subscript(i:)", sig_str, "", "Mod.subscript(i:)"),
+        3: ("subscript(_:)", sig_int, "", "Mod.subscript(_:)"),
+        4: ("subscript(_:)", sig_str, "", "Mod.subscript(_:)"),
         5: ("bare", "", "", "Mod.bare"),  # no declared type: the empty signature
     })
     _assert_deletion_moves_nothing(
