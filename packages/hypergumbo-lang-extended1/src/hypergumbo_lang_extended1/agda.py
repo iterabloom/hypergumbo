@@ -49,6 +49,11 @@ Agda-Specific Considerations
 - Import can be `open import`, `import`, with using/hiding/renaming
 - A ``primitive`` block's entries are ``type_signature`` nodes (one
   ``field_name`` per declared name), emitted as functions
+- A signature of several names declares one symbol per name: ``t f : B`` the
+  functions ``t`` and ``f`` (one ``atom`` each in its ``function_name``; the
+  one function ``t f`` before stable-id scheme v21), ``tt ff : B`` in a
+  ``data`` body two constructors, ``field x y : B`` two fields (only ``x``
+  before); each takes the signature's references (WI-joful-ropar)
 
 Grammar
 -------
@@ -182,6 +187,48 @@ def _get_function_name_from_lhs(lhs_node: "tree_sitter.Node", source: bytes) -> 
             break
 
     return ""  # pragma: no cover - defensive fallback
+
+
+def _signature_names(lhs_node: "tree_sitter.Node", source: bytes) -> list[str]:
+    """Every name a type signature declares: ``t f : B`` declares ``t`` and ``f``.
+
+    The signature's ``function_name`` holds one ``atom`` per declared name.
+    Before stable-id scheme v21 the whole ``function_name`` text was ONE
+    function, ``t f``. A ``function_name`` with no ``atom`` (none was seen)
+    keeps its text as the one name (:func:`_get_function_name_from_lhs`).
+    (history: WI-joful-ropar)
+    """
+    fn_name = find_child_by_type(lhs_node, "function_name")
+    atoms = [c for c in fn_name.children if c.type == "atom"] if fn_name else []
+    names = _declared_name_list([node_text(atom, source).strip() for atom in atoms])
+    if names is None:
+        name = _get_function_name_from_lhs(lhs_node, source)
+        return [name] if name else []
+    return names
+
+
+#: Tokens Agda reserves, which no declared name is. A "name" that is one of
+#: them, or that opens a comment (``--``), says the grammar misread the
+#: signature (``field app : ∀ i → ...`` written on the ``field`` line is read
+#: as the field names ``:``, ``∀``, ``i``, ``→``, ...).
+_AGDA_RESERVED = frozenset({
+    ":", "=", "|", "->", "→", "\\", "λ", "∀", "@", ".", ";", "{", "}", "(", ")",
+    "⦃", "⦄",
+})
+
+
+def _declared_name_list(names: list[str]) -> Optional[list[str]]:
+    """*names* when they are two or more declared names, else None.
+
+    FAIL CLOSED: a list holding a reserved token or a comment is a misread
+    signature, and the caller then emits what it always did (one name), so a
+    misparse never turns into a run of symbols named ``:`` and ``→``.
+    """
+    if len(names) < 2 or any(
+        not name or name in _AGDA_RESERVED or name.startswith("--") for name in names
+    ):
+        return None
+    return names
 
 
 def _is_type_signature(rhs_node: "tree_sitter.Node", source: bytes) -> bool:
@@ -392,8 +439,7 @@ def _extract_symbols_from_file(
             if lhs and rhs:
                 # Only extract type signatures (name : Type), not pattern clauses
                 if _is_type_signature(rhs, source):
-                    name = _get_function_name_from_lhs(lhs, source)
-                    if name:
+                    for name in _signature_names(lhs, source):
                         sig = _extract_agda_signature(rhs, source)
                         # Determine if this is a constructor or postulate
                         if _is_inside_data(node):
@@ -427,15 +473,16 @@ def _extract_symbols_from_file(
                     add_symbol(node, node_text(child, source).strip(), "function", signature=sig)
 
         elif node.type == "signature":
-            # Record field declaration (inside fields block)
-            field_name_node = find_child_by_type(node, "field_name")
-            if field_name_node:
-                fname = node_text(field_name_node, source).strip()
-                # Extract field type signature
-                expr_node = find_child_by_type(node, "expr")
-                sig = None
-                if expr_node:
-                    sig = ": " + node_text(expr_node, source).strip()
+            # Record field declaration (inside fields block): one
+            # ``field_name`` per declared field (``field x y : B``), as a
+            # ``primitive`` entry has.
+            expr_node = find_child_by_type(node, "expr")
+            sig = ": " + node_text(expr_node, source).strip() if expr_node else None
+            written = [
+                node_text(child, source).strip()
+                for child in node.children if child.type == "field_name"
+            ]
+            for fname in _declared_name_list(written) or written[:1]:
                 add_symbol(node, fname, "field", signature=sig)
 
     return symbols
@@ -573,15 +620,30 @@ def _extract_edges_from_file(
     for declared in file_symbols:
         if declared.kind not in ("file", "module"):
             file_by_name.setdefault(declared.name, declared)
+    # A signature of several names (``t f : B``) declares several symbols at
+    # one position, which the position index holds one of; each is found by
+    # its position AND its name.
+    declared_at = {
+        (s.span.start_line, s.span.start_col, s.name): s
+        for s in file_symbols if s.span is not None
+    }
     by_chain: dict[str, Symbol] = {}
     for node in iter_tree(tree.root_node):
         if node.type == "function":
             rhs = find_child_by_type(node, "rhs")
-            sym = symbol_declared_by(node, decl_index)
-            if rhs is not None and sym is not None and _is_type_signature(rhs, source):
-                lhs = find_child_by_type(node, "lhs")
-                name = _get_function_name_from_lhs(lhs, source) if lhs else ""
-                by_chain.setdefault(_declared_names(node, source, name)[1], sym)
+            lhs = find_child_by_type(node, "lhs")
+            if (
+                rhs is not None and lhs is not None
+                and symbol_declared_by(node, decl_index) is not None
+                and _is_type_signature(rhs, source)
+            ):
+                for name in _signature_names(lhs, source):
+                    sym_name, chain = _declared_names(node, source, name)
+                    sym = declared_at.get(
+                        (node.start_point[0] + 1, node.start_point[1], sym_name),
+                    )
+                    if sym is not None:
+                        by_chain.setdefault(chain, sym)
 
     seen_ref_pairs: set[tuple[str, str]] = set()
     for node in iter_tree(tree.root_node):
@@ -594,47 +656,49 @@ def _extract_edges_from_file(
 
         if rhs_text.startswith("="):
             # Pattern clause: scan RHS body for references
-            enclosing_name = _clause_name(node, source)
-            if not enclosing_name:
+            enclosing_names = [_clause_name(node, source)]
+            if not enclosing_names[0]:
                 continue  # pragma: no cover
         elif rhs_text.startswith(":"):
-            # Type signature: scan for qid references to defined types
+            # Type signature: scan for qid references to defined types, for
+            # each name it declares (``t f : B``: both depend on ``B``).
             lhs = find_child_by_type(node, "lhs")
             if not lhs:
                 continue  # pragma: no cover
-            enclosing_name = _get_function_name_from_lhs(lhs, source)
-            if not enclosing_name:
+            enclosing_names = _signature_names(lhs, source)
+            if not enclosing_names:
                 continue  # pragma: no cover
         else:
             continue  # pragma: no cover - an rhs opens with = or :
-        enclosing = by_chain.get(_declared_names(node, source, enclosing_name)[1])
-        if enclosing is None:
-            continue
+        for enclosing_name in enclosing_names:
+            enclosing = by_chain.get(_declared_names(node, source, enclosing_name)[1])
+            if enclosing is None:
+                continue
 
-        for rhs_child in iter_tree(rhs):
-            if rhs_child.type != "qid":
-                continue
-            ref_name = node_text(rhs_child, source).strip()
-            if not ref_name or ref_name == enclosing_name:
-                continue
-            target, confidence = _reference_target(ref_name, file_by_name, resolver)
-            if target is not None:
-                pair = (enclosing.id, target.id)
-                if pair not in seen_ref_pairs:
-                    seen_ref_pairs.add(pair)
-                    edges.append(Edge.create(
-                        src=enclosing.id,
-                        dst=target.id,
-                        edge_type="references",
-                        evidence_type="reference",
-                        line=rhs_child.start_point[0] + 1,
-                        origin=PASS_ID,
-                        origin_run_id=run_id,
-                        # ADR-0039 ruling 6: the resolver's grade interpolates in
-                        # the reference band (it was 0.80 for a definition body and
-                        # 0.75 for a type signature, whatever the match quality).
-                        resolution_score=confidence,
-                    ))
+            for rhs_child in iter_tree(rhs):
+                if rhs_child.type != "qid":
+                    continue
+                ref_name = node_text(rhs_child, source).strip()
+                if not ref_name or ref_name == enclosing_name:
+                    continue
+                target, confidence = _reference_target(ref_name, file_by_name, resolver)
+                if target is not None:
+                    pair = (enclosing.id, target.id)
+                    if pair not in seen_ref_pairs:
+                        seen_ref_pairs.add(pair)
+                        edges.append(Edge.create(
+                            src=enclosing.id,
+                            dst=target.id,
+                            edge_type="references",
+                            evidence_type="reference",
+                            line=rhs_child.start_point[0] + 1,
+                            origin=PASS_ID,
+                            origin_run_id=run_id,
+                            # ADR-0039 ruling 6: the resolver's grade interpolates in
+                            # the reference band (it was 0.80 for a definition body and
+                            # 0.75 for a type signature, whatever the match quality).
+                            resolution_score=confidence,
+                        ))
 
     return edges, import_aliases
 
