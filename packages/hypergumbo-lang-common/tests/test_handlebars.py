@@ -436,3 +436,15 @@ class TestGlimmerComponentTags:
         ((_, _, dst),) = _components(analyze_handlebars(tmp_path))
         assert symbol_name_slot(dst) == "Page..Header"
         assert "<unknown>" not in dst
+
+    def test_name_built_at_render_time_is_no_component(self, tmp_path: Path) -> None:
+        """A tag name running straight into a mustache is completed at render
+        time (growthbook's plop template, ``list.hbs`` line 10), so it names
+        no component; a mustache after whitespace, or in an attribute, does
+        not change the tag's name (controls)."""
+        (tmp_path / "t.hbs").write_text(
+            "async (req): Promise<List{{pascalCase object}}sResponse> => {\n"
+            "<Foo {{on \"click\" this.x}}>x</Foo>\n<Foo @a={{x}} />\n"
+            "<Bar{{~x}} />\n")
+        assert [(line, tag) for line, tag, _ in _components(analyze_handlebars(tmp_path))] == [
+            (2, "Foo"), (3, "Foo")]
