@@ -202,7 +202,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/objc.py"
                 ),
-                line=1425,
+                line=1430,
                 anchor='module_hint=receiver if external else "external"',
                 note=(
                     "Reads as a receiver-variable site and is not: it is "

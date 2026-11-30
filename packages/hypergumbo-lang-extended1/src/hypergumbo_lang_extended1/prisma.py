@@ -167,8 +167,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"field_count": field_count, "is_model": True},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "enum_block":
@@ -196,8 +195,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"variant_count": variant_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
 
         elif node.type == "key_value_block":
@@ -242,8 +240,7 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
                         origin_run_id=run.execution_id,
                         meta={"block_type": block_type},
                     )
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:

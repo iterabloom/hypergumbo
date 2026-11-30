@@ -43,6 +43,9 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -155,14 +158,15 @@ _BUILTINS = frozenset({
 
 
 def _find_enclosing_context(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> tuple[Optional[NodeId], Optional[str]]:
     """Find the enclosing function and class for a node.
 
     Returns:
         Tuple of (function_id, class_name). function_id is the stable ID
-        of the enclosing function, class_name is the name of the enclosing
-        class (if any).
+        of the enclosing function (the symbol its declaration node declares,
+        found by POSITION: two functions of one name on one line are two
+        symbols), class_name is the name of the enclosing class (if any).
     """
     current = node.parent
     func_name = None
@@ -180,10 +184,8 @@ def _find_enclosing_context(
         current = current.parent
 
     if func_name and func_node is not None:
-        qualified_name = f"{class_name}.{func_name}" if class_name else func_name
-        rel_path = str(path.relative_to(repo_root))
-        func_id = make_symbol_id("haxe", rel_path, func_node.start_point[0] + 1, func_node.end_point[0] + 1, qualified_name, "function")
-        return func_id, class_name
+        sym = symbol_declared_by(func_node, functions_at)
+        return (sym.id if sym is not None else None), class_name
     return None, class_name  # pragma: no cover
 
 
@@ -246,8 +248,7 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_abstract": is_abstract},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
                 for child in node.children:
                     self._extract_symbols_recursive(
@@ -275,8 +276,7 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
                 for child in node.children:
                     self._extract_symbols_recursive(
@@ -323,8 +323,7 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "haxe"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[qualified_name] = sym
             return  # Don't recurse into function bodies for symbol extraction
 
@@ -349,14 +348,20 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind == "function"
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, global_symbols, run, edges,
+            functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", path: Path, repo_root: Path,
         global_symbols: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
+        functions_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively."""
         if node.type == "call_expression":
@@ -365,7 +370,7 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
                 call_name = _get_call_name(node)
                 if call_name and call_name not in _BUILTINS:
                     caller_id, enclosing_class = _find_enclosing_context(
-                        node, path, repo_root,
+                        node, functions_at,
                     )
                     if caller_id:
                         callee_id = None
@@ -405,7 +410,7 @@ class HaxeAnalyzer(TreeSitterAnalyzer):
         # Recursively process children
         for child in node.children:
             self._extract_edges_recursive(
-                child, path, repo_root, global_symbols, run, edges,
+                child, path, repo_root, global_symbols, run, edges, functions_at,
             )
 
 

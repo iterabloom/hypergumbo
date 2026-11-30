@@ -145,6 +145,7 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
     c_family_declarator, c_family_reparse, c_family_scope_chain,
@@ -873,6 +874,10 @@ def _extract_symbols_from_file(
                         f"{current_class}.{prop_name}", _prop_type,
                     )
 
+    # Two same-name declarations on one line are two symbols with one location
+    # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
+    # edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 

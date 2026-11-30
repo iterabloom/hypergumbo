@@ -301,14 +301,14 @@ class GDScriptAnalyzer(TreeSitterAnalyzer):
                         node, func_name, "function", rel_path, run.execution_id,
                         signature=sig, complexity=True, stable_id=stable_id,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     analysis.symbol_by_name[func_name] = sym
 
             elif node.type == "variable_statement":
                 name_node = find_child_by_type(node, "name")
                 if name_node:
                     var_name = node_text(name_node, source).strip()
-                    analysis.symbols.append(_make_gd_symbol(
+                    analysis.add_symbol(_make_gd_symbol(
                         node, var_name, "variable", rel_path, run.execution_id,
                         stable_id=scoped_table_stable_id(
                             kind="variable", lang="gdscript", path=rel_path,
@@ -320,7 +320,7 @@ class GDScriptAnalyzer(TreeSitterAnalyzer):
                 name_node = find_child_by_type(node, "name")
                 if name_node:
                     signal_name = node_text(name_node, source).strip()
-                    analysis.symbols.append(_make_gd_symbol(
+                    analysis.add_symbol(_make_gd_symbol(
                         node, signal_name, "signal", rel_path, run.execution_id,
                         stable_id=declared_arity_stable_id(
                             kind="signal", lang="gdscript", path=rel_path,
@@ -334,13 +334,13 @@ class GDScriptAnalyzer(TreeSitterAnalyzer):
                 name_node = find_child_by_type(node, "name")
                 if name_node:
                     class_name = node_text(name_node, source).strip()
-                    analysis.symbols.append(_make_gd_symbol(node, class_name, "class", rel_path, run.execution_id))
+                    analysis.add_symbol(_make_gd_symbol(node, class_name, "class", rel_path, run.execution_id))
 
             elif node.type == "class_definition":
                 name_node = find_child_by_type(node, "name")
                 if name_node:
                     class_name = node_text(name_node, source).strip()
-                    analysis.symbols.append(_make_gd_symbol(
+                    analysis.add_symbol(_make_gd_symbol(
                         node, class_name, "class", rel_path, run.execution_id,
                         stable_id=scoped_table_stable_id(
                             kind="class", lang="gdscript", path=rel_path,

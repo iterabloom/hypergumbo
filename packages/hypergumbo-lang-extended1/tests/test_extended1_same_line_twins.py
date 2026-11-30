@@ -10,6 +10,10 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/fennel.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/luau.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/jsonnet.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/prisma.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/haxe.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gdscript.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/odin.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -139,6 +143,22 @@ _CONTROLLED = [
      'local a = 1; local a = 2;\n{x: a}\n',
      'local a = 1;\nlocal a = 2;\n{x: a}\n',
      [('a', 'variable', 1)]),
+    ('prisma', 'analyze_prisma', 'a.prisma',
+     'model A { id Int @id } model A { id Int @id }\n',
+     'model A { id Int @id }\nmodel A { id Int @id }\n',
+     [('A', 'class', 1)]),
+    ('haxe', 'analyze_haxe', 'A.hx',
+     'class A { function a() {} function b() {}\n function m() { a(); } function m() { b(); } }\n',
+     'class A { function a() {} function b() {}\n function m() { a(); }\n function m() { b(); } }\n',
+     [('A.m', 'function', 2)]),
+    ('gdscript', 'analyze_gdscript', 'a.gd',
+     'func a():\n\tpass\nvar x = 1; var x = 2\n',
+     'func a():\n\tpass\nvar x = 1;\nvar x = 2\n',
+     [('x', 'variable', 3)]),
+    ('odin', 'analyze_odin', 'a.odin',
+     'package a\na :: proc() {}\nb :: proc() {}\nf :: proc() { a() }; f :: proc() { b() }\n',
+     'package a\na :: proc() {}\nb :: proc() {}\nf :: proc() { a() };\nf :: proc() { b() }\n',
+     [('f', 'function', 4)]),
 ]
 
 
