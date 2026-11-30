@@ -713,13 +713,22 @@ def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[
     if name_node is None:
         return None
     keyword = next((c.type for c in node.children if c.type in ("val", "var")), "val")
-    receiver = _kt_receiver_type_node(node)
-    name = node_text(name_node, source)
-    if receiver is not None:
-        written = canonical_type_names(
-            _kt_without_function_type_names(node_text(receiver, source)))
-        name = f"{written}.{name}"
+    name = _kt_receiver_dotted_name(node, source, node_text(name_node, source))
     return layout_free(f"{_kotlin_companion_word(node)}{keyword} {name}")
+
+
+def _kt_receiver_dotted_name(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+    """``name`` with a property's extension receiver in front, as the
+    declaration writes it (``String.p``, ``List<T>.p``), the receiver's names
+    through the file's imports and its function types' parameter names
+    dropped; ``name`` itself for a property with no receiver. What the
+    property's scope label (:func:`_kotlin_property_label`) and a top-level
+    extension property's stable id hash."""
+    receiver = _kt_receiver_type_node(node)
+    if receiver is None:
+        return name
+    written = canonical_type_names(_kt_without_function_type_names(node_text(receiver, source)))
+    return f"{written}.{name}"
 
 
 def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
@@ -2198,9 +2207,16 @@ def _extract_parsed_symbols(
                         node, source, prop_name, hashed_type, prop_modifiers, file_stable_id,
                     )
                 else:
+                    # A top-level property is hashed by (path, name); an
+                    # extension property's receiver goes in front of the
+                    # name, layout-free (scheme v21, WI-kafum): ``val
+                    # String.tp`` and ``val Int.tp`` tied until then. One
+                    # with no receiver hashes what it did.
                     full_name = prop_name
                     stable_id = make_variable_stable_id(
-                        "kotlin", normalize_path(rel_path), prop_name
+                        "kotlin", normalize_path(rel_path),
+                        layout_free(_kt_receiver_dotted_name(node, source, prop_name))
+                        if prop_receiver is not None else prop_name,
                     )
 
                 symbol = _kt_property_symbol(
