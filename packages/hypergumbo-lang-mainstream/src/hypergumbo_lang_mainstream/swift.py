@@ -212,6 +212,7 @@ dictionary's key type is rewritten like any other.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional
 
@@ -1863,6 +1864,90 @@ def _swift_without_function_type_names(text: str, *, declaration: bool = False) 
         text, _SWIFT_FUNCTION_ARROW_RE, _SWIFT_FUNCTION_PARAMETER_NAME_RE, declaration=declaration)
 
 
+#: WI-zagon part 2 (owner decision C5, 2026-11-29): the standard library's
+#: generic types that Swift also writes as sugar, and the sugar each folds to
+#: from its type arguments; ``None`` for an argument count the sugar has no
+#: spelling for. The sugar is canonical: only the rarer long form moves.
+_SWIFT_SUGAR: dict[str, Callable[[list[str]], Optional[str]]] = {
+    "Array": lambda args: f"[{args[0]}]" if len(args) == 1 else None,
+    "Dictionary": lambda args: f"[{args[0]}: {args[1]}]" if len(args) == 2 else None,
+    "Optional": lambda args: _swift_optional_sugar(args[0]) if len(args) == 1 else None,
+}
+#: A long form's head: one of :data:`_SWIFT_SUGAR`'s names, not a member
+#: (``Foo.Array<T>``) or a longer name, followed by its ``<``.
+_SWIFT_SUGAR_HEAD_RE = re.compile(r"(?<![\w.$])(Array|Dictionary|Optional)\s*<")
+#: The type names the file being read declares (:func:`_swift_type_names`):
+#: a declared ``Optional`` is the file's own type, never folded.
+_SWIFT_DECLARED_TYPES: ContextVar[frozenset[str]] = ContextVar(
+    "_SWIFT_DECLARED_TYPES", default=frozenset())
+
+
+def _swift_optional_sugar(wrapped: str) -> str:
+    """``T?`` for ``Optional<T>``, parenthesised where Swift needs it: a
+    function type, ``some P`` / ``any P`` or ``A & B`` (``(any P)?``)."""
+    bare = all(
+        len(_swift_top_level_split(wrapped, sep)) == 1 for sep in (" ", "&", "-")
+    )
+    return f"{wrapped}?" if bare else f"({wrapped})?"
+
+
+def _swift_closing_angle(text: str, opening: int) -> int:
+    """The index of the ``>`` closing the ``<`` at ``opening``, or -1 (the
+    ``>`` of ``->`` closes nothing)."""
+    depth = 0
+    for i in range(opening, len(text)):
+        ch = text[i]
+        if ch in "<([":
+            depth += 1
+        elif ch in ")]" or (ch == ">" and text[i - 1] != "-"):
+            depth -= 1
+            if depth == 0:
+                return i if ch == ">" else -1
+    return -1
+
+
+def _swift_sugared(text: str) -> str:
+    """``text`` (a type, or a signature) with every standard-library long
+    form written as its sugar, at any depth: ``Array<Int>`` -> ``[Int]``,
+    ``Optional<Int>`` -> ``Int?``, ``Dictionary<String, [Int]>`` ->
+    ``[String: [Int]]`` (WI-zagon part 2, owner decision C5).
+
+    The two spellings name one type and hashed apart until scheme v21. Run
+    after :func:`canonical_type_names`, so ``Swift.Optional<Int>`` is folded
+    too. A long form whose name the file declares (its own ``Optional``)
+    or that has an argument count no sugar spells is kept, its arguments
+    still folded.
+    """
+    declared = _SWIFT_DECLARED_TYPES.get()
+    out: list[str] = []
+    at = 0
+    while (match := _SWIFT_SUGAR_HEAD_RE.search(text, at)) is not None:
+        opening = match.end() - 1
+        close = _swift_closing_angle(text, opening)
+        name = match.group(1)
+        if close < 0 or name in declared:
+            out.append(text[at:match.end()])
+            at = match.end()
+            continue
+        args = [_swift_sugared(a.strip()) for a in _swift_top_level_split(text[opening + 1:close], ",")]
+        sugar = _SWIFT_SUGAR[name](args)
+        if sugar is None:
+            out.append(text[at:match.end()])
+            at = match.end()
+            continue
+        out.append(text[at:match.start()] + sugar)
+        at = close + 1
+    out.append(text[at:])
+    return "".join(out)
+
+
+def _swift_hashed_types(text: str, *, skip: list[str] | tuple[()] = ()) -> str:
+    """``text`` as a typed stable id hashes its types: each name through the
+    file's imports (:func:`canonical_type_names`), then each standard-library
+    long form as its sugar (:func:`_swift_sugared`)."""
+    return _swift_sugared(canonical_type_names(text, skip=skip))
+
+
 def _swift_normalize_type(raw_type: str, type_params: list[str] | None) -> str:
     """One type of a Swift signature, normalized for the typed stable_id.
 
@@ -1888,7 +1973,7 @@ def _swift_normalize_type(raw_type: str, type_params: list[str] | None) -> str:
         written = text.strip()
         return normalize_generic_params(written, type_params) if type_params else written
 
-    rest = canonical_type_names(
+    rest = _swift_hashed_types(
         _swift_without_function_type_names(raw_type.strip()), skip=type_params or ())
     prefixes: list[str] = []
     while (match := _SWIFT_TYPE_PREFIX_RE.match(rest)) is not None:
@@ -2059,7 +2144,9 @@ def _extract_symbols_from_file(
     module: str = "",
 ) -> FileAnalysis:
     """Extract symbols from a single Swift file, each type a stable id hashes
-    written through the file's imports (:func:`_swift_type_names`).
+    written through the file's imports (:func:`_swift_type_names`) and each
+    standard-library long form as its sugar (:func:`_swift_sugared`, which
+    reads the file's declared type names from ``_SWIFT_DECLARED_TYPES``).
 
     ``module``: the module the file is compiled into (:class:`_SwiftModules`),
     written in front of every symbol's ``qualified_name`` (ADR-0064, batch 5d:
@@ -2067,8 +2154,13 @@ def _extract_symbols_from_file(
     ``Symbol.name`` and :func:`_swift_scope`), so it moves neither; ``""``, the
     unnamed module, adds nothing.
     """
-    with resolving_type_names(_swift_type_names(tree, source)):
-        analysis = _extract_parsed_symbols(tree, source, file_path, run_id)
+    names = _swift_type_names(tree, source)
+    declared = _SWIFT_DECLARED_TYPES.set(names.declared)
+    try:
+        with resolving_type_names(names):
+            analysis = _extract_parsed_symbols(tree, source, file_path, run_id)
+    finally:
+        _SWIFT_DECLARED_TYPES.reset(declared)
     for symbol in analysis.symbols:
         node = analysis.node_for_symbol.get(symbol.id)
         qualified = symbol.qualified_name or symbol.name
@@ -2480,7 +2572,7 @@ def _extract_parsed_symbols(
                     modifiers=modifiers,
                     stable_id=make_typed_stable_id(
                         kind,
-                        canonical_type_names(_swift_without_function_type_names(
+                        _swift_hashed_types(_swift_without_function_type_names(
                             signature or "", declaration=is_function)),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
@@ -2541,7 +2633,7 @@ def _extract_parsed_symbols(
                         # The ADR-0035 producer formula (WI-tusad).
                         stable_id=make_typed_stable_id(
                             "property",
-                            canonical_type_names(_swift_without_function_type_names(
+                            _swift_hashed_types(_swift_without_function_type_names(
                                 signature or "", declaration=True)),
                             visibility_from_modifiers(modifiers),
                             decorators=_swift_member_decorators(node),
@@ -2622,7 +2714,7 @@ def _extract_parsed_symbols(
                         else None
                     ),
                     stable_id=make_typed_stable_id(
-                        kind, canonical_type_names(_swift_without_function_type_names(prop_type or "")),
+                        kind, _swift_hashed_types(_swift_without_function_type_names(prop_type or "")),
                         visibility_from_modifiers(modifiers),
                         decorators=_swift_member_decorators(node),
                         name=prop_name,
@@ -2670,7 +2762,7 @@ def _extract_parsed_symbols(
                 stable_id=make_typed_stable_id(
                     "subscript",
                     _swift_callable_hashed(node, source)[0]
-                    or canonical_type_names(
+                    or _swift_hashed_types(
                         _swift_without_function_type_names(signature or "", declaration=True)),
                     visibility_from_modifiers(modifiers),
                     decorators=_swift_member_decorators(node),

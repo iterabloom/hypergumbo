@@ -172,7 +172,9 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path) -> None:
     "(x: [String: Int]) -> Int?",
     "(cb: (Int) -> String, t: (Int, String))",
     "(x: (Swift.Int) -> Foo.Bar)",
-    "(x: Dictionary<String, [Int]>, y: Int?)",
+    # Scheme v21 (WI-zagon part 2): a long form is hashed as its sugar, which
+    # the shared normalizer does not know; the sugar agrees.
+    "(x: [String: [Int]], y: Int?)",
     "(i: Int) -> Int",
     "() -> Void",
     "()",
@@ -187,6 +189,7 @@ def test_the_swift_normalizer_agrees_with_the_shared_one_on_hole_free_text(signa
 @pytest.mark.parametrize(("signature", "normalized"), [
     # A metatype keeps its instance type (v15's shared strip cut it to ``Type``).
     ("(x: Int.Type)", "(Int.Type)"),
+    ("(x: Dictionary<String, [Int]>, y: Optional<Int>)", "([String: [Int]],Int?)"),
     ("(x: Swift.Int.Type?) -> P.Protocol", "(Swift.Int.Type?)P.Protocol"),
     ("(x: Int...)", "(Int...)"),
     ("(x: inout Foo.Bar)", "(inout Foo.Bar)"),
