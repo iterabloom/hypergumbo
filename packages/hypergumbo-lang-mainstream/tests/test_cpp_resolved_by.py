@@ -180,11 +180,12 @@ def test_instantiates_route_states_its_mark(analysis, caller, callee, mark) -> N
 
 
 def test_a_type_declared_twice_is_one_type(analysis) -> None:
-    """``class Nested;`` in ``Box`` and ``class Box::Nested { .. }`` are two
-    class symbols with one declared name, ``Box::Nested``: one type to the
-    shared lookup, which binds the first declaration (the forward one)."""
+    """``class Nested;`` in ``Box`` and ``class Box::Nested { .. }`` declare
+    one type, ``Box::Nested``. The forward declaration mints no symbol
+    (WI-rosog), so the shared lookup binds the definition."""
     nodes = {n["id"]: n for n in analysis["nodes"]}
-    edge = _edge(analysis, "make_nested", "Nested", "instantiates")
+    assert not [n for n in analysis["nodes"] if n["name"] == "Nested"]
+    edge = _edge(analysis, "make_nested", "Box::Nested", "instantiates")
     assert nodes[edge["dst"]]["qualified_name"] == "Box::Nested"
     assert edge["meta"]["resolved_by"] == "qualified"
 

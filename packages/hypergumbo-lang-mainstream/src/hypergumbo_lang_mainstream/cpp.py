@@ -2,8 +2,14 @@
 """C++ analysis pass using tree-sitter-cpp.
 
 This analyzer uses tree-sitter to parse C++ files and extract:
-- Class declarations
-- Struct declarations
+- Class, struct and union DEFINITIONS (``_emit_cpp_type_definition``). A
+  specifier without a body mints nothing when it only names a type: a
+  forward declaration (``class Fwd;``, nested ``class Impl;``), a ``friend
+  class F;``, an elaborated type specifier (``void f(class X *p)``)
+  (``_cpp_names_a_type``, WI-rosog). Before v21 each was a ``class`` node
+  beside the definition, and same-named ones tied in the stable id. A
+  bodiless class head that is parse recovery (``class X MACRO : public B
+  {``) is still minted: it is the only symbol that class has (WI-divus)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
   inheritance linker, and ``meta["virtual_members"]`` /
@@ -1395,6 +1401,145 @@ def _emit_cpp_field_symbols(
             analysis.node_for_symbol[symbol.id] = child
 
 
+#: The specifiers ``_emit_cpp_type_definition`` mints a type for: the kind
+#: and the default member visibility of each.
+_CPP_TYPE_DEFINITIONS: dict[str, tuple[str, str]] = {
+    "class_specifier": ("class", "private"),
+    "struct_specifier": ("struct", "public"),
+    "union_specifier": ("union", "public"),
+}
+
+
+#: Parents under which a bodiless specifier is a type NAME: a parameter's
+#: type, a template argument or ``sizeof`` operand, a typedef's base type, a
+#: ``friend class F;``.
+_CPP_TYPE_NAME_PARENTS = frozenset({
+    "parameter_declaration", "optional_parameter_declaration",
+    "variadic_parameter_declaration", "type_descriptor", "type_definition",
+    "friend_declaration",
+})
+#: Declarators that make a bodiless specifier the type of a declared name
+#: (``class trie_t *node;``, ``class X &r = ..;``).
+_CPP_ELABORATED_DECLARATORS = frozenset({
+    "pointer_declarator", "reference_declarator", "array_declarator",
+    "init_declarator", "abstract_pointer_declarator",
+    "abstract_reference_declarator",
+})
+#: What may follow ``class X x`` in a declaration of ``x``.
+_CPP_DECLARATOR_ENDS = frozenset({";", ",", "="})
+
+
+def _cpp_names_a_type(node: "tree_sitter.Node") -> bool:
+    """Whether a bodiless class specifier only names a type (WI-rosog): a
+    forward declaration (``class Fwd;``, nested ``class Impl;``, ``template
+    <class T> class TF;``) or an explicit instantiation (``template class
+    A<int>;``), both followed by ``;``; or an elaborated type specifier
+    (``void f(class X *p)``, ``class trie_t *node;``, ``static class S s;``,
+    ``friend class F;``). Anything else -- what follows is an ``ERROR``, a
+    ``parenthesized_declarator`` or a name that no ``;`` / ``,`` / ``=``
+    ends -- is parse recovery around a class the grammar could not read
+    (``class X MACRO : public B {``, ``class ALIGN_AS(64) X {``) and is
+    not asserted to declare nothing."""
+    parent = node.parent
+    after = node.next_sibling
+    if after is not None and after.type == ";":
+        return True
+    if parent is None:  # pragma: no cover - a specifier always has a parent
+        return False
+    if parent.type in _CPP_TYPE_NAME_PARENTS:
+        return True
+    if after is None or parent.type not in (
+        "declaration", "field_declaration", "function_definition",
+    ):
+        return False
+    if after.type in _CPP_ELABORATED_DECLARATORS:
+        return True
+    following = after.next_sibling
+    return (
+        after.type in ("identifier", "field_identifier")
+        and following is not None and following.type in _CPP_DECLARATOR_ENDS
+    )
+
+
+def _emit_cpp_type_definition(
+    node: "tree_sitter.Node",
+    source: bytes,
+    file_path: Path,
+    file_stable_id: str,
+    run: AnalysisRun,
+    unit: Optional[str],
+    analysis: "FileAnalysis",
+) -> None:
+    """Mint the class / struct / union a specifier WITH a body defines, and
+    its data members (WI-jusus). A struct or union without one mints nothing.
+    A class without one mints nothing when its context shows it only NAMES a
+    type (``_cpp_names_a_type``, WI-rosog); one whose context is parse
+    recovery is kept as before: ``class X ZMQ_FINAL : public B { .. }``
+    reads as a bodiless ``class X`` beside an ``ERROR``, and that symbol is
+    the only one the misparsed class has (WI-divus). A union is a type as a
+    struct is: its members are its fields, and a member function is its
+    member (``_get_enclosing_class``)."""
+    has_body = any(c.type == "field_declaration_list" for c in node.children)
+    if not has_body and (node.type != "class_specifier" or _cpp_names_a_type(node)):
+        return
+    name = _cpp_type_name(node, source)
+    if name is None:
+        return
+    kind, default_visibility = _CPP_TYPE_DEFINITIONS[node.type]
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+
+    # Extract base classes for inheritance linker
+    base_classes = _extract_base_classes_cpp(node, source)
+    meta = _cpp_type_meta(base_classes, node, source)
+
+    # A cpp class declaring a pure virtual IS abstract. Recorded in
+    # modifiers, where the shared type-family predicate reads it;
+    # without it abstract bases read as concrete (audit 0018).
+    modifiers = (
+        ["abstract"] if kind == "class" and _cpp_has_pure_virtual(node, source) else []
+    )
+    symbol = Symbol(
+        id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
+        name=name,
+        kind=kind,
+        # WI-pivap: the namespace-qualified name lets the core
+        # inheritance linker check a qualified base's qualifier
+        # (``std::exception`` is not ``mylib::exception``).
+        qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
+        modifiers=modifiers,
+        language="cpp",
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        meta=meta,
+        stable_id=_analyzer.compute_stable_id(
+            node, kind=kind, name=name,
+            qualified_name=_cpp_scope_slot(node, source, name),
+            file_stable_id=file_stable_id,
+        ),
+    )
+    analysis.symbols.append(symbol)
+    analysis.node_for_symbol[symbol.id] = node
+    analysis.symbol_by_name[name] = symbol
+
+    # Extract field types for chained member resolution
+    field_types = _extract_field_types_cpp(node, source)
+    if field_types:
+        analysis.class_field_types[name] = field_types
+
+    _emit_cpp_field_symbols(
+        analysis, node, name, default_visibility,
+        file_path, file_stable_id, source, run, unit,
+    )
+
+
 def _extract_symbols_from_tree(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -1432,121 +1577,18 @@ def _extract_symbols_from_tree(
         ):
             _record_cpp_prototype(node, source, prototypes)
 
-        # Class declaration
-        if node.type == "class_specifier":
-            class_name = _cpp_type_name(node, source)
-            if class_name is not None:
-                name = class_name
-                start_line = node.start_point[0] + 1
-                end_line = node.end_point[0] + 1
-
-                # Extract base classes for inheritance linker
-                base_classes = _extract_base_classes_cpp(node, source)
-                meta = _cpp_type_meta(base_classes, node, source)
-
-                # A cpp class declaring a pure virtual IS abstract. Recorded in
-                # modifiers, where the shared type-family predicate reads it;
-                # without it abstract bases read as concrete (audit 0018).
-                class_modifiers = (
-                    ["abstract"] if _cpp_has_pure_virtual(node, source) else []
-                )
-                symbol = Symbol(
-                    id=_make_symbol_id(str(file_path), start_line, end_line, name, "class"),
-                    name=name,
-                    kind="class",
-                    # WI-pivap: the namespace-qualified name lets the core
-                    # inheritance linker check a qualified base's qualifier
-                    # (``std::exception`` is not ``mylib::exception``).
-                    qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
-                    modifiers=class_modifiers,
-                    language="cpp",
-                    path=str(file_path),
-                    span=Span(
-                        start_line=start_line,
-                        end_line=end_line,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    meta=meta,
-                    stable_id=_analyzer.compute_stable_id(
-                        node, kind="class", name=name,
-                        qualified_name=_cpp_scope_slot(node, source, name),
-                        file_stable_id=file_stable_id,
-                    ),
-                )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
-                analysis.symbol_by_name[name] = symbol
-
-                # Extract field types for chained member resolution
-                field_types = _extract_field_types_cpp(node, source)
-                if field_types:
-                    analysis.class_field_types[name] = field_types
-
-                # WI-jusus: emit kind="field" member data symbols (class body
-                # default visibility is private).
-                _emit_cpp_field_symbols(
-                    analysis, node, name, "private",
-                    file_path, file_stable_id, source, run, unit,
-                )
-
-        # Struct definition (with body only — skip references and
-        # forward declarations like ``struct Foo;``)
-        elif node.type == "struct_specifier":
-            has_body = any(c.type == "field_declaration_list" for c in node.children)
-            struct_name = _cpp_type_name(node, source) if has_body else None
-            if struct_name is not None:
-                name = struct_name
-                start_line = node.start_point[0] + 1
-                end_line = node.end_point[0] + 1
-
-                # Extract base classes for inheritance linker
-                base_classes = _extract_base_classes_cpp(node, source)
-                meta = _cpp_type_meta(base_classes, node, source)
-
-                symbol = Symbol(
-                    id=_make_symbol_id(str(file_path), start_line, end_line, name, "struct"),
-                    name=name,
-                    kind="struct",
-                    qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
-                    language="cpp",
-                    path=str(file_path),
-                    span=Span(
-                        start_line=start_line,
-                        end_line=end_line,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    meta=meta,
-                    stable_id=_analyzer.compute_stable_id(
-                        node, kind="struct", name=name,
-                        qualified_name=_cpp_scope_slot(node, source, name),
-                        file_stable_id=file_stable_id,
-                    ),
-                )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
-                analysis.symbol_by_name[name] = symbol
-
-                # Extract field types for chained member resolution
-                field_types = _extract_field_types_cpp(node, source)
-                if field_types:
-                    analysis.class_field_types[name] = field_types
-
-                # WI-jusus: emit kind="field" member data symbols (struct body
-                # default visibility is public).
-                _emit_cpp_field_symbols(
-                    analysis, node, name, "public",
-                    file_path, file_stable_id, source, run, unit,
-                )
+        # Class / struct / union DEFINITION. A specifier with no body -- a
+        # forward declaration (``class Fwd;``, nested ``class Impl;``), a
+        # ``friend class F;``, an elaborated type specifier (``void f(class
+        # X *p)``) -- declares nothing new and mints no symbol (WI-rosog).
+        if node.type in _CPP_TYPE_DEFINITIONS:
+            _emit_cpp_type_definition(
+                node, source, file_path, file_stable_id, run, unit, analysis,
+            )
 
         # Enum definition (with body only — skip references and
         # forward declarations)
-        elif node.type == "enum_specifier":
+        if node.type == "enum_specifier":
             has_body = any(c.type == "enumerator_list" for c in node.children)
             name_node = _find_child_by_type(node, "type_identifier") if has_body else None
             # WI-pusan: `enum : uint16_t { ... }` has no name, and tree-sitter
