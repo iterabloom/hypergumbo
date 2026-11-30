@@ -2236,6 +2236,59 @@ class TestJSXRouteComponentLinking:
         # function kinds are checked first by _resolve_express_handler
         assert result.edges[0].dst == func_handler.id
 
+    @staticmethod
+    def _users_route() -> Symbol:
+        return Symbol(
+            id="javascript:src/App.tsx:10-10:GET /users:route",
+            name="GET /users",
+            kind="function",
+            language="javascript",
+            path="src/App.tsx",
+            span=Span(start_line=10, end_line=10, start_col=0, end_col=50),
+            meta={"route_path": "/users", "http_method": "GET", "handler_ref": "Users",
+                  "framework_role": "route"},
+            origin="js",
+            origin_run_id="test-run",
+        )
+
+    @staticmethod
+    def _named(name: str, kind: str, meta: dict | None = None) -> Symbol:
+        return Symbol(
+            id=f"javascript:src/{name}.tsx:1-20:{name}:{kind}",
+            name=name,
+            kind=kind,
+            language="javascript",
+            path=f"src/{name}.tsx",
+            span=Span(start_line=1, end_line=20, start_col=0, end_col=0),
+            meta=meta,
+            origin="js",
+            origin_run_id="test-run",
+        )
+
+    @pytest.mark.parametrize(("kind", "meta"), [
+        ("variable", None),  # ``const Users = [...]``: data, not a component
+        ("file", None),  # a file that is no JS module (no module_system)
+    ])
+    def test_an_exact_name_that_is_no_handler_or_component_is_passed_over(
+        self, kind: str, meta: dict | None,
+    ) -> None:
+        """The exact name ``Users`` is neither a handler nor a component, so
+        the route links to the suffixed component ``UsersPage`` instead."""
+        exact = self._named("Users", kind, meta)
+        page = self._named("UsersPage", "class")
+
+        result = link_routes_to_handlers([self._users_route(), exact, page], [])
+
+        assert [e.dst for e in result.edges] == [page.id]
+
+    def test_control_an_exact_name_that_is_a_component_wins(self) -> None:
+        exact = self._named("Users", "class")
+        page = self._named("UsersPage", "class")
+
+        result = link_routes_to_handlers([self._users_route(), exact, page], [])
+
+        assert [e.dst for e in result.edges] == [exact.id]
+
 
 class TestReactRouterLoaderActionLinking:
     """Tests for React Router v6.4+ loader/action function linking.
