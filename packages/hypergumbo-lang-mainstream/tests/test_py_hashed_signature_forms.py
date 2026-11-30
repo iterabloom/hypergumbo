@@ -104,6 +104,47 @@ def test_type_parameters_are_hashed(tmp_path: Path) -> None:
     assert ids[0] == ids[3]
 
 
+def _with_type_parameters(source: str, *params: tuple[str, str]) -> str | None:
+    """The hashed text of ``source``'s ``def`` with ``type_params`` set by
+    hand: each ``(name, text)`` becomes a node that carries the ``name`` and
+    unparses as ``text``, the two things the reader takes from a type
+    parameter. A ``Name`` node does both on every Python."""
+    fn = ast.parse(source).body[-1]
+    assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+    nodes = []
+    for name, text in params:
+        node = ast.Name(id=text, ctx=ast.Load())
+        node.name = name  # type: ignore[attr-defined]
+        nodes.append(node)
+    fn.type_params = nodes  # type: ignore[attr-defined,assignment,unused-ignore]
+    return _python_callable_hashed(fn)[0]
+
+
+def test_type_parameters_are_read_from_the_node_on_any_python() -> None:
+    """The clause is 3.12 syntax, so the test above is skipped on 3.10 and
+    3.11 and the reader's lines would run on no test there. The reader takes
+    ``type_params`` from the node, whoever set it: here a ``def`` every
+    Python parses is given the type parameters by hand. On 3.12 the result
+    is compared with the parsed clause, so the stand-in cannot drift from
+    what ``ast`` writes."""
+    cases = [
+        ("def f(x: T) -> T: pass", [("T", "T")],
+         "def f[T](x: T) -> T: pass", "[$0]($0)$0"),
+        ("def f(x: T) -> T: pass", [("T", "T: int")],
+         "def f[T: int](x: T) -> T: pass", "[$0: int]($0)$0"),
+        ("def f(m: dict[K, V]) -> V: pass", [("K", "K"), ("V", "V")],
+         "def f[K, V](m: dict[K, V]) -> V: pass", "[$0, $1](dict[$0, $1])$1"),
+        ("def f(): pass", [("Ts", "*Ts"), ("P", "**P")],
+         "def f[*Ts, **P](): pass", "[*$0, **$1]()"),
+    ]
+    for plain, params, written, expected in cases:
+        assert _with_type_parameters(plain, *params) == expected
+        if _PEP695:
+            assert _hashed(written) == expected
+    # control: an empty list is no clause, the text a def without one has
+    assert _with_type_parameters("def f(x: T) -> T: pass") == "(T)T"
+
+
 LONG_A = ("def f(alpha_parameter_long: int, beta_parameter_long: int, "
           "gamma_long: int) -> int: ...")
 LONG_B = ("def f(alpha_parameter_long: int, beta_parameter_long: int, "
