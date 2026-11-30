@@ -3060,6 +3060,36 @@ def _detect_route_call(node: "tree_sitter.Node", source: bytes) -> tuple[str | N
     return method_name.upper() if method_name else None, route_path
 
 
+def _route_options_websocket(call: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether a route registration's options object says ``websocket:
+    true``: ``fastify.get('/ws', { websocket: true }, handler)``, the
+    ``@fastify/websocket`` route, a WebSocket upgrade of a GET (WI-rikum
+    part 1). Read off any object argument, by an identifier or string key;
+    ``websocket: false`` and a computed value say nothing.
+
+    The route records it as its transport, ``route_protocol: websocket``,
+    and keeps its method ``GET``: the method names the marker and its
+    stable id (``make_route_stable_id``), which stay (owner ruling
+    2026-11-29)."""
+    args = call.child_by_field_name("arguments")
+    for arg in args.named_children if args is not None else ():
+        if arg.type != "object":
+            continue
+        for pair in arg.named_children:
+            if pair.type != "pair":
+                continue
+            value = pair.child_by_field_name("value")
+            if _jsts_pair_key_name(pair, source) == "websocket" and value is not None and value.type == "true":
+                return True
+    return False
+
+
+#: The meta a route registered with ``{ websocket: true }`` adds
+#: (:func:`_route_options_websocket`): the registered ``route_protocol`` key,
+#: which ``routes.route_of`` reads before the method.
+_WEBSOCKET_ROUTE_META: dict[str, str] = {"route_protocol": "websocket"}
+
+
 def _find_route_handler_in_call(
     node: "tree_sitter.Node", source: bytes
 ) -> tuple["tree_sitter.Node | None", str | None, bool]:
@@ -6061,6 +6091,7 @@ def _extract_tree_symbols(
                 if handler_node:
                     # Mark the handler as processed to avoid extracting it again
                     processed_handlers.add(id(handler_node))
+                    websocket = _route_options_websocket(node, source)
 
                     if is_external:
                         # External handler: router.post('/path', userController.createUser)
@@ -6084,6 +6115,7 @@ def _extract_tree_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             handler_ref=handler_name,
+                            extra_meta=dict(_WEBSOCKET_ROUTE_META) if websocket else None,
                         ))
                     else:
                         # Inline handler: router.get('/path', (req, res) => {})
@@ -6119,7 +6151,10 @@ def _extract_tree_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             stable_id=make_route_stable_id(http_method, route_path) if route_path else None,
-                            meta={"route_path": route_path, "http_method": http_method} if route_path else None,
+                            meta={
+                                "route_path": route_path, "http_method": http_method,
+                                **(_WEBSOCKET_ROUTE_META if websocket else {}),
+                            } if route_path else None,
                             signature=_extract_jsts_signature(handler_node, source),
                             line_span=span.end_line - span.start_line + 1,
                         )
