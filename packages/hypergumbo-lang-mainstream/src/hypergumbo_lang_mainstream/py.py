@@ -337,6 +337,7 @@ from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERS
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     assemble_stable_id,
+    distinguish_same_line_ids,
     make_file_id,
     make_file_stable_id,
     make_symbol_id,
@@ -5567,6 +5568,12 @@ def _analyze_parsed_file(
         )
         symbols.append(marker)
         marker_by_ctx_id[id(ctx)] = marker
+
+    # Two bindings of one name on one line (``x = 1; x = 2``,
+    # ``_, a, _ = t``, a class body's ``y = 1; y = 2``) are two symbols with
+    # one location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1).
+    # Here, before the id-keyed tables below and the edge pass read an id.
+    distinguish_same_line_ids(symbols)
 
     # Compute module name for import resolution
     if repo_root is not None:
