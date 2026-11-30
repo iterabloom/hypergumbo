@@ -272,7 +272,9 @@ Symbols include structured metadata in `meta` dict:
 - **decorators**: List of decorator info with name, args, kwargs.
   Example: `[{"name": "app.get", "args": ["/users"], "kwargs": {"tags": ["api"]}}]`
 - **base_classes**: List of base class names for classes.
-  Example: `["BaseModel", "Generic[T]"]`
+  Example: `["BaseModel", "Generic[T]"]`. A base that is not a dotted name
+  (a call such as ``namedtuple("P", "x y")``) names no class and is not
+  listed (WI-bosor).
 - **parent_base_classes**: on a method, its class's ``base_classes`` list
   (absent for a baseless class), so a framework rule keyed on a method name
   plus a parent base class can fire (flask-restful's ``get`` on a
@@ -1328,21 +1330,14 @@ def _extract_decorator_info(dec: ast.expr) -> dict[str, object]:
     args: list[object] = []
     kwargs: dict[str, object] = {}
 
-    if isinstance(dec, ast.Name):
-        # @decorator
-        name = dec.id
-    elif isinstance(dec, ast.Attribute):
-        # @module.decorator (without call)
-        name = _format_annotation(dec)
-    elif isinstance(dec, ast.Call):
-        # @decorator(...) or @module.decorator(...)
-        if isinstance(dec.func, ast.Name):
-            name = dec.func.id
-        elif isinstance(dec.func, ast.Attribute):
-            name = _format_annotation(dec.func)
-        else:
-            name = "<unknown>"  # pragma: no cover - defensive for unusual decorator forms
-
+    # The name is the decorator's whole head (the callee of a call), written
+    # with its holes filled: ``@a().b`` is ``a().b``, not its tail ``.b``,
+    # and ``@registry[0]`` is ``registry[0]`` (WI-bosor). A plain or dotted
+    # name is written as before. Not a stable-id input: the id hashes
+    # ``_extract_py_decorator_names``.
+    head = dec.func if isinstance(dec, ast.Call) else dec
+    name = _format_annotation(head, fill_holes=True)
+    if isinstance(dec, ast.Call):
         # Extract positional arguments
         for arg in dec.args:
             args.append(_ast_value_to_python(arg))
@@ -1353,6 +1348,27 @@ def _extract_decorator_info(dec: ast.expr) -> dict[str, object]:
                 kwargs[kw.arg] = _ast_value_to_python(kw.value)
 
     return {"name": name, "args": args, "kwargs": kwargs}
+
+
+def _base_class_names(bases: list[ast.expr]) -> list[str]:
+    """A class's ``meta["base_classes"]``: each base that NAMES a class, a
+    dotted name (``Base``, ``pkg.mod.Base``), subscripted or not
+    (``Generic[T]``), written with the holes of its subscript filled
+    (``Generic[Callable[[int], None]]``, WI-bosor).
+
+    A base whose head is not a dotted name -- a call
+    (``namedtuple("P", "x y")``), a starred list (``*bases``), an attribute
+    of a call (``make().Inner``) -- names no class: it is left out, where it
+    used to be written ``""``, a base named nothing (no ``extends`` edge was
+    emitted for it, WI-pusan). Every consumer of the list (the inheritance
+    passes, framework rules on a base or a parent base) reads its entries as
+    class names."""
+    names: list[str] = []
+    for base in bases:
+        head = base.value if isinstance(base, ast.Subscript) else base
+        if _dotted_parts(head) is not None:
+            names.append(_format_annotation(base, fill_holes=True))
+    return names
 
 
 def _extract_parameters_info(
@@ -1412,10 +1428,12 @@ def _format_annotation(node: ast.expr, fill_holes: bool = False) -> str:
     f()]``), a starred name, a slice, a lambda, a dict or set, an f-string,
     a conditional, any other operator -- is a HOLE.
 
-    ``fill_holes=False`` (the default) writes a hole as ``""``. Its callers
-    are base classes (a call-expression base reads ``""``, kept by WI-pusan),
-    decorator names and decorator-argument values, which read the empty
-    result as "not a plain name" and are left as they were.
+    ``fill_holes=False`` (the default) writes a hole as ``""``. Its one
+    caller is a decorator-argument value (``_ast_value_to_python``), which
+    reads the empty result as "not a plain value" and writes a placeholder
+    (``<complex>``). Base classes and decorator names are written with
+    ``fill_holes=True`` (``_base_class_names``, ``_extract_decorator_info``;
+    WI-bosor).
 
     ``fill_holes=True`` writes the hole's whole sub-tree with ``ast.unparse``
     and keeps the six cases everywhere else. This is the text hashed into a
@@ -4420,13 +4438,11 @@ def _extract_inheritance_edges(
         child_imports = sym_file_imports.get(sym.id, {})
         child_module_imports = sym_file_module_imports.get(sym.id, {})
         for base_class_name in base_classes:
-            # Strip generics from base class name (e.g., "Generic[T]" -> "Generic")
+            # Strip generics from base class name (e.g., "Generic[T]" -> "Generic").
+            # A base that is a call expression (``class X(namedtuple(...))``)
+            # is not in the list (``_base_class_names``): it names no class,
+            # and an edge to it would be ``python:external:0-0::`` (WI-pusan).
             base_name = base_class_name.split("[")[0]
-            # WI-pusan: a base that is a call expression
-            # (``class X(collections.namedtuple(...))``) formats as ``""``. It
-            # names no class, and an edge to it would be ``python:external:0-0::``.
-            if not base_name:
-                continue
 
             # A base named THROUGH AN IMPORT of an out-of-tree module is
             # external, whatever in-repo class shares its last segment
@@ -4777,10 +4793,9 @@ def _analyze_parsed_file(
                 ]
 
             # Extract base classes
-            if node.bases:
-                class_meta["base_classes"] = [
-                    _format_annotation(base) for base in node.bases
-                ]
+            _bases = _base_class_names(node.bases)
+            if _bases:
+                class_meta["base_classes"] = _bases
 
             _ds = ast.get_docstring(node)
             _ds_line = _ds.split("\n")[0].strip()[:80] if _ds else None

@@ -202,13 +202,14 @@ def test_an_annotation_with_no_hole_hashes_as_before(annotation: str, kept: str)
 
 
 def test_holes_are_filled_for_the_hash_only(tmp_path: Path) -> None:
-    """The other readers of the six-case renderer keep its bare form: a base
-    class written as a call is still ``""`` in ``base_classes`` (WI-pusan)."""
+    """A base class written as a call names no class: it is not in
+    ``base_classes`` (WI-bosor; it was ``""``, WI-pusan), and the class
+    still has its own id."""
     (tmp_path / "m.py").write_text(
         "from collections import namedtuple\n\n"
         "class P(namedtuple('P', 'x y')):\n    pass\n")
     p = {s.name: s for s in analyze_python(tmp_path).symbols}["P"]
-    assert p.meta["base_classes"] == [""]  # type: ignore[attr-defined]
+    assert "base_classes" not in (p.meta or {})
 
 
 def _method_id(tmp_path: Path, annotation: str) -> str:
