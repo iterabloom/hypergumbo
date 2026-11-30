@@ -512,12 +512,25 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     declared, template arguments dropped (``template <class T> struct
     A<T>::B`` is ``A::B``) (INV-tohuj). A qualified name with no body
     (``friend class A::B;``) declares nothing and gives None.
+
+    An explicit or partial specialisation's DEFINITION names its class with a
+    ``template_type`` (``template <> struct Tp<int> { .. }``, ``template
+    <class T> struct Tp<T*> { .. }``) and is named as written, arguments
+    kept: ``Tp<int>``, whose members are ``Tp<int>::z``, the name the
+    out-of-class definition ``int Tp<int>::z()`` has. Without it the
+    specialisation was no class, and the members of ``Tp<int>`` and
+    ``Tp<double>`` were both bare ``z`` and tied (WI-rosog).
     """
     name_node = _find_child_by_type(node, "type_identifier")
     if name_node is not None:
         return _node_text(name_node, source)
+    if not any(c.type in _CPP_TYPE_BODIES for c in node.children):
+        return None
+    specialised = _find_child_by_type(node, "template_type")
+    if specialised is not None:
+        return _node_text(specialised, source)
     qualified = _find_child_by_type(node, "qualified_identifier")
-    if qualified is None or not any(c.type in _CPP_TYPE_BODIES for c in node.children):
+    if qualified is None:
         return None
     return _cpp_strip_template_args(_node_text(qualified, source))
 

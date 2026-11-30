@@ -556,14 +556,17 @@ def c_family_parameters(
     return entries
 
 
-#: The C-family nodes that scope a definition, and the child naming each.
+#: The C-family nodes that scope a definition, and the child naming each. A
+#: class-template specialisation (``template <> struct Tr<int>``) is named by
+#: its ``template_type``, arguments kept, so the members of ``Tr<int>`` and
+#: ``Tr<float>`` do not tie (WI-rosog).
 _SCOPE_NAMES = {
     "namespace_definition": (
         "namespace_identifier", "nested_namespace_specifier", "identifier",
     ),
-    "class_specifier": ("type_identifier",),
-    "struct_specifier": ("type_identifier",),
-    "union_specifier": ("type_identifier",),
+    "class_specifier": ("type_identifier", "template_type"),
+    "struct_specifier": ("type_identifier", "template_type"),
+    "union_specifier": ("type_identifier", "template_type"),
 }
 
 
