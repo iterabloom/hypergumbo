@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/d_lang.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py
 """Two declarations with one name and one kind on one line get two node ids.
 
 A node id is ``language:path:lines:name:kind``, so two same-name same-kind
@@ -29,6 +31,18 @@ _CASES = [
      "void a(){}\nvoid b(){}\nvoid f(){ a(); } void f(int x){ b(); }\n",
      "void a(){}\nvoid b(){}\nvoid f(){ a(); }\nvoid f(int x){ b(); }\n",
      [("f", "function", 3, {"a"}, {"b"})]),
+    ("solidity", "analyze_solidity", "a.sol",
+     "pragma solidity ^0.8.0;\ncontract C { function a() public {} function b() public {}\n"
+     " function f() public { a(); } function f(uint x) public { b(); } }\n",
+     "pragma solidity ^0.8.0;\ncontract C { function a() public {} function b() public {}\n"
+     " function f() public { a(); }\n function f(uint x) public { b(); } }\n",
+     [("C.f", "method", 3, {"C.a"}, {"C.b"})]),
+    ("pascal", "analyze_pascal", "a.pas",
+     "program P;\nprocedure A; begin end;\nprocedure B; begin end;\n"
+     "procedure F; begin A; end; procedure F(x: Integer); begin B; end;\nbegin end.\n",
+     "program P;\nprocedure A; begin end;\nprocedure B; begin end;\n"
+     "procedure F; begin A; end;\nprocedure F(x: Integer); begin B; end;\nbegin end.\n",
+     [("F", "function", 4, {"A"}, {"B"})]),
 ]
 
 

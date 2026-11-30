@@ -163,6 +163,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     FileTypeNames,
+    SymbolsAt,
     TreeSitterAnalyzer,
     canonical_type_names,
     file_type_names,
@@ -176,6 +177,8 @@ from hypergumbo_core.analyze.base import (
     make_variable_stable_id,
     node_text,
     resolving_type_names,
+    symbol_declared_by,
+    symbols_at,
     visibility_from_modifiers,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -626,7 +629,7 @@ def _get_enclosing_function_solidity(
     source: bytes,
     local_symbols: dict[str, Symbol],
     global_symbols: dict[str, Symbol],
-    symbols_by_span: Optional[dict[tuple[int, int], Symbol]] = None,
+    symbols_by_span: Optional[SymbolsAt] = None,
 ) -> Optional[Symbol]:
     """Walk up the tree to find the enclosing function/constructor/modifier.
 
@@ -638,11 +641,11 @@ def _get_enclosing_function_solidity(
     current = node.parent
     while current is not None:
         if current.type in ("function_definition", "constructor_definition", "modifier_definition"):
-            start_line = current.start_point[0] + 1
-            end_line = current.end_point[0] + 1
-            # Prefer position-based match (handles overloads correctly)
+            # Prefer position-based match (handles overloads correctly): the
+            # declaration's start line AND column, so two overloads on one line
+            # are two keys (:func:`symbols_at`).
             if symbols_by_span is not None:
-                sym = symbols_by_span.get((start_line, end_line))
+                sym = symbol_declared_by(current, symbols_by_span)
                 if sym:
                     return sym
             # Fall back to name-based lookup (when symbols_by_span not provided)
@@ -999,7 +1002,7 @@ def _extract_symbols_from_tree(
             ),
             line_span=(end_line - start_line + 1) if complexity else None,
         )
-        analysis.symbols.append(symbol)
+        analysis.add_symbol(symbol)
         analysis.symbol_by_name[name] = symbol
         analysis.symbol_by_name[full_name] = symbol
         if kind in _CONTAINER_KINDS:
@@ -1059,7 +1062,7 @@ def _extract_symbols_from_tree(
             )
         else:
             stable_id = make_variable_stable_id("solidity", normalize_path(file_path), name)
-        analysis.symbols.append(Symbol(
+        analysis.add_symbol(Symbol(
             id=make_symbol_id(
                 "solidity", file_path, start_line, end_line, full_name, kind
             ),
@@ -1487,12 +1490,10 @@ def _extract_edges_from_tree(
     index = _ScopeIndex(scopes or {}, file_path, global_symbols)
 
     # Build position-based symbol index for overload-safe enclosing function lookup.
-    # Maps (start_line, end_line) -> Symbol for functions/constructors/modifiers.
-    symbols_by_span: dict[tuple[int, int], Symbol] = {}
-    if all_local_symbols:
-        for sym in all_local_symbols:
-            if sym.kind in _BODY_BEARING_CALLABLE_KINDS and sym.span is not None:
-                symbols_by_span[(sym.span.start_line, sym.span.end_line)] = sym
+    # Maps (start_line, start_col) -> Symbol for functions/constructors/modifiers.
+    symbols_by_span = symbols_at(
+        [s for s in all_local_symbols or () if s.kind in _BODY_BEARING_CALLABLE_KINDS],
+    )
 
     # Collect `using Library for Type` directives per contract.
     # Maps contract_name -> set of library names, used to resolve

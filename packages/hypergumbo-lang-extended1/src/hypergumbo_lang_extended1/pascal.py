@@ -436,8 +436,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "unit":
             name = None
@@ -471,8 +470,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "defProc":
             name = _get_proc_name(node)
@@ -542,7 +540,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "pascal"),
             line_span=node.end_point[0] - node.start_point[0] + 1,
         )
-        analysis.symbols.append(sym)
+        analysis.add_symbol(sym)
         if enclosing is None:
             analysis.symbol_by_name[name] = sym
         analysis.node_for_symbol[sym.id] = node

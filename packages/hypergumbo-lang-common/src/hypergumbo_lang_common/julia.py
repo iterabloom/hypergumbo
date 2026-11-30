@@ -89,6 +89,7 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     FileTypeNames,
     ancestor_labels,
+    distinguish_same_line_ids,
     canonical_type_names,
     file_type_names,
     find_child_by_type,
@@ -1050,6 +1051,10 @@ def _extract_symbols_from_tree(
                     if existing is None or existing.kind != "function":
                         analysis.symbol_by_name[const_name] = symbol
 
+    # Two methods of one function on one line (``f(x) = 1; f(x, y) = 2``) are
+    # two symbols with one location id: the later takes its ``@<column>``
+    # (ADR-0036 Ruling 1), before the edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 
