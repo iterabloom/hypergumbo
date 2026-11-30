@@ -342,3 +342,97 @@ class TestDynamicPartial:
         result = analyze_handlebars(tmp_path)
         assert len(result.symbols) == 3
         assert _check_id_format(result.symbols) == []
+
+
+def _components(result) -> list[tuple[int, str, str]]:
+    """``(line, tag, dst)`` of each component ``imports`` edge, in order."""
+    return [(e.line, e.meta["component_name"], e.dst) for e in result.edges
+            if e.edge_type == "imports"]
+
+
+def _component_stand_in(name: str) -> str:
+    from hypergumbo_core.analyze.base import make_symbol_id
+
+    return make_symbol_id("handlebars", f"component:{name}", 0, 0, name, "component")
+
+
+class TestGlimmerComponentTags:
+    """A Glimmer angle-bracket invocation of a component by name (``<Foo />``,
+    ``<Foo::Bar>``) emits an ``imports`` edge from the template to a
+    component stand-in, the edge an unimported Vue or Svelte component tag
+    emits (WI-tadam). A path (``<this.x>``, ``<@arg>``, ``<f.Input>``), a
+    block param in scope, a named block (``<:body>``) and an HTML element
+    are no component by name."""
+
+    def test_component_tags(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_file_id
+
+        (tmp_path / "t.hbs").write_text(
+            "<Foo @arg={{x}} />\n"
+            "<Foo::Bar @title=\"t\">\n  inner\n</Foo::Bar>\n"
+            "<div class=\"a\"><span>{{y}}</span></div>\n"
+            "<Hds::Button\n  @text=\"Save\"\n/>\n")
+        result = analyze_handlebars(tmp_path)
+        assert _components(result) == [
+            (1, "Foo", _component_stand_in("Foo")),
+            (2, "Foo::Bar", _component_stand_in("Foo::Bar")),
+            (6, "Hds::Button", _component_stand_in("Hds::Button")),
+        ]
+        edges = [e for e in result.edges if e.edge_type == "imports"]
+        assert {e.src for e in edges} == {make_file_id("handlebars", "t.hbs")}
+        assert {e.meta["source_path"] for e in edges} == {"t.hbs"}
+        assert {(e.evidence_type, e.is_resolved) for e in edges} == {("import", False)}
+
+    def test_not_components_by_name(self, tmp_path: Path) -> None:
+        (tmp_path / "t.hbs").write_text(
+            "<this.dynamic />\n<@component />\n<:named-block>x</:named-block>\n"
+            "<Hds::Form as |F|>\n  <F.TextInput />\n  <F />\n</Hds::Form>\n"
+            "<F />\n"
+            "{{#let (component \"x\") as |Comp other|}}\n  <Comp />\n{{/let}}\n<Comp />\n"
+            "<my-element></my-element><svg><linearGradient /></svg>\n")
+        assert [(line, tag) for line, tag, _ in _components(analyze_handlebars(tmp_path))] == [
+            (4, "Hds::Form"), (8, "F"), (12, "Comp")]
+
+    def test_block_params_of_named_blocks_and_nesting(self, tmp_path: Path) -> None:
+        """A named block's params are in scope inside it only; an inner
+        element of the same name closing first does not end the outer
+        element's params, and a self-closing one is no element a closer
+        can end."""
+        (tmp_path / "t.hbs").write_text(
+            "<Card>\n<:body as |B|>\n<B />\n</:body>\n<B />\n</Card>\n"
+            "<Wrap as |W|>\n<Wrap></Wrap>\n<W />\n</Wrap>\n<W />\n"
+            "<Box as |X|>\n<Box />\n</Box>\n<X />\n")
+        assert [(line, tag) for line, tag, _ in _components(analyze_handlebars(tmp_path))] == [
+            (1, "Card"), (5, "B"), (7, "Wrap"), (8, "Wrap"), (11, "W"), (12, "Box"), (13, "Box"),
+            (15, "X")]
+
+    def test_tags_in_mustaches_and_comments_are_not_tags(self, tmp_path: Path) -> None:
+        (tmp_path / "t.hbs").write_text(
+            "{{!-- <Foo /> --}}\n{{! <Bar /> }}\n<!-- a > b <Baz /> -->\n{{x \"<Qux />\"}}\n"
+            "{{{{raw}}}}<Raw />{{{{/raw}}}}\n<Real a=\"x > <Fake />\" />\n")
+        assert [tag for _, tag, _ in _components(analyze_handlebars(tmp_path))] == ["Real"]
+
+    def test_tags_add_no_symbol_and_move_no_id(self, tmp_path: Path) -> None:
+        """Control: a component tag is no symbol and opens no scope. The same
+        template with the tags blanked has the same symbols and ids."""
+        with_tags = ("{{#if a}}\n<Foo>\n{{> row}}\n{{#each xs as |x|}}<Bar @x={{x}} />{{/each}}\n"
+                     "</Foo>\n{{/if}}\n")
+        blanked = with_tags.replace("<Foo>", "     ").replace("</Foo>", "      ").replace(
+            "<Bar @x={{x}} />", "     @x={{x}}   ")
+        (tmp_path / "t.hbs").write_text(with_tags)
+        first = analyze_handlebars(tmp_path)
+        assert len(_components(first)) == 2
+        (tmp_path / "t.hbs").write_text(blanked)
+        second = analyze_handlebars(tmp_path)
+        assert _components(second) == []
+        assert [(s.id, s.stable_id) for s in first.symbols] == [
+            (s.id, s.stable_id) for s in second.symbols]
+        assert len(first.symbols) == 3
+
+    def test_stand_in_parses_back(self, tmp_path: Path) -> None:
+        from hypergumbo_core.ir import symbol_name_slot
+
+        (tmp_path / "t.hbs").write_text("<Page::Header />\n")
+        ((_, _, dst),) = _components(analyze_handlebars(tmp_path))
+        assert symbol_name_slot(dst) == "Page..Header"
+        assert "<unknown>" not in dst
