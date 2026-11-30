@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""cycle-log: collect and report the cycle log.
+
+    cycle-log collect [--quiet]     append what is new (smart-test runs this after every run)
+    cycle-log report [--json]       the last day and week against the 28 days before
+
+What it records and why: ``hypergumbo_core/cycle_log.py``.
+"""
+from __future__ import annotations
+
+import sys
+
+from hypergumbo_core.cycle_log import main
+
+if __name__ == "__main__":
+    sys.exit(main())

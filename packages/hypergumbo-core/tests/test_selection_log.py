@@ -313,7 +313,7 @@ class TestRunRecords:
             "changed_files": ["a.py", "b.py"], "snapshot": "d1g",
             "ran_files": ["t/test_a.py", "t/test_b.py"], "tests_ran": 7,
             "failed": ["t/test_a.py::test_x", "t/test_b.py::test_y"], "exit": 1,
-            "by_statement": None,
+            "by_statement": None, "branch": None, "wall_s": None, "tests_s": None,
         }
         # The by-statement selector's facts are stored as given; not asking
         # (above) is null, which is not "it would have selected nothing".
@@ -335,6 +335,17 @@ class TestRunRecords:
         blind, looked = load_observations(log)
         assert blind["failed"] is None and blind["ran_files"] is None
         assert looked["failed"] == [] and looked["ran_files"] == []
+
+    def test_a_record_holds_its_branch_and_how_long_it_took(self, tmp_path) -> None:
+        """The cycle log (``cycle_log.py``) sums these per merged PR. Absent
+        (``None``) is "not measured", which a sum must not read as 0."""
+        log = tmp_path / "runs.jsonl"
+        append_run_record(log, at="now", kind="selected", head="abc", base="000",
+                          changed_files=[], snapshot=None, ran_files=[], tests_ran=3,
+                          failed=[], exit_code=0, branch="me/feat/x", wall_s=41.0,
+                          tests_s=30.0)
+        (row,) = load_observations(log)
+        assert (row["branch"], row["wall_s"], row["tests_s"]) == ("me/feat/x", 41.0, 30.0)
 
     def test_a_second_record_does_not_replace_the_first(self, tmp_path) -> None:
         log = tmp_path / "deep" / "runs.jsonl"

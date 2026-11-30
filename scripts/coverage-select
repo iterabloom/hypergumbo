@@ -1383,6 +1383,9 @@ def cmd_run_record(args: argparse.Namespace) -> int:
         ran_files=None if ran is None else {t.split("::")[0] for t in ran},
         tests_ran=None if ran is None else len(ran),
         failed=failed, exit_code=args.exit, by_statement=by_statement,
+        # A detached HEAD has no branch: symbolic-ref fails and that is None.
+        branch="".join(_git_lines(root, "symbolic-ref", "--short", "-q", "HEAD")) or None,
+        wall_s=args.wall_s, tests_s=args.tests_s,
     )
     return 0
 
@@ -1571,6 +1574,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="how the tests were chosen: selected, explicit or full")
     rr.add_argument("--exit", type=int, default=None)
     rr.add_argument("--base-branch", default="origin/dev")
+    rr.add_argument("--wall-s", type=float, default=None,
+                    help="the run's wall seconds to the end of its tests (absent: not measured)")
+    rr.add_argument("--tests-s", type=float, default=None,
+                    help="the tests' part of --wall-s (absent: not measured)")
     rr.set_defaults(func=cmd_run_record)
 
     gs = sub.add_parser("graph-store")
