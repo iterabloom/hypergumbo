@@ -240,13 +240,45 @@ def _find_identifier_in_children(node: "tree_sitter.Node", source: bytes) -> Opt
 
 
 def _get_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
-    """The name a C ``function_definition`` defines, at any declarator depth."""
+    """The name a C ``function_definition`` defines, at any declarator depth
+    (or the one a parameter-list macro hides, :func:`_c_macro_listed_name`)."""
     shape = c_family_declarator(node)
     if shape.function_declarator is None or shape.name is None:
         return None
+    hidden = _c_macro_listed_name(node, shape.function_declarator, source)
+    if hidden is not None:
+        return hidden
     if shape.name.type in ("identifier", "type_identifier"):
         return str(node_text(shape.name, source))
     return None  # pragma: no cover - only a malformed (ERROR) leaf is neither
+
+
+def _c_macro_listed_name(
+    owner: "tree_sitter.Node", function_declarator: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The name a K&R-compatibility parameter-list macro hides, or None.
+
+    zlib declares ``ZEXTERN const char * ZEXPORT z_zlibVersion _Z_OF((void))``
+    (``OF``, ``__P`` and ``Z_ARG`` are the same idiom): the macro takes the
+    real parameter list, doubly parenthesised. tree-sitter reads the macro as
+    the function (``_Z_OF``), its argument as ONE parameter with a MISSING
+    type and an abstract function declarator, and the real name as the
+    declaration's type; the function was named ``_Z_OF`` (WI-virir form 2).
+    That shape is read as the function its type names. No C parameter has a
+    missing type around a bare parenthesised list, so a real function never
+    matches."""
+    params = function_declarator.child_by_field_name("parameters")
+    entries = [c for c in params.named_children if c.type != "comment"] if params else []
+    if len(entries) != 1 or entries[0].type != "parameter_declaration":
+        return None
+    kind = entries[0].child_by_field_name("type")
+    inner = entries[0].child_by_field_name("declarator")
+    if kind is None or not kind.is_missing or inner is None or inner.type != "abstract_function_declarator":
+        return None
+    real = owner.child_by_field_name("type")
+    if real is None or real.type != "type_identifier":
+        return None
+    return str(node_text(real, source))
 
 
 def _find_function_declarator(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
@@ -680,7 +712,10 @@ def _extract_symbols(
                     # holding a literal) names no function (WI-virir form 3).
                     name = None if c_family_is_macro_argument_list(
                         next((c for c in child.children if c.type == "parameter_list"), None),
-                    ) else _find_identifier_in_children(child, source)
+                    ) else (
+                        _c_macro_listed_name(node, child, source)
+                        or _find_identifier_in_children(child, source)
+                    )
                     if name:
                         span = Span(
                             start_line=node.start_point[0] + 1,
@@ -779,13 +814,21 @@ def _extract_symbols(
                 if node_for_symbol is not None:
                     node_for_symbol[symbol.id] = node
 
-        # Typedef declarations
+        # Typedef declarations, named by the identifier their declarator
+        # declares at any depth: ``typedef U32 Table[16];`` is ``Table``,
+        # ``typedef int (*handler_fn)(int);`` ``handler_fn``, not the base
+        # type (WI-virir form 1). Only the first declarator is read, and a
+        # declarator parse recovery damaged names nothing: ``typedef
+        # uint32_t __attribute__((may_alias)) aliased_u32;`` reads as a
+        # function ``__attribute__`` whose name is left outside the typedef.
         elif node.type == "type_definition":
-            # Find the typedef name (last identifier usually)
-            name = None
-            for child in node.children:
-                if child.type == "type_identifier":
-                    name = node_text(child, source)
+            declarator = node.child_by_field_name("declarator")
+            leaf = c_family_declarator(node).name
+            name = (
+                node_text(leaf, source)
+                if leaf is not None and leaf.type == "type_identifier"
+                and declarator is not None and not declarator.has_error else None
+            )
             if name:
                 span = Span(
                     start_line=node.start_point[0] + 1,
