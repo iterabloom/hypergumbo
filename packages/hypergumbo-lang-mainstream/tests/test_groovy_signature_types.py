@@ -203,16 +203,54 @@ def test_parameter_annotations_and_final_are_not_written(tmp_path: Path) -> None
     assert a.stable_id == b.stable_id
 
 
-def test_untyped_parameters_the_grammar_cannot_parse_are_left_out(
-    tmp_path: Path,
-) -> None:
-    # tree-sitter-groovy 0.1.2 parses no untyped parameter: ``def f(x)``
-    # leaves an ERROR node, and the ``y`` of ``f(String x, y)`` a parameter
-    # whose type is ``y`` and whose name is missing. Neither is written, as
-    # before the fix.
-    syms = _symbols(tmp_path, "def f(String x, y) {}\n    def g(x) {}")
-    assert syms["C.f"].signature == "(String x): def"
-    assert syms["C.g"].signature == "(): def"
+def test_untyped_parameters_are_read_from_the_list_text(tmp_path: Path) -> None:
+    """tree-sitter-groovy 0.1.2 parses no untyped parameter: ``def g(x)``
+    leaves an ERROR node, ``f(a, b)`` one parameter of type ``a`` named
+    ``b``, the ``y`` of ``f(String x, y)`` a type with a missing name. The
+    list node spans its parentheses, so such a list is read from its text
+    (scheme v21, WI-fanup), an untyped parameter written ``def name``."""
+    syms = _symbols(tmp_path, (
+        "def f(String x, y) {}\n    def g(x) {}\n    def h(a, b, c) {}\n"
+        "    def k(final x, @Ann(v = 1) y = 2, String... rest) {}"
+    ))
+    assert syms["C.f"].signature == "(String x, def y): def"
+    assert syms["C.g"].signature == "(def x): def"
+    assert syms["C.h"].signature == "(def a, def b, def c): def"
+    assert syms["C.k"].signature == "(def x, def y = ..., String... rest): def"
+
+
+@pytest.mark.parametrize(("a", "b", "same"), [
+    # A renamed untyped parameter moves no id (the name was hashed before).
+    ("def f(a, b) {}", "def f(c, d) {}", True),
+    # ``g(x)`` and ``g(def x)`` are one method.
+    ("def f(x) {}", "def f(def x) {}", True),
+    # The arity tells overloads apart (before, every one-untyped-parameter
+    # ``f`` hashed ``()``).
+    ("def f(x) {}", "def f(x, y) {}", False),
+    ("def f(x) {}", "def f() {}", False),
+    ("def f(x) {}", "def f(int x) {}", False),
+])
+def test_untyped_parameter_hashing(tmp_path: Path, a: str, b: str, same: bool) -> None:
+    sa, sb = _pair(tmp_path, "C.f", a, b)
+    assert (sa.stable_id == sb.stable_id) is same
+
+
+def test_a_list_text_that_is_not_parameters_keeps_the_parsed_reading(tmp_path: Path) -> None:
+    """Control: a part of the text that is not one parameter (a literal, a
+    bare ``@``) leaves the list as the grammar parsed it. A dotted
+    annotation, an annotation argument holding a parenthesis in a string,
+    and a trailing comma are read."""
+    syms = _symbols(tmp_path, (
+        "def f(String s, 1) {}\n    def h(@ x) {}\n    def g(@a.b.Ann x, y) {}\n"
+        "    def m(@A(\")\") x, y) {}\n    def k(x,) {}\n    def n(a, int b, 1) {}"
+    ))
+    assert syms["C.f"].signature == "(String s): def"
+    assert syms["C.h"].signature == "(): def"
+    assert syms["C.g"].signature == "(def x, def y): def"
+    assert syms["C.m"].signature == "(def x, def y): def"
+    assert syms["C.k"].signature == "(def x): def"
+    # The parsed reading: ``a`` is a type with a missing name, left out.
+    assert syms["C.n"].signature == "(int b): def"
 
 
 def test_a_default_is_hashed_by_its_presence_not_its_value(tmp_path: Path) -> None:

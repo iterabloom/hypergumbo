@@ -27,7 +27,10 @@ This analyzer uses tree-sitter to parse Groovy files and extract:
   or qualified parameter type was dropped and the parameter NAME hashed in
   its place, such a return type was dropped, and a varargs parameter was
   dropped whole. Untyped parameters (``def f(x)``) do not parse in
-  tree-sitter-groovy 0.1.2 and are not written.
+  tree-sitter-groovy 0.1.2; since scheme v21 (WI-fanup) a list holding a
+  parse error is read from its text (``_groovy_written_parameters``), an
+  untyped parameter written ``def x``. Before, ``def f(x)`` wrote ``()`` and
+  ``f(a, b)`` hashed ``a`` as a type.
 - Identity over the FULL type chain (``_groovy_scope``; INV-fabih): methods
   hashed their emitted nearest-owner name (``Inner.go``) and types the
   backstop's bare-name table key, so two nested ``class Inner`` tied; types
@@ -163,6 +166,9 @@ from hypergumbo_core.analyze.base import (
     make_typed_stable_id,
     make_unresolved_edge,
     canonical_type_names,
+    find_matching_paren,
+    split_params_top_level,
+    without_comments,
     node_text,
     SymbolsAt,
     symbol_declared_by,
@@ -460,6 +466,71 @@ def _groovy_parameter_text(
     return None
 
 
+#: A Groovy identifier, a declared parameter name.
+_GROOVY_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*")
+
+#: An annotation's ``@`` and its (dotted) name.
+_GROOVY_ANNOTATION_RE = re.compile(r"@[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
+
+#: ``Type... name``: a varargs parameter as written.
+_GROOVY_WRITTEN_VARARGS_RE = re.compile(r"^(.*\S)\s*\.\.\.\s*([A-Za-z_$][\w$]*)$", re.S)
+
+
+def _groovy_written_parameter(piece: str) -> Optional[str]:
+    """One parameter as written (``final x``, ``@A x = 1``, ``int a``,
+    ``String... xs``), rendered as :func:`_groovy_parameter_text` renders a
+    parsed one: ``Type name``, ``Type... name``, `` = ...`` after a default;
+    an untyped parameter is ``def name`` (Groovy's spelling of the dynamic
+    type: ``g(x)`` and ``g(def x)`` are one method). Annotations and the
+    ``final`` modifier are dropped, as for a parsed one. ``None`` for a text
+    that is not one parameter."""
+    rest = without_comments(piece).strip()
+    while rest.startswith("@"):
+        annotation = _GROOVY_ANNOTATION_RE.match(rest)
+        if annotation is None:
+            return None
+        after = rest[annotation.end():].lstrip()
+        if after.startswith("("):
+            close = find_matching_paren(after, 0)
+            if close < 0:  # pragma: no cover - a part split at top-level commas closes its parens
+                return None
+            after = after[close + 1:].lstrip()
+        rest = after
+    while rest.startswith("final") and rest[5:6].isspace():
+        rest = rest[5:].lstrip()
+    declared, eq, _ = rest.partition("=")
+    declared = declared.strip()
+    default = f" = {_GROOVY_DEFAULT_WRITTEN}" if eq else ""
+    varargs = _GROOVY_WRITTEN_VARARGS_RE.match(declared)
+    if varargs is not None:
+        return f"{varargs.group(1).strip()}... {varargs.group(2)}{default}"
+    words = declared.rsplit(None, 1)
+    if not words or not _GROOVY_NAME_RE.fullmatch(words[-1]):
+        return None
+    head = words[0] if len(words) == 2 else "def"
+    return f"{head} {words[-1]}{default}"
+
+
+def _groovy_written_parameters(params_node: "tree_sitter.Node", source: bytes) -> Optional[list[str]]:
+    """The parameters of a list the grammar did not parse, read from its text
+    (WI-fanup): tree-sitter-groovy 0.1.2 does not parse an untyped parameter
+    (``def g(x)`` holds an ``ERROR``; ``f(a, b)`` one parameter of type ``a``
+    named ``b``; ``f(int a, b)`` a ``b`` that is a type with a MISSING name),
+    but the list node spans its parentheses exactly, so its text, split at
+    its top-level commas, is the list as written. ``None`` when a part is not
+    one parameter (:func:`_groovy_written_parameter`)."""
+    text = node_text(params_node, source)
+    if not (text.startswith("(") and text.endswith(")")):  # pragma: no cover - the grammar's list spans its parens
+        return None
+    written: list[str] = []
+    for piece in split_params_top_level(text[1:-1]):
+        param = _groovy_written_parameter(piece)
+        if param is None:
+            return None
+        written.append(param)
+    return written
+
+
 def _extract_groovy_signature(
     node: "tree_sitter.Node", source: bytes
 ) -> Optional[str]:
@@ -482,7 +553,13 @@ def _extract_groovy_signature(
     """
     params: list[str] = []
     params_node = node.child_by_field_name("parameters")
-    if params_node is not None:
+    written = (
+        _groovy_written_parameters(params_node, source)
+        if params_node is not None and params_node.has_error else None
+    )
+    if written is not None:
+        params = written
+    elif params_node is not None:
         for param in params_node.named_children:
             text = _groovy_parameter_text(param, source)
             if text is not None:
