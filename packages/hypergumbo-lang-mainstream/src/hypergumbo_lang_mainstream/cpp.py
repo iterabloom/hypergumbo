@@ -42,13 +42,22 @@ This analyzer uses tree-sitter to parse C++ files and extract:
 - Function call relationships
 - Include directives
 - Object instantiation (new expressions, ``std::make_unique<T>`` /
-  ``make_shared<T>``, stack construction, and compound literals). Each lands
-  on the class, or on the constructor its argument count chooses; a
-  construction that lands on the class (a stack or brace construction, and a
-  ``new`` or ``make_unique`` / ``make_shared`` whose name resolved to the
-  class) and whose count chooses one constructor also gets an edge to that
-  constructor at the same line, so a walk reaches it and not every one
-  (``construction``), and several taking the count land on the class
+  ``make_shared<T>``, stack construction, and compound literals). Each is
+  an ``instantiates`` stub naming the type as written, with its argument
+  count; the linkers bind it to the class (ADR-0064), and a walk reaches
+  every constructor of the class (``construction``): which one the count
+  selects is not chosen (WI-bajik)
+- Constructions a constructor makes before its body (WI-rosog): each direct
+  base and each data member that is an object (no pointer, reference or
+  array declarator, not ``static``), with the arguments the initializer list
+  gives it (``: Base(x), m_(y)``), or a braced default member initializer
+  (``M q{1, 2};``), or none (its default constructor); a defaulted copy or
+  move constructor passes each its one argument, a delegating constructor
+  (``D() : D(1)``) constructs its own class only, a deleted one nothing. A
+  class that declares no constructor makes them from the class itself (its
+  implicit constructor). Each is the stub a ``T x;`` gets
+  (``_cpp_constructed_parts``, ``construct_parts``); a class defined twice
+  under one qualified name with different members gets none
 - Dispatch table edges (function pointers in array initializers, static or
   not, at file scope or inside a function),
   plus ``references`` edges carrying ``meta.ref_construct='dispatch_table'``
@@ -222,7 +231,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.module_sets import module_slot
@@ -234,6 +243,7 @@ from hypergumbo_core.overload_arity import (
     declared_arity_stable_id, nested_member_qualified_name,
     nested_qualified_name, node_declared_arity_stable_id,
 )
+from hypergumbo_core.symbol_kinds import is_initializer
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
@@ -796,6 +806,101 @@ def _extract_field_types_cpp(
         if field_name:
             fields[field_name] = type_name
     return fields
+
+
+class _CppConstructedParts(NamedTuple):
+    """What a constructor of one class constructs before its body runs
+    (WI-rosog), read from the class's definition: its direct bases as
+    written, its data members that are OBJECTS (a member declared without a
+    pointer, reference or array declarator, and not ``static``) as ``(name,
+    type as written, arguments)``, the names of all its data members, and
+    whether it declares a constructor of its own. ``arguments`` is what the
+    member is constructed with when no initializer list names it: 0 by its
+    default constructor, the count of a braced default member initializer
+    (``M q{1, 2};``), None for ``M q = expr;`` (the expression constructs it,
+    and the walk reports that call where it stands)."""
+
+    bases: tuple[str, ...]
+    members: tuple[tuple[str, str, Optional[int]], ...]
+    fields: frozenset[str]
+    declares_constructor: bool
+
+
+def _cpp_constructed_parts(
+    type_node: "tree_sitter.Node", source: bytes,
+) -> Optional[_CppConstructedParts]:
+    """``_CppConstructedParts`` of a class or struct definition, None for a
+    specifier without a body or a name."""
+    body = _find_child_by_type(type_node, "field_declaration_list")
+    name = _cpp_type_name(type_node, source)
+    if body is None or name is None:
+        return None
+    short = _cpp_strip_template_args(name).rsplit("::", 1)[-1]
+    members: list[tuple[str, str, Optional[int]]] = []
+    fields: set[str] = set()
+    declares_constructor = False
+    for member in _cpp_branch_members(body):
+        if member.type == "template_declaration":
+            member = member.named_children[-1]
+        declarator = _cpp_member_function_declarator(member)
+        if declarator is not None:
+            named = declarator.child_by_field_name("declarator")
+            declares_constructor = declares_constructor or (
+                named is not None
+                and _cpp_strip_template_args(_node_text(named, source)) == short
+            )
+            continue
+        if member.type != "field_declaration":
+            continue
+        names, _is_function, nested = _cpp_data_declarators(member, source)
+        fields.update(names)
+        type_node_ = member.child_by_field_name("type")
+        objects = [
+            d for d in member.children_by_field_name("declarator")
+            if d.type == "field_identifier"
+        ]
+        if (
+            nested or not objects or type_node_ is None
+            or type_node_.type not in ("type_identifier", "qualified_identifier", "template_type")
+            or c_family_is_static(member, source)
+        ):
+            continue
+        default = member.child_by_field_name("default_value")
+        arguments = (
+            0 if default is None
+            else _cpp_argument_count(default) if default.type == "initializer_list"
+            else None
+        )
+        written = _cpp_strip_template_args(_node_text(type_node_, source))
+        members.extend((_node_text(d, source), written, arguments) for d in objects)
+    return _CppConstructedParts(
+        tuple(_extract_base_classes_cpp(type_node, source)), tuple(members),
+        frozenset(fields), declares_constructor,
+    )
+
+
+def _record_constructed_parts(
+    analysis: "FileAnalysis", source: bytes,
+    registry: dict[str, Optional[_CppConstructedParts]],
+) -> None:
+    """Add this file's classes and structs to ``registry`` by qualified name.
+    A constructor defined out of class (``D::D() {}`` in a ``.cc``) finds its
+    class's parts there. Two definitions of one name that disagree (``#if``
+    alternatives, a header copied for two platforms) record None: which one a
+    constructor belongs to is not known, so neither is used."""
+    for symbol in analysis.symbols:
+        node = analysis.node_for_symbol.get(symbol.id)
+        if (
+            symbol.kind not in ("class", "struct") or node is None
+            or node.type not in ("class_specifier", "struct_specifier")
+            or not symbol.qualified_name
+        ):
+            continue
+        parts = _cpp_constructed_parts(node, source)
+        if parts is None:
+            continue
+        key = symbol.qualified_name
+        registry[key] = parts if registry.get(key, parts) == parts else None
 
 
 def _cpp_call_arity(call_node: "tree_sitter.Node") -> Optional[int]:
@@ -2611,6 +2716,7 @@ def _extract_edges_from_tree(
     run_namespaces: "frozenset[str] | set[str]" = frozenset(),
     table_symbols: list[Symbol] | None = None,
     template_ids: "frozenset[str] | set[str]" = frozenset(),
+    constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None,
 ) -> list[Edge]:
     """Extract include, call, and instantiation edges from a parsed tree.
 
@@ -2635,12 +2741,19 @@ def _extract_edges_from_tree(
         template_ids: The ids of the run's function templates
             (``CppAnalyzer._template_ids``), for the non-template tie-breaker
             (``_prefer_non_template``).
+        constructed_parts: What each class's constructors construct, by
+            the class's qualified name (``CppAnalyzer._constructed_parts``):
+            a constructor, or a class that declares none, reports the
+            construction of its bases and object members
+            (``construct_parts``).
     """
     if namespace_aliases is None:
         namespace_aliases = {}  # pragma: no cover - always passed by caller
     # Only callables: a struct defined in a function's return type
     # (``struct S {..} f() {..}``) starts at the same position as the definition.
     decl_index = symbols_at([s for s in file_symbols if s.kind in ("function", "method")])
+    type_index = symbols_at([s for s in file_symbols if s.kind in ("class", "struct")])
+    parts_by_class = constructed_parts or {}
     edges: list[Edge] = []
     _caller_path = str(file_path)
     file_id = _make_file_id(str(file_path))
@@ -2739,6 +2852,70 @@ def _extract_edges_from_tree(
             if found:
                 return choose(found, call) if all(unit in (f.qualified_name or "") for f in found) else None
         return None
+
+    def construct_parts(
+        constructor: Symbol, parts: _CppConstructedParts,
+        definition: "tree_sitter.Node",
+    ) -> None:
+        """The constructions a constructor makes before its body (WI-rosog):
+        each base and object member the initializer list names, with its
+        arguments, at the initializer's line; every other base and object
+        member at the definition's line, by default (or by its braced
+        default member initializer); a defaulted copy or move constructor
+        passes each its one argument. A delegating constructor (``D() :
+        D(1)``) constructs its own class and leaves the rest to the one it
+        delegates to. Each is the ``instantiates`` stub a declaration ``T x;``
+        gets, for a type the run declares a class or struct of, so the
+        linkers bind it and ``construction.initializer_hops`` reaches the
+        constructors. ``constructor`` is the class itself for the implicit
+        constructor of a class that declares none (``definition`` is the
+        class)."""
+        line = definition.start_point[0] + 1
+        defaulted = _find_child_by_type(definition, "default_method_clause") is not None
+        implicit_arguments = (
+            len((constructor.meta or {}).get(PARAMETERS_KEY) or ()) if defaulted else 0
+        )
+        own = (constructor.qualified_name or "").rpartition("::")[2]
+        made: set[tuple[str, Optional[int], int]] = set()
+
+        def construct(written: str, arguments: Optional[int], at: int) -> None:
+            constructed = global_symbols.get(written.rsplit("::", 1)[-1])
+            if constructed is None or constructed.kind not in ("class", "struct"):
+                return
+            if (written, arguments, at) not in made:
+                made.add((written, arguments, at))
+                edges.append(make_unresolved_edge(
+                    "cpp", constructor.id, written, at, PASS_ID, run.execution_id,
+                    instantiates=True, argument_count=arguments,
+                ))
+
+        named: set[str] = set()
+        initializers = _find_child_by_type(definition, "field_initializer_list")
+        for init in initializers.named_children if initializers is not None else ():
+            if init.type != "field_initializer":
+                continue
+            target, args = init.named_children[0], init.named_children[-1]
+            written = _cpp_strip_template_args(_node_text(target, source))
+            short = written.rsplit("::", 1)[-1]
+            arguments = _cpp_argument_count(args)
+            at = init.start_point[0] + 1
+            if short == own:
+                construct(written, arguments, at)
+                return  # delegating: the target constructor does the rest
+            if written in parts.fields:
+                named.add(written)
+                for member, member_type, _default in parts.members:
+                    if member == written:
+                        construct(member_type, arguments, at)
+            elif any(base.rsplit("::", 1)[-1] == short for base in parts.bases):
+                named.add(short)
+                construct(written, arguments, at)
+        for base in parts.bases:
+            if base.rsplit("::", 1)[-1] not in named:
+                construct(base, implicit_arguments, line)
+        for member, member_type, default in parts.members:
+            if member not in named and default is not None:
+                construct(member_type, implicit_arguments if defaulted else default, line)
 
     def stub(
         caller: Symbol, call: "tree_sitter.Node", written: str, name: str, *,
@@ -2991,6 +3168,13 @@ def _extract_edges_from_tree(
             own = symbol_declared_by(node, decl_index)
             if own is not None:
                 new_function, new_stands_in = own, False
+                _parts = parts_by_class.get(
+                    (own.qualified_name or "").rpartition("::")[0],
+                ) if is_initializer(own.kind, own.name, "cpp") else None
+                if _parts is not None and _find_child_by_type(
+                    node, "delete_method_clause",
+                ) is None:
+                    construct_parts(own, _parts, node)
             else:
                 # WI-tikop: a definition named by a macro tree-sitter cannot
                 # expand (``PFX(f)(args)``, the export-macro class misparse)
@@ -2999,6 +3183,14 @@ def _extract_edges_from_tree(
                 # anchor -- and marked as standing in, rather than dropped
                 # (which would say there is no call) or named after the macro.
                 new_stands_in = True
+
+        # A class that declares no constructor has an implicit one, which
+        # constructs its bases and object members as a declared one does.
+        elif node.type in ("class_specifier", "struct_specifier"):
+            _class = symbol_declared_by(node, type_index)
+            _parts = parts_by_class.get(_class.qualified_name or "") if _class is not None else None
+            if _class is not None and _parts is not None and not _parts.declares_constructor:
+                construct_parts(_class, _parts, node)
 
         # Include directive
         elif node.type == "preproc_include":
@@ -3620,6 +3812,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
     _import_scopes: Optional[dict[str, ImportScope]] = None
     #: The run's function templates by symbol id (``_prefer_non_template``).
     _template_ids: Optional[set[str]] = None
+    #: What each class's constructors construct (``_cpp_constructed_parts``),
+    #: by the class's qualified name; None where two definitions of one name
+    #: disagree. Live only inside ``analyze()``.
+    _constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None
     #: Every namespace name the run's files define (each segment), live only
     #: inside ``analyze()``: which form a qualified call is reported in
     #: (``report_call``).
@@ -3639,6 +3835,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._prototypes = {}
         self._import_scopes = {}
         self._template_ids = set()
+        self._constructed_parts = {}
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
@@ -3651,6 +3848,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._prototypes = None
             self._import_scopes = None
             self._template_ids = None
+            self._constructed_parts = None
             self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
@@ -3693,6 +3891,8 @@ class CppAnalyzer(TreeSitterAnalyzer):
                 if node.type == "function_definition"
                 and _cpp_is_function_template(node)
             )
+        if self._constructed_parts is not None:
+            _record_constructed_parts(analysis, source, self._constructed_parts)
         return analysis
 
     def register_symbol(
@@ -3752,6 +3952,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             file_symbols=self.file_symbols(local_symbols),
             import_scopes=self._import_scopes,
             template_ids=self._template_ids or frozenset(),
+            constructed_parts=self._constructed_parts or {},
             run_namespaces=self._namespaces or frozenset(),
             include_closure=self._include_closure,
             table_symbols=self._table_symbols,
