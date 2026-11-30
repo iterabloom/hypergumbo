@@ -1,0 +1,11 @@
+Original commit body from a9e98fc201835e7324755ca29c0f4234c20540be:
+
+Changelog audit of the Unreleased sections since the last audit (c09fc4286), written for the reader. Documentation only.
+
+**Added lines for work that had none**: ADR-0064 and audit 0030; the ADR-0006 amendment; the call-resolution program pinned in 17 languages; test processes removing the PATH directory they build; the network allowlist's language reference sites; in the tracker changelog, the store's module docstring.
+
+**Corrected**: a stale "twenty-one languages" line beside the later "28 languages" one is gone; five lines from the stable-id v21 follow-up that move no id now sit under Added, Edges and resolution, and Changed.
+
+**Regrouped**: the Summary opens with call resolution. Breaking changes have four headings (versions and exit codes, call edges, entry kinds, node ids), and the five schema lines are one bullet stepping 0.21.0 -> 0.24.1. Fixed, Stable ids goes from 72 bullets to 14, one per thing a reader would name. Symbols and files read is grouped by language family. 283 bullets become 187.
+
+**Checked**: a script confirmed that every code identifier, version, number, ADR and language name of the old section is in the new one; the released sections are byte-identical to the v10.0.0 tag; the tests that read the changelog pass.
