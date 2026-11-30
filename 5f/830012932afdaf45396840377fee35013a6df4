@@ -1,0 +1,11 @@
+Original commit body from 03608f01e5c088b8836f62a48d875a5b8c6f4101:
+
+The scheduled full suite went red at 6de1fffce on the coverage of one line, `producer_coherence.py:300`. This adds the test that line never had.
+
+**Cause.** The line is the early return of the dict-literal lookup when a name is bound to something that is not a dict literal. No test asked for that branch. It was covered only because the gate's scan of the real source tree met a file with that shape, and the call-confidence change removed the last one. The line itself did not change.
+
+**The test.** A function that rebinds the name to a non-dict does not fall through to a module dict of the same name; a control file where the module dict is read is flagged. Breaking the branch turns the test red. `producer_coherence.py` is at 100% over its own test file alone.
+
+**Seen and not changed.** A name bound to two dict literals in one scope is still reported through the value-flow path, although the helper's docstring says it is skipped.
+
+`Fixes-scheduled-run: test-all-packages` is on the commit.
