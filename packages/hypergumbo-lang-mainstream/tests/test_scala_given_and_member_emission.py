@@ -138,3 +138,36 @@ class TestGivenTypeHashed:
         c = self._given(tmp_path, "c", "object O {\n  given ol[T]: Ord[List[T]] = null\n}\n")
         assert a.stable_id == b.stable_id
         assert a.stable_id != c.stable_id
+
+
+class TestCompanionLabel:
+    """Scheme v21 (WI-zopan): a companion object's label is ``companion A``,
+    the word Kotlin's companion members carry."""
+
+    SOURCE = """package p
+class A { def m(x: Int): Int = 1 }
+object A { def m(x: Int): Int = 2 }
+trait T { def t(): Int }
+object T { def t(): Int = 1 }
+object Lone { def m(x: Int): Int = 3 }
+"""
+
+    def test_companion_and_class_members_do_not_tie(self, tmp_path: Path) -> None:
+        methods = [s for s in _symbols(tmp_path, self.SOURCE) if s.name in ("A.m", "T.t")]
+        assert len(methods) == 4
+        assert len({s.stable_id for s in methods}) == 4
+        # The reader's name is unchanged: no label word in it.
+        assert {s.qualified_name for s in methods} == {"p.A.m", "p.T.t"}
+
+    def test_an_object_without_a_companion_type_is_unlabelled(self, tmp_path: Path) -> None:
+        # Control: ``object Lone``'s member hashes as before (no companion),
+        # and the companion objects' own ids do not hash their own label.
+        for sub in ("h", "x", "y"):
+            (tmp_path / sub).mkdir()
+        alone = _symbols(tmp_path / "x", "package p\nobject Lone { def m(x: Int): Int = 3 }\n")
+        paired = _symbols(tmp_path / "y", "package p\nclass Lone\nobject Lone { def m(x: Int): Int = 3 }\n")
+        here = {s.kind: s.stable_id for s in _symbols(tmp_path / "h", self.SOURCE) if s.name in ("Lone", "Lone.m")}
+        assert here["method"] == next(s.stable_id for s in alone if s.name == "Lone.m")
+        assert next(s.stable_id for s in paired if s.name == "Lone.m") != here["method"]
+        assert next(s.stable_id for s in paired if s.kind == "object") == next(
+            s.stable_id for s in alone if s.kind == "object")

@@ -1496,6 +1496,28 @@ def _scala_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     return name if text in ("", "()") else name + text
 
 
+#: The word a companion object's label carries in the scope chain: the
+#: word Kotlin's companion members carry (``_kotlin_companion_word``).
+_SCALA_COMPANION_WORD: Final = "companion"
+
+#: The declarations an ``object`` of the same name is the companion of.
+_SCALA_COMPANION_OWNERS: Final = frozenset({"class_definition", "trait_definition", "enum_definition"})
+
+
+def _scala_is_companion(node: "tree_sitter.Node", name: str, source: bytes) -> bool:
+    """Whether the ``object`` ``name`` is a companion: a class, trait or enum
+    of the same name is declared in the same scope (Scala reference,
+    "Companion objects": same name, same source file, same scope), so the
+    two are siblings in one body."""
+    parent = node.parent
+    return parent is not None and any(
+        sibling.type in _SCALA_COMPANION_OWNERS
+        and (ident := find_child_by_type(sibling, "identifier")) is not None
+        and node_text(ident, source) == name
+        for sibling in parent.children
+    )
+
+
 def _scala_scope(
     node: "tree_sitter.Node", source: bytes, *, names_only: bool = False,
 ) -> list[str]:
@@ -1510,6 +1532,11 @@ def _scala_scope(
     ancestor (the rest of the file is its sibling) and applies to the whole
     file, which the file anchor already identifies, so it is not in the chain;
     a block package can repeat within a file, so it is.
+
+    A companion ``object A`` of a ``class A`` / ``trait A`` / ``enum A``
+    in the same scope is labelled ``companion A`` (scheme v21, WI-zopan; the
+    word Kotlin's companion members carry): until then the two shared the
+    label ``A``, so ``def m(x: Int)`` in both tied.
 
     A ``def`` is labelled by :func:`_scala_callable_label` (name and hashed
     signature) and a ``val`` / ``var`` by its keyword and name (``val p``):
@@ -1535,7 +1562,12 @@ def _scala_scope(
             return f"{keyword} {node_text(name_node, source)}" if name_node is not None else None
         if n.type in _SCALA_SCOPE_NODES:
             name_node = find_child_by_type(n, "identifier")
-            return node_text(name_node, source) if name_node is not None else None
+            if name_node is None:
+                return None
+            name = node_text(name_node, source)
+            if not names_only and n.type == "object_definition" and _scala_is_companion(n, name, source):
+                return f"{_SCALA_COMPANION_WORD} {name}"
+            return name
         if n.type == "package_clause" and find_child_by_type(n, "template_body") is not None:
             pkg = find_child_by_type(n, "package_identifier")
             return node_text(pkg, source) if pkg is not None else None
