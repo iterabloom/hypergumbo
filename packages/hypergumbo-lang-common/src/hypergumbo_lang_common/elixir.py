@@ -273,9 +273,18 @@ PHOENIX_HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "option
 # When a module does `use GenServer`, these callbacks may be implemented.
 # The framework invokes them; without edges they appear as orphans.
 BEHAVIOUR_CALLBACKS: dict[str, list[str]] = {
+    # The callbacks of the Elixir v1.20.5 ``GenServer`` page
+    # (elixir.hexdocs.pm, checked on 2026-11-30, WI-dolut): ``code_change/3``,
+    # ``format_status/1`` (and the deprecated ``format_status/2``; the row is
+    # by name, so it roots both), ``handle_call/3``, ``handle_cast/2``,
+    # ``handle_continue/2``, ``handle_info/2``, ``init/1``, ``terminate/2``.
+    # The ``Supervisor``, ``Agent`` and ``Task`` rows were checked against
+    # their pages the same day (``init/1`` is Supervisor's one callback;
+    # Agent and Task have none). The library rows below them were not.
     "GenServer": [
         "init", "handle_call", "handle_cast", "handle_info",
-        "terminate", "code_change", "handle_continue", "start_link",
+        "terminate", "code_change", "handle_continue", "format_status",
+        "start_link",
     ],
     # ``start_link/1``: what the ``child_spec/1`` each of these ``use``s
     # injects calls when a supervisor starts the module. Agent has no other
@@ -377,50 +386,75 @@ _CALLBACKS_KEY = "__callbacks__"
 #: ``-callback`` symbols and the BEAM behaviour bridge linker reads.
 _ARITY_KEY = "arity"
 
-# Elixir Kernel and stdlib functions that are auto-imported into every
-# module.  Bare calls to these names (e.g., ``inspect(data)``) should
-# NOT resolve to project-defined functions with the same name in other
-# modules — they are almost always Kernel/stdlib calls.
-#
-# Local definitions shadow Kernel, so local_symbols_multi matches are
-# still allowed.  Only the cross-file (global_multi / resolver)
-# fallback is gated.
 #: Kernel and Kernel.SpecialForms names: available bare with NO ``import``
 #: directive at all. Membership here is precisely the statement "this is NOT
 #: the imported module's function", so a bare call to one of these must never
-#: be attributed to a module the file happens to import (WI-jozap).
+#: be attributed to a module the file happens to import (WI-jozap). A bare
+#: call of one that the ENCLOSING module does not define makes no stub (the
+#: enclosing module's own definition is bound first, ``_ElixirCalls.bare``),
+#: unless an ``import ..., only:`` list names it. Whether a local definition
+#: shadows a Kernel name or conflicts with it is not stated on the pages read;
+#: the analyzer binds the local one.
+#:
+#: Taken from the Elixir v1.20.5 reference, elixir.hexdocs.pm, the pages
+#: ``Kernel`` ("You can invoke Kernel functions and macros anywhere in Elixir
+#: code without the use of the Kernel. prefix") and ``Kernel.SpecialForms``
+#: (checked against both on 2026-11-30, WI-dolut); NOT from any repository.
+#: Every name below is on one of the two pages. Left out though the pages
+#: carry them: the Kernel names that call no function (``destructure``,
+#: ``var!``, ``alias!``, the control and definition macros), which are in
+#: ``_ELIXIR_LANGUAGE_FORMS``; the operators and the forms the grammar does
+#: not parse as a bare call (``__MODULE__``, ``__ENV__``, ``fn``, ``%``,
+#: ``&``, ...). An ``import Kernel, except: [...]`` is not read: a listed name
+#: stays screened under it.
 _ELIXIR_KERNEL_AUTO_IMPORTS: frozenset[str] = frozenset({
-    # Kernel — auto-imported, always available bare
+    # Kernel (functions, macros and guards)
     "inspect", "to_string", "to_charlist", "is_atom", "is_binary",
     "is_bitstring", "is_boolean", "is_float", "is_function",
     "is_integer", "is_list", "is_map", "is_map_key", "is_nil",
     "is_number", "is_pid", "is_port", "is_reference", "is_tuple",
-    "is_struct", "is_exception", "abs", "ceil", "floor", "round",
+    "is_struct", "is_exception", "is_non_struct_map", "abs", "ceil",
+    "floor", "round",
     "trunc", "div", "rem", "max", "min", "hd", "tl", "length",
     "elem", "put_elem", "tuple_size", "map_size", "bit_size",
-    "byte_size", "node", "self", "send", "spawn", "spawn_link",
+    "byte_size", "binary_part", "binary_slice", "node", "self", "send",
+    "spawn", "spawn_link",
     "spawn_monitor", "exit", "throw", "raise", "reraise",
     "apply", "function_exported?", "macro_exported?",
     "struct", "struct!", "update_in", "put_in", "get_in",
-    "get_and_update_in", "pop_in", "match?", "dbg",
-    # Kernel.SpecialForms — technically macros but called bare
-    "import", "require", "alias", "use",
+    "get_and_update_in", "pop_in", "match?", "dbg", "make_ref",
+    "to_timeout", "tap", "then",
+    "sigil_C", "sigil_c", "sigil_D", "sigil_N", "sigil_r", "sigil_S",
+    "sigil_s", "sigil_T", "sigil_U", "sigil_W", "sigil_w",
+    # Kernel.use/1|2, a macro (it is not a special form)
+    "use",
+    # Kernel.SpecialForms: alias/2, import/2, require/2
+    "import", "require", "alias",
 })
 
 #: Bare-callable names that DO come from an imported module, mapped to the
 #: module that exports them (WI-jozap). Keyed by name because the name is
 #: what a bare call site gives us, and a dict lookup is deterministic where
-#: ``next(iter(<set>))`` is not.
+#: ``next(iter(<set>))`` is not. The IO, Enum and String rows were checked
+#: against the Elixir v1.20.5 pages ``IO``, ``Enum`` and ``String``
+#: (elixir.hexdocs.pm, 2026-11-30, WI-dolut): each name is a function of the
+#: module it maps to. The table holds ONE owner per name, and two of the names
+#: are documented in two of these modules: ``split`` (``String.split/1|2|3``,
+#: ``Enum.split/2``) and ``count`` (``Enum.count/1|2``, ``String.count/2``).
+#: With only the other owner imported, the call names no module. The Logger
+#: rows are not checked: Logger's page is served from another host
+#: (logger.hexdocs.pm), which was not read.
 _ELIXIR_IMPORTABLE_BARE_FUNCTIONS: dict[str, str] = {
     # IO
     "puts": "IO", "write": "IO", "gets": "IO",
-    # Enum
+    # Enum (``join/1|2`` is Enum's; the String page has no ``join``)
     "map": "Enum", "filter": "Enum", "reduce": "Enum", "each": "Enum",
     "sort": "Enum", "flat_map": "Enum", "find": "Enum", "reject": "Enum",
     "any?": "Enum", "all?": "Enum", "count": "Enum", "zip": "Enum",
     "uniq": "Enum", "chunk_every": "Enum", "group_by": "Enum", "into": "Enum",
+    "join": "Enum",
     # String
-    "split": "String", "join": "String", "trim": "String",
+    "split": "String", "trim": "String",
     "replace": "String", "starts_with?": "String", "ends_with?": "String",
     "contains?": "String", "downcase": "String", "upcase": "String",
     # Logger
@@ -428,7 +462,7 @@ _ELIXIR_IMPORTABLE_BARE_FUNCTIONS: dict[str, str] = {
 }
 
 #: The union the rest of this module consults to decide "is this a bare call a
-#: project function could own?". Unchanged in membership; only split above.
+#: project function could own?".
 _ELIXIR_STDLIB_FUNCTIONS: frozenset[str] = (
     _ELIXIR_KERNEL_AUTO_IMPORTS | frozenset(_ELIXIR_IMPORTABLE_BARE_FUNCTIONS)
 )
@@ -668,8 +702,14 @@ def _extract_import_only_bindings(
         (several directives in one file)  -> first in DOCUMENT order wins
 
     First-wins is a deliberate choice of a DETERMINISTIC rule over a
-    set-arbitrary one; two directives importing the same name is a compile
-    error in Elixir, so the case is not expected to arise in valid source.
+    set-arbitrary one. Two directives importing the same name are valid
+    source: the Elixir v1.20.5 pages on ``import`` (``Kernel.SpecialForms``,
+    entry ``import/2``, and the guide ``alias-require-and-import``) say the
+    error is lazy and per arity ("an error is only emitted if an ambiguous
+    call to foo/1 is actually made"), and that importing the same module
+    again erases its previous import. Neither the arity nor the
+    erasure is read here, so on such source the first module may be the
+    wrong one.
     """
     bindings: dict[str, str] = {}
     for directive in _import_directives(tree.root_node, source):
@@ -3111,17 +3151,35 @@ def _extract_symbols_from_tree(
 
 
 #: Language constructs that the grammar parses as a bare call and that call
-#: no function: the special forms of ``Kernel.SpecialForms`` and the control
-#: and definition macros of ``Kernel`` (hexdocs.pm/elixir, the pages
-#: ``Kernel.SpecialForms`` and ``Kernel``; written from memory of those pages,
-#: not checked against them here). Like ``_ELIXIR_KERNEL_AUTO_IMPORTS``, a bare
-#: call to one of them that the enclosing module does not define makes no
-#: stub: nothing in a repository can be what it names.
+#: no function: special forms of ``Kernel.SpecialForms`` and macros and
+#: guards of ``Kernel``. Taken from the Elixir v1.20.5 reference,
+#: elixir.hexdocs.pm, the pages ``Kernel.SpecialForms`` and ``Kernel``
+#: (checked against both on 2026-11-30, WI-dolut); every name below is on one
+#: of them. Like ``_ELIXIR_KERNEL_AUTO_IMPORTS``, a bare call to one of them
+#: that the enclosing module does not define makes no stub, and here even an
+#: ``import ..., only:`` list naming it does not make one.
+#:
+#: What the pages say each one is, where the claim above is loose:
+#: ``and``, ``or``, ``in`` are guard macros written as operators; ``not/1`` is
+#: a guard FUNCTION (no "(macro)" note), screened here as an operator;
+#: ``binding/0|1`` is a macro that returns the caller's binding (neither
+#: control nor definition); ``unless/2`` is deprecated in v1.20.5 ("Use
+#: if/2 instead") and still valid. Four do NOT fit "call no function", and are
+#: kept here as they were (what the analyzer should emit for them is a
+#: separate question): ``super/1`` calls the overridden function
+#: (``defoverridable/1``); ``defdelegate/2`` defines a public function that
+#: delegates to another module; ``defguard/1`` and ``defguardp/1`` define a
+#: guard macro (public, private). The analyzer makes no symbol for the
+#: last three, and the head inside each (``is_even(x)`` of
+#: ``defguard is_even(x) when ...``) goes out as a bare call of its name.
 _ELIXIR_LANGUAGE_FORMS: frozenset[str] = frozenset({
     "case", "cond", "for", "receive", "try", "with", "quote", "unquote",
     "unquote_splicing", "super", "__block__", "__aliases__",
     "if", "unless", "and", "or", "not", "in", "defstruct", "defexception",
     "defdelegate", "defguard", "defguardp", "defoverridable", "binding",
+    # Kernel macros: destructure/2 (a match), var!/1|2 and alias!/1 (hygiene
+    # in a quote)
+    "destructure", "var!", "alias!",
 })
 
 
