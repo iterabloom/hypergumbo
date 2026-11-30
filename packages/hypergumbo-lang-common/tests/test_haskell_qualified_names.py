@@ -105,8 +105,9 @@ def test_a_module_named_like_a_declaration_gains_no_contains_edge(
     """The containment linker reads a qualified name's prefix as an owner in
     the same file whose own qualified name is that prefix (or absent). For
     Haskell the prefix is the MODULE. A class named like its module, and an
-    instance whose applied type leaves it named by its class alone, carry
-    ``<Module>.<name>`` too, so neither may be taken for the module."""
+    instance of a class named like its module (``Pretty (Maybe a)``; named by
+    the class alone before stable-id scheme v21), carry ``<Module>.<name>``
+    too, so neither may be taken for the module."""
     from hypergumbo_core.linkers.containment import link_containment
     from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -127,7 +128,7 @@ def test_a_module_named_like_a_declaration_gains_no_contains_edge(
     )
     result = analyze_haskell(tmp_path)
     by_id = {s.id: s for s in result.symbols}
-    assert {by_id[i].name for i in by_id if by_id[i].kind == "instance"} == {"Pretty"}
+    assert {by_id[i].name for i in by_id if by_id[i].kind == "instance"} == {"Pretty (Maybe a)"}
     linked = link_containment(LinkerContext(
         repo_root=tmp_path, symbols=list(result.symbols), edges=list(result.edges),
     ))

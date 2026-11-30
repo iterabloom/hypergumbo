@@ -75,26 +75,3 @@ def test_deriving_instance_implements_its_class(tmp_path: Path) -> None:
     # Control: the ordinary instance's edge.
     assert ("Yesod Foo", "Yesod") in implements
     assert ("Yesod N", "Yesod") in implements
-
-
-def test_applied_deriving_instance_never_displaces_an_instance(
-    tmp_path: Path,
-) -> None:
-    # A deriving instance whose type is applied would be named by its class
-    # alone, the name an applied ``instance`` below it already holds: it must
-    # not take that name (and drop the instance) before the instance's name
-    # carries its type.
-    source = """\
-module Foo where
-
-import Cls
-
-data App a = App a
-
-deriving instance Yesod (App Int)
-
-instance Yesod (App a) where
-  ymethod _ = 1
-"""
-    instances = [s for s in _symbols(tmp_path, source) if s.kind == "instance"]
-    assert [(s.name, s.span.start_line) for s in instances] == [("Yesod", 9)]
