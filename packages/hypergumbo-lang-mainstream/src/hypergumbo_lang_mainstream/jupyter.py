@@ -28,8 +28,11 @@ A function's ``stable_id`` is the Python producer's formula,
 name-convention visibility, anchored on the notebook file, with the enclosing
 classes and functions in the qualified name (``A.predict``,
 ``outer.helper``), each enclosing ``def`` labelled by its signature and
-decorators (``py.python_scope_labels``, since scheme v19: ``outer(x).helper``). So ``run(x)`` and its redefinition ``run(x, y)`` in a later
-cell hold two ids, and deleting an earlier cell moves no other function's id.
+decorators (``py.python_scope_labels``, since scheme v19: ``outer(x).helper``), and since
+v21 each ``if`` / ``else`` / ``try`` / ``except`` / ``finally`` arm by its
+keyword, as a module's (``arms=True``). So ``run(x)`` and its redefinition ``run(x, y)`` in a later
+cell hold two ids, the two ``def f`` of a ``try`` / ``except`` hold two, and
+deleting an earlier cell moves no other function's id.
 A redefinition with the SAME signature in the same scope is a same-scope tie,
 which the run's split pass numbers (ADR-0035 §1). A class takes the Python
 class formula (``py._compute_stable_id``) over the same chain.
@@ -245,8 +248,10 @@ def _analyze_notebook_file(
     def scope_chain(node: ast.AST) -> list[str]:
         """Enclosing classes and functions, outermost first, each ``def``
         labelled by its signature and decorators (py.py's
-        ``python_scope_labels``, WI-finam)."""
-        return python_scope_labels(node, parents)
+        ``python_scope_labels``, WI-finam), and each branch arm by its
+        keyword, as py.py's stable ids read it (``arms=True``, decision C1,
+        WI-vijov)."""
+        return python_scope_labels(node, parents, arms=True)
 
     # WI-palus: each annotation a stable id hashes is written through the
     # notebook's imports, as py.py writes a module's.

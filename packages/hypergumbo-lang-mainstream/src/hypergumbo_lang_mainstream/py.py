@@ -3067,7 +3067,7 @@ def python_scope_labels(
     and the name registries carry is unchanged. Used by ``py.py`` and
     ``jupyter.py``.
 
-    ``arms`` (``py.py``'s stable ids, scheme v21): each branch arm between
+    ``arms`` (the stable ids of ``py.py`` and ``jupyter.py``, scheme v21): each branch arm between
     two scopes is a label too, by its keyword (:func:`_branch_arm_label`),
     so the two ``def f`` of a ``try`` / ``except`` or of an ``if`` /
     ``else`` no longer tie (decision C1, WI-vijov). Two arms of one keyword
