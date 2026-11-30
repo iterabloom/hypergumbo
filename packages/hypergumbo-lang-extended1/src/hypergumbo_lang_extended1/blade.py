@@ -21,7 +21,8 @@ Regex-based extraction (no tree-sitter grammar available on PyPI):
    quoted strings (:func:`_arguments`), and tracking the block sections
    and components open around each directive
 4. Extract @section('name'), @component and @yield directives as symbols
-5. Extract @extends and the include directives as edges
+5. Extract @extends, the include directives and ``<x-...>`` component
+   tags as edges
 
 Symbols Extracted
 -----------------
@@ -54,6 +55,17 @@ Edges Extracted
   ``template`` and ``ref_construct`` as Twig's ``include``. A view named by
   an expression emits nothing. An include is no symbol and opens no scope,
   so it moves no stable id.
+- **imports**: one per component tag ``<x-name>`` (WI-tadam), the edge a
+  Vue, Svelte or Astro component tag emits: ``src`` the blade file, meta
+  ``component_name`` (the tag, ``x-alert``) and ``source_path``. ``dst`` is
+  the component's class (``app/View/Components/<Studly segments>.php``),
+  else its anonymous view (``resources/views/components/<path>.blade.php``,
+  then ``.../<path>/index.blade.php``), when that file is in the tree (the
+  edge is then resolved), else the dangling id
+  ``blade:component:<name>:0-0:<name>:component`` (a package component,
+  ``<x-mail::message>``, always). ``<x-slot>`` / ``<x-slot:name>`` (a slot
+  of the enclosing component) and ``<x-dynamic-component>`` (named by an
+  expression) emit nothing. A tag is no symbol and opens no scope.
 
 Why This Design
 ---------------
@@ -195,6 +207,12 @@ _INCLUDES = {"include": (0,), "includeIf": (0,), "includeWhen": (1,),
 #: Where Laravel looks a view up by its dotted name (the
 #: ``view_template_laravel`` linker probes the same root).
 _VIEWS_ROOT = "resources/views"
+#: A component tag, ``<x-name`` (the Blade page's "Components"): the name
+#: is what follows ``x-``, letters, digits and ``_ - . :`` (``forms.input``,
+#: ``mail::message``)
+_COMPONENT_TAG_RE = re.compile(r"<x-([\w\-.:]+)")
+#: Where Laravel looks for a component's class, by its name's segments
+_COMPONENT_CLASS_ROOT = "app/View/Components"
 #: Every directive the tables give a meaning
 _KNOWN = frozenset(_NAMED | _FLOW_OPENS.keys() | _FLOW_ARMS.keys() | _CLOSES.keys())
 
@@ -375,6 +393,49 @@ def _view_dst(name: str, blade_file: Path, rel_path: str) -> NodeId:
     return NodeId(found) if found is not None else _template_stand_in(name)
 
 
+def _component_tags(content: str) -> Iterator[tuple[str, int]]:
+    """``(name, start)`` of each component tag outside the uncompiled
+    regions, in source order. A slot of the enclosing component
+    (``<x-slot name="t">``, ``<x-slot:t>``) is no component, and the
+    dynamic component's name is an expression (``:component="$c"``)."""
+    regions = _uncompiled(content)
+    starts = [start for start, _ in regions]
+    for m in _COMPONENT_TAG_RE.finditer(content):
+        index = bisect.bisect_right(starts, m.start()) - 1
+        if index >= 0 and m.start() < regions[index][1]:
+            continue
+        name = m.group(1)
+        if name.partition(":")[0] == "slot" or name == "dynamic-component":
+            continue
+        yield name, m.start()
+
+
+def _studly(segment: str) -> str:
+    """A name segment as Laravel spells its class: ``profile-card`` and
+    ``profile_card`` are ``ProfileCard``."""
+    return "".join(word[:1].upper() + word[1:] for word in re.split(r"[-_]", segment))
+
+
+def _component_dst(name: str, blade_file: Path, rel_path: str) -> tuple[NodeId, bool]:
+    """The node the component tag ``<x-name>`` ends on, and whether it is a
+    file of the tree. Laravel looks for the component's class first
+    (``app/View/Components/<Studly segments>.php``), then its anonymous view
+    (``resources/views/components/<name, dots as slashes>.blade.php``, then
+    ``.../index.blade.php``); when none is in the tree (a package's
+    ``mail::message``), a dangling component id, as a Vue or Svelte tag no
+    import names ends on."""
+    path = name.replace(".", "/")
+    for target in (
+        f"{_COMPONENT_CLASS_ROOT}/{'/'.join(map(_studly, name.split('.')))}.php",
+        f"{_VIEWS_ROOT}/components/{path}.blade.php",
+        f"{_VIEWS_ROOT}/components/{path}/index.blade.php",
+    ):
+        found = _tree_file_dst(blade_file, rel_path, target)
+        if found is not None:
+            return NodeId(found), True
+    return make_symbol_id("blade", f"component:{name}", 0, 0, name, "component"), False
+
+
 def _make_symbol_id(path: str, line: int, name: str, kind: str) -> NodeId:
     # Through the factory: a quoted name may hold ':' (Laravel's
     # ``package::view``), which the name slot folds to '.' so the id parses
@@ -506,5 +567,22 @@ def analyze_blade(
             ))
             if directive in ("section", "component"):
                 open_blocks.append((directive, name))
+
+        # A component tag is no symbol and opens no scope: one ``imports``
+        # edge per tag, the shape of a Vue, Svelte or Astro component tag
+        # (WI-tadam).
+        for name, start in _component_tags(content):
+            dst, in_tree = _component_dst(name, blade_file, rel_path)
+            edges.append(Edge.create(
+                src=make_file_id("blade", path_str),
+                dst=dst,
+                edge_type="imports",
+                line=bisect.bisect_right(line_starts, start),
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                evidence_type="import",
+                is_resolved=in_tree,
+                meta={"source_path": rel_path, "component_name": f"x-{name}"},
+            ))
 
     return AnalysisResult(symbols=symbols, edges=edges, usage_contexts=[], run=run)
