@@ -346,6 +346,14 @@ def normalize_rust_signature(
     method's text is unchanged), ``self: &mut Self`` (``&mut Self``),
     ``self: Self`` (``Self``), ``&'a self`` / ``&'a mut self`` as written.
     A ``'`` opens no string in Rust (``&'a str``), so only ``"`` does.
+
+    A parameter is ``pattern: Type``, and the shared rule takes the type
+    after its first ``:``; a pattern holding a ``:`` of its own (a struct
+    pattern binding a field to another name, ``Point { x: px, y }: Point``;
+    a path, ``foo::W(x): foo::W``) is first given the stand-in name ``_``
+    (:func:`_rust_pattern_stand_in`), so it hashes its type alone, as a
+    named parameter does. Through scheme v20 ``(Point { x: px, y }: Point)``
+    hashed ``(px, y }: Point)`` and renaming ``px`` moved the id (WI-dufoj).
     """
     from hypergumbo_core.analyze.base import (
         find_matching_paren,
@@ -357,10 +365,48 @@ def normalize_rust_signature(
         params = split_params_top_level(signature[1:close], quotes='"') if close > 0 else []
         receiver = _rust_canonical_receiver(params[0]) if params else None
         if receiver is not None:
-            signature = "(" + ", ".join([receiver, *params[1:]]) + signature[close:]
+            params = [receiver, *params[1:]]
+        patterns = [_rust_pattern_stand_in(p) for p in params]
+        if receiver is not None or patterns != params:
+            signature = "(" + ", ".join(patterns) + signature[close:]
     return normalize_signature_names_first(
         signature, type_params, return_sep="->", skip_self=True, quotes='"',
     )
+
+
+def _rust_type_separator(param: str) -> int:
+    """The index of the ``:`` between a parameter's pattern and its type:
+    the first outside brackets and strings that is not half of a ``::``, or
+    -1 (a receiver ``&self`` has none)."""
+    depth = 0
+    index = 0
+    while index < len(param):
+        ch = param[index]
+        if ch == '"':
+            close = param.find('"', index + 1)
+            index = len(param) if close < 0 else close + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ":" and depth == 0:
+            if param.startswith("::", index):
+                index += 2
+                continue
+            return index
+        index += 1
+    return -1
+
+
+def _rust_pattern_stand_in(param: str) -> str:
+    """``param`` with its pattern written ``_`` when the pattern holds a
+    ``:`` the shared names-first rule would cut at (WI-dufoj), else as
+    written, so every other parameter's text is unchanged."""
+    separator = _rust_type_separator(param)
+    if separator > 0 and ":" in param[:separator]:
+        return "_" + param[separator:]
+    return param
 
 
 #: A short receiver: ``self``, ``mut self``, ``&self``, ``&'a mut self``.
