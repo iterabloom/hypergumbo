@@ -53,7 +53,9 @@ ended; ``_directive_span`` starts every symbol (and the line of every edge)
 at the delimiter itself. Each symbol's stable_id (``make_doc_symbol_ids``)
 hashes the chain of ``block`` / ``macro`` / ``for`` / ``if`` directives open
 around it (``_Scopes``: the grammar keeps a directive's body as its siblings,
-so the walk tracks open and end tags itself), so the same ``{{ greet(user) }}`` in two
+so the walk tracks open and end tags itself; a block or macro by its name, a
+control-flow arm by its keyword alone: ``if``, ``elseif``, ``else``, ``for``),
+so the same ``{{ greet(user) }}`` in two
 blocks is two identities and deleting one moves nothing; two identical ones in
 one scope are a same-scope tie the per-file split pass orders (ADR-0035 §1).
 
@@ -82,6 +84,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
+from hypergumbo_lang_extended1.template_scopes import close_block
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -139,8 +142,13 @@ class _Scopes:
     The grammar does not nest a directive's body under it (``{% block a %}``,
     its content and ``{% endblock %}`` are siblings), so the walk keeps the
     chain itself: an opening tag pushes ``(kind, label)``, its end tag pops
-    back to the nearest open one of that kind (a stray end tag pops nothing).
-    ``elseif`` / ``else`` stay inside the ``if`` / ``for`` they continue.
+    back to the nearest open one of that kind (a stray end tag pops nothing;
+    ``template_scopes.close_block``, shared with Blade). A block or macro is
+    labelled by its declared name (``block content``, ``macro m``). A control-
+    flow arm is labelled by its keyword only, never its condition or loop
+    expression (since stable-id scheme v21, owner 2026-11-30, as Blade's):
+    ``if``, ``for``; ``elseif`` / ``else`` replace the label of the ``if``
+    (``else`` also of the ``for``) they continue (:meth:`arm`).
     """
 
     open: list[tuple[str, str]] = field(default_factory=list)
@@ -155,10 +163,14 @@ class _Scopes:
 
     def close(self, kind: str) -> None:
         """Close the innermost open directive of ``kind``."""
-        for index in range(len(self.open) - 1, -1, -1):
-            if self.open[index][0] == kind:
-                del self.open[index:]
-                return
+        close_block(self.open, (kind,))
+
+    def arm(self, kinds: tuple[str, ...], keyword: str) -> list[str] | None:
+        """Start the ``keyword`` arm of the innermost open directive of
+        ``kinds``; the chain that directive sits in, or None when none is
+        open (then nothing changes)."""
+        index = close_block(self.open, kinds, arm=keyword)
+        return None if index is None else [label for _, label in self.open[:index]]
 
 
 #: End tag -> the directive kind it closes.
@@ -396,7 +408,7 @@ def _extract_for_statement(
         meta={"loop_variable": loop_var, "iterable": iterable},
     )
     symbols_out.append(symbol)
-    scopes.push("for", name)
+    scopes.push("for", "for")
 
 
 def _extract_if_statement(
@@ -404,8 +416,11 @@ def _extract_if_statement(
     rel_path: str, symbols_out: list[Symbol], scopes: _Scopes,
 ) -> None:
     """Extract a conditional: ``if a`` and ``elseif b`` each yield one, named by
-    their own keyword, so ``elseif b`` stays distinguishable from ``if b``;
-    only ``if`` opens a scope. ``else`` tests nothing and yields none."""
+    their own keyword, so ``elseif b`` stays distinguishable from ``if b``,
+    and an ``elseif`` sits in the chain its ``if`` sits in. ``if`` opens a
+    scope labelled ``if``; ``elseif`` and ``else`` start an arm of it (an
+    ``else`` also of an open ``for``). ``else`` tests nothing and yields
+    none."""
     condition = ""
     keyword = ""
 
@@ -417,13 +432,17 @@ def _extract_if_statement(
             break
 
     if keyword == "else":
+        scopes.arm(("if", "for"), "else")
         return
+    # An ``elseif`` sits beside its ``if``, in the chain the ``if`` sits in.
+    scope = scopes.arm(("if",), "elseif") if keyword == "elseif" else None
     name = f"{keyword} {condition}"
     span = _directive_span(parent_node)
     # Both ids minted together by make_doc_symbol_ids (INV-dulah).
     symbol_id, stable_id = make_doc_symbol_ids(
         "twig", str(rel_path), "conditional", name,
-        span.start_line, span.end_line, scope=scopes.chain(),
+        span.start_line, span.end_line,
+        scope=scopes.chain() if scope is None else scope,
     )
 
     symbol = Symbol(
@@ -440,7 +459,7 @@ def _extract_if_statement(
     )
     symbols_out.append(symbol)
     if keyword == "if":
-        scopes.push("if", name)
+        scopes.push("if", "if")
 
 
 def _extract_statement(

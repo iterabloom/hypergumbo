@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/template_scopes.py
 """Tests for Blade template analyzer."""
 from pathlib import Path
 

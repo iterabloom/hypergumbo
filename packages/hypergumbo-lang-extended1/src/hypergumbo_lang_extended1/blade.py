@@ -94,6 +94,7 @@ from hypergumbo_core.analyze.base import AnalysisResult, make_file_id, make_symb
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.paths import to_relative_path
+from hypergumbo_lang_extended1.template_scopes import close_block
 
 PASS_ID = make_pass_id("blade")
 
@@ -237,18 +238,6 @@ def _flow(directive: str, args: list[str] | None) -> tuple[str, bool] | None:
     return None
 
 
-def _close(open_blocks: list[tuple[str, str | None]], kind: str, arm: str | None = None) -> None:
-    """End the innermost open block of ``kind`` and what it holds; with
-    ``arm``, keep that block open, labelled by the arm. Nothing happens
-    when no block of ``kind`` is open."""
-    for i in range(len(open_blocks) - 1, -1, -1):
-        if open_blocks[i][0] == kind:
-            del open_blocks[i if arm is None else i + 1:]
-            if arm is not None:
-                open_blocks[i] = (kind, arm)
-            return
-
-
 def _make_symbol_id(path: str, line: int, name: str, kind: str) -> NodeId:
     # Through the factory: a quoted name may hold ':' (Laravel's
     # ``package::view``), which the name slot folds to '.' so the id parses
@@ -292,14 +281,14 @@ def analyze_blade(
 
         for directive, args, start, end in _directives(content):
             if directive in _CLOSES:
-                _close(open_blocks, _CLOSES[directive])
+                close_block(open_blocks, (_CLOSES[directive],))
                 continue
             flow = _flow(directive, args)
             if flow is not None:
                 # A control-flow block is labelled by its arm's keyword
                 # only, never its condition (decision C1's rule).
                 if flow[1]:
-                    _close(open_blocks, flow[0], arm=f"@{directive}")
+                    close_block(open_blocks, (flow[0],), arm=f"@{directive}")
                 else:
                     open_blocks.append((flow[0], f"@{directive}"))
                 continue
