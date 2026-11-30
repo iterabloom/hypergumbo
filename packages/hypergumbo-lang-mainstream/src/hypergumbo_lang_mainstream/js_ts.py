@@ -5057,6 +5057,12 @@ _JSTS_NAMED_SCOPES: frozenset[str] = frozenset({
 _JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
     "function_declaration", "generator_function_declaration", "method_definition",
 })
+#: The label of a class ``static {}`` block (since v21, WI-dokos point 3): a
+#: text no name can spell, so its locals leave the class's other unlabelled
+#: holders (a class decorator's argument, the ``extends`` expression). A block
+#: has no name and the contract forbids an ordinal, so two identical blocks
+#: of one class still tie.
+JSTS_STATIC_BLOCK_LABEL = "static {}"
 #: Class fields: a field labels the scope of its initializer by its key, as
 #: a variable does (:func:`_jsts_bound_value_label`), ``static`` in front of
 #: a static field (since v21, WI-dokos point 2).
@@ -5143,10 +5149,13 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     front of a static field, so the callbacks of two field initializers no
     longer tie; a method's key is read whatever its form (a computed, string,
     numeric or private key), so its locals no longer tie with those of every
-    other such method (since v21, WI-dokos points 2 and 4).
+    other such method (since v21, WI-dokos points 2 and 4). A ``static {}``
+    block labels the chain ``static {}`` (:data:`JSTS_STATIC_BLOCK_LABEL`,
+    since v21, WI-dokos point 3).
 
-    Left tied: two callables of one name and one signature (``function
-    s(a)`` declared twice), two members with one key, objects assigned to
+    Left tied: two identical ``static {}`` blocks of one class, two
+    callables of one name and one signature (``function s(a)`` declared
+    twice), two members with one key, objects assigned to
     member expressions (``x.a = { m() {} }``).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
@@ -5154,6 +5163,8 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             member = (jsts_member_key(n, source) if n.type == "method_definition"
                       else _find_name_in_children(n, source))
             return None if member is None else _jsts_callable_label(member, n, source)
+        if n.type == "class_static_block":
+            return JSTS_STATIC_BLOCK_LABEL
         if n.type in _JSTS_FIELD_SCOPES:
             field = jsts_member_key(n, source)
             if field is None:
