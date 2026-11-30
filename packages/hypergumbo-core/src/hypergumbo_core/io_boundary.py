@@ -3998,9 +3998,11 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     boundary is a detection -- a row classified the call -- and is not
     I/O-unknown, even when the row is a community one into a dependency.
 
-    The module is the dst id's path slot (:func:`ir.symbol_path_slot`), the
-    same slot ``verify_claims``' uncatalogued-module gate names, so the two
-    commands list one call under one spelling. Grouped under
+    The module is the one the call edge stated (``IoChain.io_module``: its
+    ``dst_ref``, else the dst id's path slot, :func:`ir.symbol_path_slot`), the
+    module ``verify_claims``' uncatalogued-module gate names, so the two
+    commands list one call under one spelling. A C / C++ call's headers are on
+    its edge, not in its external node's id (INV-mujov, ruling C4). Grouped under
     ``third_party`` (an untraced dependency), ``stdlib`` (a runtime module the
     catalogue has not enumerated) and ``unknown`` (no stdlib enumeration for
     the language: either one). Every key is present, lists sorted.
@@ -4011,7 +4013,7 @@ def untraced_modules(chains: Iterable["IoChain"]) -> dict[str, list[str]]:
     for chain in chains:
         if chain.boundary != "external_potential":
             continue
-        module = symbol_path_slot(chain.io_edge_dst)
+        module = chain.io_module or symbol_path_slot(chain.io_edge_dst)
         if not module:  # pragma: no cover - the bucket requires a named module (F3 Filter 1)
             continue
         key = chain.dst_ecosystem if chain.dst_ecosystem in groups else ECOSYSTEM_UNKNOWN
@@ -4054,6 +4056,12 @@ class IoChain:
             ``external_potential`` chain ``"third_party"`` is what makes the
             call an UNTRACED DEPENDENCY -- its source was not analysed, so its
             I/O is unknown rather than absent (WI-pogar, ADR-0016 §7).
+        io_module: The module the call EDGE stated for its target
+            (``dst_ref.module_path``, else the dst id's path slot) on an
+            ``external_potential`` chain; ``""`` on the others. Not serialized:
+            ``primitive`` already spells it. Kept because the dst id no longer
+            does for a C / C++ call, whose external node is keyed by (language,
+            name) while its headers stay on the edge (INV-mujov, ruling C4).
     """
 
     boundary: str  # axis: io-boundary
@@ -4066,6 +4074,7 @@ class IoChain:
     dst_external_boundary: bool = False
     dst_classification_unreliable: bool = False
     dst_ecosystem: Optional[str] = None  # axis: bounded-enum — "stdlib" / "third_party" / None, the ADR-0041 §3 ecosystem vocabulary (see docstring)
+    io_module: str = ""  # axis: module-key
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-friendly dict including high-risk flag."""
@@ -4424,6 +4433,7 @@ def _compute_external_potential(
             dst_external_boundary=True,
             dst_classification_unreliable=(catalog.status == "in_progress"),
             dst_ecosystem=dst_meta.get("ecosystem"),
+            io_module=module_hint,
         )
         chains.append(chain)
     return chains

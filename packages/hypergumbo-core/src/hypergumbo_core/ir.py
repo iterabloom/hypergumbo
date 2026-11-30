@@ -2009,7 +2009,9 @@ def _canonical_external_stable_id(
 
     Identity is a function of the dedupe key ``(language, path, name)``
     (``path`` is the dangling id's path slot for every kind, file-id
-    pseudo-ids included; see :func:`_dedupe_key`). Per ADR-0036
+    pseudo-ids included; see :func:`_dedupe_key`), except that a C / C++
+    external reached only by calls has ``path`` ``external``: its slot named
+    the call site's headers, not the target (INV-mujov, ruling C4). Per ADR-0036
     Ruling 2 the kind slot is uniformly ``external_symbol`` and does not
     participate in boundary identity. Two runs against equivalent code produce
     the same stable_id for the same logical boundary.
@@ -2186,6 +2188,60 @@ def stated_module_of(edge: "Edge") -> Optional["ExternalRef"]:
     return ref
 
 
+def target_module_slot(dst: str, dst_ref: Any = None) -> str:
+    """THE read of the module an edge names for its target: ``dst_ref`` first.
+
+    ``dst_ref`` is the edge's own structured target (ADR-0037), an
+    :class:`ExternalRef` or its serialized dict; the dst id's path slot
+    (:func:`symbol_path_slot`) answers only when the ref is absent or states
+    no module. The two agreed on every edge measured before ruling C4 (42
+    maps, about 230,000 edges with a ref, 2026-11-29), so preferring the ref
+    moves no answer there.
+
+    They part on purpose for a C / C++ call (INV-mujov, ruling C4): the
+    external node is keyed by (language, name), so its id says ``external``,
+    while each edge's ref keeps the headers ITS file can see. A reader of the
+    id would take every such call for one with no module.
+    """
+    if isinstance(dst_ref, ExternalRef):
+        module = dst_ref.module_path
+    elif isinstance(dst_ref, dict):
+        module = dst_ref.get("module_path")
+    else:
+        module = None
+    if isinstance(module, str) and module:
+        return module
+    return symbol_path_slot(dst)
+
+
+#: The languages whose unresolved CALL names its call site's candidate homes in
+#: the module slot, not its target's (INV-mujov, ruling C4): c.py and cpp.py
+#: stamp every header the calling file can see (the module-key axis's
+#: ``disjunction`` notion). CUDA writes the ``external`` sentinel and objc a
+#: receiver class, which name the target.
+_CALL_SITE_HOME_LANGUAGES: Final[frozenset[str]] = frozenset({"c", "cpp"})
+
+#: The module slot of a stand-in whose module is not known (ADR-0037), the
+#: value ``make_unresolved_edge`` writes and ``edge_target.UNKNOWN_MODULE``
+#: names (that module imports this one, so the value is restated here).
+_EXTERNAL_MODULE_SENTINEL: Final[str] = "external"
+
+
+def _names_call_site_homes(edge: "Edge") -> bool:
+    """Does *edge*'s module slot describe its CALL SITE rather than its target?
+
+    True for a call-family edge (``calls`` / ``instantiates``) whose dst is a
+    C or C++ id. Its module is "any header this file can see", so it is
+    evidence about the call, carried on ``dst_ref``, and no part of which
+    external the call reaches. An ``imports`` edge names the header itself and
+    a ``module_attr_ref`` its namespace: those slots ARE the target.
+    """
+    return (
+        edge.edge_type in call_family_edge_types()
+        and edge.dst.split(":", 1)[0] in _CALL_SITE_HOME_LANGUAGES
+    )
+
+
 def _extract_path_slot(symbol_id: str) -> Optional[str]:
     """Extract the ``path`` slot, or ``None`` for a malformed id.
 
@@ -2302,6 +2358,14 @@ def create_boundary_nodes(
       same exported name (e.g. ``urllib.request.urlopen`` vs
       ``urllib.parse.urlopen``) stay distinct boundaries. Only ids
       sharing one ``(language, path, name)`` merge.
+    * **A C / C++ call's headers are not its target's identity** (INV-mujov,
+      ruling C4). c.py and cpp.py write every header the calling file can see
+      into an unresolved call's module slot, so that slot describes the CALL
+      SITE. An external reached only by C / C++ ``calls`` / ``instantiates``
+      edges (:func:`_names_call_site_homes`) is keyed with the ``external``
+      sentinel, one node per (language, name); each edge keeps its headers on
+      ``dst_ref``, where :func:`target_module_slot` reads them. Imports and
+      namespace attribute references name the target and keep their path.
 
     Every boundary node is tier 3 (ADR-0041 §1/§2); the manifest's
     direct/transitive/undeclared relationship is stamped as
@@ -2351,11 +2415,19 @@ def create_boundary_nodes(
     # with ``name=''``, and every such selector in the run would collapse onto
     # that one node (INV-divuf, WI-nakut).
     dangling_callee_names: Dict[str, str] = {}
+    # INV-mujov, ruling C4: a dst reached ONLY by edges whose module slot names
+    # the call site's headers is keyed by (language, name); one reference that
+    # states the module as the target's (an import, a namespace attribute)
+    # keeps it in the key.
+    call_site_home_dsts: set[str] = set()
+    target_module_dsts: set[str] = set()
     for edge in edges:
         if edge.src not in symbol_ids:
             dangling_ids.add(edge.src)
         if edge.dst not in symbol_ids:
             dangling_ids.add(edge.dst)
+            (call_site_home_dsts if _names_call_site_homes(edge)
+             else target_module_dsts).add(edge.dst)
             if edge.dst_ref is not None:
                 # First writer wins — multiple edges can share a dst id
                 # but the ref is identity, so any consistent ref is fine.
@@ -2398,6 +2470,9 @@ def create_boundary_nodes(
             lossless = dangling_callee_names.get(dangling_id)
             if lossless:
                 name = lossless
+        if dangling_id in call_site_home_dsts and dangling_id not in target_module_dsts:
+            # The headers stay on each edge's dst_ref; the node is the name's.
+            path = _EXTERNAL_MODULE_SENTINEL
         key = _dedupe_key(language, path, name, kind)
         groups.setdefault(key, []).append(dangling_id)
         group_names.setdefault(key, set()).add(
@@ -2560,13 +2635,22 @@ def apply_external_id_remap(
     collapse therefore unions call sites the same way it unions referring
     paths; without that, whichever edge loses takes its call sites with it.
 
+    A C / C++ CALL FOLDS ONLY INTO ONE THAT STATED THE SAME MODULE (INV-mujov,
+    ruling C4). Its external node is keyed by (language, name), so
+    ``close(fd)`` under ``<unistd.h>`` and ``msg.close()`` from one caller now
+    reach one node; folded, one site's headers, ``call_construct`` and
+    ``superseded_by`` would stand for both, by encounter order. They stay two
+    edges, each with its own ``dst_ref``, as they were on two nodes, and share
+    one ``edge_key``. Measured on 2026-11-29: 6 such pairs on libzmq, 111 on
+    binaryen ``src``, 2 on zstd, 159 on rocksdb ``db``.
+
     Mutates edges in place. Returns the surviving edge list (subset of
     input).
     """
     if not id_remap:
         return edges
 
-    seen: Dict[str, Edge] = {}
+    seen: Dict[tuple[str, Optional[str]], Edge] = {}
     out: List[Edge] = []
     for edge in edges:
         new_src = id_remap.get(edge.src, edge.src)
@@ -2574,16 +2658,23 @@ def apply_external_id_remap(
         orig_src_path: Optional[str] = None
         if new_src != edge.src:
             orig_src_path = _extract_path_slot(edge.src)
+        # INV-mujov, ruling C4: a C / C++ call keeps the module it stated, read
+        # before the dst loses it, so two calls from one caller that stated
+        # different headers stay two edges on their one external node.
+        stated = (
+            target_module_slot(edge.dst, edge.dst_ref)
+            if _names_call_site_homes(edge) else None
+        )
         edge.src = new_src
         edge.dst = new_dst
         edge.edge_key = _compute_edge_key(new_src, new_dst, edge.edge_type)
 
-        kept = seen.get(edge.edge_key)
+        kept = seen.get((edge.edge_key, stated))
         if kept is None:
             if orig_src_path:
                 edge.meta = dict(edge.meta or {})
                 edge.meta["referring_paths"] = [orig_src_path]
-            seen[edge.edge_key] = edge
+            seen[(edge.edge_key, stated)] = edge
             out.append(edge)
             continue
 

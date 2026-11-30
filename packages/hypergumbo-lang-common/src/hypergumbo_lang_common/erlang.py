@@ -278,9 +278,7 @@ def _extract_erlang_signature(
         return "()"
 
     params: list[str] = []
-    for child in args.children:
-        if child.type in ("(", ")", ","):
-            continue
+    for child in _argument_nodes(args):
         # Extract the parameter text directly
         param_text = node_text(child, source).strip()
         if param_text:
@@ -674,13 +672,29 @@ _LOGGER_HRL_INCLUDE = re.compile(
 )
 
 
-def _arity_of(node: "tree_sitter.Node") -> int:
-    """Count the arguments of a function clause or a call.
+#: Children of an ``expr_args`` that are not arguments: its punctuation and a
+#: comment written between two arguments (the grammar puts it there).
+_NOT_ARGUMENTS = frozenset({"(", ")", ",", "comment"})
 
-    Both a ``function_clause`` and a local ``call`` carry their arguments in
-    an ``expr_args`` child, so one counter serves the declaration and the
-    call site -- which is what lets a call be matched to a declaration by
-    name AND arity, the way Erlang itself does.
+
+def _argument_nodes(args: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The arguments (or parameters) of an ``expr_args``, comments left out."""
+    return [c for c in args.children if c.type not in _NOT_ARGUMENTS]
+
+
+def _arity_of(node: "tree_sitter.Node") -> int:
+    """Count the arguments of a function clause, a callback or a call.
+
+    A ``function_clause``, a ``-callback``'s ``type_sig`` and a local
+    ``call`` carry their arguments in an ``expr_args`` child, so one counter
+    serves the declaration and the call site -- which is what lets a call be
+    matched to a declaration by name AND arity, the way Erlang itself does.
+
+    A comment between two arguments is a child of ``expr_args`` and is no
+    argument. Counting it (it was, on the declaration side, before stable-id
+    scheme v21) named ``f(A, % why\n B)`` ``f/3`` -- a name, so a stable-id
+    input -- and coalesced it with a real ``f/3`` written after it.
+    (history: WI-dirus part 7)
     """
     args = find_child_by_type(node, "expr_args")
     if args is None:  # pragma: no cover - defensive for malformed AST
@@ -688,23 +702,7 @@ def _arity_of(node: "tree_sitter.Node") -> int:
         # expr_args, even ``f()``, so only a malformed tree reaches this.
         # Same guard as _extract_erlang_signature.
         return 0
-    return sum(1 for c in args.children if c.type not in ("(", ")", ","))
-
-
-def _call_arity(node: "tree_sitter.Node") -> int:
-    """How many arguments a call writes: ``_arity_of`` without the comments.
-
-    A comment between two arguments is a child of ``expr_args`` and
-    ``_arity_of`` counts it (``add_to_includes( % why\n A, B)`` is read as
-    three arguments). The DECLARATION side keeps that count, because a
-    function's ``name/arity`` is its symbol's name and the stable id hashes
-    it; at a call site no id depends on it, and the call's exact key must be
-    the language's.
-    """
-    args = find_child_by_type(node, "expr_args")
-    if args is None:  # pragma: no cover - the grammar gives every call an expr_args
-        return 0
-    return sum(1 for c in args.children if c.type not in ("(", ")", ",", "comment"))
+    return len(_argument_nodes(args))
 
 
 def _get_enclosing_function_erlang(
@@ -797,7 +795,7 @@ class _ErlangCalls:
     def edge(self, node: "tree_sitter.Node", caller: Symbol) -> Optional[Edge]:
         """The edge (resolved, stub, or synthetic external) of the call ``node``."""
         line = node.start_point[0] + 1
-        count = _call_arity(node)
+        count = _arity_of(node)
         remote = find_child_by_type(node, "remote")
         if remote is None:
             atom = find_child_by_type(node, "atom")

@@ -234,3 +234,63 @@ def test_a_type_declared_in_a_parameter_list_is_no_local_of_the_function() -> No
     tags = [n for n in iter_tree(tree.root_node) if n.type == "struct_specifier"]
     assert [c_family_scope_chain(n, code.encode(), functions=True, signatures=True)
             for n in tags] == [[], ["f(struct P{ int a; }*)"]]
+
+
+def _parameter_lists(lang: str, code: str) -> dict[str, object]:
+    """Each function declarator's parameter list, by the declarator's name."""
+    tree = tlp.get_parser(lang).parse(code.encode())
+    found = {}
+    for node in iter_tree(tree.root_node):
+        if node.type == "function_declarator":
+            name = node.child_by_field_name("declarator")
+            params = next((c for c in node.children if c.type == "parameter_list"), None)
+            found.setdefault(_text(name), params)
+    return found
+
+
+#: zstd lib/compress/zstd_opt.c, cut down: three code-generating macro calls,
+#: then a macro whose body lists ``FN(d, 3)``, then a function.
+_ZSTD_SHAPE = r"""GEN(noDict)
+GEN(extDict)
+GEN(dictMatchState)
+
+#define ARRAY(d) \
+  { \
+    FN(d, 3), \
+    FN(d, 4) \
+  }
+
+static fn_t
+sel(int const d)
+{
+  fn_t const fns[2] = { ARRAY(noDict) };
+}
+"""
+
+
+def test_a_macro_argument_list_holds_a_literal() -> None:
+    """WI-virir form 3 / WI-nokuh: ``FN(dictMode, 3)`` and ``SMALL(t, 2, -2)``
+    read as declarators are argument lists (a literal stands where a parameter
+    must be); a real list, and one whose ERROR holds a name, are not."""
+    from hypergumbo_core.analyze.c_family import c_family_is_macro_argument_list
+    lists = _parameter_lists("c", _ZSTD_SHAPE)
+    lists.update(_parameter_lists("c", (
+        "void f(int a, char *s);\n"
+        "void g(void* RESTRICT acc, int n);\n"
+    )))
+    cuda = _parameter_lists("cuda", (
+        "void k() {\n"
+        "  if (a) {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, 1, 1, -2);\n"
+        "  } else if (b) {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, 2, 2, -2);\n"
+        "  } else {\n"
+        "    SMALL(scalar_t, index_t, unsigned int, -1, -1, -1);\n"
+        "  }\n"
+        "}\n"
+    ))
+    assert c_family_is_macro_argument_list(lists["FN"]) is True
+    assert c_family_is_macro_argument_list(cuda["SMALL"]) is True
+    assert c_family_is_macro_argument_list(lists["f"]) is False
+    assert c_family_is_macro_argument_list(lists["g"]) is False
+    assert c_family_is_macro_argument_list(None) is False

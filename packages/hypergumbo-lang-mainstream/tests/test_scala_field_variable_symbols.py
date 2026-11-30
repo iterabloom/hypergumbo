@@ -278,16 +278,18 @@ def test_given_body_val_emits_field(tmp_path: Path) -> None:
     assert any(s.kind == "instance" and s.name == "intOrd" for s in syms)
 
 
-def test_anonymous_given_emits_no_instance_owner(tmp_path: Path) -> None:
-    """An anonymous ``given Ord[Int] with ...`` (no name) emits no instance
-    owner — the fails-safe skip that mirrors _scala_property_scope dropping
-    anonymous-given members (never a wrong-named phantom owner)."""
+def test_anonymous_given_is_named_as_the_compiler_names_it(tmp_path: Path) -> None:
+    """An anonymous ``given Ord[Int] with ...`` is the instance the Scala 3
+    compiler names ``given_Ord_Int`` (WI-nugod; until then it was skipped).
+    Its members are still not fields: ``_scala_property_scope`` reads a
+    given's own name, and giving its members an owner label would move ids."""
     syms = _symbols(
         tmp_path,
         "given Ord[Int] with\n"
         "  val cached = 1\n",
     )
-    assert not any(s.kind == "instance" for s in syms)
+    assert [s.name for s in syms if s.kind == "instance"] == ["given_Ord_Int"]
+    assert not any(s.name.endswith("cached") for s in syms)
 
 
 def test_field_not_resolved_as_call_target(tmp_path: Path) -> None:

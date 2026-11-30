@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/template_scopes.py
 """Tests for Blade template analyzer."""
 from pathlib import Path
 
@@ -243,3 +244,165 @@ class TestIdParsesBack:
         assert edge.meta["template"] == "pkg::layouts.app"
         assert edge.dst.split(":")[-3:] == ["0-0", "pkg..layouts.app", "template"]
         assert symbol_name_slot(edge.dst) == "pkg..layouts.app"
+
+
+class TestControlFlowScopes:
+    """A conditional or loop directive opens a scope, labelled by the
+    keyword of its arm only, never its condition (WI-tadam; decision C1's
+    rule): ``@yield('x')`` in ``@if`` and in ``@else``, or a component in
+    a ``@foreach`` and outside it, tied."""
+
+    def test_if_else_and_foreach(self, tmp_path: Path) -> None:
+        (tmp_path / "t.blade.php").write_text(
+            "@if($a)\n@yield('x')\n@elseif($b)\n@yield('x')\n@else\n@yield('x')\n@endif\n"
+            "@foreach($xs as $x)\n@component('alert')\n@endcomponent\n@endforeach\n"
+            "@component('alert')\n@endcomponent\n@yield('x')\n")
+        result = analyze_blade(tmp_path)
+        assert _at(result, 2, "yield", "x").stable_id == _sid("yield", "x", ("@if",))
+        assert _at(result, 4, "yield", "x").stable_id == _sid("yield", "x", ("@elseif",))
+        assert _at(result, 6, "yield", "x").stable_id == _sid("yield", "x", ("@else",))
+        assert _at(result, 9, "component", "alert").stable_id == _sid(
+            "component", "alert", ("@foreach",))
+        # Control: outside every directive the chain is empty, as before.
+        assert _at(result, 12, "component", "alert").stable_id == _sid("component", "alert", ())
+        assert _at(result, 14, "yield", "x").stable_id == _sid("yield", "x", ())
+        assert len({s.stable_id for s in result.symbols}) == len(result.symbols) == 6
+
+    def test_the_condition_is_not_hashed(self, tmp_path: Path) -> None:
+        (tmp_path / "a.blade.php").write_text("@if($user->admin)\n@yield('x')\n@endif\n")
+        (tmp_path / "b.blade.php").write_text("@if ( $other )\n@yield('x')\n@endif\n")
+        result = analyze_blade(tmp_path)
+        by_path = {s.path.rsplit("/", 1)[-1]: s for s in result.symbols}
+        assert by_path["a.blade.php"].stable_id == _sid(
+            "yield", "x", ("@if",), path="a.blade.php")
+        assert by_path["b.blade.php"].stable_id == _sid(
+            "yield", "x", ("@if",), path="b.blade.php")
+
+    def test_nesting_with_sections_and_closers(self, tmp_path: Path) -> None:
+        (tmp_path / "t.blade.php").write_text(
+            "@section('content')\n"
+            "  @forelse($xs as $x)\n    @yield('row')\n  @empty\n    @yield('none')\n"
+            "  @endforelse\n"
+            "  @unless($a)\n    @yield('u')\n  @else\n    @yield('u')\n  @endunless\n"
+            "  @switch($t)\n    @case(1)\n      @yield('c')\n    @case(2)\n      @yield('c2')\n"
+            "    @default\n      @yield('d')\n  @endswitch\n"
+            "  @for($i = 0; $i < 3; $i++)\n    @while($w)\n      @yield('w')\n"
+            "    @endwhile\n    @yield('f')\n  @endfor\n"
+            "  @auth\n    @yield('in')\n  @elseauth('admin')\n    @yield('in')\n  @endauth\n"
+            "  @isset($x)\n    @empty($y)\n      @yield('e')\n    @endempty\n  @endisset\n"
+            "  @hasSection('nav')\n    @yield('nav')\n  @endif\n"
+            "  @yield('after')\n"
+            "@endsection\n")
+        result = analyze_blade(tmp_path)
+        c = ("content",)
+        expect = [
+            (3, "row", c + ("@forelse",)), (5, "none", c + ("@empty",)),
+            (8, "u", c + ("@unless",)), (10, "u", c + ("@else",)),
+            (14, "c", c + ("@case",)), (16, "c2", c + ("@case",)),
+            (18, "d", c + ("@default",)),
+            (22, "w", c + ("@for", "@while")), (24, "f", c + ("@for",)),
+            (27, "in", c + ("@auth",)), (29, "in", c + ("@elseauth",)),
+            (33, "e", c + ("@isset", "@empty")),
+            (37, "nav", c + ("@hasSection",)),
+            (39, "after", c),
+        ]
+        for line, name, scope in expect:
+            assert _at(result, line, "yield", name).stable_id == _sid("yield", name, scope), (
+                line, name)
+        assert _at(result, 1, "section", "content").stable_id == _sid("section", "content", ())
+
+    def test_a_section_closer_closes_what_it_holds(self, tmp_path: Path) -> None:
+        """A block closer pops back to its block, as before: an ``@if`` left
+        open inside a section ends with it; a stray ``@endif`` pops nothing;
+        an ``@if`` never closed scopes to the end of the file."""
+        (tmp_path / "t.blade.php").write_text(
+            "@section('a')\n  @if($x)\n@endsection\n@yield('out')\n@endif\n@yield('still_out')\n"
+            "@if($c)\n@foreach($a as $b)\n@else\n@yield('in_else')\n@endif\n"
+            "@foreach($a as $b)\n@yield('to_eof')\n")
+        result = analyze_blade(tmp_path)
+        # an arm ends what the previous arm left open
+        assert _at(result, 10, "yield", "in_else").stable_id == _sid(
+            "yield", "in_else", ("@else",))
+        assert _at(result, 4, "yield", "out").stable_id == _sid("yield", "out", ())
+        assert _at(result, 6, "yield", "still_out").stable_id == _sid("yield", "still_out", ())
+        assert _at(result, 13, "yield", "to_eof").stable_id == _sid(
+            "yield", "to_eof", ("@foreach",))
+
+    def test_not_directives(self, tmp_path: Path) -> None:
+        """An escaped ``@@if``, an ``@if`` in a comment or an e-mail address,
+        an ``@if(`` whose argument list never closes, and a word that only
+        starts like a directive (``@iffy``) open nothing."""
+        (tmp_path / "t.blade.php").write_text(
+            "@@if($a)\n{{-- @foreach($x as $y) --}}\nme@if.com\n@iffy\n@yield('a')\n"
+            "@if($unclosed\n@yield('b')\n")
+        result = analyze_blade(tmp_path)
+        assert _at(result, 5, "yield", "a").stable_id == _sid("yield", "a", ())
+        assert _at(result, 7, "yield", "b").stable_id == _sid("yield", "b", ())
+
+
+class TestDocumentedConditionalsAndOpaqueBlocks:
+    """Corrections from the Blade documentation check (laravel.com/docs 12.x
+    and 13.x, read 2026-11-30): ``@context`` / ``@endcontext`` and
+    ``@hasstack`` (closed by ``@endif``) are conditionals, and an unknown
+    paired directive (a ``Blade::if`` custom conditional, ``@push``) is an
+    opaque block that arms and closers inside it cannot reach past."""
+
+    def _sids(self, tmp_path: Path, text: str) -> dict[str, str]:
+        (tmp_path / "t.blade.php").write_text(text)
+        return {s.name: s.stable_id for s in analyze_blade(tmp_path).symbols}
+
+    def test_context_is_a_conditional(self, tmp_path: Path) -> None:
+        got = self._sids(tmp_path, "@context('canonical')\n@yield('c')\n@endcontext\n@yield('after')\n")
+        assert got == {"c": _sid("yield", "c", ("@context",)),
+                       "after": _sid("yield", "after", ())}
+
+    def test_hasstack_endif_does_not_close_the_outer_if(self, tmp_path: Path) -> None:
+        """``@hasstack`` was skipped while its ``@endif`` closed the
+        ENCLOSING ``@if``: ``x``, still inside that ``@if``, lost its label."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@hasstack('list')\n@yield('in')\n@endif\n@yield('x')\n@endif\n"
+            "@yield('out')\n")
+        assert got == {"in": _sid("yield", "in", ("@if", "@hasstack")),
+                       "x": _sid("yield", "x", ("@if",)),
+                       "out": _sid("yield", "out", ())}
+
+    def test_an_else_inside_a_custom_conditional_stays_inside(self, tmp_path: Path) -> None:
+        """``p``, ``q`` and ``r`` all carry exactly the outer ``@if`` label.
+        Stated limit: a custom conditional is not a scope (its name says
+        nothing a template can check), so ``p`` and ``q``, in its two arms,
+        are not told apart; before, the ``@else`` relabelled the outer
+        ``@if`` and ``q`` and ``r`` took ``@else``."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@disk('s')\n@yield('p')\n@else\n@yield('q')\n@enddisk\n"
+            "@yield('r')\n@else\n@yield('s')\n@endif\n")
+        assert {n: got[n] for n in ("p", "q", "r")} == {
+            n: _sid("yield", n, ("@if",)) for n in ("p", "q", "r")}
+        # Once ``@enddisk`` ends the opaque block, an arm reaches the ``@if``.
+        assert got["s"] == _sid("yield", "s", ("@else",))
+
+    def test_negated_custom_and_closers_inside_opaque_blocks(self, tmp_path: Path) -> None:
+        """``@unlessdisk ... @enddisk`` is opaque too; an ``@endif`` and an
+        ``@elsedisk`` inside it leave the outer ``@if`` alone; a known
+        conditional opened inside an opaque block works as anywhere."""
+        got = self._sids(
+            tmp_path,
+            "@if($a)\n@unlessdisk('l')\n@elsedisk('m')\n@endif\n@yield('u')\n@enddisk\n"
+            "@push('js')\n@if($b)\n@yield('in_push')\n@endif\n@endpush\n@yield('v')\n@endif\n")
+        assert got == {"u": _sid("yield", "u", ("@if",)),
+                       "in_push": _sid("yield", "in_push", ("@if", "@if")),
+                       "v": _sid("yield", "v", ("@if",))}
+
+    def test_an_unknown_directive_without_its_closer_changes_nothing(self, tmp_path: Path) -> None:
+        """Control: with no ``@enddisk`` in the file, ``@disk`` is no block,
+        and the ``@else`` is the outer ``@if``'s arm, as before."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@disk('s')\n@yield('p')\n@else\n@yield('q')\n@endif\n@yield('r')\n")
+        assert got == {"p": _sid("yield", "p", ("@if",)), "q": _sid("yield", "q", ("@else",)),
+                       "r": _sid("yield", "r", ())}
+
+    def test_hasstack_has_no_closer_of_its_own(self, tmp_path: Path) -> None:
+        """The page closes ``@hasstack`` with ``@endif`` only; an
+        ``@endhasstack`` is no directive and ends nothing."""
+        got = self._sids(
+            tmp_path, "@if($a)\n@hasstack('l')\n@endhasstack\n@yield('x')\n@endif\n@endif\n")
+        assert got == {"x": _sid("yield", "x", ("@if", "@hasstack"))}

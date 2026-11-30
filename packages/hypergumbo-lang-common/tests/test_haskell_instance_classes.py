@@ -65,10 +65,10 @@ def test_parenthesised_context_and_applied_type(tmp_path: Path) -> None:
 instance (Show a, Eq a) => Yesod (App a) where
   approot = undefined
 """)
-    # The applied type ``(App a)`` names no bare type, so the symbol keeps the
-    # name it has always had (the class alone): renaming it would move its
-    # stable id. Its class is still recorded.
-    assert _bases(inst["Yesod"]) == ["Yesod"]
+    # The applied type ``(App a)`` names no bare type: the symbol is named
+    # with it (stable-id scheme v21; the class alone before). Its class is
+    # still recorded, and the context is no part of the name.
+    assert _bases(inst["Yesod (App a)"]) == ["Yesod"]
 
 
 def test_multi_parameter_class(tmp_path: Path) -> None:

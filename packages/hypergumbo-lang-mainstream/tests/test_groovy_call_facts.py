@@ -316,6 +316,28 @@ def test_a_receiver_that_names_a_type_is_the_qualifier_as_written(tmp_path: Path
     assert _stub(calls, "q11") == {"enclosing_class": "A", "call_construct": "method", "argument_count": 0}
 
 
+def test_a_call_named_by_a_reserved_word_makes_no_stub(tmp_path: Path) -> None:
+    """``goto(1)`` parses as a call of ``goto``; a reserved word names no
+    method, so no stub is made. Control: ``foo(1)`` is a call."""
+    calls = _calls(tmp_path, {"A.groovy": "class A {\n  void m() {\n    goto(1)\n    foo(1)\n  }\n}\n"})
+    assert sorted(_callee(e) for _, e in calls) == ["foo"]
+
+
+def test_a_safe_navigation_call_alone_keeps_its_receiver(tmp_path: Path) -> None:
+    """``a?.q()`` as the only statement: the grammar leaves ``q()`` after an
+    error node that holds the ``.``; it is a call on a receiver, never a bare
+    call of the type's own ``q``."""
+    calls = _calls(tmp_path, {"A.groovy": (
+        "class A {\n"
+        "    void q() {}\n"
+        "    void go() {\n"
+        "        a?.q()\n"
+        "    }\n"
+        "}\n"
+    )})
+    assert _stub(calls, "q") == {"call_construct": "method", "argument_count": 0}
+
+
 def test_a_construction_is_reported_with_the_type_as_written(tmp_path: Path) -> None:
     calls = _calls(tmp_path, {"A.groovy": (
         "class A {\n"
@@ -352,10 +374,12 @@ def test_a_call_in_no_method_has_the_type_or_the_file_for_caller(tmp_path: Path)
 
 
 def test_what_the_grammar_reads_as_a_call_and_is_none(tmp_path: Path) -> None:
-    """``trait T {`` is the call ``trait T``, ``extends B`` the call
-    ``extends``: reserved words name no method, and no stub is made."""
+    """``trait T extends B {`` was the call ``trait T`` and ``extends`` (a
+    reserved word names no method, and no stub was made); the trait now
+    parses as one (WI-fanup), its method the caller of its call."""
     calls = _calls(tmp_path, {"T.groovy": "trait T extends B {\n    void x() { y() }\n}\n"})
     assert not {"trait", "extends"} & {_callee(e) for _, e in calls}
+    assert [(caller, _callee(e)) for caller, e in calls] == [("T.x", "y")]
 
 
 def test_how_many_arguments_a_call_writes(tmp_path: Path) -> None:

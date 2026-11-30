@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Objective-C analyzer using tree-sitter.
 
-This analyzer extracts classes, protocols, methods, and properties from
-Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
+This analyzer extracts classes, protocols, methods, properties and C
+functions from Objective-C source files (.m, .mm, .h). It uses tree-sitter-objc for parsing
 when available, falling back gracefully when the grammar is not installed.
 
 Node types handled:
@@ -12,6 +12,8 @@ Node types handled:
 - method_declaration: Method declarations in interfaces
 - method_definition: Method implementations
 - property_declaration: @property declarations
+- function_definition: C functions (WI-rivin), named by their function
+  declarator; a send in one is drawn from it
 - preproc_include: #import statements
 - message_expression: [receiver message] method calls
 
@@ -29,6 +31,14 @@ macros such as ``API_AVAILABLE(...)``), keeping the result only when it
 strictly reduces ERROR nodes. **Both passes below go through it and both use the
 bytes it returns**: Pass 2 re-reads and re-parses the file, so rewriting in Pass 1
 alone would desynchronise the two passes' spans.
+
+Members under ``#ifdef`` (WI-rivin part 2): tree-sitter-objc reads the members
+of an ``@implementation`` / ``@interface`` / ``@protocol`` under ``#if`` as
+Objective-C but under ``#ifdef`` / ``#ifndef`` as C, so they were no symbols.
+:func:`_objc_parse` reparses such a file with those keywords spelled ``#if``
+(same bytes; :func:`_objc_member_branch_respelling`) and keeps the parse when
+it has less damage, while the branches are still named from the directives as
+written.
 
 Preprocessor branches in identity (WI-sifar, scheme v19): a class, protocol,
 method or property hashes the ``#if`` / ``#ifdef`` / ``#else`` branches open
@@ -135,8 +145,11 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     symbols_at,
+    distinguish_same_line_ids,
 )
-from hypergumbo_core.analyze.c_family import c_family_scope_chain
+from hypergumbo_core.analyze.c_family import (
+    c_family_declarator, c_family_reparse, c_family_scope_chain,
+)
 from hypergumbo_core.overload_arity import nested_qualified_name
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -589,14 +602,26 @@ def _get_enclosing_class_objc(
     return None
 
 
-def _objc_branch_slot(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+def _objc_branch_slot(
+    node: "tree_sitter.Node", source: bytes, name: str,
+    branches: "Optional[tree_sitter.Node]" = None,
+) -> str:
     """The qualified-name slot an Objective-C stable id hashes: the
     preprocessor branches open at ``node`` (``c_family_open_guards``,
     WI-sifar) and ``name``, or ``""`` outside every branch, so only a guarded
     declaration's id differs from what it was. Two ``@implementation Foo``
     (or ``@interface``, ``@protocol``) under ``#ifdef A`` and its ``#else``
     tied, with their methods and properties, until scheme v19; a whole-file
-    include guard is not a branch."""
+    include guard is not a branch.
+
+    ``branches`` is the root of the tree whose directives name the branches,
+    when it is not ``node``'s own (``_objc_parse``: a member-branch reparse
+    spells ``#ifdef`` as ``#if``): the branches are read at ``node``'s first
+    byte there."""
+    if branches is not None:
+        at = branches.descendant_for_byte_range(node.start_byte, node.start_byte + 1)
+        if at is not None and at.start_byte == node.start_byte:
+            node = at
     return nested_qualified_name(
         c_family_scope_chain(node, source, types=False, guards=True), name,
     )
@@ -632,7 +657,10 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
-    source, tree = _objc_parse_source(parser, source)
+    source, tree, branch_tree = _objc_parse(parser, source)
+    # The tree whose directives name the branches, when it is another one
+    # (a member-branch reparse, WI-rivin part 2).
+    branches = branch_tree.root_node if branch_tree is not tree else None
     # Recorded AFTER the macro-rewrite retry, so only the damage the retry
     # could not repair is reported (WI-bulaz).
     record_partial_parse(run, repo_rel_path, tree)
@@ -643,6 +671,15 @@ def _extract_symbols_from_file(
             if class_name:
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
+                # A named category is its own symbol, and its stable id
+                # hashes ``Foo(Extra)``: the category name, so the category
+                # no longer ties with its class or another category (WI-juzit,
+                # decision C3). Its name stays the class's (``Foo``, the
+                # category in ``meta["category"]``): a category adds methods
+                # to the class, and receivers typed by the class find them
+                # through the class's name.
+                _category = _objc_category_name(node, source)
+                hashed_name = f"{class_name}({_category})" if _category else class_name
                 symbol_id = make_symbol_id("objc", rel_path, start_line, end_line, class_name, "class")
 
                 # Extract base classes/protocols for inheritance linker
@@ -650,7 +687,6 @@ def _extract_symbols_from_file(
                 _class_meta: dict[str, Any] = {}
                 if base_classes:
                     _class_meta["base_classes"] = base_classes
-                _category = _objc_category_name(node, source)
                 if _category:
                     _class_meta["category"] = _category
                 meta = _class_meta or None
@@ -672,8 +708,8 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     meta=meta,
                     stable_id=_analyzer.compute_stable_id(
-                        node, kind="class", name=class_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, class_name),
+                        node, kind="class", name=hashed_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, hashed_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -707,7 +743,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="protocol", name=protocol_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, protocol_name),
+                        qualified_name=_objc_branch_slot(node, source, protocol_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -750,7 +786,7 @@ def _extract_symbols_from_file(
                     signature=signature,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="method", name=full_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, full_name),
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
@@ -761,6 +797,42 @@ def _extract_symbols_from_file(
                     analysis.members.setdefault(
                         (current_class, method_name, _is_class_method(node)), [],
                     ).append((symbol, node.type == "method_definition"))
+
+        elif node.type == "function_definition":
+            # A C function in an Objective-C file (WI-rivin part 3): a free
+            # function, inside an ``@implementation`` too, named by its
+            # declarator (``c_family_declarator``; a macro-call shape names
+            # nothing, and so does a recovered ``Class)aClass { .. }`` with
+            # no function declarator, the tail of a method header).
+            shape = c_family_declarator(node)
+            leaf = shape.name if shape.function_declarator is not None else None
+            if leaf is not None and leaf.type == "identifier":
+                fn_name = node_text(leaf, source)
+                start_line = node.start_point[0] + 1
+                end_line = node.end_point[0] + 1
+                analysis.symbols.append(Symbol(
+                    id=make_symbol_id("objc", rel_path, start_line, end_line, fn_name, "function"),
+                    name=fn_name,
+                    qualified_name=fn_name,
+                    kind="function",
+                    language="objc",
+                    path=rel_path,
+                    span=Span(
+                        start_line=start_line,
+                        end_line=end_line,
+                        start_col=node.start_point[1],
+                        end_col=node.end_point[1],
+                    ),
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    stable_id=_analyzer.compute_stable_id(
+                        node, kind="function", name=fn_name, file_stable_id=file_stable_id,
+                        qualified_name=_objc_branch_slot(node, source, fn_name, branches),
+                    ),
+                    shape_id=_analyzer.compute_shape_id(node),
+                    cyclomatic_complexity=compute_cyclomatic_complexity(node, "objc"),
+                    line_span=end_line - start_line + 1,
+                ))
 
         elif node.type == "property_declaration":
             prop_name = _extract_property_name(node, source)
@@ -789,7 +861,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run.execution_id,
                     stable_id=_analyzer.compute_stable_id(
                         node, kind="property", name=full_name, file_stable_id=file_stable_id,
-                        qualified_name=_objc_branch_slot(node, source, full_name),
+                        qualified_name=_objc_branch_slot(node, source, full_name, branches),
                     ),
                     shape_id=_analyzer.compute_shape_id(node),
                 )
@@ -802,6 +874,10 @@ def _extract_symbols_from_file(
                         f"{current_class}.{prop_name}", _prop_type,
                     )
 
+    # Two same-name declarations on one line are two symbols with one location
+    # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
+    # edge pass reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     return analysis
 
 
@@ -923,11 +999,12 @@ def _extract_message_receiver(node: "tree_sitter.Node", source: bytes) -> str | 
 
 
 #: The declarations a send is anchored on, nearest first (INV-bamij, by
-#: POSITION: ``enclosing_declared_symbol``): its method, else the class or
-#: protocol whose body holds it (a C function written inside an
-#: ``@implementation``). A send in none of them has the FILE for its caller.
+#: POSITION: ``enclosing_declared_symbol``): its method or C function (a
+#: symbol since WI-rivin), else the class or protocol whose body holds it. A
+#: send in none of them has the FILE for its caller.
 _OBJC_CALLER_NODES = frozenset({
-    "method_definition", "class_implementation", "class_interface", "protocol_declaration",
+    "method_definition", "function_definition", "class_implementation", "class_interface",
+    "protocol_declaration",
 })
 
 
@@ -1133,6 +1210,96 @@ def _receiver_declared_class(
     return property_types.get(f"{enclosing_class}.{name[1:]}")
 
 
+def _objc_merge_class_parts(symbols: list[Symbol]) -> list[tuple[Symbol, Symbol]]:
+    """Merge the parts of one class in one file into one symbol (WI-juzit,
+    decision C3), in place; return each merged-away part with the symbol
+    that holds it now.
+
+    Objective-C has one namespace of classes, and the ``@interface``, class
+    extension (``@interface Foo ()``) and ``@implementation`` of ``Foo`` in a
+    file each minted a ``class Foo``: one hashed text, so one pre-split id,
+    told apart only by order. Those parts are exactly the file's class
+    symbols that share a stable id: same name (a named category's id hashes
+    ``Foo(Extra)``, so the parts of one category merge apart from the
+    class), same branches, same file. The FIRST part in span order is kept
+    (it holds the group's id, so no id renumbers) with its span; the others'
+    base classes and protocols join its ``meta["base_classes"]``, in order.
+    """
+    groups: dict[Optional[str], list[Symbol]] = {}
+    for sym in symbols:
+        if sym.kind == "class" and sym.stable_id is not None:
+            groups.setdefault(sym.stable_id, []).append(sym)
+    merged: list[tuple[Symbol, Symbol]] = []
+    dropped: set[int] = set()
+    for parts in groups.values():
+        if len(parts) < 2:
+            continue
+        parts.sort(key=lambda p: (p.span.start_line, p.span.start_col) if p.span else (0, 0))
+        kept = parts[0]
+        bases: list[str] = []
+        for part in parts:
+            for base in (part.meta or {}).get("base_classes", []):
+                if base not in bases:
+                    bases.append(base)
+        if bases:
+            kept.meta = {**(kept.meta or {}), "base_classes": bases}
+        for part in parts[1:]:
+            dropped.add(id(part))
+            merged.append((part, kept))
+    symbols[:] = [s for s in symbols if id(s) not in dropped]
+    return merged
+
+
+def _objc_merged_part_positions(
+    merged: list[tuple[Symbol, Symbol]],
+) -> dict[tuple[int, int], Symbol]:
+    """Each merged-away part's position with the symbol that holds it now,
+    for Pass 2's position index (a send in a removed part's body)."""
+    return {
+        (part.span.start_line, part.span.start_col): kept
+        for part, kept in merged if part.span is not None
+    }
+
+
+def _objc_merged_part_contains(
+    symbols: list[Symbol], merged: list[tuple[Symbol, Symbol]], run: AnalysisRun,
+) -> list[Edge]:
+    """``contains`` edges from the kept class symbol to the members of its
+    merged-away parts, in a file that also holds a same-name class symbol
+    (a category of the class, whose name is the class's).
+
+    The kept symbol has the first part's span. With a second ``Foo`` in the
+    file, the containment linker picks among same-file containers by span,
+    and none holds a member of a merged-away part (the ``@implementation``
+    after the ``@interface``): it rooted the member at the file. The analyzer
+    knows the member's part, so it says where the member belongs; the linker
+    places only what no edge placed. With no other ``Foo`` in the file the
+    linker's name match already reaches the one class, and nothing is
+    emitted. A part is a category's when the kept symbol is (its parts merge
+    with each other), so a category's members stay the category's. A member
+    inside a part's span is that part's (a method of an ``@implementation``
+    is named by its class), so the span decides alone.
+    """
+    edges: list[Edge] = []
+    for part, kept in merged:
+        if part.span is None or not any(
+            s.kind == "class" and s.name == kept.name and s is not kept for s in symbols
+        ):
+            continue
+        for member in symbols:
+            if (
+                member.kind in ("method", "property") and member.span is not None
+                and part.span.start_line <= member.span.start_line
+                and member.span.end_line <= part.span.end_line
+            ):
+                edges.append(Edge.create(
+                    src=kept.id, dst=member.id, edge_type="contains",
+                    line=member.span.start_line, evidence_type="enclosing_scope",
+                    origin=PASS_ID, origin_run_id=run.execution_id,
+                ))
+    return edges
+
+
 def _extract_edges_from_file(
     file_path: Path,
     parser: "tree_sitter.Parser",
@@ -1142,6 +1309,7 @@ def _extract_edges_from_file(
     method_return_types: dict[str, str] | None = None,
     property_types: dict[str, str] | None = None,
     ivar_types: dict[str, str] | None = None,
+    merged_parts: dict[tuple[int, int], Symbol] | None = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
 
@@ -1156,7 +1324,9 @@ def _extract_edges_from_file(
     edges: list[Edge] = []
     rel_path = str(file_path)
     file_id = make_file_id("objc", rel_path)
-    decl_index = symbols_at(analysis.symbols)
+    # A merged-away class part's body still draws its sends from its class
+    # (``_objc_merge_class_parts``).
+    decl_index = {**(merged_parts or {}), **symbols_at(analysis.symbols)}
 
     try:
         source = file_path.read_bytes()
@@ -1389,7 +1559,87 @@ def _objc_count_errors(tree: "tree_sitter.Tree") -> int:
     return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR")
 
 
+#: The Objective-C bodies whose members tree-sitter-objc reads as Objective-C
+#: under ``#if`` and as C under ``#ifdef`` / ``#ifndef`` (WI-rivin part 2).
+_OBJC_MEMBER_BODIES = frozenset({
+    "class_interface", "class_implementation", "implementation_definition",
+    "protocol_declaration",
+})
+#: The nodes of one conditional, which a member body may hold nested.
+_OBJC_CONDITIONALS = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else",
+})
+
+
+def _objc_member_branch_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
+    """``source`` with each ``#ifdef X`` / ``#ifndef X`` that opens a
+    conditional in an Objective-C body (directly, or nested in another
+    conditional there) spelled ``#if    X`` / ``#if     X``: the same bytes
+    but the directive keyword, so every span stays where it is. The
+    condition is not kept (``#ifndef`` is not negated): the respelled parse
+    is read for its members only, and the branches are named from the parse
+    of the bytes as written (:func:`_objc_parse`).
+
+    tree-sitter-objc's ``#if`` holds Objective-C members and its ``#ifdef``
+    holds C only: ``- (int)run { .. }`` under ``#ifdef FAST`` in an
+    ``@implementation`` is an ``expression_statement`` (``-(int)run`` and a
+    MISSING ``;``) and a ``compound_statement``, ``@property int p;`` an
+    ``@`` expression, and no member is emitted (WI-rivin part 2). A
+    conditional at file scope or in a function holds C either way and is
+    left as written.
+    """
+    out = bytearray(source)
+    for node in iter_tree(tree.root_node):
+        if node.type != "preproc_ifdef" or not node.children:
+            continue
+        owner = node.parent
+        while owner is not None and owner.type in _OBJC_CONDITIONALS:
+            owner = owner.parent
+        if owner is None or owner.type not in _OBJC_MEMBER_BODIES:
+            continue
+        keyword = node.children[0]
+        out[keyword.start_byte:keyword.end_byte] = b"#if".ljust(
+            keyword.end_byte - keyword.start_byte,
+        )
+    return bytes(out)
+
+
+def _objc_parse(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree, tree_sitter.Tree]":
+    """:func:`_objc_parse_source`, and the tree whose directives name the
+    branches a declaration hashes (``_objc_branch_slot``).
+
+    The tree to read is, for a file whose Objective-C body holds an ``#ifdef``
+    or ``#ifndef`` the grammar reads as C, the parse of
+    :func:`_objc_member_branch_respelling`, kept only when it has strictly
+    less damage (``c_family_reparse``); the bytes returned are the
+    file's own either way (the respelling only changes directive keywords,
+    which the analyzer reads from the tree, never from the bytes). The
+    branches are still read off the parse of those bytes, so ``#ifdef FAST``
+    is hashed as ``#ifdef FAST``, and a member's id is the one it gets when
+    the same branch wraps its whole class. Every other file: the parse, and
+    the same tree twice.
+    """
+    source, tree = _objc_macro_parse(parser, source)
+    if not tree.root_node.has_error:
+        return source, tree, tree
+    respelled = _objc_member_branch_respelling(tree, source)
+    return source, c_family_reparse(parser, tree, source, respelled), tree
+
+
 def _objc_parse_source(
+    parser: "tree_sitter.Parser", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """The bytes to record for a file and the tree to read it from: the
+    macro retry (:func:`_objc_macro_parse`), then the member-branch reparse
+    (:func:`_objc_parse`). Both are pure functions of the bytes, so Pass 2's
+    reparse of the returned bytes gives the same tree."""
+    source, tree, _branches = _objc_parse(parser, source)
+    return source, tree
+
+
+def _objc_macro_parse(
     parser: "tree_sitter.Parser", source: bytes,
 ) -> "tuple[bytes, tree_sitter.Tree]":
     """Parse, and retry once through :func:`_objc_rewrite_unparseable`.
@@ -1401,9 +1651,9 @@ def _objc_parse_source(
     NAME inside a string, a comment or a ``#define`` from being rewritten in any
     file whose parse those bytes did not already break.
 
-    Both ObjC passes call this, and both use the bytes it returns. They must:
-    Pass 2 re-reads the file and re-parses it, so a rewrite applied in Pass 1
-    alone would desynchronise the two passes' spans.
+    Both ObjC passes call this (through :func:`_objc_parse`), and both use the
+    bytes it returns. They must: Pass 2 re-reads the file and re-parses it, so a
+    rewrite applied in Pass 1 alone would desynchronise the two passes' spans.
     """
     tree = parser.parse(source)
     if not tree.root_node.has_error:
@@ -1498,6 +1748,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         file_analyses: dict[Path, FileAnalysis] = {}
 
+        merged_parts: dict[Path, list[tuple[Symbol, Symbol]]] = {}
         for objc_file in all_files:
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
@@ -1508,6 +1759,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             analysis = _extract_symbols_from_file(
                 objc_file, parser, run, repo_rel_path
             )
+            # One class in one file is one symbol (WI-juzit, decision C3).
+            merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
             file_analyses[objc_file] = analysis
             all_symbols.extend(analysis.symbols)
 
@@ -1568,8 +1821,12 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 method_return_types=_method_return_types,
                 property_types=_property_types,
                 ivar_types=_ivar_types,
+                merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
             )
             all_edges.extend(edges)
+            all_edges.extend(_objc_merged_part_contains(
+                analysis.symbols, merged_parts[objc_file], run,
+            ))
 
         return AnalysisResult(
             symbols=all_symbols,

@@ -17,7 +17,11 @@ from __future__ import annotations
 import tree_sitter_language_pack as tlp
 
 from hypergumbo_core.analyze.base import iter_tree
-from hypergumbo_core.analyze.c_family import c_family_open_guards, c_family_scope_chain
+from hypergumbo_core.analyze.c_family import (
+    c_family_open_guards,
+    c_family_reparse,
+    c_family_scope_chain,
+)
 
 _DECLS = ("function_definition", "declaration", "struct_specifier", "field_declaration")
 
@@ -183,3 +187,113 @@ def test_unguarded_chain_is_unchanged() -> None:
     fn = next(n for n in iter_tree(tree.root_node) if n.type == "function_definition")
     assert c_family_scope_chain(fn, source, guards=True) == c_family_scope_chain(fn, source)
     assert c_family_scope_chain(fn, source) == ["a", "B"]
+
+
+def _pascal_guards(code: str) -> dict[int, list[str]]:
+    """Line -> open branches of the first routine (``defProc``) on it."""
+    source = code.encode()
+    tree = tlp.get_parser("pascal").parse(source)
+    return {
+        node.start_point[0] + 1: [label for _start, label in c_family_open_guards(node, source)]
+        for node in iter_tree(tree.root_node) if node.type == "defProc"
+    }
+
+
+def test_pascal_directives_are_read_as_branches() -> None:
+    """WI-zisam (decision C2): Pascal's ``{$IFDEF}`` family are directive
+    tokens (``pp``) in source order, as C's are; the reader names their
+    branches the same way, each directive in one spacing."""
+    guards = _pascal_guards("""\
+unit a;
+interface
+implementation
+{$IFDEF  FAST}
+procedure A; begin end;
+{$ELSE}
+procedure A; begin end;
+{$ENDIF}
+{$ifndef X}
+{$IF Defined(Y)}
+procedure B; begin end;
+{$ELSEIF Defined(Z)}
+procedure B; begin end;
+{$IFEND}
+{$endif}
+{$mode objfpc}
+procedure C; begin end;
+end.
+""")
+    assert guards[5] == ["{$IFDEF FAST}"]
+    assert guards[7] == ["{$IFDEF FAST} {$ELSE}"]
+    assert guards[11] == ["{$ifndef X}", "{$IF Defined(Y)}"]
+    assert guards[13] == ["{$ifndef X}", "{$IF Defined(Y)} {$ELSEIF Defined(Z)}"]
+    assert guards[17] == []
+
+
+# ``c_family_reparse``: the respelled parse a C-family analyzer may keep when a
+# construct its grammar cannot read (a C++ class macro, WI-divus; an Objective-C
+# member under ``#ifdef``, WI-rivin) is spelled away byte for byte. It is kept
+# only when it has STRICTLY less damage (ERROR and MISSING nodes) than the parse
+# of the file as written. The C and C++ grammars are the ones this file reads.
+
+#: ``Q_OBJECT`` (a macro whose expansion ends in ``private:``) and the same
+#: line with the macro blanked: tree-sitter-cpp reads the first with an ERROR.
+_CLASS_MACRO = b"class Foo { Q_OBJECT public: int f(); int g(); };\n"
+_CLASS_BLANKED = b"class Foo {          public: int f(); int g(); };\n"
+
+
+def _damage(tree: object) -> list[str]:
+    return [n.type for n in iter_tree(tree.root_node)  # type: ignore[attr-defined]
+            if n.type == "ERROR" or n.is_missing]
+
+
+def _field_names(tree: object, source: bytes) -> list[str]:
+    return [source[n.start_byte:n.end_byte].decode()
+            for n in iter_tree(tree.root_node)  # type: ignore[attr-defined]
+            if n.type == "field_identifier"]
+
+
+def test_a_respelling_that_repairs_the_parse_is_kept() -> None:
+    parser = tlp.get_parser("cpp")
+    tree = parser.parse(_CLASS_MACRO)
+    assert "ERROR" in _damage(tree)  # reach: the macro damages the parse as written
+    assert "f" not in _field_names(tree, _CLASS_MACRO)  # ... and loses ``f``
+    assert len(_CLASS_BLANKED) == len(_CLASS_MACRO)
+    got = c_family_reparse(parser, tree, _CLASS_MACRO, _CLASS_BLANKED)
+    assert got is not tree
+    assert _damage(got) == []
+    # Byte for byte, so the kept parse's spans are the file's.
+    assert got.root_node.end_byte == len(_CLASS_MACRO)
+    assert _field_names(got, _CLASS_MACRO) == ["f", "g"]
+
+
+def test_a_respelling_that_repairs_nothing_is_not_kept() -> None:
+    """Equal damage is not less damage: the parse of the file as written stays."""
+    parser = tlp.get_parser("cpp")
+    tree = parser.parse(_CLASS_MACRO)
+    renamed = _CLASS_MACRO.replace(b"Foo", b"Bar")
+    assert _damage(parser.parse(renamed)) == _damage(tree)  # reach: as damaged
+    assert c_family_reparse(parser, tree, _CLASS_MACRO, renamed) is tree
+
+
+def test_a_missing_node_is_damage() -> None:
+    """A parse damaged only by a MISSING ``;`` (no ERROR node) is repaired by a
+    respelling that supplies it: the shape of a C member under ``#ifdef``."""
+    parser = tlp.get_parser("c")
+    source = b"struct S { int a };\n"
+    respelled = b"struct S { int a;};\n"
+    tree = parser.parse(source)
+    assert _damage(tree) == [";"]  # reach: one MISSING node, no ERROR
+    got = c_family_reparse(parser, tree, source, respelled)
+    assert got is not tree
+    assert _damage(got) == []
+
+
+class _NoParse:
+    def parse(self, _source: bytes) -> None:
+        raise AssertionError("an unchanged respelling is not parsed again")
+
+
+def test_an_unchanged_respelling_is_not_parsed_again() -> None:
+    tree = tlp.get_parser("cpp").parse(_CLASS_MACRO)
+    assert c_family_reparse(_NoParse(), tree, _CLASS_MACRO, _CLASS_MACRO) is tree  # type: ignore[arg-type]

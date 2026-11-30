@@ -248,7 +248,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     analysis.symbol_by_name[name.upper()] = sym
 
         # Find paragraphs and sections in procedure division
@@ -277,7 +277,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                         )
-                        analysis.symbols.append(sym)
+                        analysis.add_symbol(sym)
                         analysis.symbol_by_name[name.upper()] = sym
                 elif node.type == "section_header":
                     full_text = _extract_text(node, source).strip()
@@ -303,7 +303,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                         )
-                        analysis.symbols.append(sym)
+                        analysis.add_symbol(sym)
                         analysis.symbol_by_name[name.upper()] = sym
 
         # Find data items in DATA DIVISION. Entries are siblings; the group
@@ -338,7 +338,7 @@ class CobolAnalyzer(TreeSitterAnalyzer):
                 if name:
                     start_line = data_desc.start_point[0] + 1
                     end_line = data_desc.end_point[0] + 1
-                    analysis.symbols.append(
+                    analysis.add_symbol(
                         Symbol(
                             id=make_symbol_id("cobol", rel_path, start_line, end_line, name, "data"),
                             stable_id=_stable_id(

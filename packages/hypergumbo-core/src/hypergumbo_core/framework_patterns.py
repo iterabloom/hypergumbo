@@ -2384,6 +2384,20 @@ def _extract_resolution_hints(ctx: UsageContext) -> dict[str, str | None]:
     return hints
 
 
+def _materialized_route_meta(handler: Symbol) -> dict[str, Any]:
+    """The meta a route marker materialized from ``handler`` adds: the
+    handler it came from, and the route's transport when the handler
+    records one (``route_protocol``: a fastify ``{ websocket: true }``
+    route, WI-rikum part 1), so ``routes.route_of`` reads it off the
+    marker. The method, the marker's name and its stable id stay the
+    verb's."""
+    meta: dict[str, Any] = {"materialized_from": handler.id}
+    protocol = (handler.meta or {}).get("route_protocol")
+    if protocol:
+        meta["route_protocol"] = protocol
+    return meta
+
+
 def materialize_route_symbols(
     symbols: list[Symbol], origin_run_id: str = ""
 ) -> list[Symbol]:
@@ -2528,7 +2542,7 @@ def materialize_route_symbols(
                     origin=pass_id,
                     origin_run_id=origin_run_id,
                     handler_ref=sym.name,
-                    extra_meta={"materialized_from": sym.id},
+                    extra_meta=_materialized_route_meta(sym),
                 ))
 
     return new_route_symbols

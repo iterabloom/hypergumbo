@@ -438,8 +438,7 @@ class SmithyAnalyzer(TreeSitterAnalyzer):
             if node.type == "namespace_statement":
                 sym, ns_name = _extract_namespace(node, rel_path, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     current_namespace = ns_name
                     # Store namespace for edge extraction
                     analysis.import_aliases["__namespace__"] = ns_name or ""
@@ -450,15 +449,13 @@ class SmithyAnalyzer(TreeSitterAnalyzer):
                     framework_role="service",
                 )
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "operation_statement":
                 sym = _extract_shape(node, rel_path, "operation", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "structure_statement":
@@ -467,50 +464,43 @@ class SmithyAnalyzer(TreeSitterAnalyzer):
                 # `struct` kind, not the synonym `structure`.
                 sym = _extract_shape(node, rel_path, "struct", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "resource_statement":
                 sym = _extract_shape(node, rel_path, "resource", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "simple_shape_statement":
                 sym = _extract_simple_shape(node, rel_path, current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "union_statement":
                 sym = _extract_shape(node, rel_path, "union", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "enum_statement":
                 sym = _extract_shape(node, rel_path, "enum", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "list_statement":
                 sym = _extract_shape(node, rel_path, "list", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
             elif node.type == "map_statement":
                 sym = _extract_shape(node, rel_path, "map", current_namespace, self)
                 if sym:
-                    analysis.symbols.append(sym)
-                    analysis.node_for_symbol[sym.id] = node
+                    analysis.add_symbol(sym, node)
                     analysis.symbol_by_name[sym.name] = sym
 
         return analysis

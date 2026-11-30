@@ -58,6 +58,7 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     node_text,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.edge_target import in_tree_file_id
 from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
@@ -518,6 +519,10 @@ class HclAnalyzer(TreeSitterAnalyzer):
             tree, source, rel_path, run.execution_id,
             analysis.symbols, analysis.symbol_by_name,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(analysis.symbols)
 
         return analysis
 

@@ -51,14 +51,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core import resolved_by
-from hypergumbo_core.ir import Edge, NodeId, ExternalRef, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    SymbolsAt,
     TreeSitterAnalyzer,
     ancestor_labels,
     make_symbol_id,
     make_unresolved_edge,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_member_qualified_name
@@ -333,21 +336,6 @@ def _find_enclosing_proc(
     return None
 
 
-def _proc_id(
-    proc_node: "tree_sitter.Node", proc_name: str, path: Path, repo_root: Path,
-) -> NodeId:
-    """The id :meth:`TclAnalyzer.extract_symbols` gives this procedure.
-
-    One function returning the factory's value, so the static id check can
-    read an edge source built from it.
-    """
-    name, _qualified = _declared_names(_namespace_path(proc_node), proc_name)
-    return make_symbol_id(
-        "tcl", str(path.relative_to(repo_root)),
-        proc_node.start_point[0] + 1, proc_node.end_point[0] + 1, name, "function",
-    )
-
-
 def _proc_scope(proc_node: "tree_sitter.Node", proc_name: str) -> str:
     """The namespace a procedure's body runs in: its absolute name
     (:func:`_qualified`) minus its last word. ``proc util::other`` declared
@@ -447,8 +435,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "tcl"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[short_name] = sym
 
         elif node.type == "namespace":
@@ -482,8 +469,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"proc_count": proc_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
                 # Extract procedures within the namespace
                 for child in node.children:
@@ -520,9 +506,15 @@ class TclAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # A call's caller is found by the procedure's POSITION (line and
+        # column, :func:`symbols_at`), so two procedures of one name on one
+        # line each anchor their own calls.
+        procs_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind == "function"
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, global_symbols, run, edges,
-            _namespace_imports(tree.root_node),
+            _namespace_imports(tree.root_node), procs_at,
         )
         return edges
 
@@ -530,16 +522,19 @@ class TclAnalyzer(TreeSitterAnalyzer):
         self, node: "tree_sitter.Node", path: Path, repo_root: Path,
         global_symbols: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
         imports: tuple[dict[tuple[str, str], str], dict[str, list[str]]],
+        procs_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively.
 
-        ``imports`` is the file's :func:`_namespace_imports`.
+        ``imports`` is the file's :func:`_namespace_imports`; ``procs_at`` its
+        procedures by declaration position.
         """
         if node.type in ("command_substitution", "command"):
             caller = _find_enclosing_proc(node)
-            if caller:
+            # Every named procedure is a symbol (``_extract_symbols_recursive``).
+            if caller and (caller_sym := symbol_declared_by(caller[0], procs_at)) is not None:
                 proc_node, proc_name = caller
-                caller_id = _proc_id(proc_node, proc_name, path, repo_root)
+                caller_id = caller_sym.id
                 scope = _proc_scope(proc_node, proc_name)
                 word = _get_command_name(node)
                 callee_name = _callee_word(word)
@@ -589,7 +584,7 @@ class TclAnalyzer(TreeSitterAnalyzer):
         # Recursively process children
         for child in node.children:
             self._extract_edges_recursive(
-                child, path, repo_root, global_symbols, run, edges, imports,
+                child, path, repo_root, global_symbols, run, edges, imports, procs_at,
             )
 
 

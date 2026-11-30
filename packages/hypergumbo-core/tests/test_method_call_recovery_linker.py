@@ -931,3 +931,46 @@ def test_of_a_classs_overloads_the_one_that_takes_the_arguments_is_recovered() -
          _edge(other.id, other_add.id, "contains", line=3)],
     )
     assert link_method_call_recovery(ctx).edges == []
+
+
+# ── A PHP property is not what a call by its name reaches (WI-sikih) ──
+#
+# PHP's ``$o->m()`` calls the method ``m`` (or ``__call``); a property's value
+# is called as ``($o->m)()``. Once PHP emitted its promoted constructor
+# properties, ``$this->user()`` and the global ``config()`` were bound to the
+# properties ``user`` / ``config`` of a class the caller constructs.
+
+
+def _php_ctx(*members: Symbol) -> tuple[Symbol, LinkerContext]:
+    caller = _sym("php:r.php:20-30:R.rules:method", "R.rules", "method",
+                  language="php", path="r.php", start=20, end=30)
+    holder = _sym("php:h.php:1-10:H:class", "H", "class", language="php",
+                  path="h.php", start=1, end=10)
+    edges = [
+        _edge(caller.id, holder.id, "instantiates", line=21),
+        *(_edge(holder.id, m.id, "contains", line=3) for m in members),
+        _edge(caller.id, "php:external:0-0:user:unresolved", "calls", line=22),
+    ]
+    return caller, _ctx([caller, holder, *members], edges)
+
+
+class TestPhpPropertyIsNoCallTarget:
+    def test_a_php_property_is_not_recovered(self) -> None:
+        prop = _sym("php:h.php:3-3:H.user:field", "H.user", "field",
+                    language="php", path="h.php", start=3, end=3)
+        _caller, ctx = _php_ctx(prop)
+        assert link_method_call_recovery(ctx).edges == []
+
+    def test_the_method_beside_a_same_named_php_property_is_recovered(self) -> None:
+        prop = _sym("php:h.php:3-3:H.user:field", "H.user", "field",
+                    language="php", path="h.php", start=3, end=3)
+        method = _sym("php:h.php:4-6:H.user:method", "H.user", "method",
+                      language="php", path="h.php", start=4, end=6)
+        _caller, ctx = _php_ctx(method, prop)
+        assert [e.dst for e in link_method_call_recovery(ctx).edges] == [method.id]
+
+    def test_a_field_of_another_language_is_still_recovered(self) -> None:
+        # Control: a Python field may hold a callable (WI-fihun's polarity).
+        member = _typed_sym("py:Holder.start", "start", "field", None)
+        recovered = link_method_call_recovery(_one_candidate_ctx(member)).edges
+        assert [e.dst for e in recovered] == [member.id]

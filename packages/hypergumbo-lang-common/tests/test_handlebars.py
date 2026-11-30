@@ -236,3 +236,109 @@ class TestIdParsesBack:
         )
         assert sym.id.endswith(":2-2:admin.header:partial")
         assert _check_id_format(result.symbols) == []
+
+
+class TestBlockNamesReadWhole:
+    """A block helper's name is its whole path, as Handlebars' lexer reads an
+    identifier (``-`` is part of one, ``.`` and ``/`` join path segments):
+    ``each-in`` was cut to ``each`` (a built-in, so kind ``block``) and
+    ``my.helper`` to ``my`` (WI-tadam)."""
+
+    def test_hyphen_and_dot_names(self, tmp_path: Path) -> None:
+        (tmp_path / "t.hbs").write_text(
+            "{{#each-in obj as |k v|}}\n  {{> row}}\n{{/each-in}}\n"
+            "{{#my.helper a}}x{{/my.helper}}\n{{#my.other}}y{{/my.other}}\n"
+            "{{#in-element el}}z{{/in-element}}\n{{#each items}}w{{/each}}\n"
+            "{{#*my-decorator}}d{{/my-decorator}}\n{{^some-list}}e{{/some-list}}\n"
+            "{{#path/to.h}}p{{/path/to.h}}\n"
+        )
+        result = analyze_handlebars(tmp_path)
+        each_in = _at(result, 1, "helper", "each-in")
+        assert each_in.stable_id == _sid("helper", "each-in", ("each-in obj as |k v|",))
+        assert each_in.span.end_col == len("{{#each-in")
+        # the closer pops the block: ``row`` is inside, nothing after is
+        assert _at(result, 2, "partial", "row").stable_id == _sid(
+            "partial", "row", ("each-in obj as |k v|",))
+        assert _at(result, 4, "helper", "my.helper").stable_id == _sid(
+            "helper", "my.helper", ("my.helper a",))
+        assert _at(result, 5, "helper", "my.other").stable_id == _sid(
+            "helper", "my.other", ("my.other",))
+        assert _at(result, 6, "helper", "in-element").stable_id == _sid(
+            "helper", "in-element", ("in-element el",))
+        # Control: a plain built-in keeps its name, kind and id.
+        assert _at(result, 7, "block", "each").stable_id == _sid(
+            "block", "each", ("each items",))
+        assert _at(result, 8, "helper", "my-decorator").stable_id == _sid(
+            "helper", "my-decorator", ("*my-decorator",))
+        assert _at(result, 9, "helper", "some-list").stable_id == _sid(
+            "helper", "some-list", ("^some-list",))
+        assert _at(result, 10, "helper", "path/to.h").stable_id == _sid(
+            "helper", "path/to.h", ("path/to.h",))
+        assert not [s for s in result.symbols if s.name in ("each", "my", "in", "path")
+                    and s.span.start_line != 7]
+
+    def test_raw_block_name_is_whole(self, tmp_path: Path) -> None:
+        (tmp_path / "t.hbs").write_text(
+            "{{{{raw-helper}}}}\n  {{> rawp}}\n{{{{/raw-helper}}}}\n{{> after}}\n")
+        result = analyze_handlebars(tmp_path)
+        assert _at(result, 1, "helper", "raw-helper").stable_id == _sid(
+            "helper", "raw-helper", ("raw-helper",))
+        assert not [s for s in result.symbols if s.name == "rawp"]
+        assert _at(result, 4, "partial", "after").stable_id == _sid("partial", "after", ())
+
+    def test_a_name_ends_where_an_identifier_does(self, tmp_path: Path) -> None:
+        """Characters Handlebars does not read in an identifier end the name;
+        a tag that does not open with a word character still names nothing."""
+        (tmp_path / "t.hbs").write_text(
+            "{{#foo=bar}}a{{/foo}}\n{{#each.}}b{{/each}}\n{{#@root.x}}c{{/@root.x}}\n"
+            "{{#../up}}d{{/../up}}\n")
+        result = analyze_handlebars(tmp_path)
+        assert [(s.span.start_line, s.kind, s.name) for s in result.symbols] == [
+            (1, "helper", "foo"), (2, "block", "each"),
+        ]
+
+
+class TestDynamicPartial:
+    """A dynamic partial is named by its whole subexpression (it was named
+    ``(lookup``, so two different lookups in one scope tied)."""
+
+    def test_named_by_its_expression(self, tmp_path: Path) -> None:
+        (tmp_path / "t.hbs").write_text(
+            "{{> (lookup . 'x')}}\n{{> (lookup . 'y') ctx k=v}}\n"
+            "{{> ( concat  \"a\" (lookup . \"b)\") ) }}\n{{~> (whichPartial)~}}\n"
+            "{{#> (lookup . 'layout')}}\n  {{> inner}}\n{{/lookup}}\n"
+            "{{> plain}}\n"
+        )
+        result = analyze_handlebars(tmp_path)
+        x = _at(result, 1, "partial", "(lookup . 'x')")
+        y = _at(result, 2, "partial", "(lookup . 'y')")
+        assert x.stable_id == _sid("partial", "(lookup . 'x')", ())
+        assert x.stable_id != y.stable_id
+        assert x.span.end_col == len("{{> (lookup . 'x')")
+        # whitespace collapsed as in a block label; a ``)`` in a string is text
+        _at(result, 3, "partial", "( concat \"a\" (lookup . \"b)\") )")
+        _at(result, 4, "partial", "(whichPartial)")
+        block = _at(result, 5, "partial", "(lookup . 'layout')")
+        assert block.stable_id == _sid(
+            "partial", "(lookup . 'layout')", ("> (lookup . 'layout')",))
+        # Control: a static partial is unchanged.
+        assert _at(result, 8, "partial", "plain").stable_id == _sid(
+            "partial", "plain", ("> (lookup . 'layout')",))
+        assert not {s.name for s in result.symbols} & {"(lookup", "(", "(whichPartial"}
+
+    def test_an_unclosed_subexpression_is_named_to_the_tags_end(
+        self, tmp_path: Path,
+    ) -> None:
+        (tmp_path / "t.hbs").write_text("{{> (lookup . 'x' }}\n{{> after}}\n")
+        result = analyze_handlebars(tmp_path)
+        _at(result, 1, "partial", "(lookup . 'x'")
+        assert _at(result, 2, "partial", "after").stable_id == _sid("partial", "after", ())
+
+    def test_validator_clean(self, tmp_path: Path) -> None:
+        from hypergumbo_core.spec_validator import _check_id_format
+
+        (tmp_path / "t.hbs").write_text(
+            "{{> (lookup . 'x')}}\n{{#each-in o}}{{/each-in}}\n{{#a.b}}{{/a.b}}\n")
+        result = analyze_handlebars(tmp_path)
+        assert len(result.symbols) == 3
+        assert _check_id_format(result.symbols) == []

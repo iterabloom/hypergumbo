@@ -554,3 +554,35 @@ class TestAdditionalFileCandidates:
         broken.symlink_to(tmp_path / "nonexistent.yaml")  # target absent
         got = additional_file_candidates(tmp_path, [good, broken], set(), [])
         assert {str(p.relative_to(tmp_path)) for p in got} == {"config.yaml"}
+
+
+class TestCompoundExtensions:
+    """A Blade template is ``blade`` by its whole extension (WI-luroj): the
+    last suffix alone read ``x.blade.php`` as ``php``, so the ``blade``
+    LanguageSpec was unreachable and the file node kept the ``php:`` slot."""
+
+    def test_blade_template(self) -> None:
+        assert get_language(Path("resources/views/welcome.blade.php")) == "blade"
+        assert get_language(Path("A.BLADE.PHP")) == "blade"
+        assert get_role(Path("a.blade.php")) == FileRole.ANALYZABLE
+
+    def test_controls(self) -> None:
+        # a plain PHP file, and names that only contain the extension
+        assert get_language(Path("app/Http/Kernel.php")) == "php"
+        assert get_language(Path("notblade.php")) == "php"
+        assert get_language(Path("x.blade.php.bak")) is None
+
+    def test_other_declared_compound_extensions_are_unchanged(self) -> None:
+        """Every compound extension LANGUAGES declares, and what it reads as.
+        ``.d.ts`` is TypeScript either way; ``.lagda.md`` (Agda) still reads
+        by its last suffix: its role would change too (DOCUMENTATION to
+        ANALYZABLE), a decision of its own."""
+        from hypergumbo_core.taxonomy import LANGUAGES
+
+        compound = sorted(
+            ext for spec in LANGUAGES.values() for ext in spec.extensions
+            if ext.startswith("*.") and ext.count(".") >= 2
+        )
+        assert compound == ["*.blade.php", "*.d.ts", "*.lagda.md"]
+        assert get_language(Path("x.d.ts")) == "typescript"
+        assert get_language(Path("x.lagda.md")) == "markdown"

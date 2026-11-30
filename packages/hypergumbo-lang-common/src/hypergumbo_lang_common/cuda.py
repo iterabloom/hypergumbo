@@ -38,7 +38,9 @@ template) each get a symbol. Reading only a ``function_declarator`` directly
 under the definition would give all of them none and drop every call in them
 (history: WI-fohuh). A call's caller is the enclosing definition found
 by POSITION (INV-midag), not by name. A call inside a definition with no
-honest name (``PFX(f)(args)``, a macro tree-sitter cannot expand) is drawn
+honest name (``PFX(f)(args)``, a macro tree-sitter cannot expand; a macro
+CALL read as a definition, whose "parameter list" holds a literal:
+``SMALL_INDEX(.., 2, 2, -2);``, WI-nokuh) is drawn
 from the nearest enclosing definition that has a symbol, else the file
 anchor, and carries ``meta["src_stands_in_for"] = "unnamed_definition"``
 (WI-tikop). A call in no definition at all is not emitted.
@@ -106,10 +108,11 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     symbols_at,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
-    c_family_declarator, c_family_function_qualifiers, c_family_parameter_list,
-    c_family_parameters, c_family_scope_chain,
+    c_family_declarator, c_family_function_qualifiers, c_family_is_macro_argument_list,
+    c_family_parameter_list, c_family_parameters, c_family_scope_chain,
 )
 from hypergumbo_core.analyze.edge_source import anchor_in_definitions, mark_stand_in
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -145,6 +148,24 @@ _NAME_LEAVES = frozenset({
 })
 
 
+def _cuda_after_return_type(leaf: "tree_sitter.Node") -> "tree_sitter.Node":
+    """The name a qualified leaf holds after a return type parse recovery
+    glued on, else ``leaf`` (WI-saliz, decision C7).
+
+    Before an unexpandable macro (pytorch's ``C10_HOST_DEVICE inline
+    std::tuple<const T*, size_t> coef_B()``) the macro is read as the type,
+    and the return type joins the declarator as a qualifier closed by a
+    MISSING ``::``: the function was named ``std::tuple<const T*, size_t>
+    coef_B``. A real qualifier (``K::run``) has no missing ``::``. The name is
+    what follows the last one; the return type is no part of it."""
+    if leaf.type != "qualified_identifier":
+        return leaf
+    missing = [n for n in iter_tree(leaf) if n.type == "::" and n.is_missing]
+    holder = missing[-1].parent if missing else None
+    name = holder.child_by_field_name("name") if holder is not None else None
+    return name if name is not None else leaf
+
+
 def _get_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name a ``function_definition`` defines, at any declarator depth.
 
@@ -155,12 +176,19 @@ def _get_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]
     a plain, member (``field_identifier``) or qualified (``A::run``) identifier,
     an operator or destructor as written, and an explicit specialisation by its
     template's name. A macro-call-shaped declarator (``PFX(x)(args)``) and a
-    definition with no function declarator name nothing.
+    definition with no function declarator name nothing; nor does a macro
+    CALL that parse recovery reads as a definition, whose "parameter list"
+    holds a literal (``SMALL_INDEX(scalar_t, index_t, unsigned int, 2, 2,
+    -2);`` in a function body, ``C10_LAUNCH_BOUNDS_2(nt, 4)`` before a
+    kernel; ``c_family_is_macro_argument_list``, WI-nokuh).
     """
     shape = c_family_declarator(node)
     leaf = shape.name
     if shape.function_declarator is None or leaf is None:
         return None
+    if c_family_is_macro_argument_list(c_family_parameter_list(node)):
+        return None
+    leaf = _cuda_after_return_type(leaf)
     if leaf.type in _NAME_LEAVES:
         return node_text(leaf, source)
     if leaf.type == "template_function":
@@ -487,6 +515,10 @@ class CudaAnalyzer(TreeSitterAnalyzer):
         symbols: list[Symbol] = []
         symbol_registry: dict[str, Symbol] = {}
         _extract_cuda_symbols(tree.root_node, source, rel_path, symbols, symbol_registry)
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         analysis.symbols = symbols
         # Store symbols by lowercase name for local lookups in pass 2
         for sym in symbols:

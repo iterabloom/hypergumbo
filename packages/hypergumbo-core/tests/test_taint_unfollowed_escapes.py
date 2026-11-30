@@ -18,9 +18,13 @@ from hypergumbo_core.taint import (
     UnfollowedEscape,
     find_unfollowed_escapes,
 )
+from hypergumbo_core.io_boundary import BoundaryMap
 from hypergumbo_core.verify_claims import (
+    Claim,
     ClaimVerdict,
+    TaintFlowConstraint,
     _withhold_for_unfollowed_escapes,
+    verify_claims,
 )
 
 SOURCES = [TaintSource(
@@ -143,6 +147,21 @@ def test_other_labels_findings_and_test_sources_do_not_withhold() -> None:
         _verdict("confirmed"), "host_secret", [in_test], False).verdict == "confirmed"
     assert _withhold_for_unfollowed_escapes(
         _verdict("confirmed"), "host_secret", [in_test], True).verdict == "inconclusive"
+
+
+def test_the_withholding_is_wired_into_verify_claims() -> None:
+    """``verify_claims`` applies it to each taint claim: an escape of the
+    claim's own label withholds the clean verdict, another label's does not."""
+    claim = Claim(id="S", text="t", constraint_taint_flow=TaintFlowConstraint(
+        source_taint="host_secret", prohibited_sink_zone="host_fs"))
+    other = _ESCAPE._replace(taint_label="untrusted_input")
+    (clean,) = verify_claims([claim], BoundaryMap(), taint_findings=[],
+                             unfollowed_escapes=[other])
+    assert clean.verdict == "confirmed", clean.details  # control
+    (withheld,) = verify_claims([claim], BoundaryMap(), taint_findings=[],
+                                unfollowed_escapes=[other, _ESCAPE])
+    assert withheld.verdict == "inconclusive"
+    assert "out_parameter_call at src/init.c:4 (stdlib.getenv)" in withheld.details
 
 
 def test_a_function_s_store_lines_are_targets_with_or_without_ddg() -> None:

@@ -127,8 +127,17 @@ through the file's imports (``_solidity_type_names``, set per file with
 ``resolving_type_names``; the mechanism WI-palus built), as TypeScript's import
 type writes a module's name: ``T`` under ``import {T} from "./Lib.sol"`` and
 ``L.T`` under ``import "./Lib.sol" as L`` are both ``import("./Lib.sol").T``.
-A plain ``import "p";`` binds no name, and a type the file declares keeps its
-name.
+A plain ``import "p";`` binds no name, and a type declared in scope keeps its
+name: per contract, a type the file declares at top level, the contract's own
+and those of its bases in the file (stable-id scheme v21, WI-zagon part 4:
+the set was the whole file's, so one contract's ``struct T`` kept another
+contract's imported ``T`` as written).
+
+A callable's hashed signature is its parameter TYPES (data location and
+``indexed`` kept), and a function's return types, never the parameter names
+(``_solidity_hashed_signature``; stable-id scheme v21, WI-tufih): a rename
+moves no id, and an event's ``event_parameter`` list is read, so overloaded
+events no longer hash alike. ``Symbol.signature`` keeps the names.
 
 Why This Design
 ---------------
@@ -154,6 +163,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     FileTypeNames,
+    SymbolsAt,
     TreeSitterAnalyzer,
     canonical_type_names,
     file_type_names,
@@ -167,6 +177,8 @@ from hypergumbo_core.analyze.base import (
     make_variable_stable_id,
     node_text,
     resolving_type_names,
+    symbol_declared_by,
+    symbols_at,
     visibility_from_modifiers,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -258,9 +270,24 @@ _OPERATOR_NODES: frozenset[str] = frozenset({
     "ternary_expression",
 })
 
-# Spellings of one elementary type, for comparing two declared types.
+#: The elementary-type aliases the Solidity documentation names, each alias ->
+#: the type it names, the spelling it is hashed by (WI-juzom, scheme v19):
+#: ``uint`` / ``int`` (``uint256`` / ``int256``), ``ufixed`` / ``fixed``
+#: (``ufixed128x18`` / ``fixed128x18``) and ``byte`` (``bytes1``, removed in
+#: 0.8.0). Each is a keyword, so no file declares a type of that name.
+_SOLIDITY_TYPE_ALIASES: dict[str, str] = {
+    "uint": "uint256", "int": "int256", "ufixed": "ufixed128x18",
+    "fixed": "fixed128x18", "byte": "bytes1",
+}
+
+# Spellings of one elementary type, for comparing two declared types (a
+# receiver's and an attached library function's first parameter): the
+# hashing aliases above, ONE vocabulary (WI-zagon part 5), plus the one fold
+# only a call makes. An ``address payable`` value converts implicitly to
+# ``address``, so a function of ``address`` is one of its members; the hash
+# keeps the two apart, as declared types they are not one spelling.
 _TYPE_ALIASES: dict[str, str] = {
-    "uint": "uint256", "int": "int256", "address payable": "address",
+    **_SOLIDITY_TYPE_ALIASES, "address payable": "address",
 }
 
 # Confidence of a member call bound without knowing the receiver's type.
@@ -602,7 +629,7 @@ def _get_enclosing_function_solidity(
     source: bytes,
     local_symbols: dict[str, Symbol],
     global_symbols: dict[str, Symbol],
-    symbols_by_span: Optional[dict[tuple[int, int], Symbol]] = None,
+    symbols_by_span: Optional[SymbolsAt] = None,
 ) -> Optional[Symbol]:
     """Walk up the tree to find the enclosing function/constructor/modifier.
 
@@ -614,11 +641,11 @@ def _get_enclosing_function_solidity(
     current = node.parent
     while current is not None:
         if current.type in ("function_definition", "constructor_definition", "modifier_definition"):
-            start_line = current.start_point[0] + 1
-            end_line = current.end_point[0] + 1
-            # Prefer position-based match (handles overloads correctly)
+            # Prefer position-based match (handles overloads correctly): the
+            # declaration's start line AND column, so two overloads on one line
+            # are two keys (:func:`symbols_at`).
             if symbols_by_span is not None:
-                sym = symbols_by_span.get((start_line, end_line))
+                sym = symbol_declared_by(current, symbols_by_span)
                 if sym:
                     return sym
             # Fall back to name-based lookup (when symbols_by_span not provided)
@@ -672,6 +699,45 @@ def _extract_solidity_signature(
     if return_type:
         sig += f" {return_type}"
     return sig
+
+
+#: The parameter nodes of a callable's lists: a function's, modifier's and
+#: constructor's ``parameter`` (its return list's too), an event's
+#: ``event_parameter``.
+_PARAMETER_NODES = frozenset({"parameter", "event_parameter"})
+
+
+def _parameter_types(node: "tree_sitter.Node", source: bytes) -> str:
+    """A parameter list written as its TYPES: ``(uint256 a, address payable
+    to)`` is ``(uint256,address payable)``. A parameter's own ``identifier``
+    child is its name and is left out; the type, its data location
+    (``memory``) and ``indexed`` stay. Spacing is :func:`layout_free`'s, done
+    by the typed stable id."""
+    return "(" + ",".join(
+        " ".join(
+            node_text(part, source) for part in parameter.children
+            if part.type != "identifier"
+        )
+        for parameter in node.children if parameter.type in _PARAMETER_NODES
+    ) + ")"
+
+
+def _solidity_hashed_signature(node: "tree_sitter.Node", source: bytes) -> str:
+    """What a callable's stable id hashes: its parameter types, and for a
+    function its return types (WI-tufih, stable-id scheme v21).
+
+    Not the display ``signature`` (:func:`_extract_solidity_signature`),
+    which keeps the parameter names: every other typed language leaves a
+    parameter's name out of the hash, so a rename moves no id. And it reads
+    an event's ``event_parameter`` nodes, so overloaded events
+    (``E(uint)`` / ``E(address)``) no longer hash alike as ``()``.
+    """
+    returns = next(
+        (child for child in node.children if child.type == "return_type_definition"),
+        None,
+    )
+    hashed = _parameter_types(node, source)
+    return f"{hashed} returns {_parameter_types(returns, source)}" if returns else hashed
 
 
 def _extract_import_aliases(
@@ -743,16 +809,6 @@ def _solidity_import_bindings(tree: "tree_sitter.Tree", source: bytes) -> Iterat
                 yield node_text(child, source), f"{module}.{named}" if named else module
 
 
-#: The elementary-type aliases the Solidity documentation names, each alias ->
-#: the type it names, the spelling it is hashed by (WI-juzom, scheme v19):
-#: ``uint`` / ``int`` (``uint256`` / ``int256``), ``ufixed`` / ``fixed``
-#: (``ufixed128x18`` / ``fixed128x18``) and ``byte`` (``bytes1``, removed in
-#: 0.8.0). Each is a keyword, so no file declares a type of that name.
-_SOLIDITY_TYPE_ALIASES: dict[str, str] = {
-    "uint": "uint256", "int": "int256", "ufixed": "ufixed128x18",
-    "fixed": "fixed128x18", "byte": "bytes1",
-}
-
 #: The nodes a Solidity file declares a type name with.
 _SOLIDITY_TYPE_DECLARATIONS = frozenset({
     "contract_declaration", "interface_declaration", "library_declaration",
@@ -760,27 +816,68 @@ _SOLIDITY_TYPE_DECLARATIONS = frozenset({
 })
 
 
-def _solidity_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-rafis, scheme v19;
-    the mechanism WI-palus built, :class:`FileTypeNames`).
+#: The nodes that open a contract scope.
+_SOLIDITY_CONTRACT_DECLARATIONS = frozenset({
+    "contract_declaration", "interface_declaration", "library_declaration",
+})
+
+
+def _solidity_type_names(
+    tree: "tree_sitter.Tree", source: bytes,
+) -> dict[str, FileTypeNames]:
+    """What the file's imports make a type name mean, per contract (WI-rafis,
+    scheme v19; the mechanism WI-palus built, :class:`FileTypeNames`).
 
     Bound: :func:`_solidity_import_bindings`, so ``T`` under ``import {T} from
     "./Lib.sol"`` and ``L.T`` under ``import "./Lib.sol" as L`` are one type.
-    Declared: every contract, interface, library, struct, enum and
-    user-defined value type the file declares, which keeps its name. Also
-    bound: each elementary-type alias to the type it names
+    Also bound: each elementary-type alias to the type it names
     (:data:`_SOLIDITY_TYPE_ALIASES`; WI-juzom), so ``uint`` and ``uint256``
     hash alike.
+
+    Declared, which keeps its name: at file level (key ``""``) every
+    contract, interface and library and every struct, enum and user-defined
+    value type written outside a contract; in a contract (key: its name)
+    those, its own types, and the types of its bases declared in this file.
+    Before stable-id scheme v21 the set was the whole file's, so a ``struct
+    T`` in contract ``A`` kept the imported ``T`` of contract ``B`` as
+    written (WI-zagon part 4). A base declared in another file is not read:
+    its types are not known here.
     """
-    declared = set()
+    file_level: set[str] = set()
+    own: dict[str, set[str]] = {}
+    bases: dict[str, list[str]] = {}
     for node in iter_tree(tree.root_node):
-        if node.type in _SOLIDITY_TYPE_DECLARATIONS:
-            name = node.child_by_field_name("name")
-            if name is not None:
-                declared.add(node_text(name, source))
-    return file_type_names(
-        [*_SOLIDITY_TYPE_ALIASES.items(), *_solidity_import_bindings(tree, source)],
-        declared=declared)
+        if node.type not in _SOLIDITY_TYPE_DECLARATIONS:
+            continue
+        name_node = node.child_by_field_name("name")
+        if name_node is None:
+            continue  # pragma: no cover - every declaration names itself
+        name = node_text(name_node, source)
+        if node.type in _SOLIDITY_CONTRACT_DECLARATIONS:
+            file_level.add(name)
+            own.setdefault(name, set())
+            bases[name] = _base_names(node, source)
+            continue
+        owner = _get_enclosing_contract(node, source)
+        if owner:
+            own.setdefault(owner, set()).add(name)
+        else:
+            file_level.add(name)
+
+    def in_scope(contract: str, seen: frozenset[str] = frozenset()) -> set[str]:
+        names = set(own.get(contract, ()))
+        for base in bases.get(contract, ()):
+            if base not in seen:
+                names |= in_scope(base, seen | {contract})
+        return names
+
+    bindings = [*_SOLIDITY_TYPE_ALIASES.items(), *_solidity_import_bindings(tree, source)]
+    scoped = {"": file_type_names(bindings, declared=file_level)}
+    for contract in own:
+        scoped[contract] = file_type_names(
+            bindings, declared=file_level | in_scope(contract),
+        )
+    return scoped
 
 
 def _extract_visibility_modifiers(node: "tree_sitter.Node", source: bytes) -> list[str]:
@@ -805,13 +902,25 @@ def _extract_visibility_modifiers(node: "tree_sitter.Node", source: bytes) -> li
 def _extract_symbols_from_tree(
     tree: "tree_sitter.Tree", source: bytes, file_path: str,
     run_id: str, analysis: FileAnalysis,
+    type_names: dict[str, FileTypeNames],
 ) -> _FileScopes:
     """Extract symbols from a single Solidity file's parse tree.
 
     Returns the file's scope tables (which contract declares which member,
     its ``is`` list, its state-variable types): Pass 2 resolves a name in the
     contract that uses it, and a base may live in another file.
+
+    *type_names* (:func:`_solidity_type_names`) are the per-contract type
+    names a member's hashed types are written through (``_in_contract``).
     """
+
+    def _in_contract(text: str, contract: str) -> str:
+        """*text* through the type names of *contract*; a name that is no
+        contract of the file (a file-level struct owning a member) is read
+        through the file's."""
+        with resolving_type_names(type_names.get(contract, type_names[""])):
+            return canonical_type_names(text)
+
     scopes = _FileScopes()
 
     def add_symbol(
@@ -859,12 +968,12 @@ def _extract_symbols_from_tree(
                 scope=(prefix,) if prefix else (),
             )
         elif kind in _CALLABLE_STABLE_ID_KINDS:
-            # _extract_solidity_signature always returns a "(...)" string, so
-            # the fallback is a real signature, never empty.
-            norm_sig = signature or _extract_solidity_signature(node, source)
+            # The parameter TYPES, never their names (and an event's too):
+            # _solidity_hashed_signature always returns a "(...)" string.
+            norm_sig = _solidity_hashed_signature(node, source)
             callable_stable_id = make_typed_stable_id(
                 kind,
-                canonical_type_names(norm_sig),
+                _in_contract(norm_sig, prefix),
                 visibility_from_modifiers(modifiers),
                 name=name,
                 qualified_name=full_name,
@@ -893,7 +1002,7 @@ def _extract_symbols_from_tree(
             ),
             line_span=(end_line - start_line + 1) if complexity else None,
         )
-        analysis.symbols.append(symbol)
+        analysis.add_symbol(symbol)
         analysis.symbol_by_name[name] = symbol
         analysis.symbol_by_name[full_name] = symbol
         if kind in _CONTAINER_KINDS:
@@ -946,14 +1055,14 @@ def _extract_symbols_from_tree(
         end_line = node.end_point[0] + 1
         if kind == "field":
             stable_id = make_typed_stable_id(
-                "field", canonical_type_names(vtype or ""),
+                "field", _in_contract(vtype or "", full_name.split(".", 1)[0]),
                 visibility_from_modifiers(modifiers),
                 name=name, qualified_name=full_name,
                 file_stable_id=file_stable_id,
             )
         else:
             stable_id = make_variable_stable_id("solidity", normalize_path(file_path), name)
-        analysis.symbols.append(Symbol(
+        analysis.add_symbol(Symbol(
             id=make_symbol_id(
                 "solidity", file_path, start_line, end_line, full_name, kind
             ),
@@ -1381,12 +1490,10 @@ def _extract_edges_from_tree(
     index = _ScopeIndex(scopes or {}, file_path, global_symbols)
 
     # Build position-based symbol index for overload-safe enclosing function lookup.
-    # Maps (start_line, end_line) -> Symbol for functions/constructors/modifiers.
-    symbols_by_span: dict[tuple[int, int], Symbol] = {}
-    if all_local_symbols:
-        for sym in all_local_symbols:
-            if sym.kind in _BODY_BEARING_CALLABLE_KINDS and sym.span is not None:
-                symbols_by_span[(sym.span.start_line, sym.span.end_line)] = sym
+    # Maps (start_line, start_col) -> Symbol for functions/constructors/modifiers.
+    symbols_by_span = symbols_at(
+        [s for s in all_local_symbols or () if s.kind in _BODY_BEARING_CALLABLE_KINDS],
+    )
 
     # Collect `using Library for Type` directives per contract.
     # Maps contract_name -> set of library names, used to resolve
@@ -1632,9 +1739,10 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
         # a constant's make_variable_stable_id). An absolute path would make
         # every Solidity stable_id depend on where the repo is checked out.
         # WI-rafis: every type a stable id hashes is written through the imports.
-        with resolving_type_names(_solidity_type_names(tree, source)):
+        type_names = _solidity_type_names(tree, source)
+        with resolving_type_names(type_names[""]):
             self._file_scopes[rel_path] = _extract_symbols_from_tree(
-                tree, source, rel_path, run.execution_id, analysis,
+                tree, source, rel_path, run.execution_id, analysis, type_names,
             )
         # Store full symbol list for position-based lookup in Pass 2
         self._file_symbols[rel_path] = list(analysis.symbols)

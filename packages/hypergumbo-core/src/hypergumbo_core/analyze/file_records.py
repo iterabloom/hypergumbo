@@ -8,12 +8,11 @@ Symbol whose id is ``make_file_id(lang, path)`` (ADR-0036 Ruling 3's
 audit-findings 0005) has another id shape and is not one.
 
 WHY IT NEEDS A PASS. ``make_file_id`` takes a language, and every producer
-that names a file picks that language itself: the PHP analyzer mints
-``php:x.blade.php`` and the Blade analyzer anchors the same file's edges on
-``blade:x.blade.php``. The JavaScript analyzer once did the same to a Vue or
-Svelte component, minting ``typescript:src/App.vue`` for its ``<script>``
-block beside the Vue analyzer's ``vue:src/App.vue``; it now mints the
-component's own slot (see the last paragraph). Id-equality dedup sees two
+that names a file picks that language itself. The JavaScript analyzer
+minted ``typescript:src/App.vue`` for a Vue component's ``<script>`` block
+beside the Vue analyzer's ``vue:src/App.vue``, and the PHP analyzer
+``php:x.blade.php`` beside the Blade analyzer's ``blade:x.blade.php``; both
+now mint the file's own slot (see the last paragraph). Id-equality dedup sees two
 different ids, so both nodes persist and the file's edges are split between
 them: a consumer walking from either node sees part of the file. No producer
 is wrong about the file existing, so the reconciliation is here, in one
@@ -98,7 +97,8 @@ language slot of a path's only one: that slot changes the node's
 ``stable_id`` (``make_file_stable_id`` hashes the language). The producers
 pick it: the JavaScript analyzer mints a Vue or Svelte component's node in
 the component's own slot (WI-vavag), so a component no template edge names
-has its ``vue:`` / ``svelte:`` node too.
+has its ``vue:`` / ``svelte:`` node too, and the PHP analyzer a Blade
+template's in ``blade:`` (WI-luroj).
 """
 from __future__ import annotations
 

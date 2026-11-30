@@ -220,8 +220,7 @@ def _extract_members(
         if child.type == "method_declaration":
             sym = _extract_method_symbol(child, rel_path, current_class, analyzer)
             if sym:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = child
+                analysis.add_symbol(sym, child)
                 analysis.symbol_by_name[sym.name] = sym
 
 
@@ -258,8 +257,7 @@ def _extract_class_like(
             ),
             origin=PASS_ID,
         )
-        analysis.symbols.append(sym)
-        analysis.node_for_symbol[sym.id] = node
+        analysis.add_symbol(sym, node)
         analysis.symbol_by_name[sym.name] = sym
 
         # Extract methods
@@ -296,8 +294,7 @@ def _extract_symbols_recursive(
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[sym.name] = sym
                 # Update namespace for children - store in import_aliases as context
                 analysis.import_aliases["__namespace__"] = ns_name
@@ -357,8 +354,7 @@ def _extract_symbols_recursive(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "hack"),
                 line_span=node.end_point[0] - node.start_point[0] + 1,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     for child in node.children:

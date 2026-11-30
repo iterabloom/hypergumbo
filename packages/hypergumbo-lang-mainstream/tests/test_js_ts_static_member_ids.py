@@ -225,9 +225,10 @@ def test_scope_label_of_a_static_method_names_static(tmp_path: Path) -> None:
         ["N", "run(Promise<number>)void"], ["N", "static run(Promise<number>)void"]]
 
 
-def test_static_method_with_a_computed_name_labels_nothing() -> None:
-    """A computed-name method (``static [k]()``) has no name to label, static
-    or not; it adds nothing to the chain, as an instance one does."""
+def test_static_method_with_a_computed_name_labels_its_key() -> None:
+    """A computed-name method (``static [k]()``) labels the chain by its key
+    in brackets since v21 (WI-dokos point 4), ``static`` in front of a static
+    one, as for a named method."""
     import tree_sitter
     import tree_sitter_typescript
 
@@ -243,4 +244,4 @@ def test_static_method_with_a_computed_name_labels_nothing() -> None:
         if n.type == "arrow_function":
             arrows.append(n)
         stack.extend(n.children)
-    assert [_jsts_scope(a, src) for a in arrows] == [["C"], ["C"]]
+    assert sorted(_jsts_scope(a, src) for a in arrows) == [["C", "[j]"], ["C", "static [k]"]]

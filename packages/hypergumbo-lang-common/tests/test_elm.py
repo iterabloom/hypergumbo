@@ -109,8 +109,11 @@ type alias Product =
         assert "User" in names
         assert "Product" in names
 
+        # Decision C8 (WI-lorit part 2): an alias is kind ``type_alias``, as
+        # in Gleam, PureScript and Rust; a custom type stays ``type``.
         user = next(s for s in result.symbols if s.name == "User")
-        assert user.kind == "type"
+        assert user.kind == "type_alias"
+        assert user.id.endswith(":User:type_alias")
 
     def test_detects_custom_type(self, tmp_path: Path) -> None:
         """Detect custom type (union type) definitions."""
@@ -470,3 +473,34 @@ classify n =
         for s in result.symbols:
             if s.kind != "function":
                 assert s.cyclomatic_complexity is None, (s.kind, s.name)
+
+
+class TestTypeAliasKind:
+    """An Elm ``type alias`` is kind ``type_alias`` (decision C8, WI-lorit
+    part 2): its node id's kind slot and its stable id name that kind, and a
+    custom type keeps kind ``type`` and its table id."""
+
+    _SRC = (
+        "module M exposing (..)\n\n"
+        "type alias Model =\n    { count : Int }\n\n"
+        "type Msg\n    = Inc\n    | Dec\n"
+    )
+
+    def test_alias_and_custom_type(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_type_stable_id
+        from hypergumbo_core.overload_arity import declared_arity_stable_id
+
+        make_elm_file(tmp_path, "M.elm", self._SRC)
+        result = analyze_elm(tmp_path)
+        by_name = {s.name: s for s in result.symbols}
+        alias, custom = by_name["Model"], by_name["Msg"]
+        assert (alias.kind, alias.id) == ("type_alias", "elm:M.elm:3-4:Model:type_alias")
+        assert alias.stable_id == declared_arity_stable_id(
+            kind="type_alias", lang="elm", path="M.elm", name="Model",
+            qualified_name="Model", arity=None,
+        )
+        # Control: the custom type is unchanged (kind, node id, table id
+        # filled later by the backstop).
+        assert (custom.kind, custom.id) == ("type", "elm:M.elm:6-8:Msg:type")
+        assert custom.stable_id is None
+        assert make_type_stable_id("elm", "M.elm", "Msg")  # the table formula it takes

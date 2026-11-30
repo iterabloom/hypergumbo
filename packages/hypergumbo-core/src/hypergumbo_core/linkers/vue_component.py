@@ -220,12 +220,6 @@ def link_vue_components(ctx: LinkerContext) -> LinkerResult:
         ):
             existing_file_symbol_by_path[sym.path] = sym
 
-    # Collect all .vue file paths involved (for creating file symbols)
-    vue_file_paths: set[str] = set()
-    for sym in ctx.symbols:
-        if sym.language == "vue" and sym.path.endswith(".vue"):
-            vue_file_paths.add(sym.path)
-
     def get_or_create_file_symbol(rel_path: str, fallback_lang: str) -> Symbol:
         """The file Symbol of ``rel_path``: the one it has, else a new one.
 

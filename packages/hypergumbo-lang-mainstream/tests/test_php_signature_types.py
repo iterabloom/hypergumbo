@@ -224,8 +224,10 @@ class K {
 }"""
 
 _PINNED = {
-    "plain": ("(int,?string,int|float,$d,\\Foo\\Bar)?static", f"{STABLE_ID_PREFIX}4ffcf7489e02e6e9"),
-    "untyped": ("($x,$y)", f"{STABLE_ID_PREFIX}37f79e237ad0871f"),
+    # plain and untyped moved in scheme v21 (4ffcf7489e02e6e9, 37f79e237ad0871f):
+    # an untyped ``$d`` hashes as ``mixed``, not its name (WI-sikih).
+    "plain": ("(int,?string,int|float,mixed,\\Foo\\Bar)?static", f"{STABLE_ID_PREFIX}83e1e924d3da5c65"),
+    "untyped": ("(mixed,mixed)", f"{STABLE_ID_PREFIX}0f5f5c639d0e2119"),
     "returnsVoid": ("(array)", f"{STABLE_ID_PREFIX}b7aa9afb515e4391"),
     "K.m": ("(callable,iterable,mixed,object,self)\\Foo\\Bar", f"{STABLE_ID_PREFIX}522d753fbb322574"),
     "K.n": ("(?int)int|false", f"{STABLE_ID_PREFIX}8c5428e030b851c9"),
@@ -245,7 +247,6 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path, name: str) -> Non
     [
         "(int $x, int $y): int",
         "(string $msg): void",
-        "($x, $y)",
         "(?string $name): ?int",
         "(int $x,,string $y): string",
         "(int $x): VOID",
@@ -254,6 +255,8 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path, name: str) -> Non
     ],
 )
 def test_the_wrapper_writes_the_php_rule_text_without_a_new_form(signature: str) -> None:
+    # Not ``($x, $y)``: since scheme v21 the wrapper hashes an untyped
+    # parameter as ``mixed`` (test_php_hashed_parameter_spelling.py).
     from hypergumbo_core.analyze.base import normalize_signature_php
 
     assert normalize_php_signature(signature) == normalize_signature_php(signature)

@@ -424,7 +424,7 @@ class TestLinksWrappedAcrossLines:
         assert link.name == "Git source control management tools"
         assert "\n" not in link.id
         assert link.id == (
-            "markdown:README.md:1-1:Git source control management tools:link"
+            "markdown:README.md:1-2:Git source control management tools:link"
         )
         assert link.stable_id == make_doc_stable_id(
             "markdown", "README.md", "link",
@@ -525,3 +525,126 @@ class TestMarkdownStableIdCanonical:
         )
         result = analyze_markdown(tmp_path)
         assert _check_stable_id_format(result.symbols) == []
+
+
+class TestLinkSpanIsItsOwnLine:
+    """A link sits where its ``[`` is, not on its paragraph's first line
+    (WI-pinap, span part): its span, the line slot of its node id and the
+    line of its edge are the link's own. Lines are not hashed by
+    ``make_doc_stable_id``, so no stable id moves."""
+
+    def _links(self, tmp_path: Path, content: str):
+        make_markdown_file(tmp_path, "a.md", content)
+        result = analyze_markdown(tmp_path)
+        return result, {s.name: s for s in result.symbols if s.kind == "link"}
+
+    def test_each_link_on_its_own_line(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_doc_stable_id
+
+        _, links = self._links(
+            tmp_path, "# T\n\nfirst [a](http://x.com/a)\n"
+            "then [b](http://x.com/b)\nand  [c](http://x.com/c) end\n",
+        )
+        assert set(links) == {"a", "b", "c"}  # reach
+        # Control: the link on the paragraph's first line stays there.
+        assert links["a"].span.start_line == 3
+        assert links["a"].id == "markdown:a.md:3-3:a:link"
+        assert links["b"].span.start_line == links["b"].span.end_line == 4
+        assert links["b"].id == "markdown:a.md:4-4:b:link"
+        assert links["c"].span.start_line == links["c"].span.end_line == 5
+        assert links["c"].id == "markdown:a.md:5-5:c:link"
+        # Columns are measured on the link's own line.
+        assert (links["a"].span.start_col, links["b"].span.start_col) == (6, 5)
+        assert links["c"].span.start_col == 5
+        assert links["c"].span.end_col == 5 + len("[c](http://x.com/c)")
+        # The stable id does not read the line.
+        for name, link in links.items():
+            assert link.stable_id == make_doc_stable_id(
+                "markdown", "a.md", "link", name, 0, 0, ["T"],
+            )
+
+    def test_two_links_in_one_paragraph_get_two_node_ids(self, tmp_path: Path) -> None:
+        """Two same-named links on two lines of one paragraph shared a node
+        id (the paragraph's line); on the same line they still do (a
+        same-line twin, not this item)."""
+        make_markdown_file(
+            tmp_path, "a.md", "[](https://example.com/aaaaaaaaaa/one)\n"
+            "[](https://example.com/aaaaaaaaaa/two)\n",
+        )
+        links = [s for s in analyze_markdown(tmp_path).symbols if s.kind == "link"]
+        assert len(links) == 2
+        assert [l.span.start_line for l in links] == [1, 2]
+        assert links[0].id != links[1].id
+
+    def test_a_wrapped_link_spans_its_lines(self, tmp_path: Path) -> None:
+        _, links = self._links(
+            tmp_path, "intro\nUse the [Git source control management\n"
+            "tools](https://git-scm.com/) via a GUI.\n",
+        )
+        link = links["Git source control management tools"]
+        assert (link.span.start_line, link.span.end_line) == (2, 3)
+        assert link.span.start_col == len("Use the ")
+        assert link.span.end_col == len("tools](https://git-scm.com/)")
+        assert link.id == (
+            "markdown:a.md:2-3:Git source control management tools:link"
+        )
+
+    def test_quoted_and_listed_paragraphs(self, tmp_path: Path) -> None:
+        """The inline text of a quote or list item holds its line prefixes;
+        a column counts them, as tree-sitter's columns do."""
+        _, links = self._links(
+            tmp_path, "> see [q1](x.md)\n> and [q2](y.md)\n\n"
+            "- item [l1](z.md)\n  more [l2](w.md)\n",
+        )
+        assert set(links) == {"q1", "q2", "l1", "l2"}
+        assert (links["q1"].span.start_line, links["q1"].span.start_col) == (1, 6)
+        assert (links["q2"].span.start_line, links["q2"].span.start_col) == (2, 6)
+        assert (links["l1"].span.start_line, links["l1"].span.start_col) == (4, 7)
+        assert (links["l2"].span.start_line, links["l2"].span.start_col) == (5, 7)
+
+    def test_columns_count_bytes_like_tree_sitter(self, tmp_path: Path) -> None:
+        _, links = self._links(
+            tmp_path, "# T\n\nhé [a](http://x.com)\nñ [b](y.md) [café](z.md)\n",
+        )
+        assert links["a"].span.start_col == len("hé ".encode())
+        assert links["café"].span.end_col == len("ñ [b](y.md) [café](z.md)".encode())
+        assert links["b"].span.start_col == len("ñ ".encode())
+        assert links["b"].span.start_line == 4
+
+    def test_the_edge_line_is_the_links_line(self, tmp_path: Path) -> None:
+        make_markdown_file(tmp_path, "a.md", "start\nsee [g](guide.md)\n")
+        result = analyze_markdown(tmp_path)
+        (link,) = [s for s in result.symbols if s.kind == "link"]
+        (edge,) = [e for e in result.edges if e.edge_type == "references"]
+        assert edge.src == link.id == "markdown:a.md:2-2:g:link"
+        assert edge.line == 2
+
+
+class TestEmptyTextLinkName:
+    """An empty-text link is named by its whole URL, in its name, its node
+    id's name slot and its stable id (WI-pinap, name part): the slot and the
+    hash read ``url[:20]``, so two such links whose URLs share 20 characters
+    tied, and the slot was not the name (ADR-0036 Ruling 1)."""
+
+    def test_long_urls_stay_apart(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_doc_stable_id
+        from hypergumbo_core.spec_validator import _check_id_format
+
+        make_markdown_file(
+            tmp_path, "a.md", "# T\n\n[](https://example.com/aaaaaaaaaa/one)\n\n"
+            "[](https://example.com/aaaaaaaaaa/two)\n\n[](short.md)\n\n"
+            "[text](https://example.com/aaaaaaaaaa/three)\n",
+        )
+        result = analyze_markdown(tmp_path)
+        links = {s.name: s for s in result.symbols if s.kind == "link"}
+        one = links["https://example.com/aaaaaaaaaa/one"]
+        two = links["https://example.com/aaaaaaaaaa/two"]
+        assert one.stable_id != two.stable_id
+        assert one.stable_id == make_doc_stable_id(
+            "markdown", "a.md", "link", "https://example.com/aaaaaaaaaa/one", 0, 0, ["T"])
+        assert one.id == "markdown:a.md:3-3:https.//example.com/aaaaaaaaaa/one:link"
+        # Controls: a short URL and a link with text keep their ids.
+        assert links["short.md"].id == "markdown:a.md:7-7:short.md:link"
+        assert links["text"].stable_id == make_doc_stable_id(
+            "markdown", "a.md", "link", "text", 0, 0, ["T"])
+        assert _check_id_format(result.symbols) == []

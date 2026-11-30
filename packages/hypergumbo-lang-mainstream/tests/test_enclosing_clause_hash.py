@@ -38,7 +38,7 @@ _SWIFT_MEMBERS = [
     ("static-method", "static func s() {}", "Box.s", "method"),
     ("property", "var h: Int { 1 }", "Box.h", "property"),
     ("static-field", "static let c: Int = 1", "Box.c", "field"),
-    ("subscript", "subscript(i: Int) -> Int { i }", "Box.subscript(i:)", "subscript"),
+    ("subscript", "subscript(i: Int) -> Int { i }", "Box.subscript(_:)", "subscript"),
     ("init", "init(z: Int) {}", "Box.init", "constructor"),
     ("nested-type", "struct Inner {}", "Inner", "struct"),
     ("nested-member", "struct Inner { func m() {} }", "Inner.m", "method"),

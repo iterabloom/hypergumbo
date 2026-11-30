@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/template_scopes.py
 """Tests for the Twig template analyzer."""
 
 import re
@@ -347,3 +348,90 @@ Hello, {{ user.name }}!
         edge = next((e for e in result.edges if e.edge_type == "extends" and (e.meta or {}).get("ref_construct") == "template"), None)
         assert edge is not None
         assert (edge.meta or {}).get("template") == "base.html.twig"
+
+
+class TestControlFlowLabelsByKeyword:
+    """A control-flow arm labels the scope chain by its keyword only, never
+    its condition or loop expression (owner, 2026-11-30, as Blade's):
+    ``if``, ``elseif``, ``else``, ``for`` and the ``else`` arm of a ``for``.
+    A declared name (``block content``, ``macro m``) keeps its label."""
+
+    @staticmethod
+    def _sid(name: str, scope: tuple[str, ...], path: str = "t.twig") -> str:
+        from hypergumbo_core.analyze.base import make_doc_stable_id
+
+        return make_doc_stable_id("twig", path, "call_site", name, 0, 0, list(scope))
+
+    @staticmethod
+    def _calls(tmp_path: Path, text: str) -> list:
+        make_twig_file(tmp_path, "t.twig", text)
+        return [s for s in analyze_twig(tmp_path).symbols if s.kind == "call_site"]
+
+    def test_the_condition_text_is_not_hashed(self, tmp_path: Path) -> None:
+        a = self._calls(tmp_path / "a", "{% if user %}{{ greet() }}{% endif %}\n")
+        b = self._calls(tmp_path / "b", "{% if admin %}{{ greet() }}{% endif %}\n")
+        c = self._calls(tmp_path / "c", "{% for x in xs %}{{ greet() }}{% endfor %}\n")
+        d = self._calls(tmp_path / "d", "{% for y in ys %}{{ greet() }}{% endfor %}\n")
+        assert a[0].stable_id == b[0].stable_id == self._sid("greet", ("if",))
+        assert c[0].stable_id == d[0].stable_id == self._sid("greet", ("for",))
+
+    def test_arms_and_loops_differ(self, tmp_path: Path) -> None:
+        calls = self._calls(
+            tmp_path,
+            "{% if a %}{{ f() }}{% elseif b %}{{ f() }}{% else %}{{ f() }}{% endif %}\n"
+            "{% for x in xs %}{{ g() }}{% else %}{{ g() }}{% endfor %}\n{{ g() }}{{ f() }}\n",
+        )
+        got = [(s.name, s.stable_id) for s in calls]
+        assert got == [
+            ("f", self._sid("f", ("if",))), ("f", self._sid("f", ("elseif",))),
+            ("f", self._sid("f", ("else",))),
+            ("g", self._sid("g", ("for",))), ("g", self._sid("g", ("else",))),
+            ("g", self._sid("g", ())), ("f", self._sid("f", ())),
+        ]
+        assert len({sid for _, sid in got}) == len(got)
+
+    def test_elseif_conditional_sits_beside_its_if(self, tmp_path: Path) -> None:
+        from hypergumbo_core.analyze.base import make_doc_stable_id
+
+        make_twig_file(tmp_path, "t.twig",
+                       "{% block b %}{% if a %}x{% elseif c %}y{% endif %}{% endblock %}\n")
+        conds = {s.name: s for s in analyze_twig(tmp_path).symbols if s.kind == "conditional"}
+        for name in ("if a", "elseif c"):
+            assert conds[name].stable_id == make_doc_stable_id(
+                "twig", "t.twig", "conditional", name, 0, 0, ["block b"])
+
+    def test_named_scopes_keep_their_base_ids(self, tmp_path: Path) -> None:
+        """Control, pinned from the base arm (1f7bc8914): a block and a macro
+        are labelled by their names, as before."""
+        make_twig_file(tmp_path, "t.twig",
+                       "{% block content %}\n{{ greet(user) }}\n"
+                       "{% macro m(x) %}{{ inner(x) }}{% endmacro %}\n{% endblock %}\n")
+        got = {(s.kind, s.name): s.stable_id.split(":", 1)[1]
+               for s in analyze_twig(tmp_path).symbols}
+        assert got == {
+            ("block", "content"): "cd8b61064896793a",
+            ("call_site", "greet"): "79a5192a6dd37f24",
+            ("macro", "m"): "ced68cf41a9e565e",
+            ("call_site", "inner"): "717ca18c5ba96e20",
+        }
+
+    def test_same_keyword_arms_in_one_scope_still_tie(self, tmp_path: Path) -> None:
+        """Accepted by the ruling: two ``if`` blocks in one scope give a symbol
+        in each one input; the per-file occurrence split orders them."""
+        calls = self._calls(
+            tmp_path, "{% if a %}{{ f() }}{% endif %}{% if b %}{{ f() }}{% endif %}\n")
+        assert calls[0].stable_id == calls[1].stable_id == self._sid("f", ("if",))
+
+    def test_stray_arm_and_closer(self, tmp_path: Path) -> None:
+        """An arm or closer with no open block of its kind changes nothing;
+        an arm ends what the previous arm left open."""
+        calls = self._calls(
+            tmp_path,
+            "{% else %}{% endif %}{{ f() }}\n"
+            "{% if a %}{% for x in xs %}{% else %}{{ g() }}{% endfor %}"
+            "{% for y in ys %}{% else %}{{ h() }}{% endif %}{{ k() }}\n")
+        got = [(s.name, s.stable_id) for s in calls]
+        assert got == [
+            ("f", self._sid("f", ())), ("g", self._sid("g", ("if", "else"))),
+            ("h", self._sid("h", ("if", "else"))), ("k", self._sid("k", ())),
+        ]

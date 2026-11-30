@@ -38,7 +38,7 @@ Key constructs extracted:
 - enum_declaration: enum Name { variants }
 - interface_declaration: interface Name { methods }
 - import_declaration: import module
-- call_expression: func(args)
+- call_expression: func(args), and selector calls recv.method(args)
 
 Kinds and identity (WI-lilab, stable-id scheme v19): a struct is kind
 ``struct`` and a union kind ``union``, the registered kinds (ADR-0027) for
@@ -49,8 +49,16 @@ stable id hashes the Symbol's kind: a function or method hashed the role
 word ``fn``, a union ``struct``; a struct's stable id did not move (its node
 id did). A function declared with a receiver (``fn (p Point) norm()``) is
 kind ``method``, as the Go analyzer reports one (:func:`_function_kind`); it
-was ``function`` before v19. Its name is still the declared word (``norm``);
-the stable id still hashes the receiver-scoped ``Point/norm`` beside it.
+was ``function`` before v19. It is NAMED ``Point.norm``, as Go names one
+(:func:`_display_name`); the stable id hashes the bare ``norm`` and the
+receiver-scoped ``Point/norm`` beside it, so the rename moved node ids only.
+
+Calls: ``f(x)`` binds the run's ``f`` by name. ``x.m(...)`` on an imported
+module (``os.getenv``) is an unresolved call of that module; on a variable
+whose struct type the caller writes (the receiver, a typed parameter,
+``x := T{...}``) it binds ``T.m`` (``resolved_by="receiver_type"``), and is an
+unresolved method call otherwise (:func:`_selector_call_edge`). Generic
+receivers (``fn (s Stack[T]) push``) are not parsed by the grammar at all.
 """
 
 from __future__ import annotations
@@ -68,6 +76,9 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -158,9 +169,9 @@ def _function_kind(node: "tree_sitter.Node") -> str:
     """``method`` for a function declared with a receiver, else ``function``.
 
     The Go analyzer reports a function with a receiver as ``method``; V's
-    ``fn (p Point) norm()`` is the same construct. The symbol and the caller
-    id a call edge starts on (:func:`_find_enclosing_function`) both read it,
-    so the two cannot disagree.
+    ``fn (p Point) norm()`` is the same construct. A call edge starts on the
+    symbol itself (:func:`_find_enclosing_function` finds it by position), so
+    the two cannot disagree.
     """
     receiver, _ = _receiver_and_parameter_lists(node)
     return "function" if receiver is None else "method"
@@ -292,21 +303,188 @@ def _count_enum_variants(node: "tree_sitter.Node") -> int:
     return 0  # pragma: no cover
 
 
-def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
-) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
+def _display_name(node: "tree_sitter.Node", name: str) -> str:
+    """``Symbol.name`` of a function declaration: ``Point.norm`` for a method.
+
+    The Go analyzer names a method ``<receiver type>.<name>``
+    (``Point.norm``); V's ``fn (p Point) norm()`` is the same construct and is
+    named the same way, so the containment linker roots it at its struct
+    (the name's prefix) and a bare ``norm()`` cannot bind it by name. The
+    STABLE id keeps hashing the bare ``name`` beside the receiver-scoped
+    ``Point/norm``, as Go's does, so no stable id moved with the rename.
+    The symbol and the caller id of a call edge
+    (:func:`_find_enclosing_function`) both read this, so they cannot
+    disagree.
+    """
+    receiver, _ = _receiver_and_parameter_lists(node)
+    return name if receiver is None else f"{_receiver_type(receiver)}.{name}"
+
+
+def _enclosing_function_node(
+    node: "tree_sitter.Node",
+) -> Optional["tree_sitter.Node"]:
+    """The named function declaration *node* is written in, or None."""
     current = node.parent
     while current is not None:
-        if current.type == "function_declaration":
-            name = _get_identifier(current)
-            if name:
-                return make_symbol_id(
-                    "v", str(path.relative_to(repo_root)), current.start_point[0] + 1,
-                    current.end_point[0] + 1, name, _function_kind(current),
-                )
+        if current.type == "function_declaration" and _get_identifier(current):
+            return current
         current = current.parent
     return None  # pragma: no cover
+
+
+def _find_enclosing_function(
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
+) -> Optional[NodeId]:
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
+    current = _enclosing_function_node(node)
+    if current is None:
+        return None  # pragma: no cover
+    sym = symbol_declared_by(current, functions_at)
+    return sym.id if sym is not None else None
+
+
+def _declared_type_name(type_node: "tree_sitter.Node") -> Optional[str]:
+    """``Point`` for a type written ``Point`` or ``&Point``, else None."""
+    if type_node.type == "pointer_type":
+        type_node = next(
+            (c for c in type_node.named_children if c.type == "type_identifier"),
+            type_node,
+        )
+    return _get_node_text(type_node) if type_node.type == "type_identifier" else None
+
+
+def _bound_name(target: "tree_sitter.Node") -> Optional[str]:
+    """The variable a ``:=`` target or parameter binds (``p``, ``mut p``)."""
+    if target.type == "identifier":
+        return _get_node_text(target)
+    if target.type in ("mutable_identifier", "mutable_expression"):
+        inner = next((c for c in target.children if c.type == "identifier"), None)
+        return _get_node_text(inner) if inner is not None else None
+    return None
+
+
+def _written_receiver_type(
+    function: "tree_sitter.Node", variable: str, before_line: int,
+) -> Optional[str]:
+    """The struct type the caller WRITES for *variable*, or None.
+
+    Three spellings, each the language's own evidence of the type: the
+    method's receiver (``fn (p Point)``), a typed parameter (``q &Point``),
+    and ``p := Point{...}`` (or ``&Point{...}``, ``mut p := ...``) in the
+    enclosing function at or above the call. V forbids shadowing, so two
+    ``:=`` of one name sit in disjoint blocks (``if`` / ``else``); when they
+    write different types none is taken. Anything else (a field, a call's
+    result) is not read: the call then stays unresolved rather than guessing
+    among methods of one name.
+    """
+    for plist in _receiver_and_parameter_lists(function):
+        for decl in plist.children if plist is not None else ():
+            if decl.type != "parameter_declaration" or not decl.named_children:
+                continue
+            if _bound_name(decl.named_children[0]) == variable:
+                return _declared_type_name(decl.named_children[-1])
+    written: set[Optional[str]] = set()
+    stack = [function]
+    while stack:
+        current = stack.pop()
+        stack.extend(current.children)
+        if current.type != "short_var_declaration" or current.start_point[0] > before_line:
+            continue
+        sides = [c for c in current.children if c.type == "expression_list"]
+        if len(sides) != 2 or len(sides[0].named_children) != 1:
+            continue
+        if _bound_name(sides[0].named_children[0]) != variable:
+            continue
+        values = sides[1].named_children
+        written.add(
+            _declared_type_name(values[0].named_children[0])
+            if len(values) == 1 and values[0].type == "type_initializer" else None
+        )
+    return written.pop() if len(written) == 1 else None
+
+
+#: V's interop namespaces: ``C.printf()`` calls the C function, a module no
+#: import line names.
+_V_INTEROP_MODULES: frozenset[str] = frozenset({"C", "JS"})
+
+
+def _imported_modules(root: "tree_sitter.Node") -> dict[str, str]:
+    """Name a file calls a module by -> the module: ``os`` -> ``os``,
+    ``http`` -> ``net.http``, and an alias (``import encoding.json as j``)
+    -> ``encoding.json``."""
+    modules = {name: name for name in _V_INTEROP_MODULES}
+    for decl in root.children:
+        if decl.type != "import_declaration":
+            continue
+        path = next((c for c in decl.children if c.type == "import_path"), None)
+        if path is None:
+            continue  # pragma: no cover - the grammar always gives a path
+        alias = next((c for c in decl.children if c.type == "import_alias"), None)
+        alias_name = (
+            next((c for c in alias.children if c.type == "module_identifier"), None)
+            if alias is not None else None
+        )
+        full = _get_node_text(path)
+        modules[
+            _get_node_text(alias_name) if alias_name is not None else full.rsplit(".", 1)[-1]
+        ] = full
+    return modules
+
+
+def _selector_call_edge(
+    call: "tree_sitter.Node", selector: "tree_sitter.Node", caller_id: NodeId,
+    symbols: tuple[dict[str, Symbol], dict[str, Symbol]],
+    modules: dict[str, str], run: "AnalysisRun",
+) -> Edge:
+    """The ``calls`` edge of ``x.m(...)``.
+
+    On an imported module (``os.getenv``): an unresolved call of that module.
+    On a variable whose struct type the caller writes
+    (:func:`_written_receiver_type`): the method ``T.m`` when the run
+    declares it, bound on that evidence (``resolved_by="receiver_type"``, the
+    one mark of a typed bind: the ``resolution_quality`` spellings are folded
+    into it, audit 0030); *symbols* is
+    (this file's, the run's), so the caller's own file's ``T.m`` comes first.
+    Otherwise an
+    unresolved METHOD call: the method is not chosen by its name among the
+    methods of every type.
+    """
+    member = selector.named_children[-1]
+    method = _get_node_text(member)
+    target = selector.named_children[0]
+    line = call.start_point[0] + 1
+    variable = _get_node_text(target) if target.type == "identifier" else None
+    if variable is not None and variable in modules:
+        return make_unresolved_edge(
+            "v", caller_id, method, line, PASS_ID, run.execution_id,
+            module_hint=modules[variable], call_construct="function",
+        )
+    function = _enclosing_function_node(call)
+    written = (
+        _written_receiver_type(function, variable, call.start_point[0])
+        if variable is not None and function is not None else None
+    )
+    key = f"{written}.{method}"
+    callee = (symbols[0].get(key) or symbols[1].get(key)) if written else None
+    if callee is not None:
+        return Edge.create(
+            src=caller_id,
+            dst=callee.id,
+            edge_type="calls",
+            line=line,
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            evidence_type="ast_call",
+            evidence_lang="v",
+            meta={"call_construct": "method"},
+            resolved_by=resolved_by.RECEIVER_TYPE,
+        )
+    return make_unresolved_edge(
+        "v", caller_id, method, line, PASS_ID, run.execution_id,
+        call_construct="method",
+    )
 
 
 class VAnalyzer(TreeSitterAnalyzer):
@@ -381,10 +559,11 @@ class VAnalyzer(TreeSitterAnalyzer):
                         ),
                     )
 
+                display = _display_name(node, name)
                 sym = Symbol(
-                    id=make_symbol_id("v", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, name, kind),
+                    id=make_symbol_id("v", rel_path, node.start_point[0] + 1, node.end_point[0] + 1, display, kind),
                     stable_id=stable_id,
-                    name=name,
+                    name=display,
                     kind=kind,
                     language="v",
                     path=rel_path,
@@ -401,9 +580,8 @@ class VAnalyzer(TreeSitterAnalyzer):
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "v"),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
-                analysis.symbol_by_name[name] = sym
+                analysis.add_symbol(sym, node)
+                analysis.symbol_by_name[display] = sym
 
         elif node.type == "struct_declaration":
             name = _get_type_identifier(node)
@@ -430,8 +608,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub, "field_count": field_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "enum_declaration":
             name = _get_type_identifier(node)
@@ -455,8 +632,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub, "variant_count": variant_count},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "interface_declaration":
             name = _get_type_identifier(node)
@@ -479,8 +655,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                     origin_run_id=run.execution_id,
                     meta={"is_public": is_pub},
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "ERROR" and (recovered := _recover_single_letter_type(node)):
             keyword, name, body, is_pub = recovered
@@ -507,8 +682,7 @@ class VAnalyzer(TreeSitterAnalyzer):
                 origin_run_id=run.execution_id,
                 meta=rec_meta,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
 
         # Recursively process children
         for child in node.children:
@@ -530,16 +704,24 @@ class VAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function", "method",)
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, rel_path,
-            global_symbols, run, edges,
+            global_symbols, run, edges, _imported_modules(tree.root_node),
+            local_symbols,
+            functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", path: Path, repo_root: Path,
         rel_path: str, global_symbols: dict[str, Symbol],
-        run: "AnalysisRun", edges: list[Edge],
+        run: "AnalysisRun", edges: list[Edge], modules: dict[str, str],
+        local_symbols: dict[str, Symbol],
+        functions_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively."""
         if node.type == "import_declaration":
@@ -563,8 +745,14 @@ class VAnalyzer(TreeSitterAnalyzer):
                     edges.append(edge)
 
         elif node.type == "call_expression":
-            caller_id = _find_enclosing_function(node, path, repo_root)
-            if caller_id:
+            caller_id = _find_enclosing_function(node, functions_at)
+            callee = node.named_children[0] if node.named_children else None
+            if caller_id and callee is not None and callee.type == "selector_expression":
+                edges.append(_selector_call_edge(
+                    node, callee, caller_id, (local_symbols, global_symbols),
+                    modules, run,
+                ))
+            elif caller_id:
                 callee_name = _get_identifier(node)
 
                 if callee_name:
@@ -593,6 +781,8 @@ class VAnalyzer(TreeSitterAnalyzer):
         for child in node.children:
             self._extract_edges_recursive(
                 child, path, repo_root, rel_path, global_symbols, run, edges,
+                modules, local_symbols,
+                functions_at,
             )
 
 

@@ -228,8 +228,10 @@ UNCHANGED: list[tuple[str, str, str, str]] = [
     ("kotlin", "fun f(cb: (Int) -> Unit, n: Int): (String) -> Int = { 0 }\n", "f", "9d99f165e367cc10"),
     ("swift", "func f(cb: (Int) -> Void, t: (x: Int, y: Int)) -> (Int) -> Int { { $0 } }\n", "f",
      "450638342205d0d1"),
+    # Moved in scheme v21 (b4f09ad3fcaf31f0): its result names ``n``, ``err``
+    # are no longer hashed (WI-ruduh).
     ("go", _GO + "func F(cb func(int, string) error) (n int, err error) { return 0, nil }\n", "F",
-     "b4f09ad3fcaf31f0"),
+     "93e907da64328c0a"),
     ("ts", "export function f(cb: () => void, o: { x: number }, p: Map<string, number>): string { return \"\"; }\n",
      "f", "954ce89fc268e782"),
 ]

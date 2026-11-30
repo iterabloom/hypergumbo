@@ -4435,7 +4435,9 @@ def _adjudicate_external_modules(
         if module_ecosystem(catalog, name) == ECOSYSTEM_THIRD_PARTY:
             untraced.add(name)
     for edge, dst, catalog in _external_call_sites(raw_edges, catalogs):
-        module = _module_from_symbol_path(dst)
+        # The module the EDGE states first: a C / C++ call's headers are on its
+        # dst_ref, its external node is the name's (INV-mujov, ruling C4).
+        module = _module_from_symbol_path(dst, edge.get("dst_ref"))
         if not module:
             continue  # the placeholder — the disclosed residual above
         # (0) A LAUNCH IS AN EXAMINED CALL, NOT A BLIND ONE (INV-vokog). We

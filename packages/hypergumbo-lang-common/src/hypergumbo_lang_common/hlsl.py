@@ -204,8 +204,7 @@ def _extract_function_signature(node: "tree_sitter.Node", source: bytes) -> str:
 def _extract_hlsl_symbols(
     analyzer: "TreeSitterAnalyzer",
     rel_path: str, run_id: str, source: bytes, tree: "tree_sitter.Tree",
-    symbols: list[Symbol], local_symbols: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"],
+    analysis: FileAnalysis, local_symbols: dict[str, Symbol],
 ) -> None:
     """Extract symbols from a tree-sitter tree (pass 1)."""
     for node in iter_tree(tree.root_node):
@@ -225,9 +224,9 @@ def _extract_hlsl_symbols(
             )
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, func_name, "function",
                                signature=signature, meta=meta)
-            symbols.append(sym)
+            analysis.add_symbol(sym)
             local_symbols[func_name] = sym
-            node_for_symbol[sym.id] = node
+            analysis.node_for_symbol[sym.id] = node
 
         elif node.type == "struct_specifier":
             name_node = find_child_by_type(node, "type_identifier")
@@ -235,8 +234,8 @@ def _extract_hlsl_symbols(
                 continue  # pragma: no cover
             struct_name = node_text(name_node, source)
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, struct_name, "struct")
-            symbols.append(sym)
-            node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym)
+            analysis.node_for_symbol[sym.id] = node
 
         elif node.type == "declaration":
             name_node = find_child_by_type(node, "identifier")
@@ -244,8 +243,8 @@ def _extract_hlsl_symbols(
                 continue  # pragma: no cover - defensive
             var_name = node_text(name_node, source)
             sym = _make_symbol(analyzer, rel_path, run_id, source, node, var_name, "variable")
-            symbols.append(sym)
-            node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym)
+            analysis.node_for_symbol[sym.id] = node
 
 
 def _extract_hlsl_edges(
@@ -317,7 +316,7 @@ class HlslAnalyzer(TreeSitterAnalyzer):
 
         _extract_hlsl_symbols(
             self, rel_path, run.execution_id, source, tree,
-            analysis.symbols, local_symbols, analysis.node_for_symbol,
+            analysis, local_symbols,
         )
 
         # Populate symbol_by_name for callable symbols (functions only)

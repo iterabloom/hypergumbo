@@ -105,7 +105,10 @@ MATRIX: dict[str, tuple[str, ...]] = {
                "unresolved", "unresolved"),
     "lua": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right", "right",
             "unresolved", "n/a"),
-    "objc": ("?", "?", "?", "?", "unresolved", "unresolved", "no_edge", "?", "unresolved", "n/a"),
+    # WI-juzit: one class in one file is one symbol, so the file's class is no
+    # longer two same-name candidates (every "?" of this row was that).
+    "objc": ("right", "right", "right", "right", "unresolved", "unresolved", "no_edge", "right",
+             "unresolved", "n/a"),
     "perl": ("unresolved", "unresolved", "right", "unresolved", "unresolved", "unresolved", "right",
              "right", "unresolved", "right"),
     "php": ("right", "right", "right", "right", "unresolved", "unresolved", "right", "right", "unresolved",
@@ -244,8 +247,10 @@ GUESSES: dict[tuple[str, str], str] = {
 }
 
 #: Declarations of the program an analyzer emits no symbol for. Objective-C: a
-#: C function defined in a ``.m`` file has none (WI-rivin).
-NO_SYMBOL: dict[str, set[str]] = {"objc": {"helper:right", "helper:decoy"}}
+#: C function in a ``.m`` file is a symbol since WI-rivin, but the decoy's
+#: ``.m`` holds C alone, so ``classify_dot_m_file`` does not give it to the
+#: Objective-C analyzer.
+NO_SYMBOL: dict[str, set[str]] = {"objc": {"helper:decoy"}}
 
 #: Languages with no untyped parameter: the ``amb_param`` caller is not written.
 NO_UNTYPED_PARAMETER = {"cpp", "csharp", "go", "java", "kotlin", "rust", "scala", "swift"}

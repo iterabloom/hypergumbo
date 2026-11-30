@@ -161,8 +161,11 @@ def test_a_method_group_in_an_accessor_is_emitted(tmp_path: Path) -> None:
     assert refs[16] == [("property", "A.Grouped", "A.Consume")], refs
 
 
-def test_a_local_function_is_walked_past_to_its_method(tmp_path: Path) -> None:
-    """A local function has no symbol: its body's call stays on the method
-    that declares it, not on the class (the walk passes a symbol-less node)."""
+def test_a_local_function_owns_its_body_and_its_method_calls_it(tmp_path: Path) -> None:
+    """A local function is a symbol (WI-lusof): its body's call is its own,
+    and the method that declares and calls it reaches it, so the call is
+    still reached from the method and never credited to the class."""
     calls = _edges_by_line(_analyze(tmp_path), "calls")
-    assert ("method", "A.Run", "A.Helper") in calls[17], calls
+    assert sorted(calls[17]) == [
+        ("function", "A.Run.Loc", "A.Helper"), ("method", "A.Run", "A.Run.Loc"),
+    ], calls

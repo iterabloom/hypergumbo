@@ -16,8 +16,9 @@ the first moved the second's id.
 The properties pinned here: each pair of holders gives its locals two ids;
 deleting the first holder's local moves no id of the second's through the
 occurrence split; a local of a ``fun`` whose hashed text is ``()`` keeps the
-formula it had, and so does every member of a class or of its companion
-object; and what is not the
+formula it had, and so does every member of a class (a companion object's
+members are scoped by the companion since scheme v21, WI-zopan); and what is
+not the
 holder's identity -- a parameter's name, the layout of its parameter list,
 its visibility, a default value -- moves no local's id.
 """
@@ -168,7 +169,9 @@ def test_members_and_locals_of_an_empty_signature_fun_keep_their_formula(
 ) -> None:
     """A class's members, and what a ``fun`` whose hashed text is ``()``
     declares, hash the chain they hashed before: a class by its name, a
-    ``fun f()`` by its bare name. Their ids do not move."""
+    ``fun f()`` by its bare name. Their ids do not move. A companion member
+    is scoped by its companion object, ``companion``, since scheme v21
+    (WI-zopan; ``T.c`` until then)."""
     src = (
         "class T {\n"
         "    fun m(a: Int) {}\n"
@@ -181,7 +184,7 @@ def test_members_and_locals_of_an_empty_signature_fun_keep_their_formula(
     fsid = make_file_stable_id("kotlin", "a.kt")
     got = {_short(s): s for s in _symbols(tmp_path / "r", src)}
     typed = {"m": ("(Int)", "T.m"), "h": ("()", "T.f.h"), "g": ("()", "T.N.g"),
-             "t": ("()", "top.t"), "c": ("(Int)", "T.c")}
+             "t": ("()", "top.t"), "c": ("(Int)", "T.companion.c")}
     for local, (sig, chain) in typed.items():
         sym = got[local]
         assert sym.stable_id == make_typed_stable_id(

@@ -1887,9 +1887,10 @@ class Holder {
             assert by_name[exported].is_exported is True, exported
         for hidden in ("Api.helper", "Api.Impl.work", "Holder.Inner"):
             assert by_name[hidden].is_exported is False, hidden
-        # An annotation type's members are implicitly public too (JLS 9.6). The
-        # analyzer emits no @interface symbol, so the nested class is found by
-        # its own name rather than a qualified one.
+        # An annotation type's members are implicitly public too (JLS 9.6). An
+        # annotation type is no ancestor to a class nested in it (only its
+        # elements are named on it), so the nested class is found by its own
+        # name rather than a qualified one.
         nested = [s for s in symbols if s.name.endswith("Nested")]
         assert [s.is_exported for s in nested] == [True]
 

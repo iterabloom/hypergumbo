@@ -18420,6 +18420,19 @@ class TestMaterializeRouteSymbols:
         assert route.meta["handler_ref"] == "getUsers"
         assert route.meta["materialized_from"] == handler.id
 
+    def test_handler_transport_carried_to_marker(self) -> None:
+        """A handler that records its route's transport (``route_protocol``:
+        a fastify ``{ websocket: true }`` route, WI-rikum) hands it to the
+        marker, whose method and name stay the verb's; a handler that records
+        none gives the marker none."""
+        ws = self._make_handler("onSocket", "GET", "/ws", language="javascript", file_path="a.js")
+        ws.meta = {**(ws.meta or {}), "route_protocol": "websocket"}
+        plain = self._make_handler("getUsers", "GET", "/users", language="javascript", file_path="a.js")
+        routes = {r.name: r for r in materialize_route_symbols([ws, plain])}
+        assert routes["GET /ws"].meta["route_protocol"] == "websocket"
+        assert routes["GET /ws"].meta["http_method"] == "GET"
+        assert "route_protocol" not in routes["GET /users"].meta
+
     def test_stable_id_assigned(self) -> None:
         """Materialized route has a canonical-shape stable_id.
 

@@ -306,19 +306,19 @@ def _extract_members(
         if child.type == "constructor":
             sym = _extract_constructor(child, rel_path, current_type)
             if sym:
-                analysis.symbols.append(sym)
+                analysis.add_symbol(sym)
                 symbol_registry[sym.name] = sym.id
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type in ("method", "behavior"):
             sym = _extract_method(child, rel_path, current_type)
             if sym:
-                analysis.symbols.append(sym)
+                analysis.add_symbol(sym)
                 symbol_registry[sym.name] = sym.id
                 analysis.symbol_by_name[sym.name] = sym
         elif child.type == "field":
             sym = _extract_field(child, rel_path, current_type)
             if sym:
-                analysis.symbols.append(sym)
+                analysis.add_symbol(sym)
 
 
 def _extract_type_definition(
@@ -387,7 +387,7 @@ def _extract_type_definition(
         signature=f"{type_kind} {name}",
         meta=meta,
     )
-    analysis.symbols.append(symbol)
+    analysis.add_symbol(symbol)
     symbol_registry[name] = symbol_id
     analysis.symbol_by_name[name] = symbol
 

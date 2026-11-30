@@ -573,7 +573,7 @@ class PerlAnalyzer(TreeSitterAnalyzer):
             origin=PASS_ID,
             origin_run_id=run.execution_id,
         )
-        analysis.symbols.append(module_symbol)
+        analysis.add_symbol(module_symbol)
 
         for node in iter_tree(tree.root_node):
             if node.type == "package_statement":
@@ -604,8 +604,7 @@ class PerlAnalyzer(TreeSitterAnalyzer):
                         origin_run_id=run.execution_id,
                         qualified_name=package_name,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[package_name] = symbol
 
             elif node.type == "subroutine_declaration_statement":
@@ -652,8 +651,7 @@ class PerlAnalyzer(TreeSitterAnalyzer):
                         line_span=end_line - start_line + 1,
                         qualified_name=qualified_name,
                     )
-                    analysis.symbols.append(symbol)
-                    analysis.node_for_symbol[symbol.id] = node
+                    analysis.add_symbol(symbol, node)
                     # Store both qualified and unqualified for local lookup
                     analysis.symbol_by_name[qualified_name] = symbol
                     if "::" in qualified_name:

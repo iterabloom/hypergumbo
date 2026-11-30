@@ -16,9 +16,11 @@ This analyzer uses tree-sitter to parse Kotlin files and extract:
   name already hashed. Every declaration that owns code labels the chain: a
   ``fun`` and a secondary constructor by name and hashed signature, a
   property, a setter, an ``init`` block and an enum entry each by what
-  tells it from its siblings, a companion member's label starting with
+  tells it from its siblings, and since scheme v21 a companion object by
   ``companion``, so the locals of two constructors, two overloads or two
-  getters do not tie (they did until scheme v19, WI-finam).
+  getters do not tie (they did until scheme v19, WI-finam), nor do a
+  companion member and the same-named member of its class (until v21,
+  WI-zopan).
 - Interface declarations (interface)
 - Method declarations (inside classes/objects)
 - Annotations on classes, functions, methods, objects, and properties
@@ -246,7 +248,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.type_visibility import visible_types
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import (
     best_by_arity, declared_around, parameter_entry, scoped_table_stable_id,
 )
@@ -260,6 +262,7 @@ from hypergumbo_core.analyze.base import (
     SymbolsAt,
     TreeSitterAnalyzer,
     ancestor_labels,
+    distinguish_same_line_ids,
     populate_docstrings_from_tree,
     find_child_by_type,
     iter_tree,
@@ -350,47 +353,19 @@ def _extract_kotlin_receiver_type(
     func_node: "tree_sitter.Node",
     source: bytes,
 ) -> Optional[str]:
-    """Return the receiver type name if *func_node* is an extension function.
+    """The receiver type, as written, if *func_node* is an extension function
+    (``fun String.f()`` is ``String``), else None: ``meta["extension_receiver"]``.
 
-    WI-fuhav: tree-sitter-kotlin parses ``fun Receiver.name(...) { }``
-    as a ``function_declaration`` whose children run as
-    ``[fun, user_type, '.', identifier, function_value_parameters, ...]``.
-    The ``user_type`` child sits BEFORE the ``identifier`` that carries
-    the function name — this is the distinguishing marker of an
-    extension function. Regular functions (``fun name() {}``) have
-    no receiver sibling.
-
-    Returns the text of the receiver user_type when detected, or
-    None for plain (non-extension) functions.
+    Read by :func:`_kt_receiver_type_node`, the reader the stable id hashes the
+    receiver through, so a receiver after modifiers (``private fun
+    String.x()``, ``@Suppress("x") fun Int.z()``), after type parameters
+    (``inline fun <T> List<T>.w()``) or of any type kind (``fun String?.y()``)
+    is recorded. Until WI-kafum a reader of its own stopped at the first
+    ``modifiers`` or ``type_parameters`` child and read ``user_type`` only, so
+    those carried no receiver (WI-fuhav's reader).
     """
-    saw_user_type = False
-    receiver_text: Optional[str] = None
-    for child in func_node.children:
-        if child.type in ("simple_identifier", "identifier") and saw_user_type:
-            # We reached the function name after already seeing the
-            # receiver user_type — confirmed extension function.
-            return receiver_text
-        if child.type == "user_type":
-            # Record (but don't commit yet — the function_declaration
-            # body may contain user_type nodes further down that
-            # aren't receivers). We only commit if the NEXT identifier
-            # arrives before any structural block starts.
-            saw_user_type = True
-            receiver_text = (
-                child.text.decode("utf-8", errors="replace")
-                if child.text else None
-            )
-        elif child.type in (
-            "function_value_parameters",
-            "function_body",
-            "type_parameters",
-            "modifiers",
-            "{",
-        ):
-            # These sit after the name — if we hit one before confirming
-            # the name, there was no preceding receiver.
-            return None
-    return None  # pragma: no cover - defensive fallback for malformed AST
+    receiver = _kt_receiver_type_node(func_node)
+    return node_text(receiver, source) if receiver is not None else None
 
 
 # Kotlin modifier keyword types grouped by category.
@@ -656,6 +631,11 @@ _KOTLIN_TYPE_SCOPE_NODES: Final = frozenset({"class_declaration", "object_declar
 _KOTLIN_INIT_BLOCK_LABEL: Final = "init {}"
 _KOTLIN_CONSTRUCTOR_LABEL: Final = "<init>"
 
+#: The name a secondary constructor's symbol takes after its class
+#: (``C.constructor``): the keyword that declares it. The scope label of what
+#: it declares stays ``<init>(..)`` (:func:`_kotlin_callable_label`).
+_KOTLIN_CONSTRUCTOR_NAME: Final = "constructor"
+
 
 def _kotlin_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """What a ``fun``'s (or a secondary constructor's) typed stable_id hashes
@@ -679,13 +659,13 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     (:func:`_kotlin_callable_hashed`), canonically spaced (``layout_free``):
     ``f(Int)``, ``f(vararg Int)``, ``ext String.(Int)``, ``<init>(String)``.
 
-    A name alone is shared by two overloads, by an extension function on
-    two receivers, and by a companion object's ``fun`` and its class's; the
-    declarations local to them tied (WI-finam, the defect WI-podor fixed for
-    Swift). A companion member's label starts with ``companion``
-    (:func:`_kotlin_companion_word`), as a Swift ``static`` one starts with
-    ``static``. A ``fun`` whose hashed text is ``()`` and that is no
-    companion member keeps its bare name, so what it declares hashes what it
+    A name alone is shared by two overloads and by an extension function
+    on two receivers; the declarations local to them tied (WI-finam, the
+    defect WI-podor fixed for Swift). (A companion object's ``fun`` and its
+    class's are told apart by the companion's own label, ``companion``, in
+    :func:`_kotlin_scope` since scheme v21; from v19 to v20 a companion
+    member's label started with the word instead.) A ``fun`` whose hashed
+    text is ``()`` keeps its bare name, so what it declares hashes what it
     did; a name followed by ``(`` or by a space is never a bare name, so the
     spellings cannot meet. A constructor has no name of its own: it is
     ``<init>`` followed by its hashed text, ``()`` included.
@@ -698,25 +678,14 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     if text not in ("", "()"):
         # A receiver's type starts with a word, which would run into the name.
         name = name + text if text.startswith("(") else f"{name} {text}"
-    return _kotlin_companion_word(node) + name
+    return name
 
 
-def _kotlin_companion_word(node: "tree_sitter.Node") -> str:
-    """``companion `` for a declaration in a companion object's body, else
-    ``""``: the word that tells a companion member's label from the label of
-    the same-named member of its class.
-
-    A word in the member's LABEL, not a label of the companion object itself:
-    so what a companion ``fun f()`` declares is not what the class's ``fun
-    f()`` declares, while the companion members' own ids hash what they did.
-    (A companion member and a same-named member of its class still tie with
-    each other: their chain is the class's in both; a label for the companion
-    object would split them and move every companion member's id.)
-    """
-    body = node.parent
-    if body is None or body.type != "class_body" or body.parent is None:
-        return ""
-    return "companion " if body.parent.type == "companion_object" else ""
+#: The scope label of a companion object (scheme v21, WI-zopan), named or
+#: not: a class has one companion, so its name tells nothing apart (and
+#: renaming it moves no id). The word PR #2354 put in front of a companion
+#: member's own label until v21, now the label of the object itself.
+_KOTLIN_COMPANION_LABEL: Final = "companion"
 
 
 def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -729,20 +698,29 @@ def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[
     are code the property owns, so what they declare is scoped by it: two
     getters' local ``fun g()`` tied, as did two lambdas bound to ``val a``
     and ``val b``. The keyword makes a property's label two words, which no
-    function's label is; a companion member's starts with ``companion``.
+    function's label is.
     """
     var_decl = find_child_by_type(node, "variable_declaration")
     name_node = find_child_by_type(var_decl, "identifier") if var_decl is not None else None
     if name_node is None:
         return None
     keyword = next((c.type for c in node.children if c.type in ("val", "var")), "val")
+    name = _kt_receiver_dotted_name(node, source, node_text(name_node, source))
+    return layout_free(f"{keyword} {name}")
+
+
+def _kt_receiver_dotted_name(node: "tree_sitter.Node", source: bytes, name: str) -> str:
+    """``name`` with a property's extension receiver in front, as the
+    declaration writes it (``String.p``, ``List<T>.p``), the receiver's names
+    through the file's imports and its function types' parameter names
+    dropped; ``name`` itself for a property with no receiver. What the
+    property's scope label (:func:`_kotlin_property_label`) and a top-level
+    extension property's stable id hash."""
     receiver = _kt_receiver_type_node(node)
-    name = node_text(name_node, source)
-    if receiver is not None:
-        written = canonical_type_names(
-            _kt_without_function_type_names(node_text(receiver, source)))
-        name = f"{written}.{name}"
-    return layout_free(f"{_kotlin_companion_word(node)}{keyword} {name}")
+    if receiver is None:
+        return name
+    written = canonical_type_names(_kt_without_function_type_names(node_text(receiver, source)))
+    return f"{written}.{name}"
 
 
 def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
@@ -768,8 +746,12 @@ def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     tied (WI-finam); so did the members two enum entries override. A
     lambda, an ``object`` literal and a block have no name and add nothing:
     two same-named locals of two unbound lambdas, or of two ``init`` blocks,
-    still share a chain (split by occurrence order). A companion object is
-    no label (:func:`_kotlin_companion_word`).
+    still share a chain (split by occurrence order). Since scheme v21 a
+    companion object is a label, :data:`_KOTLIN_COMPANION_LABEL` (WI-zopan):
+    until then a companion member and the same-named member of its class
+    (``companion object { fun f() }`` beside ``fun f()``) shared the class's
+    chain and tied. Every companion member's id, and everything declared
+    under one, moved once with it.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in ("function_declaration", "secondary_constructor"):
@@ -780,6 +762,8 @@ def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
             return _KOTLIN_INIT_BLOCK_LABEL
         if n.type == "setter":
             return "set"
+        if n.type == "companion_object":
+            return _KOTLIN_COMPANION_LABEL
         if n.type == "enum_entry":
             name_node = find_child_by_type(n, "identifier")
         elif n.type in _KOTLIN_TYPE_SCOPE_NODES:
@@ -1875,16 +1859,32 @@ def _extract_parsed_symbols(
     analysis.package = package_name
 
     for node in iter_tree(tree.root_node):
-        # Function declaration
-        if node.type == "function_declaration":
+        # Function declaration, and a secondary constructor (WI-kafum):
+        # ``constructor(x: Long) : this(..)`` in a class body is a
+        # ``kind="constructor"`` named ``C.constructor`` (the keyword it is
+        # written with, as Scala's ``def this`` is ``Foo.this``), its id over
+        # its parameter list like an overload's. The calls in its body stay
+        # drawn from its class (``_get_enclosing_function`` stops at a
+        # ``fun`` only): a Kotlin construction ``C(x)`` is a ``calls`` edge
+        # to the class, which ``construction.initializer_hops`` (reading
+        # ``instantiates``) does not carry on to a constructor, so a walk
+        # from the construction would no longer reach them.
+        if node.type in ("function_declaration", "secondary_constructor"):
+            is_constructor = node.type == "secondary_constructor"
             name_node = _find_child_by_field(node, "name")
-            if not name_node:  # pragma: no cover - grammar fallback
+            if not name_node and not is_constructor:  # pragma: no cover - grammar fallback
                 name_node = find_child_by_type(node, "identifier")
 
-            if name_node:
-                func_name = node_text(name_node, source)
+            if name_node or is_constructor:
+                func_name = (
+                    node_text(name_node, source) if name_node is not None
+                    else _KOTLIN_CONSTRUCTOR_NAME
+                )
                 enclosing_class = _get_enclosing_class(node, source)
-                if enclosing_class:
+                if is_constructor:
+                    full_name = f"{enclosing_class}.{func_name}"
+                    kind = "constructor"
+                elif enclosing_class:
                     full_name = f"{enclosing_class}.{func_name}"
                     kind = "method"
                 else:
@@ -1917,15 +1917,14 @@ def _extract_parsed_symbols(
                 if annotations:
                     func_meta = {"decorators": annotations}
 
-                # WI-fuhav: detect Kotlin extension functions.
-                # fun Receiver.name() {} is an extension function; the
-                # receiver type is the user_type sibling before the
-                # name identifier. Extension functions are inherently
-                # part of the public API of their receiver — something
-                # external calls them — so mark is_exported=True so
-                # dead-code-maybe's --seeds exports mode treats them
-                # as reachable. Also record the receiver type in meta
-                # for the receiver_type_dispatch linker.
+                # WI-fuhav: detect Kotlin extension functions
+                # (``fun Receiver.name() {}``) and record the receiver type in
+                # meta for the receiver_type_dispatch linker. Visibility alone
+                # decides ``is_exported``: a ``private`` / ``internal``
+                # extension is not public API. (An override to True stood
+                # here; the old receiver reader never saw a receiver after a
+                # visibility modifier, so it only ever applied to an
+                # extension that was exported already.)
                 receiver_type = _extract_kotlin_receiver_type(node, source)
                 func_is_exported = not any(
                     m in modifiers for m in ("private", "internal", "protected")
@@ -1934,7 +1933,6 @@ def _extract_parsed_symbols(
                     if func_meta is None:
                         func_meta = {}
                     func_meta["extension_receiver"] = receiver_type
-                    func_is_exported = True
                 parameters = _kt_parameters_meta(node, source, overrides="override" in modifiers)
                 if parameters is not None:
                     func_meta = {**(func_meta or {}), "parameters": parameters}
@@ -1966,7 +1964,8 @@ def _extract_parsed_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "kotlin"),
                 )
                 analysis.symbols.append(symbol)
-                analysis.symbol_by_name[func_name] = symbol
+                if not is_constructor:
+                    analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
         # Class declaration (also handles interfaces in Kotlin AST)
@@ -2185,8 +2184,6 @@ def _extract_parsed_symbols(
                     # (mirrors the C# named-enclosing-class field gate).
                     continue
 
-                start_line = node.start_point[0] + 1
-                end_line = node.end_point[0] + 1
                 # Every type node kind, as written (a field's hashed type is
                 # not normalized), each name through the file's imports; an
                 # extension property's receiver goes in front of it, joined by
@@ -2201,64 +2198,123 @@ def _extract_parsed_symbols(
                     )
                 hashed_type = canonical_type_names(hashed_type)
                 prop_modifiers = _extract_modifiers(node)
-                prop_annotations = _extract_annotations(node, source)
-                prop_meta: dict[str, object] | None = None
-                if prop_annotations:
-                    prop_meta = {"decorators": prop_annotations}
-                cls_ancestors = _get_kotlin_class_ancestors(node, source)
 
                 if scope == "field":
                     full_name = f"{enclosing_class}.{prop_name}"
-                    stable_id = make_typed_stable_id(
-                        "field", hashed_type,
-                        visibility_from_modifiers(prop_modifiers),
-                        name=prop_name,
-                        qualified_name=".".join((*_kotlin_scope(node, source), prop_name)),
-                        file_stable_id=file_stable_id,
+                    stable_id = _kt_field_stable_id(
+                        node, source, prop_name, hashed_type, prop_modifiers, file_stable_id,
                     )
                 else:
+                    # A top-level property is hashed by (path, name); an
+                    # extension property's receiver goes in front of the
+                    # name, layout-free (scheme v21, WI-kafum): ``val
+                    # String.tp`` and ``val Int.tp`` tied until then. One
+                    # with no receiver hashes what it did.
                     full_name = prop_name
                     stable_id = make_variable_stable_id(
-                        "kotlin", normalize_path(rel_path), prop_name
+                        "kotlin", normalize_path(rel_path),
+                        layout_free(_kt_receiver_dotted_name(node, source, prop_name))
+                        if prop_receiver is not None else prop_name,
                     )
 
-                symbol = Symbol(
-                    id=make_symbol_id("kotlin", str(file_path), start_line, end_line, full_name, scope),
-                    name=full_name,
-                    kind=scope,
-                    language="kotlin",
-                    path=str(file_path),
-                    span=Span(
-                        start_line=start_line,
-                        end_line=end_line,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    stable_id=stable_id,
-                    signature=prop_type,
-                    docstring=extract_preceding_doc_comment(node, source, "kotlin"),
-                    modifiers=prop_modifiers,
-                    meta=prop_meta,
-                    shape_id=_analyzer.compute_shape_id(node),
-                    is_exported=not any(
-                        m in prop_modifiers
-                        for m in ("private", "internal", "protected")
-                    ),
-                    line_span=end_line - start_line + 1,
-                    qualified_name=_make_kotlin_qualified_name(
-                        package_name, cls_ancestors, prop_name
-                    ),
+                symbol = _kt_property_symbol(
+                    node, source, file_path, run, package_name, scope, prop_name,
+                    full_name, prop_type, prop_modifiers, stable_id,
                 )
                 analysis.symbols.append(symbol)
                 analysis.symbol_by_name[prop_name] = symbol
                 if scope == "field":
                     analysis.symbol_by_name[full_name] = symbol
 
+        # A primary-constructor ``val`` / ``var`` parameter (``class C(val a:
+        # Int)``) declares a property of ``C`` as ``val a: Int`` in its body
+        # does, and is emitted and hashed as that field (WI-kafum); a plain
+        # parameter (``c: Long``) is no property and emits nothing.
+        elif node.type == "class_parameter":
+            name_node = find_child_by_type(node, "identifier")
+            enclosing_class = _get_enclosing_class(node, source)
+            if (
+                name_node is not None and enclosing_class is not None
+                and any(c.type in ("val", "var") for c in node.children)
+            ):
+                prop_name = node_text(name_node, source)
+                full_name = f"{enclosing_class}.{prop_name}"
+                prop_type = _kt_declared_type_text(node, source)
+                prop_modifiers = _extract_modifiers(node)
+                symbol = _kt_property_symbol(
+                    node, source, file_path, run, package_name, "field", prop_name,
+                    full_name, prop_type, prop_modifiers,
+                    _kt_field_stable_id(
+                        node, source, prop_name,
+                        canonical_type_names(_kt_without_function_type_names(prop_type or "")),
+                        prop_modifiers, file_stable_id,
+                    ),
+                )
+                analysis.symbols.append(symbol)
+                analysis.symbol_by_name[prop_name] = symbol
+                analysis.symbol_by_name[full_name] = symbol
+
+    # Two overloads on one line are two symbols with one location id: the
+    # later takes its ``@<column>`` (ADR-0036 Ruling 1), before an edge reads one.
+    distinguish_same_line_ids(analysis.symbols)
     populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 
     return analysis
+
+
+def _kt_field_stable_id(
+    node: "tree_sitter.Node", source: bytes, name: str, hashed_type: str,
+    modifiers: list[str], file_stable_id: str,
+) -> Optional[StableId]:
+    """A property's stable id in a class, object or interface: the typed
+    field formula over its hashed type (receiver in front for an extension
+    property) and its full scope chain (:func:`_kotlin_scope`). One formula for
+    a body property and a primary-constructor ``val`` / ``var``."""
+    return make_typed_stable_id(
+        "field", hashed_type, visibility_from_modifiers(modifiers),
+        name=name,
+        qualified_name=".".join((*_kotlin_scope(node, source), name)),
+        file_stable_id=file_stable_id,
+    )
+
+
+def _kt_property_symbol(
+    node: "tree_sitter.Node", source: bytes, file_path: Path, run: AnalysisRun,
+    package_name: Optional[str], kind: str, name: str, full_name: str,
+    declared_type: Optional[str], modifiers: list[str], stable_id: Optional[StableId],
+) -> Symbol:
+    """The Symbol of a property (``kind`` ``field`` or ``variable``), spanned
+    by its declaring node: a ``property_declaration`` or a primary-constructor
+    ``class_parameter``."""
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+    annotations = _extract_annotations(node, source)
+    return Symbol(
+        id=make_symbol_id("kotlin", str(file_path), start_line, end_line, full_name, kind),
+        name=full_name,
+        kind=kind,
+        language="kotlin",
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=stable_id,
+        signature=declared_type,
+        docstring=extract_preceding_doc_comment(node, source, "kotlin"),
+        modifiers=modifiers,
+        meta={"decorators": annotations} if annotations else None,
+        shape_id=_analyzer.compute_shape_id(node),
+        is_exported=not any(m in modifiers for m in ("private", "internal", "protected")),
+        line_span=end_line - start_line + 1,
+        qualified_name=_make_kotlin_qualified_name(
+            package_name, _get_kotlin_class_ancestors(node, source), name,
+        ),
+    )
 
 
 def _kt_names_project_path(imported: str, project_by_qualified: dict[str, Symbol]) -> bool:

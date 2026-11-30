@@ -253,14 +253,14 @@ def _extract_sql_symbols(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
-    symbols: list[Symbol],
+    analysis: FileAnalysis,
     symbol_registry: dict[str, Symbol],
-    node_for_symbol: dict[str, "tree_sitter.Node"] | None = None,
 ) -> None:
     """Extract symbols from SQL AST tree (pass 1).
 
-    Optionally populates *node_for_symbol* to enable base-class shape_id
-    auto-wiring (spec §6 shape_id).
+    Each symbol goes through ``analysis.add_symbol`` with its node (base-class
+    shape_id auto-wiring, spec §6 shape_id): two same-name tables on one line
+    get two ids, the later with its ``@<column>`` (ADR-0036 Ruling 1).
     """
     # File-identity anchor for this file's symbols (WI-bokab). ``rel_path``
     # is the repo-relative path threaded down from ``extract_symbols_from_file``.
@@ -291,9 +291,7 @@ def _extract_sql_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 symbol_registry[name.lower()] = sym
 
         elif node.type == "create_view":
@@ -319,9 +317,7 @@ def _extract_sql_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 symbol_registry[name.lower()] = sym
 
         elif node.type == "create_function":
@@ -357,9 +353,7 @@ def _extract_sql_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "sql"),
                     line_span=end_line - start_line + 1,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 symbol_registry[name.lower()] = sym
 
         elif node.type == "create_procedure":  # pragma: no cover
@@ -387,9 +381,7 @@ def _extract_sql_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "sql"),  # pragma: no cover
                     line_span=end_line - start_line + 1,  # pragma: no cover
                 )  # pragma: no cover
-                symbols.append(sym)  # pragma: no cover
-                if node_for_symbol is not None:  # pragma: no cover
-                    node_for_symbol[sym.id] = node  # pragma: no cover
+                analysis.add_symbol(sym, node)  # pragma: no cover
                 symbol_registry[name.lower()] = sym  # pragma: no cover
 
         elif node.type == "create_trigger":
@@ -415,9 +407,7 @@ def _extract_sql_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 symbol_registry[name.lower()] = sym
 
         elif node.type == "create_index":
@@ -443,9 +433,7 @@ def _extract_sql_symbols(
                     ),
                     origin=PASS_ID,
                 )
-                symbols.append(sym)
-                if node_for_symbol is not None:
-                    node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 symbol_registry[name.lower()] = sym
 
 
@@ -509,8 +497,7 @@ class SqlAnalyzer(TreeSitterAnalyzer):
         symbol_registry: dict[str, Symbol] = {}
         _extract_sql_symbols(
             tree.root_node, source, rel_path,
-            analysis.symbols, symbol_registry,
-            node_for_symbol=analysis.node_for_symbol,
+            analysis, symbol_registry,
         )
         analysis.symbol_by_name.update(symbol_registry)
         return analysis

@@ -170,7 +170,7 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
                         ),
                         origin=PASS_ID,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     analysis.symbol_by_name[entity_name] = sym
 
             elif node.type == "architecture_definition":
@@ -202,7 +202,7 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
                         ),
                         origin=PASS_ID,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     # Store architecture with entity_name for edge creation in pass 2
                     analysis.symbol_by_name[f"__arch__{arch_name}__entity__{entity_name}"] = sym
 
@@ -232,7 +232,7 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
                         ),
                         origin=PASS_ID,
                     )
-                    analysis.symbols.append(sym)
+                    analysis.add_symbol(sym)
                     analysis.symbol_by_name[pkg_name] = sym
 
             elif node.type == "component_declaration":
@@ -266,7 +266,7 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
                             ),
                             origin=PASS_ID,
                         )
-                        analysis.symbols.append(sym)
+                        analysis.add_symbol(sym)
                         break
 
         return analysis

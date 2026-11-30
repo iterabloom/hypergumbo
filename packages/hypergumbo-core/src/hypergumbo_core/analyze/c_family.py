@@ -78,6 +78,10 @@ at the level it opens in, so two alternatives of one declaration hash apart.
 The branches are read off the directive tokens in source order, not off the
 tree's nesting, which tree-sitter's error recovery bends (``#ifdef
 __cplusplus extern "C" { #endif``); a whole-file include guard is left out.
+C# (whose ``#if`` / ``#elif`` / ``#else`` / ``#endif`` are tokens of the same
+names) and Pascal (``{$IFDEF X}`` ... ``{$ENDIF}``, one ``pp`` token each:
+:func:`_pascal_guard_event`) read their branches through the same reader
+(WI-zisam, owner decision C2).
 
 Function values
 ---------------
@@ -105,6 +109,7 @@ taken for the ``ZSTD_frameHeaderSize()`` defined in another file.
 from __future__ import annotations
 
 import re
+import threading
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .. import kept_work
@@ -387,6 +392,36 @@ def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.N
     return next((c for c in declarator.children if c.type == "parameter_list"), None)
 
 
+#: The literal nodes ``c_family_is_macro_argument_list`` looks for.
+_LITERALS = frozenset({
+    "number_literal", "string_literal", "char_literal", "raw_string_literal",
+    "concatenated_string",
+})
+
+
+def c_family_is_macro_argument_list(param_list: Optional["tree_sitter.Node"]) -> bool:
+    """Whether a ``parameter_list`` is a macro call's ARGUMENT list: one in
+    which parse recovery left a literal where a parameter must be (an
+    ``ERROR`` child holding a number, string or character literal).
+
+    No parameter is a literal, so such a list names no function (WI-tikop's
+    rule): zstd's ``ZSTD_BT_GET_ALL_MATCHES_FN(dictMode, 3)`` in a macro
+    body, which tree-sitter-c reads as a prototype (WI-virir form 3), and
+    pytorch's ``SMALL_INDEX(scalar_t, index_t, unsigned int, 2, 2, -2);``
+    in a function body, which tree-sitter-cuda reads as a definition whose
+    "signature" is the rest of the body (WI-nokuh). An ``ERROR`` holding no
+    literal (``void* XXH_RESTRICT acc``, an unknown qualifier macro) is a
+    parameter the grammar could not read, and says nothing either way.
+    """
+    if param_list is None:
+        return False
+    return any(
+        child.type == "ERROR"
+        and any(n.type in _LITERALS for n in iter_tree(child))
+        for child in param_list.children
+    )
+
+
 #: The nodes a member function's declarator holds after its parameter list
 #: that make it another function: cv-qualifiers and a ref-qualifier.
 _FUNCTION_QUALIFIERS = frozenset({"type_qualifier", "ref_qualifier"})
@@ -521,14 +556,39 @@ def c_family_parameters(
     return entries
 
 
-#: The C-family nodes that scope a definition, and the child naming each.
+def c_family_reparse(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes, respelled: bytes,
+) -> "tree_sitter.Tree":
+    """The parse of ``respelled`` when it has strictly less damage than
+    ``tree`` (the parse of ``source``), else ``tree``.
+
+    For an analyzer that reparses a file with constructs its grammar cannot
+    read spelled away, byte for byte (C++ class macros, WI-divus;
+    Objective-C members under ``#ifdef``, WI-rivin): the spans of the
+    respelled parse are the file's, and a respelling that repairs nothing
+    is not kept. Damage is ERROR and MISSING nodes: a member read as C under
+    ``#ifdef`` is damaged by a MISSING ``;`` alone."""
+    if respelled == source:
+        return tree
+    retry = parser.parse(respelled)
+    return retry if _parse_damage(retry) < _parse_damage(tree) else tree
+
+
+def _parse_damage(tree: "tree_sitter.Tree") -> int:
+    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+
+
+#: The C-family nodes that scope a definition, and the child naming each. A
+#: class-template specialisation (``template <> struct Tr<int>``) is named by
+#: its ``template_type``, arguments kept, so the members of ``Tr<int>`` and
+#: ``Tr<float>`` do not tie (WI-rosog).
 _SCOPE_NAMES = {
     "namespace_definition": (
         "namespace_identifier", "nested_namespace_specifier", "identifier",
     ),
-    "class_specifier": ("type_identifier",),
-    "struct_specifier": ("type_identifier",),
-    "union_specifier": ("type_identifier",),
+    "class_specifier": ("type_identifier", "template_type"),
+    "struct_specifier": ("type_identifier", "template_type"),
+    "union_specifier": ("type_identifier", "template_type"),
 }
 
 
@@ -703,6 +763,11 @@ def _guard_events(root: "tree_sitter.Node", source: bytes) -> list[_GuardEvent]:
     """
     events: list[_GuardEvent] = []
     for node in iter_tree(root):
+        if node.type == "pp":  # a Pascal directive token (WI-zisam), in no C grammar
+            pascal = _pascal_guard_event(node, source)
+            if pascal is not None:
+                events.append(pascal)
+            continue
         if node.type == "preproc_directive":  # a stray ``#endif``, ``#else``, ``#elif``
             keyword = "".join(_text(source, node.start_byte, node.end_byte).split())
         elif node.child_count == 0 and not node.is_missing:
@@ -721,6 +786,35 @@ def _guard_events(root: "tree_sitter.Node", source: bytes) -> list[_GuardEvent]:
         events.append(_GuardEvent(node.start_byte, op, label, line_end))
     events.sort()
     return _without_include_guard(root, source, events)
+
+
+#: Pascal's conditional directives, by what each does to the open branches
+#: (WI-zisam, decision C2): tree-sitter-pascal reads ``{$IFDEF X}`` as one
+#: ``pp`` token, in source order like C's directive tokens.
+_PASCAL_GUARD_OPS = {
+    "IF": "open", "IFDEF": "open", "IFNDEF": "open", "IFOPT": "open",
+    "ELSE": "branch", "ELSEIF": "branch", "ENDIF": "close", "IFEND": "close",
+}
+_PASCAL_DIRECTIVE = re.compile(r"\{\$\s*(\w+)")
+
+
+def _pascal_guard_event(node: "tree_sitter.Node", source: bytes) -> Optional[_GuardEvent]:
+    """A Pascal ``pp`` token as a :class:`_GuardEvent` (``{$IFDEF X}``
+    opens, ``{$ELSE}`` / ``{$ELSEIF ...}`` branch, ``{$ENDIF}`` / ``{$IFEND}``
+    close), labelled by the whole directive, its text between ``{$`` and
+    ``}`` in canonical spacing, as written (``{$IFDEF FAST}``; the keyword's
+    case is kept); None for any
+    other directive (``{$mode objfpc}``, ``{$I file}``). Read for Pascal's
+    routines (``pascal.py``) through :func:`c_family_open_guards`, so its
+    branches are named as C's are. The ``(*$IFDEF X*)`` spelling is a comment
+    to the grammar and is not read."""
+    text = _text(source, node.start_byte, node.end_byte)
+    match = _PASCAL_DIRECTIVE.match(text)
+    op = _PASCAL_GUARD_OPS.get(match.group(1).upper()) if match is not None else None
+    if op is None:
+        return None
+    inner = text[2:].removesuffix("}")
+    return _GuardEvent(node.start_byte, op, f"{{${layout_free(inner)}}}", node.end_byte)
 
 
 def _without_include_guard(
@@ -773,8 +867,15 @@ def _text(source: bytes, start: int, end: int) -> str:
     return source[start:end].decode("utf-8", errors="replace")
 
 
-#: The last file's guard events, by the identity of its source and its root.
-_GUARD_CACHE: list[tuple[bytes, int, list[_GuardEvent]]] = []
+#: The last file's guard events, by the identity of its source and its root,
+#: ONE PER THREAD (attribute ``entry``). The C, C++, CUDA and Objective-C
+#: analyzers run at once, each on its own thread of ``run_all_analyzers``'
+#: pool, and all of them read this: a single module-wide slot let one thread
+#: replace it between another's check and its read, so that thread labelled
+#: its declaration with ANOTHER file's branches -- a stable id that changed
+#: with the machine's load (zstd ``xxhash.h`` ``XXH64_update`` hashed no
+#: branch in one of eight runs).
+_GUARD_CACHE = threading.local()
 
 
 def c_family_open_guards(node: "tree_sitter.Node", source: bytes) -> list[tuple[int, str]]:
@@ -792,11 +893,13 @@ def c_family_open_guards(node: "tree_sitter.Node", source: bytes) -> list[tuple[
     while root.parent is not None:
         root = root.parent
     kept_work.used(c_family_open_guards, id(source))
-    if not _GUARD_CACHE or _GUARD_CACHE[0][0] is not source or _GUARD_CACHE[0][1] != root.id:
+    cached: Optional[tuple[bytes, int, list[_GuardEvent]]] = getattr(_GUARD_CACHE, "entry", None)
+    if cached is None or cached[0] is not source or cached[1] != root.id:
         with kept_work.filling(c_family_open_guards, id(source)):
-            _GUARD_CACHE[:] = [(source, root.id, _guard_events(root, source))]
+            cached = (source, root.id, _guard_events(root, source))
+            _GUARD_CACHE.entry = cached
     stack: list[tuple[int, str, str]] = []  # (opening byte, the "#if X" head, the branch)
-    for event in _GUARD_CACHE[0][2]:
+    for event in cached[2]:
         if event.start >= node.start_byte:
             break
         if event.op == "open":

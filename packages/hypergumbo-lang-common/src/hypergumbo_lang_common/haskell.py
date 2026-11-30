@@ -3,9 +3,12 @@
 
 This analyzer uses tree-sitter to parse Haskell files and extract:
 - Function declarations (with and without type signatures)
-- Data type definitions (including records)
+- Data type definitions (including records), and ``newtype`` declarations as
+  the same kind ``data``
 - Type class definitions
-- Instance declarations
+- Instance declarations, and standalone ``deriving instance`` declarations as
+  the same kind ``instance``, each named by its class and its type
+  (``Yesod Foo``, ``Yesod (App a)``: :func:`_instance_head`)
 - Import statements, and the module's export list — parsed into a tri-state
   that drives ``is_exported`` (an explicit list, an open module, or absent),
   with an instance following the visibility of its class
@@ -24,8 +27,8 @@ This analyzer uses tree-sitter to parse Haskell files and extract:
   declared, the symbol the ``implements`` edge leaves from, and always in the
   file being read, while the type may live in another module or package. Only
   the instance HEAD's class counts: context constraints (``Yesod m =>``), a
-  class's superclasses and ``deriving`` clauses are not recorded, and a
-  standalone ``deriving instance`` emits no symbol
+  class's superclasses and ``deriving`` clauses are not recorded (a standalone
+  ``deriving instance`` is an instance, so it records its class)
 
 If tree-sitter with Haskell support is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -86,8 +89,9 @@ same number; a ``bind`` such as ``g = \\x -> x`` has none), recorded as
 ``meta["arity"]``: patterns are not parameter names, so there is no
 ``meta["parameters"]`` list. Functions, data types and instances mint the
 ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
-(data types and instances with no arity; an instance's name, ``Shape Int``,
-already carries the type that tells it from another instance of the class).
+(data types and instances with no arity; an instance's name, ``Shape Int`` or
+``Shape (Maybe a)``, carries the type that tells it from another instance of
+the class).
 Classes keep their table-formula ids. (history: WI-tusad)
 
 ``Symbol.qualified_name`` is ``<Module>.<name>`` for every named top-level
@@ -105,6 +109,7 @@ taken for it. (history: WI-mulaj)
 """
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
@@ -290,10 +295,16 @@ def _instance_head(
     context (``Yesod m => YesodSubDispatch Sub m``) is a child node of its own,
     so its constraint classes are never read as the instance's class.
 
-    The type name is the first BARE type name of the head's type patterns, or
-    ``""`` when the first type is applied or bracketed (``(App a)``, ``[T]``):
-    the symbol is then named by the class alone, which is the name it has
-    always had (renaming it would move its stable id).
+    The type name is the first BARE type name of the head's type patterns
+    (``Yesod Foo``, ``RenderMessage App FormMessage`` -> ``App``), the name an
+    instance has always had. When the patterns hold no bare type name
+    (``(App a)``, ``[T]``, ``s (StateT s m)``) it is the type patterns, each
+    layout-free (:func:`_hs_layout_free_text`), one space apart: ``Yesod (App
+    a)``, ``MonadState s (StateT s m)``. Before
+    stable-id scheme v21 such an instance was named by the class alone, so a
+    second one of the class in the file was dropped as a duplicate name, and
+    with the class declared in the same file none was emitted (the class
+    holds that name). (history: WI-kovoj-lurit)
     """
     class_node = find_child_by_type(node, "name") or find_child_by_type(
         node, "qualified",
@@ -304,10 +315,58 @@ def _instance_head(
     type_patterns = find_child_by_type(node, "type_patterns")
     if type_patterns:
         inner_name = find_child_by_type(type_patterns, "name")
-        if inner_name:
-            type_name = node_text(inner_name, source)
+        type_name = node_text(inner_name, source) if inner_name else " ".join(
+            _hs_layout_free_text(pattern, source)
+            for pattern in type_patterns.named_children if not pattern.is_extra
+        )
     return node_text(class_node, source), type_name
 
+
+def _hs_layout_free_text(node: "tree_sitter.Node", source: bytes) -> str:
+    """*node*'s tokens in one spacing: no comment, no layout, nothing merged.
+
+    The tokens are the parser's leaves; a comment (``{- -}``, ``--``) is a
+    tree-sitter EXTRA and is left out. They are joined by one space, except
+    after ``(``, ``[`` and a promotion tick ``'`` and before ``)``, ``]`` and
+    ``,``: ``( App   a )`` and ``(App a)`` are both ``(App a)``, ``'[ ]`` is
+    ``'[]``. A bracket, a comma and a lone tick are tokens of their own, so
+    dropping a space beside one never joins two other tokens, and two
+    different heads stay two names. (The stable id writes the name through
+    core's ``layout_free``, which does join a tick to its neighbour, so
+    ``Context '[]`` and ``Context' []`` share a stable id before the
+    occurrence split.)
+
+    The NAME is not written through :func:`hypergumbo_core.analyze.base.layout_free`:
+    its spacing is the C family's, and it would show Haskell's promoted
+    ``Context '[]`` and the primed ``Context' []`` alike (``Context'[]``) and
+    cut ``:<|>`` into ``: <|>``. Not the PureScript / Lean sibling's ``" ".join(text.split())``
+    either: that keeps ``( App a )`` apart from ``(App a)`` and keeps
+    comments.
+    """
+    leaves: list[str] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.is_extra:
+            continue
+        if current.child_count == 0:
+            leaves.append(node_text(current, source))
+        stack.extend(reversed(current.children))
+    text = leaves[0] if leaves else ""
+    for previous, leaf in pairwise(leaves):
+        glued = previous in ("(", "[", "'") or leaf in (")", "]", ",")
+        text += leaf if glued else f" {leaf}"
+    return text
+
+
+#: Declarations of a type, kind ``data``. A ``newtype`` is a ``data`` with one
+#: constructor of one field, so it is the same kind of symbol.
+_HS_DATA_DECLARATIONS = frozenset({"data_type", "newtype"})
+
+#: Declarations of an instance, kind ``instance``. A standalone ``deriving
+#: instance Eq Foo`` declares the same instance ``instance Eq Foo where`` does,
+#: with a body the compiler writes; its head is read by ``_instance_head``.
+_HS_INSTANCE_DECLARATIONS = frozenset({"instance", "deriving_instance"})
 
 #: Kinds minted here with the producer formula (``class`` takes its table
 #: formula downstream).
@@ -481,8 +540,9 @@ def _extract_symbols_from_file(
                 sig = type_signatures.get(name)
                 add_symbol(node, name, "function", signature=sig)
 
-        elif node.type == "data_type":
-            # Data type definition
+        elif node.type in _HS_DATA_DECLARATIONS:
+            # Data type definition (``data``, or a ``newtype``: one
+            # constructor with one field, a type all the same)
             name_node = find_child_by_type(node, "name")
             if name_node:
                 name = node_text(name_node, source)
@@ -495,7 +555,7 @@ def _extract_symbols_from_file(
                 name = node_text(name_node, source)
                 add_symbol(node, name, "class")
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Instance declaration
             head = _instance_head(node, source)
             if head:
@@ -1125,7 +1185,7 @@ def _extract_edges_from_file(
                 )
                 edges.append(edge)
 
-        elif node.type == "instance":
+        elif node.type in _HS_INSTANCE_DECLARATIONS:
             # Typeclass instance → typeclass 'implements' edge
             head = _instance_head(node, source)
             if head:

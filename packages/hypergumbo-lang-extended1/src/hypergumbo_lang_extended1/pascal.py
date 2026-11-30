@@ -59,7 +59,12 @@ A routine records its parameters in ``meta["parameters"]`` (``var`` /
 ``const`` / ``out`` kept in the type, ``_pascal_parameters``) and its
 stable_id hashes them (``overload_arity.node_declared_arity_stable_id``,
 WI-tusad): the overloads ``Run`` / ``Run(X: Integer)`` tied on
-``param_count 0``.
+``param_count 0``. A routine's open ``{$IFDEF}`` / ``{$IF}`` / ``{$ELSE}``
+branches are hashed too (WI-zisam, owner decision C2, scheme v21), read by
+the C family's directive reader (``analyze.c_family.c_family_open_guards``)
+and named as C's ``#if`` branches are (``{$IFDEF FAST}``, ``{$IFDEF FAST}
+{$ELSE}``): two alternatives of one routine tied; a routine in no branch
+keeps its value.
 """
 from __future__ import annotations
 
@@ -82,6 +87,7 @@ from hypergumbo_core.analyze.base import (
     symbol_declared_by,
     symbols_at,
 )
+from hypergumbo_core.analyze.c_family import c_family_open_guards, c_family_with_guards
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.analyze.base import node_own_text as _get_node_text
@@ -212,6 +218,20 @@ def _pascal_parameters(node: "tree_sitter.Node") -> list[dict[str, Any]]:
                             default=default,
                         ))
     return entries
+
+
+def _pascal_qualified_name(
+    node: "tree_sitter.Node", source: bytes, name: str,
+    enclosing: Optional[tuple[int, str]],
+) -> str:
+    """The qualified name a routine's stable id hashes: ``""`` at the top
+    level, ``Outer.name`` inside routine ``Outer``, as before; and, when
+    ``{$IFDEF}``-family branches are open at it (WI-zisam), those branches
+    and the enclosing routine in source order followed by the name
+    (``{$IFDEF FAST}.Run``; ``analyze.c_family.c_family_with_guards``)."""
+    if not c_family_open_guards(node, source):
+        return f"{enclosing[1]}.{name}" if enclosing else ""
+    return ".".join([*c_family_with_guards(node, source, [enclosing] if enclosing else []), name])
 
 
 def _get_return_type(node: "tree_sitter.Node") -> Optional[str]:
@@ -374,16 +394,17 @@ class PascalAnalyzer(TreeSitterAnalyzer):
         # in different files hash distinctly.
         file_anchor = self._file_anchor(rel_path)
         self._extract_symbols_recursive(
-            tree.root_node, rel_path, analysis, file_anchor,
+            tree.root_node, rel_path, analysis, file_anchor, source,
         )
         return analysis
 
     def _extract_symbols_recursive(
         self, node: "tree_sitter.Node", rel_path: str, analysis: FileAnalysis,
-        file_anchor: str, enclosing: Optional[str] = None,
+        file_anchor: str, source: bytes, enclosing: Optional[tuple[int, str]] = None,
     ) -> None:
-        """Recursively extract symbols. ``enclosing`` is the name of the routine
-        whose declarations are being walked (None at unit / program level)."""
+        """Recursively extract symbols. ``enclosing`` is the first byte and
+        the name of the routine whose declarations are being walked (None at
+        unit / program level)."""
         if node.type == "program":
             name = _get_identifier(node)
             if name is None:
@@ -415,8 +436,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "unit":
             name = None
@@ -450,26 +470,26 @@ class PascalAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
 
         elif node.type == "defProc":
             name = _get_proc_name(node)
             if name:
-                self._emit_proc(node, name, rel_path, analysis, file_anchor, enclosing)
-                enclosing = name
+                self._emit_proc(node, name, rel_path, analysis, file_anchor, source, enclosing)
+                enclosing = (node.start_byte, name)
             # A nested procedure is a declaration of its own (WI-sigit): descend
             # with this one as its parent, so it is emitted as a local symbol.
 
         # Recursively process children
         for child in node.children:
             self._extract_symbols_recursive(
-                child, rel_path, analysis, file_anchor, enclosing,
+                child, rel_path, analysis, file_anchor, source, enclosing,
             )
 
     def _emit_proc(
         self, node: "tree_sitter.Node", name: str, rel_path: str,
-        analysis: FileAnalysis, file_anchor: str, enclosing: Optional[str],
+        analysis: FileAnalysis, file_anchor: str, source: bytes,
+        enclosing: Optional[tuple[int, str]],
     ) -> None:
         """Emit the symbol for one ``defProc``.
 
@@ -501,7 +521,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             # so the overloads Run / Run(X) stop tying.
             stable_id=node_declared_arity_stable_id(
                 self, node, kind=kind, name=name, meta=meta,
-                qualified_name=f"{enclosing}.{name}" if enclosing else "",
+                qualified_name=_pascal_qualified_name(node, source, name, enclosing),
                 file_stable_id=file_anchor,
             ),
             name=name,
@@ -520,7 +540,7 @@ class PascalAnalyzer(TreeSitterAnalyzer):
             cyclomatic_complexity=compute_cyclomatic_complexity(node, "pascal"),
             line_span=node.end_point[0] - node.start_point[0] + 1,
         )
-        analysis.symbols.append(sym)
+        analysis.add_symbol(sym)
         if enclosing is None:
             analysis.symbol_by_name[name] = sym
         analysis.node_for_symbol[sym.id] = node

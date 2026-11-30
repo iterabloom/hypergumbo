@@ -142,11 +142,12 @@ def test_what_is_no_label_moves_nothing(tmp_path: Path, first: str, second: str,
 
 
 def test_what_the_rule_leaves_tied(tmp_path: Path) -> None:
-    """Methods with a computed or string key read no name and label nothing,
-    and two redeclarations with one signature have one label: their locals
-    still share an id (split later by occurrence)."""
+    """Two redeclarations with one signature have one label: their locals
+    still share an id (split later by occurrence). Methods with a computed
+    or string key label their key since v21 (WI-dokos point 4), so theirs
+    are apart (``test_jsts_member_scope_labels.py``)."""
     computed = _locals(tmp_path / "x", "a.js",
                        "class C {\n  [k](a) { function h() {} }\n  ['l'](a) { function h() {} }\n}\n", "h")
     same = _locals(tmp_path / "y", "a.js", "function s(a) { function h() {} }\nfunction s(a) { function h() {} }\n", "h")
-    assert len(set(computed)) == 1
+    assert len(set(computed)) == 2
     assert len(set(same)) == 1

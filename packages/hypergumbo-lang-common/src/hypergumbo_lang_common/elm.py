@@ -4,7 +4,7 @@
 This analyzer uses tree-sitter to parse Elm files and extract:
 - Module definitions (module_declaration)
 - Function/value definitions (value_declaration)
-- Type alias definitions (type_alias_declaration)
+- Type alias definitions (type_alias_declaration), kind ``type_alias``
 - Custom type definitions (type_declaration)
 - Port declarations (port_annotation)
 - Import statements (import_clause)
@@ -47,7 +47,9 @@ name alone separates functions. Each function records its parameter patterns
 in ``meta["parameters"]`` (one entry per pattern after the name, written as
 the pattern's text; the empty list for a value) and, like ports, mints the
 ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
-instead of riding the backstop floor key. Modules and types keep their
+instead of riding the backstop floor key; so does a type alias, kind
+``type_alias`` since stable-id scheme v21 (decision C8: Gleam's, PureScript's
+and Rust's alias kind; it was ``type``). Modules and custom types keep their
 table-formula ids.
 """
 from __future__ import annotations
@@ -225,11 +227,19 @@ def _extract_symbols_from_file(
                     start_col=node.start_point[1],
                     end_col=node.end_point[1],
                 )
-                sym_id = make_symbol_id("elm", file_path, start_line, end_line, type_name, "type")
+                # Kind ``type_alias``, as Gleam's, PureScript's and Rust's
+                # alias (decision C8, WI-lorit); it was ``type``, the kind of
+                # a custom type. The stable id hashes that kind, minted as a
+                # port's is (the table formula is for kind ``type``).
+                sym_id = make_symbol_id("elm", file_path, start_line, end_line, type_name, "type_alias")
                 symbols.append(Symbol(
                     id=sym_id,
+                    stable_id=declared_arity_stable_id(
+                        kind="type_alias", lang="elm", path=file_path,
+                        name=type_name, qualified_name=type_name, arity=None,
+                    ),
                     name=type_name,
-                    kind="type",
+                    kind="type_alias",
                     language="elm",
                     path=file_path,
                     span=span,

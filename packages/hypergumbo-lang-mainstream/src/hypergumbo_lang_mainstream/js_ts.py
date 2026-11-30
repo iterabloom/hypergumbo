@@ -377,9 +377,12 @@ from hypergumbo_core.analyze.base import (
     layout_free,
     node_text as _node_text,
     declares_async,
+    distinguish_same_line_ids,
     FileTypeNames,
     canonical_type_names,
     file_type_names,
+    normalize_generic_params,
+    normalize_with_type_parameters,
     resolving_type_names,
 )
 from hypergumbo_core.analyze.registry import MergeDisjoint, register_analyzer
@@ -1133,14 +1136,19 @@ def _default_export_name(tree: "tree_sitter.Tree", source: bytes) -> str | None:
     """The name a file's top-level ``export default`` binds, or None.
 
     A declaration (``export default function f`` / ``class C``) binds its own
-    name; ``export default f;`` re-exports a binding by name. An anonymous
-    default (``export default () => 1``) binds nothing nameable here.
+    name; ``export default f;`` re-exports a binding by name; an anonymous
+    function (``export default () => 1``) is the symbol named ``default``
+    (:data:`JS_DEFAULT_EXPORT_NAME`, WI-tobuf part 2). Any other anonymous
+    default (``export default 42``, ``export default class {}``) binds
+    nothing nameable here.
     """
     for node in tree.root_node.named_children:
         if node.type != "export_statement":
             continue
         if not any(child.type == "default" for child in node.children):
             continue
+        if _jsts_default_export_function(node) is not None:
+            return JS_DEFAULT_EXPORT_NAME
         for child in node.named_children:
             if child.type in (
                 "function_declaration", "generator_function_declaration",
@@ -1311,6 +1319,25 @@ def _commonjs_target(stmt: "tree_sitter.Node", source: bytes) -> "tuple[str, str
                 found = ("named", _node_text(prop, source))
         expr = expr.child_by_field_name("right")
     return (found[0], found[1], expr) if found is not None and expr is not None else None
+
+
+def _commonjs_exported_objects(root: "tree_sitter.Node", source: bytes) -> frozenset[int]:
+    """The node ids of the object literals a top-level ``module.exports =
+    {...}`` assigns (through a chain too, :func:`_commonjs_target`): a
+    function value bound to one of their keys is exported (WI-tobuf part 2).
+
+    By position, not by name: ``module.exports = { bar: function () {} }``
+    exports that function, not a local ``function bar`` the file also
+    declares, which the name ``bar`` would mark too
+    (:func:`_mark_exported_symbols` matches names)."""
+    found: set[int] = set()
+    for stmt in root.children:
+        if stmt.type != "expression_statement":
+            continue
+        target = _commonjs_target(stmt, source)
+        if target is not None and target[0] == "whole" and target[2].type == "object":
+            found.add(target[2].id)
+    return frozenset(found)
 
 
 def _export_forms(tree: "tree_sitter.Tree", source: bytes) -> _ExportForms:
@@ -1931,6 +1958,9 @@ _LEADING_OPERATOR_TYPES = {"intersection_type": "&", "union_type": "|"}
 _DEFAULT_VALUE_FIELDS = {
     "required_parameter": "value",
     "optional_parameter": "value",
+    # A type parameter's default type (``<K = string>``), since v21: hashed
+    # as its presence, as a value parameter's default is (WI-pumut).
+    "type_parameter": "value",
     "assignment_pattern": "right",
     "object_assignment_pattern": "right",
 }
@@ -1993,6 +2023,22 @@ def _ts_parameter_mark_edits(parameter: "tree_sitter.Node") -> list[tuple[int, i
     return [(type_node.start_byte, type_node.start_byte, mark.type) for mark in marks]
 
 
+def _ts_parameter_decorators(parameter: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The decorators of a TYPED outer parameter, which its hashed text
+    leaves out (stable-id v21, WI-jizos): ``@Up({ t: 'jpeg' }) file?: F``
+    hashes as ``file?: F``.
+
+    The names-first normalizer keeps a typed parameter's text after its
+    first ``:`` and drops what precedes it, so a decorator was dropped with
+    the name, unless its arguments hold a ``:`` (``@Args({ name: 'id' })``,
+    ``@Up('a:b')``): there the cut fell inside the decorator, and the
+    decorator's tail and the parameter's own name were hashed. An untyped
+    parameter is hashed whole, decorator included, and keeps it."""
+    if parameter.child_by_field_name("type") is None:
+        return []
+    return [child for child in parameter.children if child.type == "decorator"]
+
+
 def _jsts_hashed_text(
     node: "tree_sitter.Node", source: bytes, *, outer_parameter: bool = False,
 ) -> str:
@@ -2004,7 +2050,9 @@ def _jsts_hashed_text(
     - ``outer_parameter``: ``node`` is a parameter of the callable whose
       signature is hashed, and its optional or rest mark is written before
       its type (:func:`_ts_parameter_mark_edits`; since v20). A parameter
-      of a function type inside it already hashes that spelling.
+      of a function type inside it already hashes that spelling. A typed
+      one's decorators are left out (:func:`_ts_parameter_decorators`;
+      since v21).
     - A parameter's default value is written ``...``, at any depth of the
       parameter (``x: number = 5`` -> ``x: number = ...``, ``{ a = 1 } = {}``
       -> ``{ a = ... } = ...``): owner ruling 2026-11-23, stable-id v19. A
@@ -2042,15 +2090,20 @@ def _jsts_hashed_text(
       parameter moves nothing, and which parameter is narrowed stays.
       ``this is T`` is kept.
 
-    None occurs in a text that had no marked outer parameter, no default value, no type predicate, no
+    None occurs in a text that had no marked or decorated typed outer parameter, no default value, no type predicate, no
     ``:`` without a space after it (or, in a conditional type, before it), no
     leading ``&`` or ``|``, no comment and no whitespace or ``/`` in a regex, so every other
     hashed text is the displayed one, byte for byte.
     """
     edits = _ts_parameter_mark_edits(node) if outer_parameter else []
+    dropped = _ts_parameter_decorators(node) if outer_parameter else []
+    edits += [(decorator.start_byte, decorator.end_byte, "") for decorator in dropped]
+    dropped_ids = {decorator.id for decorator in dropped}
     pending = [node]
     while pending:
         current = pending.pop()
+        if current.id in dropped_ids:
+            continue
         if current.type in ("type_predicate", "asserts"):
             subject = (current.child_by_field_name("name") if current.type == "type_predicate"
                        else next((c for c in current.children if c.type == "identifier"), None))
@@ -2410,10 +2463,24 @@ def _jsts_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[s
     scope: its normalized signature (:func:`normalize_jsts_signature`), or
     ``None`` when it does not normalize.
 
+    The callable's own type-parameter clause is hashed in front, each type
+    parameter written as its position with its bound
+    (``normalize_with_type_parameters``, the path Java, Groovy, Kotlin,
+    Scala, Swift and C# took in v16; TypeScript since v21, WI-pumut):
+    ``f<T extends string>(x: T): T`` hashes ``<$0 extends string>($0):$0``,
+    so two overloads that differ only in a bound no longer tie and renaming
+    ``T`` moves no id. A type parameter's default is hashed as its presence
+    (``<K = ...>``: the clause is read by :func:`_jsts_hashed_text`, which
+    writes a value parameter's default so). A callable without a clause
+    hashes what it did.
+
     The one reader for the callable's own id and for its label in the scope
     chain of what it declares (:func:`_jsts_callable_label`), so the two
     cannot disagree."""
-    return normalize_jsts_signature(_extract_jsts_signature(node, source, hashed=True))
+    return normalize_with_type_parameters(
+        normalize_jsts_signature, _extract_jsts_signature(node, source, hashed=True), node, source,
+        clause_text=_jsts_hashed_text,
+    )
 
 
 def _extract_jsts_return_type_name(signature: str | None) -> str | None:
@@ -3033,6 +3100,36 @@ def _detect_route_call(node: "tree_sitter.Node", source: bytes) -> tuple[str | N
 
     # Return uppercase HTTP method for consistency with other analyzers
     return method_name.upper() if method_name else None, route_path
+
+
+def _route_options_websocket(call: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether a route registration's options object says ``websocket:
+    true``: ``fastify.get('/ws', { websocket: true }, handler)``, the
+    ``@fastify/websocket`` route, a WebSocket upgrade of a GET (WI-rikum
+    part 1). Read off any object argument, by an identifier or string key;
+    ``websocket: false`` and a computed value say nothing.
+
+    The route records it as its transport, ``route_protocol: websocket``,
+    and keeps its method ``GET``: the method names the marker and its
+    stable id (``make_route_stable_id``), which stay (owner ruling
+    2026-11-29)."""
+    args = call.child_by_field_name("arguments")
+    for arg in args.named_children if args is not None else ():
+        if arg.type != "object":
+            continue
+        for pair in arg.named_children:
+            if pair.type != "pair":
+                continue
+            value = pair.child_by_field_name("value")
+            if _jsts_pair_key_name(pair, source) == "websocket" and value is not None and value.type == "true":
+                return True
+    return False
+
+
+#: The meta a route registered with ``{ websocket: true }`` adds
+#: (:func:`_route_options_websocket`): the registered ``route_protocol`` key,
+#: which ``routes.route_of`` reads before the method.
+_WEBSOCKET_ROUTE_META: dict[str, str] = {"route_protocol": "websocket"}
 
 
 def _find_route_handler_in_call(
@@ -4939,8 +5036,9 @@ def jsts_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The name slot of a ``method_definition``: ``Class.method``, prefixed by
     the NEAREST enclosing ``class_declaration`` only, or the bare name outside
     one. ``None`` when the node carries no name. Shared for the reason given on
-    :func:`jsts_method_kind`."""
-    name = _find_name_in_children(node, source)
+    :func:`jsts_method_kind`. The member's own name is :func:`jsts_member_key`
+    (any key form, since v21)."""
+    name = jsts_member_key(node, source)
     if name is None:
         return None
     class_name = _get_class_context(node, source)
@@ -4977,6 +5075,18 @@ _JSTS_NAMED_SCOPES: frozenset[str] = frozenset({
 #: (:func:`_jsts_callable_label`).
 _JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
     "function_declaration", "generator_function_declaration", "method_definition",
+})
+#: The label of a class ``static {}`` block (since v21, WI-dokos point 3): a
+#: text no name can spell, so its locals leave the class's other unlabelled
+#: holders (a class decorator's argument, the ``extends`` expression). A block
+#: has no name and the contract forbids an ordinal, so two identical blocks
+#: of one class still tie.
+JSTS_STATIC_BLOCK_LABEL = "static {}"
+#: Class fields: a field labels the scope of its initializer by its key, as
+#: a variable does (:func:`_jsts_bound_value_label`), ``static`` in front of
+#: a static field (since v21, WI-dokos point 2).
+_JSTS_FIELD_SCOPES: frozenset[str] = frozenset({
+    "public_field_definition", "field_definition",
 })
 #: A value that is a callable: the variable or property bound to it labels
 #: the scope with the callable's signature.
@@ -5053,15 +5163,33 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     Such a declarator adds nothing; same-named callbacks it would have told
     apart are numbered by occurrence, as at file scope.
 
-    Left tied: two callables of one name and one signature (``function
-    s(a)`` declared twice), methods whose key is computed or a string (no
-    name is read for them), objects assigned to member expressions
-    (``x.a = { m() {} }``).
+    A class field labels the chain by its key (:func:`jsts_member_key`),
+    with its function value's signature when it holds one and ``static`` in
+    front of a static field, so the callbacks of two field initializers no
+    longer tie; a method's key is read whatever its form (a computed, string,
+    numeric or private key), so its locals no longer tie with those of every
+    other such method (since v21, WI-dokos points 2 and 4). A ``static {}``
+    block labels the chain ``static {}`` (:data:`JSTS_STATIC_BLOCK_LABEL`,
+    since v21, WI-dokos point 3).
+
+    Left tied: two identical ``static {}`` blocks of one class, two
+    callables of one name and one signature (``function s(a)`` declared
+    twice), two members with one key, objects assigned to
+    member expressions (``x.a = { m() {} }``).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in _JSTS_CALLABLE_SCOPES:
-            member = _find_name_in_children(n, source)
+            member = (jsts_member_key(n, source) if n.type == "method_definition"
+                      else _find_name_in_children(n, source))
             return None if member is None else _jsts_callable_label(member, n, source)
+        if n.type == "class_static_block":
+            return JSTS_STATIC_BLOCK_LABEL
+        if n.type in _JSTS_FIELD_SCOPES:
+            field = jsts_member_key(n, source)
+            if field is None:
+                return None
+            bound = _jsts_bound_value_label(field, n.child_by_field_name("value"), source)
+            return f"static {bound}" if _jsts_is_static(n) else bound
         if n.type in _JSTS_NAMED_SCOPES:
             return _find_name_in_children(n, source)
         if n.type == "pair":
@@ -5451,6 +5579,31 @@ def _container_member_specs(
     return specs
 
 
+def _jsts_member_hashed(
+    member: "tree_sitter.Node", kind: str, hashed_signature: Optional[str], source: bytes,
+) -> str:
+    """What an interface or enum member's typed stable id hashes beside its
+    name: its type, or for a method member its signature, function-type
+    names out and written through the file's imports. A method member's own
+    type-parameter clause is hashed in front, by position with its bounds
+    (``normalize_with_type_parameters``, as for every other TypeScript
+    callable, :func:`_jsts_callable_hashed`; since v21, WI-pumut): the
+    bound-only overloads ``f<T extends string>(x: T): T`` and ``f<T extends
+    number>(x: T): T`` of one interface no longer tie."""
+    method = kind == "method"
+
+    def normalize(text: Optional[str], type_params: Optional[list[str]]) -> str:
+        hashed = canonical_type_names(
+            _jsts_without_function_type_names(text or "", declaration=method, member=method),
+            skip=type_params or ())
+        return normalize_generic_params(hashed, type_params or [])
+
+    if not method:
+        return normalize(hashed_signature, None)
+    return normalize_with_type_parameters(
+        normalize, hashed_signature, member, source, clause_text=_jsts_hashed_text) or ""
+
+
 def _make_container_member_symbols(
     container: "tree_sitter.Node",
     body_type: str,
@@ -5506,8 +5659,7 @@ def _make_container_member_symbols(
             signature=signature,
             stable_id=make_typed_stable_id(
                 kind,
-                canonical_type_names(_jsts_without_function_type_names(
-                    hashed_signature or "", declaration=kind == "method", member=kind == "method")),
+                _jsts_member_hashed(member, kind, hashed_signature, source),
                 name=member_name,
                 qualified_name=_make_jsts_qualified_name(owner_scope, member_name, lang),
                 file_stable_id=file_stable_id,
@@ -5730,11 +5882,12 @@ def _classify_anon_function(
     * ``("iife", "_iife")`` — an immediately-invoked function expression
       ``(function () {})()`` / ``(() => {})()``.
 
-    Returns ``None`` for any other position — variable-bound (extracted by the
-    ``lexical_declaration`` path), object property, or return / ternary /
-    template-substitution position — which is not extracted here (those have
-    no call-site anchor for a companion incoming edge, so extracting them
-    would inflate dead-code false-positives).
+    Returns ``None`` for any other position. A variable-bound, an
+    object-property or an ``export default`` function is extracted by its own
+    branch, named after its binding (:func:`_bound_function_symbol`). A
+    return / ternary / template-substitution function is not extracted at all
+    (it has no call-site anchor for a companion incoming edge and no name, so
+    extracting it would inflate dead-code false-positives).
     """
     parent = node.parent
     if parent is None:  # pragma: no cover - defensive: root is always 'program'
@@ -5807,6 +5960,152 @@ def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
             if name is not None:
                 declared.add(_node_text(name, source))
     return file_type_names(bindings, declared=declared)
+
+
+#: The function values a variable, an object-literal key or ``export
+#: default`` binds, each emitted as a ``function`` named after its binding
+#: (:func:`_bound_function_symbol`).
+_JSTS_BOUND_FUNCTION_VALUES: frozenset[str] = frozenset({
+    "arrow_function", "function_expression", "generator_function",
+})
+
+#: The name of the symbol an anonymous ``export default`` function is: the
+#: export name a default import binds (``import f from './m'`` binds ``f`` to
+#: ``m``'s ``default``), never a valid declared name.
+JS_DEFAULT_EXPORT_NAME = "default"
+
+
+def _jsts_string_key(key: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """A string key's text without its quotes (``'q-r'`` -> ``q-r``), or
+    ``None`` when it is empty."""
+    text = "".join(
+        _node_text(c, source) for c in key.named_children if c.type == "string_fragment"
+    )
+    return text or None
+
+
+def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name an object-literal ``pair``'s key declares: an identifier key
+    (``k:``) or a non-empty string key (``'q-r':``, read without quotes).
+    ``None`` for a computed key (``[k]:``), whose text is an expression, and a
+    numeric one (``7:``), which names no member a call spells."""
+    key = pair.child_by_field_name("key")
+    if key is None:  # pragma: no cover - the grammar requires a key
+        return None
+    if key.type == "property_identifier":
+        return _node_text(key, source)
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return None
+
+
+#: The node types a class member's or object method's key is written as: its
+#: first such child is the key (a decorator, a modifier, the parameters, a
+#: type annotation and the value are other node types or come after it).
+_JSTS_MEMBER_KEY_NODES: frozenset[str] = frozenset({
+    "property_identifier", "private_property_identifier", "string", "number",
+    "computed_property_name",
+})
+
+
+def jsts_member_key(member: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The key a class member (``method_definition``, ``public_field_definition``
+    / ``field_definition``) or an object-literal method declares, whatever its
+    form (stable-id v21, WI-dokos points 2 and 4): an identifier or a private
+    name as written (``m``, ``#m``); a string or numeric key as its literal
+    text (``'s'`` -> ``s``, ``7``); a computed key whose expression is such a
+    literal as that literal (``['str']`` -> ``str``: the key ``'str'`` names
+    too); any other computed key as its expression in brackets, layout-free
+    (``[Symbol.iterator]``). ``None`` for an empty string key.
+
+    Public for the reason :func:`jsts_method_kind` is: the DDG spec keys a
+    method by :func:`jsts_method_name`, which reads its key here. Through
+    v20 only an identifier key was read: a method with any other key emitted
+    no symbol and labelled nothing, and a field labelled nothing at all."""
+    key = next((c for c in member.children if c.type in _JSTS_MEMBER_KEY_NODES), None)
+    if key is None:  # pragma: no cover - the grammar requires a member's key
+        return None
+    if key.type == "computed_property_name":
+        inner = next((c for c in key.named_children if c.type != "comment"), None)
+        if inner is not None and inner.type in ("string", "number"):
+            key = inner
+        else:
+            return f"[{layout_free(_node_text(key, source)[1:-1], separators=True)}]"
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return _node_text(key, source)
+
+
+def _jsts_default_export_function(
+    export: "tree_sitter.Node",
+) -> "tree_sitter.Node | None":
+    """The anonymous function an ``export default`` statement exports
+    (``export default function (q) {}``, ``export default (r) => r``,
+    ``export default async function* () {}``), or ``None``. A named
+    ``export default function f`` is a ``declaration`` and keeps its name."""
+    value = export.child_by_field_name("value")
+    if (
+        value is not None and value.type in _JSTS_BOUND_FUNCTION_VALUES
+        and any(child.type == "default" for child in export.children)
+    ):
+        return value
+    return None
+
+
+def _bound_function_symbol(
+    name: str,
+    value_node: "tree_sitter.Node",
+    binder: "tree_sitter.Node",
+    source: bytes,
+    file_path: Path,
+    lang: str,
+    run: AnalysisRun,
+    line_offset: int,
+    file_stable_id: str,
+) -> Symbol:
+    """The ``function`` symbol of a function VALUE bound to ``name``: by a
+    variable (``const f = () => 1``, ``binder`` the declaration), an
+    object-literal key (``{ k: function (a) {} }``, the ``pair``) or ``export
+    default`` (the ``export_statement``; WI-tobuf part 2).
+
+    Positioned at the value, so the call pass finds it where the function
+    is (``_get_enclosing_function``, ``_registration_handlers``). Its stable
+    id hashes the scope chain enclosing ``binder``, which never holds the
+    binding's own label; the doc comment is the one before ``binder``."""
+    span = Span(
+        start_line=value_node.start_point[0] + 1 + line_offset,
+        end_line=value_node.end_point[0] + 1 + line_offset,
+        start_col=value_node.start_point[1],
+        end_col=value_node.end_point[1],
+    )
+    # Typed stable_id (spec §6 typed tier)
+    norm_sig = _jsts_callable_hashed(value_node, source)
+    stable_id = make_typed_stable_id(
+        "function", norm_sig,
+        name=name,
+        qualified_name=_jsts_chain(binder, source, name, lang),
+        file_stable_id=file_stable_id,
+        is_async=declares_async(value_node),
+    ) if norm_sig else None
+    return Symbol(
+        id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
+        name=name,
+        kind="function",
+        language=lang,
+        path=str(file_path),
+        span=span,
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=stable_id,
+        signature=_extract_jsts_signature(value_node, source),
+        docstring=extract_preceding_doc_comment(binder, source, lang),
+        shape_id=_jsts_analyzer.compute_shape_id(value_node),
+        line_span=span.end_line - span.start_line + 1,
+        qualified_name=_make_jsts_qualified_name(
+            _jsts_qualified_ancestors(binder, source), name, lang,
+        ),
+        cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
+    )
 
 
 def _extract_symbols(
@@ -5907,6 +6206,9 @@ def _extract_tree_symbols(
 
     # Track nodes we've already processed as route handlers (to avoid duplicates)
     processed_handlers: set[int] = set()
+    # ``module.exports = { k: function () {} }``: the key functions it exports.
+    commonjs_objects = _commonjs_exported_objects(tree.root_node, source)
+    commonjs_exported: list[Symbol] = []
 
     # Pre-pass: collect React.lazy(() => import('./path')) declarations.
     # Maps variable name → dynamic import path for lazy_import metadata on routes.
@@ -5929,6 +6231,7 @@ def _extract_tree_symbols(
                 if handler_node:
                     # Mark the handler as processed to avoid extracting it again
                     processed_handlers.add(id(handler_node))
+                    websocket = _route_options_websocket(node, source)
 
                     if is_external:
                         # External handler: router.post('/path', userController.createUser)
@@ -5952,6 +6255,7 @@ def _extract_tree_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             handler_ref=handler_name,
+                            extra_meta=dict(_WEBSOCKET_ROUTE_META) if websocket else None,
                         ))
                     else:
                         # Inline handler: router.get('/path', (req, res) => {})
@@ -5987,7 +6291,10 @@ def _extract_tree_symbols(
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             stable_id=make_route_stable_id(http_method, route_path) if route_path else None,
-                            meta={"route_path": route_path, "http_method": http_method} if route_path else None,
+                            meta={
+                                "route_path": route_path, "http_method": http_method,
+                                **(_WEBSOCKET_ROUTE_META if websocket else {}),
+                            } if route_path else None,
                             signature=_extract_jsts_signature(handler_node, source),
                             line_span=span.end_line - span.start_line + 1,
                         )
@@ -6126,45 +6433,10 @@ def _extract_tree_symbols(
                                     if value_node:
                                         break
                     if name_node and value_node:
-                        name = _node_text(name_node, source)
-                        span = Span(
-                            start_line=value_node.start_point[0] + 1 + line_offset,
-                            end_line=value_node.end_point[0] + 1 + line_offset,
-                            start_col=value_node.start_point[1],
-                            end_col=value_node.end_point[1],
-                        )
-                        signature = _extract_jsts_signature(value_node, source)
-
-                        # Typed stable_id (spec §6 typed tier)
-                        norm_sig = _jsts_callable_hashed(value_node, source)
-                        stable_id = make_typed_stable_id(
-                            "function", norm_sig,
-                            name=name,
-                            qualified_name=_jsts_chain(node, source, name, lang),
-                            file_stable_id=file_stable_id,
-                            is_async=declares_async(value_node),
-                        ) if norm_sig else None
-
-                        symbol = Symbol(
-                            id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
-                            name=name,
-                            kind="function",
-                            language=lang,
-                            path=str(file_path),
-                            span=span,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            stable_id=stable_id,
-                            signature=signature,
-                            docstring=extract_preceding_doc_comment(node, source, lang),
-                            shape_id=_jsts_analyzer.compute_shape_id(value_node),
-                            line_span=span.end_line - span.start_line + 1,
-                            qualified_name=_make_jsts_qualified_name(
-                                _jsts_qualified_ancestors(node, source), name, lang,
-                            ),
-                            cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
-                        )
-                        symbols.append(symbol)
+                        symbols.append(_bound_function_symbol(
+                            _node_text(name_node, source), value_node, node, source,
+                            file_path, lang, run, line_offset, file_stable_id,
+                        ))
                         # This arrow/function-expression is already extracted
                         # (named after its variable), so mark it processed to
                         # keep the bare anonymous-callback branch below from
@@ -6382,7 +6654,7 @@ def _extract_tree_symbols(
 
         # Method definitions inside classes (including getters/setters)
         elif node.type == "method_definition":
-            name = _find_name_in_children(node, source)
+            name = jsts_member_key(node, source)
             if name:
                 kind = jsts_method_kind(node)
 
@@ -6505,10 +6777,40 @@ def _extract_tree_symbols(
                 )
                 symbols.append(symbol)
 
+        # A function value bound to an object-literal key: ``{ k: function
+        # (a) {} }``, ``{ j: (b) => b }`` (WI-tobuf part 2). Named after its
+        # key, as a variable-bound function is after its variable. No other
+        # branch emits it: a route handler and an anonymous callback are call
+        # arguments, never a key's value. ``processed_handlers`` is not
+        # consulted: it holds ``id()`` of node wrappers that may be gone, and
+        # a new wrapper can reuse one.
+        elif node.type == "pair":
+            value_node = node.child_by_field_name("value")
+            key_name = _jsts_pair_key_name(node, source)
+            if (
+                key_name is not None and value_node is not None
+                and value_node.type in _JSTS_BOUND_FUNCTION_VALUES
+            ):
+                symbols.append(_bound_function_symbol(
+                    key_name, value_node, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
+                if node.parent is not None and node.parent.id in commonjs_objects:
+                    commonjs_exported.append(symbols[-1])
+
         # Export default function - extract the function symbol
         # (incl. ``export function* g() {}``: the direct branch above skips
         # export children, so generators must be matched here too; WI-zavad)
         elif node.type == "export_statement":
+            default_value = _jsts_default_export_function(node)
+            if default_value is not None:
+                # ``export default function (q) {}`` / ``export default (r)
+                # => r``: the function the module's ``default`` binds,
+                # named ``default`` (WI-tobuf part 2).
+                symbols.append(_bound_function_symbol(
+                    JS_DEFAULT_EXPORT_NAME, default_value, node, source,
+                    file_path, lang, run, line_offset, file_stable_id,
+                ))
             for child in node.children:
                 if child.type in ("function_declaration", "generator_function_declaration"):
                     name = _find_name_in_children(child, source)
@@ -6617,6 +6919,13 @@ def _extract_tree_symbols(
     # Mark symbols as is_exported=True when their defining declaration sits
     # under a top-level export_statement (WI-nimug / WI-zimum).
     _mark_exported_symbols(tree.root_node, source, symbols)
+    for exported in commonjs_exported:
+        exported.is_exported = True
+    # Two functions bound to one key on one line (``[{ canActivate: () =>
+    # true }, { canActivate: () => true }]``) are two declarations with one
+    # location id; the later one takes its ``@<column>`` (ADR-0036 Ruling 1).
+    # Before any edge reads an id: the edge pass reads them off these symbols.
+    distinguish_same_line_ids(symbols)
 
     return symbols
 
@@ -6646,9 +6955,10 @@ def _collect_exported_names(
     ANOTHER module and declares nothing here, so collecting ``foo`` would mark
     an unrelated same-named local declaration (WI-sinol).
 
-    Default exports without an explicit name (e.g. ``export default
-    () => {}`` or ``export default 42``) are NOT added because there's
-    no symbol name to match against the analyzer's Symbol.name field.
+    An anonymous default-exported function (``export default () => {}``)
+    is the symbol named ``default`` and adds that name (WI-tobuf part 2).
+    Any other default without an explicit name (``export default 42``) is
+    NOT added: there is no symbol name to match.
 
     Only the *top-level* statements of the root module are considered.
     Nested re-exports inside a function body are rare and not part of the
@@ -6700,8 +7010,10 @@ def _extract_commonjs_export_names(
     ``module.exports = require('./x')`` re-exports another module and binds no
     local declaration; a computed ``exports[k] = f`` has no static name. All
     three collect nothing. Function and class EXPRESSIONS on the right-hand
-    side are not collected either: the analyzer emits no symbol for them, so
-    there is nothing for a name to match.
+    side are not collected either: ``exports.k = function () {}`` has no
+    symbol, and the symbol of ``{ k: function () {} }`` is marked by its
+    position, not by the name ``k``, which would mark a local ``function k``
+    too (:func:`_commonjs_exported_objects`).
     """
     expr = stmt.child(0)
     whole = named = False
@@ -6779,6 +7091,8 @@ def _extract_export_names_from_statement(
         elif ctype == "identifier":
             # ``export default foo`` — bare identifier after ``default``.
             out.add(_node_text(child, source))
+    if _jsts_default_export_function(node) is not None:
+        out.add(JS_DEFAULT_EXPORT_NAME)
 
 
 def _mark_exported_symbols(
@@ -7240,6 +7554,16 @@ def _get_enclosing_function(
             path_fns = [current]
             parent = current.parent
             while parent is not None:
+                if parent.type == "pair" and symbol_by_position and parent.child_by_field_name(
+                    "value",
+                ) in path_fns:
+                    # ``{ k: (a) => g(a, (x) => h(x)) }``: the function bound
+                    # to the key is a symbol positioned at that function
+                    # (WI-tobuf part 2), the innermost holder a declarator
+                    # would otherwise be credited for.
+                    key = (file_path_str, path_fns[-1].start_point[0] + 1 + line_offset, path_fns[-1].start_point[1])
+                    if key in symbol_by_position:
+                        return symbol_by_position[key]
                 if parent.type == "variable_declarator":
                     # INV-midag: the declarator's symbol is positioned at the
                     # OUTERMOST function node between it and the call: the
@@ -7833,6 +8157,34 @@ def _extract_edges(
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
                 evidence_type=evidence,
+            ))
+
+    def _emit_bound_value_reference(pair: "tree_sitter.Node") -> None:
+        """The ``references`` edge to the function an object-literal key
+        binds inline (``{ create: function () {} }``; WI-tobuf part 2), from
+        the enclosing function or the module: what ``{ create: make }``
+        already gets, so the function and what it calls stay reachable from
+        the code that builds the object."""
+        value = pair.child_by_field_name("value")
+        if value is None or value.type not in _JSTS_BOUND_FUNCTION_VALUES or symbol_by_position is None:
+            return
+        target = symbol_by_position.get((
+            str(file_path), value.start_point[0] + 1 + line_offset, value.start_point[1],
+        ))
+        if target is None or (target.meta or {}).get("anonymous") is True:
+            return
+        holder = _get_enclosing_function(
+            pair, source, file_path, global_symbols, symbol_by_position, line_offset,
+        ) or module_symbol
+        if holder is not None and holder.id != target.id:
+            edges.append(Edge.create(
+                src=holder.id,
+                dst=target.id,
+                edge_type="references",
+                line=pair.start_point[0] + 1 + line_offset,
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                evidence_type="object_field_reference",
             ))
 
     edges: list[Edge] = []
@@ -9018,6 +9370,8 @@ def _extract_edges(
             # cross npm package boundaries (inside the helper).
             if value_node is not None:
                 _emit_value_reference(node, value_node, "object_field_reference")
+            else:
+                _emit_bound_value_reference(node)
 
         # Shorthand property: {handleClick} — equivalent to {handleClick: handleClick}
         elif node.type == "shorthand_property_identifier":

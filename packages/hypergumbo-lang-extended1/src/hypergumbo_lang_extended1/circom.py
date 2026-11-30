@@ -67,6 +67,7 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     node_text,
+    distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import declared_arity_stable_id
@@ -774,6 +775,10 @@ class CircomTreeSitterAnalyzer(TreeSitterAnalyzer):
         symbols = _extract_symbols_from_file(
             self, tree, source, rel_path, run.execution_id, record.signal_owners,
         )
+        # Two same-name declarations on one line are two symbols with one
+        # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+        # before the edge pass reads an id off a symbol.
+        distinguish_same_line_ids(symbols)
         record.symbols_by_path[rel_path] = symbols
         record.includes[rel_path] = _include_texts(tree.root_node, source)
         return FileAnalysis(symbols=symbols)

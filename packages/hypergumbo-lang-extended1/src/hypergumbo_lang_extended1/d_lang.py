@@ -14,7 +14,8 @@ Detects:
   variables/constants (kind=variable)
 - stable_ids that hash the enclosing aggregates, enums and functions the
   name does not spell (``_d_scope``; INV-fabih): two nested ``class Inner``
-  and their members no longer tie
+  and their members no longer tie; and the ``version`` / ``static if`` /
+  ``debug`` branch they sit in (WI-zisam)
 
 Call edges additionally use UFCS-aware receiver resolution (WI-situj /
 INV-vigaf): a ``thing.method()`` that is really the free function
@@ -59,7 +60,7 @@ Why This Design
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional, Sequence
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -69,6 +70,7 @@ from hypergumbo_core.analyze.base import (
     ancestor_labels,
     find_child_by_type,
     iter_tree,
+    layout_free,
     make_file_id,
     make_module_import_dst,
     make_symbol_id,
@@ -79,7 +81,9 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.discovery import classify_dot_d_file, find_files
 from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
-from hypergumbo_core.overload_arity import nested_member_qualified_name
+from hypergumbo_core.overload_arity import (
+    PARAMETERS_KEY, nested_member_qualified_name, node_declared_arity_stable_id, parameter_entry,
+)
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -113,13 +117,24 @@ def _make_symbol(
     name: str, kind: str, source: bytes,
     analyzer: "DAnalyzer",
     signature: Optional[str] = None, meta: Optional[dict[str, Any]] = None,
+    qualifiers: Sequence[str] = (),
 ) -> Symbol:
-    """Create a Symbol with consistent formatting."""
+    """Create a Symbol with consistent formatting.
+
+    A callable (``function``, ``method``) mints its id from the parameters
+    its ``meta`` declares and its ``qualifiers`` (WI-zabiv, scheme v21:
+    :func:`_d_parameters`, :func:`_d_function_qualifiers`), through
+    ``overload_arity.node_declared_arity_stable_id``, as the C family and Nim
+    do; one with neither gets the untyped value it had. Every other kind
+    keeps ``compute_stable_id``.
+    """
     start_line = node.start_point[0] + 1
     end_line = node.end_point[0] + 1
     # INV-loguk: CC only for callables; module/struct/class/interface funnel
     # through this same helper and would otherwise aggregate their subtrees.
     _is_callable = kind in ("function", "method")
+    qualified_name = nested_member_qualified_name(_d_scope(node, source), name, ".")
+    file_stable_id = analyzer._file_anchor(rel_path)
     span = Span(
         start_line=start_line,
         start_col=node.start_point[1],
@@ -140,10 +155,13 @@ def _make_symbol(
         # ``rel_path`` is the repo-relative path threaded from
         # extract_symbols_from_file(..., rel_path, ...); the base helper normalizes it.
         # INV-fabih: the enclosing scopes ``name`` does not already spell.
-        stable_id=analyzer.compute_stable_id(
-            node, kind=kind, name=name,
-            qualified_name=nested_member_qualified_name(_d_scope(node, source), name, "."),
-            file_stable_id=analyzer._file_anchor(rel_path),
+        stable_id=node_declared_arity_stable_id(
+            analyzer, node, kind=kind, name=name, meta=meta,
+            file_stable_id=file_stable_id, qualified_name=qualified_name,
+            qualifiers=qualifiers,
+        ) if _is_callable else analyzer.compute_stable_id(
+            node, kind=kind, name=name, qualified_name=qualified_name,
+            file_stable_id=file_stable_id,
         ),
         signature=signature,
         meta=meta,
@@ -187,8 +205,19 @@ def _d_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     the second's ids. ``overload_arity.nested_member_qualified_name`` over
     this chain keeps ``""`` for a top-level symbol and a member of a
     top-level type.
+
+    Conditional compilation (WI-zisam, owner decision C2, scheme v21): a
+    ``version``, ``static if`` or ``debug`` declaration enclosing ``node``
+    labels its chain by its condition as written in one spacing
+    (``version (Windows)``, ``static if (true)``, ``debug``), and its
+    ``else`` part by the condition and ``else``, the C family's naming
+    (``#if X``, ``#if X #else``); ``else version (B)`` nests a second label.
+    So two alternatives of one declaration no longer tie; a declaration in
+    no branch has the chain it had.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type == "conditional_declaration":
+            return _d_branch_label(n, node, source)
         if n.type not in _CONTAINER_NODE_TYPES and n.type not in (
             "enum_declaration", "function_declaration",
         ):
@@ -196,6 +225,22 @@ def _d_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
         name_node = find_child_by_type(n, "identifier")
         return node_text(name_node, source) if name_node is not None else None
     return ancestor_labels(node, label)
+
+
+def _d_branch_label(
+    conditional: "tree_sitter.Node", node: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The branch of ``conditional`` (a ``conditional_declaration``) that
+    ``node`` sits in (:func:`_d_scope`): its condition in canonical spacing,
+    followed by ``else`` when ``node`` is after the ``else`` keyword."""
+    condition = find_child_by_type(conditional, "condition")
+    if condition is None:
+        return None  # pragma: no cover - the grammar gives every conditional one
+    head = layout_free(node_text(condition, source))
+    otherwise = find_child_by_type(conditional, "else")
+    if otherwise is not None and node.start_byte >= otherwise.end_byte:
+        return f"{head} else"
+    return head
 
 
 def _find_parent_container(
@@ -231,16 +276,22 @@ def _process_function_declaration(
     # Get parameters for signature
     params = find_child_by_type(node, "parameters")
     signature = node_text(params, source) if params else "()"
+    # WI-zabiv: what each parameter declares, and the ``this`` qualifiers.
+    parameters = {PARAMETERS_KEY: _d_parameters(params, source)} if params else {}
+    qualifiers = _d_function_qualifiers(node, source)
 
     # Check if function is inside a container (struct/class/interface)
     parent_name = _find_parent_container(node, source)
     if parent_name:
         qualified_name = f"{parent_name}.{func_name}"
-        return _make_symbol(rel_path, run_id, node, qualified_name, "method", source, analyzer, signature=signature)
+        return _make_symbol(
+            rel_path, run_id, node, qualified_name, "method", source, analyzer,
+            signature=signature, meta=parameters or None, qualifiers=qualifiers,
+        )
     else:
         # WI-situj: stamp the first-parameter type so the receiver_type_dispatch
         # linker can recover UFCS calls (``x.func()`` ≡ ``func(x)``) against it.
-        fn_meta: dict[str, Any] = {}
+        fn_meta: dict[str, Any] = dict(parameters)
         first_type = _first_param_type(node, source)
         if first_type:
             fn_meta["ufcs_receiver_type"] = first_type
@@ -252,7 +303,66 @@ def _process_function_declaration(
         # resolver index; it still ships as an output symbol.
         if _enclosing_function_node(node) is not None:
             fn_meta["nested_local"] = True
-        return _make_symbol(rel_path, run_id, node, func_name, "function", source, analyzer, signature=signature, meta=fn_meta or None)
+        return _make_symbol(
+            rel_path, run_id, node, func_name, "function", source, analyzer,
+            signature=signature, meta=fn_meta or None, qualifiers=qualifiers,
+        )
+
+
+def _d_parameters(params: "tree_sitter.Node", source: bytes) -> list[dict[str, Any]]:
+    """``meta["parameters"]`` for a D ``parameters`` list (WI-zabiv): one
+    ``overload_arity.parameter_entry`` per parameter, ``[]`` for none.
+
+    The type is the parameter's storage classes and its type as written, in
+    :func:`layout_free`'s spacing (``ref int``, ``const(char)[]``, ``int[3]``,
+    ``int*``, ``int function(int)``): D overloads on every one of them, so
+    each is what tells ``g(ref int)`` from ``g(int)``. A name is not an
+    identity input (an unnamed ``f(int)`` writes ``""``). ``int a = 1`` has a
+    default; a typesafe variadic ``int[] a...`` and C's ``...`` take any
+    number of arguments. A template's own parameters (``f(T)(T x)``) are
+    another list and not read: ``T`` is hashed by its name.
+    """
+    entries: list[dict[str, Any]] = []
+    for child in params.children:
+        if child.type == "ellipses":
+            entries.append(parameter_entry("...", variadic=True))
+            continue
+        if child.type != "parameter":
+            continue
+        words = [node_text(c, source) for c in child.children if c.type == "parameter_attribute"]
+        type_node = find_child_by_type(child, "type")
+        if type_node is not None:
+            words.append(node_text(type_node, source))
+        name_node = find_child_by_type(child, "identifier")
+        entries.append(parameter_entry(
+            node_text(name_node, source) if name_node is not None else "",
+            layout_free(" ".join(words)) or None,
+            default=any(c.type == "=" for c in child.children),
+            variadic=find_child_by_type(child, "ellipses") is not None,
+        ))
+    return entries
+
+
+#: The type constructors that qualify a member function's ``this`` and make
+#: it another overload (``d()`` / ``d() const``). The grammar's
+#: ``member_function_attribute`` also holds the function attributes ``@safe``,
+#: ``pure``, ``nothrow``, ``@nogc``, ``@property``, ``scope`` and ``return``,
+#: none of which D overloads on: they stay out.
+_D_THIS_QUALIFIERS = frozenset({"const", "immutable", "inout", "shared"})
+
+
+def _d_function_qualifiers(node: "tree_sitter.Node", source: bytes) -> tuple[str, ...]:
+    """A member function's ``this`` qualifiers written after its parameter
+    list, sorted (WI-zabiv; :data:`_D_THIS_QUALIFIERS`). ``d()`` and ``d()
+    const`` are two overloads with one parameter list, so these words are
+    identity input, as a C++ member's cv-qualifiers are
+    (``analyze.c_family.c_family_function_qualifiers``). ``()`` for none. A
+    qualifier written before the declaration (``const int d()``) is another
+    node and is not read."""
+    return tuple(sorted(
+        text for c in node.children if c.type == "member_function_attribute"
+        and (text := node_text(c, source)) in _D_THIS_QUALIFIERS
+    ))
 
 
 def _process_struct_declaration(
@@ -871,8 +981,7 @@ class DAnalyzer(TreeSitterAnalyzer):
                     pairs.append((sym, node))
 
             for sym, sym_node in pairs:
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = sym_node
+                analysis.add_symbol(sym, sym_node)
                 if sym.kind in ("function", "method"):
                     analysis.symbol_by_name[sym.name] = sym
 

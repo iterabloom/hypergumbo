@@ -3399,7 +3399,11 @@ def _type_parameter_names(clause: "tree_sitter.Node", source: bytes) -> list[str
     return names
 
 
-def declared_type_parameters(decl: "tree_sitter.Node", source: bytes) -> tuple[list[str], str]:
+def declared_type_parameters(
+    decl: "tree_sitter.Node",
+    source: bytes,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
+) -> tuple[list[str], str]:
     """A declaration's own type parameters and its clause, renamed by position.
 
     Returns ``(names, clause)``: the names its type-parameter clause declares,
@@ -3410,13 +3414,18 @@ def declared_type_parameters(decl: "tree_sitter.Node", source: bytes) -> tuple[l
     imports (:func:`canonical_type_names`). ``([], "")`` when the declaration
     has none. Only the declaration's own children are read: a class's or an
     extension's clause is not the declaration's (WI-bubak).
+
+    ``clause_text`` reads the type-parameter clause's text: a language whose
+    hashed text differs from the displayed one passes its own (TypeScript
+    writes a type parameter's default as its presence, as it does a value
+    parameter's; WI-pumut). The default reads it as written.
     """
     names: list[str] = []
     texts: list[str] = []
     for child in decl.children:
         if child.type in _TYPE_PARAMETER_CLAUSE_NODES:
             names.extend(_type_parameter_names(child, source))
-            texts.append(" ".join(node_text(child, source).split()))
+            texts.append(" ".join(clause_text(child, source).split()))
         elif child.type in _TYPE_CONSTRAINT_CLAUSE_NODES:
             texts.append(" ".join(node_text(child, source).split()))
     clause = canonical_type_names(" ".join(texts), skip=names)
@@ -3428,6 +3437,8 @@ def normalize_with_type_parameters(
     signature: Optional[str],
     decl: "tree_sitter.Node",
     source: bytes,
+    *,
+    clause_text: Callable[["tree_sitter.Node", bytes], str] = node_text,
     **kwargs: Any,
 ) -> Optional[str]:
     """Normalize ``signature`` with ``decl``'s own type-parameter clause hashed.
@@ -3440,8 +3451,9 @@ def normalize_with_type_parameters(
     ``where`` constraint or the number of type parameters hash apart, and
     renaming a type parameter moves no id. A declaration without a clause
     gets exactly the normalizer's result, so its id does not move.
+    ``clause_text``: as for :func:`declared_type_parameters`.
     """
-    names, clause = declared_type_parameters(decl, source)
+    names, clause = declared_type_parameters(decl, source, clause_text)
     normalized = normalize(signature, names or None, **kwargs)
     if normalized is None or not clause:
         return normalized
@@ -4062,14 +4074,18 @@ def normalize_signature_go(
     (``*http.Request`` -> ``Request``, ``pkg.List[int]`` -> ``List[int]``)
     by :func:`strip_at_last_dot` (which the Go rules below are written
     against), which leaves a qualifier inside a type
-    alone (``[]pkg.T``). Historical rewrites, kept because changing them
-    would move identities that lose nothing: in a grouped ``a, b int`` the
-    first name is hashed as written (``(a,int)``); a tuple result element
-    keeps its name (``(n int,err error)``) unless a qualifier was cut, when
-    the name goes with it (``r *http.Response`` -> ``Response``); a tuple
-    result is split by :func:`_go_split_tuple_result`, which does not see
-    braces or strings and reads ``<-`` as a bracket: the elements it makes
-    are written whole, so it loses no type.
+    alone (``[]pkg.T``). No name is hashed: a grouped ``a, b int`` is
+    ``int,int`` and a named result list ``(n int, err error)`` is
+    ``(int,error)`` (:func:`_go_without_parameter_names`, the rule a function
+    type's lists already took). Through scheme v20 the first name of a group
+    was hashed (``(a,int)``) and a result element kept its name (``(n
+    int,err error)``) unless a qualifier was cut, so renaming either moved
+    the id while Go, having no overloading, needed neither (WI-ruduh). A
+    named result list is split by :func:`_go_split_top_level`; an unnamed one
+    keeps the split of :func:`_go_split_tuple_result`, a historical rewrite
+    kept because changing it would move identities that lose nothing: it
+    does not see braces or strings and reads ``<-`` as a bracket, and the
+    elements it makes are written whole, so it loses no type.
 
     What was lost by accident, and is now written: a parameter's type was
     its LAST whitespace token, so ``chan int``, ``<-chan int``, ``chan<-
@@ -4109,8 +4125,8 @@ def normalize_signature_go(
 
     types = [
         _go_param_type(p, type_params)
-        for p in _go_split_top_level(params_str)
-        if p.strip()
+        for p in _go_without_parameter_names(
+            [p.strip() for p in _go_split_top_level(params_str) if p.strip()])
     ]
     norm_params = ",".join(types)
 
@@ -4120,7 +4136,7 @@ def normalize_signature_go(
             # Tuple return: "(int, error)" → normalize each
             norm_ret = "(" + ",".join(
                 _go_tuple_result_element(r, type_params)
-                for r in _go_split_tuple_result(ret[1:-1])
+                for r in _go_result_elements(ret[1:-1])
             ) + ")"
             return f"({norm_params}){norm_ret}"
         return f"({norm_params}){_go_result_type(ret, type_params)}"
@@ -4262,15 +4278,11 @@ def _go_type(text: str, type_params: list[str] | None) -> str:
 
 
 def _go_param_type(part: str, type_params: list[str] | None) -> str:
-    """The hashed type of one parameter part (``name Type`` or ``Type``)."""
-    part = part.strip()
-    head = part.split(None, 1)
-    if len(head) == 2 and head[0].isidentifier() and _GO_TYPE_KEYWORD_RE.fullmatch(head[0]) is None:
-        typ = head[1]
-    else:
-        typ = part
+    """The hashed type of one parameter part, its name already left out
+    (:func:`_go_without_parameter_names`)."""
+    typ = part.strip()
     # The old text: the last whitespace token, one "*" off, qualifier cut.
-    old = _go_strip_one_star(part.split()[-1])
+    old = _go_strip_one_star(typ.split()[-1])
     if len(typ.split()) == 1 and _go_fqn_cut_is_deliberate(old):
         return _go_cut_type(old, type_params)
     return _go_type(typ, type_params)
@@ -4291,6 +4303,19 @@ def _go_tuple_result_element(element: str, type_params: list[str] | None) -> str
         return _go_cut_type(old, type_params)
     t = " ".join(old.split())
     return normalize_generic_params(t, type_params) if type_params else t
+
+
+def _go_result_elements(results: str) -> list[str]:
+    """The elements of a parenthesized Go result list, as hashed: a named
+    list (``n int, err error``) split by :func:`_go_split_top_level` with its
+    names left out (``int``, ``error``; :func:`_go_without_parameter_names`),
+    an unnamed one split by :func:`_go_split_tuple_result` as through scheme
+    v20 (:func:`normalize_signature_go` says why)."""
+    parts = [p.strip() for p in _go_split_top_level(results) if p.strip()]
+    unnamed = _go_without_parameter_names(parts)
+    if unnamed == parts:
+        return _go_split_tuple_result(results)
+    return unnamed
 
 
 def _go_split_tuple_result(params_str: str) -> list[str]:

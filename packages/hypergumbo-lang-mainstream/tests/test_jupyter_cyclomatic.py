@@ -66,7 +66,7 @@ def test_jupyter_callable_cyclomatic_complexity(tmp_path: Path) -> None:
     _write_notebook(tmp_path / "nb.ipynb", _CLASSIFY, _CALC)
     result = analyze_jupyter(tmp_path)
     assert not result.skipped
-    by_name = {s.name: s for s in result.symbols if s.kind == "function"}
+    by_name = {s.name: s for s in result.symbols if s.kind in ("function", "method")}
     # py.py's AST walker: if + and + elif + or + for + nested-if + while = 8.
     assert by_name["classify"].cyclomatic_complexity == 8
     assert by_name["classify"].line_span == 11

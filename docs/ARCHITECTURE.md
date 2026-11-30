@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **401** Python modules: 143 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 142 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **68782** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15737, of which 9000 are functions, methods or classes
-- **277940** edges, test code included, by type:
-  - calls: 155866
-  - contains: 64032
-  - imports: 24693
-  - references: 14454
-  - instantiates: 14031
-  - module_attr_ref: 2829
-  - other: 2035
+- **402** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 142 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **69973** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15991, of which 9162 are functions, methods or classes
+- **282765** edges, test code included, by type:
+  - calls: 158585
+  - contains: 65135
+  - imports: 25235
+  - references: 14801
+  - instantiates: 14112
+  - module_attr_ref: 2855
+  - other: 2042
 
 ## Package Architecture
 
@@ -277,21 +277,21 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2234.2 | hypergumbo_core/ir.py |
-| `node_text` | function | 1654.2 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1290.3 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1038.7 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2272.5 | hypergumbo_core/ir.py |
+| `node_text` | function | 1679.6 | hypergumbo_core/analyze/base.py |
+| `Span` | class | 1314.9 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1054.3 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 887.7 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 877.8 | hypergumbo_core/ir.py |
-| `iter_tree` | function | 871.0 | hypergumbo_core/analyze/base.py |
 | `AnalysisRun` | class | 837.7 | hypergumbo_core/ir.py |
-| `make_symbol_id` | function | 709.3 | hypergumbo_core/analyze/base.py |
+| `make_symbol_id` | function | 703.0 | hypergumbo_core/analyze/base.py |
+| `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 574.3 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
-| `FileAnalysis` | class | 556.1 | hypergumbo_core/analyze/base.py |
-| `find_child_by_type` | function | 490.0 | hypergumbo_core/analyze/base.py |
-| `compute_cyclomatic_complexity` | function | 485.9 | hypergumbo_core/analyze/cyclomatic.py |
+| `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
+| `find_child_by_type` | function | 496.0 | hypergumbo_core/analyze/base.py |
 
 ## Pattern System
 
@@ -899,6 +899,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_extended1.solidity`**: Solidity analysis pass using tree-sitter-solidity.
 - **`hypergumbo_lang_extended1.sparql`**: SPARQL query analyzer using tree-sitter.
 - **`hypergumbo_lang_extended1.tcl`**: Tcl language analyzer using tree-sitter.
+- **`hypergumbo_lang_extended1.template_scopes`**: The open-block stack the Blade and Twig analyzers keep for scope ch...
 - **`hypergumbo_lang_extended1.tlaplus`**: TLA+ analysis pass using tree-sitter-tlaplus.
 - **`hypergumbo_lang_extended1.twig`**: Twig template analyzer using tree-sitter.
 - **`hypergumbo_lang_extended1.v_lang`**: V language analyzer using tree-sitter.
@@ -1035,8 +1036,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 3c9a87669801
-  commit_count: 10239
+  commit: c25332bd263f
+  commit_count: 10385
   hypergumbo: 10.0.0
   python: 3.12.3
 -->

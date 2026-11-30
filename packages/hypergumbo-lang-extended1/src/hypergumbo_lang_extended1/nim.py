@@ -53,7 +53,8 @@ grammar has no parameter-list child where ``compute_stable_id`` looks, so it
 would give the overloads ``run(x: int)`` / ``run(x: string)`` the same
 ``param_count 0``. Every stable_id also hashes the routines enclosing the
 symbol (``_nim_scope``; history: INV-fabih), so same-named procs nested in
-different procs get distinct ids.
+different procs get distinct ids, and the ``when`` branch it sits in
+(WI-zisam), so two compile-time alternatives of one proc do too.
 
 Why This Design
 ---------------
@@ -81,6 +82,7 @@ from hypergumbo_core.analyze.base import (
     ancestor_labels,
     find_child_by_type,
     iter_tree,
+    layout_free,
     make_file_id,
     make_module_import_dst,
     make_symbol_id,
@@ -156,13 +158,49 @@ def _nim_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     This is the stable_id's qualified name: without it ``proc inner`` nested
     in procs ``a`` and ``b`` would tie, and deleting the first would move the
     second's id (history: INV-fabih). ``overload_arity.nested_qualified_name``
-    over it is ``""`` for a top-level symbol, which keeps its value."""
+    over it is ``""`` for a top-level symbol, which keeps its value.
+
+    Conditional compilation (WI-zisam, owner decision C2, scheme v21): a
+    ``when`` enclosing ``node`` (a statement, or an object's field variants)
+    labels the chain by the branch ``node`` is in, named as the C family's
+    ``#if`` branches are: ``when A``, ``when A elif B``, ``when A else``, each
+    condition as written in one spacing (:func:`_nim_branch_label`). So two
+    alternatives of one declaration no longer tie; a declaration in no
+    ``when`` has the chain it had."""
     def label(n: "tree_sitter.Node") -> Optional[str]:
+        if n.type in _NIM_WHEN_NODES:
+            return _nim_branch_label(n, node, source)
         if n.type not in _NIM_ROUTINES:
             return None
         name_node, _ = _declared_name_node(n)
         return node_text(name_node, source) if name_node is not None else None
     return ancestor_labels(node, label)
+
+
+#: A ``when`` statement, and an object's ``when`` field variants.
+_NIM_WHEN_NODES = frozenset({"when", "conditional_declaration"})
+
+
+def _nim_branch_label(
+    when: "tree_sitter.Node", node: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The branch of ``when`` that ``node`` sits in (:func:`_nim_scope`):
+    ``when A`` for its first part, ``when A elif B`` for an ``elif`` part,
+    ``when A else`` for its ``else`` part."""
+    condition = when.child_by_field_name("condition")
+    if condition is None:
+        return None  # pragma: no cover - the grammar gives every ``when`` one
+    head = f"when {layout_free(node_text(condition, source))}"
+    for part in when.children:
+        if not (part.start_byte <= node.start_byte < part.end_byte):
+            continue
+        if part.type == "else_branch":
+            return f"{head} else"
+        if part.type == "elif_branch":
+            other = part.child_by_field_name("condition")
+            text = layout_free(node_text(other, source)) if other is not None else ""
+            return f"{head} elif {text}"
+    return head
 
 
 def _make_symbol(

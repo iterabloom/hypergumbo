@@ -68,9 +68,9 @@ _CASES = [
     ("initialiser", "struct S { init(x: some P) {} }", "struct S { init(x: some Q) {} }",
      "S.init", "x: some P"),
     ("subscript-parameter", "struct S { subscript(i: Int...) -> Int { 1 } }",
-     "struct S { subscript(i: Int) -> Int { 1 } }", "S.subscript(i:)", "i: Int..."),
+     "struct S { subscript(i: Int) -> Int { 1 } }", "S.subscript(_:)", "i: Int..."),
     ("subscript-return", "struct S { subscript(i: Int) -> some P { x } }",
-     "struct S { subscript(i: Int) -> some Q { x } }", "S.subscript(i:)", "-> some P"),
+     "struct S { subscript(i: Int) -> some Q { x } }", "S.subscript(_:)", "-> some P"),
     ("computed-property", "struct S { var body: some P { x } }",
      "struct S { var body: any P { x } }", "S.body", "some P"),
     ("stored-field", "struct S { var v: any P }", "struct S { var v: any Q }", "S.v", "any P"),
@@ -147,7 +147,9 @@ _PINNED = {
     "S.init": f"{STABLE_ID_PREFIX}4544d827ad856b36",
     "S.v": f"{STABLE_ID_PREFIX}b97120ecdb3b499a",
     "S.c": f"{STABLE_ID_PREFIX}9d321b7f3c78b955",
-    "S.subscript(i:)": f"{STABLE_ID_PREFIX}c3190acb35203179",
+    # Scheme v21 (WI-sorir): an unlabelled subscript is ``subscript(_:)``, no
+    # longer named after its internal name ``i``: was c3190acb35203179.
+    "S.subscript(_:)": f"{STABLE_ID_PREFIX}03071b3b9ab1b1d0",
     # WI-ririg: ``Foo.Bar`` is hashed as written (was ``Bar``): e5190034f69ef295.
     "S.g": f"{STABLE_ID_PREFIX}7ecf5b29510628c5",
     "S.deinit": f"{STABLE_ID_PREFIX}1079eea70112982c",
@@ -170,7 +172,9 @@ def test_hole_free_declarations_hash_as_before(tmp_path: Path) -> None:
     "(x: [String: Int]) -> Int?",
     "(cb: (Int) -> String, t: (Int, String))",
     "(x: (Swift.Int) -> Foo.Bar)",
-    "(x: Dictionary<String, [Int]>, y: Int?)",
+    # Scheme v21 (WI-zagon part 2): a long form is hashed as its sugar, which
+    # the shared normalizer does not know; the sugar agrees.
+    "(x: [String: [Int]], y: Int?)",
     "(i: Int) -> Int",
     "() -> Void",
     "()",
@@ -185,6 +189,7 @@ def test_the_swift_normalizer_agrees_with_the_shared_one_on_hole_free_text(signa
 @pytest.mark.parametrize(("signature", "normalized"), [
     # A metatype keeps its instance type (v15's shared strip cut it to ``Type``).
     ("(x: Int.Type)", "(Int.Type)"),
+    ("(x: Dictionary<String, [Int]>, y: Optional<Int>)", "([String: [Int]],Int?)"),
     ("(x: Swift.Int.Type?) -> P.Protocol", "(Swift.Int.Type?)P.Protocol"),
     ("(x: Int...)", "(Int...)"),
     ("(x: inout Foo.Bar)", "(inout Foo.Bar)"),

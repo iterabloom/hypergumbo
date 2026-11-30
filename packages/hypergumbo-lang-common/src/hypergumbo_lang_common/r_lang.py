@@ -126,6 +126,7 @@ from typing import TYPE_CHECKING, Callable, ClassVar, Iterator, Optional
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     SymbolsAt,
+    distinguish_same_line_ids,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -1138,6 +1139,10 @@ class RAnalyzer(TreeSitterAnalyzer):
 
                     run_id=run.execution_id,
                 )
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, source, symbols[before:])
 
                 # Store for pass 2

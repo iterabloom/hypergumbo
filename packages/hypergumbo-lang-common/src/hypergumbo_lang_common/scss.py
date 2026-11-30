@@ -65,6 +65,7 @@ from hypergumbo_core.analyze.base import (
     make_doc_symbol_ids,
     make_file_id,
     populate_docstrings_from_tree,
+    FileAnalysis,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -152,7 +153,7 @@ def _extract_scss_symbols(
     node: "tree_sitter.Node",
     path: Path,
     repo_root: Path,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
     edges: list[Edge],
     execution_id: str,
     mixin_definitions: dict[str, str],
@@ -160,23 +161,23 @@ def _extract_scss_symbols(
     """Extract symbols from a syntax tree node (recursive)."""
     # Check for top-level variable declarations
     if node.type == "declaration" and node.parent and node.parent.type == "stylesheet":
-        _extract_variable(node, path, repo_root, symbols)
+        _extract_variable(node, path, repo_root, declared)
     elif node.type == "mixin_statement":
-        _extract_mixin(node, path, repo_root, symbols, mixin_definitions)
+        _extract_mixin(node, path, repo_root, declared, mixin_definitions)
     elif node.type == "function_statement":
-        _extract_function(node, path, repo_root, symbols)
+        _extract_function(node, path, repo_root, declared)
     elif node.type == "rule_set":
-        _extract_rule_set(node, path, repo_root, symbols)
+        _extract_rule_set(node, path, repo_root, declared)
     elif node.type == "include_statement":
-        _extract_include(node, path, repo_root, symbols, edges, execution_id, mixin_definitions)
+        _extract_include(node, path, repo_root, declared, edges, execution_id, mixin_definitions)
 
     for child in node.children:
-        _extract_scss_symbols(child, path, repo_root, symbols, edges, execution_id, mixin_definitions)
+        _extract_scss_symbols(child, path, repo_root, declared, edges, execution_id, mixin_definitions)
 
 
 def _extract_variable(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
 ) -> None:
     """Extract a variable declaration."""
     var_name = ""
@@ -229,12 +230,12 @@ def _extract_variable(
             "category": category,
         },
     )
-    symbols.append(symbol)
+    declared.add_symbol(symbol)
 
 
 def _extract_mixin(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    symbols: list[Symbol], mixin_definitions: dict[str, str],
+    declared: FileAnalysis, mixin_definitions: dict[str, str],
 ) -> None:
     """Extract a mixin definition."""
     mixin_name = ""
@@ -268,7 +269,6 @@ def _extract_mixin(
     )
 
     # Track mixin for edge creation
-    mixin_definitions[mixin_name] = symbol_id
 
     param_str = ", ".join(params) if params else ""
     signature = f"@mixin {mixin_name}({param_str})" if params else f"@mixin {mixin_name}"
@@ -290,12 +290,14 @@ def _extract_mixin(
         cyclomatic_complexity=compute_cyclomatic_complexity(node, "scss"),
         line_span=node.end_point[0] - node.start_point[0] + 1,
     )
-    symbols.append(symbol)
+    declared.add_symbol(symbol)
+    # The id it holds after ``add_symbol`` (a same-line twin's carries its column).
+    mixin_definitions[mixin_name] = symbol.id
 
 
 def _extract_function(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
 ) -> None:
     """Extract a function definition."""
     func_name = ""
@@ -348,12 +350,12 @@ def _extract_function(
         cyclomatic_complexity=compute_cyclomatic_complexity(node, "scss"),
         line_span=node.end_point[0] - node.start_point[0] + 1,
     )
-    symbols.append(symbol)
+    declared.add_symbol(symbol)
 
 
 def _extract_rule_set(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    symbols: list[Symbol],
+    declared: FileAnalysis,
 ) -> None:
     """Extract a rule set (selector + block)."""
     selector = ""
@@ -401,12 +403,12 @@ def _extract_rule_set(
             "selector_type": selector_type,
         },
     )
-    symbols.append(symbol)
+    declared.add_symbol(symbol)
 
 
 def _extract_include(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    symbols: list[Symbol], edges: list[Edge],
+    declared: FileAnalysis, edges: list[Edge],
     execution_id: str, mixin_definitions: dict[str, str],
 ) -> None:
     """Extract a mixin include and create edge."""
@@ -496,12 +498,16 @@ class ScssAnalyzer(TreeSitterAnalyzer):
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(symbols)
+                # Every symbol goes through ``add_symbol``: two same-name
+                # declarations on one line are two symbols with one location id,
+                # and the later takes its ``@<column>`` (ADR-0036 Ruling 1).
+                declared = FileAnalysis()
                 _extract_scss_symbols(
                     tree.root_node, path, repo_root,
-                    symbols, edges, run.execution_id, mixin_definitions,
+                    declared, edges, run.execution_id, mixin_definitions,
                 )
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                symbols.extend(declared.symbols)
+                populate_docstrings_from_tree(tree.root_node, content, declared.symbols)
                 files_analyzed += 1
             except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
                 continue

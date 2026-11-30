@@ -57,6 +57,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_core.ir import target_module_slot
 from hypergumbo_core.module_sets import expand_module_slot
 
 
@@ -530,10 +531,13 @@ def test_polyglot_call_site_coverage(
 
     calls = [e for e in data["edges"] if e["type"] == "calls"]
     # INV-jahuf: a slot naming two or more headers is a module-set handle;
-    # read the modules it names.
+    # read the modules it names. The module is the one the EDGE states
+    # (``dst_ref`` first): a C / C++ external is one node per name and its
+    # call's headers are on the edge (INV-mujov, ruling C4).
     call_dsts = [
-        ":".join([p[0], expand_module_slot(p[1]), *p[2:]])
-        for p in (e["dst"].split(":") for e in calls)
+        ":".join([p[0], expand_module_slot(target_module_slot(e["dst"], e.get("dst_ref"))),
+                  *p[2:]])
+        for e, p in ((e, e["dst"].split(":")) for e in calls)
     ]
 
     missing: list[tuple[str, str]] = []

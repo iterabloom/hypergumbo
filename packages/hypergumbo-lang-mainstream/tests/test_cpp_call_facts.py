@@ -127,7 +127,9 @@ def test_every_kind_carries_its_full_declared_name(tmp_path: Path) -> None:
     assert names[("variable", "var")] == "a::b::var"
     # A qualified name with no body declares nothing.
     assert not any(name.endswith("Fwd") for _, name in names)
-    assert names[("method", "V<T>::m")] == "V::m"
+    # WI-rosog (C9): the out-of-class member of a class template is named by
+    # the template (``V::m``), as its in-class siblings are.
+    assert names[("method", "V::m")] == "V::m"
     # Dispatch tables: a function's local one, a file's static one.
     assert names[("variable", "table")] == "table"
     assert names[("variable", "filed")] == "(anonymous namespace of w.cpp)::filed"

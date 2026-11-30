@@ -65,6 +65,9 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_qualified_name
@@ -192,8 +195,7 @@ def _extract_symbols_recursive(
                 cyclomatic_complexity=compute_cyclomatic_complexity(node, "odin"),
                 line_span=node.end_point[0] - node.start_point[0] + 1,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "struct_declaration":
@@ -222,8 +224,7 @@ def _extract_symbols_recursive(
                 origin=PASS_ID,
                 meta={"field_count": field_count},
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "enum_declaration":
@@ -248,8 +249,7 @@ def _extract_symbols_recursive(
                 ),
                 origin=PASS_ID,
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     elif node.type == "union_declaration":
@@ -275,8 +275,7 @@ def _extract_symbols_recursive(
                 origin=PASS_ID,
                 meta={"is_union": True},
             )
-            analysis.symbols.append(sym)
-            analysis.node_for_symbol[sym.id] = node
+            analysis.add_symbol(sym, node)
             analysis.symbol_by_name[sym.name] = sym
 
     # Recursively process children
@@ -287,15 +286,18 @@ def _extract_symbols_recursive(
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", rel_path: str,
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Find the enclosing function for a node. Returns its stable ID."""
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "procedure_declaration":
             name = _get_identifier(current)
             if name:
-                return make_symbol_id("odin", rel_path, current.start_point[0] + 1, current.end_point[0] + 1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
@@ -303,6 +305,7 @@ def _find_enclosing_function(
 def _extract_edges_recursive(
     node: "tree_sitter.Node", rel_path: str,
     symbol_registry: dict[str, str], run_id: str, edges: list[Edge],
+    functions_at: SymbolsAt,
 ) -> None:
     """Extract edges from a syntax tree node."""
     if node.type == "import_declaration":
@@ -336,7 +339,7 @@ def _extract_edges_recursive(
         if parent is not None and parent.type == "member_expression":
             caller_id = None
         else:
-            caller_id = _find_enclosing_function(node, rel_path)
+            caller_id = _find_enclosing_function(node, functions_at)
         if caller_id:
             # Get the callee name
             callee_name = None
@@ -381,7 +384,7 @@ def _extract_edges_recursive(
                     break
 
             if call_child:
-                caller_id = _find_enclosing_function(node, rel_path)
+                caller_id = _find_enclosing_function(node, functions_at)
                 if caller_id:
                     # Get module and function name
                     module_name = None
@@ -407,7 +410,7 @@ def _extract_edges_recursive(
 
     # Recursively process children
     for child in node.children:
-        _extract_edges_recursive(child, rel_path, symbol_registry, run_id, edges)
+        _extract_edges_recursive(child, rel_path, symbol_registry, run_id, edges, functions_at)
 
 
 # ---------------------------------------------------------------------------
@@ -452,8 +455,13 @@ class OdinAnalyzer(TreeSitterAnalyzer):
         for sym_name, sym in global_symbols.items():
             symbol_registry[sym_name] = sym.id
 
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         _extract_edges_recursive(
             tree.root_node, rel_path, symbol_registry, run.execution_id, edges,
+            functions_at,
         )
         return edges
 

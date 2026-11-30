@@ -48,6 +48,10 @@ from hypergumbo_core.analyze.base import (
     ancestor_labels,
     make_symbol_id,
     populate_docstrings_from_tree,
+    SymbolsAt,
+    distinguish_same_line_ids,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY,
@@ -313,20 +317,18 @@ _BUILTINS = frozenset({
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path,
-    analyzer: "SchemeAnalyzer",
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if _is_define_form(current) and _is_function_define(current):
             name = _get_function_name(current)
             if name:
-                return make_symbol_id(
-                    "scheme", str(path.relative_to(repo_root)),
-                    current.start_point[0] + 1, current.end_point[0] + 1,
-                    name, "function",
-                )
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
@@ -339,6 +341,7 @@ def _extract_scheme_edges(
     run_id: str,
     edges: list[Edge],
     analyzer: "SchemeAnalyzer",
+    functions_at: SymbolsAt,
 ) -> None:
     """Extract edges from a syntax tree node (recursive)."""
     # Skip processing inside define forms' signature lists
@@ -348,7 +351,7 @@ def _extract_scheme_edges(
             children = [c for c in node.children if c.type not in ("(", ")")]
             # Skip define symbol (0), skip signature list (1), process body (2+)
             for child in children[2:]:
-                _extract_scheme_edges(child, path, repo_root, symbol_registry, run_id, edges, analyzer)
+                _extract_scheme_edges(child, path, repo_root, symbol_registry, run_id, edges, analyzer, functions_at)
         return  # Don't process other parts of define forms
 
     # Look for function calls (list expressions that aren't special forms)
@@ -356,7 +359,7 @@ def _extract_scheme_edges(
         call_name = _get_call_name(node)
         if call_name:
             if call_name not in _SPECIAL_FORMS and call_name not in _BUILTINS:
-                caller_id = _find_enclosing_function(node, path, repo_root, analyzer)
+                caller_id = _find_enclosing_function(node, functions_at)
                 if caller_id:
                     callee_id = symbol_registry.get(call_name)
                     # ADR-0039: a registry hit derives the ast_call_direct base and a miss
@@ -384,7 +387,7 @@ def _extract_scheme_edges(
 
     # Recursively process children
     for child in node.children:
-        _extract_scheme_edges(child, path, repo_root, symbol_registry, run_id, edges, analyzer)
+        _extract_scheme_edges(child, path, repo_root, symbol_registry, run_id, edges, analyzer, functions_at)
 
 
 class SchemeAnalyzer(TreeSitterAnalyzer):
@@ -433,6 +436,10 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(content)
                 before = len(symbols)
                 _extract_scheme_symbols(tree.root_node, path, repo_root, symbols, self)
+                # Two same-name declarations on one line are two symbols with one
+                # location id: the later takes its ``@<column>`` (ADR-0036 Ruling 1),
+                # before the edge pass reads an id off a symbol.
+                distinguish_same_line_ids(symbols[before:])
                 populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
             except Exception:  # pragma: no cover
                 pass
@@ -449,6 +456,8 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
                 _extract_scheme_edges(
                     tree.root_node, path, repo_root,
                     symbol_registry, run.execution_id, edges, self,
+                    # Callers by declaration POSITION (:func:`symbols_at`).
+                    symbols_at(symbols, str(path.relative_to(repo_root))),
                 )
             except Exception:  # pragma: no cover
                 pass

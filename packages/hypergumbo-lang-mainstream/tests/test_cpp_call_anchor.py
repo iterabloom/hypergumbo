@@ -173,7 +173,11 @@ void ok() { g(); }
         if e.edge_type == "calls" and e.src.endswith(":1-1:file:file")
         and (e.meta or {}).get(SRC_STANDS_IN_FOR) == UNNAMED_DEFINITION
     }
-    assert standing == {5, 7}, standing
+    # WI-divus: the export macro of line 3 is blanked for the parse, so the
+    # class is read as a class and line 5's call is drawn from ``Stream::f``;
+    # only the macro call ``PFX(..)`` of line 7 still stands in.
+    assert standing == {7}, standing
+    assert "Stream::f" in names
 
 
 def test_a_definition_in_an_unnamed_one_is_still_its_own_caller(tmp_path: Path) -> None:

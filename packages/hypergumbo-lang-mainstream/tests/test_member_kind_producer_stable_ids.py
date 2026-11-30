@@ -105,7 +105,8 @@ def test_scala_objects_and_givens_hash_the_full_scope_chain(tmp_path: Path) -> N
         2: ("Inner", "", "", "A.Inner"),
         5: ("Inner", "", "", "B.Inner"),
         7: ("Helper", "", "private", "Helper"),
-        8: ("intOrd", "", "", "Helper.intOrd"),
+        # Since scheme v21 a given hashes its type as a def hashes its signature.
+        8: ("intOrd", "()Ordering[Int]", "", "Helper.intOrd"),
     })
     assert by_line[2].name == by_line[5].name == "Inner"  # names stay bare
     _assert_deletion_moves_nothing(
@@ -193,8 +194,8 @@ def test_swift_computed_properties_and_subscripts_get_producer_ids(tmp_path: Pat
     assert sig_int != sig_str  # the overloads differ only in the parameter type
     _assert_pinned(by_line, "swift", "Mod.swift", {
         2: ("area", "() -> Int", "public", "Mod.area"),
-        3: ("subscript(i:)", sig_int, "", "Mod.subscript(i:)"),
-        4: ("subscript(i:)", sig_str, "", "Mod.subscript(i:)"),
+        3: ("subscript(_:)", sig_int, "", "Mod.subscript(_:)"),
+        4: ("subscript(_:)", sig_str, "", "Mod.subscript(_:)"),
         5: ("bare", "", "", "Mod.bare"),  # no declared type: the empty signature
     })
     _assert_deletion_moves_nothing(

@@ -331,15 +331,11 @@ interface Calculator {
         assert "Calculator" in interface_names
 
 class TestGroovyTraitExtraction:
-    """Tests for extracting Groovy traits.
+    """Groovy traits (WI-fanup). tree-sitter-groovy 0.1.2 has no trait rule
+    (``trait X {`` is the call ``trait X``); the analyzer parses ``trait``
+    spelled ``class`` and emits the declaration as ``kind="trait"``."""
 
-    Note: The tree-sitter-groovy grammar (v0.1.2) does not fully support
-    trait declarations - it parses 'trait X' as a function call. This test
-    documents the current behavior and will pass once the grammar is updated.
-    """
-
-    def test_trait_parsing_limitation(self, tmp_path: Path) -> None:
-        """Documents trait parsing limitation in tree-sitter-groovy grammar."""
+    def test_trait_and_its_method_are_symbols(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.groovy import analyze_groovy
 
         groovy_file = tmp_path / "Traits.groovy"
@@ -353,12 +349,9 @@ trait Flyable {
 
         result = analyze_groovy(tmp_path)
 
-        # tree-sitter-groovy v0.1.2 parses 'trait X' as a function call
-        # not a trait declaration. This test documents this limitation.
-        # When the grammar is updated, this test should be updated.
         traits = [s for s in result.symbols if s.kind == "trait"]
-        # Currently 0 traits due to grammar limitation
-        assert len(traits) == 0
+        assert [s.name for s in traits] == ["Flyable"]
+        assert "Flyable.fly" in {s.name for s in result.symbols if s.kind == "method"}
 
 class TestGroovyEnumExtraction:
     """Tests for extracting Groovy enums."""

@@ -155,9 +155,10 @@ is inconclusive and none violated; 70 and 141 come from ``main``.
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
 ``_compute_cross_language_hits``): production callables minus a BFS over
-``_REACHABILITY_EDGE_TYPES`` edges plus two walk-only hops (class to
-initializer for each constructed class, and container to the code anchored
-on it, ``anchor_execution_edges``), from the ``--seeds`` set (plus ``view_func``
+``_REACHABILITY_EDGE_TYPES`` edges plus three walk-only hops (class to
+initializer for each constructed class, container to the code anchored
+on it, ``anchor_execution_edges``, and holder to a callable it holds as a
+value, ``value_reference_hops``), from the ``--seeds`` set (plus ``view_func``
 dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
@@ -9277,6 +9278,11 @@ def _compute_cross_language_hits(
     return CrossLanguageHits(hits, config_hits)
 
 
+#: The kinds of the dead-code candidate universe (``production_callables``),
+#: also the dst kinds a value reference reaches (``value_reference_hops``).
+_DEAD_CODE_CALLABLE_KINDS: Final[frozenset[str]] = frozenset({"function", "method"})
+
+
 def production_callables(
     nodes: list[dict],
 ) -> tuple[dict[str, dict], set[str], set[str]]:
@@ -9299,7 +9305,7 @@ def production_callables(
     exported_symbols: set[str] = set()
     for node in nodes:
         kind = node.get("kind", "")
-        if kind not in ("function", "method"):
+        if kind not in _DEAD_CODE_CALLABLE_KINDS:
             continue
         # ADR-0031 Class-B synthetic linker stand-ins carry a truthy
         # protocol_origin (and language=None) (INV-disin). They are not real source callables
@@ -9322,6 +9328,45 @@ def production_callables(
             if sc.get("is_exported"):
                 exported_symbols.add(node["id"])
     return production_symbols, test_symbols, exported_symbols
+
+
+def value_reference_hops(
+    nodes: list[dict], edges: list[dict],
+) -> list[tuple[str, str]]:
+    """Walk-only ``(holder, callable)`` pairs: a callable held as a VALUE.
+
+    A function handed to other code as a value -- passed as an argument,
+    stored in a dict or an object literal, given as a callback, read by name
+    -- is recorded by every analyzer that sees it as a ``references`` edge
+    from the code that holds it (python ``function_reference`` /
+    ``ast_name_read``, js_ts ``object_field_reference`` /
+    ``callback_argument_reference``, kotlin ``callable_reference``, ...), and
+    never as a call: what calls it is the code it was handed to, usually
+    outside the repository. The dead-code walk followed call-family edges
+    only, so such a function, and everything only it calls, read dead
+    although deleting it breaks the code that holds it.
+
+    THE RULE is the edge type and the dst's kind, not the evidence or the
+    language: a ``references`` edge whose dst is a callable of the dead-code
+    universe (``_DEAD_CODE_CALLABLE_KINDS``) becomes a hop from its src, so a
+    REACHED holder reaches the value and an unreached holder reaches nothing.
+    A ``references`` edge onto a type, a variable or an external is not a
+    hop (a type reference is not a use of any callable), nor is an
+    ``imports`` of a function (importing is not reading) or a
+    ``module_attr_ref``. Like the construction and anchor hops these pairs
+    join only the walk's own graph, after entrypoint detection: no emitted
+    edge changes.
+    """
+    callable_ids = {
+        n["id"] for n in nodes if n.get("kind") in _DEAD_CODE_CALLABLE_KINDS
+    }
+    return [
+        (edge["src"], edge["dst"])
+        for edge in edges
+        if edge.get("type") == "references"
+        and edge.get("src")
+        and edge.get("dst") in callable_ids
+    ]
 
 
 def call_evidence_groups(
@@ -9661,8 +9706,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     - ``all``: entrypoints + tests + exports.
 
     ``view_func`` framework-dispatch handlers (WI-vuton) seed every mode. Uses
-    BFS over call/dispatches_to/wraps edges; unvisited production callables are
-    flagged, ranked by cross-language-hit/shape/FFI signal then LOC. Under the
+    BFS over call/dispatches_to/wraps edges, and from a reached holder onto a
+    callable it holds as a value (``value_reference_hops``); unvisited
+    production callables are flagged, ranked by cross-language-hit/shape/FFI signal then LOC. Under the
     default ``production`` view the summary discloses two cohorts the headline
     folds away: ``entrypoint_only_dead`` (the strict entrypoint-only view) and
     ``test_only_reachable`` (functions reachable only once tests are seeded —
@@ -9811,6 +9857,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
 
     for _container, _anchor in anchor_execution_edges(nodes, edges):
         call_graph.setdefault(_container, []).append(_anchor)
+    # And a callable that reached code holds as a value (an argument, a dict
+    # or object-literal entry, a callback) is not dead, walk-only as well.
+    for _holder, _value in value_reference_hops(nodes, edges):
+        call_graph.setdefault(_holder, []).append(_value)
 
     reachable = _bfs_reachable(seed_ids, call_graph)
 

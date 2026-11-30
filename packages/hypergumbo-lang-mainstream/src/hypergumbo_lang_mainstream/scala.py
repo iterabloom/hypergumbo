@@ -8,11 +8,21 @@ This analyzer uses tree-sitter to parse Scala files and extract:
 - Trait definitions (trait)
 - Method definitions (inside classes/objects/traits)
 - Secondary constructors (def this(...), kind=constructor)
-- Scala 3 enums (kind=enum) with one ``field`` symbol per case, and named
-  ``given`` instances (kind=instance), so their bodies' val/var members have
-  an owner (a ``def`` in an enum or given body is not owned by it)
+- Scala 3 enums (kind=enum) with one ``field`` symbol per case, and
+  ``given`` instances (kind=instance; the given's type, type parameters and
+  ``using`` clauses hashed as a ``def``'s signature, scheme v21), so their bodies' val/var members have
+  an owner (a ``def`` in an enum or given body is not owned by it). An
+  anonymous given is named as the compiler names it (``given Ord[Long]`` is
+  ``given_Ord_Long``, ``_scala_given_name``; WI-nugod): before, it had no
+  symbol. One the grammar did not parse whole (``given T with { .. }``) or
+  one local to a body still has none.
 - val/var declarations: ``field`` inside a class/object/trait/enum/given
-  body, ``variable`` at top level (local bindings are skipped)
+  body, ``variable`` at top level (local bindings are skipped); a class
+  parameter that is a member (``val`` / ``var``, or a case class's first
+  clause) is a ``field`` too (WI-nugod)
+- Not symbols: a ``def`` or ``val`` a structural type or a refinement lists
+  (``r: { def close(): Unit }``), which declares nothing (WI-nugod; it was a
+  method of the type around it)
 - Function call relationships
 - Import statements
 - Annotations/decorators (into symbol meta["decorators"], for functions, methods, classes, and val/var fields)
@@ -429,7 +439,10 @@ def _scala_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     so ``scala.Int`` and ``java.lang.String`` are hashed as ``Int`` and
     ``String``. Declared: every class, object, trait, enum and type member the
     file declares, which keeps its name. ``'`` opens no string (a symbol
-    literal).
+    literal). Root: ``_root_.`` (scheme v21, WI-jogih): ``Option[_root_.scala.Int]``
+    hashes as ``Option[Int]``; before, the prefix kept the chain from the
+    default fold (a chain at the head was already cut to its simple name). A
+    rooted chain that is no default is kept as written, the root included.
     """
     declared = set()
     for node in iter_tree(tree.root_node):
@@ -442,8 +455,14 @@ def _scala_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
                 declared.add(node_text(name, source))
     return file_type_names(
         _scala_import_bindings(tree, source), declared=declared,
-        defaults=scala_default_spellings(), quotes=_SCALA_QUOTES,
+        defaults=scala_default_spellings(), quotes=_SCALA_QUOTES, root=_SCALA_ROOT,
     )
+
+
+#: Scala's name for the root package (``_root_.scala.Int``): a chain written
+#: after it is resolved from the root (``FileTypeNames.root``), so a default
+#: type spelled from the root folds like its other spellings.
+_SCALA_ROOT: Final = "_root_."
 
 
 #: Where a TOP-LEVEL import sits: the file itself, or a braced package's body.
@@ -1250,6 +1269,71 @@ def _class_parameter_member(node: "tree_sitter.Node", source: bytes) -> "str | N
     return f"{node_text(owner_name, source)}.{node_text(param_name, source)}"
 
 
+def _is_member_parameter(node: "tree_sitter.Node") -> bool:
+    """Whether a ``class_parameter`` is a member of its class (WI-nugod): one
+    written ``val`` or ``var``, or one of a case class's first clause (Scala
+    makes those ``val``s). Any other is a constructor argument the class
+    body may read, no member a caller can reach, and gets no symbol."""
+    if any(c.type in ("val", "var") for c in node.children):
+        return True
+    clause = node.parent
+    owner = clause.parent if clause is not None else None
+    if owner is None or owner.type != "class_definition":  # pragma: no cover - the grammar's only owner
+        return False
+    first = next((c for c in owner.children if c.type == "class_parameters"), None)
+    return clause == first and any(c.type == "case" for c in owner.children)
+
+
+def _class_parameter_field(
+    node: "tree_sitter.Node",
+    source: bytes,
+    member: str,
+    declared: "Callable[[tree_sitter.Node, str], str]",
+    file_path: str,
+    run_id: str,
+    file_stable_id: str,
+) -> Symbol:
+    """The ``field`` symbol of a member class parameter (:func:`_is_member_parameter`),
+    ``C.a`` for ``class C(val a: Int)``: hashed as a ``val a: Int`` of the class
+    body is (its type through the file's imports, its visibility, its name and
+    the scope chain), since the two declare one thing and cannot both be
+    written."""
+    name_node = node.child_by_field_name("name")
+    name = node_text(name_node, source) if name_node is not None else member.rsplit(".", 1)[-1]
+    type_node = node.child_by_field_name("type")
+    param_type = node_text(type_node, source) if type_node is not None else None
+    modifiers = _extract_modifiers_scala(node)
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+    return Symbol(
+        id=make_symbol_id("scala", str(file_path), start_line, end_line, member, "field"),
+        name=member,
+        kind="field",
+        language="scala",
+        qualified_name=declared(node, name),
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run_id,
+        stable_id=make_typed_stable_id(
+            "field", canonical_type_names(param_type or ""),
+            visibility_from_modifiers(modifiers),
+            name=name,
+            qualified_name=_scala_scope_chain(node, source, name),
+            file_stable_id=file_stable_id,
+        ),
+        signature=param_type,
+        modifiers=modifiers,
+        is_exported=not any(m in modifiers for m in ("private", "protected")),
+        line_span=end_line - start_line + 1,
+    )
+
+
 def _extract_annotations_scala(
     node: "tree_sitter.Node", source: bytes,
 ) -> list[dict[str, object]]:
@@ -1285,6 +1369,113 @@ _SCALA_SCOPE_NODES: Final = frozenset({
 })
 
 
+def _scala_given_args(nodes: "list[tree_sitter.Node]", source: bytes) -> str:
+    """The arguments' part of a synthesised given name: each argument's
+    name without ITS arguments, joined by ``_`` (the compiler's
+    ``extractArgs`` with ``followArgs = false``)."""
+    return "_".join(_scala_given_type_name(n, source, follow_args=False) for n in nodes)
+
+
+def _scala_given_type_name(node: "tree_sitter.Node", source: bytes, *, follow_args: bool) -> str:
+    """The part of an anonymous given's synthesised name one type gives: a
+    port of the Scala 3 compiler's ``NameExtractor`` (scala3's
+    ``compiler/src/dotty/tools/dotc/ast/Desugar.scala``, ``inventGivenName``).
+
+    A type name is its last segment (``a.b.Ord`` is ``Ord``) and a singleton
+    ``x.type`` is ``x_type``. With ``follow_args`` (the given's own type) an
+    applied type is its constructor and its arguments (``Ord[List[T]]`` is
+    ``Ord_List``: an argument gives its constructor alone), an infix type its
+    operator and operands (``|_A_B``), a function type ``A_to_R``; without it
+    an infix type is its operator and a function type ``Function``. A tuple
+    is its elements (``Int_String``); a parenthesised type is the type. Any
+    other type (annotated, compound, ...) is the first part of it that names
+    something. ``""`` when nothing does.
+    """
+    kind = node.type
+    if kind == "type_identifier":
+        return node_text(node, source)
+    if kind in ("stable_type_identifier", "singleton_type"):
+        last = node.named_children[-1] if node.named_children else None
+        if last is None:  # pragma: no cover - the grammar names both
+            return ""
+        return node_text(last, source) + ("_type" if kind == "singleton_type" else "")
+    if kind == "generic_type":
+        head = node.child_by_field_name("type")
+        args = node.child_by_field_name("type_arguments")
+        name = _scala_given_type_name(head, source, follow_args=follow_args) if head is not None else ""
+        if follow_args and args is not None and args.named_children:
+            return f"{name}_{_scala_given_args(args.named_children, source)}"
+        return name
+    if kind == "tuple_type" and len(node.named_children) != 1:
+        return _scala_given_args(node.named_children, source)
+    if kind == "infix_type":
+        operator = node.child_by_field_name("operator")
+        op_name = node_text(operator, source) if operator is not None else ""
+        operands = [n for n in (node.child_by_field_name("left"), node.child_by_field_name("right")) if n is not None]
+        return f"{op_name}_{_scala_given_args(operands, source)}" if follow_args else op_name
+    if kind == "function_type":
+        params = node.child_by_field_name("parameter_types")
+        result = node.child_by_field_name("return_type")
+        if params is not None and params.named_children:
+            if not follow_args:
+                return "Function"
+            body = _scala_given_type_name(result, source, follow_args=True) if result is not None else ""
+            return f"{_scala_given_args(params.named_children, source)}_to_{body}"
+    for child in node.named_children:
+        name = _scala_given_type_name(child, source, follow_args=follow_args)
+        if name:
+            return name
+    return ""
+
+
+def _scala_given_name(node: "tree_sitter.Node", source: bytes) -> "str | None":
+    """A ``given``'s name: the one it declares (``given intOrd: Ord[Int]``),
+    else the one the compiler synthesises for an anonymous given (WI-nugod):
+    ``given_`` and its type's part (:func:`_scala_given_type_name`):
+    ``given Ord[Long]`` is ``given_Ord_Long``, ``given [T](using Ord[T]):
+    Ord[List[T]]`` is ``given_Ord_List``. Code refers to an anonymous given by
+    that name, and two in one scope with one name are a double definition,
+    so the name tells declarations apart. ``None`` for an anonymous given the
+    grammar did not parse whole, and for one local to a body. (A NAMED local
+    given is emitted, as it was.)"""
+    name_node = node.child_by_field_name("name")
+    if name_node is not None:
+        return node_text(name_node, source)
+    if node.has_error or _scala_property_scope(node, source)[0] is None:
+        # A given the grammar did not parse: the type read may not be this
+        # given's (``given T with { .. }`` takes the next given's type, the
+        # Scala 3.6 ``given n: [T] => ...`` reads its name as a type). A
+        # local given (in a ``def``'s body) is no member, as a local ``val``
+        # is none (``_scala_property_scope``).
+        return None
+    given_type = node.child_by_field_name("return_type")
+    if given_type is None:  # pragma: no cover - the grammar requires a given's type
+        return None
+    # A type that names nothing (a literal type) gives ``given_``, as the compiler's.
+    return f"given_{_scala_given_type_name(given_type, source, follow_args=True)}"
+
+
+#: The type forms whose members are no declarations: a structural type
+#: (``r: { def close(): Unit }``) and a refinement (``AnyRef { def foo: Int }``)
+#: list the members a value must HAVE (WI-nugod).
+_SCALA_STRUCTURAL_TYPE_NODES: Final = frozenset({"structural_type", "refinement"})
+
+
+def _in_structural_type(node: "tree_sitter.Node") -> bool:
+    """Whether ``node`` is a member listed by a structural type or a
+    refinement (:data:`_SCALA_STRUCTURAL_TYPE_NODES`): such a ``def`` or
+    ``val`` declares nothing; it was emitted as a method or a field of the
+    type around it."""
+    current = node.parent
+    while current is not None:
+        if current.type in _SCALA_STRUCTURAL_TYPE_NODES:
+            return True
+        if current.type in _SCALA_TYPE_DEF_TYPES:
+            return False
+        current = current.parent
+    return False
+
+
 def _scala_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """What a ``def``'s typed stable_id hashes beside its name and scope: its
     normalized signature, or ``None`` when it does not normalize. The one
@@ -1314,6 +1505,28 @@ def _scala_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     return name if text in ("", "()") else name + text
 
 
+#: The word a companion object's label carries in the scope chain: the
+#: word Kotlin's companion members carry (``_kotlin_companion_word``).
+_SCALA_COMPANION_WORD: Final = "companion"
+
+#: The declarations an ``object`` of the same name is the companion of.
+_SCALA_COMPANION_OWNERS: Final = frozenset({"class_definition", "trait_definition", "enum_definition"})
+
+
+def _scala_is_companion(node: "tree_sitter.Node", name: str, source: bytes) -> bool:
+    """Whether the ``object`` ``name`` is a companion: a class, trait or enum
+    of the same name is declared in the same scope (Scala reference,
+    "Companion objects": same name, same source file, same scope), so the
+    two are siblings in one body."""
+    parent = node.parent
+    return parent is not None and any(
+        sibling.type in _SCALA_COMPANION_OWNERS
+        and (ident := find_child_by_type(sibling, "identifier")) is not None
+        and node_text(ident, source) == name
+        for sibling in parent.children
+    )
+
+
 def _scala_scope(
     node: "tree_sitter.Node", source: bytes, *, names_only: bool = False,
 ) -> list[str]:
@@ -1328,6 +1541,11 @@ def _scala_scope(
     ancestor (the rest of the file is its sibling) and applies to the whole
     file, which the file anchor already identifies, so it is not in the chain;
     a block package can repeat within a file, so it is.
+
+    A companion ``object A`` of a ``class A`` / ``trait A`` / ``enum A``
+    in the same scope is labelled ``companion A`` (scheme v21, WI-zopan; the
+    word Kotlin's companion members carry): until then the two shared the
+    label ``A``, so ``def m(x: Int)`` in both tied.
 
     A ``def`` is labelled by :func:`_scala_callable_label` (name and hashed
     signature) and a ``val`` / ``var`` by its keyword and name (``val p``):
@@ -1353,7 +1571,12 @@ def _scala_scope(
             return f"{keyword} {node_text(name_node, source)}" if name_node is not None else None
         if n.type in _SCALA_SCOPE_NODES:
             name_node = find_child_by_type(n, "identifier")
-            return node_text(name_node, source) if name_node is not None else None
+            if name_node is None:
+                return None
+            name = node_text(name_node, source)
+            if not names_only and n.type == "object_definition" and _scala_is_companion(n, name, source):
+                return f"{_SCALA_COMPANION_WORD} {name}"
+            return name
         if n.type == "package_clause" and find_child_by_type(n, "template_body") is not None:
             pkg = find_child_by_type(n, "package_identifier")
             return node_text(pkg, source) if pkg is not None else None
@@ -1805,7 +2028,10 @@ def _extract_parsed_symbols(
 
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
-            name_node = find_child_by_type(node, "identifier")
+            # The grammar's ``name`` field: an operator ``def &&`` is named by
+            # an ``operator_identifier``; the first ``identifier`` child was a
+            # parameter's or the body's (``A.this``, ``A.o``; WI-zumob).
+            name_node = node.child_by_field_name("name")
             if name_node:
                 func_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
@@ -1876,8 +2102,7 @@ def _extract_parsed_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
                 if not is_secondary_ctor:
@@ -1885,8 +2110,8 @@ def _extract_parsed_symbols(
                     _register_element(full_name, node.child_by_field_name("return_type"))
 
         elif node.type == "function_declaration":
-            name_node = find_child_by_type(node, "identifier")
-            if name_node:
+            name_node = node.child_by_field_name("name")
+            if name_node and not _in_structural_type(node):
                 func_name = node_text(name_node, source)
                 enclosing_type = _get_enclosing_type(node, source)
                 if enclosing_type:
@@ -1932,8 +2157,7 @@ def _extract_parsed_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
                 _register_type(full_name, _extract_scala_return_type_name(node, source))
@@ -1949,6 +2173,11 @@ def _extract_parsed_symbols(
                 _register_type(
                     member, _registrable_type(_declared_type_name(node, source), node, source))
                 _register_element(member, node)
+                if _is_member_parameter(node):
+                    symbol = _class_parameter_field(
+                        node, source, member, _declared, file_path, run_id, file_stable_id)
+                    analysis.add_symbol(symbol, node)
+                    analysis.symbol_by_name[member] = symbol
 
         elif node.type == "class_definition":
             name_node = find_child_by_type(node, "identifier")
@@ -1990,8 +2219,7 @@ def _extract_parsed_symbols(
                     meta=class_meta or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "object_definition":
@@ -2029,8 +2257,7 @@ def _extract_parsed_symbols(
                     ),
                     modifiers=modifiers,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "trait_definition":
@@ -2061,8 +2288,7 @@ def _extract_parsed_symbols(
                     meta=_inheritance_meta(node) or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "enum_definition":
@@ -2104,8 +2330,7 @@ def _extract_parsed_symbols(
                     meta=_inheritance_meta(node) or None,
                     modifiers=_extract_modifiers_scala(node),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
                 # WI-dorop: one kind="field" per enum CASE, named
@@ -2179,8 +2404,7 @@ def _extract_parsed_symbols(
                                 for m in ("private", "protected")
                             ),
                         )
-                        analysis.symbols.append(case_sym)
-                        analysis.node_for_symbol[case_sym.id] = case_node
+                        analysis.add_symbol(case_sym, case_node)
                         # Qualified name only — scala.py deliberately does not
                         # register short names (see the note on the member
                         # branches below).
@@ -2195,12 +2419,14 @@ def _extract_parsed_symbols(
             # would fragment the canonical — Cluster-27C apex/peer), so the NAMED
             # given owner is emitted as kind="instance"; `instance` is in
             # CONTAINER_KINDS, so the given body's val/var fields
-            # (intOrd.cached -> intOrd) root under it. Anonymous givens have no
-            # identifier child -> skipped (matches _scala_property_scope).
-            # (WI-pujiz)
-            name_node = find_child_by_type(node, "identifier")
-            if name_node:
-                type_name = node_text(name_node, source)
+            # (intOrd.cached -> intOrd) root under it. (WI-pujiz) An anonymous
+            # given is named as the compiler names it (``given_Ord_Long``,
+            # :func:`_scala_given_name`; WI-nugod); until then it was skipped.
+            # Its members are still not fields (``_scala_property_scope``) and
+            # it labels no scope chain (``_scala_scope``): either would move ids.
+            given_name = _scala_given_name(node, source)
+            if given_name is not None:
+                type_name = given_name
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
                 modifiers = _extract_modifiers_scala(node)
@@ -2220,16 +2446,21 @@ def _extract_parsed_symbols(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run_id,
+                    # Since scheme v21 (WI-nugod) the given's type (and its type
+                    # parameters and ``using`` clauses) is hashed, read as a
+                    # ``def``'s signature is (:func:`_scala_callable_hashed`):
+                    # ``given a: Ordering[Int]`` -> ``()Ordering[Int]``. Before,
+                    # the slot was empty and retyping a given kept its id.
                     stable_id=make_typed_stable_id(
-                        "instance", "", visibility_from_modifiers(modifiers),
+                        "instance", _scala_callable_hashed(node, source) or "",
+                        visibility_from_modifiers(modifiers),
                         name=type_name,
                         qualified_name=_scala_scope_chain(node, source, type_name),
                         file_stable_id=file_stable_id,
                     ),
                     modifiers=modifiers,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type in (
@@ -2243,11 +2474,11 @@ def _extract_parsed_symbols(
             # deferrals (miss the symbol, never emit a WRONG one): a tuple-pattern
             # ``val (a, b) = t`` and a multi-name ``val a, b = 0`` (the name is an
             # ``identifiers`` container, no direct ``identifier`` child -> skipped);
-            # constructor ``val``/``var`` params (``class C(val x: Int)`` — an
-            # ``class_parameter``, not a val_definition); and package-object members.
+            # and package-object members. Constructor ``val``/``var`` params are
+            # the ``class_parameter`` branch's (WI-nugod).
             scope, owner = _scala_property_scope(node, source)
             name_node = find_child_by_type(node, "identifier")
-            if scope is not None and name_node is not None:
+            if scope is not None and name_node is not None and not _in_structural_type(node):
                 prop_name = node_text(name_node, source)
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
@@ -2303,8 +2534,7 @@ def _extract_parsed_symbols(
                     ),
                     line_span=end_line - start_line + 1,
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 # Register a FIELD only under its qualified name (never its bare
                 # short name): symbol_by_name is the edge pass's local_symbols
                 # resolution index, and a short-name field/variable would shadow a

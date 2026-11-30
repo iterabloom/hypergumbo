@@ -137,7 +137,9 @@ _HOLE_FREE = (
 )
 _BASE_IDS = {
     "I.Get": f"{STABLE_ID_PREFIX}c3d6e6c6be984913",
-    "Plain": f"{STABLE_ID_PREFIX}b0498b443211caed",
+    # Plain moved in scheme v21 (b0498b443211caed): its grouped ``a, b int``
+    # and named results ``(n int, err error)`` no longer hash names (WI-ruduh).
+    "Plain": f"{STABLE_ID_PREFIX}8d63239fb8e2e268",
     "Handler": f"{STABLE_ID_PREFIX}d6d25163f98eaf16",
     "Ret": f"{STABLE_ID_PREFIX}2ca5bcb183918520",
     "Chan": f"{STABLE_ID_PREFIX}97fc58949ca7e6f1",

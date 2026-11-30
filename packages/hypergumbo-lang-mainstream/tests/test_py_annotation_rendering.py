@@ -132,14 +132,14 @@ def test_the_hashed_text_has_its_holes_filled() -> None:
     node = ast.parse("def f(cb: Callable[[int], None]) -> Literal[-1]: ...").body[0]
     assert isinstance(node, ast.FunctionDef)
     assert _format_function_signature(node) == "(cb: Callable[[int], None]) -> Literal[-1]"
-    # A filled text is longer, and the 60-character cut still applies: past
-    # it the signature does not normalize and the untyped tier is used.
+    # A filled text is longer; the hashed text is not cut (scheme v21,
+    # WI-gikif: it was cut at 60 characters and fell to the untyped tier).
     long = ast.parse(
         "def f(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]: ...",
     ).body[0]
     assert isinstance(long, ast.FunctionDef)
     assert _format_function_signature(long) == (
-        "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Ca…")
+        "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]")
     assert _format_function_signature(long, max_len=240, render_defaults=True) == (
         "(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]")
 
@@ -202,13 +202,14 @@ def test_an_annotation_with_no_hole_hashes_as_before(annotation: str, kept: str)
 
 
 def test_holes_are_filled_for_the_hash_only(tmp_path: Path) -> None:
-    """The other readers of the six-case renderer keep its bare form: a base
-    class written as a call is still ``""`` in ``base_classes`` (WI-pusan)."""
+    """A base class written as a call names no class: it is not in
+    ``base_classes`` (WI-bosor; it was ``""``, WI-pusan), and the class
+    still has its own id."""
     (tmp_path / "m.py").write_text(
         "from collections import namedtuple\n\n"
         "class P(namedtuple('P', 'x y')):\n    pass\n")
     p = {s.name: s for s in analyze_python(tmp_path).symbols}["P"]
-    assert p.meta["base_classes"] == [""]  # type: ignore[attr-defined]
+    assert "base_classes" not in (p.meta or {})
 
 
 def _method_id(tmp_path: Path, annotation: str) -> str:

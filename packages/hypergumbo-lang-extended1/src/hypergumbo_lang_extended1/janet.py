@@ -38,6 +38,9 @@ from hypergumbo_core.analyze.base import (
     TreeSitterAnalyzer,
     make_symbol_id,
     make_unresolved_edge,
+    SymbolsAt,
+    symbol_declared_by,
+    symbols_at,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -120,16 +123,18 @@ _BUILTINS = frozenset({
 
 
 def _find_enclosing_function(
-    node: "tree_sitter.Node", path: Path, repo_root: Path
+    node: "tree_sitter.Node", functions_at: SymbolsAt,
 ) -> Optional[NodeId]:
-    """Find the enclosing function for a node."""
+    """The id of the enclosing function: the symbol its declaration node
+    declares, found by POSITION (two functions of one name on one line are
+    two symbols, ``@<column>`` on the later)."""
     current = node.parent
     while current is not None:
         if current.type == "extra_defs":
             name = _get_function_name(current)
             if name:
-                rel_path = str(path.relative_to(repo_root))
-                return make_symbol_id("janet", rel_path, current.start_point[0] + 1, current.end_point[0] + 1, name, "function")
+                sym = symbol_declared_by(current, functions_at)
+                return sym.id if sym is not None else None
         current = current.parent
     return None  # pragma: no cover
 
@@ -205,8 +210,7 @@ class JanetAnalyzer(TreeSitterAnalyzer):
                     ),
                     line_span=node.end_point[0] - node.start_point[0] + 1,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[name] = sym
             return  # Don't process children of function definitions
 
@@ -232,8 +236,7 @@ class JanetAnalyzer(TreeSitterAnalyzer):
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                 )
-                analysis.symbols.append(sym)
-                analysis.node_for_symbol[sym.id] = node
+                analysis.add_symbol(sym, node)
             return  # Don't process children of variable definitions
 
         # Recursively process children
@@ -258,22 +261,28 @@ class JanetAnalyzer(TreeSitterAnalyzer):
         for _ in rel_parts:
             repo_root = repo_root.parent
 
+        # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
+        functions_at = symbols_at([
+            s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
+        ])
         self._extract_edges_recursive(
             tree.root_node, file_path, repo_root, global_symbols,
             run, edges,
+            functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
         self, node: "tree_sitter.Node", path: Path, repo_root: Path,
         global_symbols: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
+        functions_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively."""
         if node.type == "tuple":
             call_name = _get_call_name(node)
             if call_name:
                 if call_name not in _SPECIAL_FORMS and call_name not in _BUILTINS:
-                    caller_id = _find_enclosing_function(node, path, repo_root)
+                    caller_id = _find_enclosing_function(node, functions_at)
                     if caller_id:
                         callee_sym = global_symbols.get(call_name)
                         if callee_sym is not None:
@@ -300,6 +309,7 @@ class JanetAnalyzer(TreeSitterAnalyzer):
         for child in node.children:
             self._extract_edges_recursive(
                 child, path, repo_root, global_symbols, run, edges,
+                functions_at,
             )
 
 

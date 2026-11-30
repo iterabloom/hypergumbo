@@ -189,6 +189,7 @@ from hypergumbo_core.analyze.base import (
     constructed_from_callee,
     AnalysisResult,
     FileAnalysis,
+    SymbolsAt,
     TreeSitterAnalyzer,
     ancestor_labels,
     emit_module_attribute_refs,
@@ -198,6 +199,8 @@ from hypergumbo_core.analyze.base import (
     layout_free,
     make_file_id,
     make_file_stable_id,
+    symbol_declared_by,
+    symbols_at,
     make_symbol_id,
     make_typed_stable_id,
     make_unresolved_edge,
@@ -346,6 +349,14 @@ def normalize_rust_signature(
     method's text is unchanged), ``self: &mut Self`` (``&mut Self``),
     ``self: Self`` (``Self``), ``&'a self`` / ``&'a mut self`` as written.
     A ``'`` opens no string in Rust (``&'a str``), so only ``"`` does.
+
+    A parameter is ``pattern: Type``, and the shared rule takes the type
+    after its first ``:``; a pattern holding a ``:`` of its own (a struct
+    pattern binding a field to another name, ``Point { x: px, y }: Point``;
+    a path, ``foo::W(x): foo::W``) is first given the stand-in name ``_``
+    (:func:`_rust_pattern_stand_in`), so it hashes its type alone, as a
+    named parameter does. Through scheme v20 ``(Point { x: px, y }: Point)``
+    hashed ``(px, y }: Point)`` and renaming ``px`` moved the id (WI-dufoj).
     """
     from hypergumbo_core.analyze.base import (
         find_matching_paren,
@@ -357,10 +368,48 @@ def normalize_rust_signature(
         params = split_params_top_level(signature[1:close], quotes='"') if close > 0 else []
         receiver = _rust_canonical_receiver(params[0]) if params else None
         if receiver is not None:
-            signature = "(" + ", ".join([receiver, *params[1:]]) + signature[close:]
+            params = [receiver, *params[1:]]
+        patterns = [_rust_pattern_stand_in(p) for p in params]
+        if receiver is not None or patterns != params:
+            signature = "(" + ", ".join(patterns) + signature[close:]
     return normalize_signature_names_first(
         signature, type_params, return_sep="->", skip_self=True, quotes='"',
     )
+
+
+def _rust_type_separator(param: str) -> int:
+    """The index of the ``:`` between a parameter's pattern and its type:
+    the first outside brackets and strings that is not half of a ``::``, or
+    -1 (a receiver ``&self`` has none)."""
+    depth = 0
+    index = 0
+    while index < len(param):
+        ch = param[index]
+        if ch == '"':
+            close = param.find('"', index + 1)
+            index = len(param) if close < 0 else close + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ":" and depth == 0:
+            if param.startswith("::", index):
+                index += 2
+                continue
+            return index
+        index += 1
+    return -1
+
+
+def _rust_pattern_stand_in(param: str) -> str:
+    """``param`` with its pattern written ``_`` when the pattern holds a
+    ``:`` the shared names-first rule would cut at (WI-dufoj), else as
+    written, so every other parameter's text is unchanged."""
+    separator = _rust_type_separator(param)
+    if separator > 0 and ":" in param[:separator]:
+        return "_" + param[separator:]
+    return param
 
 
 #: A short receiver: ``self``, ``mut self``, ``&self``, ``&'a mut self``.
@@ -2039,8 +2088,7 @@ def _extract_parsed_symbols(
                     qualified_name=_make_rust_qualified_name(mod_path, owner, func_name),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "rust"),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
 
@@ -2100,8 +2148,7 @@ def _extract_parsed_symbols(
                     is_exported="pub" in struct_modifiers,
                     qualified_name=_make_rust_qualified_name(mod_path, None, struct_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[struct_name] = symbol
 
                 # Emit a kind="field" Symbol per NAMED struct field (WI-jusus,
@@ -2152,8 +2199,7 @@ def _extract_parsed_symbols(
                         is_exported="pub" in f_modifiers,
                         qualified_name=f_qualified,
                     )
-                    analysis.symbols.append(f_sym)
-                    analysis.node_for_symbol[f_sym.id] = node
+                    analysis.add_symbol(f_sym, node)
                     analysis.symbol_by_name[f_full] = f_sym
 
         # Module-level const / static: one Symbol for each top-level or
@@ -2210,7 +2256,7 @@ def _extract_parsed_symbols(
                     is_exported="pub" in v_modifiers,
                     qualified_name=v_qualified,
                 )
-                analysis.symbols.append(v_sym)
+                analysis.add_symbol(v_sym)
                 analysis.symbol_by_name[var_name] = v_sym
 
         # Module-level type alias: ``pub type R<T> = Result<T, E>;`` is a
@@ -2259,7 +2305,7 @@ def _extract_parsed_symbols(
                     is_exported="pub" in a_modifiers,
                     qualified_name=a_qualified,
                 )
-                analysis.symbols.append(a_sym)
+                analysis.add_symbol(a_sym)
                 analysis.symbol_by_name[alias_name] = a_sym
 
         # Enum declaration
@@ -2307,8 +2353,7 @@ def _extract_parsed_symbols(
                     is_exported="pub" in enum_modifiers,
                     qualified_name=_make_rust_qualified_name(mod_path, None, enum_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[enum_name] = symbol
 
                 # Emit a kind="field" Symbol per enum variant, the same shape
@@ -2369,8 +2414,7 @@ def _extract_parsed_symbols(
                             mod_path, enum_name, vname,
                         ),
                     )
-                    analysis.symbols.append(v_sym)
-                    analysis.node_for_symbol[v_sym.id] = variant
+                    analysis.add_symbol(v_sym, variant)
                     analysis.symbol_by_name[v_full] = v_sym
 
         # A trait method with NO default body parses as a
@@ -2448,8 +2492,7 @@ def _extract_parsed_symbols(
                         _get_rust_mod_path(node, source), None, f_name,
                     ),
                 )
-                analysis.symbols.append(f_sym)
-                analysis.node_for_symbol[f_sym.id] = node
+                analysis.add_symbol(f_sym, node)
                 analysis.symbol_by_name[f_name] = f_sym
                 # ``ffi::now()`` names it by its module path: register that
                 # spelling too, so the full-scoped-name strategy binds it.
@@ -2512,8 +2555,7 @@ def _extract_parsed_symbols(
                         mod_path, trait_owner, sig_name,
                     ),
                 )
-                analysis.symbols.append(sig_sym)
-                analysis.node_for_symbol[sig_sym.id] = node
+                analysis.add_symbol(sig_sym, node)
                 analysis.symbol_by_name[sig_full] = sig_sym
 
         # Trait declaration
@@ -2554,8 +2596,7 @@ def _extract_parsed_symbols(
                     is_exported="pub" in trait_modifiers,
                     qualified_name=_make_rust_qualified_name(mod_path, None, trait_name),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[trait_name] = symbol
 
     # Extract struct field types for base-class field type registry.
@@ -2711,7 +2752,7 @@ def _get_enclosing_function(
     node: "tree_sitter.Node",
     source: bytes,
     local_symbols: dict[str, Symbol],
-    span_index: dict[tuple[int, int], Symbol] | None = None,
+    span_index: SymbolsAt | None = None,
 ) -> Optional[Symbol]:
     """Walk up the tree to find the enclosing function.
 
@@ -2725,7 +2766,8 @@ def _get_enclosing_function(
         node: The current node.
         source: Source bytes for extracting text.
         local_symbols: Map of function names to Symbol objects.
-        span_index: Optional ``(start_line, end_line) → Symbol`` index.
+        span_index: Optional ``(start_line, start_col) → Symbol`` index
+            (:func:`symbols_at`): two functions on one line are two keys.
 
     Returns:
         The Symbol for the enclosing function, or None if not inside a function.
@@ -2735,9 +2777,7 @@ def _get_enclosing_function(
         if current.type == "function_item":
             # Prefer span-based lookup (immune to name collisions)
             if span_index is not None:
-                start_line = current.start_point[0] + 1
-                end_line = current.end_point[0] + 1
-                sym = span_index.get((start_line, end_line))
+                sym = symbol_declared_by(current, span_index)
                 if sym is not None:
                     return sym
             # Fallback: name-based lookup
@@ -4227,7 +4267,7 @@ def _extract_edges_from_file(
     resolver: "NameResolver",
     use_aliases: dict[str, str],
     methods_by_short_name: "dict[str, list[Symbol]] | None" = None,
-    span_index: dict[tuple[int, int], Symbol] | None = None,
+    span_index: SymbolsAt | None = None,
     field_type_registry: dict[str, dict[str, str]] | None = None,
     analyzer: "RustAnalyzer | None" = None,
     kind_index: dict[str, list[Symbol]] | None = None,
@@ -5437,10 +5477,7 @@ class RustAnalyzer(TreeSitterAnalyzer):
             s for s in self.file_symbols(local_symbols)
             if s.path == rel_path and s.kind in ("function", "method")
         ]
-        span_idx = {
-            (s.span.start_line, s.span.end_line): s
-            for s in file_syms if s.span is not None
-        }
+        span_idx = symbols_at(file_syms)
 
         # Pre-compute the per-function var_types from let bindings
         # and parameter declarations, consulting the cross-file

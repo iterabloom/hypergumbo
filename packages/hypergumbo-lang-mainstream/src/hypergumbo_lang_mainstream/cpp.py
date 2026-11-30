@@ -2,8 +2,20 @@
 """C++ analysis pass using tree-sitter-cpp.
 
 This analyzer uses tree-sitter to parse C++ files and extract:
-- Class declarations
-- Struct declarations
+- Class, struct and union DEFINITIONS (``_emit_cpp_type_definition``). A
+  specifier without a body mints nothing when it only names a type: a
+  forward declaration (``class Fwd;``, nested ``class Impl;``), a ``friend
+  class F;``, an elaborated type specifier (``void f(class X *p)``)
+  (``_cpp_names_a_type``, WI-rosog). Before v21 each was a ``class`` node
+  beside the definition, and same-named ones tied in the stable id. A class
+  the analyzed files forward-declare and never define keeps ONE node, its
+  first forward declaration by path (``_cpp_undefined_forward_classes``):
+  rocksdb's ``db/`` defines ``DB::Put`` against ``class DB;`` alone. A
+  bodiless class head that is parse recovery is still minted: it is the only
+  symbol that class has. The three class macros that caused most of them
+  (``class EXPORT X : B {``, ``class X FINAL : B {``, a member macro call
+  with no ``;``) are blanked for the parse of a damaged file
+  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
   inheritance linker, and ``meta["virtual_members"]`` /
@@ -229,8 +241,8 @@ from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
     c_family_file_scope_variables, c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
-    c_family_callable_label, c_family_function_qualifiers, c_family_scope_chain,
-    c_family_with_guards,
+    c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
+    c_family_scope_chain, c_family_with_guards,
 )
 from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
@@ -239,8 +251,11 @@ from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
+    FileTypeNames,
     TreeSitterAnalyzer,
+    canonical_type_names,
     emit_module_attribute_refs,
+    file_type_names,
     find_child_by_type as _find_child_by_type,
     iter_tree,
     file_anchor_symbol,
@@ -248,6 +263,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id as _base_make_symbol_id,
     make_unresolved_edge,
     node_text as _node_text,
+    resolving_type_names,
     stamp_io_mode_from_call,
     symbol_declared_by,
     symbols_at,
@@ -434,7 +450,7 @@ def _cpp_has_pure_virtual(type_node: "tree_sitter.Node", source: bytes) -> bool:
     return any(
         child.type == "field_declaration"
         and _cpp_pure_virtual_name(child, source) is not None
-        for child in body.children
+        for child in _cpp_branch_members(body)
     )
 
 
@@ -506,12 +522,25 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     declared, template arguments dropped (``template <class T> struct
     A<T>::B`` is ``A::B``) (INV-tohuj). A qualified name with no body
     (``friend class A::B;``) declares nothing and gives None.
+
+    An explicit or partial specialisation's DEFINITION names its class with a
+    ``template_type`` (``template <> struct Tp<int> { .. }``, ``template
+    <class T> struct Tp<T*> { .. }``) and is named as written, arguments
+    kept: ``Tp<int>``, whose members are ``Tp<int>::z``, the name the
+    out-of-class definition ``int Tp<int>::z()`` has. Without it the
+    specialisation was no class, and the members of ``Tp<int>`` and
+    ``Tp<double>`` were both bare ``z`` and tied (WI-rosog).
     """
     name_node = _find_child_by_type(node, "type_identifier")
     if name_node is not None:
         return _node_text(name_node, source)
+    if not any(c.type in _CPP_TYPE_BODIES for c in node.children):
+        return None
+    specialised = _find_child_by_type(node, "template_type")
+    if specialised is not None:
+        return _node_text(specialised, source)
     qualified = _find_child_by_type(node, "qualified_identifier")
-    if qualified is None or not any(c.type in _CPP_TYPE_BODIES for c in node.children):
+    if qualified is None:
         return None
     return _cpp_strip_template_args(_node_text(qualified, source))
 
@@ -631,7 +660,7 @@ def _emit_cpp_pure_virtual(
     file_path: "Path",
     file_stable_id: str,
     source: bytes,
-    analysis: "AnalysisResult",
+    analysis: FileAnalysis,
     run: AnalysisRun,
     unit: Optional[str],
 ) -> None:
@@ -662,7 +691,7 @@ def _emit_cpp_pure_virtual(
         {PARAMETERS_KEY: c_family_parameters(param_list, source)}
         if param_list is not None else None
     )
-    analysis.symbols.append(Symbol(
+    analysis.add_symbol(Symbol(
         id=_make_symbol_id(str(file_path), start_line, end_line, full_name, "method"),
         name=full_name,
         qualified_name=_cpp_full_name(field_decl, source, full_name, unit),
@@ -683,7 +712,7 @@ def _emit_cpp_pure_virtual(
         stable_id=declared_arity_stable_id(
             kind="method", lang="cpp", path=str(file_path), name=full_name,
             qualified_name=_cpp_scope_slot(field_decl, source, full_name),
-            arity=declared_arity(meta),
+            arity=declared_arity(_cpp_hashed_parameters(meta)),
             decorators=",".join(sorted([
                 "abstract", "virtual", *c_family_function_qualifiers(field_decl, source),
             ])),
@@ -745,7 +774,7 @@ def _extract_field_types_cpp(
     body = _find_child_by_type(class_node, "field_declaration_list")
     if body is None:
         return fields
-    for field_decl in body.children:
+    for field_decl in _cpp_branch_members(body):
         if field_decl.type != "field_declaration":
             continue
         type_node = field_decl.child_by_field_name("type")
@@ -1062,6 +1091,91 @@ def _cpp_in_class_body(node: "tree_sitter.Node") -> bool:
     return parent is not None and parent.type == "field_declaration_list"
 
 
+#: The ``#if`` / ``#ifdef`` / ``#else`` blocks of a body or a scope.
+_CPP_BRANCH_BLOCKS = _CPP_MEMBER_WRAPPERS - {"template_declaration"}
+
+
+def _cpp_branch_members(block: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """The children of a class body, an enumerator list or a scope, with
+    those of its ``#if`` / ``#ifdef`` / ``#else`` blocks in their place
+    (WI-rivin): ``struct Q { #ifdef A int x; #endif int y; }`` has the
+    members ``x`` and ``y``. Every branch's members are read, as the
+    analyzer reads every branch's definitions."""
+    for child in block.children:
+        if child.type in _CPP_BRANCH_BLOCKS:
+            yield from _cpp_branch_members(child)
+        else:
+            yield child
+
+
+def _cpp_in_scope(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The scope a declaration stands in, through the ``#if`` blocks
+    around it: ``int v;`` under a file-scope ``#ifdef A`` (an include guard
+    too) is at file scope (WI-rivin)."""
+    parent = node.parent
+    while parent is not None and parent.type in _CPP_BRANCH_BLOCKS:
+        parent = parent.parent
+    return parent
+
+
+def _cpp_template_parameter_names(node: "tree_sitter.Node", source: bytes) -> list[tuple[str, ...]]:
+    """The parameter names of each ``template <..>`` around ``node``, as a
+    template argument list spells them: ``T``, ``N``, a pack ``Ts...``."""
+    lists: list[tuple[str, ...]] = []
+    parent = node.parent
+    while parent is not None and parent.type == "template_declaration":
+        plist = parent.child_by_field_name("parameters")
+        names: list[str] = []
+        for param in plist.named_children if plist is not None else ():
+            # ``int N`` / ``size_t N``: the declarator; ``class T = int``: the
+            # name field; ``class T`` / ``class... Ts``: the type identifier.
+            held = param.child_by_field_name("declarator") or param.child_by_field_name("name")
+            ident = next(
+                (n for n in iter_tree(held) if n.type in ("identifier", "type_identifier")), None,
+            ) if held is not None else next(
+                (c for c in param.children if c.type == "type_identifier"), None,
+            )
+            if ident is None:
+                continue
+            pack = "..." if "variadic" in param.type else ""
+            names.append(_node_text(ident, source) + pack)
+        lists.append(tuple(names))
+        parent = parent.parent
+    return lists
+
+
+def _cpp_template_member_name(
+    node: "tree_sitter.Node", leaf: "tree_sitter.Node", source: bytes,
+) -> str:
+    """The name of an out-of-class member ``A<T>::f``: the class template's
+    name, ``A::f``, the name its in-class siblings have (WI-rosog, decision
+    C9). Only arguments that ARE the template's own parameters, in order, are
+    dropped (``template <class K, class V> .. M<K, V>::put`` is ``M::put``):
+    an explicit specialisation's (``A<int>::get``) and a partial
+    specialisation's (``A<T*>::get``) are kept, since they tell the
+    specialisations' members apart."""
+    parameter_lists = _cpp_template_parameter_names(node, source)
+    if not parameter_lists:
+        return _node_text(leaf, source)
+    cuts: list[tuple[int, int]] = []
+    current: Optional["tree_sitter.Node"] = leaf
+    while current is not None and current.type == "qualified_identifier":
+        scope = current.child_by_field_name("scope")
+        args = scope.child_by_field_name("arguments") if scope is not None and scope.type == "template_type" else None
+        if args is not None:
+            spelled = tuple(
+                "".join(_node_text(a, source).split()) for a in args.named_children
+                if a.type != "comment"
+            )
+            if spelled in parameter_lists:
+                cuts.append((args.start_byte, args.end_byte))
+        current = current.child_by_field_name("name")
+    text = source[leaf.start_byte:leaf.end_byte]
+    for start, end in reversed(cuts):
+        text = text[:start - leaf.start_byte] + text[end - leaf.start_byte:]
+    return text.decode("utf-8", errors="replace")
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1110,7 +1224,7 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
         if cast is not None:
             prefix = source[leaf.start_byte:cast.start_byte].decode("utf-8", errors="replace")
             return (prefix + _cpp_operator_cast_name(cast, source), "method")
-        return (_node_text(leaf, source), "method")
+        return (_cpp_template_member_name(node, leaf, source), "method")
     if leaf.type == "field_identifier":
         return (_node_text(leaf, source), "method")
     if leaf.type == "identifier":
@@ -1271,7 +1385,7 @@ def _cpp_member_dispatch_meta(
     virtual: set[str] = set()
     overrides: set[str] = set()
     static: set[str] = set()
-    for member in body.children if body is not None else ():
+    for member in _cpp_branch_members(body) if body is not None else ():
         if member.type not in ("field_declaration", "function_definition"):
             continue
         found = _cpp_member_keywords(member, source)
@@ -1340,7 +1454,7 @@ def _emit_cpp_field_symbols(
     if body is None:
         return
     current_visibility = default_visibility
-    for child in body.children:
+    for child in _cpp_branch_members(body):
         if child.type == "access_specifier":
             current_visibility = _node_text(child, source).strip()
             continue
@@ -1391,8 +1505,176 @@ def _emit_cpp_field_symbols(
                     file_stable_id=file_stable_id,
                 ),
             )
-            analysis.symbols.append(symbol)
-            analysis.node_for_symbol[symbol.id] = child
+            analysis.add_symbol(symbol, child)
+
+
+#: The specifiers ``_emit_cpp_type_definition`` mints a type for: the kind
+#: and the default member visibility of each.
+_CPP_TYPE_DEFINITIONS: dict[str, tuple[str, str]] = {
+    "class_specifier": ("class", "private"),
+    "struct_specifier": ("struct", "public"),
+    "union_specifier": ("union", "public"),
+}
+
+
+#: Parents under which a bodiless specifier is a type NAME: a parameter's
+#: type, a template argument or ``sizeof`` operand, a typedef's base type, a
+#: ``friend class F;``.
+_CPP_TYPE_NAME_PARENTS = frozenset({
+    "parameter_declaration", "optional_parameter_declaration",
+    "variadic_parameter_declaration", "type_descriptor", "type_definition",
+    "friend_declaration",
+})
+#: Declarators that make a bodiless specifier the type of a declared name
+#: (``class trie_t *node;``, ``class X &r = ..;``).
+_CPP_ELABORATED_DECLARATORS = frozenset({
+    "pointer_declarator", "reference_declarator", "array_declarator",
+    "init_declarator", "abstract_pointer_declarator",
+    "abstract_reference_declarator",
+})
+#: What may follow ``class X x`` in a declaration of ``x``.
+_CPP_DECLARATOR_ENDS = frozenset({";", ",", "="})
+
+
+def _cpp_names_a_type(node: "tree_sitter.Node") -> bool:
+    """Whether a bodiless class specifier only names a type (WI-rosog): a
+    forward declaration (``class Fwd;``, nested ``class Impl;``, ``template
+    <class T> class TF;``) or an explicit instantiation (``template class
+    A<int>;``), both followed by ``;``; or an elaborated type specifier
+    (``void f(class X *p)``, ``class trie_t *node;``, ``static class S s;``,
+    ``friend class F;``). Anything else -- what follows is an ``ERROR``, a
+    ``parenthesized_declarator`` or a name that no ``;`` / ``,`` / ``=``
+    ends -- is parse recovery around a class the grammar could not read
+    (``class X MACRO : public B {``, ``class ALIGN_AS(64) X {``) and is
+    not asserted to declare nothing."""
+    parent = node.parent
+    after = node.next_sibling
+    if after is not None and after.type == ";":
+        return True
+    if parent is None:  # pragma: no cover - a specifier always has a parent
+        return False
+    if parent.type in _CPP_TYPE_NAME_PARENTS:
+        return True
+    if after is None or parent.type not in (
+        "declaration", "field_declaration", "function_definition",
+    ):
+        return False
+    if after.type in _CPP_ELABORATED_DECLARATORS:
+        return True
+    following = after.next_sibling
+    return (
+        after.type in ("identifier", "field_identifier")
+        and following is not None and following.type in _CPP_DECLARATOR_ENDS
+    )
+
+
+def _cpp_forward_declares(node: "tree_sitter.Node") -> bool:
+    """Whether a bodiless class specifier is a forward DECLARATION: one that
+    ends its own declaration (``class DB;``, nested ``class Impl;`` in a
+    class body, ``template <class T> class TF;``). Such a declaration names
+    the class in the scope it stands in. An elaborated specifier (``class X
+    *p``) refers to a class of the enclosing namespace, which the scope
+    chain of its position does not spell (``class X *node;`` in ``struct
+    N`` is not ``N::X``), so it is not offered. (tree-sitter-cpp reads
+    ``friend class F;`` with no ``class_specifier`` at all.)"""
+    after = node.next_sibling
+    return after is not None and after.type == ";"
+
+
+def _emit_cpp_type_definition(
+    node: "tree_sitter.Node",
+    source: bytes,
+    file_path: Path,
+    file_stable_id: str,
+    run: AnalysisRun,
+    unit: Optional[str],
+    analysis: "FileAnalysis",
+    forward_classes: Optional[list[Symbol]] = None,
+) -> None:
+    """Mint the class / struct / union a specifier WITH a body defines, and
+    its data members (WI-jusus). A struct or union without one mints nothing.
+    A class without one mints nothing when its context shows it only NAMES a
+    type (``_cpp_names_a_type``, WI-rosog); one whose context is parse
+    recovery is kept as before: ``class X ZMQ_FINAL : public B { .. }``
+    reads as a bodiless ``class X`` beside an ``ERROR``, and that symbol is
+    the only one the misparsed class has (WI-divus). A union is a type as a
+    struct is: its members are its fields, and a member function is its
+    member (``_get_enclosing_class``).
+
+    A class only FORWARD-DECLARED here (``_cpp_forward_declares``) is
+    offered to ``forward_classes``, when given, as the symbol it would be:
+    the run keeps one for a class the analyzed files never define
+    (``_cpp_undefined_forward_classes``)."""
+    has_body = any(c.type == "field_declaration_list" for c in node.children)
+    names_only = not has_body and (
+        node.type != "class_specifier" or _cpp_names_a_type(node)
+    )
+    if names_only and (
+        forward_classes is None
+        or node.type != "class_specifier"
+        or not _cpp_forward_declares(node)
+    ):
+        return
+    name = _cpp_type_name(node, source)
+    if name is None:
+        return
+    kind, default_visibility = _CPP_TYPE_DEFINITIONS[node.type]
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+
+    # Extract base classes for inheritance linker
+    base_classes = _extract_base_classes_cpp(node, source)
+    meta = _cpp_type_meta(base_classes, node, source)
+
+    # A cpp class declaring a pure virtual IS abstract. Recorded in
+    # modifiers, where the shared type-family predicate reads it;
+    # without it abstract bases read as concrete (audit 0018).
+    modifiers = (
+        ["abstract"] if kind == "class" and _cpp_has_pure_virtual(node, source) else []
+    )
+    symbol = Symbol(
+        id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
+        name=name,
+        kind=kind,
+        # WI-pivap: the namespace-qualified name lets the core
+        # inheritance linker check a qualified base's qualifier
+        # (``std::exception`` is not ``mylib::exception``).
+        qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
+        modifiers=modifiers,
+        language="cpp",
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        meta=meta,
+        stable_id=_analyzer.compute_stable_id(
+            node, kind=kind, name=name,
+            qualified_name=_cpp_scope_slot(node, source, name),
+            file_stable_id=file_stable_id,
+        ),
+    )
+    if names_only:
+        assert forward_classes is not None  # checked above
+        symbol.shape_id = _analyzer.compute_shape_id(node)
+        forward_classes.append(symbol)
+        return
+    analysis.add_symbol(symbol, node)
+    analysis.symbol_by_name[name] = symbol
+
+    # Extract field types for chained member resolution
+    field_types = _extract_field_types_cpp(node, source)
+    if field_types:
+        analysis.class_field_types[name] = field_types
+
+    _emit_cpp_field_symbols(
+        analysis, node, name, default_visibility,
+        file_path, file_stable_id, source, run, unit,
+    )
 
 
 def _extract_symbols_from_tree(
@@ -1402,11 +1684,31 @@ def _extract_symbols_from_tree(
     rel_path: str,
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
+    forward_classes: Optional[list[Symbol]] = None,
+) -> FileAnalysis:
+    """:func:`_extract_file_symbols` with the file's hashed parameter types
+    written through its using-declarations (``_cpp_type_names``)."""
+    with resolving_type_names(_cpp_type_names(tree.root_node, source)):
+        return _extract_file_symbols(
+            tree, source, file_path, rel_path, run, prototypes, forward_classes,
+        )
+
+
+def _extract_file_symbols(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    rel_path: str,
+    run: AnalysisRun,
+    prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
+    forward_classes: Optional[list[Symbol]] = None,
 ) -> FileAnalysis:
     """Extract symbols from a single C++ file.
 
     ``prototypes``, when given, collects every function prototype's parameters
-    by qualified name (``_record_cpp_prototype``, WI-hilum).
+    by qualified name (``_record_cpp_prototype``, WI-hilum); ``forward_classes``
+    the class each forward declaration or elaborated specifier would mint
+    (``_emit_cpp_type_definition``).
     """
     analysis = FileAnalysis()
 
@@ -1432,121 +1734,19 @@ def _extract_symbols_from_tree(
         ):
             _record_cpp_prototype(node, source, prototypes)
 
-        # Class declaration
-        if node.type == "class_specifier":
-            class_name = _cpp_type_name(node, source)
-            if class_name is not None:
-                name = class_name
-                start_line = node.start_point[0] + 1
-                end_line = node.end_point[0] + 1
-
-                # Extract base classes for inheritance linker
-                base_classes = _extract_base_classes_cpp(node, source)
-                meta = _cpp_type_meta(base_classes, node, source)
-
-                # A cpp class declaring a pure virtual IS abstract. Recorded in
-                # modifiers, where the shared type-family predicate reads it;
-                # without it abstract bases read as concrete (audit 0018).
-                class_modifiers = (
-                    ["abstract"] if _cpp_has_pure_virtual(node, source) else []
-                )
-                symbol = Symbol(
-                    id=_make_symbol_id(str(file_path), start_line, end_line, name, "class"),
-                    name=name,
-                    kind="class",
-                    # WI-pivap: the namespace-qualified name lets the core
-                    # inheritance linker check a qualified base's qualifier
-                    # (``std::exception`` is not ``mylib::exception``).
-                    qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
-                    modifiers=class_modifiers,
-                    language="cpp",
-                    path=str(file_path),
-                    span=Span(
-                        start_line=start_line,
-                        end_line=end_line,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    meta=meta,
-                    stable_id=_analyzer.compute_stable_id(
-                        node, kind="class", name=name,
-                        qualified_name=_cpp_scope_slot(node, source, name),
-                        file_stable_id=file_stable_id,
-                    ),
-                )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
-                analysis.symbol_by_name[name] = symbol
-
-                # Extract field types for chained member resolution
-                field_types = _extract_field_types_cpp(node, source)
-                if field_types:
-                    analysis.class_field_types[name] = field_types
-
-                # WI-jusus: emit kind="field" member data symbols (class body
-                # default visibility is private).
-                _emit_cpp_field_symbols(
-                    analysis, node, name, "private",
-                    file_path, file_stable_id, source, run, unit,
-                )
-
-        # Struct definition (with body only — skip references and
-        # forward declarations like ``struct Foo;``)
-        elif node.type == "struct_specifier":
-            has_body = any(c.type == "field_declaration_list" for c in node.children)
-            struct_name = _cpp_type_name(node, source) if has_body else None
-            if struct_name is not None:
-                name = struct_name
-                start_line = node.start_point[0] + 1
-                end_line = node.end_point[0] + 1
-
-                # Extract base classes for inheritance linker
-                base_classes = _extract_base_classes_cpp(node, source)
-                meta = _cpp_type_meta(base_classes, node, source)
-
-                symbol = Symbol(
-                    id=_make_symbol_id(str(file_path), start_line, end_line, name, "struct"),
-                    name=name,
-                    kind="struct",
-                    qualified_name="::".join([*_cpp_scope_chain(node, source), name]),
-                    language="cpp",
-                    path=str(file_path),
-                    span=Span(
-                        start_line=start_line,
-                        end_line=end_line,
-                        start_col=node.start_point[1],
-                        end_col=node.end_point[1],
-                    ),
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    meta=meta,
-                    stable_id=_analyzer.compute_stable_id(
-                        node, kind="struct", name=name,
-                        qualified_name=_cpp_scope_slot(node, source, name),
-                        file_stable_id=file_stable_id,
-                    ),
-                )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
-                analysis.symbol_by_name[name] = symbol
-
-                # Extract field types for chained member resolution
-                field_types = _extract_field_types_cpp(node, source)
-                if field_types:
-                    analysis.class_field_types[name] = field_types
-
-                # WI-jusus: emit kind="field" member data symbols (struct body
-                # default visibility is public).
-                _emit_cpp_field_symbols(
-                    analysis, node, name, "public",
-                    file_path, file_stable_id, source, run, unit,
-                )
+        # Class / struct / union DEFINITION. A specifier with no body -- a
+        # forward declaration (``class Fwd;``, nested ``class Impl;``), a
+        # ``friend class F;``, an elaborated type specifier (``void f(class
+        # X *p)``) -- declares nothing new and mints no symbol (WI-rosog).
+        if node.type in _CPP_TYPE_DEFINITIONS:
+            _emit_cpp_type_definition(
+                node, source, file_path, file_stable_id, run, unit, analysis,
+                forward_classes,
+            )
 
         # Enum definition (with body only — skip references and
         # forward declarations)
-        elif node.type == "enum_specifier":
+        if node.type == "enum_specifier":
             has_body = any(c.type == "enumerator_list" for c in node.children)
             name_node = _find_child_by_type(node, "type_identifier") if has_body else None
             # WI-pusan: `enum : uint16_t { ... }` has no name, and tree-sitter
@@ -1583,8 +1783,7 @@ def _extract_symbols_from_tree(
                         file_stable_id=file_stable_id,
                     ),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[name] = symbol
 
                 # WI-dorop: one kind="field" per enumerator, named
@@ -1604,7 +1803,7 @@ def _extract_symbols_from_tree(
                 # both are covered. A forward declaration has no
                 # `enumerator_list` and is already excluded by `has_body`.
                 member_list = _find_child_by_type(node, "enumerator_list")
-                for member in member_list.children if member_list else ():
+                for member in _cpp_branch_members(member_list) if member_list else ():
                     if member.type != "enumerator":
                         continue
                     m_name_node = _find_child_by_type(member, "identifier")
@@ -1642,8 +1841,7 @@ def _extract_symbols_from_tree(
                         ),
                         line_span=m_end - m_start + 1,
                     )
-                    analysis.symbols.append(m_sym)
-                    analysis.node_for_symbol[m_sym.id] = member
+                    analysis.add_symbol(m_sym, member)
 
         # Function definition
         elif node.type == "function_definition":
@@ -1698,7 +1896,8 @@ def _extract_symbols_from_tree(
                     # list compute_stable_id never finds), so run() / run(int)
                     # do not tie on param_count 0.
                     stable_id=node_declared_arity_stable_id(
-                        _analyzer, node, kind=kind, name=name, meta=fn_meta,
+                        _analyzer, node, kind=kind, name=name,
+                        meta=_cpp_hashed_parameters(fn_meta),
                         file_stable_id=file_stable_id,
                         qualified_name=_cpp_scope_slot(node, source, name),
                         # WI-pohom-turot: ``d()`` / ``d() const`` and
@@ -1706,8 +1905,7 @@ def _extract_symbols_from_tree(
                         qualifiers=c_family_function_qualifiers(node, source),
                     ),
                 )
-                analysis.symbols.append(symbol)
-                analysis.node_for_symbol[symbol.id] = node
+                analysis.add_symbol(symbol, node)
                 # Store by both full name and short name
                 analysis.symbol_by_name[name] = symbol
                 short_name = name.split("::")[-1] if "::" in name else name
@@ -1721,7 +1919,7 @@ def _extract_symbols_from_tree(
         # type declarations must not leak. Like fields, variables go to
         # analysis.symbols only, never symbol_by_name.
         elif node.type == "declaration":
-            parent = node.parent
+            parent = _cpp_in_scope(node)
             is_module_scope = parent is not None and (
                 parent.type == "translation_unit"
                 or (
@@ -1770,8 +1968,7 @@ def _extract_symbols_from_tree(
                                 file_stable_id=file_stable_id,
                             ),
                         )
-                        analysis.symbols.append(symbol)
-                        analysis.node_for_symbol[symbol.id] = node
+                        analysis.add_symbol(symbol, node)
 
     return analysis
 
@@ -1889,10 +2086,55 @@ def _cpp_import_scope(
             if any(c.type == "namespace" for c in node.children):
                 scope.add_open_wildcard(written)
                 namespaces.update(written.split("::"))
-            elif node.parent is not None and node.parent.type != "field_declaration_list":
+            elif _cpp_using_binds(node):
                 module, _, name = written.rpartition("::")
                 scope.add_named(module=module, name=name)
     return scope, frozenset(namespaces)
+
+
+def _cpp_using_binds(node: "tree_sitter.Node") -> bool:
+    """Whether a ``using_declaration`` binds a name for the file: ``using
+    N::f;`` at file or namespace scope, not a using-directive (``using
+    namespace N;``) and not a member's (``using Base::m;`` in a class)."""
+    return (
+        not any(c.type == "namespace" for c in node.children)
+        and node.parent is not None and node.parent.type != "field_declaration_list"
+    )
+
+
+def _cpp_type_names(root: "tree_sitter.Node", source: bytes) -> FileTypeNames:
+    """What the file's using-declarations make a type name mean in a hashed
+    parameter type (WI-korur, decision C10): ``using std::string;`` binds
+    ``string`` to ``std::string``, so ``f(string)`` and ``f(std::string)``
+    hash alike, the rule C#, Java and Rust hash with (``FileTypeNames``). A
+    name bound to two paths in one file is bound to neither."""
+    bindings: list[tuple[str, str]] = []
+    for node in iter_tree(root):
+        if node.type != "using_declaration" or not _cpp_using_binds(node):
+            continue
+        target = next((
+            c for c in node.children if c.type in ("identifier", "qualified_identifier")
+        ), None)
+        if target is None:  # pragma: no cover - the grammar always names one
+            continue
+        written = _cpp_strip_template_args(_node_text(target, source))
+        bindings.append((written.rpartition("::")[2], written))
+    return file_type_names(bindings, separator="::")
+
+
+def _cpp_hashed_parameters(meta: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """``meta`` with each parameter type written through the file's
+    using-declarations (``canonical_type_names`` inside the file's
+    ``resolving_type_names`` block), for the stable id only: what
+    ``meta["parameters"]`` shows stays as written."""
+    if not meta or not isinstance(meta.get(PARAMETERS_KEY), list):
+        return meta
+    entries: list[Any] = []
+    for entry in meta[PARAMETERS_KEY]:
+        if isinstance(entry, dict) and isinstance(entry.get("type"), str):
+            entry = {**entry, "type": canonical_type_names(entry["type"])}
+        entries.append(entry)
+    return {**meta, PARAMETERS_KEY: entries}
 
 
 def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
@@ -3190,25 +3432,153 @@ def _extract_edges_from_tree(
     return edges
 
 
+def _cpp_written_alike(
+    proto: list[dict[str, Any]], entries: list[dict[str, Any]],
+) -> bool:
+    """Whether a prototype writes each parameter as a definition does: the
+    same type name and declarator marks (``int`` / ``*``), names aside."""
+    return all(
+        (p.get("type"), p.get("declarator", "")) == (e.get("type"), e.get("declarator", ""))
+        for p, e in zip(proto, entries, strict=True)
+    )
+
+
 def _merge_prototype_defaults(
     symbol: Symbol, prototypes: dict[str, list[list[dict[str, Any]]]],
 ) -> None:
     """Mark a definition's parameters defaulted where a prototype defaults them.
 
     A prototype matches when it has the definition's qualified name and the
-    same parameter count (a different count is another overload). Several
-    matching prototypes contribute the UNION of their defaults: a looser bound
-    can only keep a candidate, never exclude one.
+    same parameter count (a different count is another overload), and, when
+    one of those writes every parameter as the definition does (type and
+    declarator marks, ``_cpp_written_alike``), only such prototypes: with
+    ``g(int a = 0)`` and ``g(int* a)`` declared, ``T::g(int* a)`` is not
+    given the other overload's default (WI-dujor). With none written alike
+    (a typedef or using-declared spelling) every same-count prototype
+    contributes, as before. Several matching prototypes contribute the UNION
+    of their defaults: a looser bound can only keep a candidate, never
+    exclude one. The merge runs after the stable id is minted; it changes
+    ``meta`` only.
     """
     entries = (symbol.meta or {}).get(PARAMETERS_KEY)
     if not entries:
         return
-    for proto in prototypes.get(symbol.name, ()):
-        if len(proto) != len(entries):
-            continue
+    same_count = [p for p in prototypes.get(symbol.name, ()) if len(p) == len(entries)]
+    alike = [p for p in same_count if _cpp_written_alike(p, entries)]
+    for proto in alike or same_count:
         for i, p_entry in enumerate(proto):
             if p_entry.get("default") and not entries[i].get("default"):
                 entries[i] = {**entries[i], "default": True}
+
+
+#: A class head with two names before its base list or body: an export
+#: macro before the name (sherpa-onnx ``class SHERPA_ONNX_API X : ..``) or a
+#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus).
+_CPP_TWO_NAME_CLASS_HEAD = re.compile(
+    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)[ \t\r\n]+([A-Za-z_]\w*)(?=[ \t\r\n]*[:{])"
+)
+#: A macro's spelling: capitals, digits and underscores, three or more.
+_CPP_MACRO_NAME = re.compile(rb"[A-Z][A-Z0-9_]{2,}")
+#: A line that is one macro call and nothing else, no ``;``: libzmq's
+#: ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` in a class body.
+_CPP_MACRO_LINE = re.compile(
+    rb"^[ \t]*[A-Z][A-Z0-9_]{2,}[ \t]*\((?:[^()\n]|\([^()\n]*\))*\)[ \t]*$", re.MULTILINE,
+)
+
+
+def _cpp_bytes_in_class_body(tree: "tree_sitter.Tree", start: int, end: int) -> bool:
+    """Whether bytes ``start``..``end`` sit in a class body, not in a
+    function's: the nearest enclosing body is a ``field_declaration_list``."""
+    current: Optional["tree_sitter.Node"] = tree.root_node.descendant_for_byte_range(start, end)
+    while current is not None:
+        if current.type == "field_declaration_list":
+            return True
+        if current.type in ("compound_statement", "translation_unit"):
+            return False
+        current = current.parent
+    return False  # pragma: no cover - every node is under the translation_unit
+
+
+def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
+    """``source`` with the class macros tree-sitter-cpp cannot read blanked,
+    byte for byte (WI-divus):
+
+    - of a class head with two names before its base list or body, the one
+      spelled as a macro (the first when both are): ``class SHERPA_ONNX_API
+      X : public MoveOnly<..> {`` was a function definition whose class and
+      methods had no symbol and a one-line class ``SHERPA_ONNX_API``;
+      ``class pipe_t ZMQ_FINAL : public object_t {`` (``ZMQ_FINAL`` is
+      ``final``) a file-scope compound literal;
+    - a line holding one macro call and no ``;`` in a class body:
+      ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` before ``};`` put the next
+      class inside this one (losing ``zmq::``) and minted a field
+      ``trie_t::trie_t``. Outside a class body such a line is a definition's
+      head (``TEST(A, B)`` then ``{``) and is left alone.
+    """
+    out = bytearray(source)
+    for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
+        group = next(
+            (g for g in (1, 2) if _CPP_MACRO_NAME.fullmatch(head.group(g))), None,
+        )
+        if group is not None:
+            out[head.start(group):head.end(group)] = b" " * (head.end(group) - head.start(group))
+    for line in _CPP_MACRO_LINE.finditer(source):
+        if _cpp_bytes_in_class_body(tree, line.start(), line.end()):
+            out[line.start():line.end()] = b" " * (line.end() - line.start())
+    return bytes(out)
+
+
+#: The kinds that define a type a forward declaration names.
+_CPP_TYPE_KINDS = frozenset({"class", "struct", "union"})
+
+
+def _cpp_name_suffixes(name: str) -> list[str]:
+    """``a::b::C`` -> ``["a::b::C", "b::C", "C"]``."""
+    parts = name.split("::")
+    return ["::".join(parts[i:]) for i in range(len(parts))]
+
+
+def _cpp_undefined_forward_classes(
+    candidates: list[Symbol], symbols: list[Symbol],
+) -> list[Symbol]:
+    """One class node per class the analyzed files name but never define.
+
+    A forward declaration or elaborated specifier mints no class beside a
+    definition (WI-rosog). A tree may hold none: rocksdb's ``db/`` declares
+    ``class DB;`` and defines ``DB::Put`` out of class, the class itself
+    being in ``include/``, outside the tree. The type's node is what the
+    linkers bind ``DB::Open(..)``, a ``DB*`` receiver and the dispatch from
+    ``DB::Put`` through, so such a class keeps ONE: its first forward
+    declaration by path and position.
+    Decided once every file is read, so neither the read order nor which
+    file comes first decides it.
+
+    Matched by ``qualified_name`` (namespaces and enclosing classes, template
+    arguments dropped: a specialisation ``dbuffer_t<msg_t>`` defines
+    ``dbuffer_t``), as a definition of ``ns::Outer::Impl`` meets ``class
+    Impl;`` in ``Outer``; and when one of the two names is a ``::``-suffix
+    of the other, since parse recovery can drop the namespace around one of
+    them (libzmq's req.hpp reads ``namespace zmq { class socket_base_t; ..``
+    as an ERROR, so its forward declaration is ``socket_base_t`` beside the
+    definition ``zmq::socket_base_t``). ``a::X`` and ``b::X`` do not match.
+    """
+    defined: set[str] = set()
+    suffixes: set[str] = set()
+    for s in symbols:
+        if s.kind in _CPP_TYPE_KINDS and s.qualified_name:
+            name = _cpp_strip_template_args(s.qualified_name)
+            defined.add(name)
+            suffixes.update(_cpp_name_suffixes(name))
+    first: dict[Optional[str], tuple[tuple[str, int, int], Symbol]] = {}
+    for sym in candidates:
+        name = _cpp_strip_template_args(sym.qualified_name or "")
+        if name in suffixes or any(part in defined for part in _cpp_name_suffixes(name)):
+            continue
+        assert sym.span is not None  # minted with one
+        key = (sym.path, sym.span.start_line, sym.span.start_col)
+        if sym.qualified_name not in first or key < first[sym.qualified_name][0]:
+            first[sym.qualified_name] = (key, sym)
+    return [sym for _key, sym in sorted(first.values(), key=lambda pair: pair[0])]
 
 
 class CppAnalyzer(TreeSitterAnalyzer):
@@ -3224,6 +3594,21 @@ class CppAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp", "*.hxx"]
     grammar_module = "tree_sitter_cpp"
     self_keywords: ClassVar[frozenset[str]] = frozenset({"this"})
+
+    def parse_source(
+        self, parser: "tree_sitter.Parser", source: bytes,
+    ) -> "tuple[bytes, tree_sitter.Tree]":
+        """The file's own bytes and, for a damaged file, the parse with its
+        class macros blanked when that has less damage
+        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus). The
+        analyzer reads text from the bytes, which the respelling does not
+        change; both passes reparse through here, so they read one tree."""
+        tree = parser.parse(source)
+        if not tree.root_node.has_error:
+            return source, tree
+        return source, c_family_reparse(
+            parser, tree, source, _cpp_macro_respelling(tree, source),
+        )
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
@@ -3243,6 +3628,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     _include_closure: Optional[IncludeClosure] = None
     #: Dispatch-table variables the edge pass emits, added in ``post_process``.
     _table_symbols: Optional[list[Symbol]] = None
+    #: The class every forward declaration or elaborated specifier would
+    #: mint; ``post_process`` keeps one per class the run never defines.
+    _forward_classes: Optional[list[Symbol]] = None
 
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
@@ -3254,6 +3642,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
+        self._forward_classes = []
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)
@@ -3265,6 +3654,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
+            self._forward_classes = None
 
     def post_process(
         self,
@@ -3273,8 +3663,11 @@ class CppAnalyzer(TreeSitterAnalyzer):
         usage_contexts: list[UsageContext],
         run: AnalysisRun,
     ) -> tuple[list[Symbol], list[Edge], list[UsageContext]]:
-        """Add the dispatch-table variables the edge pass emitted (WI-dirij)."""
-        return symbols + list(self._table_symbols or ()), edges, usage_contexts
+        """Add the dispatch-table variables the edge pass emitted (WI-dirij),
+        and the class nodes of the classes the run only forward-declares
+        (``_cpp_undefined_forward_classes``, WI-rosog)."""
+        kept = _cpp_undefined_forward_classes(self._forward_classes or [], symbols)
+        return symbols + list(self._table_symbols or ()) + kept, edges, usage_contexts
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield C++ files (headers before sources for declaration ordering)."""
@@ -3290,6 +3683,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
+            forward_classes=self._forward_classes,
         )
         if self._namespaces is not None:
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))

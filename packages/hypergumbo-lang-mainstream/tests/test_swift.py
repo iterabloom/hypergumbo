@@ -1230,7 +1230,7 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "List.subscript(index:)"
+        assert subs[0].name == "List.subscript(_:)"
 
     def test_subscript_with_string_param(self, tmp_path: Path) -> None:
         """Subscript with String parameter is extracted."""
@@ -1247,7 +1247,7 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "Dict.subscript(key:)"
+        assert subs[0].name == "Dict.subscript(_:)"
 
     def test_subscript_has_signature(self, tmp_path: Path) -> None:
         """Subscript symbol includes parameter signature."""
@@ -1308,9 +1308,9 @@ class TestSwiftSubscriptDeclarations:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 2
-        sub_names = {s.name for s in subs}
-        assert "Multi.subscript(index:)" in sub_names
-        assert "Multi.subscript(key:)" in sub_names
+        # Both are unlabelled (WI-sorir): one name, told apart by type.
+        assert [s.name for s in subs] == ["Multi.subscript(_:)"] * 2
+        assert len({s.stable_id for s in subs}) == 2
 
 
 class TestSwiftExtensionMemberAttribution:
@@ -1376,7 +1376,7 @@ class TestSwiftExtensionMemberAttribution:
         result = analyze_swift(tmp_path)
         subs = [s for s in result.symbols if s.kind == "subscript"]
         assert len(subs) == 1
-        assert subs[0].name == "JSON.subscript(index:)"
+        assert subs[0].name == "JSON.subscript(_:)"
 
     def test_struct_body_method_unchanged(self, tmp_path: Path) -> None:
         """Control: a method in the struct body stays attributed (no regression)."""

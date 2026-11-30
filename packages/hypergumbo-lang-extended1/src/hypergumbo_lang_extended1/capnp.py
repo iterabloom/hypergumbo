@@ -197,7 +197,11 @@ def _extract_symbols_and_edges(
     ``file_path`` is the repository-relative path, ``abs_path`` the file on
     disk (the import lookup derives the repository root from the two).
     """
-    symbols: list[Symbol] = []
+    # Every symbol goes through ``add_symbol``: two same-name declarations on
+    # one line are two symbols with one location id, and the later takes its
+    # ``@<column>`` (ADR-0036 Ruling 1) before an edge below copies its id.
+    declared = FileAnalysis()
+    symbols = declared.symbols
     edges: list[Edge] = []
 
     # Track interface symbols for creating contains edges
@@ -259,14 +263,14 @@ def _extract_symbols_and_edges(
             if name_node:
                 struct_name = node_text(name_node, source).strip()
                 prefix = _get_struct_prefix(node, source)
-                symbols.append(make_symbol(node, struct_name, "struct", prefix=prefix))
+                declared.add_symbol(make_symbol(node, struct_name, "struct", prefix=prefix))
 
         elif node.type == "interface":
             name_node = find_child_by_type(node, "type_identifier")
             if name_node:
                 interface_name = node_text(name_node, source).strip()
                 interface_sym = make_symbol(node, interface_name, "interface")
-                symbols.append(interface_sym)
+                declared.add_symbol(interface_sym)
                 interface_symbols[interface_name] = interface_sym
 
         elif node.type == "method":
@@ -280,7 +284,7 @@ def _extract_symbols_and_edges(
                     prefix=_scope_chain(node, source),
                     signature=method_sig
                 )
-                symbols.append(method_sym)
+                declared.add_symbol(method_sym)
 
                 # Create contains edge from interface to method
                 if interface_name and interface_name in interface_symbols:
@@ -301,13 +305,13 @@ def _extract_symbols_and_edges(
             name_node = find_child_by_type(node, "enum_identifier")
             if name_node:
                 enum_name = node_text(name_node, source).strip()
-                symbols.append(make_symbol(node, enum_name, "enum"))
+                declared.add_symbol(make_symbol(node, enum_name, "enum"))
 
         elif node.type == "const":
             name_node = find_child_by_type(node, "const_identifier")
             if name_node:
                 const_name = node_text(name_node, source).strip()
-                symbols.append(make_symbol(
+                declared.add_symbol(make_symbol(
                     node, const_name, "const", prefix=_scope_chain(node, source),
                 ))
 

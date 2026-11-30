@@ -324,7 +324,7 @@ class TestSolidityEdgeCases:
 
     def test_empty_file_symbols(self, temp_repo: Path) -> None:
         """Extracting symbols from an empty file produces no symbols."""
-        from hypergumbo_lang_extended1.solidity import _extract_symbols_from_tree
+        from hypergumbo_lang_extended1.solidity import _extract_symbols_from_tree, _solidity_type_names
         from hypergumbo_core.analyze.base import FileAnalysis
         import tree_sitter
         import tree_sitter_solidity
@@ -342,7 +342,10 @@ class TestSolidityEdgeCases:
         tree = parser.parse(source)
         analysis = FileAnalysis()
 
-        _extract_symbols_from_tree(tree, source, str(temp_repo / "Empty.sol"), "test-run-id", analysis)
+        _extract_symbols_from_tree(
+            tree, source, str(temp_repo / "Empty.sol"), "test-run-id", analysis,
+            _solidity_type_names(tree, source),
+        )
 
         assert analysis.symbols == []
         assert analysis.symbol_by_name == {}

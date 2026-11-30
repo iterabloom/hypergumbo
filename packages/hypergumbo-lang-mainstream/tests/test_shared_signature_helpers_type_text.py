@@ -136,7 +136,7 @@ _UNCHANGED = [
     (normalize_rust_signature, "(&self, x: i32)", "(i32)"),
     (normalize_rust_signature, "(x: &'a str, y: &'a T) -> &'a str", "(&'a str,&'a T)&'a str"),
     (normalize_go_signature, "(c <-chan int) (<-chan int, error)", "(<-chan int)(<-chan int, error)"),
-    (normalize_go_signature, "() (r *http.Response, err error)", "()(Response,err error)"),
+    (normalize_go_signature, "() (r *http.Response, err error)", "()(Response,error)"),
     (normalize_php_signature, "(App\\Foo $a, int $b): string", "(App\\Foo,int)string"),
     (normalize_python_signature, "(self, a: typing.List[int]) -> bool", "(List[int])bool"),
     (normalize_jsts_signature, "(a: React.ReactNode, b: number): void", "(ReactNode,number)void"),

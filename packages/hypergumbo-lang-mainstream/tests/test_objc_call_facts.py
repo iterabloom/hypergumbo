@@ -394,9 +394,9 @@ def test_a_project_class_receiver_rides_in_the_hint_only(tmp_path: Path) -> None
 
 
 def test_a_send_in_a_c_function_has_its_caller_by_position(tmp_path: Path) -> None:
-    """A C function makes no symbol: a send in one inside an
-    ``@implementation`` is the class's, at file scope the file's. They made no
-    edge at all."""
+    """A send in a C function is the function's (a symbol since WI-rivin;
+    before, the class's inside an ``@implementation``, the file's at file
+    scope). They made no edge at all before INV-bamij."""
     symbols, edges = _calls(tmp_path, {"a.m": (
         "@implementation K\n"
         "static void inside(Store *s) {\n"
@@ -411,10 +411,10 @@ def test_a_send_in_a_c_function_has_its_caller_by_position(tmp_path: Path) -> No
         "}\n"
     )})
     inside = _at(edges, 3)
-    assert (symbols[inside.src].kind, symbols[inside.src].name) == ("class", "K")
+    assert (symbols[inside.src].kind, symbols[inside.src].name) == ("function", "inside")
     assert inside.meta["receiver_type_hint"] == "Store"
     outside = _at(edges, 9)
-    assert outside.src.endswith(":1-1:file:file")
+    assert (symbols[outside.src].kind, symbols[outside.src].name) == ("function", "outside")
     assert outside.meta["qualifier"] == "K"
     no_self = _at(edges, 10)
     assert set(no_self.meta) == {"callee_name", "call_construct"}

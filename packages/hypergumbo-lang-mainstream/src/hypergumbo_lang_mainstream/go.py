@@ -302,6 +302,7 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     constructed_from_callee,
+    distinguish_same_line_ids,
     AnalysisResult,
     FileAnalysis,
     FileTypeNames,
@@ -1756,20 +1757,27 @@ def _extract_receiver_type_from_node(
     Given the parameter_list node that serves as the receiver, walks through
     its children to find the parameter_declaration and extracts the type name.
     Handles both value receivers (``u User``) and pointer receivers (``u *User``),
-    returning just the type name in either case (e.g., ``"User"``).
+    returning just the type name in either case (e.g., ``"User"``). A generic
+    receiver (``s *Stack[T]``, ``s Stack[T]``) is a ``generic_type``, read to
+    its base type without its type arguments (``"Stack"``), as the ``*`` is
+    left out: it was read as no type, so the method was named and hashed as
+    the package's bare ``Push`` and two generic types' ``Push`` of one file
+    tied (WI-ruduh).
 
     Returns an empty string if no type can be extracted.
     """
     for child in receiver_node.children:
         if child.type == "parameter_declaration":
             type_node = find_child_by_field(child, "type")
-            if type_node:
-                if type_node.type == "pointer_type":
-                    elem_node = find_child_by_type(type_node, "type_identifier")
-                    if elem_node:
-                        return node_text(elem_node, source)
-                elif type_node.type == "type_identifier":
-                    return node_text(type_node, source)
+            if type_node and type_node.type == "pointer_type":
+                type_node = (
+                    find_child_by_type(type_node, "type_identifier")
+                    or find_child_by_type(type_node, "generic_type")
+                )
+            if type_node and type_node.type == "generic_type":
+                type_node = find_child_by_type(type_node, "type_identifier")
+            if type_node and type_node.type == "type_identifier":
+                return node_text(type_node, source)
     return ""  # pragma: no cover - well-formed Go always has a typed receiver
 
 
@@ -2500,6 +2508,11 @@ def _extract_parsed_go_symbols(
                     analysis.symbols.append(vsymbol)
                     analysis.symbol_by_name[vname] = vsymbol
 
+    # Two same-name declarations on one line (``func init() {}; func init()
+    # {}``, ``var _, _ = 1, 2``) are two symbols with one location id: the
+    # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the edge pass
+    # reads an id off a symbol.
+    distinguish_same_line_ids(analysis.symbols)
     # Populate docstrings from tree-sitter comments in a single pass
     populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 
