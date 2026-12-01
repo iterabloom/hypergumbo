@@ -200,3 +200,16 @@ def test_admit_filters_suffix_candidates() -> None:
     resolver = NameResolver({"A.run": a, "B.run": f})
     assert resolver.lookup("run", admit=lambda s: s.kind == "function").symbol is f
     assert resolver.lookup("run", admit=lambda s: s.kind == "macro").symbol is None
+
+
+def test_a_qualifier_hint_that_matches_no_holder_is_not_overruled_by_the_own_file() -> None:
+    """``Other.helper`` written in main: the analyzer's single ``path_hint`` says
+    where the target is. When it matches no holder (a module name the paths do
+    not spell), the caller's own ``helper`` is not evidence for it: the
+    own-file step would bind the call to the caller itself (Elm, alertmanager)."""
+    resolver = NameResolver(_registry(UTIL, MAIN))
+    resolver.current_file = ("app/main.py",)
+    result = resolver.lookup("helper", path_hint="Views.Other")
+    assert result.symbol is None and result.match_type == MATCH_AMBIGUOUS
+    # a file's import scope (a list) is no claim about the target: the own file still wins
+    assert resolver.lookup("helper", path_hints=["Views/Other"]).symbol is MAIN
