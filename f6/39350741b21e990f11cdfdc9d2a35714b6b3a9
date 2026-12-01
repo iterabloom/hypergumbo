@@ -1,0 +1,34 @@
+Original commit body from 4c9f7e67bd9fcd82513b3b3ba2ca7af77828afaa:
+
+The owner asked for numbers that match the experience of the cycle,
+collected continuously, so that a slowdown shows as a number. This
+collects and reports; it diagnoses nothing.
+
+~/hypergumbo_lab_notebook/cycle_log.jsonl (HG_CYCLE_LOG) gets one row
+per PR the auto-pr ledger recorded as merged: minutes since the previous
+merge, from the PR's first commit, and from the auto-pr run that merged
+it; CI failures since the previous merge; the local smart-test runs in
+the window since the previous merge, the tests they ran (a test in three
+runs counts three times) and their seconds; lines added and deleted and
+how many of them are the regenerated manifest. It also gets one slim row
+per local test run. Unknown is null, never 0: the first merge has no
+window, a window before the first run record has no local numbers.
+
+Run records now store the branch and the run's wall and test seconds,
+which smart-test already timed and only printed. smart-test runs
+`cycle-log collect` after each recorded run; it reads the 70 MB run
+records and the log from their ends, so a run pays for what is new.
+`cycle-log report` gives each measure's median over the last day and
+week against the 28 days before, marking a ratio outside 1/1.5..1.5.
+
+Backfilled on this machine: 1,115 merges from 2026-08-03 and 7,499 runs
+from 2026-11-16 in 66 s. A 63-commit PR in the backfill was checked by
+hand: it is the 11-23 integration PR, not a walk that overran.
+
+Not built here: per-item start times from the session transcripts
+(the owner's design, next PR). Not checked: a full self-map for the
+test-only reachability gate; wall_time.py, also called only from an
+extensionless script, is absent from that gate's baseline, which is
+the evidence cycle_log.py's functions will count as reached.
+
+Also: the I/O allowlist lists the new git call and notebook writes; ARCHITECTURE.md regenerated for the new module count.
