@@ -3,11 +3,12 @@
 """``$(call name,...)`` is a ``calls`` edge; a prerequisite resolves within its own Makefile.
 
 GNU make reads a Makefile and every file it ``include``s as one makefile
-(GNU make manual, 3.3 "Including Other Makefiles"), with one set of
+(GNU make manual, "Including Other Makefiles"), with one set of
 variables and one set of targets. ``$(call name,...)`` expands the variable
-``name`` (8.8 "The call Function"): a ``define`` or a recursively-expanded
-``name = ...``. Variable and target names are case-sensitive (6 "How to
-Use Variables"). So a call, or a prerequisite, is looked up, exact case,
+``name`` ("The call Function"): a ``define`` or a recursively-expanded
+``name = ...``. Variable names are case-sensitive ("Names of Variables");
+the manual says nothing of target-name case, and targets are compared in
+exact case too (the analyzer's choice). So a call, or a prerequisite, is looked up, exact case,
 among what the caller's Makefile and the files it includes (or that include
 it) declare: one is bound; several, or one only another Makefile declares,
 are unresolved. All targets are collected before any prerequisite is read,

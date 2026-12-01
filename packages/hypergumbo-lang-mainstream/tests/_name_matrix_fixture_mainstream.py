@@ -174,8 +174,8 @@ ONE_NAMESPACE: frozenset[str] = frozenset({
     "c",
     # SQL: every file is applied to one database, whose schemas hold the
     # functions; an unqualified name is looked up through the search path,
-    # with no import (PostgreSQL manual, 5.10 "Schemas", 5.10.4 "The Schema
-    # Search Path"). A name declared once is the function a call means.
+    # with no import (PostgreSQL manual, section "Schemas", subsection "The
+    # Schema Search Path"). A name declared once is the function a call means.
     "sql",
 })
 
