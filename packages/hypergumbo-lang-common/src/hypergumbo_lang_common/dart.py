@@ -182,6 +182,7 @@ from hypergumbo_core.analyze.base import (
     resolving_type_names,
     distinguish_same_line_ids,
 )
+from hypergumbo_core.own_member import own_members
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
@@ -1670,38 +1671,43 @@ def _dart_function_span(node: "tree_sitter.Node") -> Optional[_DartSpan]:
     return _DartSpan(node.start_byte, holder.end_byte)
 
 
-@dataclass(frozen=True)
-class _DartMember:
-    """A member a type declares: a ``method`` (``node``: where its symbol
-    starts) or a ``value`` (a field or a getter; ``type``: a field's written
-    type)."""
-
-    kind: str
-    node: "tree_sitter.Node"
-    type: Optional[str] = None
-
-
-def _dart_members(owner: "tree_sitter.Node", source: bytes) -> dict[str, _DartMember]:
-    """The members ``owner`` (a class, mixin, enum, extension or extension
-    type) declares in its body, by name. A setter is no call target and an
-    operator is not called by name: both are left out."""
+def _dart_field_types(owner: "tree_sitter.Node", source: bytes) -> dict[str, Optional[str]]:
+    """The written type of each field ``owner`` (a class, mixin, enum,
+    extension or extension type) declares in its body, by name (None when a
+    field declares none)."""
     body = next((c for c in owner.children
                  if c.type in ("class_body", "extension_body", "enum_body")), None)
-    members: dict[str, _DartMember] = {}
-    for item in body.children if body is not None else ():
-        for sig in item.children if item.type in ("method_signature", "declaration") else ():
-            ident = find_child_by_type(sig, "identifier")
-            if sig.type == "function_signature" and ident is not None:
-                holder = item if item.type == "method_signature" else sig
-                members[node_text(ident, source)] = _DartMember("method", holder)
-            elif sig.type == "getter_signature" and ident is not None:
-                members[node_text(ident, source)] = _DartMember("value", sig)
-            elif sig.type in _DART_VALUE_LIST_TYPES:
-                written = _dart_written_type(
-                    [c for c in item.children if c.end_byte <= sig.start_byte], source)
-                for name, _item in _dart_value_names(sig, source):
-                    members[name] = _DartMember("value", sig, written)
-    return members
+    types: dict[str, Optional[str]] = {}
+    for item in body.children if body is not None and owner.type in _DART_OWNER_TYPES else ():
+        for value_list in (c for c in item.children if c.type in _DART_VALUE_LIST_TYPES):
+            written = _dart_written_type(
+                [c for c in item.children if c.end_byte <= value_list.start_byte], source)
+            types.update((name, written) for name, _item in _dart_value_names(value_list, source))
+    return types
+
+
+#: The symbol kinds a call in a type's body may name as the type's member:
+#: a method binds; a field's or a getter's value is called (no edge).
+_DART_MEMBER_KINDS: Final = frozenset({"method", "getter", "field"})
+
+
+def _dart_members_named(symbols: list[Symbol]) -> dict[str, list[Symbol]]:
+    """The file's type members by owner-qualified name (``C.m``), for
+    ``own_member.own_members``. Left out: a local function, which Dart names
+    like a method of the type around it (``C.inner``), told by its span lying
+    inside another callable's."""
+    callables = [s for s in symbols if s.span is not None and s.kind in _DART_CALLER_KINDS]
+    named: dict[str, list[Symbol]] = {}
+    for symbol in symbols:
+        span = symbol.span
+        if symbol.kind not in _DART_MEMBER_KINDS or span is None or any(
+                outer is not symbol and outer.span is not None
+                and (outer.span.start_line, outer.span.start_col) < (span.start_line, span.start_col)
+                and span.end_line <= outer.span.end_line
+                for outer in callables):
+            continue
+        named.setdefault(symbol.name, []).append(symbol)
+    return named
 
 
 def _dart_returned_type(resolved_sym: Symbol) -> Optional[str]:
@@ -1755,7 +1761,8 @@ class _DartCalls:
         self.var_types = ScopedVarTypes()
         self.edges: list[Edge] = []
         self.stubs: list[_DartStub] = []
-        self.types: dict[tuple[int, int], dict[str, _DartMember]] = {}
+        self.members_named = _dart_members_named(symbols)
+        self.fields: dict[tuple[int, int], dict[str, Optional[str]]] = {}
         self.imported: dict[tuple[str, Optional[str]], list[Symbol]] = {}
 
     # -- where a call is ---------------------------------------------------
@@ -1790,15 +1797,21 @@ class _DartCalls:
             current = current.parent
         return current
 
-    def member(self, node: "tree_sitter.Node", name: str) -> Optional[_DartMember]:
-        """The member ``name`` that the type around ``node`` declares."""
+    def own(self, node: "tree_sitter.Node", name: str) -> tuple[bool, Optional[Symbol]]:
+        """Whether the type around ``node`` declares a member ``name`` (the
+        shared rule, ``own_member.own_members``), and its method if it is
+        one."""
+        found = own_members(node, name, self.index, _DART_ANCHOR_TYPES, self.members_named)
+        return bool(found), next((s for s in found if s.kind == "method"), None)
+
+    def field_type(self, node: "tree_sitter.Node", name: str) -> Optional[str]:
+        """The written type of the field ``name`` the type around ``node``
+        declares, read once per type."""
         owner = self.owner(node)
-        if owner is None:
-            return None
-        key = (owner.start_byte, owner.end_byte)
-        if key not in self.types:
-            self.types[key] = _dart_members(owner, self.source)
-        return self.types[key].get(name)
+        key = (owner.start_byte, owner.end_byte) if owner is not None else (0, 0)
+        if owner is not None and key not in self.fields:
+            self.fields[key] = _dart_field_types(owner, self.source)
+        return self.fields.get(key, {}).get(name)
 
     def local(self, name: str, node: "tree_sitter.Node") -> Optional[_TopLevel]:
         """``name``'s innermost local declaration around ``node``:
@@ -1958,8 +1971,7 @@ class _DartCalls:
         if head.type in ("new_expression", "const_object_expression") and not selectors:
             return ("value", self.constructed_type(head))
         if head.type == "this" and len(selectors) == 1:
-            field = self.member(head, _dart_member_name(selectors[0], self.source) or "")
-            return ("value", field.type if field is not None else None)
+            return ("value", self.field_type(head, _dart_member_name(selectors[0], self.source) or ""))
         if head.type != "identifier":
             return ("value", None)
         text = node_text(head, self.source)
@@ -1972,9 +1984,8 @@ class _DartCalls:
             return ("value", text if constructed else None)
         if self.local(text, head) is not None:
             return ("value", self.var_types.get(text))
-        field = self.member(head, text)
-        if field is not None:
-            return ("value", field.type)
+        if self.own(head, text)[0]:
+            return ("value", self.field_type(head, text))
         decls = self.library_decls(text)
         if self.scope.namespace(text) is not None or any(d.kind in _DART_TYPE_KINDS for d in decls) or (
                 not decls and self.imported_types(text)):
@@ -2085,11 +2096,10 @@ class _DartCalls:
             if local.symbol is not None:
                 self.bind(caller, local.symbol, head, resolved_by.LEXICAL_SCOPE)
             return
-        member = self.member(head, name)
-        if member is not None:
-            target = symbol_declared_by(member.node, self.index) if member.kind == "method" else None
-            if target is not None:
-                self.bind(caller, target, head, resolved_by.OWN_TYPE)
+        declared, method = self.own(head, name)
+        if declared:
+            if method is not None:
+                self.bind(caller, method, head, resolved_by.OWN_TYPE)
             return
         decls = self.library_decls(name)
         if len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
@@ -2113,12 +2123,10 @@ class _DartCalls:
             return
         what, written = self.receiver(head, selectors)
         if what == "this":
-            member = self.member(head, name)
-            target = (symbol_declared_by(member.node, self.index)
-                      if member is not None and member.kind == "method" else None)
-            if target is not None:
-                self.bind(caller, target, head, resolved_by.OWN_TYPE, construct="method")
-            elif member is None:
+            declared, method = self.own(head, name)
+            if method is not None:
+                self.bind(caller, method, head, resolved_by.OWN_TYPE, construct="method")
+            elif not declared:
                 self.report(caller, name, head, arguments, call_construct="method",
                             enclosing_class=_find_enclosing_class(head, self.source))
         elif what == "super":
