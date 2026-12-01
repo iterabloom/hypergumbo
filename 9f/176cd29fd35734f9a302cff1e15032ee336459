@@ -1,0 +1,3 @@
+Original commit body from 44c401f4666d5074c9332ec14105deae90c940f8:
+
+A detect-and-distill round over 136 files picked by history score (tiers 0.9 / 0.8 / 0.5, 50-word floor), following the archaeology playbook. Text that told how the code came to be is rewritten as the rule or hazard that holds now; claims found false about the code are corrected to match it. 120 files changed, 16 needed nothing. No executable line changes (scripts/prose-only-files reports none); seven line citations are re-pinned and ARCHITECTURE.md is regenerated. Flagged blocks at 0.5 or above: 256 to 152 across the tree, no file newly flagged. Defects reviewers found in code and tests are not fixed here; each becomes a tracker item. Local: 12,626 passed.
