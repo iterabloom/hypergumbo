@@ -67,6 +67,8 @@ from hypergumbo_core.overload_arity import (
     declared_arity, declared_arity_stable_id, parameter_entry,
 )
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -338,6 +340,11 @@ def _collect_calls(tree: "tree_sitter.Tree", source: bytes) -> list[CallSite]:
     return calls
 
 
+def _is_definition(symbol: Symbol) -> bool:
+    """A ``define``, not a ``declare`` (kind ``declaration``)."""
+    return symbol.kind != "declaration"
+
+
 def _resolve_calls(
     all_calls: list[CallSite],
     resolver: NameResolver,
@@ -364,9 +371,19 @@ def _resolve_calls(
             resolution_score = resolver.CONFIDENCE_EXACT
             _by = resolved_by.SAME_FILE
         else:
-            callee_result = resolver.lookup(callee_name)
+            # A define anywhere first; a declare only when no file defines the
+            # name. Several defines and no evidence for one: an unresolved
+            # call (WI-gizon), not the one registered last.
+            defined = any(_is_definition(h) for h in resolver.holders(callee_name))
+            callee_result = resolver.lookup(
+                callee_name, admit=_is_definition if defined else None,
+            )
             callee_sym = callee_result.symbol
             if callee_sym is None:
+                if refused_tie(callee_result):
+                    edges.append(make_unresolved_edge(
+                        "llvm_ir", caller_sym.id, callee_name, line, PASS_ID, run_id,
+                    ))
                 continue
             # ADR-0039 ruling 6: the resolver's grade interpolates in the
             # ast_call_direct band.

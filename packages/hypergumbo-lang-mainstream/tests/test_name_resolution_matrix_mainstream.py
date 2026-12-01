@@ -44,16 +44,16 @@ SHAPES = [shape for shape, _, _ in fx.SHAPES]
 
 #: language -> cells, in the order of ``SHAPES``: import, own, bare.
 MATRIX: dict[str, tuple[str, ...]] = {
-    "bash": ("order:right/decoy", "right", "picked"),
+    "bash": ("unresolved", "right", "unresolved"),
     "c": ("right", "right", "right"),
-    "powershell": ("order:right/decoy", "order:right/decoy", "picked"),
+    "powershell": ("unresolved", "right", "unresolved"),
 }
 
 #: language -> what scoped the choice behind each cell (``resolved_by``; ``-`` where no edge was resolved).
 MARKS: dict[str, tuple[str, ...]] = {
-    "bash": ("name", "same_file", "name"),
+    "bash": ("-", "same_file", "-"),
     "c": ("name", "same_file", "name"),
-    "powershell": ("name", "name", "name"),
+    "powershell": ("-", "same_file", "-"),
 }
 
 #: (language, shape) -> the cell with a third holder of the name, where it differs from ``MATRIX``.
@@ -61,11 +61,6 @@ THIRD: dict[tuple[str, str], str] = {}
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {
-    ("bash", "import"): "WI-gizon",
-    ("bash", "bare"): "WI-gizon",
-    ("powershell", "import"): "WI-gizon",
-    ("powershell", "own"): "WI-gizon",
-    ("powershell", "bare"): "WI-gizon",
 }
 
 #: Declarations the analyzer gives no symbol: language -> ``{"<name>:<right|decoy>"}``.
