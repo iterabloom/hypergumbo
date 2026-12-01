@@ -78,7 +78,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "haxe": ("unresolved", "right", "unresolved"),
     "janet": ("unresolved", "right", "unresolved"),
     "llvm_ir": ("unresolved", "right", "unresolved"),
-    "luau": (ORDER, "right", "picked"),
+    "luau": ("unresolved", "right", "unresolved"),
     "nim": ("right", "right", "unresolved"),
     "odin": ("unresolved", "right", "unresolved"),
     "pascal": ("unresolved", "right", "unresolved"),
@@ -105,7 +105,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "haxe": ("-", "own_type", "-"),
     "janet": ("-", "same_file", "-"),
     "llvm_ir": ("-", "same_file", "-"),
-    "luau": ("name", "same_file", "name"),
+    "luau": ("-", "same_file", "-"),
     "nim": ("import", "same_module", "-"),
     "odin": ("-", "same_file", "-"),
     "pascal": ("-", "same_module", "-"),
@@ -123,8 +123,6 @@ THIRD: dict[tuple[str, str], str] = {}
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {
     ("circom", "bare"): "WI-giroz",
-    ("luau", "import"): "WI-giroz",
-    ("luau", "bare"): "WI-giroz",
     ("solidity", "import"): "WI-giroz",
     ("solidity", "bare"): "WI-giroz",
 }

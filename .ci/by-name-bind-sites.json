@@ -84,9 +84,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/llvm_ir.py": {
       "plain_lookup": 1
     },
-    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/luau.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py": {
       "name_mark": 1
     },
