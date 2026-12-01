@@ -567,3 +567,31 @@ fn main() {
         assert len(calls) == 1
         assert "helper" in calls[0].dst
         assert calls[0].resolved_by == "name"
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, an unresolved edge, never the one registered last (ADR-0064)."""
+        for mod, n in (("a", 1), ("b", 2)):
+            (tmp_path / mod).mkdir()
+            (tmp_path / mod / f"{mod}.v").write_text(
+                f"module {mod}\n\npub fn helper() int {{\n\treturn {n}\n}}\n",
+            )
+        (tmp_path / "main.v").write_text("module main\n\nfn main() {\n\thelper()\n}\n")
+        result = analyze_v(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "a" / "a.v").write_text("module a\n\npub fn helper() int {\n\treturn 1\n}\n")
+        (tmp_path / "main.v").write_text(
+            "module main\n\nfn helper() int {\n\treturn 2\n}\n\nfn main() {\n\thelper()\n}\n",
+        )
+        result = analyze_v(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        own = next(s for s in result.symbols if s.name == "helper" and s.path == "main.v")
+        assert calls[0].dst == own.id
+        assert calls[0].resolved_by == "same_file"

@@ -53,7 +53,11 @@ was ``function`` before v19. It is NAMED ``Point.norm``, as Go names one
 (:func:`_display_name`); the stable id hashes the bare ``norm`` and the
 receiver-scoped ``Point/norm`` beside it, so the rename moved node ids only.
 
-Calls: ``f(x)`` binds the run's ``f`` by name. ``x.m(...)`` on an imported
+Calls: ``f(x)`` goes through the shared lookup (``NameResolver.lookup``,
+ADR-0064): one declaration of ``f`` in the run binds it (``resolved_by``
+``name``); several bind only the one in the caller's own file
+(``same_file``), else the call is a refused tie, an unresolved edge, as a
+name nothing declares is. ``x.m(...)`` on an imported
 module (``os.getenv``) is an unresolved call of that module; on a variable
 whose struct type the caller writes (the receiver, a typed parameter,
 ``x := T{...}``) it binds ``T.m`` (``resolved_by="receiver_type"``), and is an
@@ -702,17 +706,12 @@ class VAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract import and call edges from a V file."""
         edges: list[Edge] = []
-        rel_parts = Path(rel_path).parts
-        repo_root = file_path
-        for _ in rel_parts:
-            repo_root = repo_root.parent
-
         # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
         functions_at = symbols_at([
             s for s in self.file_symbols(local_symbols) if s.kind in ("function", "method",)
         ])
         self._extract_edges_recursive(
-            tree.root_node, file_path, repo_root, rel_path,
+            tree.root_node, rel_path, resolver,
             global_symbols, run, edges, _imported_modules(tree.root_node),
             local_symbols,
             functions_at,
@@ -720,8 +719,8 @@ class VAnalyzer(TreeSitterAnalyzer):
         return edges
 
     def _extract_edges_recursive(
-        self, node: "tree_sitter.Node", path: Path, repo_root: Path,
-        rel_path: str, global_symbols: dict[str, Symbol],
+        self, node: "tree_sitter.Node", rel_path: str, resolver: "NameResolver",
+        global_symbols: dict[str, Symbol],
         run: "AnalysisRun", edges: list[Edge], modules: dict[str, str],
         local_symbols: dict[str, Symbol],
         functions_at: SymbolsAt,
@@ -759,18 +758,22 @@ class VAnalyzer(TreeSitterAnalyzer):
                 callee_name = _get_identifier(node)
 
                 if callee_name:
-                    callee_sym = global_symbols.get(callee_name)
-                    if callee_sym is not None:
+                    # The shared lookup: a name several files declare
+                    # binds only the caller's own (ADR-0064).
+                    lookup = resolver.lookup(
+                        callee_name, allow_suffix=False, caller_path=rel_path,
+                    )
+                    if lookup.symbol is not None:
                         edge = Edge.create(
                             src=caller_id,
-                            dst=callee_sym.id,
+                            dst=lookup.symbol.id,
                             edge_type="calls",
                             line=node.start_point[0] + 1,
                             origin=PASS_ID,
                             origin_run_id=run.execution_id,
                             evidence_type="ast_call_direct",
                             evidence_lang="v",
-                            resolved_by=resolved_by.NAME,
+                            resolved_by=lookup.resolved_by,
                         )
                     else:
                         edge = make_unresolved_edge(
@@ -783,7 +786,7 @@ class VAnalyzer(TreeSitterAnalyzer):
         # Recursively process children
         for child in node.children:
             self._extract_edges_recursive(
-                child, path, repo_root, rel_path, global_symbols, run, edges,
+                child, rel_path, resolver, global_symbols, run, edges,
                 modules, local_symbols,
                 functions_at,
             )

@@ -85,7 +85,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "pony": ("right", "right", "unresolved"),
     "solidity": (ORDER, "right", "picked"),
     "tcl": ("unresolved", "right", "unresolved"),
-    "v_lang": ("unresolved", ORDER, "picked"),
+    "v_lang": ("unresolved", "right", "unresolved"),
     "verilog": ("right", "right", "no_edge"),
     "zig": ("right", "right", "unresolved"),
 }
@@ -112,7 +112,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "pony": ("qualified", "own_type", "-"),
     "solidity": ("name", "same_file", "name"),
     "tcl": ("-", "same_module", "-"),
-    "v_lang": ("-", "name", "name"),
+    "v_lang": ("-", "same_file", "-"),
     "verilog": ("import", "lexical_scope", "-"),
     "zig": ("import", "same_file", "-"),
 }
@@ -129,8 +129,6 @@ GUESSES: dict[tuple[str, str], str] = {
     ("odin", "bare"): "WI-giroz",
     ("solidity", "import"): "WI-giroz",
     ("solidity", "bare"): "WI-giroz",
-    ("v_lang", "own"): "WI-giroz",
-    ("v_lang", "bare"): "WI-giroz",
 }
 
 #: Declarations the analyzer gives no symbol: language -> ``{"<name>:<right|decoy>"}``.
