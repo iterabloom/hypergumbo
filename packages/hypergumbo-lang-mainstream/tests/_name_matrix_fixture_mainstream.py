@@ -93,6 +93,22 @@ def c(dp: str, third: bool) -> Program:
     return files
 
 
+def makefile(dp: str, third: bool) -> Program:
+    # ``main`` is the Makefile and ``include``s util; ``bare`` is a fragment
+    # nothing includes. A ``define`` is the function ``$(call ...)`` expands.
+    both = "define helper\n{n}\nendef\n\ndefine local_fn\n{n}\nendef\n"
+    files = {
+        "util.mk": "define helper\n1\nendef\n",
+        f"{dp}decoy.mk": both.format(n=2),
+        "Makefile": ("include util.mk\n\ndefine local_fn\n1\nendef\n\n"
+                     "via_import:\n\t@echo $(call helper)\n\nvia_own:\n\t@echo $(call local_fn)\n"),
+        "bare.mk": "via_bare:\n\t@echo $(call helper)\n",
+    }
+    if third:
+        files["m_spare.mk"] = both.format(n=3)
+    return files
+
+
 def powershell(dp: str, third: bool) -> Program:
     both = "function helper {{\n  return {n}\n}}\n\nfunction local_fn {{\n  return {n}\n}}\n"
     files = {
@@ -147,7 +163,7 @@ def sql(dp: str, third: bool) -> Program:
 
 
 LANGS: dict[str, Callable[[str, bool], Program]] = {
-    "bash": bash, "c": c, "cmake": cmake, "powershell": powershell, "sql": sql,
+    "bash": bash, "c": c, "cmake": cmake, "makefile": makefile, "powershell": powershell, "sql": sql,
 }
 
 #: Languages where a name is visible without anything written in the calling
