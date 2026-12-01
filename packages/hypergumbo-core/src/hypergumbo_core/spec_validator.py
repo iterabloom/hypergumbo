@@ -47,7 +47,9 @@ CI ratchet holds those counts shrink-only):
    dangling-endpoint detection, edge ``confidence`` range, route-marker
    single-home, one file pseudo-symbol per path
    (``_check_one_file_node_per_path``), one node per node id
-   (``_check_node_id_uniqueness``), the receiver-blind-magnet gate, the
+   (``_check_node_id_uniqueness``), a resolved call-family edge carries its
+   resolution mark (``_check_resolved_call_carries_mark``), the
+   receiver-blind-magnet gate, the
    ADR-0035 §5 per-file
    ``stable_id`` uniqueness error (``_check_stable_id_per_file_uniqueness``),
    and the Class-B identity-stamp canary (a synthetic stand-in missing
@@ -273,6 +275,11 @@ _WIRED_CHECKS: tuple[dict[str, str], ...] = (
                     "names its endpoints by id, so two nodes under one id are "
                     "two records no edge can tell apart. File pseudo-symbols "
                     "are one_file_node_per_path's."},
+    {"check": "resolved_call_carries_mark", "validator_class": "cross_field",
+     "description": "A resolved calls / instantiates edge carries resolved_by, "
+                    "or resolved_by_values when its call sites disagreed "
+                    "(WI-pitok). The static site check reads that a site passes "
+                    "the keyword; this reads the edges finalize resolved."},
     {"check": "no_harmful_receiver_blind_magnets", "validator_class": "cross_field",
      "description": "No un-demoted CLEANLY-harmful receiver-blind method magnet "
                     "survives finalization (INV-fahub): a high-confidence calls "
@@ -344,6 +351,7 @@ def validate_ir(
     violations.extend(_check_route_marker_single_home(symbols))
     violations.extend(_check_one_file_node_per_path(symbols))
     violations.extend(_check_node_id_uniqueness(symbols))
+    violations.extend(_check_resolved_call_carries_mark(edges))
     violations.extend(_check_no_harmful_receiver_blind_magnets(symbols, edges))
     return violations
 
@@ -485,6 +493,59 @@ def _check_node_id_uniqueness(symbols: Iterable[Any]) -> list[ValidationViolatio
             message=(
                 f"node id {sym_id!r} is held by {len(group)} nodes; an edge "
                 "cannot tell them apart (WI-supar)"
+            ),
+        ))
+    return violations
+
+
+def _check_resolved_call_carries_mark(edges: Iterable[Any]) -> list[ValidationViolation]:
+    """WI-pitok: a resolved call-family edge says what scoped its target.
+
+    ``Edge.resolved_by`` is present if and only if the edge is resolved
+    (:mod:`hypergumbo_core.resolved_by`). Finalize's edge-resolution verdict
+    keeps the "only if" half by removing the mark from an edge that leaves
+    the repository. The "if" half rests on every producer: the static site
+    check (``scripts/check-resolved-by-sites``) reads that a creation site
+    passes the keyword, so a site that passes ``None``, or that claims
+    ``is_resolved=False`` for a target the verdict finds in the repository,
+    gets past it (the Lua FFI linker's second phase did, 565 edges on one
+    tree). This reads the edges themselves, after the verdict: a resolved
+    ``calls`` / ``instantiates`` edge with neither ``resolved_by`` nor
+    ``meta["resolved_by_values"]`` (call sites that collapsed and disagreed)
+    is an error. One violation per (producer, edge type), counting its
+    edges and naming the first by id, so a producer that loses the mark on
+    every edge it makes is one finding, not thousands. Ordered by producer.
+    """
+    from .axis_meta_keys import call_family_edge_types
+    from .resolved_by import RESOLVED_BY_VALUES_KEY
+
+    family = call_family_edge_types()
+    unmarked: dict[tuple[str, str], list[str]] = {}
+    for edge in edges:
+        if getattr(edge, "edge_type", None) not in family or not getattr(edge, "is_resolved", False):
+            continue
+        if getattr(edge, "resolved_by", None) is not None:
+            continue
+        if RESOLVED_BY_VALUES_KEY in (getattr(edge, "meta", None) or {}):
+            continue
+        origin = getattr(edge, "origin", None)
+        producers = ",".join(sorted(origin)) if isinstance(origin, (list, tuple)) else str(origin or "")
+        key = (producers or "?", edge.edge_type)
+        unmarked.setdefault(key, []).append(str(getattr(edge, "id", "") or ""))
+    violations: list[ValidationViolation] = []
+    for (origin, edge_type), ids in sorted(unmarked.items()):
+        first = min(ids)
+        violations.append(ValidationViolation(
+            severity="error",
+            validator_class="cross_field",
+            field_name="Edge.resolved_by",
+            record_id=first,
+            observed=f"origin {origin}, edge type {edge_type}",
+            expected="resolved_by on every resolved call-family edge",
+            message=(
+                f"{len(ids)} resolved {edge_type} edge(s) from {origin} carry no "
+                "resolved_by; the producer passed None or claimed the target "
+                "leaves the repository (WI-pitok)"
             ),
         ))
     return violations
