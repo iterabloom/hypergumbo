@@ -1318,7 +1318,7 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
 # file's.
 
 #: Node types whose declaration is a library's top-level TYPE, and its kind.
-_DART_TOP_LEVEL_TYPES: Final = {
+_DART_TOP_LEVEL_TYPES: Final[dict[str, str]] = {
     "class_definition": "class", "mixin_declaration": "mixin",
     "enum_declaration": "enum", "extension_declaration": "extension",
     "extension_type_declaration": "class", "type_alias": "type_alias",
