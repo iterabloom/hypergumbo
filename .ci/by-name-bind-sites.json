@@ -78,9 +78,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/haxe.py": {
       "name_mark": 1
     },
-    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/janet.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/jsonnet.py": {
       "name_mark": 1
     },

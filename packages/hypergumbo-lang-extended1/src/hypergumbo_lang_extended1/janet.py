@@ -20,6 +20,14 @@ Key constructs extracted:
 - (def name value) - variable definitions
 - (name args) - function calls (tuples)
 
+Call edges: the callee is looked up by its head text through the shared
+lookup (``NameResolver.lookup``). One declaration of the name in the run
+binds it (``resolved_by`` ``name``); several bind only the one in the
+caller's own file (``same_file``), else the call is a refused tie (ADR-0064:
+an unresolved call beats a guess). The analyzer reads no ``use`` / ``import``,
+so a name two other files declare stays unresolved. A refused tie and a name
+nothing declares both become an unresolved edge.
+
 Identity (WI-lilab, stable-id scheme v19): the stable id hashes the kind the
 Symbol reports (``function``, ``variable``), the word the node id's kind
 slot carries; it hashed the role words ``fn`` and ``var`` before.
@@ -30,7 +38,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -255,26 +262,20 @@ class JanetAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract call edges from a Janet file."""
         edges: list[Edge] = []
-        # Compute repo_root from file_path and rel_path
-        rel_parts = Path(rel_path).parts
-        repo_root = file_path
-        for _ in rel_parts:
-            repo_root = repo_root.parent
-
         # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
         functions_at = symbols_at([
             s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
         ])
         self._extract_edges_recursive(
-            tree.root_node, file_path, repo_root, global_symbols,
+            tree.root_node, rel_path, resolver,
             run, edges,
             functions_at,
         )
         return edges
 
     def _extract_edges_recursive(
-        self, node: "tree_sitter.Node", path: Path, repo_root: Path,
-        global_symbols: dict[str, Symbol], run: "AnalysisRun", edges: list[Edge],
+        self, node: "tree_sitter.Node", rel_path: str,
+        resolver: "NameResolver", run: "AnalysisRun", edges: list[Edge],
         functions_at: SymbolsAt,
     ) -> None:
         """Extract edges from a syntax tree node recursively."""
@@ -284,18 +285,22 @@ class JanetAnalyzer(TreeSitterAnalyzer):
                 if call_name not in _SPECIAL_FORMS and call_name not in _BUILTINS:
                     caller_id = _find_enclosing_function(node, functions_at)
                     if caller_id:
-                        callee_sym = global_symbols.get(call_name)
-                        if callee_sym is not None:
+                        # The shared lookup: a name several files declare
+                        # binds only the caller's own (ADR-0064).
+                        lookup = resolver.lookup(
+                            call_name, allow_suffix=False, caller_path=rel_path,
+                        )
+                        if lookup.symbol is not None:
                             edge = Edge.create(
                                 src=caller_id,
-                                dst=callee_sym.id,
+                                dst=lookup.symbol.id,
                                 edge_type="calls",
                                 line=node.start_point[0] + 1,
                                 origin=PASS_ID,
                                 origin_run_id=run.execution_id,
                                 evidence_type="ast_call_direct",
                                 evidence_lang="janet",
-                                resolved_by=resolved_by.NAME,
+                                resolved_by=lookup.resolved_by,
                             )
                         else:
                             edge = make_unresolved_edge(
@@ -308,7 +313,7 @@ class JanetAnalyzer(TreeSitterAnalyzer):
         # Recursively process children
         for child in node.children:
             self._extract_edges_recursive(
-                child, path, repo_root, global_symbols, run, edges,
+                child, rel_path, resolver, run, edges,
                 functions_at,
             )
 
