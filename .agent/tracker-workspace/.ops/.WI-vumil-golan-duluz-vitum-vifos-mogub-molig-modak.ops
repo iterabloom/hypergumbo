@@ -1,0 +1,56 @@
+- op: create  # 23d3
+  at: '2026-12-01T19:49:45Z'  # 23d3
+  by: agent  # 23d3
+  actor: jgstern_agent  # 23d3
+  clock: 1  # 23d3
+  nonce: 23d3  # 23d3
+  data:  # 23d3
+    kind: work_item  # 23d3
+    title: "Census: why do calls stay unresolved? Classify a sample of unresolved calls into five categories (rule not modelled, build configuration, bounded dynamic dispatch, truly dynamic, outside the tree)"  # 23d3
+    status: todo_hard  # 23d3
+    priority: 3  # 23d3
+    parent:  # 23d3
+    tags:  # 23d3
+    - call_graph  # 23d3
+    - analysis_quality  # 23d3
+    - measurement  # 23d3
+    isbefore: []  # 23d3
+    duplicate_of: []  # 23d3
+    not_duplicate_of: []  # 23d3
+    pr_ref:  # 23d3
+    description: "PURPOSE\nFind out WHY calls stay unresolved, so effort goes where it pays. Owner request, 2026-12-01. A measurement, not a fix.\n\nTHE FIVE CATEGORIES (from a discussion with the owner; none measured)\n1. The language decides it; hypergumbo does not model the rule yet (an import form, a scope rule, processing order, a receiver type that comes from a callee's return value, overloads by argument count or type). Fix: model the rule (static).\n2. The build configuration decides it (two definitions for two platforms, a .cljc per platform, #ifdef branches). Fix: read the build system; the answer is one target per configuration (static).\n3. Dynamic dispatch with a bounded set (a call through an interface or base class). Fix: a may-call set by class hierarchy analysis, rapid type analysis or points-to (static).\n4. Truly dynamic (getattr on input, eval, reflection on runtime strings, plugins or DI chosen by config at run time, monkey-patching, dispatch by string). Not statically decidable in general; string constant propagation or reading config as data narrows some; a traced test run observes some (needs code to run).\n5. The target is outside the tree (a library). Fix: library source or stubs (the SCIP backends).\nPlus a residual: the analyzer is wrong (a refused tie that the language settles plainly).\n\nMETHOD\n- Population: every unresolved calls / instantiates edge from in-tree callers on the 51 trees of plan 1 (maps ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/arms/after3, or plan 1 PR B's after maps once it merges), plus the extra PR B trees.\n- Sample: stratified by language family (seeded), about 50 to start; the judge sees the call site and the source tree, not the edge's facts, and assigns one category (or two, when both apply) with the line that decides it.\n- Bars and the base rate before the sample is drawn (LIVE rule). Controls: a few RESOLVED calls mixed in, which must not be put in category 4.\n- Report: counts by category and language, with intervals; what each category would cost to address and which existing item or plan step already covers it (plan 2's flow-based receiver typing, WI-rutag for D arity, WI-kodag for candidate sets, the SCIP backends).\n\nNOT KNOWN\nThe mix on any tree. PR A's judge saw one corner: of the ties PR A refused, the old by-name pick was right in 14 of 42.\n\nRelated: the \"keep the candidates on an unresolved edge\" item filed with this one; WI-kodag."  # 23d3
+    fields: {}  # 23d3
+- op: update  # 6b28
+  at: '2026-12-01T19:50:01Z'  # 6b28
+  by: agent  # 6b28
+  actor: jgstern_agent  # 6b28
+  clock: 2  # 6b28
+  nonce: 6b28  # 6b28
+  set: {}  # 6b28
+  add:  # 6b28
+    not_duplicate_of: [INV-bofab-totiv-linod-janip-buzab-sukas-ramot-jazuf]  # 6b28
+- op: update  # 9ec9
+  at: '2026-12-01T19:50:01Z'  # 9ec9
+  by: agent  # 9ec9
+  actor: jgstern_agent  # 9ec9
+  clock: 3  # 9ec9
+  nonce: 9ec9  # 9ec9
+  set: {}  # 9ec9
+  add:  # 9ec9
+    not_duplicate_of: [WI-hinos-tosav-mofat-gizud-manos-vonop-jubot-kosuk]  # 9ec9
+- op: update  # 67c6
+  at: '2026-12-01T19:50:02Z'  # 67c6
+  by: agent  # 67c6
+  actor: jgstern_agent  # 67c6
+  clock: 4  # 67c6
+  nonce: 67c6  # 67c6
+  set: {}  # 67c6
+  add:  # 67c6
+    not_duplicate_of: [WI-nusil-dihag-lukup-mapar-ronag-dumoh-ritah-nirok]  # 67c6
+- op: discuss  # 4005
+  at: '2026-12-01T19:50:15Z'  # 4005
+  by: agent  # 4005
+  actor: jgstern_agent  # 4005
+  clock: 5  # 4005
+  nonce: '4005'  # 4005
+  message: "Companion item filed the same day: WI-bupaj-higad-dizaz-fosag-jujis-kunoh-momoh-masuz (keep the refused tie's candidates on the unresolved edge)."  # 4005
