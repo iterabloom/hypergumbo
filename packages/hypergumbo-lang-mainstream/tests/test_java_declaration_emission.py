@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/java.py
-"""Java declarations that emitted no symbol (WI-sikab, its emission parts).
+"""Java varargs record components and annotation types emit symbols (history: WI-sikab).
 
 - A varargs record component (``record R(int a, String... xs)``) is a
-  ``spread_parameter``, which the record-component loop skipped, so ``R.xs``,
-  a field like ``R.a``, was missing.
-- An annotation type (``@interface Ann { int v() default 1; }``) and its
-  elements emitted nothing: no arm read ``annotation_type_declaration`` or
-  ``annotation_type_element_declaration``.
+  ``spread_parameter`` node, and a field like any other component: ``R.xs``
+  beside ``R.a``.
+- An annotation type (``@interface Ann { int v() default 1; }``) is emitted
+  as an interface (``annotation_type_declaration``) and its elements
+  (``annotation_type_element_declaration``) as methods.
 
-Each test has a control: what already emitted keeps its name and stable id.
+Each test has a control: emitting these moves no other symbol's name or
+stable id.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def test_a_varargs_record_component_is_a_field(tmp_path: Path) -> None:
     assert xs.meta["decorators"][0]["name"] == "Deprecated"
     assert xs.stable_id is not None
     assert syms["S.ys"].signature == "java.util.List<String>[]"
-    # Control: the plain component is emitted as it was.
+    # Control: the plain component is a field of its own type.
     assert syms["R.a"].kind == "field"
     assert syms["R.a"].signature == "int"
 
@@ -114,10 +115,10 @@ def test_an_annotation_type_resolves_its_uses(tmp_path: Path) -> None:
 
 
 def test_what_emitted_before_keeps_its_name_and_id(tmp_path: Path) -> None:
-    """Control: a class nested in an annotation type keeps the name it had
-    (``Nested``, not ``Tag.Nested``) and so its id: renaming it is not this
-    item's and would move an existing id. A method of a plain class with an
-    element's name is untouched."""
+    """Control: a class nested in an annotation type keeps the name (and so
+    the id) it would have without it (``Nested``, not ``Tag.Nested``): the
+    annotation type is no ancestor to it. A method of a plain class with an
+    element's name has the id it has in a file with no annotation type."""
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     with_ann = _symbols(tmp_path / "a", _ANNOTATIONS)

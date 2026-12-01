@@ -23,10 +23,10 @@ This analyzer uses tree-sitter to parse Lua files and extract:
   A name's head is read through the file's requires, so
   ``local l = require "lapis"; l.Application`` records ``lapis.Application``
   and a local table that is not the module records no dotted name at all.
-  These symbols are no call targets: before them Lua had
-  no symbol for a class or an application object, so no ``base_class:`` or
-  ``constructed_from`` row (openresty.yaml's Lapis ``application`` rows)
-  could fire. Not read: ``class("X", Base)`` (the base's argument position
+  These symbols are no call targets: they give a ``base_class:`` or
+  ``constructed_from`` row (openresty.yaml's Lapis ``application`` rows) a
+  class or an application object to fire on, which a function symbol is
+  not. Not read: ``class("X", Base)`` (the base's argument position
   differs between middleclass, penlight and 30log), ``setmetatable(T,
   {__index = Base})`` (a class and an instance are the same statement),
   ``return R:extend()`` (no name), bindings inside functions, and MoonScript
@@ -145,7 +145,7 @@ def find_lua_files(repo_root: Path) -> Iterator[Path]:
 
 
 def _is_lua_tree_sitter_available_legacy() -> bool:  # pragma: no cover - replaced by TreeSitterAnalyzer
-    """Legacy availability check -- replaced by TreeSitterAnalyzer._check_grammar_available."""
+    """Unused stub: availability is checked by TreeSitterAnalyzer._check_grammar_available."""
     pass
 
 
@@ -252,11 +252,11 @@ def _extract_symbols_from_file(
     """
     symbols: list[Symbol] = []
 
-    # WI-bokab (v7): file-identity anchor for this file's symbols. ``file_path`` is
+    # File-identity anchor for this file's symbols. ``file_path`` is
     # the repo-relative path (``analyze()`` passes ``rel_path = lua_file.relative_to
     # (repo_root)``). Folded into compute_stable_id's containing slot so same-name
     # functions/methods in different files hash distinctly. Computed once per file
-    # and reused across every symbol in this file scope.
+    # and reused across every symbol in this file scope. (history: WI-bokab)
     file_stable_id = _analyzer._file_anchor(file_path)
 
     for node in iter_tree(tree.root_node):
@@ -283,7 +283,7 @@ def _extract_symbols_from_file(
                     origin_run_id=run_id,
                     signature=_extract_lua_signature(node, source),
                     # INV-fabih: a function nested in another hashes the
-                    # enclosing functions ("" at top level, unchanged).
+                    # enclosing functions ("" at top level).
                     stable_id=_analyzer.compute_stable_id(
                         node, kind=kind, name=name,
                         qualified_name=nested_qualified_name(ancestor_labels(
@@ -727,17 +727,17 @@ def _module_index(paths: list[str], root_name: str) -> dict[str, list[str]]:
 
 #: The Lua standard library, from the Lua 5.4 reference manual §6 ("Standard
 #: Libraries"), with the Lua 5.1 names LuaJIT (and so OpenResty, Kong) still
-#: provides (5.1 manual §5). Not taken from any analysed tree. Checked against
-#: both manuals (www.lua.org/manual/5.4, /5.1), luajit.org and the
-#: lua-nginx-module README on 2026-11-29; a name those pages do not carry is
-#: said so where it is listed.
+#: provides (5.1 manual §5); a name is added from that documentation, never
+#: because an analysed tree calls it. Sources: both manuals
+#: (www.lua.org/manual/5.4, /5.1), luajit.org and the lua-nginx-module
+#: README; a name those pages do not carry is said so where it is listed.
 #:
 #: Basic functions: 5.4 §6.1 and ``require`` (§6.3); 5.1 adds getfenv,
 #: setfenv, loadstring, unpack (§5.1) and module (§5.3). ``gcinfo`` is in
 #: the 5.1 manual only as deprecated (§7.2, "use collectgarbage"), so still
-#: present there: it stays. ``newproxy`` is in NEITHER manual and
-#: on no luajit.org page read: kept as a function of the 5.1 interpreter,
-#: which no documentation read here confirms.
+#: present there: it is listed. ``newproxy`` is in NEITHER manual nor on
+#: luajit.org: listed as a function of the 5.1 interpreter, which that
+#: documentation does not confirm.
 LUA_BASIC_FUNCTIONS: frozenset[str] = frozenset({
     "assert", "collectgarbage", "dofile", "error", "getmetatable", "ipairs",
     "load", "loadfile", "next", "pairs", "pcall", "print", "rawequal", "rawget",
@@ -753,8 +753,8 @@ LUA_BASIC_FUNCTIONS: frozenset[str] = frozenset({
 #: seeall, debug.getfenv / setfenv); and the names 5.1 itself kept only as
 #: renamed or deprecated behind a compatibility option (5.1 manual §7.2:
 #: string.gfind, table.getn / setn / foreach / foreachi, math.mod).
-#: ``debug.setcstacklimit`` is in neither manual as served on 2026-11-29 (the
-#: 5.4 one "revised for Lua 5.4.9"): kept, unconfirmed by any page read.
+#: ``debug.setcstacklimit`` is in neither manual: listed, unconfirmed by
+#: either.
 LUA_LIBRARY_TABLES: dict[str, frozenset[str]] = {
     "coroutine": frozenset({
         "close", "create", "isyieldable", "resume", "running", "status", "wrap", "yield",
@@ -905,12 +905,12 @@ def _library_member(path: str) -> bool:
 
 
 #: ``ImportScope.library_names_screened`` for every Lua file's table: OFF, so
-#: the single-holder name linker binds no Lua call (ADR-0064 O1, the owner's
-#: ruling of 2026-11-29). Measured on, with the screens above: 12 right, 2
-#: wrong and 1 not decidable of 15 binds read (the wrong ones methods of
-#: third-party library objects). Twelve in fifteen is a guess, and an
-#: unresolved call beats one. A stub whose name the screens hold still goes
-#: out marked ``stdlib_member_name``.
+#: the single-holder name linker binds no Lua call (ADR-0064 O1). Even behind
+#: the screens above, binding a call to the one function of the tree that
+#: holds its name is a guess -- a method of a third-party library object
+#: lands on the project's function of that name -- and an unresolved call
+#: beats a guessed one. A stub whose name the screens hold still goes out
+#: marked ``stdlib_member_name``.
 LIBRARY_NAMES_SCREENED = False
 
 
@@ -1243,9 +1243,9 @@ def _extract_edges_from_file(
         if bound is not None:
             target, by = bound
             on_a_value = on_receiver or by in (resolved_by.OWN_TYPE, resolved_by.RECEIVER_TYPE)
-            # ADR-0039 caller-valued: a bind through a require keeps the 0.85 the
-            # require-alias route gave it (a constant, not a match grade); the
-            # other binds pass a resolution_score and no confidence.
+            # ADR-0039 caller-valued: a bind through a require carries the
+            # constant confidence CONFIDENCE_REQUIRE_ALIAS (not a match grade);
+            # the other binds pass a resolution_score and no confidence.
             edges.append(Edge.create(
                 src=caller.id,
                 dst=target.id,
@@ -1278,7 +1278,7 @@ _DECLARATIONS = frozenset({"function_declaration"})
 
 #: Confidence of a call bound through a ``require``, and the grade of one bound
 #: on a constructed receiver's table (ADR-0039 ruling 6: interpolated in the
-#: ``ast_call`` band); the values the routes these replace gave them.
+#: ``ast_call`` band).
 CONFIDENCE_REQUIRE_ALIAS = 0.85
 TYPED_METHOD_GRADE = 0.90
 
@@ -1335,7 +1335,7 @@ def _report(
     * ``x:m()`` on any other receiver: ``m``, ``call_construct="method"``,
       ``stdlib_member_name`` for a name of the value-method screens.
     * ``X.f()`` / ``a.b.f()`` with no binding to a module (a global table, a
-      library, a parameter): the path as written (``ngx.say``), as before,
+      library, a parameter): the path as written (``ngx.say``), and
       ``stdlib_member_name`` for a member of a screened library table.
     * no static name (``t[k]()``, ``f()()``): the callee's text.
     """
@@ -1406,17 +1406,18 @@ def _import_scope() -> ImportScope:
     kind of module, the library's names screened, and NO binding.
 
     Every file gets one: its presence says this analyzer hands its unbound
-    calls over, and that the name step may run for them. It binds no name
+    calls over to the shared linkers (the name step is not among them:
+    ``LIBRARY_NAMES_SCREENED`` is off). It binds no name
     because Lua's export rule is what a module file RETURNS (``return M``,
     ``return {f = f}``), and the analyzer already binds a call through a
     ``require`` on that rule (``_LuaCalls``). The linkers do not model it:
-    they take "the file declares a function of that name", which on kong bound
-    ``reports.log(ctx)`` to the module's ``local function log`` while the
-    module exports ``log = function(ctx) ... end``, and ``endpoints.not_found()``
-    to a local function the module does not export; and where the module
-    declares no such name, the name step bound the one function of that name
-    anywhere in the tree (9 wrong of 10 read: ``rand.random_string()``, a field
-    the module fills by assignment). With no binding, a call through a
+    they take "the file declares a function of that name", which binds
+    ``M.log(ctx)`` to the module's ``local function log`` though the module
+    exports a different ``log = function(ctx) ... end``, or binds a call to
+    a local function the module does not export at all; and where the module
+    declares no such name (a field it fills by assignment), the name step
+    would bind the one function of that name anywhere in the tree. With no
+    binding, a call through a
     ``require`` that the analyzer could not bind stays unresolved: unresolved
     beats a guess. The stub keeps its ``qualifier``, a fact of the call.
     """

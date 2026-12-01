@@ -729,9 +729,6 @@ def gate_named_entry(hits, name, module_hint, ambiguous_names,
       and stable, so the first-declared abstention (INV-fatok) is unchanged
       among vouched rows. Hits from duck-typed callers that carry no
       ``unvouched`` attribute sort as vouched.
-
-    (Design history: ``io_boundary_f3_impl_design_06272026.md`` in the lab
-    notebook, outside the repository.)
     """
     if call_construct == "method":
         return None
@@ -1117,15 +1114,15 @@ class IoBoundaryCatalog:
     # FIRST LOOKUP (:meth:`_ensure_indices`), AND THIS OBJECT'S OWN.
     #
     # Built lazily because most catalogues are never read: ``load_catalog``
-    # constructs eleven on the way to the one it returns (the shipped file,
+    # constructs several on the way to the one it returns (the shipped file,
     # each overlay, a ``dataclasses.replace`` per restored field), and
-    # indexing in ``__post_init__`` indexed the Python catalogue's 758 rows
-    # eleven times per load, half of the load's time.
+    # indexing in ``__post_init__`` would index a large catalogue once per
+    # intermediate object on every load.
     #
     # Its own because ``dataclasses.replace`` passes every init field of the
     # old object to the new one, these dictionaries included: building in
-    # place then rebuilt the ORIGINAL's index from the copy's rows
-    # (``replace(c, primitives=[])`` left ``c.lookup`` finding nothing).
+    # place would then rebuild the ORIGINAL's index from the copy's rows
+    # (``replace(c, primitives=[])`` would leave ``c.lookup`` finding nothing).
     # ``__post_init__`` therefore gives each object fresh dictionaries.
     #
     # ``compare=False``: they say nothing ``primitives`` does not, and with
@@ -4791,8 +4788,8 @@ def named_lookup_arm(
        hands the rows to :func:`gate_named_entry` after its own narrowing.
 
     QUALIFIED FIRST, deliberately: filtering first can refuse a real primitive
-    the qualified name identifies (pretix's ``defusedcsv`` ``csv.writer`` is a
-    real csv write that the qualified arm classifies and the filter refuses).
+    the qualified name identifies (``csv.writer`` called through
+    ``defusedcsv`` is a real csv write that the qualified arm classifies and the filter refuses).
     A refusal is the silent direction: a missed row reads ``confirmed``, a
     spurious one reads ``violated``.
 
@@ -4870,7 +4867,7 @@ def declared_by_an_included_header(
 
     The C and C++ resolvers (WI-rimon) bind a free-function call by NAME to any
     same-named in-repo definition, so a vendored platform shim re-implementing
-    ``sendto`` for another OS (WAMR's sgx/nuttx shims, mruby's Win32 shim)
+    ``sendto`` for another OS (an SGX, NuttX or Win32 shim)
     would capture every ``sendto`` in the repository -- and a resolved call is
     never classified (taint's resolved-edge gate refuses a first-party symbol
     matched by name alone, rightly), so the socket I/O would vanish and
@@ -5051,8 +5048,8 @@ def normalize_module_separators(name: str) -> str:
 
     ONE HOME FOR THIS NORMALISATION (WI-ribuz, LIVE.md rule 7). Comparisons of
     module spellings fold through here, so both sides and both separators are
-    treated alike. An asymmetric fold is not cosmetic: express's own ``lib/utils``
-    would never match its own analyzed ``lib.utils``, and the repo's own module would
+    treated alike. An asymmetric fold is not cosmetic: a repository's own
+    ``lib/utils`` would never match its own analyzed ``lib.utils``, and the repo's own module would
     be reported as a third-party one whose I/O had never been examined (INV-juvul).
 
     ``::`` is folded before ``/`` deliberately — folding ``/`` first would turn a Rust
@@ -5320,7 +5317,7 @@ def _extra_component_names_a_type(parent_raw: str, extra_raw: str) -> bool:
     WHY NOT ``extra[:1].isupper()``. That encodes Go's "capitals mean types"
     in a predicate that takes no language and serves fifteen catalogues, and
     it is CONSTANT-TRUE wherever module names are capitalised (haskell, swift,
-    objc, much of elixir), where it names siblings as types: livebook's
+    objc, much of elixir), where it names siblings as types: elixir's
     ``IO.ANSI.format`` builds chardata and performs no I/O, and
     ``Req.Request.merge_options`` is struct manipulation. For a lowercase
     parent the two tests are identical, so every match the docstring of
@@ -5359,7 +5356,7 @@ def _module_matches(
     - Python: catalog has ``csv``, edge has ``mycsvlib.csv`` → no match
       (the HINT carries the extra leading components: a different owner)
     - TS: catalog has ``http``, edge has ``@/services/http`` → no match
-      (koel's own tsconfig path alias, not node's ``http``)
+      (a project's own tsconfig path alias, not node's ``http``)
     - Swift: catalog has ``Channel``, edge has ``channel`` → match
     - Swift: catalog has ``ChannelHandlerContext``, edge has ``context`` → match
     - Swift: catalog has ``NonBlockingFileIO``, edge has ``fileIO`` → match
@@ -5404,7 +5401,7 @@ def _module_matches(
     the hint carries LEADING components the row does not -- is a
     MORE-qualified owner path, and under ADR-0051's axiom (the slot names an
     owner path) that is a different owner: allowing it would make
-    ``mycsvlib.csv.writer`` stdlib ``csv.writer`` (fs_write) and koel's
+    ``mycsvlib.csv.writer`` stdlib ``csv.writer`` (fs_write) and a project's
     ``@/services/http`` node's ``http`` (net_send). Go rows are keyed by their
     full import path (``path/filepath``, ``google.golang.org/grpc``), which
     the go analyzer stamps, so arm 1 matches them without this direction.
@@ -5468,7 +5465,7 @@ def _module_matches(
     # trailing component may be a TYPE (rows keyed as import path + type,
     # INV-safig). With both sides casefolded,
     # `github.com/gin-gonic/gin.Context` would be reachable from a bare
-    # `context` — so sops's `context.String("input-type")`, a urfave/cli flag
+    # `context` — so `context.String("input-type")`, a urfave/cli flag
     # read on a PARAMETER named context, would classify as net_send. Many
     # catalogue rows carry a capitalised trailing component (python `Path`,
     # kotlin `File`, elixir `Repo`, haskell `ByteString`, rust `File`, go

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A Kotlin supertype written ``Outer.Nested`` keeps its nested name.
 
-``class OkHttpClient : Call.Factory, WebSocket.Factory`` recorded the bases
-``Call`` and ``WebSocket`` (the first identifier of each type), so the client
-"implemented" the interface ``WebSocket`` and, once Kotlin had a hierarchy
-walker, ``client.close()`` was bound to ``WebSocket.close`` (measured on
-okhttp: 4 of 26 newly resolved calls).
+``class OkHttpClient : Call.Factory, WebSocket.Factory`` has the bases
+``Call.Factory`` and ``WebSocket.Factory``. Recording only the first
+identifier of each type (``Call``, ``WebSocket``) would make the client
+"implement" the interface ``WebSocket``, and the hierarchy walker would then
+bind ``client.close()`` to ``WebSocket.close``.
 """
 from __future__ import annotations
 

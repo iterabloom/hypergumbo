@@ -820,7 +820,7 @@ class TestRubyFFIRegistry:
 
 
 # ---------------------------------------------------------------------------
-# INV-zuhub property tests: ruby_ffi cross-file collision fallback (WI-ruzin PR1)
+# INV-zuhub property tests: ruby_ffi cross-file collision fallback (history: WI-ruzin)
 # ---------------------------------------------------------------------------
 
 
@@ -971,14 +971,14 @@ class TestInvZuhubRubyFfiFallback:
 
 
 class TestRbDefineSameNamedFunctionsInTwoFiles:
-    """WI-supar: each ``rb_define_method`` keeps its own edge, to the function
-    of that name its own file defines.
+    """Each ``rb_define_method`` keeps its own edge, to the function of that
+    name its own file defines.
 
     Ruby C extensions commonly define ``static VALUE initialize(...)`` (or
-    ``run``) in every source file. The registration was resolved to the
-    lowest-id function of that name tree-wide and deduplicated by NAME, so
-    the second file's registration was dropped and the first pointed at a
-    function the registering file may not even see.
+    ``run``) in every source file. Resolving a registration to the lowest-id
+    function of that name tree-wide and deduplicating by NAME would drop the
+    second file's registration and point the first at a function the
+    registering file may not even see. (history: WI-supar)
     """
 
     @staticmethod

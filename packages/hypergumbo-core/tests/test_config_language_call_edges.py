@@ -213,7 +213,7 @@ class TestRealLanguagesStillWithhold:
     def test_the_manifest_pseudo_language_also_fails_closed(self) -> None:
         """``manifest`` is absent from the registry, so it is not exempt.
 
-        No producer mints a ``manifest`` slot any more: ``manifest_targets``
+        No producer mints a ``manifest`` slot: ``manifest_targets``
         writes its target's language there (ADR-0034). The slot stays here as
         an unregistered one: a ``manifest`` call edge that the build-target
         linker did NOT mint is not exempt, and this test says so out loud

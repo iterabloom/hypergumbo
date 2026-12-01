@@ -271,8 +271,8 @@ def test_verify_claims_missing_input(tmp_path: Path) -> None:
 
 
 def test_verify_claims_empty(tmp_path: Path, capsys) -> None:
-    """No claims in file → exit 2, bad input (WI-nidun, ruling of
-    2026-11-19): a gate pointed at an empty file must not pass."""
+    """No claims in file → exit 2, bad input: a gate pointed at an empty
+    file must not pass (WI-nidun)."""
     claims_file = tmp_path / "claims.yaml"
     claims_file.write_text("claims: []\n")
 
@@ -1582,12 +1582,12 @@ def test_a_user_supplied_zone_is_still_accepted(tmp_path: Path, capsys) -> None:
             "      functions: [doStuff]\n"
         ),
     ))
-    # ASSERTED ON THE REASON, NOT THE EXIT CODE. rc 2 covers every
-    # inconclusive cause, and this fixture exits 2 for an unrelated one
-    # (``shellscript`` has no I/O catalogue, INV-dabov). An exit code that two
-    # different mechanisms can produce cannot discriminate between them, so
-    # the vocabulary check is verified by its own absence from the error
-    # stream instead.
+    # ASSERTED ON THE REASON, NOT THE EXIT CODE. rc 4 covers every
+    # inconclusive cause, and this fixture exits 4 for an unrelated one
+    # (``shellscript`` has no taint sources and no I/O catalogue, INV-dabov).
+    # An exit code that several mechanisms can produce cannot discriminate
+    # between them, so the vocabulary check is verified by its own absence
+    # from the error stream instead.
     err = capsys.readouterr().err
     assert "unknown prohibited_sink_zone" not in err, (
         "a zone the user declared was rejected as unknown vocabulary; the "

@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Every repaired ``depends_on`` clause is an ENUMERATED producer set (WI-rasal).
+"""Every ``depends_on`` clause checked here is an ENUMERATED producer set (WI-rasal).
 
 ``depends_on`` is defined as *"passes whose output this pass reads"* — a
 statement about this tree. The easy mistake is to write *"languages where this
 concept exists"* — a statement about the world. Both readings produce a
 plausible list of language names, so the difference goes unnoticed unless
-something checks it (the falsified clauses WI-jijor's detector found were all
-this one mistake).
+something checks it (history: WI-jijor).
 
 A list copied from a registry is also only a snapshot, and the registry keeps
 moving: ``inherited-calls-linker``'s clause mirrors ``_MRO_WALKERS``, which
@@ -53,8 +52,8 @@ from hypergumbo_core.producer_coherence import FileEmits, scan_file_emits
 # Every test here runs on ONE xdist worker (smart-test and CI pass
 # --dist=loadgroup; see dist_args_for_run in scripts/smart-test). The scans
 # below read every analyzer module and are kept per process: the edge-type
-# scan alone takes 7 s, and handed out test by test it was repeated in each
-# of six workers.
+# scan alone takes seconds, and handed out test by test it would be repeated
+# in every worker.
 pytestmark = pytest.mark.xdist_group("test_depends_on_producer_sets")
 
 
@@ -97,7 +96,8 @@ def _analyzer_module_facts() -> tuple[tuple[frozenset[str], frozenset[str], tupl
 
     One parse and one walk per module, kept for the process: the scanners
     below are each called by several tests with different arguments, and
-    used to parse and walk all 119 modules on every call (2.2 s and 1.5 s).
+    parsing and walking every analyzer module on each call would dominate
+    their run time.
 
     *Data tokens* are what :func:`_pass_ids_writing` matches: every string
     constant, and every keyword-argument name except those of the stable_id
@@ -212,7 +212,7 @@ class TestTheScannerCanReturnBothAnswers:
 
     def test_edge_type_scan_ignores_the_word_outside_the_argument(self) -> None:
         """``includes`` appears in prose in most analyzers and as an
-        ``edge_type`` in seven; only the argument position counts."""
+        ``edge_type`` in only a few; only the argument position counts."""
         emitters = _pass_ids_emitting_edge_type("includes")
         assert emitters
         assert "python" not in emitters
@@ -421,12 +421,12 @@ def _flatten(clauses: Iterable[Iterable[str]]) -> set[str]:
 
 
 class TestEveryRepairedLiteralResolves:
-    """A repaired clause must not introduce a literal that names no pass.
+    """A clause must not introduce a literal that names no pass.
 
     ``_MRO_WALKERS`` is keyed on ``Symbol.language``, which includes
     ``typescript`` — a language with no pass of its own. Deriving the clause
-    from the walker keys without mapping through the registry would have
-    declared a dependency on a pass that does not exist, and
+    from the walker keys without mapping through the registry would
+    declare a dependency on a pass that does not exist, and
     ``validate_pass_name_resolution`` has no production call site to catch it.
     """
 

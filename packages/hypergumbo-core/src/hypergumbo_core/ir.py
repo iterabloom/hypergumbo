@@ -473,11 +473,11 @@ def new_execution_id() -> str:
 
     The one place a run id is minted (the spec's form for it: ``uuid:`` for a
     UUID v4, ``sha256:`` for a deterministic hash). ``AnalysisRun.create``
-    calls it, and so does every producer that builds its run by hand; each
-    used to spell the f-string again, and two spelled it differently (the
-    starlark analyzer's bare UUID, circom's constant ``skip-circom`` for its
-    grammar-unavailable run). ``test_execution_id_minting`` fails on a
-    ``uuid4()`` or a literal ``execution_id=`` anywhere else.
+    calls it, and so must every producer that builds its run by hand: a
+    producer that spells the f-string itself drifts from the form (a bare
+    UUID, or a constant string for a skipped run).
+    ``test_execution_id_minting`` fails on a ``uuid4()`` or a literal
+    ``execution_id=`` anywhere else.
     """
     return f"uuid:{uuid.uuid4()}"
 
@@ -748,9 +748,9 @@ class Symbol:
             equal (ADR-0035 §"Value labels"). Each label is derived from its
             scheme constant (``identity_schemes.value_label``). The label
             and the digest are versioned together: a scheme bump relabels
-            every value and moves the digests its change touches (stableid-v15
-            was labels only; which digests each later scheme moved is in the
-            spec's ``stable_id_scheme`` version history).
+            every value and moves the digests its change touches (which
+            digests each scheme bump moved is in the spec's
+            ``stable_id_scheme`` version history).
         shape_id: Structural *skeleton* hash — the parse subtree with
             identifiers, literals, comments, and punctuation STRIPPED
             (spec §6 ``shape_id``; compute_shape_id), so two symbols with the same
@@ -1102,8 +1102,8 @@ def format_legacy_dst(ref: ExternalRef) -> str:
 
     The name slot is colon-free (ADR-0036 Ruling 1): a ``:`` in the name
     folds to ``.``, as :func:`sanitize_id_name_segment` does in every id
-    factory; the ref keeps the name as written. A Bazel label ``//x:a:b``
-    reached here with name ``a:b`` and made a dst that is no id.
+    factory; the ref keeps the name as written. Without the fold a Bazel
+    label ``//x:a:b`` (name ``a:b``) would make a dst that is no id.
     """
     return (
         f"{ref.lang}:{ref.module_path}:0-0:"
@@ -1164,7 +1164,7 @@ class Edge:
         alternatives: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
         rank_score: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
         meta: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
-        resolved_by: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is), so the published shape is the one the mark had as a meta key; a ``meta`` dict that carries the key is refused.
+        resolved_by: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is); an in-memory ``meta`` dict that carries the key is refused.
         resolution_score: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
     """
 
@@ -1404,8 +1404,8 @@ class Edge:
         # Merge any additional metadata (e.g., channel for IPC edges)
         if self.meta is not None:
             meta.update(self.meta)
-        # The mark is a field, written inside ``meta`` as ``evidence_type``
-        # is: the JSON form is what it was while the mark was a meta key.
+        # ``resolved_by`` is a field in memory but is written inside ``meta``,
+        # as ``evidence_type`` is, so the published JSON keeps it under meta.
         if self.resolved_by is not None:
             meta[RESOLVED_BY_KEY] = self.resolved_by
 
@@ -1497,8 +1497,9 @@ def mint_edge_id(src: str, dst: str, edge_type: str, line: int) -> str:
     ADR-0036: an id derives from attributes. ``line`` is in the hash and
     ``edge_key`` is not, which is what lets two call sites of one
     relationship be distinct edges before ``deduplicate_edges`` collapses
-    them. Extracted so the merge pass's §15 fold, which rebuilds ``dst`` from
-    the stated ``ExternalRef``, re-mints by the same rule the producer used.
+    them. It is one function so the merge pass's §15 fold, which rebuilds
+    ``dst`` from the stated ``ExternalRef``, re-mints by the same rule the
+    producer used.
 
     Not every later rewrite of the four re-mints. The boundary remap
     (:func:`apply_external_id_remap`) and finalize's path relativize rewrite
@@ -2194,9 +2195,8 @@ def target_module_slot(dst: str, dst_ref: Any = None) -> str:
     ``dst_ref`` is the edge's own structured target (ADR-0037), an
     :class:`ExternalRef` or its serialized dict; the dst id's path slot
     (:func:`symbol_path_slot`) answers only when the ref is absent or states
-    no module. The two agreed on every edge measured before ruling C4 (42
-    maps, about 230,000 edges with a ref, 2026-11-29), so preferring the ref
-    moves no answer there.
+    no module. Outside the C / C++ call case below the two name the same
+    module, so preferring the ref changes no answer there.
 
     They part on purpose for a C / C++ call (INV-mujov, ruling C4): the
     external node is keyed by (language, name), so its id says ``external``,
@@ -2436,8 +2436,9 @@ def create_boundary_nodes(
             if isinstance(callee, str) and callee:
                 dangling_callee_names.setdefault(edge.dst, callee)
 
-    # An empty endpoint names nothing: no node is minted for it (WI-sagur; it
-    # used to mint ``:<unknown>:0-0::external_symbol``, empty language and name).
+    # An empty endpoint names nothing: no node is minted for it. Minting one
+    # would yield ``:<unknown>:0-0::external_symbol``, with empty language and
+    # name (history: WI-sagur).
     dangling_ids.discard("")
     if not dangling_ids:
         return [], {}
@@ -2637,12 +2638,10 @@ def apply_external_id_remap(
 
     A C / C++ CALL FOLDS ONLY INTO ONE THAT STATED THE SAME MODULE (INV-mujov,
     ruling C4). Its external node is keyed by (language, name), so
-    ``close(fd)`` under ``<unistd.h>`` and ``msg.close()`` from one caller now
+    ``close(fd)`` under ``<unistd.h>`` and ``msg.close()`` from one caller
     reach one node; folded, one site's headers, ``call_construct`` and
     ``superseded_by`` would stand for both, by encounter order. They stay two
-    edges, each with its own ``dst_ref``, as they were on two nodes, and share
-    one ``edge_key``. Measured on 2026-11-29: 6 such pairs on libzmq, 111 on
-    binaryen ``src``, 2 on zstd, 159 on rocksdb ``db``.
+    edges, each with its own ``dst_ref``, and share one ``edge_key``.
 
     Mutates edges in place. Returns the surviving edge list (subset of
     input).

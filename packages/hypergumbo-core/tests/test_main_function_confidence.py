@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Detection confidence of a convention ``main``, per language.
 
-Until 2026-11-19 every ``main_function`` match carried 0.80, a value chosen as
-"lower than framework patterns", that is, for ranking. ADR-0039 ruling 1 makes
-``confidence`` detection reliability only, so the owner had it re-derived from
-detection evidence: a census of how often a match is really a program start,
-per language (``entrypoints.MAIN_FUNCTION_CONFIDENCE`` says what was counted).
-These tests assert that detection reads that table and what must stay true of
-any value in it.
+ADR-0039 ruling 1 makes ``confidence`` detection reliability only, so a
+``main_function`` match carries a per-language value derived from detection
+evidence -- how often a match is really a program start
+(``entrypoints.MAIN_FUNCTION_CONFIDENCE`` says what was counted) -- and never
+a ranking choice such as "lower than framework patterns". These tests assert
+that detection reads that table and what must stay true of any value in it.
 """
 
 from __future__ import annotations
@@ -79,8 +78,8 @@ def test_every_value_keeps_a_main_over_the_floor() -> None:
 
 def test_python_main_that_is_a_click_command_stays_a_command() -> None:
     """One entry per symbol keeps the most confident detection: a Python
-    ``main`` (0.90) decorated as a click command (0.95) is still filed as the
-    command, as it was at 0.80."""
+    ``main`` (0.90) decorated as a click command (0.95) is filed as the
+    command."""
     sym = _main("python", concepts=[{"concept": "main_function"},
                                     {"concept": "command", "framework": "click"}])
     [ep] = detect_entrypoint_candidates([sym], [])

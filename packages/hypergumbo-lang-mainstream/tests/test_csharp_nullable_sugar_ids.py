@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py
-"""WI-zagon part 2 for C# (owner decision C5, scheme v21): ``int?`` is the
-canonical spelling of a nullable value type.
+"""C#: ``int?`` is the canonical spelling of a nullable value type.
 
 ``int?``, ``Nullable<int>`` (under ``using System;``) and
-``System.Nullable<int>`` are one type, but hashed three ways
-(028ab7dc33d13f28 / b21a22b3bb6f932c / 098b5ed74dc34244 on the packet
-reader's fixture). The long forms are now hashed as the sugar ``T?``, at any
-depth and in every place C# hashes a type; ``int?`` hashes as it did.
-A bare ``Nullable<...>`` is ``System.Nullable`` only under ``using System;``
-in a file that neither declares nor aliases a ``Nullable`` of its own.
+``System.Nullable<int>`` are one type; hashed as written, they would give
+one declaration three ids. The long forms are hashed as the sugar ``T?``, at
+any depth and in every place C# hashes a type, and ``int?`` itself is hashed
+as written. A bare ``Nullable<...>`` is ``System.Nullable`` only under
+``using System;`` in a file that neither declares nor aliases a ``Nullable``
+of its own (history: WI-zagon, owner decision C5).
 """
 
 from pathlib import Path
@@ -47,9 +46,9 @@ def test_the_long_forms_hash_as_the_sugar(tmp_path: Path) -> None:
 
 
 def test_the_sugar_keeps_its_value(tmp_path: Path) -> None:
-    """Control: ``int?`` hashes what scheme v20 gave it (the packet reader's
-    value for ``void F(int? x)`` in ``class C``, computed on the base
-    commit)."""
+    """Control: folding the long forms into the sugar does not move the
+    sugar's own id: ``void F(int? x)`` in ``class C`` keeps its pinned
+    value."""
     ids = _ids(tmp_path, "using System;\nclass C { void F(int? x) { } }\n")
     assert ids[("C.F", 2)].split(":", 1)[1] == "028ab7dc33d13f28"
 

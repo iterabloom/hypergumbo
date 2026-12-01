@@ -3,34 +3,34 @@
 hash them.
 
 The signature text of a function or method is normalized and hashed into the
-typed ``stable_id``; so is the declared type of a field. Three renderers lost
-types:
+typed ``stable_id``; so is the declared type of a field. Each is the WHOLE
+type, in three places a shortcut loses part of it:
 
-- the return type was the first ``type_identifier`` child of the
-  ``function_signature``, so type arguments (``List<int>`` -> ``List``), a
-  ``?`` (``int?`` -> ``int``), a library prefix's type (``p.Foo`` -> ``p``)
-  and a whole function type, record type or bare ``Function`` were dropped;
-- a field's type was its value list's preceding named sibling when that was
-  a ``type_identifier``, so ``List<String>``, ``int?``, ``void Function()``,
-  ``(int, int)`` and a type followed by a comment hashed the empty text;
-- the parameters were written as their source text, but the types-first
-  normalization they go through (shared with Java, C# and Groovy, unchanged
-  here) keeps what follows the last dot of the type's head, so a dot inside a
-  function or record type (``int Function(p.A) g`` -> ``A)``) or behind a
-  modifier or a group bracket (``{required p.Foo? q}`` -> ``Foo?``) took the
-  rest of the type with it; and an old-style function-typed parameter whose
-  last word is not its name alone (``int g()``, ``int g(int)``,
-  ``int g(int a)?``) hashed as ``int``, ``int`` and ``int g(int``.
+- a return type is not the first ``type_identifier`` child of the
+  ``function_signature``: that drops type arguments (``List<int>`` ->
+  ``List``), a ``?`` (``int?`` -> ``int``), a library prefix's type
+  (``p.Foo`` -> ``p``) and a whole function type, record type or bare
+  ``Function``;
+- a field's type is not its value list's preceding ``type_identifier``
+  sibling: that hashes the empty text for ``List<String>``, ``int?``,
+  ``void Function()``, ``(int, int)`` and a type followed by a comment;
+- the parameters' hashed text is read from the syntax tree one parameter at
+  a time (``_dart_hashed_signature``; every parameter name left out and
+  every group closed, see ``test_dart_hashed_signature_types_only.py``),
+  with the Dart rules applied to each parameter's text. The types-first
+  normalization shared with Java, C# and Groovy keeps what follows the last
+  dot of the type's head, so applied to the whole source text a dot inside
+  a function or record type (``int Function(p.A) g`` -> ``A)``) or behind a
+  modifier or a group bracket (``{required p.Foo? q}`` -> ``Foo?``) takes
+  the rest of the type with it, and an old-style function-typed parameter
+  whose last word is not its name alone (``int g()``, ``int g(int)``,
+  ``int g(int a)?``) hashes as ``int``, ``int`` and ``int g(int``.
 
-The hashed text is now read from the syntax tree one parameter at a time
-(``_dart_hashed_signature``; every parameter name left out and every group
-closed, see ``test_dart_hashed_signature_types_only``); the Dart rules for
-these holes are applied to each parameter's text.
-
-Each test below fills one hole: two declarations that differ only inside it
-get two stable ids, and the rendered text contains the type. The last tests
-pin the hashed text and the id of declarations that had no hole: they hash
-as before.
+Each "former hole" test takes two declarations that differ only inside one
+of these forms: they get two stable ids, and the rendered text contains the
+type. The last tests pin the hashed text and the id of declarations outside
+them, whose hashed text is what the shared rule makes of the displayed
+signature.
 """
 
 from __future__ import annotations
@@ -89,8 +89,8 @@ def _pair(tmp_path: Path, first: str, second: str, name: str) -> tuple[Symbol, S
 
 
 # (symbol name, first declaration, second declaration, text the first's
-# signature must contain): a return type of a node kind the renderer had no
-# branch for, or that it cut.
+# signature must contain): a return type that is more than one bare
+# ``type_identifier``.
 RETURNS = [
     ("f", "List<int> f() => [];", "List<String> f() => [];", "() List<int>"),
     ("f", "int? f() => null;", "int f() => 1;", "() int?"),
@@ -125,8 +125,8 @@ def test_a_return_type_in_a_former_hole_is_written_and_hashed(
     assert a.stable_id != b.stable_id
 
 
-# A parameter whose type the shared normalization cut: (first declaration,
-# second declaration, the first's hashed text).
+# A parameter whose type the shared normalization alone would cut: (first
+# declaration, second declaration, the first's hashed text).
 PARAMETERS = [
     # A dot inside a function type or a record type.
     ("void f(int Function(p.A) g) {}", "void f(int Function(p.B) g) {}",
@@ -143,7 +143,7 @@ PARAMETERS = [
     ("void f({required p.Foo x}) {}", "void f({p.Foo x}) {}", "({x:required Foo})"),
     ("void f(int a, {required covariant p.Foo x}) {}", "void f(int a, {p.Foo x}) {}",
      "(int,{x:required covariant Foo})"),
-    # A default value is not hashed (WI-doboh; it hashed ``{Foo x =``).
+    # A default value is not hashed (history: WI-doboh).
     ("void f({p.Foo x = const p.Foo()}) {}", "void f({covariant p.Foo x = const p.Foo()}) {}",
      "({x:Foo})"),
     # An old-style function-typed parameter whose last word is not its name:
@@ -167,8 +167,9 @@ def test_a_parameter_in_a_former_hole_is_hashed(
     assert a.stable_id != b.stable_id
 
 
-# A field type of a node kind the renderer had no branch for: (first
-# declaration, second declaration, the first's displayed type).
+# A field type that is more than one bare ``type_identifier``, or is
+# followed by a comment: (first declaration, second declaration, the first's
+# displayed type).
 FIELDS = [
     ("List<int> x = [];", "List<String> x = [];", "List<int>"),
     ("int? x;", "int x = 0;", "int?"),
@@ -253,7 +254,7 @@ def test_a_type_named_like_a_modifier_is_still_a_type() -> None:
     assert _hashed("void f(int g(), final x) {}") == "(int Function(),final)"
 
 
-# Hashed texts of the forms that gained a rendering.
+# Hashed texts of those forms, alone and combined.
 FILLED = {
     "List<int> f() => [];": "()List<int>",
     "p.Foo<q.Bar>? f() => null;": "()Foo<q.Bar>?",
@@ -279,7 +280,7 @@ def test_the_hashed_text_of_a_filled_form(decl: str, hashed: str) -> None:
 # type naming a parameter: the hashed text is exactly what the shared rule
 # makes of the displayed signature (parameter names dropped, a library
 # prefix stripped from a type's head, ``void`` omitted, generic arguments as
-# written), so their ids did not move.
+# written).
 UNCHANGED = [
     "int f(int a, int b) => a;",
     "void f(String name) {}",
@@ -318,54 +319,36 @@ class Widget {
 }
 """
 
-# Stable ids of the hole-free declarations above, taken from the analyzer
-# before the holes were filled (dev 3da1f85b37, file ``clean.dart`` at the
-# root of the analysed tree), except where a comment says an id moved.
-# WI-kumoh (stable-id v16): layout is not hashed; a text is hashed in one
-# canonical spacing, the one most texts already had. named, fnTyped and
-# fragment were spelled otherwise: the hashed text left a named group's
-# ``{`` open, so its commas read as a type's (canonical ``, ``) and the ``{``
-# took a space after it (``({ required int, int, List<int>?)Foo``). Each was:
-# named 1bb432604e33ccde, fnTyped 5b29217af303859d, fragment 5f06492ec22f4a50.
+# Stable ids of the declarations above (file ``clean.dart`` at the root of
+# the analysed tree). Layout is not hashed: a text is hashed in one
+# canonical spacing (WI-kumoh). A comment on an entry gives the text it
+# hashes where that is not plain; a pin that fails means that text or the
+# id scheme changed.
 PINNED = {
     ("function", "add"): f"{STABLE_ID_PREFIX}b25ded629f362a02",
-    # Moved in stable-id v17 (WI-palus): a type name is hashed through the
-    # file's imports, so ``Map<String, p.Bar>`` under ``import ... as p`` hashes
-    # ``Map<String, import("package:x/x.dart").Bar>`` (was 39de927c48988b68).
+    # A type name is hashed through the file's imports (WI-palus), so
+    # ``Map<String, p.Bar>`` under ``import ... as p`` hashes
+    # ``Map<String, import("package:x/x.dart").Bar>``.
     ("function", "dyn"): f"{STABLE_ID_PREFIX}257ad0e35b6c05cc",
-    # Moved by WI-doboh: a default value is not hashed, so ``[int c = 1]``
-    # no longer hashes ``[int c =`` (opt was 3df1e40f64b5cae0) and ``{int b =
-    # 2}`` no longer hashes ``int b`` (named was 724b4ce75e477e92).
-    # Moved again in stable-id v16 because the text is types only with every
-    # group closed (read from the tree): opt hashed ``[int c, String?`` (the
-    # name ``c`` kept, the ``]`` lost; was 6b61da94e22d753c), now
-    # ``(covariant int,final int,[int,String?])``; named left its ``{`` open
-    # (was cc03281d65f04681), now ``({required int,int,List<int>?})Foo``.
+    # Types only, every group closed, a default value not hashed (WI-doboh):
+    # ``(covariant int,final int,[int,String?])``.
     ("function", "opt"): f"{STABLE_ID_PREFIX}7959670ad49551cd",
-    # Moved in stable-id v17: a named parameter's name is hashed (callers
-    # write it), ``({a:required int,b:int,c:List<int>?})Foo`` (was
-    # bda2449bb1d7dc6a).
+    # A named parameter's name is hashed (callers write it), a default value
+    # is not: ``({a:required int,b:int,c:List<int>?})Foo``.
     ("function", "named"): f"{STABLE_ID_PREFIX}d14b7f82c9c8e6ef",
-    # ``int g(int a)`` hashed whole, its names included (was 2efe8e614ed4e81c);
-    # now the type it declares, ``int Function(int)``.
+    # ``int g(int a)`` hashes as the type it declares, ``int Function(int)``.
     ("function", "fnTyped"): f"{STABLE_ID_PREFIX}eef1a4bbc5fa8286",
-    # Moved three times in stable-id v16: by the shared FQN strip fix (the
-    # renderer's default-value fragment closed the parameter list early, and
-    # v15's strip cut the rest at its last dot, dropping ``Foo f``: was
-    # 788a1f68d49853d8, then 520d66bf5aa2d402), by WI-doboh (each default
-    # is written ``...`` whole and not hashed: was 5c870688c98590d7, the text
-    # ``({Size,Foo)``), and by the closed group: ``({Size,Foo})``. Moved in
-    # stable-id v17 by the hashed named-parameter names: ``({s:Size,f:Foo})``
-    # (was 828190b178b8920f).
+    # Each default is left out whole, dots and parentheses inside it
+    # included (WI-doboh), the group closed and the named-parameter names
+    # hashed: ``({s:Size,f:Foo})``.
     ("function", "fragment"): f"{STABLE_ID_PREFIX}5a5bebd70a4635af",
     ("function", "commented"): f"{STABLE_ID_PREFIX}a980655d150d1db1",
     ("field", "Widget.count"): f"{STABLE_ID_PREFIX}b9ad19582563bf1f",
     ("field", "Widget.foo"): f"{STABLE_ID_PREFIX}52b2647c5aac5b99",
     ("field", "Widget.untyped"): f"{STABLE_ID_PREFIX}67b1c3afbda56fb7",
     ("field", "Widget.lateInt"): f"{STABLE_ID_PREFIX}fcfa601122856289",
-    # WI-doboh: ``[bool flag = false]`` no longer hashes ``[bool flag =``
-    # (was eec19e02b0716d60); the closed group: ``(Widget,[bool])Widget``
-    # (was 9bfc0a5c64dd995c, ``(Widget,[bool)Widget``).
+    # ``[bool flag = false]`` hashes as ``[bool]``, its default left out and
+    # its group closed (WI-doboh): ``(Widget,[bool])Widget``.
     ("method", "Widget.build"): f"{STABLE_ID_PREFIX}c2eb434db07b79eb",
     ("method", "Widget.pick"): f"{STABLE_ID_PREFIX}f9b79352893d5d48",
 }
@@ -396,7 +379,7 @@ RETURN_TYPE_NAMES = {
 def test_the_receiver_typing_reads_the_head_of_a_whole_return_type(
     signature: str, name: str | None,
 ) -> None:
-    """The return type a chained call types its receiver by is the one the
-    first-``type_identifier`` renderer gave: the head of a generic, without
-    its ``?``; a function type, a record type and a prefixed type give none."""
+    """The return type a chained call types its receiver by is the head of
+    the written return type: a generic's head, without its ``?``; a function
+    type, a record type and a prefixed type give none."""
     assert _extract_dart_return_type_name(signature) == name

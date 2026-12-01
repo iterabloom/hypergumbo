@@ -3,12 +3,12 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/sketch.py
 """One rule for which README text can be the project's description.
 
-The sketch's first line used to end with a README callout and its marker
-(``... understand a codebase. > Requires Python 3.10+.``) whenever the
-embedding extractor ran, because the rule that skips a callout lived in the
-heuristic extractor only. Both now read the README through
-``readme_prose.description_lines``; these tests hold each extractor to it on
-the same fixtures, and hold the rule itself per README format.
+The heuristic and the embedding extractor both read the README through
+``readme_prose.description_lines``. A callout-skipping rule kept in one
+extractor only lets the other end the sketch's first line with a README
+callout and its marker (``... understand a codebase. > Requires Python
+3.10+.``). These tests hold each extractor to the shared rule on the same
+fixtures, and hold the rule itself per README format.
 """
 
 from __future__ import annotations
@@ -68,7 +68,8 @@ def _heuristic(tmp_path: Path, text: str, name: str = "README.md") -> str:
 
 
 def test_both_extractors_drop_a_callout_that_follows_the_description(tmp_path: Path) -> None:
-    """The filed defect, on each path. Reach first: the description is there."""
+    """A callout after the description is dropped, on each path. Reach
+    first: the description is there."""
     assert _heuristic(tmp_path, CALLOUT_AFTER_PROSE) == DESCRIPTION
     candidates = _candidates(CALLOUT_AFTER_PROSE)
     assert DESCRIPTION in candidates
@@ -185,7 +186,7 @@ def test_plain_inline(raw: str, plain: str) -> None:
 
 
 def test_this_repositorys_readme_gives_one_description_on_both_paths() -> None:
-    """The live file the defect was seen on."""
+    """This repository's README, whose callout follows its description."""
     readme = Path(__file__).resolve().parents[3] / "README.md"
     heuristic = sketch._extract_readme_description_heuristic(readme, 300)
     assert heuristic is not None and heuristic.endswith("understand a codebase.")

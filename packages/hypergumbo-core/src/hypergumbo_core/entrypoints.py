@@ -96,11 +96,11 @@ Connectivity Boost (concept-based only):
   out-degree, then path, start line, name and symbol id: a total order, so
   neither detection order nor the hash seed decides it (``_rank_order``).
   An entry without a numeric `confidence` raises (``_detection_confidence``)
-  instead of sorting as 0 or 1. Ruling 3 of ADR-0039 froze the score
-  formula, not this order. Confidence was the first tie key until the owner
-  ruling of 2026-11-19: it measures how sure detection is, and with it
-  first every convention main sorted after every framework route among
-  the entries saturated at 1.0. The route-label dedup chooses by this same
+  instead of sorting as 0 or 1. Ruling 3 of ADR-0039 fixes the score
+  formula, not this order. Confidence is not the first tie key: it
+  measures how sure detection is, and with it first every convention main
+  would sort after every framework route among the entries saturated at
+  1.0 (history: WI-fupap). The route-label dedup chooses by this same
   order; the connectivity fallback has its own (out-degree, then the same
   path, start line, name and symbol id).
 - CONNECTIVITY_BASED fallback entrypoints skip the boost to avoid
@@ -186,11 +186,11 @@ Post-Processing Filters (INV-mahap):
 - Where a cut (a kind's quota, the cap, the fill) falls inside a group of
   EQUAL rank_score, ``take_dealing_ties`` deals that group's slots
   round-robin across source files: every file with a tied entry gets one
-  before any file gets a second. A cut by rank order alone gave every tied
-  slot to the files whose entries sorted first, so a minority-language
-  service (an Express ``/scan`` beside eighty saturated Flask routes) lost
-  all of them: its routes reach 1.0 too, and language weight sorted them
-  last. Raising the ceiling would not help, because the connectivity boost
+  before any file gets a second. A cut by rank order alone would give every
+  tied slot to the files whose entries sort first, so a minority-language
+  service (an Express ``/scan`` beside eighty saturated Flask routes) would
+  lose all of them: its routes reach 1.0 too, and language weight sorts
+  them last. Raising the ceiling would not help, because the connectivity boost
   is halved for a minority language. An entry of a lower score than the
   group is still cut: a route that stops at 0.99 does not join a group at
   1.0.
@@ -272,7 +272,8 @@ BASE_ENTRYPOINT_CAP: int = 50
 # Prevents pathological output for repos with 100K+ symbols.
 MAX_ENTRYPOINT_CAP: int = 500
 
-# Legacy alias for backwards compatibility with tests importing this name.
+# Alias of BASE_ENTRYPOINT_CAP for importers of the older name (nothing in
+# this repository imports it).
 MAX_ENTRYPOINT_COUNT: int = BASE_ENTRYPOINT_CAP
 
 
@@ -315,7 +316,7 @@ REQUEST_INGRESS_KINDS: frozenset[str] = frozenset(
 
 
 #: The entrypoint kinds that START A PROGRAM: the program-start role of the
-#: entrypoint-kind registry. Ruled closed on 2026-11-21 (audit 0027): the
+#: entrypoint-kind registry, a closed set (audit 0027): the
 #: package's declared executables (``package_executable``), the convention
 #: ``main`` (and a framework type the runtime starts as the program, such as
 #: an IOApp: the ``entrypoint`` concept), a module ``__main__`` guard and
@@ -327,19 +328,17 @@ REQUEST_INGRESS_KINDS: frozenset[str] = frozenset(
 #: 2x boost and picks the repository's own Go binary among them; the
 #: INV-hosuh dedup groups them by file. A CLI framework's parse call
 #: (argparse, fire, kong, OptionParser) is not detected: it is a call, and
-#: the YAML rows that named it were ``decorator:`` rows, which match
-#: decorator syntax only (audit 0027).
+#: a YAML ``decorator:`` row matches decorator syntax only.
 PROGRAM_START_KINDS: frozenset[EntrypointKind] = kinds_with_role(ROLE_PROGRAM_START)
 
 
 #: The entrypoint kinds whose production entries say a language HOSTS AN
 #: APPLICATION, so the library-export demotion demotes that language's
 #: exports: the roles in ``entrypoint_kinds.APPLICATION_ROLES`` (program
-#: start, command, hosted application, request ingress, scheduled). Until the
-#: registry this was a hand-written ``_SEMANTIC_KINDS`` set inside
-#: :func:`detect_entrypoint_candidates`, which had left out ``main_guard``
-#: when WI-tuvun split it from ``main_function``, and middleware and error
-#: handlers.
+#: start, command, hosted application, request ingress, scheduled). Read from
+#: the registry's roles, not listed by hand, so a new kind of one of those
+#: roles (as ``main_guard``, middleware and error handlers are) counts
+#: without an edit here.
 APPLICATION_KINDS: frozenset[EntrypointKind] = kinds_with_role(*APPLICATION_ROLES)
 
 
@@ -354,8 +353,8 @@ def entry_kind_tie_rank(ep: "Entrypoint") -> int:
        exports, scripts found by their shape.
 
     Read from the entry's kind alone (``entrypoint_kinds.kind_tie_rank``),
-    never from its name, label or ``evidence_type``. Owner ruling 2026-11-19
-    (ADR-0039, ruling 3 as amended): the order among ties is by what the
+    never from its name, label or ``evidence_type``. Per ADR-0039 (ruling
+    3 as amended), the order among ties is by what the
     entry IS; detection ``confidence`` measures how sure detection is and
     orders only after this.
     """
@@ -544,47 +543,38 @@ def _pick_best_bootstrap_framework(concepts: list[dict]) -> str:
 
 #: Detection confidence of a ``main_function`` match, per language: how
 #: often a match is really where a program starts. main-functions.yaml
-#: matches by name, symbol kind and language only, so what it can get wrong
-#: is the rest of the language's rule. Measured 2026-11-19 on the local
-#: corpora (358 repositories) by reading the source of every definition the
-#: pattern matches; a share of right matches, counting as wrong every match
-#: not shown to be right, is mapped DOWN to the tier grid (0.95, 0.90, ...,
-#: 0.50) and capped at 0.95, since 0.99 is for a declaration:
+#: matches by name, symbol kind and language only (Go and Haskell also by
+#: package or module), so what it can get wrong is the rest of the
+#: language's rule. Each value comes from a census that read the source of
+#: every definition the pattern matches on the local corpora: the share of
+#: right matches, counting as wrong every match not shown to be right,
+#: mapped DOWN to the tier grid (0.95, 0.90, ..., 0.50) and capped at 0.95,
+#: since 0.99 is for a declaration (counts: WI-fupap). What a right match
+#: is, per language:
 #:
-#: - c 4580 of 4608 right, cpp 3175 of 3255: a file-scope ``main`` is the
-#:   hosted program's start (the 10 flagged rows sampled were code inside
-#:   string literals or comments, or a ``main`` indented under ``#if``).
-#: - csharp 61 of 61: ``static Main``.
-#: - go 1105 of 1146: right when the file is ``package main``. The pattern
-#:   checks that since 2026-11-22 (the 41 others, ``func main(cmd, args)``
-#:   cobra callbacks in library packages and vendored tools whose package
-#:   was renamed, no longer match), and the value is at the cap already.
-#: - java 1932 of 1961: ``static main(String[])`` (and JEP 512 instance
-#:   mains); wrong for builder or CLI-framework methods named ``main``.
-#: - kotlin 102 of 102 (a top-level ``fun main``; matches inside the string
-#:   literals of detekt's rule specs are not symbols and are not counted).
-#: - scala 2683 of 2733: ``def main(args: Array[String])``.
-#: - rust 1333 of 1380: ``fn main`` at the root of a binary crate, a
-#:   compile-test program, a meson case or a cargo script; wrong in a
-#:   library module.
-#: - python 1918 of 2075: 0.90. Python does not make the name special: right
-#:   when the module calls it under the ``__main__`` guard or a manifest
-#:   names it; wrong for helpers and FastAPI route handlers named ``main``.
-#: - haskell 418 of 459 in the text census, the others being ``main`` in a
-#:   module other than ``Main``. The pattern checks the module since
-#:   2026-11-22: on those 459 files the analyzer emits 457 ``main`` symbols,
-#:   414 in module ``Main`` and 43 in another module, and the row keeps the
-#:   414: 0.95.
+#: - c, cpp: a file-scope ``main`` is the hosted program's start; the wrong
+#:   matches are code inside string literals or comments, or a ``main``
+#:   indented under ``#if``.
+#: - csharp: ``static Main``.
+#: - go: a ``main`` in ``package main``, which the pattern requires, so a
+#:   ``func main(cmd, args)`` cobra callback in a library package or a
+#:   vendored tool renamed into one does not match.
+#: - java: ``static main(String[])`` (and JEP 512 instance mains); wrong for
+#:   builder or CLI-framework methods named ``main``.
+#: - kotlin: a top-level ``fun main``.
+#: - scala: ``def main(args: Array[String])``.
+#: - rust: ``fn main`` at the root of a binary crate, a compile-test program,
+#:   a meson case or a cargo script; wrong in a library module.
+#: - python, 0.90: the language does not make the name special: right when
+#:   the module calls it under the ``__main__`` guard or a manifest names
+#:   it; wrong for helpers and FastAPI route handlers named ``main``.
+#: - haskell: a ``main`` in module ``Main``, which the pattern requires.
 #:
-#: A language not listed was not measured and keeps
-#: :data:`MAIN_FUNCTION_UNMEASURED_CONFIDENCE` (swift: no top-level ``func
-#: main`` in 2,898 files; dart and zig: too few files). Erlang is one of
-#: them. It was listed at 0.50 from a text census of ``main`` and ``start``
-#: definitions (9 of 360 right), but the analyzer names a function
-#: ``name/arity``, so the pattern those numbers described matched nothing.
-#: The pattern is ``main/1`` now, and the census repositories hold seven
-#: such definitions in files the analyzer reads (six of them escript
-#: entries): too few to set a value.
+#: A language not listed has no census value and keeps
+#: :data:`MAIN_FUNCTION_UNMEASURED_CONFIDENCE`: swift (the corpora hold no
+#: top-level ``func main``), dart and zig (too few files), and erlang, whose
+#: pattern is ``main/1`` (the analyzer names a function ``name/arity``) and
+#: matches too few definitions in the corpora to set a value.
 MAIN_FUNCTION_CONFIDENCE: Mapping[str, float] = {
     "c": 0.95,
     "cpp": 0.95,
@@ -598,10 +588,10 @@ MAIN_FUNCTION_CONFIDENCE: Mapping[str, float] = {
     "haskell": 0.95,
 }
 
-#: A ``main_function`` match in a language the census did not measure. The
-#: value is the one every language had before 2026-11-19; it was set as
-#: "lower than framework patterns", a ranking reason, and stays only because
-#: no evidence replaces it.
+#: A ``main_function`` match in a language the census did not measure. Not a
+#: measured detection rate: 0.80 places a main below the framework patterns,
+#: a ranking reason, and stays only until a census of the language
+#: replaces it.
 MAIN_FUNCTION_UNMEASURED_CONFIDENCE: float = 0.80
 
 
@@ -640,7 +630,7 @@ _MAIN_GUARD_LABELS: Mapping[str, str] = {
 def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
     """Detect entrypoints from semantic concept metadata.
 
-    ADR-3aaa introduces semantic entry detection: the FRAMEWORK_PATTERNS phase
+    Semantic entry detection (ADR-3aaa): the FRAMEWORK_PATTERNS phase
     enriches symbols with concept metadata (meta.concepts) based on YAML pattern
     matching. This function checks for entrypoint-worthy concepts and maps them
     to EntrypointKind values.
@@ -1028,12 +1018,13 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 added_kinds.add(EntrypointKind.CLI_COMMAND)
 
             # A package's declared executables -> PACKAGE_EXECUTABLE (a
-            # program start, ruled 2026-11-21; highest confidence).
+            # program start; highest confidence).
             # npm_bin: package.json "bin" entries
             # cargo_binary: Cargo.toml [[bin]] entries
             # pyproject_script: pyproject.toml [project.scripts] entries
-            # Until SCHEMA_VERSION 0.22.0 these were CLI_COMMAND, the kind of
-            # a framework subcommand, told apart only by evidence_type.
+            # Not CLI_COMMAND, which is a framework subcommand's kind: the
+            # kind itself says the manifest declared it (history: SCHEMA_VERSION
+            # 0.22.0).
             elif concept_type in ("npm_bin", "cargo_binary", "pyproject_script"):
                 if EntrypointKind.PACKAGE_EXECUTABLE in added_kinds:
                     continue
@@ -1200,8 +1191,9 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 ))
                 added_kinds.add(EntrypointKind.HTML_ENTRY)
 
-            # Python main guard concept -> MAIN_GUARD (WI-tuvun)
-            # Structural entrypoint: `if __name__ == "__main__":` pattern.
+            # Main guard concept -> MAIN_GUARD (WI-tuvun)
+            # Structural entrypoint: Python's `if __name__ == "__main__":`
+            # or Babashka's `babashka.file` check (_MAIN_GUARD_LABELS).
             # Distinct from MAIN_FUNCTION: the guard marks a FILE node
             # (module-as-script), not a callable. When this symbol already
             # emitted a MAIN_FUNCTION (a named main() on the same symbol), the
@@ -1396,13 +1388,12 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
             # app.once) and by the rows of a framework type the runtime
             # starts as the program: http4s.yaml (IOApp, IOApp.Simple),
             # zio.yaml (ZIOApp, ZIOAppDefault), swiftui.yaml (App and the two
-            # app delegates). Until audit 0027 those rows emitted
-            # ``application``, which now means a hosted application object.
-            # Verilog's top module moved to ``top_module``. The cli.yaml
-            # (fire.Fire, argparse.ArgumentParser), cli-go.yaml (kong.Parse),
-            # cli-ruby.yaml (OptionParser) and akka-http.yaml
-            # (Http().newServerAt) rows keyed those calls on ``decorator:``,
-            # never fired, and were deleted (audit 0027).
+            # app delegates). A hosted application object is
+            # ``application`` and Verilog's top module is ``top_module``
+            # (both HOSTED_APPLICATION, below). A CLI parse call or a server
+            # start call (fire.Fire, argparse.ArgumentParser, kong.Parse,
+            # OptionParser, Http().newServerAt) emits no concept: a call
+            # cannot be matched by a ``decorator:`` row (history: audit 0027).
             elif concept_type == "entrypoint":
                 # Map to framework-specific kind when possible
                 fw_lower = framework.lower() if framework else ""
@@ -1494,8 +1485,8 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 ))
                 added_kinds.add(EntrypointKind.ELECTRON_PRELOAD)
 
-            # A hosted application -> HOSTED_APPLICATION (audit 0027, ruled
-            # 2026-11-21). ``application``: an application object a server
+            # A hosted application -> HOSTED_APPLICATION (audit 0027).
+            # ``application``: an application object a server
             # or runtime hosts and drives (flask.yaml / fastapi.yaml
             # ``app = Flask(...)`` variables, tornado.yaml / aiohttp.yaml /
             # roda.yaml / padrino.yaml / hummingbird.yaml base classes, ...).
@@ -1617,9 +1608,9 @@ def path_rank_penalties(sym: Symbol) -> list[float]:
       trigger: if ``supply_chain.is_test`` is broadened to that support-code
       breadth, reconsider (guarded by
       test_support_dir_entrypoint_penalized_via_broad_path_heuristic;
-      fundamental-concept audit KEEP verdict, WI-popok). x 0.1 because a
-      modest 0.5 left test mains high enough to dominate auto-slicing in
-      repos where most mains are tests (DMD).
+      fundamental-concept audit KEEP verdict, WI-popok). x 0.1, not a
+      modest 0.5: at 0.5 test mains stay high enough to dominate
+      auto-slicing in repos where most mains are tests.
     - x 0.5 utility / example / docs files (``is_utility_file``):
       demonstration code.
     - x 0.3 vendored or derived code (supply-chain tier >= 3).
@@ -1971,12 +1962,11 @@ def detect_entrypoint_candidates(
     # (__main__.py, or a guard beside an IOApp object) and every other
     # entry are kept.
     #
-    # Keyed on that pair, not on a group of kinds (audit 0027 B, WI-fasij):
-    # until then the dedup grouped every program-start entry of a file and
-    # kept only those on a function, so a Flask ``app`` variable or a
-    # Tornado ``Application`` class (then filed as main_function) vanished
-    # from any file that also had ``def main()``, and an electron_main or a
-    # package_executable would have too.
+    # Keyed on that pair, not on a group of kinds: grouping every
+    # program-start entry of a file and keeping only those on a function
+    # would drop a MAIN_FUNCTION on a non-function (an IOApp object), an
+    # electron_main or a package_executable from any file that also has a
+    # ``def main()`` (history: audit 0027 B, WI-fasij).
     files_with_a_function_main = {
         sym.path for ep in unique_entrypoints
         if ep.kind is EntrypointKind.MAIN_FUNCTION
@@ -2038,7 +2028,8 @@ def detect_entrypoint_candidates(
         ``rank_score`` first (ADR-0039 ruling 3: the base confidence plus
         the penalties, demotions and boosts). The score clamps at 1.0, so
         connected entries tie there, and the order among EQUAL scores is
-        the tie-break (outside the frozen formula; owner ruling 2026-11-19):
+        the tie-break (outside the fixed formula; ADR-0039 ruling 3 as
+        amended):
 
         1. The entry's kind (:func:`entry_kind_tie_rank`): a
            manifest-declared script, then a program start (a ``main``, a
@@ -2164,13 +2155,11 @@ def detect_entrypoint_candidates(
                 # Only PRODUCTION code says the language hosts an
                 # application: an entry in a test, example / utility or
                 # vendored file (any the ranking penalizes,
-                # ``path_rank_penalties``) does not. Example routes in a
-                # library's examples/ would demote its core exports; so did
-                # the mains of a library's test tree (jedis: 13 test-tree
-                # mains, no production entry, 987 exports demoted;
-                # sqlalchemy the same) and a vendored main. No count
-                # threshold: an application with one production main
-                # (ripgrep: one binary beside 549 exports) is an application.
+                # ``path_rank_penalties``) does not. Otherwise example
+                # routes in a library's examples/, the mains of its test
+                # tree or a vendored main would demote its core exports.
+                # No count threshold: an application with one production
+                # main beside hundreds of exports is an application.
                 if path_rank_penalties(sym):
                     continue
                 langs_with_semantic.add(sym.host_language)
@@ -2302,9 +2291,9 @@ def detect_entrypoint_candidates(
         # ADR-0039 ruling 3: dedup keeps the most PROMINENT entrypoint per
         # route label, a ranking decision, so it is the entry order's first,
         # read on the final rank_score. Ordered by rank_score alone,
-        # duplicates of equal score kept whichever was detected first; read
-        # before the penalties, a test-file duplicate could be kept and then
-        # fall under the floor, taking the route out of the list.
+        # duplicates of equal score would keep whichever was detected first;
+        # read before the penalties, a test-file duplicate could be kept and
+        # then fall under the floor, taking the route out of the list.
         _rank_order(eps)
         non_route_eps.append(eps[0])
     unique_entrypoints = non_route_eps

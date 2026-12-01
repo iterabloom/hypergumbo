@@ -6,11 +6,12 @@
 """The order passes' results are collected in is a function of the registry.
 
 Analyzers run in one thread pool and the linkers of one priority in another.
-Their results were gathered with ``as_completed``, so the symbol and edge
-lists were extended in the order the threads happened to finish: two runs of
-one tree gave two list orders, and every consumer that keeps "the first" or
-"the last" holder of a name answered differently between them (a Django route
-bound a Python view in one run and a same-named JavaScript class in the next).
+Gathered with ``as_completed``, their results would extend the symbol and edge
+lists in the order the threads happen to finish: two runs of one tree would
+give two list orders, and every consumer that keeps "the first" or "the last"
+holder of a name would answer differently between them (a Django route bound
+to a Python view in one run and to a same-named JavaScript class in the
+next).
 
 The rule these tests pin: results are collected in the order the passes were
 submitted, and that order is the registry's, which is total (priority, then
@@ -19,7 +20,7 @@ name) so it does not depend on the order packages were discovered in either.
 Each ordering test makes the FIRST pass in registry order finish LAST (it
 waits for the others), and asserts that this really happened before it reads
 the collected order: a test in which the passes finish in registry order
-anyway would pass with the old loop too.
+anyway would pass with a completion-order loop too.
 """
 
 from __future__ import annotations

@@ -801,7 +801,7 @@ class TaintFlowFinding:
     #: act on ``walk_blocked_by_values == ("sink_before_source",)``; it may
     #: not act on the scalar.
     #:
-    #: UNIONED LIKE THEIR FIVE SIBLINGS in :func:`collapse_unadjudicated_flows`,
+    #: UNIONED LIKE THEIR SIBLINGS in :func:`collapse_unadjudicated_flows`,
     #: and NEVER EMPTY for the same reason the primitive tuples are not:
     #: ``__post_init__`` derives the singleton. ``""`` is a VALUE here (the walk
     #: ran), not an absence — dropping it would make a mixed group read as
@@ -843,12 +843,11 @@ class TaintFlowFinding:
     #: pairs (INV-kakad). NOT the callers alone and NOT the callees alone,
     #: because BOTH sides multiply:
     #:
-    #: * shellcheck ``striptests`` — ONE callee (``redirect.>``) reached from
-    #:   TWO callers (the file node, and ``sponge`` which it reaches). One
-    #:   sink name, two sites.
-    #: * kamaraflow ``train_script`` — FOUR callees (``open``, ``file.write``,
-    #:   ``os.makedirs``, ``shutil.copyfile``) all called from ONE caller.
-    #:   One caller, four sites.
+    #: * ONE callee (a shell ``redirect.>``) reached from TWO callers (a
+    #:   file node, and a function it reaches). One sink name, two sites.
+    #: * FOUR callees (``open``, ``file.write``, ``os.makedirs``,
+    #:   ``shutil.copyfile``) all called from ONE caller. One caller, four
+    #:   sites.
     #:
     #: ``sink_symbols`` (callees) alone shows neither multiplicity, which
     #: leaves ``collapsed_flow_count`` unreconcilable against the repository.
@@ -1002,7 +1001,7 @@ def collapse_unadjudicated_flows(
     TWO MULTIPLIERS ARE REMOVED HERE:
 
     * the |sources| x |sinks| product inside one symbol. It scales with the
-      CATALOGUE rather than the code — adding a seventh browser global adds
+      CATALOGUE rather than the code — adding another browser global adds
       rows to a repo whose source did not change.
     * distinct call-graph ROUTES to the same primitive pair, which
       are distinct rows because the consumer's flow identity keys on ``path``.
@@ -1861,18 +1860,18 @@ def _shape_error(
 ) -> TaintCatalogError:
     """The refusal for a row or field whose TYPE the loader cannot read.
 
-    WHY (WI-tajup). Each shape these checks refuse crashed the loader -- a
-    string ``transforms:`` row (``AttributeError``), a scalar where a name
-    list belongs (``TypeError``: not iterable), a list where a label or module
-    name belongs (``TypeError``: unhashable) -- and the crash reached
-    ``cli.main``'s internal-error net, which then exited 1, the code
+    WHY (WI-tajup). Unchecked, each shape these checks refuse crashes the
+    loader -- a string ``transforms:`` row (``AttributeError``), a scalar
+    where a name list belongs (``TypeError``: not iterable), a list where a
+    label or module name belongs (``TypeError``: unhashable) -- and the crash
+    reaches ``cli.main``'s internal-error net, which exits 1, the code
     ``verify-claims`` uses for ``violated``. ``where`` is the dotted path to
     the value (``transforms[0].functions.python``), so the message names what
     to fix, not the line of Python that tripped over it.
 
     NOT CHECKED HERE: a non-mapping row inside ``sources.<lang>`` or
-    ``sinks.<lang>`` is still skipped in silence, as it always has been; that
-    is a dropped row, not a crash (WI-ditom).
+    ``sinks.<lang>`` is skipped in silence; that is a dropped row, not a
+    crash (WI-ditom).
     """
     return TaintCatalogError(
         f"taint catalog {path}: '{where}' must be {described}, got "
@@ -1884,8 +1883,8 @@ def _scalar_field(
     value: Any, expected: type, described: str, path: Path, where: str,
 ) -> Any:
     """``value`` if it is null or an ``expected`` (a ``bool`` is not an
-    ``int`` here), else :func:`_shape_error`. Null passes through as the
-    loaders have always read it."""
+    ``int`` here), else :func:`_shape_error`. Null passes through
+    unchanged."""
     if value is None or (
         isinstance(value, expected)
         and not (expected is int and isinstance(value, bool))
@@ -1899,7 +1898,8 @@ def _list_field(
 ) -> list[Any]:
     """``value`` if it is a list whose members are each an ``item``, else
     :func:`_shape_error` naming the list or the first wrong member. ``item``
-    ``object`` checks the list alone. Null is refused: iterating it crashed."""
+    ``object`` checks the list alone. Null is refused: iterating it would
+    crash."""
     if not isinstance(value, list):
         raise _shape_error(path, where, "a list", value)
     if item is not object:
@@ -3137,10 +3137,11 @@ def _dispatch_edge_carries_a_value(edge: dict[str, Any]) -> bool:
     and a hand-written copy silently omits one such as ``protocol``
     (history: docs/audits/0018).
 
-    The edges themselves are NOT deleted. They are correct as reachability, and
-    ``django_orm_dispatch``'s own code calls that an "orthogonal reachability
-    concern" — removing them would fix a taint-reading problem in the wrong
-    artifact and take the architecture consumers with it. Only the taint walk's
+    The edges themselves are NOT deleted. They are correct as reachability
+    (``django_orm_dispatch`` emits them so dead-code analysis sees the
+    framework-called methods as reachable) — removing them would fix a
+    taint-reading problem in the wrong artifact and take the architecture
+    consumers with it. Only the taint walk's
     reading of them changes.
     """
     kind = _id_kind_slot(edge.get("src", ""))
@@ -3345,9 +3346,10 @@ def _sink_call_can_carry_taint(edge: dict[str, Any]) -> bool:
     which is what licenses a gate here at all.
 
     PROOF THREE, and why it is a proof rather than a heuristic. bash carries no
-    dataflow, so a redirect-sink finding rested on reachability alone: "this
-    file reads the environment somewhere AND reaches a function that writes
-    somewhere". ``redirect_origin_names`` closes the derivation over the whole
+    dataflow, so without this proof a redirect-sink finding rests on
+    reachability alone: "this file reads the environment somewhere AND
+    reaches a function that writes somewhere". ``redirect_origin_names``
+    closes the derivation over the whole
     file — assignments, and positional parameters bound at every call site of
     the enclosing function — and reports which externally-derived names can
     reach the three things the SHELL contributes: the target operand, a
@@ -4323,9 +4325,10 @@ def _lift_returned_sources(
     of the exposed one's alias group (``alias_names``), at those positions.
     The entry's index goes into ``tentative``, and a lift from it is tentative
     too; :func:`propagate_taint_ddg` withholds every flow that descends from
-    one. Measured on the WI-buzup 39-repository corpus against reporting those
-    flows (one false verdict) and withholding every confirming verdict on the
-    label (87 claims exposed, against 45).
+    one. That is the middle course between its two alternatives: reporting
+    those flows can produce a false verdict, and withholding every confirming
+    verdict on the label withholds many claims these flows never touch
+    (history: WI-buzup).
 
     WHAT IS NOT A RETURN OF THE VALUE, each the existing rule restated:
 
@@ -4634,11 +4637,10 @@ def _io_primitive_names(language: str, include_community: bool) -> frozenset[str
 #: ``("typed", T)`` names the parameter whose recorded ``meta.parameters``
 #: type is ``T`` (a Go ``http.Handler`` takes ``r *http.Request`` in either
 #: position). An Express route is an ``http_route``, contracted by language
-#: below; the ``express_route`` key this table had was a kind nothing
-#: produced, removed with the kind at SCHEMA_VERSION 0.22.0. A kind
-#: absent here has NO parameter seed: Flask's ``request`` is a framework
-#: global, not a parameter, and a servlet's accessors are call-seeded by rows
-#: (WI-ritog). SHIPPED, so a seed from it has the standing of a builtin
+#: below. A kind absent here has NO parameter seed: Flask's ``request`` is a
+#: framework global, not a parameter, and a servlet's accessors are
+#: call-seeded by rows (WI-ritog). SHIPPED, so a seed from it has the
+#: standing of a builtin
 #: row: it may represent an arrival (ADR-0049 ruling 3). Re-evaluation
 #: trigger: a new ``REQUEST_INGRESS_KINDS`` member whose framework hands the
 #: request as a parameter, or a user overlay schema for contracts.
@@ -6993,7 +6995,7 @@ def propagate_taint_ddg(
                         # WI-buzup, ON THIS ARM TOO: a barrier walk that
                         # relied on a definition another name may reach
                         # returns ``None``, so the alias route is never
-                        # credited as protected (owner ruling 2026-11-16).
+                        # credited as protected.
                         ddg_sanitized = _ddg_taint_reaches(
                             source_fn, source_call_lines, sink_call_lines,
                             ddg_uses, callee_names, summaries,

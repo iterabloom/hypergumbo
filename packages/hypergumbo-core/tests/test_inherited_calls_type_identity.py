@@ -2,16 +2,16 @@
 """A typed receiver's type is a declaration, not a name (ADR-0064).
 
 ``inherited_calls`` Site 2 looks a method up on the receiver's type. The type
-reaches it as a NAME on the unresolved edge (``receiver_type_hint``), and
-until a file's import table said otherwise the name was looked up among every
-class of the language: one namesake bound, two refused. With the table
+reaches it as a NAME on the unresolved edge (``receiver_type_hint``). Without
+a file's import table the name is looked up among every class of the
+language: one namesake bound, two refused. With the table
 (``LinkerContext.import_scopes``) the linker asks which declaration the name
 means from the caller's place (``type_visibility.visible_types``): the one it
 means is bound even when a namesake exists, and a name that means no
 declaration of the repository from there is not bound to a namesake at all.
 
-A file with no table keeps the name lookup, so a language whose analyzer has
-not adopted the table does not move.
+A file with no table keeps the name lookup, so a language whose analyzer
+hands over no table is unaffected.
 """
 # covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/inherited_calls.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py
@@ -141,8 +141,8 @@ def test_a_qualifier_names_the_type_and_the_edge_says_so() -> None:
 
 
 def test_a_qualifier_is_not_read_in_a_file_with_no_table() -> None:
-    """The fact is new with the table; a file without one has no producer of
-    it, and nothing is inferred from it there."""
+    """Only a file with a table has a producer of the fact, so nothing is
+    inferred from it in a file without one."""
     wanted = _type_with_method("App.Tools", "Util", "Helper", "tools/Util.cs")
     caller = _caller()
     assert _link([*wanted, caller], _stub(caller, "Helper", qualifier="Util"), None) == []
@@ -257,7 +257,7 @@ def test_declarations_that_do_not_say_their_arity_are_told_apart_by_name_only() 
     stub = _stub(caller, "Execute", receiver_type_hint="Policy<int>")
     (edge,) = _link([*plain, *generic, caller], stub, _scope("App.Db"))
     # One qualified name, arity known for one declaration only: treated as
-    # parts of one type, as before the arity existed (first part with the method).
+    # parts of one type (first part with the method).
     assert edge.dst in (plain[1].id, generic[1].id)
 
 
@@ -281,8 +281,8 @@ def test_a_bare_call_stays_in_the_generic_or_the_plain_type_it_is_written_in() -
 def test_every_type_like_kind_can_be_a_receivers_type() -> None:
     """A record, an enum, an actor: a method declared on one is a method on a
     type. The linker reads the kinds from the symbol-kind registry (plus the
-    Ruby ``module`` it always had), not from a list of its own, which had
-    left ``record`` out: a C# ``Point.Origin()`` on a record was refused."""
+    Ruby ``module``), not from a list of its own: a list that leaves a kind
+    out refuses, say, a C# ``Point.Origin()`` on a record."""
     from hypergumbo_core.symbol_kinds import type_like_kind_names
 
     caller = _caller()
@@ -405,7 +405,7 @@ def test_a_receiver_typed_by_an_alias_reaches_the_aliased_type() -> None:
 
 def test_a_typed_receiver_follows_a_named_import_to_its_file() -> None:
     """TypeScript-shaped: two classes ``Conn`` in two files, no namespaces.
-    The caller's file imports one of them; by name the two were a tie."""
+    The caller's file imports one of them; by name alone the two are a tie."""
     from hypergumbo_core.import_scope import MODULES_ARE_FILES
 
     def ts(kind: str, name: str, path: str, lines: tuple[int, int]) -> Symbol:
@@ -528,8 +528,7 @@ def test_a_qualifier_that_goes_on_into_the_bound_file_names_a_function_declared_
     """OCaml ``Vfs.Inode.file x``: ``Vfs`` is the file ``vfs.ml``, ``Inode`` a
     module declared inside it, and the function is named ``Inode.file`` in
     that file. The part of the qualifier after the binding goes in front of
-    the callee. Measured on vpnkit and datakit: 596 such stubs open, 473 edges
-    lost that the source's own module path names."""
+    the callee."""
     wanted = _ts("function", "Inode.file", "fs/vfs.ml")
     decoy = _ts("function", "Inode.file", "other/vfs2.ml")
     top = _ts("function", "file", "fs/vfs.ml", (30, 35))
@@ -575,8 +574,8 @@ def test_a_qualifier_no_binding_names_is_a_module_a_wholesale_import_supplies() 
 def test_an_import_names_the_declaration_it_calls_whatever_invocable_kind_it_is() -> None:
     """Clojure ``(:require [app.util :as u :refer [mac]])``; ``(mac x)``,
     ``(u/area s)``: a macro and a multimethod are called like functions, and
-    the import says which file's. Measured on metabase: 166 edges lost to a
-    lookup that asked for kind ``function`` alone. A ``def``'d var that holds
+    the import says which file's, so a lookup that asks for kind ``function``
+    alone misses them. A ``def``'d var that holds
     a function (``(u/pred x)``) is NOT bound: a call bound to a variable hides
     what it holds from the passes that read call targets (the comment at
     ``_INVOKED_BY_NAME_KINDS``)."""
@@ -599,8 +598,8 @@ def test_an_import_names_the_declaration_it_calls_whatever_invocable_kind_it_is(
 
 def test_a_function_of_the_name_answers_before_another_kind_of_declaration() -> None:
     """One file declares a function ``f`` and a macro ``f``: the function is
-    the callee, as it was before other kinds were asked at all. A type or a
-    method of that name is never asked by this step."""
+    the callee. A type or a method of that name is never asked by this
+    step."""
     function = _ts("function", "f", "app/util.clj")
     variable = _ts("macro", "f", "app/util.clj", (11, 12))
     caller = _ts("function", "run", "src/main.ts", (10, 20))
@@ -640,7 +639,7 @@ def test_a_nearer_namesake_of_another_arity_does_not_hide_the_type() -> None:
     assert edge.dst == nearer[1].id
 
 
-# --- found on the JavaScript / TypeScript adapter -----------------------------------
+# --- the JavaScript / TypeScript adapter --------------------------------------------
 
 
 def test_the_caller_of_a_component_script_binds_typescript_declarations() -> None:
@@ -880,8 +879,8 @@ def test_the_callers_own_file_declares_the_function_it_calls() -> None:
 def test_the_callers_own_file_is_asked_before_the_argument_count_chooses() -> None:
     """Two C++ test programs each define ``test_pair_tcp``; the caller's own
     takes ``test_pair_tcp ()`` through a default, the other program's takes it
-    exactly. The count chooses among the caller's file's declarations first:
-    measured on libzmq, the call was bound to the other program's function."""
+    exactly. The count chooses among the caller's file's declarations first;
+    asked of all of them at once, it binds the other program's function."""
     for own_path, other_path in (("tests/a.cpp", "tests/b.cpp"), ("tests/b.cpp", "tests/a.cpp")):
         own = _with_parameters(
             _decl("function", "", "test_pair_tcp", own_path, language="cpp"),
@@ -988,7 +987,7 @@ def test_a_bare_call_inside_a_class_falls_to_the_table_after_its_own_members() -
 def test_kotlin_has_a_hierarchy_walker() -> None:
     """The Kotlin analyzer withholds a bare call that is not its own class's
     member and stamps ``enclosing_class`` for this linker to walk; without a
-    walker registered for Kotlin nothing walked it. A bare ``save()`` in
+    walker registered for Kotlin nothing walks it. A bare ``save()`` in
     ``Child : Base`` reaches ``Base.save``: the superclass first, then the
     interfaces, as for Java."""
     base = _decl("class", "app", "Base", "app/Base.kt", lines=(1, 9))
@@ -1016,7 +1015,7 @@ def test_kotlin_has_a_hierarchy_walker() -> None:
     assert (edge.dst, edge.resolved_by) == (save.id, "own_type")
 
 
-# --- found on the Java, Kotlin and PHP adapters ---------------------------------------
+# --- the Java, Kotlin and PHP adapters ----------------------------------------------
 
 
 def _java(kind: str, package: str, name: str, path: str, lines: tuple[int, int] = (1, 9)) -> Symbol:
@@ -1159,7 +1158,7 @@ def test_the_overload_that_takes_the_arguments_written_is_the_one_bound() -> Non
     """``server.takeRequest()`` is the overload with no parameter, not the one
     declared after it that takes two; with a default, ``start()`` is
     ``start(port = 0)``. A call that does not say how many arguments it
-    writes lands where it did before: on the last overload."""
+    writes lands on the last overload."""
     server = _decl("class", "web", "Server", "web/Server.kt", lines=(1, 40))
     plain = _with_parameters(_decl("method", "web", "Server.takeRequest", "web/Server.kt", lines=(5, 6)))
     timed = _with_parameters(
@@ -1410,8 +1409,8 @@ def _companion_link(found: dict[str, Symbol], stub: Edge, reverse: bool) -> list
 
 def test_a_typed_value_reaches_the_class_not_its_companion_object() -> None:
     """``fa.show(a)`` with ``fa: Show[A]``: the trait's ``show``, wherever the
-    object of the same name is declared. Measured on cats and sbt: 39 typed
-    receivers bound to the companion object's member of that name."""
+    object of the same name is declared, not the companion object's member
+    of that name."""
     for object_first in (True, False):
         for reverse in (True, False):
             found = _companions(object_first)
@@ -1424,8 +1423,8 @@ def test_a_typed_value_reaches_the_class_not_its_companion_object() -> None:
 
 
 def test_a_call_on_the_types_name_reaches_the_companion_object() -> None:
-    """``Show.show(f)``: the name used as a value is the object. Measured on
-    cats and sbt: 56 such calls bound to the class's member of that name."""
+    """``Show.show(f)``: the name used as a value is the object, not the
+    class's member of that name."""
     for object_first in (True, False):
         for reverse in (True, False):
             found = _companions(object_first)
@@ -1489,8 +1488,7 @@ def test_a_bare_call_naming_the_pair_reaches_the_objects_apply_or_the_class() ->
 
 def test_new_constructs_the_class_whatever_its_companion_declares() -> None:
     """``new Show(f)`` is the class, also when ``object Show`` has an
-    ``apply``. Measured on sbt: ``new ProjectNavigation(s)`` was bound to the
-    object of that name."""
+    ``apply``: never the object of that name."""
     for object_first in (True, False):
         for reverse in (True, False):
             found = _companions(object_first, object_member="apply", type_member=None)
@@ -1531,8 +1529,7 @@ def test_a_behaviours_callback_is_not_the_callee_of_a_bare_call() -> None:
     """Elixir ``@callback update(socket, key, meta)`` in ``Phoenix.Presence``
     is a slot the modules that use the behaviour fill; the analyzers mark it
     ``abstract``. ``update(pid, topic, key, meta)`` written in that module
-    (inside the ``quote`` it injects) is not a call of the slot. Found by a
-    blind judge: 7 of 15 newly bound Elixir calls landed on a callback."""
+    (inside the ``quote`` it injects) is not a call of the slot."""
     slot = _decl("function", "Phoenix", "Presence.update", "phoenix/presence.ex", "elixir", (259, 265))
     slot.modifiers = ["abstract"]
     caller = _decl("function", "Phoenix", "Presence.handle", "phoenix/presence.ex", "elixir", (400, 420))
@@ -1547,9 +1544,8 @@ def test_a_behaviours_callback_is_not_the_callee_of_a_bare_call() -> None:
 
 def test_a_callback_beside_the_function_of_its_name_is_no_second_candidate() -> None:
     """Erlang ``-callback init/1`` and ``init/1`` in one module: a remote
-    ``m:init(X)`` is the function. With the slot counted, the two were a tie
-    and the call stayed open (48 right edges on cowboy and rebar when the
-    analyzer handed such calls over; it kept its own bind for them)."""
+    ``m:init(X)`` is the function. Counted as a candidate, the slot would
+    make the two a tie and leave the call open."""
     slot = _ts("function", "init/1", "src/m.erl", (3, 3))
     slot.modifiers = ["abstract"]
     function = _ts("function", "init/1", "src/m.erl", (10, 12))
@@ -1598,10 +1594,9 @@ def namespace_of(namespace: str) -> str:
 def test_an_ancestor_the_inheritance_linker_guessed_is_not_walked() -> None:
     """A base chosen by the inheritance linker's name fallback, where the
     namesakes are different types (``App.Base.BaseApi`` and
-    ``Legacy.BaseApi``), was picked by sorted id. A call bound through it is
-    a guess published as ``own_type`` / ``receiver_type`` (harbor: 204 Go
-    calls of ``SendError`` bound to another package's ``BaseAPI`` through
-    such an edge; a blind judge read 4, all wrong). The walk stops there."""
+    ``Legacy.BaseApi``), is picked by sorted id. A call bound through it
+    would be a guess published as ``own_type`` / ``receiver_type``. The walk
+    stops there."""
     edges, _ = _inherited_call(guessed=True, namesake="Legacy")
     assert edges == []
 
@@ -1661,8 +1656,8 @@ def _build(file: str, alias: str = "log") -> ImportScope:
 def test_a_call_each_build_binds_to_another_file_reaches_both() -> None:
     """A Clojure ``.cljc`` file is compiled for the JVM and for ClojureScript;
     ``(log/info)`` means ``log.clj`` in one build and ``log.cljs`` in the
-    other. Both are callees, one per build (owner ruling 2026-11-29): one edge
-    each, and none to a namesake no build's table names."""
+    other. Both are callees, one per build: one edge each, and none to a
+    namesake no build's table names."""
     jvm, js = _ts("function", "info", "src/log_jvm.ts"), _ts("function", "info", "src/log_js.ts")
     decoy = _ts("function", "info", "legacy/log.ts")
     caller = _ts("function", "run", "src/main.ts", (10, 20))
@@ -1760,9 +1755,7 @@ def test_a_c_call_reaches_a_function_of_a_header_the_cpp_analyzer_owns() -> None
     the ``static inline`` of a header a ``.c`` file includes is a C++ symbol,
     and the C analyzer cannot bind it. The C file's table lists the files its
     includes reach; the call is bound to the ONE function of the name in
-    them, whichever of the two analyzers owns the file. On zstd about 400
-    right edges were unresolved for want of this (9 of 10 read by a blind
-    judge)."""
+    them, whichever of the two analyzers owns the file."""
     wanted = _c_family("cpp", "MEM_read32", "lib/common/mem.h")
     namesake = _c_family("cpp", "MEM_read32", "contrib/linux-kernel/mem.h")
     caller = _c_family("c", "run", "lib/a.c", (10, 20))
@@ -1797,9 +1790,8 @@ def test_a_cpp_bare_call_does_not_meet_the_statics_of_c_files() -> None:
     """The other direction is not opened. A C++ bare name is looked up among
     the functions of C++ by their declared names, with no include to scope
     it; a ``static`` namesake in an unrelated ``.c`` file is not a candidate.
-    Measured with C and C++ joined: zstd's ``mem.h`` lost its calls to its own
-    ``MEM_readLE16`` to a tie with ``lib/legacy/zstd_v0*.c`` (146 C++ binds
-    lost on four trees, none gained)."""
+    Were it one, a header's call to its own ``MEM_readLE16`` would tie with
+    that ``static`` and bind nothing."""
     def cpp(name: str, path: str, lines: tuple[int, int]) -> Symbol:
         symbol = _c_family("cpp", name, path, lines)
         symbol.qualified_name = name

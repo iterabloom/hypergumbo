@@ -93,8 +93,8 @@ not read it
 (:func:`_drop_held_back_docstrings`). The Overview names each one with the
 tools that read it (``format_instruction_files_disclosure``). Text written to
 be obeyed by a model is the one kind of quoted text the sketch withholds
-rather than only labels. One exception (owner ruling 2026-11-20): a README
-such a file imports still gives the short description under the notice.
+rather than only labels. One exception: a README such a file imports still
+gives the short description under the notice.
 
 Ignored files and declared test input
 -------------------------------------
@@ -2254,10 +2254,10 @@ def _new_semantic_blocks(embedding_lines: list[str], known_terms: set[str]) -> l
     block is kept or dropped as a unit: a heading stays exactly when one of
     its quotes does, and one blank line stands between two kept blocks.
 
-    Testing every line on its own dropped the headings, which repeat the
-    package name and ``pyproject.toml`` and so always looked redundant, and
-    kept their quotes and separators: quotes that named no file, and blank
-    lines piling up where whole blocks had gone.
+    Testing every line on its own is wrong: it drops the headings, which
+    repeat the package name and ``pyproject.toml`` and so always look
+    redundant, and keeps their quotes and separators, leaving quotes that
+    name no file and blank lines piling up where whole blocks have gone.
     """
     kept: list[str] = []
     block: list[str] = []
@@ -2424,7 +2424,8 @@ def _extract_config_info(
         return result
 
     # Fair character allocation: each file gets equal share
-    # First pass: group lines by file (lines starting with "[" are file headers)
+    # First pass: group lines by file (a line that is nothing but a bracketed
+    # path is a file header, :func:`_is_config_heading`)
     # Also preserve any "preamble" lines that come before the first header (hybrid mode)
     # NOTE: This block only executes when embedding mode produces [filename] headers.
     # When sentence-transformers is unavailable, this code path is never reached.
@@ -2475,8 +2476,9 @@ def _extract_config_info(
 
     for file_header, file_lines in file_sections:  # pragma: no cover - embedding output only
         # Build this file's content. The lines arrive with the blank line
-        # that separated this block from the next; this pass writes its own
-        # separator, and the two together were a doubled blank line.
+        # that separated this block from the next; strip it, because this
+        # pass writes its own separator and keeping both doubles the blank
+        # line.
         file_content = (file_header + "\n" + "\n".join(file_lines)).rstrip("\n")
 
         # Truncate to per-file budget
@@ -3698,7 +3700,7 @@ def _collect_important_files(
 
     # 5b. Root-level source files (even without symbols)
     # For flat repos (all files at root), collect source files directly.
-    # This ensures repos like qemu-sgabios show all root-level .c/.h/.S files,
+    # A flat C repository then shows all its root-level .c/.h/.S files,
     # not just those with symbols detected. INV-jumim: honor a map-scoped
     # FileIndex (the --input case) so a sketch does not pull in root files that
     # are absent from the map's universe.
@@ -3946,10 +3948,10 @@ def _extract_readme_description_heuristic(
     # markup after the punctuation ("fun to use!**") does not make a sentence
     # incomplete.
     if not result.rstrip().rstrip("*_`\"')").endswith((".", "!", "?", ":")):
-        # Continue from the line the loop stopped on. (Counting the lines
-        # kept from the start index pointed back INTO the paragraph whenever
-        # a badge or image line had been skipped on the way, and the
-        # paragraph's own last line was appended a second time.)
+        # Continue from the line the loop stopped on, not from the start
+        # index plus the number of lines kept: when a badge or image line
+        # was skipped on the way, that count points back INTO the paragraph
+        # and appends its last line a second time.
         next_line_idx = stopped_at
         while next_line_idx < len(lines) and not lines[next_line_idx].strip():
             next_line_idx += 1
@@ -4036,10 +4038,9 @@ def _extract_readme_description(
         Extracted description string, or None if no README found.
 
     A README an agent instruction file imports (``@README.md`` in
-    ``CLAUDE.md``) is still described here (owner ruling 2026-11-20, "keep
-    description"): the short description is printed under
-    ``QUOTED_TEXT_NOTICE`` like any README's. Its whole text stays held back
-    everywhere else (Additional Files, ``explain``).
+    ``CLAUDE.md``) is still described here: the short description is
+    printed under ``QUOTED_TEXT_NOTICE`` like any README's. Its whole text
+    stays held back everywhere else (Additional Files, ``explain``).
     """
     readme_path = _find_readme_path(repo_root)
     if readme_path is None:
@@ -4591,14 +4592,14 @@ def _listed_source_files(
     """Split ``files`` into the ones the listing shows and the ones it
     leaves out, both in rank order.
 
-    With ``max_tokens`` the listing is sized by what its entries cost
-    (WI-borap): entries are taken in rank order until the next one would
-    pass the share, and never fewer than ``_MIN_LISTED_FILES``. The count
-    used to be the share divided by a constant 12 tokens per entry, set when
-    an entry was a bare path. An entry with its docstring costs about 32, so
-    the section took 2.6 times its share on a repository whose files carry
-    docstrings, and a little under its share on one whose files do not. A
-    measured size is right for both, in any language.
+    With ``max_tokens`` the listing is sized by what its entries cost:
+    entries are taken in rank order until the next one would pass the
+    share, and never fewer than ``_MIN_LISTED_FILES``. A count from a
+    constant cost per entry is wrong both ways: an entry with its docstring
+    costs several times a bare path, so a constant sized for one overruns
+    the share on a repository whose files carry docstrings, or leaves it
+    unused on one whose files do not. A measured size is right for both, in
+    any language (history: WI-borap).
 
     ``max_files`` is a plain count, for callers that have one.
     """
@@ -4626,8 +4627,8 @@ def _left_out_line(repo_root: Path, left_out: list[Path]) -> str:
     """The line that ends a cut listing: how many files are not listed, how
     many of them are tests, and which top-level directories hold them.
 
-    "... and 588 more files" told a reader the list was cut and nothing
-    about what the cut removed (WI-borap).
+    A bare "... and N more files" would tell a reader the list was cut and
+    nothing about what the cut removed (history: WI-borap).
     """
     rel_paths = [str(f.relative_to(repo_root)) for f in left_out]
     tests = sum(1 for rel_path in rel_paths if _is_test_path(rel_path))
@@ -4690,8 +4691,7 @@ def _file_docstrings(symbols: list[Symbol], repo_root: Path) -> dict[str, str]:
     """Map relative file path → module docstring for ``kind="file"`` symbols.
 
     Threads the module summary captured on file-anchor Symbols into the
-    Source Files section (WI-kipod; the docstrings are populated by
-    WI-kazob). Keyed by the
+    Source Files section (history: WI-kipod, WI-kazob). Keyed by the
     same relative path :func:`_format_source_files` derives from its
     ``files`` list (``str(Path.relative_to(repo_root))``), so absolute
     file-node paths are relativized here to match. File nodes without a
@@ -4719,11 +4719,11 @@ def _group_identical_files(
     Returns the files to rank and, for each of them that stands for copies,
     the copies. A monorepo's per-package README copied from the root, a
     licence or a config repeated in every example directory: listing and
-    printing each copy spends the budget on bytes the reader already has
-    (two copies of one README were 17% of a 32k sketch). The copy that
-    stays is the shallowest path, then the first by name, so the root file
-    stands for its copies; the others are named beside it, never dropped
-    silently.
+    printing each copy spends the budget on bytes the reader already has,
+    and a long README printed twice takes a large share of a sketch. The
+    copy that stays is the shallowest path, then the first by name, so the
+    root file stands for its copies; the others are named beside it, never
+    dropped silently.
 
     WHERE THE RULE STOPS. Same bytes, nothing else: a file that differs by a
     header line or trailing whitespace is a different file. Empty files are
@@ -4817,13 +4817,9 @@ def _select_additional_files(
     none of the lists holds follow in discovery order, which happens only
     without the overview order.
 
-    README links keep the README's order (WI-papup). Measured on 444
-    repositories, ordering them by the overview order instead leaves the
-    first eight files the same set in 392, and puts a document named like
-    an architecture overview among them in 75 of 160 repositories against
-    73: not a difference to override the author's order for. (It does
-    change which linked file comes second: a process file in 76
-    repositories against 98.)
+    README links keep the README's order. Reordering them by the overview
+    order changes little about which linked files lead the list, and that
+    is not reason enough to override the author's order (history: WI-papup).
 
     Returns:
         (selected_files, candidate_files, symbols_per_file, name_to_in_degree)
@@ -4916,10 +4912,11 @@ def _select_additional_files(
             stands_for.get(f, f) for f in all_readme_links if _is_additional_candidate(f)
         ]
 
-    # The files most likely to explain the project. No model: this list was
-    # an embedding ranking until WI-patof measured that it cost a quarter of
-    # a second per candidate, did not reproduce itself, and found fewer of
-    # the files READMEs link to than role and depth do (overview_rank).
+    # The files most likely to explain the project, by role and depth
+    # (overview_rank). No model: an embedding ranking costs a fraction of a
+    # second per candidate, does not reproduce itself from run to run, and
+    # finds fewer of the files READMEs link to than role and depth do
+    # (history: WI-patof).
     overview_ranked: list[Path] = (
         rank_overview_files(candidate_files, repo_root) if rank_overviews else []
     )
@@ -4946,15 +4943,13 @@ def _select_additional_files(
     else:
         centrality_scores = centrality_result.normalized_scores
 
-    # The third list: DOCUMENTS that mention a central symbol, most first
-    # (WI-papup). It used to be every candidate sorted by the score, which is
-    # mentions per byte: a small data or configuration file that happens to
-    # hold a few symbol names (a tsconfig, a stylesheet, a catalogue of
-    # function names) outscored prose that discusses the code, and took
-    # every third place in the section. Measured on four repositories, 9, 1,
-    # 13 and 9 of the list's first 15 files were not documentation. A file
-    # that mentions no central symbol has no place in this list at all; it
-    # used to follow the others in discovery order.
+    # The third list: DOCUMENTS that mention a central symbol, most first.
+    # Documents only, because the score is mentions per byte: over every
+    # candidate, a small data or configuration file that happens to hold a
+    # few symbol names (a tsconfig, a stylesheet, a catalogue of function
+    # names) outscores prose that discusses the code and takes every third
+    # place in the section. A file that mentions no central symbol has no
+    # place in this list at all (history: WI-papup).
     centrality_ranked = sorted(
         (f for f in candidate_files
          if centrality_scores.get(f, 0.0) > 0
@@ -5027,7 +5022,7 @@ def _select_additional_files(
 
     # The overview order holds every candidate, so the lists above leave
     # nothing out. Without it (``rank_overviews=False``) the rest follow in
-    # discovery order, as they did when the centrality list held every file.
+    # discovery order.
     for f in candidate_files:
         if len(selected_files) >= max_files:
             break
@@ -5052,13 +5047,11 @@ def _listing_budget(share: int, remaining: int, with_source: bool,
     with source no more than the with-source percentage of what is left or
     the floor, whichever is larger.
 
-    The with-source limit used to be the floor alone (2,000 tokens for Entry
-    Points, 1,500 for Data Models), on the premise that the sections were
-    fully shown by the time it bound. Measured on 20 repositories it bound
-    at an 8k budget on 14, and a 128k sketch showed the same 57 entry points
-    as an 8k one (11-90% of what there was). A limit that grows with the
-    budget lets a larger sketch show more, and the floor keeps a small one
-    where it was.
+    The floor alone is not a sufficient limit: it binds already at small
+    budgets on many repositories, so a large sketch would show no more
+    entry points than a small one. A limit that grows with the budget lets
+    a larger sketch show more, and the floor keeps a small sketch from
+    losing its entries.
     """
     if not with_source:
         return share
@@ -5072,11 +5065,11 @@ def _largest_fitting(cost: Callable[[int], int], budget: int,
     ``budget``, and ``low`` when even that is over (a section is never
     emptied by its budget).
 
-    A section's size used to be a count: its budget over a constant cost per
-    entry (35 tokens an entry point, 15 a data model). Real entries cost
-    13-30, so the same 57 entry points took 730 to 1,740 tokens and a
-    section said "... and N more" with half its budget unused. Rendering is
-    cheap, so the count is found by bisection on what the section costs.
+    A count from the budget over a constant cost per entry is wrong: real
+    entries vary in cost by a factor of two or more, so such a count either
+    overruns the budget or says "... and N more" with half of it unused.
+    Rendering is cheap, so the count is found by bisection on what the
+    section costs.
     """
     high = max(low, high)
     if cost(high) <= budget:
@@ -5104,11 +5097,10 @@ def _content_plan(sizes: list[int], budget: int, floor: int) -> dict[int, int]:
 
     Everything is monotone in ``level``, and ``level`` in the budget, so a
     larger budget prints every file a smaller one printed, at no less
-    depth. The rule this replaces printed a file whole whenever it fit what
-    was LEFT of the budget: at a large budget the first files, however
-    long, were printed in full and used it up, and a 128k sketch printed
-    two files of 2,300 and 1,400 lines whole while dropping two files a 32k
-    sketch had excerpted.
+    depth. Printing a file whole whenever it fits what is LEFT of the
+    budget would break that: at a large budget the first files, however
+    long, are printed in full and use it up, dropping files a smaller
+    sketch excerpts.
     """
     def planned(level: int) -> dict[int, int]:
         plan = {}
@@ -5215,9 +5207,9 @@ def _format_additional_files(
     def also_at(path: Path) -> str:
         """`` `a`, `b` `` for the copies ``path`` stands for, or nothing.
 
-        The first three are named and the rest counted: one corpus
-        repository holds 106 copies of one config file, and a line naming
-        105 paths would cost more than the copies it replaced.
+        The first three are named and the rest counted: a repository can
+        hold a hundred copies of one config file, and a line naming them
+        all would cost more than the copies it replaced.
         """
         others = copies.get(path, [])
         named = ", ".join(f"`{copy.relative_to(repo_root)}`" for copy in others[:3])
@@ -5284,8 +5276,8 @@ def _format_additional_files(
             lines.append(f"- ... and {remaining} more files")
 
         if len(listed) < len(selected_files):
-            # The statistic covers the files listed, as it did when the
-            # selection and the listing were the same files.
+            # The statistic covers the files listed, not every file
+            # selected.
             selected_in_degree = sum(
                 name_to_in_degree.get(sym, 0)
                 for sym in set().union(*(symbols_per_file.get(f, set()) for f in listed))
@@ -5303,11 +5295,11 @@ def _format_additional_files(
     MIN_TRUNCATION_TOKENS = 500
     # What a file that does not fit is cut to: its harmonic share of the
     # content budget by position, the rule Source Files Content uses
-    # (ADR-0005). The cut used to be the median size of the files already
-    # printed, with this floor, and the first file has no median: a README
-    # longer than the budget was cut to 500 tokens and the next, smaller
-    # file printed whole (WI-papup). The README is the one file known to be
-    # the project's own overview.
+    # (ADR-0005), so the first file, the README (the one file known to be
+    # the project's own overview), gets the largest cut. A cut taken from
+    # the median size of the files already printed fails on the first file,
+    # which has no median: a README longer than the budget would be cut to
+    # the floor while the next, smaller file prints whole (history: WI-papup).
     shares = _content_shares(remaining_budget, len(selected_files), MIN_TRUNCATION_TOKENS)
 
     for position, file_path in enumerate(selected_files):
@@ -5737,10 +5729,10 @@ def _estimate_test_coverage(
     if not target_symbol_ids:
         return None
 
-    # Extract calls edges only. INV-gifoh: non-`calls` edges (references,
-    # inherits, imports) do NOT widen transitive reach — that's what made
-    # sketch's pre-fix number ~34 points higher than test-coverage's on
-    # hypergumbo self-analysis.
+    # Extract calls edges only: non-`calls` edges (references, inherits,
+    # imports) do NOT widen transitive reach, and counting them would put
+    # sketch's figure well above test-coverage's on the same input
+    # (INV-gifoh).
     call_edges = [
         (getattr(edge, "src", None), getattr(edge, "dst", None))
         for edge in edges
@@ -5989,13 +5981,13 @@ def _entrypoint_groups() -> list[tuple[str, set[str]]]:
 
     One group per heading of ``entrypoint_kinds.ENTRY_POINT_HEADINGS``, in
     that order, holding the values of the kinds whose spec declares it. No
-    list of kinds is written here: the hand-written groups this replaced had
-    left nine kinds in "Other" and made ``electron_main`` a program start
-    here alone (audit 0027). The headings are the ones those groups showed
-    (the owner's ruling of 2026-11-21: "HTTP Routes", "Controllers",
-    "GraphQL" and "WebSocket Handlers" stay), plus one for middleware and
-    error handlers and one for framework-reflected classes. The test role
-    has no heading: the Tests section covers it.
+    list of kinds is written here: a hand-written grouping drifts from the
+    registry, leaving kinds in "Other" and filing a kind under a heading its
+    spec does not declare (history: audit 0027). The headings themselves are
+    an owner ruling, among them "HTTP Routes", "Controllers", "GraphQL" and
+    "WebSocket Handlers", one for middleware and error handlers and one for
+    framework-reflected classes. The test role has no heading: the Tests
+    section covers it.
     """
     return [(heading, {s.name for s in ENTRYPOINT_KINDS if s.heading == heading})
             for heading in ENTRY_POINT_HEADINGS]
@@ -6021,11 +6013,11 @@ def _take_every_kind(
     SPA bootstraps), and the section does not say the repository has one.
     The plain cut (``take_dealing_ties``: by rank, ties dealt across files)
     is kept whenever it shows every kind of the group, so a group of one
-    kind, and any group the cut does not starve, shows exactly the lines it
-    showed before the rule (dev's selection). Otherwise the best entry of
-    each kind is kept first (when the share is smaller than the number of
-    kinds, the kinds whose best entries rank first), and the rest of the
-    share is cut as before, its ties dealt counting the reserved lines as
+    kind, and any group the cut does not starve, shows exactly the plain
+    cut's lines. Otherwise the best entry of each kind is kept first (when
+    the share is smaller than the number of kinds, the kinds whose best
+    entries rank first), and the rest of the share is cut the plain way,
+    its ties dealt counting the reserved lines as
     their files' first slots (so the rule swaps the plain cut's last lines
     for the starved kinds' best, and nothing else). Returned best first.
     """
@@ -6267,8 +6259,8 @@ def _format_entrypoints(
     # A group's share is a cut like the entry cap's: where it falls inside
     # entries of EQUAL rank, their lines are dealt one per source file in
     # turn (``take_dealing_ties``), so a file whose entries sort last among
-    # the tied is not left out. Cut in list order, eighty tied Flask routes
-    # of app.py took every line of a share and an Express route none.
+    # the tied is not left out. Cut in list order, one file's eighty tied
+    # routes would take every line of a share and another file's route none.
     def file_of(ep: Entrypoint) -> str:
         sym = symbol_by_id.get(ep.symbol_id)
         return sym.path if sym and sym.path else f"\0{ep.symbol_id}"
@@ -6480,12 +6472,12 @@ _ENTRY_FILES_PER_RANKED = 4
 def key_symbol_file_limit(max_symbols: int) -> int:
     """How many files, best score first, Key Symbols may draw from.
 
-    The limit was a constant 20 (WI-toloj). The symbol budget grows with the
-    token budget and the file limit did not, so a larger sketch could spend
-    its extra symbols only inside the same twenty files or in files admitted
-    for holding an entry point: on a repository with many small scripts a
-    128k sketch showed 51 script files and never the eighteenth-ranked
-    module.
+    The limit grows with the symbol budget, which grows with the token
+    budget. A constant limit would let a larger sketch spend its extra
+    symbols only inside the same few files or in files admitted for holding
+    an entry point: on a repository with many small scripts, a large sketch
+    would show dozens of script files and never a well-ranked module just
+    past the limit (history: WI-toloj).
     """
     return max(_KEY_SYMBOL_MIN_FILES, -(-max_symbols // _KEY_SYMBOLS_PER_FILE))
 
@@ -6854,18 +6846,19 @@ def _format_symbols(
         if rendered_count == 0:  # pragma: no cover
             continue
 
-        # Every key symbol of THIS file that is not a bullet under it
-        # (WI-nurid): the ones selected but past the per-file cap, the
-        # same-name functions shown once under another file, and the ones
-        # the selection left out. The last group used to be folded into the
-        # section's last line as symbols "across N other files", which they
-        # are not: a heading with three bullets read as the file's whole
-        # list. So bullets plus this count is the file's key symbols.
+        # Every key symbol of THIS file that is not a bullet under it: the
+        # ones selected but past the per-file cap, the same-name functions
+        # shown once under another file, and the ones the selection left
+        # out. The last group is counted here, not in the section's last
+        # line as symbols "across N other files", which they are not;
+        # otherwise a heading with three bullets reads as the file's whole
+        # list. So bullets plus this count is the file's key symbols
+        # (history: WI-nurid).
         remaining_syms = [s for s in by_file[file_path] if s.id not in rendered_ids]
         if remaining_syms:
             # On the star's scale (a share of the highest centrality in the
             # repository), and said to be the best of the ones NOT shown: a
-            # bare "top score: 0.09" under a starred bullet read as a
+            # bare "top score: 0.09" under a starred bullet reads as a
             # contradiction, and a raw 1.03 or 2.00 has no scale a reader
             # can know.
             top_score = max(centrality.get(s.id, 0) for s in remaining_syms)
@@ -7160,9 +7153,10 @@ def _generate_sketch_impl(
     8. Data Models: ORM models, entities, core data structures
     9. Source Files: file listing by importance
     10. Key Symbols: functions, classes, types with centrality
-    11. Additional Files: semantic + centrality ranked
+    11. Additional Files: README links, the overview order and centrality
     12. Source Files Content: actual code (--with-source only)
-    13. Additional Files Content: code for semantic picks (--with-source only)
+    13. Additional Files Content: text of the Additional Files picks
+        (--with-source only)
 
     Args:
         repo_root: Path to the repository root.
@@ -7284,8 +7278,8 @@ def _generate_sketch_impl(
     instruction_files = _instruction_files(repo_root)
     held_back = frozenset(instruction_files)
     prog.start_phase("readme", cached=using_cached_readme)
-    # An imported README keeps its short description (owner ruling
-    # 2026-11-20); only its whole text is held back, below.
+    # An imported README keeps its short description; only its whole text
+    # is held back, below.
     if using_cached_readme:
         readme_desc = cached_results["sketch_precomputed"].get("readme_description")
     else:
@@ -7339,7 +7333,7 @@ def _generate_sketch_impl(
         header = f"{header}\n\n{instructions_line}"
     sections.append(header)
 
-    # Section 2: Structure (using tree format from the start)
+    # Section 3: Structure (using tree format from the start)
     prog.start_phase("structure")
     excludes = list(DEFAULT_EXCLUDES)
     if extra_excludes:  # pragma: no cover
@@ -7349,21 +7343,21 @@ def _generate_sketch_impl(
     if structure:
         sections.append(structure)
 
-    # Section 3: Frameworks
+    # Section 4: Frameworks
     prog.start_phase("frameworks")
     frameworks = _format_frameworks(profile, exclude_tests=exclude_tests)
     prog.complete_phase("frameworks")
     if frameworks:
         sections.append(frameworks)
 
-    # Section 3.25: Tests (static summary - count and frameworks)
+    # Section 5: Tests (static summary - count and frameworks)
     prog.start_phase("tests")
     test_summary_section = _format_test_summary(repo_root, exclude_tests=exclude_tests, test_analysis=test_analysis)
     prog.complete_phase("tests")
     if test_summary_section:
         sections.append(test_summary_section)
 
-    # Section 3.5: Configuration (extracted metadata from config files)
+    # Section 6: Configuration (extracted metadata from config files)
     # This section is high value for answering project metadata questions
     # (e.g., "what version of TypeScript?", "what license?", "what database?")
     t_config = time.time()
@@ -7440,7 +7434,7 @@ def _generate_sketch_impl(
 
     # Estimate tokens per entry point or symbol item with docstring/signature
     # Typical line: "- `func(x: int, y: List[str]) -> Dict[str, Any]` (method) — Does X."
-    # is ~100-150 chars = ~25-38 tokens. Use realistic estimate based on qwix data.
+    # is ~100-150 chars = ~25-38 tokens.
     tokens_per_symbol = 35
 
     # Run static analysis early to enable density-based source file ordering
@@ -7541,7 +7535,7 @@ def _generate_sketch_impl(
                 sections[i] = updated_test_summary
                 break
 
-    # Section 4: Entry points (if we have analysis results and budget)
+    # Section 7: Entry points (if we have analysis results and budget)
     # ADR-0005: Entry Points come before Source Files as high-signal section
     # Track entrypoint files to preserve in Key Symbols
     entrypoint_files: set[str] = set()
@@ -7595,7 +7589,7 @@ def _generate_sketch_impl(
             current_tokens = estimate_tokens(current_sketch)
             remaining_tokens = max_tokens - current_tokens
 
-    # Section 5: Data Models (if we have analysis results and budget)
+    # Section 8: Data Models (if we have analysis results and budget)
     # ADR-0005: Data Models come after Entry Points, before Source Files
     datamodels: list[DataModel] = []  # Initialize for structure tree update
     if _section_ok("Data Models", remaining_tokens) and symbols:
@@ -7669,7 +7663,7 @@ def _generate_sketch_impl(
             sections[i] = updated_structure
             break
 
-    # Section 6: Source files (if we have budget >= 50 tokens remaining)
+    # Section 9: Source files (if more than 50 tokens of budget remain)
     # Files are ordered by symbol importance density when scores available
     if _section_ok("Source Files", remaining_tokens) and source_files:
         # ADR-0005: --with-source mode reduces file listing budget to prioritize code
@@ -7717,7 +7711,7 @@ def _generate_sketch_impl(
         current_tokens = estimate_tokens(current_sketch)
         remaining_tokens = max_tokens - current_tokens
 
-    # Section 7: Key symbols
+    # Section 10: Key symbols
     # IMPORTANT: Minimum Key Symbols guarantee
     # Always include at least MIN_KEY_SYMBOLS symbols when analysis produces results,
     # so a small budget exhausted by earlier sections cannot leave it empty.
@@ -7783,7 +7777,7 @@ def _generate_sketch_impl(
 
     prog.complete_phase("symbols")
 
-    # Section 8: Additional files (if we still have budget after everything else)
+    # Section 11: Additional files (if we still have budget after everything else)
     # These are files NOT in source_files, ordered by README links, the
     # overview order and centrality
     prog.start_phase("additional")
@@ -7799,8 +7793,8 @@ def _generate_sketch_impl(
             budget_for_files = remaining_tokens - 10
         # No entry costs less than a token, so the budget in tokens bounds
         # the number of files selected; the listing is then cut by what its
-        # entries cost. (The count used to be the budget over 12 tokens an
-        # entry, which a long path exceeds twice over.)
+        # entries cost. A count from a constant cost per entry would not
+        # bound the listing: a long path costs several times a short one.
         max_additional_files = max(1, budget_for_files)
 
         # Create progress callback for centrality computation
@@ -7847,7 +7841,7 @@ def _generate_sketch_impl(
     prog.complete_phase("centrality")  # Complete centrality if it ran
     prog.start_phase("format")
 
-    # Section 9: Source Files Content (if with_source is True and we have budget)
+    # Section 12: Source Files Content (if with_source is True and we have budget)
     # ADR-0005: Source Files Content gets 75% of remaining budget, harmonic
     # truncation gives top-ranked files proportionally more space.
     if with_source and source_files and max_tokens is not None:
@@ -7926,10 +7920,10 @@ def _generate_sketch_impl(
                             for s in symbols if s.path and str(repo_root / s.path) in content_files
                         )
 
-    # Section 10: Additional Files Content (if with_source and we have additional files)
+    # Section 13: Additional Files Content (if with_source and we have additional files)
     # Uses README-first hybrid ordering with round-robin selection from
-    # README links, similarity-ranked, and centrality-ranked files.
-    # Dynamic truncation based on median token count of already-selected files.
+    # README links, the overview order, and centrality-ranked documents.
+    # A file that does not fit is cut to its harmonic share by position.
     if with_source and max_tokens is not None:
         # Recalculate remaining budget
         current_sketch = "\n\n".join(sections)

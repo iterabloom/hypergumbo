@@ -327,7 +327,7 @@ def test_gate_about_to_merge_returns_zero_with_merged_false(tmp_path: Path) -> N
 
 def test_gate_mergeable_but_poll_still_failing_returns_one(tmp_path: Path) -> None:
     """When mergeable=true but poll_ci still returns nonzero, the gate must
-    return 1 — caller proceeds with the close-and-repush as before."""
+    return 1 — caller proceeds with the close-and-repush."""
     rc, out = _run_gate(
         check_merged_rc=1,
         api_get_response='{"mergeable": true}',
@@ -405,8 +405,8 @@ def test_gate_mergeable_null_must_not_close_a_green_pr(tmp_path: Path) -> None:
 def test_gate_mergeable_null_then_red_ci_still_closes(tmp_path: Path) -> None:
     """Unknown mergeability with a RED CI retry still proceeds to the close.
 
-    The complement of the case above, and the one that keeps the fix from
-    being a blanket "never close". Deferring to CI only helps if CI actually
+    The complement of the case above, and the one that keeps the null
+    handling from being a blanket "never close". Deferring to CI only helps if CI actually
     gets to decide in both directions.
     """
     rc, out = _run_gate(

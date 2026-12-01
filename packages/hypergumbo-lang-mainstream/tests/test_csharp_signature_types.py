@@ -3,23 +3,21 @@
 """A C# callable's signature writes every parameter and type, and hashes them.
 
 The signature text of a method, constructor, indexer and operator is
-normalized and hashed into the typed ``stable_id``. Its parameter renderer
-had a branch for seven type node kinds (``predefined_type``, ``identifier``,
-``generic_name``, ``array_type``, ``nullable_type``, ``qualified_name``,
-``pointer_type``) and the method return type for the same seven plus
-``ref_type``. Any other kind was dropped: a parameter typed by a
+normalized and hashed into the typed ``stable_id``. Beyond the seven common
+type node kinds (``predefined_type``, ``identifier``, ``generic_name``,
+``array_type``, ``nullable_type``, ``qualified_name``, ``pointer_type``; for a
+method return type, ``ref_type`` too), the renderer must write a
 ``tuple_type``, ``alias_qualified_name``, ``function_pointer_type`` or
-``scoped_type`` vanished from the text, and so did the return type. The
-parameter modifiers (``ref`` / ``out`` / ``in`` / ``this`` / ``scoped`` /
-``readonly``) were skipped, a ``params`` array (the grammar puts it in the
-parameter list, not in a ``parameter`` node) and ``__arglist`` were dropped
-whole. ``F(ref int x)`` and ``F(int x)``, two overloads C# keeps apart, then
-hashed one text and shared one id.
+``scoped_type`` parameter and return type, the parameter modifiers (``ref`` /
+``out`` / ``in`` / ``this`` / ``scoped`` / ``readonly``), a ``params`` array
+(the grammar puts it in the parameter list, not in a ``parameter`` node) and
+``__arglist``. A renderer that drops any of these hashes ``F(ref int x)`` and
+``F(int x)``, two overloads C# keeps apart, as one text with one id.
 
-Each test below fills one hole: two declarations that differ only inside it
+Each test below covers one hole: two declarations that differ only inside it
 get two stable ids, and the rendered signature contains the text. The last
 tests pin the hashed text and the id of declarations whose types use only
-the kinds that had a branch: they hash as before.
+the seven common kinds, which must not move.
 """
 
 from __future__ import annotations
@@ -96,7 +94,7 @@ def test_a_parameter_in_a_former_hole_is_written_and_hashed(
     assert a.stable_id != b.stable_id
 
 
-# A return type of a kind that had no branch: (source, rendered return type).
+# A return type of a kind outside the common seven: (source, rendered return type).
 RETURNS = [
     ("(int, string) F() => default;", "(int, string)"),
     ("(int a, System.String b) F() => default;", "(int a, System.String b)"),
@@ -127,7 +125,7 @@ def test_a_type_named_like_a_modifier_is_still_a_type(tmp_path: Path) -> None:
     assert normalize_csharp_signature(f.signature) == "(scoped)"
 
 
-# Hashed texts of the forms that gained a rendering.
+# Hashed texts of the forms outside the common seven kinds.
 FILLED = {
     "(ref int x, out int y, in int z)": "(ref int,out int,in int)",
     "(this string s, scoped ref int q, ref readonly int r)":
@@ -135,7 +133,7 @@ FILLED = {
     "(ref System.Int32 x, params System.Object[] xs)": "(ref System.Int32,params System.Object[])",
     "(scoped System.Span<int> s)": "(scoped System.Span<int>)",
     "(__arglist)": "(__arglist)",
-    # A tuple's element names are not hashed (WI-lusof, scheme v21).
+    # A tuple's element names are not hashed (WI-lusof).
     "((int, System.String) t) (System.Int32 a, string b)":
         "((int, System.String))(System.Int32, string)",
     "(ref (int, int) t)": "(ref (int, int))",
@@ -148,12 +146,11 @@ def test_the_hashed_text_of_a_filled_form(signature: str, hashed: str) -> None:
     assert normalize_csharp_signature(signature) == hashed
 
 
-# Signatures whose types use only the kinds that had a branch: the hashed text
-# is the shared types-first normalization's, unchanged (parameter names
-# dropped, ``void`` omitted, generic arguments kept as written, declared type
-# parameters by position). A qualified type is written whole, its qualifier
-# included (WI-ririg; until then its head was cut to the last segment:
-# ``global::System.String`` hashed ``String``).
+# Signatures whose types use only the common seven kinds: the hashed text is
+# the shared types-first normalization's (parameter names dropped, ``void``
+# omitted, generic arguments kept as written, declared type parameters by
+# position). A qualified type is written whole, its qualifier included, so
+# ``global::System.String`` does not hash as ``String`` (WI-ririg).
 UNCHANGED = {
     "(int x, string? s, int? n, int[,] m, int[][] j, global::System.String g)":
         "(int,string?,int?,int[,],int[][],global::System.String)",
@@ -172,9 +169,9 @@ def test_hole_free_signatures_hash_as_before(signature: str, hashed: str) -> Non
     assert normalize_csharp_signature(signature) == hashed
 
 
-# Forms the shared FQN strip cut at their last dot under stable-id scheme v15
-# (``(int)Int32``, ``((int, int)?,Int32, int)[])``): a ``ref`` return keeps its
-# modifier, and a nullable or array tuple is written whole as a tuple is.
+# Forms the shared FQN strip would cut at their last dot (to ``(int)Int32``,
+# ``((int, int)?,Int32, int)[])``): a ``ref`` return keeps its modifier, and a
+# nullable or array tuple is written whole as a tuple is.
 NO_LONGER_CUT = {
     "(int x) ref System.Int32": "(int)ref System.Int32",
     "() ref readonly System.Int32": "()ref readonly System.Int32",
@@ -218,13 +215,12 @@ namespace Fx
 }
 """
 
-# Stable ids of the hole-free members above, taken from the analyzer before
-# the holes were filled (dev 3da1f85b37, file ``Clean.cs`` at the root).
+# Stable ids of the hole-free members above (file ``Clean.cs`` at the root),
+# pinned so that they do not move.
 PINNED = {
     ("constructor", "Clean.Clean"): f"{STABLE_ID_PREFIX}ad210095a4bc8b3e",
-    # WI-ririg: ``global::System.String`` is hashed as written (was
-    # ``String``): 857b56ab37223405. WI-juzom (v19): it is the keyword
-    # ``string`` (was 831727aa0878f4b0).
+    # ``global::System.String`` is hashed as the keyword ``string``
+    # (WI-ririg, WI-juzom).
     ("method", "Clean.H"): f"{STABLE_ID_PREFIX}bc84b803b8550dad",
     ("method", "Clean.G"): f"{STABLE_ID_PREFIX}fd5db1288a1f18fd",
     ("method", "Clean.Def"): f"{STABLE_ID_PREFIX}c1657d9473d0a6bb",
@@ -246,8 +242,8 @@ def test_hole_free_members_keep_their_stable_ids(tmp_path: Path) -> None:
 
 def test_a_default_value_is_not_the_parameter_name(tmp_path: Path) -> None:
     """The displayed name is the parameter's own, not an identifier in its
-    default value (``int y = Q`` was shown as ``int Q``); the hashed text,
-    which drops names, is unchanged."""
+    default value (``int y = Q`` is shown as ``int y``, never ``int Q``); the
+    hashed text drops names either way."""
     [d] = _members(tmp_path, "  C D(C f = null, int y = Q) => f;\n  const int Q = 1;", "D")
     assert d.signature == "(C f, int y) C"
 

@@ -183,10 +183,9 @@ def test_the_verdict_uses_refuses_for_an_added_file_or_refuses_for_the_surplus(
 
 def test_added_tracker_data_needs_no_analysis() -> None:
     """A tracker op file is written by every ``tracker add``, nothing in a
-    change mentions it, and no analysis gives it a node (the stored graph of
-    2026-11-18 held 0 paths under ``.agent/tracker*``): a fresh analysis
-    would answer nothing for it. Once the stored graph was refused for one,
-    and the run spent 331 s analysing the repository (WI-pufug)."""
+    change mentions it, and no analysis gives it a node: a fresh analysis
+    would answer nothing for it. Refusing the stored graph for one would
+    spend a whole-repository analysis for nothing (history: WI-pufug)."""
     ops = [".agent/tracker-workspace/.ops/.WI-x.ops", ".agent/tracker/.ops/.INV-y.ops"]
     judged = graph_select.judge_added(ops, {"pkg/src/a.py": "A = 2"})
     assert judged.need_analysis == () and judged.run_themselves == ()

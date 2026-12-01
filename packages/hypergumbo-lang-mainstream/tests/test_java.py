@@ -795,7 +795,8 @@ public class Native {
         # Native methods should be detected
         methods = [s for s in result.symbols if s.kind == "method"]
         native_methods = [m for m in methods if "native" in m.name.lower() or "processData" in m.name or "getValue" in m.name]
-        # At least verify no crash; native detection is a nice-to-have
+        # No assertion is made on ``native_methods``: this test checks only
+        # that analysis completes.
 
 
 class TestJavaAnalysisRun:
@@ -2278,7 +2279,8 @@ class TestJavaStaticImportSkip:
     """Tests for static import handling."""
 
     def test_static_imports_skipped(self, tmp_path: Path) -> None:
-        """Static imports are skipped (we only track class imports)."""
+        """A file with ``import static`` declarations analyzes (they are read
+        by ``_extract_static_imports``, not as class imports)."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Consumer.java"
@@ -3704,9 +3706,9 @@ class TestJavaMethodReferences:
             "}\n"
         )
         result = analyze_java(tmp_path)
-        # Constructor references should not produce edges since
-        # StringBuilder is an external class, not in the codebase.
-        # Just verify no crash occurs.
+        # ``StringBuilder::new`` is reported as an unresolved
+        # ``instantiates`` stub (the type is outside the codebase); this
+        # test checks only that analysis completes.
         assert result.symbols  # analysis completed
 
     def test_method_reference_evidence_type(self, tmp_path: Path) -> None:
@@ -3753,7 +3755,11 @@ class TestJavaMethodReferences:
         ), f"Expected constructor reference edge, got: {inst_edges}"
 
     def test_method_reference_no_enclosing_method(self, tmp_path: Path) -> None:
-        """Method reference at class level (e.g. field initializer) is ignored gracefully."""
+        """A class with no method reference emits no ``references`` edge.
+
+        The fixture holds no method reference at all; a reference in a field
+        initializer is anchored on its type (INV-bamij), not ignored.
+        """
         from hypergumbo_lang_mainstream.java import analyze_java
 
         (tmp_path / "App.java").write_text(
@@ -3772,11 +3778,12 @@ class TestClassNameCollision:
     """Tests for INV-finak: Java class name collision dampening.
 
     When a file imports an external library class (e.g., org.slf4j.Logger)
-    and source code contains an inner class with the same simple name
-    (e.g., Config.Logger), the NameResolver's suffix matching would
-    resolve the simple name to the inner class. The analyzer checks file-level
-    imports: if the import FQN doesn't match the resolved candidate's path,
-    the edge is skipped (the developer intended the external class).
+    and the project declares a class of the same simple name (e.g.,
+    Config.Logger), a ``new`` or a call on that name must not bind the
+    project class. The analyzer reports such a call or ``new`` unresolved,
+    and the shared pass decides which declaration the name means through
+    the file's import table (ADR-0064); ``_is_import_class_mismatch`` keeps
+    the analyzer's return-type cascade off the project class's methods.
     """
 
     def test_instantiation_skipped_when_import_mismatches(self, tmp_path: Path) -> None:
@@ -4094,12 +4101,13 @@ class TestClassNameCollision:
         """WI-fuhaj Case 2: Logger.info() as a static call should NOT resolve
         to a local Logger.info when the file imports org.slf4j.Logger.
 
-        Covers `_process_java_method_calls` Case 2 (``ClassName.method()``
-        static call). Case 2 consults file imports before emitting a
-        static-call edge; otherwise any file with a local class named
-        ``Logger`` would absorb every ``Logger.xxx(...)`` static call across
-        the repo regardless of whether the caller imported slf4j's ``Logger``
-        or the local one.
+        Otherwise any file with a local class named ``Logger`` would absorb
+        every ``Logger.xxx(...)`` static call across the repo regardless of
+        whether the caller imported slf4j's ``Logger`` or the local one.
+        ``_extract_edges`` Case 2 (``ClassName.method()``) binds nothing: it
+        reports the call with its ``qualifier``, and the shared pass binds it
+        through the caller's import table (ADR-0064). This test runs the
+        analyzer alone.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4154,11 +4162,10 @@ class TestClassNameCollision:
         Pins the false-positive pattern where a local POJO named ``Logger``
         (e.g. Jackson config class) would absorb every ``log.trace/
         log.error/log.warn`` call in every file that imports ``org.slf4j.
-        Logger``: ``resolver.lookup("Logger.trace")`` fails (the POJO has no
-        trace method), Case 3 falls through to its ``class_symbols.get
-        ("Logger")`` fallback, and without an import check would emit a calls
-        edge to the wrong Logger class symbol. The fallback therefore also
-        consults ``_is_import_class_mismatch``.
+        Logger``, as a calls edge to the wrong Logger class symbol. The
+        analyzer reports the call unresolved with its ``receiver_type_hint``
+        (``_extract_edges`` Case 3) and binds no edge to a type symbol; this
+        test runs the analyzer alone.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4214,9 +4221,8 @@ class TestClassNameCollision:
 class TestJavaAmbiguousMethodGuard:
     """Tests for AMB-METHOD invariant in Java.
 
-    When a method name appears in 3+ classes and the resolver falls back
-    to suffix matching, the analyzer must not create false-positive edges
-    to an arbitrary class's implementation.
+    When a method name appears in 3+ classes, the analyzer must not create
+    false-positive edges to an arbitrary class's implementation.
     """
 
     def test_ambiguous_method_via_suffix_not_resolved(
@@ -4224,11 +4230,11 @@ class TestJavaAmbiguousMethodGuard:
     ) -> None:
         """Bare process() with 3 classes defining process() → no false edge.
 
-        In Java, method calls are always class-qualified by the analyzer.
-        But when the qualified name doesn't exist (e.g., inherited method),
-        the NameResolver falls back to suffix matching. This test verifies
-        that when 3+ classes define the same method, the ambiguity guard
-        prevents false resolution.
+        A bare call binds only a member the enclosing class declares; one it
+        does not declare (e.g., an inherited method) is reported unresolved
+        with an ``enclosing_class`` hint for the linker. This test verifies
+        that when 3+ other classes define the same method, none of them is
+        picked.
         """
         from hypergumbo_lang_mainstream.java import analyze_java
 
@@ -4247,10 +4253,9 @@ public class Worker {
     public void process() { }
 }
 """)
-        # Orchestrator calls process() which is NOT defined in its own class.
-        # Without a receiver, lookup becomes "Orchestrator.process" which
-        # doesn't exist → falls to suffix matching → finds "process" in
-        # Server/Client/Worker → should NOT pick one.
+        # Orchestrator calls process(), which its own class does NOT declare:
+        # the call is reported for the linker and must NOT be bound to
+        # Server/Client/Worker.process.
         (tmp_path / "Orchestrator.java").write_text("""
 public class Orchestrator {
     public void run() {

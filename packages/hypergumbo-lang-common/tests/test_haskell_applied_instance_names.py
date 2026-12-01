@@ -2,13 +2,13 @@
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/haskell.py
 """An instance whose type is applied or bracketed is named with that type.
 
-``instance Yesod (App a)`` and ``instance Yesod [Foo]`` were both named by the
-class alone (``Yesod``): the second instance of one class in a file was
-dropped as a duplicate name, and with the class declared in the same file
-none was emitted at all (the class holds the name). The instance is now named
-``Yesod (App a)``, its type patterns written layout-free, and an instance
-whose first pattern is a bare type keeps the name it had (``Yesod Foo``).
-(history: WI-kovoj-lurit, stable-id scheme v21)
+``instance Yesod (App a)`` is named ``Yesod (App a)`` and ``instance Yesod
+[Foo]`` ``Yesod [Foo]``, their type patterns written layout-free; an
+instance whose first pattern is a bare type is named by the class and that
+type (``Yesod Foo``). Named by the class alone (``Yesod``), the second
+instance of one class in a file would be dropped as a duplicate name, and
+with the class declared in the same file none would be emitted at all (the
+class holds the name). (history: WI-kovoj-lurit)
 """
 from pathlib import Path
 
@@ -95,7 +95,7 @@ def test_multi_parameter_heads(tmp_path: Path) -> None:
         "instance RenderMessage App FormMessage where\n  renderMessage = undefined\n",
     )
     # A variable first: the patterns name it. Control: a bare type first
-    # keeps the name it always had (the first bare type).
+    # names it by the class and that type alone.
     assert set(inst) == {"MonadState s (StateT s m)", "RenderMessage App"}
 
 

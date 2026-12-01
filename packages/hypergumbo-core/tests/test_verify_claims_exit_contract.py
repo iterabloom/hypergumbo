@@ -5,9 +5,7 @@ THE CONTRACT (WI-tajup): ``0`` every claim confirmed; ``1`` at least one
 violated; ``2`` bad input, before any verdict; ``3`` at least one
 ``confirmed_with_caveats`` and none violated or inconclusive; ``4`` at least
 one inconclusive and none violated. No two outcomes share a code: a CI gate
-reads ``$?``, so a shared code is a question the gate cannot ask. (``2``
-used to mean "inconclusive, or the claims file failed validation", and a
-missing claims file or ``--input`` map exited ``1``, the ``violated`` code.)
+reads ``$?``, so a shared code is a question the gate cannot ask.
 
 WHAT IS PINNED HERE, one test per condition:
 
@@ -23,12 +21,12 @@ WHAT IS PINNED HERE, one test per condition:
   type), the repository path, an argparse refusal, and a taint catalogue
   whose shape the loader cannot read;
 * the help naming ``main``'s two codes, 70 (internal error) and 141 (broken
-  pipe), which WI-nidun took off 1 (pinned in ``test_cli_commands.py`` and
-  ``test_inv_vopuh_sigpipe.py``).
+  pipe), neither of which is a verdict code (the codes themselves are pinned
+  in ``test_cli_commands.py`` and ``test_inv_vopuh_sigpipe.py``; WI-nidun).
 
 Everything runs through ``main([...])``: the code a user's shell sees is
-``main``'s return value, and the safety net that once turned a loader crash
-into ``1`` lives there, not in ``cmd_verify_claims``.
+``main``'s return value, and the internal-error safety net that turns an
+uncaught crash into a code lives there, not in ``cmd_verify_claims``.
 """
 from __future__ import annotations
 
@@ -83,7 +81,7 @@ _NO_NET = {"id": "NO-NET", "text": "no network sends",
 _NO_SUBPROCESS = {"id": "NO-SUB", "text": "no subprocess",
                   "constraint": {"boundary": "subprocess", "must_not_exist": True}}
 #: No must_not_exist / max_chains / taint_flow: nothing to assert, so the
-#: verdict is ``inconclusive`` (ADR-0033 Phase 3) -- a verdict, not bad input.
+#: verdict is ``inconclusive`` (ADR-0033) -- a verdict, not bad input.
 _NOTHING_TO_CHECK = {"id": "NOTHING", "text": "fs reads, unconstrained",
                      "constraint": {"boundary": "fs_read"}}
 _NO_PLAINTEXT_TO_DISK = {
@@ -257,9 +255,9 @@ def test_inconclusive_beside_a_caveat_exits_4(tmp_path: Path, capsys) -> None:
     assert rc == 4
 
 
-#: Every spelling of a claims file with nothing to check. Each exited 0 with
-#: "No claims found in file." on stdout, under ``--format json`` too, so a gate
-#: pointed at the wrong file passed (WI-nidun, ruling of 2026-11-19).
+#: Every spelling of a claims file with nothing to check. Each is bad input
+#: with nothing on stdout, under ``--format json`` too: a run that reports "no
+#: claims" and exits 0 lets a gate pointed at the wrong file pass (WI-nidun).
 _EMPTY_CLAIMS_FILES = ["", "{}\n", "claims: null\n", "claims: []\n",
                        "extra_catalogs: {}\n"]
 
@@ -297,7 +295,8 @@ def _ok_claims(tmp_path: Path) -> Path:
 
 
 def test_a_missing_claims_file_exits_2(tmp_path: Path, capsys) -> None:
-    """The filed repro: it exited 1, the code for ``violated``."""
+    """A missing claims file is bad input, never 1, the code for ``violated``
+    (WI-nidun's filed repro)."""
     rc, err = _run(capsys, [str(tmp_path), "--claims", str(tmp_path / "nope.yaml")])
     _assert_bad_input(rc, err, "Claims file not found")
 
@@ -310,9 +309,9 @@ def test_a_claims_path_that_is_a_directory_exits_2(tmp_path: Path, capsys) -> No
 def test_an_unreadable_claims_file_exits_2(
     tmp_path: Path, capsys, monkeypatch,
 ) -> None:
-    """A claims file the process may not read reached the safety net
-    (``PermissionError`` -> exit 1). Simulated, because a test running as
-    root reads a mode-000 file anyway."""
+    """A claims file the process may not read is bad input, not a
+    ``PermissionError`` left to the internal-error safety net. Simulated,
+    because a test running as root reads a mode-000 file anyway."""
     claims = _ok_claims(tmp_path)
     real_read_text = Path.read_text
 
@@ -341,8 +340,8 @@ def test_a_claims_file_failing_validation_exits_2(tmp_path: Path, capsys) -> Non
 
 
 @pytest.mark.parametrize("constraint,needle", [
-    # Each crashed past the loader into the safety net (exit 1) or, for
-    # must_not_exist, read a string as a flag.
+    # Unchecked, each would crash past the loader into the safety net or,
+    # for must_not_exist, read a string as a flag.
     ({"boundary": ["net_send"], "must_not_exist": True}, "boundary"),
     ({"boundary": "net_send", "must_not_exist": "no"}, "must_not_exist"),
     ({"boundary": "fs_read", "max_chains": "five"}, "max_chains"),
@@ -363,11 +362,12 @@ def test_a_claim_field_of_the_wrong_type_exits_2(
 
 
 @pytest.mark.parametrize("claim,needle", [
-    # A negative limit read every boundary as violated (-1 < 0 chains).
+    # Unchecked, a negative limit reads every boundary as violated
+    # (-1 < 0 chains).
     ({"id": "X", "text": "x",
       "constraint": {"boundary": "fs_read", "max_chains": -1}}, "max_chains"),
-    # A non-string id was emitted as an int ``claim_id``; a non-string text
-    # as whatever YAML made of it.
+    # Unchecked, a non-string id is emitted as an int ``claim_id``, and a
+    # non-string text as whatever YAML made of it.
     ({"id": 5, "text": "x",
       "constraint": {"boundary": "net_send", "must_not_exist": True}}, "'id'"),
     ({"id": ["X"], "text": "x",
@@ -380,7 +380,8 @@ def test_a_claim_field_of_the_wrong_type_exits_2(
 def test_a_claim_the_owner_ruled_bad_input_exits_2(
     tmp_path: Path, capsys, claim: dict[str, Any], needle: str,
 ) -> None:
-    """WI-nidun's Q3 and Q4 (ruling of 2026-11-19): each was accepted."""
+    """A negative ``max_chains`` and a non-string ``id`` or ``text`` are bad
+    input, not values to load (WI-nidun Q3 and Q4)."""
     claims = _claims(tmp_path, claim)
     rc, err = _run(capsys, [str(tmp_path), "--claims", str(claims),
                             "--input", str(_write_map(tmp_path, _map([_LISTDIR])))])
@@ -395,7 +396,8 @@ def test_a_well_typed_max_chains_still_loads(tmp_path: Path, capsys) -> None:
 
 
 def test_a_missing_input_map_exits_2(tmp_path: Path, capsys) -> None:
-    """The filed repro's second half: it exited 1."""
+    """A missing ``--input`` map is bad input, never 1, the code for
+    ``violated`` (WI-nidun's filed repro)."""
     rc, err = _run(capsys, [str(tmp_path), "--claims", str(_ok_claims(tmp_path)),
                             "--input", str(tmp_path / "nope.json")])
     _assert_bad_input(rc, err, "Input file not found")
@@ -453,11 +455,11 @@ _GOOD_EDGE = dict(_LISTDIR, meta={"evidence_type": "x"}, origin=["python"],
                            "name": "listdir"})
 
 
-#: (record list, field, wrong value, what the message names). Each crashed a
-#: loop that read it into ``main``'s internal-error net, exit 1 -- the code
-#: for ``violated`` (WI-nidun). Measured on dev by replacing each field of a
-#: full node / edge / entrypoint / request_ingress record with 5, "s", a
-#: list, a mapping and true.
+#: (record list, field, wrong value, what the message names). Unchecked, each
+#: crashes a loop that reads it into ``main``'s internal-error net instead of
+#: exiting 2 (WI-nidun). The rows are the fields that crash when one field of
+#: a full node / edge / entrypoint / request_ingress record is replaced with
+#: 5, "s", a list, a mapping or true.
 _WRONG_TYPED_FIELDS: list[tuple[str, str, Any, str]] = [
     ("edges", "src", 5, "'edges[0].src' must be a string, got int"),
     ("edges", "dst", True, "'edges[0].dst' must be a string, got bool"),
@@ -590,8 +592,8 @@ def _sanitizer_file(**over: Any) -> dict[str, Any]:
     return {"transforms": [row], **over}
 
 
-#: (flag, file body, what the message must name). Each body crashed the
-#: loader (AttributeError / TypeError) into main's safety net, exit 1.
+#: (flag, file body, what the message must name). Unchecked, each body
+#: crashes the loader (AttributeError / TypeError) into main's safety net.
 _BROKEN_TAINT_FILES: list[tuple[str, dict[str, Any], str]] = [
     ("--taint-sanitizers", {"transforms": ["just a string"]}, "transforms[0]"),
     ("--taint-sanitizers", _sanitizer_file(row={"functions": ["a.b"]}),
@@ -703,12 +705,11 @@ def test_the_help_states_each_code(capsys, statement: str) -> None:
 # ---------------------------------------------------------------------------
 
 #: ``- yes``, ``- 404`` and ``- null`` in a name list parse as a bool, an int
-#: and None. On dev a SANITIZER name of any of them crashed at load (the index
-#: rebuild calls ``"::" in name``), and a SOURCE or SINK name loaded as a row
-#: that could never match, then crashed the taint walk (``"." in name``) the
-#: moment a taint claim ran. Refused at load now, so the refusal below holds
-#: under a boundary-only claim too -- for sources and sinks that run used to
-#: exit 0, which makes this a NEW refusal there, not a moved crash.
+#: and None. Unchecked, a SANITIZER name of any of them crashes at load (the
+#: index rebuild calls ``"::" in name``), and a SOURCE or SINK name loads as a
+#: row that can never match, then crashes the taint walk (``"." in name``) the
+#: moment a taint claim runs. The loaders refuse them, so the refusal below
+#: holds under a boundary-only claim too, a run that never walks taint.
 _NON_STRING_NAMES = [True, 404, None]
 
 _NAME_LISTS: list[tuple[str, Any, str]] = [
@@ -746,9 +747,9 @@ def test_a_name_that_is_not_a_string_is_refused_under_a_boundary_only_claim(
 def test_an_argument_index_that_is_not_an_integer_is_refused(
     tmp_path: Path, capsys, value: Any,
 ) -> None:
-    """NEW REFUSAL: on dev ``argument_tainted: [yes]`` / ``[null]`` loaded (a
-    bool indexes as 0 or 1, a None matches no argument) and the run reached
-    a verdict."""
+    """``argument_tainted: [yes]`` / ``[null]`` is refused. Unchecked, it
+    loads (a bool indexes as 0 or 1, a None matches no argument) and the run
+    reaches a verdict on the misread row."""
     bad = tmp_path / "src.yaml"
     bad.write_text(yaml.dump(_source_file(entry={"argument_tainted": [value]})))
     rc, err = _run(capsys, [str(tmp_path), "--claims", str(_ok_claims(tmp_path)),
@@ -765,7 +766,7 @@ def test_an_integer_argument_index_still_loads(tmp_path: Path, capsys) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Every catalogue hypergumbo ships still loads through the stricter loaders
+# Every catalogue hypergumbo ships loads through the strict loaders
 # ---------------------------------------------------------------------------
 
 _CORE = Path(__file__).resolve().parents[1] / "src" / "hypergumbo_core"
@@ -796,8 +797,8 @@ def test_the_full_shipped_taint_catalogue_loads() -> None:
 
 
 def test_every_shipped_io_catalogue_loads() -> None:
-    """Untouched by this change, checked anyway: each language's I/O
-    catalogue with its shipped community overlays."""
+    """Each language's I/O catalogue loads with its shipped community
+    overlays."""
     from hypergumbo_core.io_boundary import load_catalog
 
     files = sorted((_CORE / "io_primitives").glob("*.yaml"))

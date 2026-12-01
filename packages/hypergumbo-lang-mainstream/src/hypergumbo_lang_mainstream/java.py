@@ -22,16 +22,16 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   the method chain too keeps their ids distinct and keeps them from moving
   when the other method is deleted. Outside a method body, an initializer
   or an enum constant's body the two chains are equal. A ``record`` (no table kind) mints the producer
-  formula over that chain (``_java_type_stable_id``; INV-fabih). Since scheme
-  v17 a method or constructor labels the chain by name and hashed signature
+  formula over that chain (``_java_type_stable_id``; INV-fabih). A method
+  or constructor labels the chain by name and hashed signature
   (``_java_callable_label``; overloads differ), and the field or variable an
   initializer binds, an anonymous class (``new Builder<String>``) and an enum
   constant's body are labels too, so anonymous-class members in two fields
-  of one type, two overloads or two enum constants no longer tie. Since
-  scheme v21 a ``static {}`` initializer and a branch arm (``if``, ``else``,
-  ``try``, ``catch``, ``finally`` or a plain ``{}`` block, by keyword alone)
-  are labels too, so same-named local classes in the two arms of one ``if``
-  no longer tie
+  of one type, two overloads or two enum constants do not tie. A
+  ``static {}`` initializer and a branch arm (``if``, ``else``, ``try``,
+  ``catch``, ``finally`` or a plain ``{}`` block, by keyword alone) are
+  labels too, so same-named local classes in the two arms of one ``if`` do
+  not tie
 - A method's or constructor's typed stable_id hashes its signature text
   (``_extract_java_signature``), which writes every parameter and return
   type as its source text whatever the type's node kind; a type left out
@@ -211,7 +211,7 @@ keyword unless it is declared ``private`` (JLS 9.4-9.6), and an enum
 constant (which has no access modifier of its own) is exported when its enum
 is.
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES (history: WI-palus). Every type a typed
 stable id hashes is written through the file's single-type imports and ``java.lang``
 (``_java_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
@@ -643,8 +643,8 @@ def normalize_java_signature(
     writes.
 
     A nested type keeps its enclosing types (``keep_type_path``):
-    ``Foo.Bar`` and ``Baz.Bar`` are two types, and v15 hashed both as ``Bar``;
-    a package qualifier (lower-case by convention) is still cut.
+    ``Foo.Bar`` and ``Baz.Bar`` are two types, which hashing both as ``Bar``
+    would tie; a package qualifier (lower-case by convention) is still cut.
     """
     from hypergumbo_core.analyze.base import normalize_signature_types_first
     if signature:
@@ -1027,11 +1027,12 @@ def _fully_qualified_type_reference(chain_text: str) -> "str | None":
 
     The discriminator is java's own package/type spelling convention: package
     components are lowercase and a type is capitalised. That inference is applied
-    HERE, inside the java analyzer, where the convention is java's; it is the
-    same inference ``io_boundary._module_matches`` makes language-agnostically
-    across 15 catalogues, and the difference in scope is the point — the module-key
-    audit found that predicate degenerate in haskell, swift, objc and elixir,
-    where module names are capitalised. Nothing here is offered to those.
+    HERE, inside the java analyzer, where the convention is java's. Applied
+    language-agnostically, "is it capitalised" is degenerate wherever module
+    names are capitalised (haskell, swift, objc, elixir), which is why
+    ``io_boundary._module_matches`` asks instead whether a component's case
+    DISAGREES with the one it follows. Nothing here is offered to those
+    languages.
 
     Requires at least one leading component so a bare ``Files`` is not mistaken
     for a qualified name, and rejects ``this``-rooted chains outright.
@@ -1562,11 +1563,11 @@ def _inherited_field_module(
     (the Tier-2 ``inherited_calls`` linker resolves those from
     ``inherited_field_receiver``), or when the declaring file gives no path.
 
-    WI-gikuk: every key is a symbol ID, never the class's dotted name. That
-    name has no package, so ``a.Foo`` and ``b.Foo`` shared one chain entry
-    and one field table, and a field inherited from ``y.Base`` was typed from
-    ``x.Base``. ``class_symbols`` (by name) is read only to ask whether a
-    TYPE name is a project class.
+    Every key is a symbol ID, never the class's dotted name. That name has
+    no package: keyed by it, ``a.Foo`` and ``b.Foo`` would share one chain
+    entry and one field table, and a field inherited from ``y.Base`` could
+    be typed from ``x.Base`` (WI-gikuk). ``class_symbols`` (by name) is read
+    only to ask whether a TYPE name is a project class.
     """
     seen: set[str] = set()
     cls = current_class_id
@@ -1809,11 +1810,12 @@ def _java_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[st
     """A method's or constructor's label in the scope chain: its name and
     its hashed signature, canonically spaced (``o(int)int``, ``A(String)``).
 
-    A name alone is shared by every overload, so anonymous and local classes
-    declared in ``o(int)`` and in ``o(String)`` tied with their members
-    (WI-hamuk). A callable whose hashed text is ``()`` (``void m()``, ``A()``)
-    keeps its bare name, so what it declares hashes what it did; a name
-    followed by ``(`` is never a bare name, so the two spellings cannot meet.
+    A name alone is shared by every overload, so with it anonymous and local
+    classes declared in ``o(int)`` and in ``o(String)`` would tie with their
+    members (WI-hamuk). A callable whose hashed text is ``()`` (``void m()``,
+    ``A()``) keeps its bare name, so what it declares hashes as under a
+    name-only label; a name followed by ``(`` is never a bare name, so the two
+    spellings cannot meet.
     """
     name = _get_method_name(node, source)
     if name is None:  # pragma: no cover - a declaration always names itself
@@ -1873,16 +1875,18 @@ def _java_branch_arm_label(n: "tree_sitter.Node") -> Optional[str]:
     return None
 
 
-#: The scope label of a ``static {}`` initializer (scheme v21, WI-nivap form
-#: 3). No other label holds a ``{``: a type, a field or a method is named by
-#: an identifier, an anonymous class by ``new`` and a type.
+#: The scope label of a ``static {}`` initializer. It meets no other label:
+#: a type, a field or a method is named by an identifier, an anonymous class
+#: by ``new`` and a type, a branch arm by its keyword or by ``{}`` alone
+#: (history: WI-nivap).
 _JAVA_STATIC_INITIALIZER_LABEL = "static {}"
 
 
 def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     """The scopes enclosing ``node``, outermost first (INV-fabih): types,
-    methods and constructors, and since scheme v17 the field or variable an
-    initializer binds, an anonymous class, and an enum constant's body.
+    methods and constructors, the field or variable an initializer binds,
+    an anonymous class, an enum constant's body, a ``static {}`` initializer
+    and a branch arm.
 
     What a Java stable_id hashes. :func:`_get_class_ancestors` (the emitted
     name's chain) skips methods, so a local class ``Inner`` in methods ``a``
@@ -1892,38 +1896,37 @@ def _java_hash_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     every symbol not inside a method body, an initializer or an enum
     constant's body the two chains are equal.
 
-    Labels (WI-hamuk): a type by its name; a method or constructor by
-    :func:`_java_callable_label` (name and hashed signature, so two overloads
-    differ); a ``variable_declarator`` (a field or a local) by the name it
-    binds; an anonymous class by :func:`_java_anonymous_label`; an enum
-    constant by its name. Until scheme v17 an anonymous class, the declarator
-    holding it and an enum constant's body added nothing and an overload was
-    labelled by its bare name, so jedis's ``BuilderFactory`` ``build`` of
-    ``A = new Builder<String>() {...}`` and of ``B = new Builder<String>()
-    {...}``, ``run`` of ``new Runnable() {...}`` and of ``new Thread()
-    {...}`` in one method, and ``apply`` of ``PLUS { ... }`` and ``MINUS {
-    ... }`` tied (split only by occurrence order). Two anonymous classes of
-    one type that bind no name in one scope (``submit(new Runnable() {...})``
-    twice) still share a chain.
+    Labels (history: WI-hamuk, WI-nivap):
 
-    Since scheme v21 a ``static {}`` initializer is a label too,
-    :data:`_JAVA_STATIC_INITIALIZER_LABEL` (WI-nivap form 3): ``static`` is a
-    declared fact, and without it what a static and an instance initializer
-    declare (an anonymous class bound to ``r`` in each, a local class ``L``
-    in each) tied. An instance ``{}`` initializer has no keyword and stays
-    unlabelled, so what it declares hashes what it did; two static
-    initializers declaring the same thing still tie.
-
-    Since scheme v21 a branch arm is a label too, by its keyword alone
-    (:func:`_java_branch_arm_label`, owner decision C1, WI-nivap form 2): an
-    ``if`` statement's consequence ``if`` and its alternative ``else``, a
-    ``try`` block ``try``, a ``catch`` clause ``catch``, a ``finally`` clause
-    ``finally``, and a plain block statement ``{}``. Same-named local classes
-    in the ``if`` and ``else`` blocks of one method, and their members, tied
-    until then. The condition, the caught type and an ordinal are never
-    hashed, so two ``catch`` clauses of one ``try`` declaring the same thing
-    still tie. A loop, a ``switch``, a ``synchronized`` block and a lambda
-    body (a closure) are no label: C1 names none of them.
+    - a type by its name; a method or constructor by
+      :func:`_java_callable_label` (name and hashed signature, so two
+      overloads differ); a ``variable_declarator`` (a field or a local) by the
+      name it binds; an anonymous class by :func:`_java_anonymous_label`; an
+      enum constant by its name. Without the signature, declarator,
+      anonymous-class and enum-constant labels, ``build`` of
+      ``A = new Builder<String>() {...}`` and of
+      ``B = new Builder<String>() {...}``, ``run`` of ``new Runnable() {...}``
+      and of ``new Thread() {...}`` in one method, and ``apply`` of
+      ``PLUS { ... }`` and ``MINUS { ... }`` would tie (split only by
+      occurrence order). Two anonymous classes of one type that bind no name
+      in one scope (``submit(new Runnable() {...})`` twice) do share a chain.
+    - a ``static {}`` initializer by :data:`_JAVA_STATIC_INITIALIZER_LABEL`:
+      ``static`` is a declared fact, and without it what a static and an
+      instance initializer declare (an anonymous class bound to ``r`` in
+      each, a local class ``L`` in each) would tie. An instance ``{}``
+      initializer has no keyword and is unlabelled, so what it declares
+      hashes as if the initializer were absent; two static initializers
+      declaring the same thing tie.
+    - a branch arm by its keyword alone (:func:`_java_branch_arm_label`,
+      decision C1): an ``if`` statement's consequence ``if`` and its
+      alternative ``else``, a ``try`` block ``try``, a ``catch`` clause
+      ``catch``, a ``finally`` clause ``finally``, and a plain block
+      statement ``{}``, so same-named local classes in the ``if`` and
+      ``else`` blocks of one method, and their members, do not tie. The
+      condition, the caught type and an ordinal are never hashed, so two
+      ``catch`` clauses of one ``try`` declaring the same thing tie. A loop,
+      a ``switch``, a ``synchronized`` block and a lambda body (a closure)
+      are no label: decision C1 names none of them.
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in _JAVA_NAMED_TYPE_NODES:
@@ -2219,7 +2222,7 @@ _JAVA_TYPE_DECLARATION_NODES: frozenset[str] = _JAVA_NAMED_TYPE_NODES | {
 
 
 def _java_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-palus, scheme v17).
+    """What the file's imports make a type name mean (WI-palus).
 
     Bound: each single-type import (``import java.util.List;`` binds ``List``,
     :func:`_extract_imports`). A type-import-on-demand (``import java.util.*;``)
@@ -2351,8 +2354,7 @@ def _extract_file_symbols(
                 # declarations a class spells out would be (WI-pidos). They
                 # are read by the one parameter-list reader, so a varargs
                 # component (``String... xs``, a ``spread_parameter``) is a
-                # field too, of the array type (JLS 8.10.1: ``String[]``);
-                # until WI-sikab it was skipped.
+                # field too, of the array type (JLS 8.10.1: ``String[]``).
                 components = (
                     node.child_by_field_name("parameters")
                     if node.type == "record_declaration" else None
@@ -3170,10 +3172,10 @@ def _extract_edges(
         holds it, read ONLY for its return type: the cascade below types
         ``Client c = f.createClient(); c.send();`` from it. It binds no call.
         The table is keyed by the package-less name, so the method may be a
-        namesake's; the return type of a callee the linker (not the analyzer)
-        resolves is a stated gap of ADR-0064, and this is the cascade the
-        analyzer had before, kept as it was. ``None`` when the file imports a
-        different class of that name (INV-finak)."""
+        namesake's: the return type of a callee the linker (not the analyzer)
+        resolves is a stated gap of ADR-0064, and this name-keyed cascade
+        stands in for it. ``None`` when the file imports a different class of
+        that name (INV-finak)."""
         lookup_result = resolver.lookup(f"{type_name}.{method_name}", caller_path=_caller_path)
         if lookup_result.symbol is None or _is_import_class_mismatch(
             type_name, lookup_result.symbol, imports,
@@ -3589,8 +3591,8 @@ def _extract_edges(
                     # receiver as written as ``qualifier``: the linker binds
                     # the call only if that name means a type visible from
                     # this file (its imports, its package, a qualified
-                    # path), and never a namesake it cannot see (ADR-0064;
-                    # a run-wide ``Type.m`` lookup bound one before).
+                    # path), and never a namesake it cannot see, which a
+                    # run-wide ``Type.m`` lookup would bind (ADR-0064).
                     elif (
                         not stdio_receiver
                         and (pr4_qualifier := _named_type(object_node)) is not None
@@ -3698,9 +3700,10 @@ def _extract_edges(
                         # and it matches what go, kotlin, python, rust and
                         # scala emit for the same construct.
                         #
-                        # NO VERDICT CAN MOVE. ``receiver_name`` is assigned
-                        # only inside ``if object_node is not None``, so every
-                        # edge this shortens carries ``call_construct="method"``
+                        # A SHORT NAME MOVES NO VERDICT. ``receiver_name`` is
+                        # assigned only inside ``if object_node is not None``,
+                        # so every edge whose receiver the name leaves out
+                        # carries ``call_construct="method"``
                         # -- or ``"function"`` for a call on a TYPE (WI-fuvaj),
                         # and every such edge has a NAMED module slot (the
                         # import, the java.lang slot or the written FQ path),
@@ -3716,7 +3719,7 @@ def _extract_edges(
                         # directions are pinned as refutation cells in
                         # ``test_java_unresolved_callee_name.py``.
                         #
-                        # WHAT IT BUYS: an edge whose short name IS a
+                        # WHAT THE SHORT NAME BUYS: an edge whose short name IS a
                         # catalogued method-kind row becomes attributable to a
                         # boundary by the boundary-scoped ``untyped_receiver``
                         # caveat, and the UNSCOPED caveat's distinct-method
@@ -3761,8 +3764,8 @@ def _extract_edges(
                         # ``get().mkdirs()``, ``((File) o).mkdirs()``,
                         # ``f.getParentFile().mkdirs()``. The construct is
                         # therefore derived from ``object_node``, not from
-                        # ``receiver_name``: one variable, one question (LIVE.md
-                        # rule 7). Otherwise those four shapes would reach the
+                        # ``receiver_name``: one variable, one question.
+                        # Otherwise those four shapes would reach the
                         # unresolved emit with a BARE short callee name and no
                         # stamp.
                         #
@@ -4077,10 +4080,10 @@ def _extract_edges(
             # ``new T(..)`` is REPORTED with the type as written (package
             # kept, type arguments removed): which declaration ``T`` means is
             # the shared pass's question, answered through the file's import
-            # table (ADR-0064); a run-wide lookup of the bare name bound a
-            # namesake before. A generic (``new Box<T>()``), a qualified
+            # table (ADR-0064); a run-wide lookup of the bare name would bind
+            # a namesake. A generic (``new Box<T>()``), a qualified
             # (``new a.b.C()``) and an inner (``outer.new Inner()``) creation
-            # are reported too, where before they got no edge.
+            # are reported too.
             created = _java_created_type_name(node, source)
             if created is not None:
                 edges.append(make_unresolved_edge(

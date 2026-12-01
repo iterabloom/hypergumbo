@@ -10,26 +10,26 @@ This analyzer uses tree-sitter to parse Scala files and extract:
 - Secondary constructors (def this(...), kind=constructor)
 - Scala 3 enums (kind=enum) with one ``field`` symbol per case, and
   ``given`` instances (kind=instance; the given's type, type parameters and
-  ``using`` clauses hashed as a ``def``'s signature, scheme v21), so their bodies' val/var members have
+  ``using`` clauses hashed as a ``def``'s signature), so their bodies' val/var members have
   an owner (a ``def`` in an enum or given body is not owned by it). An
   anonymous given is named as the compiler names it (``given Ord[Long]`` is
-  ``given_Ord_Long``, ``_scala_given_name``; WI-nugod): before, it had no
-  symbol. One the grammar did not parse whole (``given T with { .. }``) or
-  one local to a body still has none.
+  ``given_Ord_Long``, ``_scala_given_name``; WI-nugod). One the grammar did
+  not parse whole (``given T with { .. }``) or one local to a body has no
+  symbol.
 - val/var declarations: ``field`` inside a class/object/trait/enum/given
   body, ``variable`` at top level (local bindings are skipped); a class
   parameter that is a member (``val`` / ``var``, or a case class's first
   clause) is a ``field`` too (WI-nugod)
 - Not symbols: a ``def`` or ``val`` a structural type or a refinement lists
-  (``r: { def close(): Unit }``), which declares nothing (WI-nugod; it was a
-  method of the type around it)
+  (``r: { def close(): Unit }``), which declares nothing; read as a member,
+  it would be a method of the type around it (WI-nugod)
 - Function call relationships
 - Import statements
 - Annotations/decorators (into symbol meta["decorators"], for functions, methods, classes, and val/var fields)
 - Inheritance: extends/with base classes and traits (into symbol meta["base_classes"], for classes,
   traits, objects and enums), one entry per parent in every form the grammar parses, by the
   name written with type and constructor arguments dropped: ``A``, a stable path
-  (``IOApp.Simple``, ``a.b.C``; before, dropped), ``a.B[T]`` -> ``a.B``, ``a.B(x)`` -> ``a.B``, a
+  (``IOApp.Simple``, ``a.b.C``), ``a.B[T]`` -> ``a.B``, ``a.B(x)`` -> ``a.B``, a
   projection ``Outer#Inner`` -> ``Outer.Inner``, Scala 3 ``extends A, B``, an annotated or
   parenthesised ``with`` compound (``_parent_type_names``). ``derives`` and self-types are not
   parents. A framework row keyed on the dotted name (http4s ``^IOApp\\.Simple$``) matches it
@@ -112,11 +112,7 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      around it (a case class's or a companion's ``apply``) is a bare stub
      too: the shared pass says whether ``Foo`` is a function or a type of the
      caller's package, of an import, or nothing. Nothing looks a callee up by
-     its name among
-     the run's declarations: the first-visible-candidate pick and its
-     same-package arm, the resolver over every ``Type.m``, the bare call by
-     the resolver and the file-wide table of short names are gone. The name
-     step is off (``library_names_screened`` false): no screen of the
+     its name among the run's declarations. The name step is off (``library_names_screened`` false): no screen of the
      standard library's member names is kept.
    - A reported method call's ``ExternalRef`` module slot carries the
      receiver's type when the file qualifies it (an import, or an inline
@@ -129,9 +125,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      body holds it (``_TYPE_BODY_NODES``), else on the file (INV-bamij).
      That type is then the enclosing class of its bare calls, so a ``val``
      initialiser or an ``object X extends App`` statement reaches the type's
-     own methods (an akka ``val routes = ... complete(search(q))``); before,
-     the owner was read off the anchor's name as if it were a method's, and
-     every such call stayed external.
+     own methods (an akka ``val routes = ... complete(search(q))``). Reading
+     the owner off the anchor's name as if it were a method's would leave
+     every such call external.
    - A parameterless call written without parentheses
      (``Runtime.getRuntime.availableProcessors``) parses as a member access;
      it becomes an unresolved ``method`` call edge on its library owner only
@@ -162,25 +158,24 @@ a member of a top-level type, and a top-level type, the chain is the nearest
 owner. Emitted names keep the nearest owner. A ``def`` labels the chain by
 its name and hashed signature (``f(Int)Int``, ``this(String)``; ``()`` keeps
 the bare name) and a ``val`` / ``var`` by ``val p``, so the locals of two
-overloads, two secondary constructors or two vals do not tie (they did
-until scheme v19, WI-finam).
+overloads, two secondary constructors or two vals do not tie (history:
+WI-finam).
 
-Declared names (ADR-0064, batch 5d). Every symbol but the file's records its
+Declared names (ADR-0064). Every symbol but the file's records its
 full declared name in ``qualified_name``: the header package, then the names
 of the scopes around it (a braced package, a type, a ``def``, a package
 object), then its own (``a.b.Obj.Deferred.go``, ``a.util.f`` for a member of
 ``package object util``, ``a.b.C.this``). No stable id hashes it, nor the
-header package, so writing it moves no id (measured on cats and sbt, and
-pinned by a test); ``Symbol.name`` is unchanged.
+header package, so writing it moves no id (pinned in
+``test_scala_call_facts.py``); ``Symbol.name`` keeps the nearest owner.
 
 The typed tier hashes a ``def``'s signature text (``_extract_scala_signature``,
 normalized by ``normalize_scala_signature``) and a member ``val`` / ``var``'s
 declared type. Every type is written as its source text whatever its node
 kind, one parenthesised group per parameter clause with its ``implicit`` /
 ``using`` keyword, an extension method's receiver clauses first, and the return
-type of a ``def`` with no parameter clause; before, a type of a kind the
-renderer had no branch for was dropped, so two ``def``s differing only there
-shared an id. Parameter names, default values, ``inline`` and parameter
+type of a ``def`` with no parameter clause. A renderer that drops a type of
+some kind makes two ``def``s differing only there share an id. Parameter names, default values, ``inline`` and parameter
 annotations are not hashed. A ``def``'s own type-parameter clause is: each
 type parameter is written as its position and the clause, bounds included,
 goes in front of the signature (``normalize_with_type_parameters``;
@@ -204,7 +199,7 @@ Why This Design
 - Two-pass allows cross-file call resolution
 - Same pattern as other tree-sitter analyzers for consistency
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES (WI-palus). Every type a typed
 stable id hashes is written through the file's imports (selectors and renames) and ``java.lang._`` / ``scala._`` / ``Predef._``
 (``_scala_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
@@ -437,17 +432,17 @@ _SCALA_TYPE_DECLARATION_NODES = frozenset({
 
 
 def _scala_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-palus, scheme v17).
+    """What the file's imports make a type name mean (WI-palus).
 
     Bound: :func:`_scala_import_bindings`. Defaults: ``java.lang._``,
     ``scala._`` and ``Predef._`` (:func:`jvm_implicit_imports.scala_default_spellings`),
     so ``scala.Int`` and ``java.lang.String`` are hashed as ``Int`` and
     ``String``. Declared: every class, object, trait, enum and type member the
     file declares, which keeps its name. ``'`` opens no string (a symbol
-    literal). Root: ``_root_.`` (scheme v21, WI-jogih): ``Option[_root_.scala.Int]``
-    hashes as ``Option[Int]``; before, the prefix kept the chain from the
-    default fold (a chain at the head was already cut to its simple name). A
-    rooted chain that is no default is kept as written, the root included.
+    literal). Root: ``_root_.``: ``Option[_root_.scala.Int]`` hashes as
+    ``Option[Int]``, a default type spelled from the root folding like its
+    other spellings (WI-jogih). A rooted chain that is no default is kept as
+    written, the root included.
     """
     declared = set()
     for node in iter_tree(tree.root_node):
@@ -551,13 +546,12 @@ def _extract_annotation_info(
 #: WHY A GENERIC BASE IS DENIED WHEN IT IS ONE OF THESE. Type extraction reads
 #: a ``generic_type``'s base, so ``val m: Map[String, X]`` would contribute
 #: ``Map``. That name cannot qualify -- there is no import to look it up in --
-#: so it adds NOTHING to the module slot. What it does instead is reach the
-#: bare short-name bind, which is the funnel this file's own external branch
-#: refuses for untyped receivers ("confidently bind to an arbitrary same-named
-#: internal def"): in a project that declares its own ``Map`` with a ``get``
-#: (sbt's ``SessionVar.scala``), every standard-library ``Map[K,V]`` receiver
-#: would bind to it. A project that happens to define no such collider is
-#: lucky, not safe.
+#: so it adds NOTHING to the module slot. What it does instead is let the
+#: receiver typing, whose registry is keyed by simple owner names, take the
+#: name for a project type: in a project that declares its own ``Map`` with a
+#: ``get``, every standard-library ``Map[K,V]`` receiver would be typed as
+#: that ``Map`` and its ``.get`` calls bound there. A project that happens to
+#: define no such collider is lucky, not safe.
 #:
 #: SCOPED TO THE GENERIC BASE, DELIBERATELY. An explicitly ANNOTATED bare
 #: ``val x: Map = ...`` is untouched: the programmer wrote that name (the
@@ -676,8 +670,8 @@ def _scala_header_package(root: "tree_sitter.Node", source: bytes) -> str:
     """The package the file's HEADER clauses name, ``""`` for none: ``package
     a.b`` is ``a.b``, and chained ``package a`` / ``package b`` is ``a.b``. A
     braced ``package c { ... }`` is not part of it: it is a scope of its own,
-    and :func:`_scala_scope` labels it (counting it here as well is what
-    named a file's only class ``a.a.C``)."""
+    and :func:`_scala_scope` labels it (counting it here as well would name
+    a file's only class ``a.a.C``)."""
     return ".".join(
         node_text(ident, source)
         for child in root.children
@@ -848,7 +842,7 @@ def _scala_import_scope(
     tally: "Counter[str] | None" = None,
 ) -> ImportScope:
     """The file's imports as the table the shared call resolution reads
-    (ADR-0064, piece b), modules being namespaces (packages, objects).
+    (ADR-0064), modules being namespaces (packages, objects).
 
     - ``import a.b.C``: ``add_named("a.b", "C")``; ``import a.b.{C, D => E}``
       binds ``C`` and ``E`` (to ``a.b.D``); Scala 3 ``import a.b.T as U``
@@ -1443,7 +1437,7 @@ def _scala_given_name(node: "tree_sitter.Node", source: bytes) -> "str | None":
     that name, and two in one scope with one name are a double definition,
     so the name tells declarations apart. ``None`` for an anonymous given the
     grammar did not parse whole, and for one local to a body. (A NAMED local
-    given is emitted, as it was.)"""
+    given has its declared name.)"""
     name_node = node.child_by_field_name("name")
     if name_node is not None:
         return node_text(name_node, source)
@@ -1470,8 +1464,8 @@ _SCALA_STRUCTURAL_TYPE_NODES: Final = frozenset({"structural_type", "refinement"
 def _in_structural_type(node: "tree_sitter.Node") -> bool:
     """Whether ``node`` is a member listed by a structural type or a
     refinement (:data:`_SCALA_STRUCTURAL_TYPE_NODES`): such a ``def`` or
-    ``val`` declares nothing; it was emitted as a method or a field of the
-    type around it."""
+    ``val`` declares nothing, and read as a member it would be emitted as a
+    method or a field of the type around it."""
     current = node.parent
     while current is not None:
         if current.type in _SCALA_STRUCTURAL_TYPE_NODES:
@@ -1496,12 +1490,12 @@ def _scala_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     and what its own id hashes beside it (:func:`_scala_callable_hashed`),
     canonically spaced: ``f(Int)Int``, ``f(Int)(Int)Int``, ``this(String)``
     for a secondary constructor. A ``def`` whose hashed text is ``()`` (or
-    that has none) keeps its bare name, so what it declares hashes what it
-    did. A name alone is shared by two overloads and by every secondary
-    constructor (``this``); the declarations local to them tied (WI-finam).
-    The name is the grammar's ``name`` field, an operator's too (``&&``,
-    an ``operator_identifier``): read as an ``identifier`` it was none, and
-    an operator ``def`` labelled nothing.
+    that has none) is labelled by its bare name. A name alone is shared by
+    two overloads and by every secondary constructor (``this``), so the
+    declarations local to them would tie (history: WI-finam). The name is
+    the grammar's ``name`` field, an operator's too (``&&``, an
+    ``operator_identifier``): an operator has no ``identifier`` child, so
+    reading one would label an operator ``def`` with nothing.
     """
     name_node = node.child_by_field_name("name")
     if name_node is None:  # pragma: no cover - the grammar names every def
@@ -1511,8 +1505,9 @@ def _scala_callable_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     return name if text in ("", "()") else name + text
 
 
-#: The word a companion object's label carries in the scope chain: the
-#: word Kotlin's companion members carry (``_kotlin_companion_word``).
+#: The word a companion object's label carries in the scope chain, the same
+#: word Kotlin's companion object is labelled by
+#: (``kotlin._KOTLIN_COMPANION_LABEL``).
 _SCALA_COMPANION_WORD: Final = "companion"
 
 #: The declarations an ``object`` of the same name is the companion of.
@@ -1549,16 +1544,16 @@ def _scala_scope(
     a block package can repeat within a file, so it is.
 
     A companion ``object A`` of a ``class A`` / ``trait A`` / ``enum A``
-    in the same scope is labelled ``companion A`` (scheme v21, WI-zopan; the
-    word Kotlin's companion members carry): until then the two shared the
-    label ``A``, so ``def m(x: Int)`` in both tied.
+    in the same scope is labelled ``companion A`` (Kotlin's companion object
+    is labelled by the same word): labelled ``A``, the two would share a
+    label, so ``def m(x: Int)`` in both would tie (history: WI-zopan).
 
     A ``def`` is labelled by :func:`_scala_callable_label` (name and hashed
     signature) and a ``val`` / ``var`` by its keyword and name (``val p``):
-    until scheme v19 a ``def`` was its bare name and a ``val`` no label, so
-    the locals of two secondary constructors, of two overloads, or of the
-    blocks bound to ``val p`` and ``val q`` tied (WI-finam). A ``val`` that
-    binds a pattern adds nothing.
+    with a ``def`` labelled by its bare name and a ``val`` by nothing, the
+    locals of two secondary constructors, of two overloads, or of the
+    blocks bound to ``val p`` and ``val q`` would tie (history: WI-finam). A
+    ``val`` that binds a pattern adds nothing.
 
     ``names_only`` gives the chain a reader sees instead of the one an id
     hashes: a ``def`` is its bare name, a ``val`` / ``var`` is no part of
@@ -1588,7 +1583,7 @@ def _scala_scope(
             return node_text(pkg, source) if pkg is not None else None
         if names_only and n.type == "package_object":
             # ``package object util`` in package ``a``: its members are
-            # ``a.util.f``. Not a hash label: ids hash what they did.
+            # ``a.util.f``. Not a hash label, so it moves no id.
             name_node = find_child_by_type(n, "identifier")
             return node_text(name_node, source) if name_node is not None else None
         return None
@@ -1625,7 +1620,7 @@ def _get_enclosing_function(
     return None
 
 
-# WI-jusus (emission-parity F5): scope discrimination for a val/var, so only a
+# Scope discrimination for a val/var (WI-jusus), so only a
 # class/object/trait/enum/given-body val becomes a ``field`` and only a
 # top-level val a ``variable``. Any LOCAL binding is NOT an API surface —
 # emitting one is the function-local leak swift and go also guard against
@@ -1703,8 +1698,8 @@ def _render_scala_param_clause(
     repeated ``T*`` (``repeated_parameter_type``), a path ``m.T``, a compound
     ``A with B``, a projection ``A#B``, a singleton ``x.type``, a structural
     ``{ def g: Int }``, an annotated ``Int @unchecked``, a literal ``1``, a
-    named tuple or a type lambda. (Before, only five kinds had a branch and a
-    parameter of any other kind was dropped whole.) A clause's ``implicit`` or
+    named tuple or a type lambda. (A renderer that branches on a few kinds
+    drops a parameter of any other kind whole.) A clause's ``implicit`` or
     ``using`` keyword is kept in front, and a ``using`` clause's anonymous
     parameters (``(using Ord[T])``, a bare type with no ``parameter`` node)
     are written as their types. The name is kept for display; the normalizer
@@ -1883,12 +1878,12 @@ def normalize_scala_signature(
     lifted off before the shared normalizer reads the clause (it would take
     ``implicit o`` for a name) and put back in front of the clause's types. A
     one-clause signature without a keyword normalizes exactly as the shared
-    normalizer alone does, so such a ``def``'s id is unchanged.
+    normalizer alone does.
 
     Every type keeps a nested type's enclosing types and a singleton type
     whole (``keep_type_path``: ``Foo.Bar`` and ``Baz.Bar``, ``a.type`` and
     ``b.type`` hash apart), and a function, tuple or annotated type is
-    written whole (the shared FQN strip no longer cuts it at its last dot).
+    written whole (the shared FQN strip does not cut it at its last dot).
     """
     from hypergumbo_core.analyze.base import normalize_signature_names_first
     split = _split_scala_clauses(signature) if signature else None
@@ -2026,7 +2021,7 @@ def _extract_parsed_symbols(
         if name is not None and element_types is not None:
             element_types.setdefault(key, _qualified(name))
 
-    # WI-bokab (v7): file-identity anchor for this file's symbols. ``file_path`` is
+    # The file-identity anchor for this file's symbols (WI-bokab). ``file_path`` is
     # the repo-relative path (the extract override passes ``rel_path``). Folded into
     # make_typed_stable_id's containing slot so same-name functions/methods in
     # different files hash distinctly.
@@ -2035,8 +2030,8 @@ def _extract_parsed_symbols(
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
             # The grammar's ``name`` field: an operator ``def &&`` is named by
-            # an ``operator_identifier``; the first ``identifier`` child was a
-            # parameter's or the body's (``A.this``, ``A.o``; WI-zumob).
+            # an ``operator_identifier``, and the first ``identifier`` child
+            # can be a parameter's or the body's (``A.this``, ``A.o``; WI-zumob).
             name_node = node.child_by_field_name("name")
             if name_node:
                 func_name = node_text(name_node, source)
@@ -2305,8 +2300,9 @@ def _extract_parsed_symbols(
             #
             # The enum's CASES are emitted too (WI-dorop): without them a
             # reverse slice from the enum returns the container alone, which a
-            # consumer reads as "this enum is dead". scala is outside the G2
-            # emission-parity matrix, so no matrix gate checks this.
+            # consumer reads as "this enum is dead". scala is not gated by the
+            # emission-parity matrix (hypergumbo-core's
+            # ``test_emission_parity_matrix.py``), so no matrix gate checks this.
             name_node = find_child_by_type(node, "identifier")
             if name_node:
                 type_name = node_text(name_node, source)
@@ -2422,13 +2418,13 @@ def _extract_parsed_symbols(
             # Haskell/Lean/PureScript already emit as kind="instance" (the
             # cross-language canonical). Per ADR-0027 a distinct source keyword
             # does NOT earn a new kind when a canonical role already fits (that
-            # would fragment the canonical — Cluster-27C apex/peer), so the NAMED
+            # would fragment the canonical), so the NAMED
             # given owner is emitted as kind="instance"; `instance` is in
             # CONTAINER_KINDS, so the given body's val/var fields
             # (intOrd.cached -> intOrd) root under it. (WI-pujiz) An anonymous
             # given is named as the compiler names it (``given_Ord_Long``,
-            # :func:`_scala_given_name`; WI-nugod); until then it was skipped.
-            # Its members are still not fields (``_scala_property_scope``) and
+            # :func:`_scala_given_name`; WI-nugod).
+            # Its members are not fields (``_scala_property_scope``) and
             # it labels no scope chain (``_scala_scope``): either would move ids.
             given_name = _scala_given_name(node, source)
             if given_name is not None:
@@ -2452,11 +2448,11 @@ def _extract_parsed_symbols(
                     ),
                     origin=PASS_ID,
                     origin_run_id=run_id,
-                    # Since scheme v21 (WI-nugod) the given's type (and its type
-                    # parameters and ``using`` clauses) is hashed, read as a
-                    # ``def``'s signature is (:func:`_scala_callable_hashed`):
-                    # ``given a: Ordering[Int]`` -> ``()Ordering[Int]``. Before,
-                    # the slot was empty and retyping a given kept its id.
+                    # The given's type (and its type parameters and ``using``
+                    # clauses) is hashed, read as a ``def``'s signature is
+                    # (:func:`_scala_callable_hashed`): ``given a:
+                    # Ordering[Int]`` -> ``()Ordering[Int]``, so retyping a
+                    # given moves its id (history: WI-nugod).
                     stable_id=make_typed_stable_id(
                         "instance", _scala_callable_hashed(node, source) or "",
                         visibility_from_modifiers(modifiers),
@@ -2473,7 +2469,7 @@ def _extract_parsed_symbols(
             "val_definition", "var_definition",
             "val_declaration", "var_declaration",
         ):
-            # WI-jusus (emission-parity F5): emit a kind="field" Symbol for a
+            # Emit a kind="field" Symbol for a
             # class/object/trait/enum/given-body val/var and a kind="variable"
             # Symbol for a top-level val/var. A local binding / anonymous-object
             # member is skipped (see _scala_property_scope). Documented fails-safe
@@ -2481,7 +2477,7 @@ def _extract_parsed_symbols(
             # ``val (a, b) = t`` and a multi-name ``val a, b = 0`` (the name is an
             # ``identifiers`` container, no direct ``identifier`` child -> skipped);
             # and package-object members. Constructor ``val``/``var`` params are
-            # the ``class_parameter`` branch's (WI-nugod).
+            # the ``class_parameter`` branch's (WI-nugod). (history: WI-jusus)
             scope, owner = _scala_property_scope(node, source)
             name_node = find_child_by_type(node, "identifier")
             if scope is not None and name_node is not None and not _in_structural_type(node):
@@ -2490,8 +2486,8 @@ def _extract_parsed_symbols(
                 end_line = node.end_point[0] + 1
                 # The declared type, whatever its node kind (``List[Int]``,
                 # ``m.T``, ``Int => Int``, ``A with B``): reading only a
-                # ``type_identifier`` child left every other kind out of the
-                # signature and the typed stable_id. The stable id hashes it
+                # ``type_identifier`` child would leave every other kind out
+                # of the signature and the typed stable_id. The stable id hashes it
                 # with each name written through the file's imports.
                 type_node = node.child_by_field_name("type")
                 prop_type = (
@@ -2797,10 +2793,10 @@ class _ScalaReceiverTyper:
        ``val``s, class parameters, and template ``val``s
        (``ScopedVarTypes``, INV-zabud). An untyped binder does not hide those:
        ``{ s => s.get(k) }`` inside ``def run(s: State)`` reads ``s`` as a
-       ``State``. A name typed only in ANOTHER function is no longer an
-       answer; before INV-zabud it was, which read every ``s`` in a file as
-       whatever one function declared its own ``s`` to be. An INFERRED binding
-       is never written to the map.
+       ``State``. A name typed only in ANOTHER function is not an answer: a
+       file-wide map would read every ``s`` in a file as whatever one
+       function declared its own ``s`` to be. An INFERRED binding is never
+       written to the map.
 
     TYPES. An INFERRED binding takes the type of its right-hand side, through the
     return-type registry the base analyzer aggregates from every file's
@@ -3189,10 +3185,10 @@ class _ScalaReceiverTyper:
         if top is not None:
             return top
         # An implicitly-imported name (``Map(..)``, ``List(..)``) is the
-        # standard library's, whatever the project calls a type: measured on
-        # sbt, where reading ``Map(pairs*)`` as the project's ``SessionVar.Map``
-        # binds its ``.get`` calls there -- the collider
-        # :data:`_SCALA_IMPLICIT_IMPORT_TYPES` describes, reached another way.
+        # standard library's, whatever the project calls a type: reading
+        # ``Map(pairs*)`` as a project's own ``Map`` binds its ``.get`` calls
+        # there -- the collider :data:`_SCALA_IMPLICIT_IMPORT_TYPES`
+        # describes, reached another way.
         if name[:1].isupper() and name not in _SCALA_IMPLICIT_IMPORT_TYPES:
             found = self._member(name, "apply", registry)
             if found is not None or element:
@@ -3732,10 +3728,10 @@ def _extract_edges_from_file(
 
         # Track val receiver types: `val repo = new UserRepository()`
         # (constructor) and `val repo: UserRepository = f()` (annotation).
-        # Threading the annotation-typed val lets a receiver typed only by
-        # annotation resolve via the type-qualified path instead of misbinding
-        # to an arbitrary same-named def (recall for the receiver gate below;
-        # INV-fahub, WI-bihit).
+        # Threading the annotation-typed val lets a call on a receiver typed
+        # only by annotation be reported with its type
+        # (``receiver_type_hint``), which the linkers resolve, rather than
+        # untyped (INV-fahub, WI-bihit).
         elif node.type == "val_definition":
             var_node = find_child_by_type(node, "identifier")
             if var_node:
@@ -3751,8 +3747,8 @@ def _extract_edges_from_file(
                     var_types[node_text(var_node, source)] = type_name
 
         # Track class-constructor parameter types: `class C(val svc: Service)`.
-        # A constructor-param receiver (`svc.process()`) is typed and must
-        # resolve, not misbind (INV-fahub / WI-bihit recall recovery). The
+        # A constructor-param receiver (`svc.process()`) is typed, so its
+        # call is reported with that type (INV-fahub, WI-bihit). The
         # `class_parameter` node is visited before the class body's calls
         # (pre-order DFS), so var_types is populated in time.
         elif node.type == "class_parameter":

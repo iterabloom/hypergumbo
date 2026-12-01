@@ -1,29 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Shared Tier-B harness for GitHub-backend behavioral tests (PR-C2).
+"""Shared Tier-B harness for GitHub-backend behavioral tests.
 
 This is NOT a test module — the leading underscore keeps pytest from collecting
 it (``python_files`` only matches ``test_*``/``*_test``/``BRANCHES_*``). It is
-imported by the per-script github-arm test files
-(``test_ci_debug_github.py``, ``test_list_my_prs_github.py``,
+imported by the per-script github-arm test files (among them
+``test_ci_debug_github.py``, ``test_list_my_prs_github.py``,
 ``test_contribute_github.py``, ``test_autopr_github_arm.py``).
 
-Why a shared module rather than the repo's usual per-file harness copy: PR-C2
-adds several github-arm test files that all need the *same* fake network
-boundary, so centralizing it removes ~4x duplication and gives one place to
-evolve the stubs. Bash contributes no Python coverage (Tier B), so nothing here
+Why a shared module rather than the repo's usual per-file harness copy: the
+github-arm test files all need the *same* fake network boundary, so
+centralizing it avoids one copy per file and gives one place to evolve the
+stubs. Bash contributes no Python coverage (Tier B), so nothing here
 counts toward the 100% gate — these are pure behavioral subprocess assertions.
 
 The network boundary is stubbed by *replacing* ``PATH``, not prepending to it.
 That distinction is the whole point: a prepended stub dir intercepts only the
 tools it remembers to fake and passes everything else through to the real
 binary, which is an allowlist implemented as a blocklist and fails silently
-because the un-faked tool simply works. ``bindir_with_fakes(gh=False)`` used to
-leave ``/usr/bin/gh`` reachable, so ``scripts/contribute``'s ``command -v gh``
-probe succeeded and ``TestGitHubFallbackWhenGhAbsent`` exercised the gh branch
-while calling the live ``api.github.com`` — passing on CI only because those
-runners have no ``gh`` installed.
+because the un-faked tool simply works. Prepended, ``bindir_with_fakes(gh=False)``
+would leave ``/usr/bin/gh`` reachable: ``scripts/contribute``'s ``gh_is_usable``
+probe finds the real ``gh`` and ``TestGitHubFallbackWhenGhAbsent`` runs it
+against the live ``api.github.com`` — passing only on a runner with no ``gh``
+installed.
 
-No prepend-side trick fixes it: a shim satisfies ``command -v``; a directory or
+No prepend-side trick avoids that: a shim satisfies ``command -v``; a directory or
 dangling symlink named ``gh`` is skipped and the search continues; and ``gh``
 sits in ``/usr/bin`` alongside ``git``, ``sed`` and ``awk``, so dropping its
 directory would take the script's real dependencies with it. Hence
@@ -70,10 +70,10 @@ def _gh_free_path() -> str:
     fails.
 
     The directory is removed when the process exits. It holds one symlink per
-    executable (about 3,250 on the development machine), and every test
-    process builds its own, xdist workers included; kept, 839 of them took 2.1
-    of a tmpfs ``/tmp``'s 3.0 million inodes in twelve days and the tracker
-    tests failed with ``No space left on device``. ``atexit`` does not run
+    executable (thousands), and every test process builds its own, xdist
+    workers included; left behind, they exhaust a tmpfs ``/tmp``'s inodes and
+    unrelated tests fail with ``No space left on device`` while blocks are
+    still free. ``atexit`` does not run
     when a process is killed by a signal or leaves through ``os._exit``: such
     a process still leaves its directory behind.
     """
@@ -321,9 +321,9 @@ def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[d
         "SELFHOSTED_FORGEJO_TOKEN",
         "HYPERGUMBO_FORGE_BACKEND",
         "HG_GITHUB_TOKEN",
-        # ``gh`` reads none of the four above; it reads these. Omitting them
-        # meant a live, privileged token reached any un-faked gh the old
-        # PATH-prepend left resolvable.
+        # ``gh`` reads none of the four above; it reads these. Left set, a
+        # live, privileged token reaches any real gh a harnessed script can
+        # resolve.
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "GH_ENTERPRISE_TOKEN",

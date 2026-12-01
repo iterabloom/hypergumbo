@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-birog: an explicit-path smart-test run says what it did not gate, and can gate.
 
-THE BUG. ``scripts/smart-test <test files>`` ran pytest and exited. It never
-asked which source files the branch changed against the merge base, so it never
-applied the 100% gate that the self-selected run and PR CI apply to them (CI:
-``coverage report --include=<changed source files> --fail-under=100``). The
-pre-PR recipe's explicit runs returned 0 with a changed file at 95% or 98%,
-committed or not, and PR CI then failed on the line.
+THE HAZARD. The self-selected run and PR CI gate every source file the branch
+changed against the merge base at 100% (CI: ``coverage report
+--include=<changed source files> --fail-under=100``). An explicit run,
+``scripts/smart-test <test files>``, that only ran pytest and exited would
+return 0 with a changed file at 95%, committed or not, and PR CI would then
+fail on the line.
 
 THE RULE pinned here. After a GREEN explicit run:
 

@@ -517,14 +517,12 @@ class TestLinkTypeHierarchy:
         create dispatches_to edges from the interface method to each concrete
         method — but must NOT create edges between concrete methods.
 
-        Previously, ``class_id_by_name`` collapsed all classes with the same
-        name to a single ID (first-match-wins), so ``methods_by_class`` for
-        the interface ID incorrectly included every concrete struct's method.
-        Then each concrete method was treated as a 'parent method' of the
-        interface, and ``_find_implementing_methods_indexed`` filtered by
-        class *name* (not ID), causing every concrete method to be emitted
-        as an override of every other concrete method.  For N implementers,
-        this created O(N²) false concrete→concrete edges.
+        Collapsing every class of one name to a single ID (first match wins)
+        puts every concrete struct's method among the interface's methods,
+        so each concrete method is treated as a 'parent method' of the
+        interface; matching overrides by class *name* rather than ID then
+        emits every concrete method as an override of every other. For N
+        implementers that is O(N²) false concrete→concrete edges.
         """
         # Interface: notify.Notifier at notify/notify.go
         iface = Symbol(
@@ -677,9 +675,9 @@ class TestResolveMethodClassId:
         """When no candidate class is in the method's file, use first.
 
         Go allows defining methods in a different file than their
-        struct (same package).  When the same-file heuristic fails,
-        we fall back to the first candidate, preserving historical
-        behavior for cross-file cases.
+        struct (same package).  When no candidate is in the method's file
+        and the method records no declared name to choose by, the first
+        candidate is taken.
         """
         from hypergumbo_core.linkers.type_hierarchy import (
             _resolve_method_class_id,
@@ -723,9 +721,9 @@ class TestResolveMethodClassId:
         )
 
     def test_a_method_in_another_file_belongs_to_the_type_its_declared_name_says(self) -> None:
-        """Go: a type's methods live in any file of its package. caddy's
-        ``reverseproxy.Handler`` has methods in sibling files, and "the first
-        type named Handler in the run" gave them to another package's. The
+        """Go: a type's methods live in any file of its package (caddy's
+        ``reverseproxy.Handler`` has methods in sibling files), so "the first
+        type named Handler in the run" can be another package's. The
         method's own declared name, less its last segment, names its type."""
         from hypergumbo_core.linkers.type_hierarchy import (
             _resolve_method_class_id,
@@ -744,9 +742,9 @@ class TestResolveMethodClassId:
     def test_an_owner_spelled_with_its_namespace_is_the_class_of_that_declared_name(self) -> None:
         """C++: a member defined out of class is named as its definition spells
         it, ``zmq::socket_t::bind``, and classes are indexed by their own name,
-        ``socket_t``. On libzmq 1,370 of 1,702 methods are spelled so and
-        belonged to no class. The owner's last segment finds the candidates and
-        the method's declared name says which one."""
+        ``socket_t``, so looked up by its whole spelling such a method belongs
+        to no class. The owner's last segment finds the candidates and the
+        method's declared name says which one."""
         from hypergumbo_core.linkers.type_hierarchy import (
             _resolve_method_class_id,
         )
@@ -796,7 +794,7 @@ class TestResolveMethodClassId:
         # No type of that declared name beside the method: the first of that name.
         far = self._go("method", "Store.Put", "elsewhere/put.go", "util.Store.Put")
         assert _resolve_method_class_id(far, ids, class_symbols) == decoy.id
-        # A method that records no declared name keeps the historical pick.
+        # A method that records no declared name gets the first of that name.
         bare = self._go("method", "Store.Del", "util/del.go", None)
         assert _resolve_method_class_id(bare, ids, class_symbols) == decoy.id
 
@@ -837,7 +835,7 @@ class TestResolveMethodClassId:
 
     def test_a_same_file_method_outside_every_namesake_keeps_the_file_pick(self) -> None:
         """No candidate contains the method (an out-of-line definition, a
-        method in an extension): the same-file pick stands, as before."""
+        method in an extension): the same-file pick stands."""
         from hypergumbo_core.linkers.type_hierarchy import (
             _resolve_method_class_id,
         )
@@ -1220,7 +1218,7 @@ class TestTestFileConfidencePenalty:
         dispatch_edges = [e for e in result.edges if e.edge_type == "dispatches_to"]
         assert len(dispatch_edges) == 8
 
-        # With 8 overrides the dampener is 0.85 / sqrt(8) ≈ 0.30 — it now lives
+        # With 8 overrides the dampener is 0.85 / sqrt(8) ≈ 0.30 — it lives
         # on rank_score; confidence stays the flat in-band 0.85 base.
         expected_rank = 0.85 / math.sqrt(8)
         for edge in dispatch_edges:
@@ -1337,14 +1335,18 @@ class TestPerLanguageConcreteExtendsDispatch:
     the type hierarchy linker must NOT create dispatches_to edges from a
     parent's method to a child's same-named method via an `extends` edge.
 
-    Languages with virtual dispatch through `extends` (current behavior preserved):
+    Languages with virtual dispatch through `extends`:
     - Java, Kotlin, Python, Ruby, Scala, Swift
 
-    Languages WITHOUT virtual dispatch through `extends` (filtered):
+    Languages WITHOUT virtual dispatch through `extends` (the hop is filtered,
+    ``NO_VIRTUAL_EXTENDS_LANGUAGES``):
     - Go (struct embedding is composition, not inheritance)
-    - C++ (only `virtual` methods dispatch polymorphically)
     - Rust (no inheritance; struct/trait are separate concepts)
-    - C# (pessimistic until per-method virtual/override tracking lands)
+
+    Languages where the hop is admitted and each method pair is decided on
+    its own (WI-digaj):
+    - C++ (only `virtual` methods dispatch polymorphically)
+    - C# (only an ``override`` method dispatches through a class parent)
 
     `implements` edges are unaffected — interface satisfaction is virtual
     dispatch in every language that has the concept.
@@ -1412,12 +1414,12 @@ class TestPerLanguageConcreteExtendsDispatch:
     def test_go_concrete_extends_does_not_dispatch(self) -> None:
         """Go struct embedding (extends) must not produce dispatches_to.
 
-        Regression for WI-sukav: alertmanager timeinterval.go had 4 false
-        InclusiveRange.* dispatches_to edges because the 4 sibling structs
-        embed InclusiveRange, and the linker treated their own MarshalText
-        methods as polymorphic overrides.  In Go, embedding is composition,
+        Four sibling structs embed InclusiveRange, each with its own
+        MarshalText; treating those as polymorphic overrides would emit false
+        InclusiveRange.* dispatches_to edges.  In Go, embedding is composition,
         not virtual dispatch — calling `ir.MarshalText()` on a *InclusiveRange
         always lands in InclusiveRange.MarshalText regardless of any embedder.
+        (history: WI-sukav)
         """
         edges = self._run_concrete_extends("go")
         assert edges == [], (
@@ -1428,7 +1430,7 @@ class TestPerLanguageConcreteExtendsDispatch:
     def test_cpp_concrete_extends_does_not_dispatch(self) -> None:
         """C++ inheritance without `virtual` is statically resolved.
 
-        Decided per method since WI-digaj: these fixture classes record no
+        Decided per method (WI-digaj): these fixture classes record no
         ``virtual_members`` and their methods no ``virtual`` modifier, so no
         pair dispatches.
         """
@@ -1456,7 +1458,7 @@ class TestPerLanguageConcreteExtendsDispatch:
         )
 
     def test_java_concrete_extends_still_dispatches(self) -> None:
-        """Java retains current behavior: concrete extends → dispatches_to.
+        """Java: concrete extends → dispatches_to.
 
         Lock the per-language split: only the no-virtual-dispatch
         languages are filtered.  Java methods are virtual by default.
@@ -1514,7 +1516,7 @@ class TestPerLanguageConcreteExtendsDispatch:
         assert dispatches[0].dst == impl_method.id
 
     def test_unknown_language_extends_still_dispatches(self) -> None:
-        """Languages not in the no-virtual list keep current behavior.
+        """Languages not in the no-virtual list dispatch through extends.
 
         Default-allow keeps the linker conservative for analyzers we
         haven't yet investigated.  Only explicit no-virtual-dispatch
@@ -1634,12 +1636,12 @@ class TestPerLanguageConcreteExtendsDispatch:
 class TestAbstractParentAdmitsDispatch:
     """WI-nizug: the deny-list gate admits an `extends` hop whose PARENT is abstract.
 
-    ``_extends_admits_dispatch`` used to ask only whether the CHILD is
-    abstract. That is the right question for interface-extends-interface,
-    where both endpoints are abstract, and the wrong one for an abstract-base
-    hierarchy: ``class Square : public Shape`` (C++) or ``class Square : Shape``
-    (C#) is ``extends: Square -> Shape`` with ``Square`` concrete, so no
-    ``dispatches_to`` could ever be emitted however correct the producer was.
+    Asking only whether the CHILD is abstract is the right question for
+    interface-extends-interface, where both endpoints are abstract, and the
+    wrong one for an abstract-base hierarchy: ``class Square : public Shape``
+    (C++) or ``class Square : Shape`` (C#) is ``extends: Square -> Shape``
+    with ``Square`` concrete, so no ``dispatches_to`` would be emitted however
+    correct the producer was.
     A concrete child of an abstract parent exists to fill in that parent's
     abstract members, which callers reach through the parent's static type.
     """
@@ -1756,16 +1758,16 @@ class TestAbstractParentAdmitsDispatch:
         assert [e for e in result.edges if e.edge_type == "dispatches_to"] == []
 
     def test_csharp_concrete_parent_dispatches_to_an_override(self) -> None:
-        """C# left the hop deny-list (WI-digaj): a concrete base's member that
-        the child overrides is a virtual dispatch, the common C# shape."""
+        """C# is not on the hop deny-list (WI-digaj): a concrete base's member
+        that the child overrides is a virtual dispatch, the common C# shape."""
         edges, parent_m, child_m = self._dispatches("csharp", "class", [])
         assert [(e.src, e.dst) for e in edges] == [(parent_m.id, child_m.id)]
 
     def test_predicate_reads_parent(self) -> None:
         """The predicate itself: child concrete, parent abstract -> admit.
 
-        Go is the deny-list language here: C# and C++ left the list in
-        WI-digaj (decided per method instead), so the predicate admits every
+        Go is the deny-list language here: C# and C++ are not on the list
+        (decided per method instead, WI-digaj), so the predicate admits every
         hop for them."""
         assert _extends_admits_dispatch(
             "go", "struct", [], parent_kind="interface",
@@ -1878,9 +1880,9 @@ class TestAbstractBaseDispatchEndToEnd:
     def test_csharp_dispatch_is_decided_per_method(self, tmp_path: Any) -> None:
         """WI-digaj: C# records ``override`` / ``new`` / ``static`` per method,
         so a class-parent pair dispatches exactly when the child method
-        overrides. Before, the gate was per HOP: name-hiding methods across an
-        abstract base got an edge, and a CONCRETE base's virtual/override pair
-        (the common C# shape) got none."""
+        overrides. A per-HOP gate would give name-hiding methods across an
+        abstract base an edge, and a CONCRETE base's virtual/override pair
+        (the common C# shape) none."""
         pairs = self._dispatch_names(
             tmp_path, "S.cs",
             "abstract class Shape { public abstract int Area();"
@@ -2117,8 +2119,8 @@ class TestSkipLevelDispatch:
         (3 hops, kind='struct' throughout) must NOT produce dispatches_to.
 
         The carve-out at _extends_admits_dispatch fires only when the child
-        or the parent of a hop is an abstract type (WI-nizug added the
-        parent). A struct chain in Go has neither and remains under the
+        or the parent of a hop is an abstract type (WI-nizug). A struct chain
+        in Go has neither and remains under the
         WI-sukav A1 deny-list: struct embedding is composition, not virtual
         dispatch. This test pairs with test_go_interface_embedding_skip_level
         — same chain topology, different kinds, opposite expected
@@ -2176,9 +2178,8 @@ class TestSkipLevelDispatch:
 
         Tests the link_type_hierarchy + close_parent_to_children_transitively
         pipeline at depth 3 (the closure helper itself is unit-tested at
-        depth 3 by test_three_hop_chain, but the end-to-end linker behavior
-        across 3 hops is not exercised by the existing SkipLevel tests,
-        which all top out at depth 2).
+        depth 3 by test_three_hop_chain; the other SkipLevel tests top out at
+        depth 2).
 
         IR shape: Impl --implements--> I3; I3 --extends--> I2;
                   I2 --extends--> I1; I1 --extends--> I0.
@@ -2305,12 +2306,10 @@ class TestSkipLevelDispatch:
 
 
 # ---------------------------------------------------------------------------
-# WI-gifar (PR-1 of INV-nilud inherited_calls campaign):
-# Extract _TypeHierarchyIndex.build into a module-public build_method_index
-# helper so the upcoming inherited_calls linker (priority=18) can reuse the
-# class -> short-method-name index without reaching for a private name.
-# inherited_calls runs BEFORE type_hierarchy (priority=20), so both linkers
-# must independently build the same index — hence the shared helper.
+# build_method_index: the module-public class -> short-method-name index.
+# inherited_calls (priority=18) runs BEFORE type_hierarchy (priority=60), so
+# both linkers build the index independently; the shared helper keeps the two
+# the same without either reaching for a private name. (history: WI-gifar)
 # ---------------------------------------------------------------------------
 
 
@@ -2374,7 +2373,7 @@ class TestBuildMethodIndexPublic:
         assert index.methods_by_short_name == {}
 
     def test_legacy_classmethod_still_works(self) -> None:
-        """_TypeHierarchyIndex.build continues to delegate to build_method_index."""
+        """_TypeHierarchyIndex.build delegates to build_method_index."""
         from hypergumbo_core.linkers.type_hierarchy import (
             _TypeHierarchyIndex,
             build_method_index,
@@ -2453,10 +2452,10 @@ class TestDerivedFromNamesInheritancePath:
         maps, so it can never appear in a chain; the admitted ``implements``
         path is the one named, and the denied hop is not traversed.
 
-        WI-nizug: this fixture used to put the denied ``extends`` on the SAME
-        pair as the ``implements`` (``Dog -> Speaker``). A hop into an abstract
-        parent is now admitted in every language, so the denied edge has to
-        join two concrete structs to stay denied.
+        The denied ``extends`` joins two concrete structs: a hop into an
+        abstract parent is admitted in every language, so an ``extends`` on
+        the same pair as the ``implements`` (``Dog -> Speaker``) would not be
+        denied. (history: WI-nizug)
         """
         iface = Symbol(
             id="go:/a/i.go:1-5:Speaker:interface", name="Speaker", kind="interface",

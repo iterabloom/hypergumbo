@@ -157,8 +157,9 @@ from .registry import (
 
 PASS_ID = "producer-merge"
 
-#: ADR-0057 §13: the confidence of an edge two DISTINCT inference pathways
-#: reached — ADR-0012's number for a type-resolved call. A declared level,
+#: ``CORROBORATED_CONFIDENCE`` (defined in ``arbitration``, re-exported
+#: above), ADR-0057 §13: the confidence of an edge two DISTINCT inference
+#: pathways reached — ADR-0012's number for a type-resolved call. A declared level,
 #: not a formula: ``max`` would launder SCIP's 0.85 emitter constant into
 #: evidence and noisy-OR overstates producers reading the same text. The
 #: built-in policy's default; configurable as

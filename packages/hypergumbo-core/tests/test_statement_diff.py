@@ -5,10 +5,10 @@
 the numbering of the OLD version: a test that ran one of these statements must
 run again. The claim that matters is soundness, and the last test here checks
 it by EXECUTION: small functions are generated, changed at random, and run on
-a grid of inputs under a line tracer; an input whose result differs between
-the two versions must have run, in the old one, a statement the diff names (or
-the diff must have asked for every test). The tests before it pin one rule
-each, on code a person can read.
+a grid of inputs with every statement marked to record that it ran; an input
+whose result differs between the two versions must have run, in the old one,
+a statement the diff names (or the diff must have asked for every test). The
+tests before it pin one rule each, on code a person can read.
 """
 from __future__ import annotations
 
@@ -52,9 +52,8 @@ def _edit(before: str, after: str) -> BlockChange:
 def test_the_numbering_is_block_hashs_on_real_source_files() -> None:
     """The index's records name statements by ``block_hash``'s ordinals. This
     module walks the tree itself; on real code the two walks must agree.
-    Every third source file of the core package under 60 KB: all 220 take
-    most of a minute under coverage, and agree (checked when this was written:
-    3,953 blocks, 47,599 statements)."""
+    Every third source file of the core package under 60 KB: walking every
+    file takes most of a minute under coverage."""
     every = sorted((REPO / "packages" / "hypergumbo-core" / "src").rglob("*.py"))
     files = [path for path in every if path.stat().st_size < 60_000][::3]
     assert len(files) > 50
@@ -417,11 +416,11 @@ def _run(source: str, args: tuple[int, int]) -> tuple[object, frozenset[int]]:
     """(what the call did, the lines of ``f`` it ran).
 
     The lines are recorded by code written into the function, NOT by
-    ``sys.settrace``. A tracer set and then removed by a test also removes
-    coverage's own on Python 3.11 and earlier: every test the worker ran
-    afterwards went unmeasured, and CI (3.11) failed the coverage gate on a
-    file its tests had fully run, while 3.12, which measures another way,
-    showed nothing.
+    ``sys.settrace``. On Python 3.11 and earlier a tracer set and then removed
+    by a test also removes coverage's own: every test the worker runs
+    afterwards goes unmeasured, and the coverage gate fails on files whose
+    tests fully ran. Python 3.12+ measures another way, so the failure does
+    not show there.
     """
     tree = ast.parse(source)
     function = tree.body[0]

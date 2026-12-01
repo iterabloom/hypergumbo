@@ -157,15 +157,14 @@ CONTAINABLE_KINDS = frozenset(
     #
     # ``const`` (Rust module-level ``const`` items, and the Julia / Thrift /
     # Cap'n Proto const declarations) is a value binding like ``variable`` and
-    # roots at its file or module the same way. Rust's consts were
-    # ``variable`` until stable-id v15, so leaving ``const`` out would have
-    # orphaned every one of them.
+    # roots at its file or module the same way; leaving it out orphans every
+    # Rust ``const`` item.
     #
     # The members a component or template file declares outside any code
     # scope: ``directive``, ``slot``, ``prop``, ``event``, ``block`` and
     # ``style_block`` (Vue directives, slots, props and style blocks; Svelte
     # events, control-flow blocks and slots; Astro client directives and
-    # slots). Without them every such member was an orphan, though its file
+    # slots). Without them every such member is an orphan, though its file
     # node encloses it; Phase 2 roots it there. The same kinds of other
     # producers are members too and are rooted the same way: a Solidity
     # ``event`` at its contract (Phase 1: ``Token.Transfer``), a GraphQL
@@ -179,8 +178,8 @@ CONTAINABLE_KINDS = frozenset(
     # ``typedef`` (C, Thrift) and ``alias`` (bash, fish, just) bind a name to
     # something declared elsewhere, as ``variable`` and ``const`` do, and are
     # members of their file, module or owner the same way, by the same three
-    # phases. Without them no symbol of the three kinds, in any language, had
-    # a ``contains`` edge while the struct or function beside it did. None is
+    # phases. Without them no symbol of the three kinds, in any language, gets
+    # a ``contains`` edge while the struct or function beside it does. None is
     # callable or type-like, so no reachability hop leads from one; a walk
     # that reaches one reaches its container (the note above). (WI-rirab)
     {
@@ -313,8 +312,8 @@ def _span_holds(container: Span, member: Span) -> bool:
     ``typedef struct point { ... } point_t;`` gives the struct and the
     typedef one line span, and the struct is the one nested inside (it
     starts after ``typedef``, ends before ``point_t``), so the typedef is
-    the file's, not the struct's. Line granularity everywhere else is
-    unchanged (WI-rirab).
+    the file's, not the struct's. Everywhere else enclosure is by lines
+    alone (WI-rirab).
     """
     if not container.encloses(member):
         return False
@@ -530,10 +529,10 @@ def link_containment(ctx: LinkerContext) -> LinkerResult:
             elif is_file_pseudo_symbol(container):
                 # A file node encloses every line of its file, whatever span
                 # its producer recorded: the JavaScript analyzer's node for a
-                # component spans its <script> block, so a template member
-                # outside it was enclosed by nothing (WI-supar). It is then
-                # the loosest candidate, so any container whose span encloses
-                # the member is tighter and wins, as before.
+                # component spans its <script> block, and a template member
+                # outside it would otherwise be enclosed by nothing (WI-supar).
+                # It is the loosest candidate, so any container whose span
+                # encloses the member is tighter and wins.
                 span_size = float("inf")
             else:
                 continue

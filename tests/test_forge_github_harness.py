@@ -2,18 +2,17 @@
 """Tests that the GitHub-arm harness actually isolates the tools it fakes.
 
 ``tests/_forge_github_harness.py`` stubs the network by putting fake ``curl``
-and (optionally) ``gh`` binaries on ``PATH``. It used to **prepend** that
-directory to the inherited ``PATH`` rather than replace it, which meant the
-stub only intercepted tools it remembered to fake — anything else fell through
-to the real binary.
+and (optionally) ``gh`` binaries on ``PATH``. A directory merely **prepended**
+to the inherited ``PATH`` intercepts only the tools it remembers to fake —
+anything else falls through to the real binary.
 
-Concretely: ``bindir_with_fakes(gh=False)`` places no fake ``gh``, but
-``/usr/bin/gh`` was still resolvable, so ``scripts/contribute:240``'s
-``command -v gh`` probe succeeded and the class literally named
-``TestGitHubFallbackWhenGhAbsent`` ran with ``gh`` present. On a machine with
-``gh`` installed the real binary called ``https://api.github.com/graphql`` and
-the test failed with HTTP 401; on CI runners, which have no ``gh``, it passed
-for a reason that had nothing to do with the code under test.
+Concretely: ``bindir_with_fakes(gh=False)`` places no fake ``gh``; with a
+prepend, ``/usr/bin/gh`` stays resolvable, ``scripts/contribute``'s
+``gh_is_usable`` probe finds it, and the class literally named
+``TestGitHubFallbackWhenGhAbsent`` runs with ``gh`` present. On a machine with
+``gh`` installed the real binary calls ``https://api.github.com`` and the test
+fails (HTTP 401); on a runner with no ``gh`` it passes for a reason that has
+nothing to do with the code under test.
 
 No PATH-*prepend* trick can fix this. A shim satisfies ``command -v``; a
 directory or a dangling symlink named ``gh`` is skipped and the search
@@ -95,10 +94,10 @@ class TestCredentialScrub:
     """The harness must not hand a live token to a subprocess."""
 
     def test_gh_native_token_vars_are_scrubbed(self, tmp_path: Path) -> None:
-        """``gh`` reads GH_TOKEN / GITHUB_TOKEN — neither was being removed.
+        """``gh`` reads GH_TOKEN / GITHUB_TOKEN, so the scrub removes them.
 
-        The scrub list covered FORGEJO_TOKEN and HG_GITHUB_TOKEN, which ``gh``
-        does not consult, and omitted the two it does.
+        Scrubbing only FORGEJO_TOKEN and HG_GITHUB_TOKEN, which ``gh`` does
+        not consult, would pass the two it does straight through.
         """
         bindir = H.bindir_with_fakes(tmp_path)
         marker = "sentinel-not-a-real-token"
@@ -117,10 +116,10 @@ class TestCredentialScrub:
 class TestShadowDirectoryIsRemoved:
     """The shadow directory must not outlive the process that built it.
 
-    It holds one symlink per executable on ``PATH`` (about 3,250 here). Left
-    behind by every test process, 839 of them had taken 2.1 of the 3.0 million
-    inodes of a tmpfs ``/tmp`` in twelve days; the tracker tests then failed
-    with ``No space left on device`` while ``df`` showed free blocks.
+    It holds one symlink per executable on ``PATH`` (thousands). Left behind
+    by every test process, these directories exhaust a tmpfs ``/tmp``'s
+    inodes, and unrelated tests then fail with ``No space left on device``
+    while ``df`` shows free blocks.
     """
 
     _PROBE = (

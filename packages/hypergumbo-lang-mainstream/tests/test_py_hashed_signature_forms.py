@@ -3,8 +3,9 @@
 """What a ``def``'s hashed signature writes (WI-gikif).
 
 The typed stable id of a ``def`` hashes its normalized signature
-(``_python_callable_hashed``). Three forms of the declaration were left out
-of that text, so declarations that differ in them shared one id:
+(``_python_callable_hashed``). Three forms of the declaration are written
+into that text; left out, declarations that differ in them would share one
+id:
 
 * the ``/`` (positional-only) and bare ``*`` (keyword-only) markers:
   ``f(a, /, b)``, ``f(a, *, b)`` and ``f(a, b)`` are three callables;
@@ -15,8 +16,10 @@ of that text, so declarations that differ in them shared one id:
   front, each type parameter as its position (``[$0: int]($0)``), as Kotlin
   hashes ``fun <T : Number>``, so renaming ``T`` moves no id.
 
+The text is also never cut, however long the signature.
+
 Each test has a control: the form written the other way, or a declaration
-without the form, whose hashed text is the one it had.
+without the form, whose hashed text the form does not change.
 """
 
 from __future__ import annotations
@@ -64,7 +67,7 @@ def test_varargs_annotations_are_hashed(tmp_path: Path) -> None:
     assert _hashed("def f(*args: int, **kw: str): pass") == "(*int,**str)"
     assert _hashed("def f(x: int, *a: list[int], k: str, **kw: object) -> None: pass") == (
         "(int,*list[int],str,**object)None")
-    # control: unannotated ones keep their names, as before
+    # control: unannotated ones keep their names
     assert _hashed("def f(*args, **kw): pass") == "(*args,**kw)"
     ids = _ids(tmp_path, "def f(*args: int, **kw: str): pass\n",
                "def f(*args: str, **kw: int): pass\n",
@@ -95,7 +98,7 @@ def test_type_parameters_are_hashed(tmp_path: Path) -> None:
     assert _hashed("def f[T: (int, str)](x): pass") == "[$0: (int, str)](x)"
     assert _hashed("def f[K, V](m: dict[K, V]) -> V: pass") == "[$0, $1](dict[$0, $1])$1"
     assert _hashed("def f[*Ts, **P](): pass") == "[*$0, **$1]()"
-    # control: a def without a clause hashes what it did
+    # control: a def without a clause hashes no clause, and ``T`` keeps its name
     assert _hashed("def f(x: T) -> T: pass") == "(T)T"
     ids = _ids(tmp_path, "def f[T](x): pass\n", "def f[T: int](x): pass\n",
                "def f(x): pass\n", "def f[U](x): pass\n")
@@ -152,9 +155,9 @@ LONG_B = ("def f(alpha_parameter_long: int, beta_parameter_long: int, "
 
 
 def test_a_long_signature_is_hashed_whole(tmp_path: Path) -> None:
-    """Over 60 characters the hashed text was cut, the cut dropped the
-    closing paren, and the def fell to the untyped tier (parameter count
-    only): two long ``@overload`` stubs of one function tied."""
+    """The hashed text is never cut: a cut drops the closing paren, the
+    def falls to the untyped tier (parameter count only), and two long
+    ``@overload`` stubs of one function tie."""
     assert _hashed(LONG_A) == "(int,int,int)int"
     assert _hashed(LONG_B) == "(int,int,str)str"
     d = tmp_path / "o"
@@ -167,7 +170,7 @@ def test_a_long_signature_is_hashed_whole(tmp_path: Path) -> None:
     fs = [s for s in analyze_python(d).symbols if s.name == "f"]
     assert len(fs) == 3
     assert len({s.stable_id for s in fs}) == 3
-    # control: a short signature hashes what it did, and the displayed
+    # control: a short signature hashes the same way, and the displayed
     # signature keeps its own cap
     assert _hashed("def f(a: int) -> int: pass") == "(int)int"
     wide = "def f(" + ", ".join(f"p{i}: int" for i in range(60)) + "): pass"

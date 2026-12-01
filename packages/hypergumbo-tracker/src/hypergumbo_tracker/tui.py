@@ -2226,10 +2226,9 @@ class StableFooter(Footer):
 
     Textual's ``Footer`` removes and re-creates all of its key widgets each
     time the screen announces that the active bindings may have changed, and
-    the screen announces that on every focus change. With this app's 21 shown
-    keys that was four rebuilds during start-up (half of the start-up time)
-    and one or two more for each later focus change, nearly always into the
-    same 21 keys.
+    the screen announces that on every focus change: several times during
+    start-up, where the rebuilds are a large share of start-up time, and
+    again on each later focus change, nearly always into the same keys.
 
     The footer's content is a function of the shown bindings: for each, the
     binding itself (key, action, description, group), the key as displayed,

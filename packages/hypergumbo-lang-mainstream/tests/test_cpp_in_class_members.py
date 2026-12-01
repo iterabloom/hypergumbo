@@ -5,10 +5,10 @@ tree-sitter-cpp gives a member function defined in a class body a
 ``field_identifier`` name, except two shapes whose name is a plain
 ``identifier``: a constructor (``C() {}``, ``C(const C&) = default;``, a
 templated ``template <class T> C(T) {}``) and a member template
-(``template <class T> void f(T) {}``, inside a ``template_declaration``). The
-analyzer read every ``identifier`` leaf as a free function, so these came out
-as kind ``function`` named ``C`` / ``f``, while the out-of-class spelling of
-the same member (``C::C() {}``) and every other in-class member is a method
+(``template <class T> void f(T) {}``, inside a ``template_declaration``).
+Read as a free function, as an ``identifier`` leaf elsewhere is, each would
+be a ``function`` named ``C`` / ``f``, while the out-of-class spelling of the
+same member (``C::C() {}``) and every other in-class member is a method
 ``C::name``.
 
 Each test pins the property, not a dump: kind ``method``, name qualified by
@@ -160,8 +160,9 @@ def test_members_that_were_already_methods_keep_their_shape(tmp_path: Path) -> N
 
 
 def test_a_call_on_a_typed_receiver_binds_the_member_template(tmp_path: Path) -> None:
-    """``c.f(1)`` on ``C c`` binds ``C::f`` once the template is C's member;
-    as a free ``f`` the declared-receiver lookup ``C::f`` found nothing."""
+    """``c.f(1)`` on ``C c`` binds ``C::f`` because the template is C's
+    member; as a free ``f`` the declared-receiver lookup ``C::f`` would find
+    nothing."""
     (tmp_path / "t.cpp").write_text("""\
 struct C {
   template <class T> void f(T t) {}
@@ -180,9 +181,9 @@ void use() {
 def test_new_lands_on_the_in_class_constructor_method(tmp_path: Path) -> None:
     """``new W(1)`` is reported with its argument count and bound to the class
     ``W`` by the shared linkers (ADR-0064); the in-class constructor is the
-    method ``W::W``. No edge is drawn to the constructor any more: choosing
-    it by the argument count was the analyzer's, on a class it had found by
-    its name among everything."""
+    method ``W::W``. No edge is drawn to the constructor: the analyzer does
+    not choose one by the argument count, which would be a choice made on a
+    class found by its name among everything."""
     (tmp_path / "n.cpp").write_text("""\
 struct W {
   W(int x) {}

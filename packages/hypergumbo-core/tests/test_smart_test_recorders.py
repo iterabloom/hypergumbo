@@ -701,11 +701,11 @@ def test_a_run_record_says_what_selecting_by_statement_would_have_cost(repo: Pat
 def test_a_change_with_no_package_source_still_names_the_files_it_does_not_judge(
         repo: Path) -> None:
     """A YAML catalogue and a script change, and no package source does. The
-    selector has a rule for neither: the row must say so, not hold ``null``
-    as it did (864 such rows by 2026-11-22). The rest of the row is the
-    answer for a change with no changed block, in the shape every reader of
-    the row already reads: nothing selected, so no failed test was left out
-    and none was at risk, and the bar counts the run as uninformative."""
+    selector has a rule for neither: the row must say so, not hold ``null``.
+    The rest of the row is the answer for a change with no changed block, in
+    the shape every reader of the row already reads: nothing selected, so no
+    failed test was left out and none was at risk, and the bar counts the run
+    as uninformative."""
     from hypergumbo_core import selection_index as si
 
     (repo / "packages/p/src/p/catalog.yaml").write_text("k: 1\n")

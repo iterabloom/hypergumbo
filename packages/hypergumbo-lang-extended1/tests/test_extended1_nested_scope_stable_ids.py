@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Nested same-name scopes: ids fixed in the WI-tusad stable_id scheme bump
-(INV-fabih's sweep; ADR-0035 §1, §6), plus this package's F1 cousins and the
-Ada result-type overloads.
+"""Nested same-name scopes: a symbol's stable_id carries its scope chain
+(ADR-0035 §1, §6), plus this package's F1 cousins and the Ada result-type
+overloads.
 
-A symbol hashed only its nearest owner or no scope at all (D members, Zig and
-Cap'n Proto nested types, GDScript inner classes, Solidity struct members, Tcl
-nested namespaces, local functions in Ada, Nim, Odin, Luau, Wolfram and
-Jsonnet objects), or a Lean ``structure`` / Agda nested ``module`` kept a bare
-name: twins in two same-name outer scopes tied, the per-file split pass
-numbered them by emission order, and deleting the first outer scope moved the
-survivor's id. Each case runs the analyzer directly, with repo-relative paths
+A symbol that hashed only its nearest owner or no scope at all (D members,
+Zig and Cap'n Proto nested types, GDScript inner classes, Solidity struct
+members, Tcl nested namespaces, local functions in Ada, Nim, Odin, Luau,
+Wolfram and Jsonnet objects), or a Lean ``structure`` / Agda nested
+``module`` with a bare name, would tie with its twin in another same-name
+outer scope: the per-file split pass numbers such twins by emission order,
+so deleting the first outer scope would move the survivor's id (history:
+WI-tusad, INV-fabih). Each case runs the analyzer directly, with repo-relative paths
 and the backstop's table formula applied as the pipeline does; survivors are
 matched by their own position.
 """
@@ -192,7 +193,7 @@ def test_lean_and_agda_name_table_kinds_by_their_scope(tmp_path: Path) -> None:
 ])
 def test_v_one_letter_type_names_are_recovered(tmp_path: Path, text, expected) -> None:
     """tree-sitter-v lexes a lone capital as a generic placeholder, so the
-    declaration was an ERROR node and emitted nothing."""
+    declaration parses as an ERROR node; the analyzer recovers it."""
     syms = _symbols(analyze_v, tmp_path, "src/m.v", text)
     assert [(s.kind, s.name, s.meta) for s in syms] == expected
     assert all(s.stable_id for s in syms)
@@ -227,8 +228,9 @@ def test_v_method_signature_shows_the_receiver_type_not_its_name(tmp_path: Path)
 
 
 def test_twig_else_emits_no_symbol_and_elseif_keeps_its_keyword(tmp_path: Path) -> None:
-    """``{% else %}`` was a ``conditional`` named ``"if "``, and ``{% elseif b
-    %}`` was named ``if b`` like an ``if``."""
+    """``{% else %}`` emits no ``conditional`` of its own, and ``{% elseif b
+    %}`` keeps its keyword: it is named ``elseif b``, not ``if b`` like an
+    ``if``."""
     syms = _symbols(analyze_twig, tmp_path, "templates/p.twig",
                     "{% if a %}x{% elseif b %}y{% else %}z{% endif %}\n")
     assert sorted(s.name for s in syms if s.kind == "conditional") == ["elseif b", "if a"]
@@ -251,10 +253,8 @@ def test_tcl_names_carry_every_enclosing_namespace_eval(tmp_path: Path) -> None:
     enclosing ``namespace eval`` (``a::inner::go``, Tcl's own name for it), not
     the innermost only (``inner::go``); a nested namespace's is ``a::inner``.
     The id's name slot is the symbol's name (ADR-0036 Ruling 1), the last
-    word. The stable_ids are the values they had: they already hashed the
-    full path. The two procs' values moved once, with stable-id scheme v19,
-    when a proc's hashed kind became ``function`` instead of the role word
-    ``proc`` (WI-lilab); the namespaces' did not."""
+    word. The pinned stable_ids hash the full path, and a proc's hashed kind
+    is ``function``, not the role word ``proc`` (WI-lilab)."""
     syms = {s.name: s for s in _symbols(
         analyze_tcl, tmp_path, "src/n.tcl",
         "namespace eval a {\n  namespace eval inner {\n    proc go {} { return 1 }\n"
@@ -323,7 +323,7 @@ def test_deleting_the_first_of_two_parents_moves_no_id(tmp_path: Path, lang: str
 
 def test_top_level_symbols_keep_their_chain_free_values(tmp_path: Path) -> None:
     """A top-level gnuplot function and variable, and a Blade directive in no
-    block, hash no chain: the values they had."""
+    block, hash no chain: each id is its formula with no scope."""
     from hypergumbo_core.analyze.base import make_declaration_stable_id
     from hypergumbo_core.overload_arity import (
         declared_arity, declared_arity_stable_id, scoped_stable_id,
@@ -341,9 +341,10 @@ def test_top_level_symbols_keep_their_chain_free_values(tmp_path: Path) -> None:
 
 
 def test_sparql_queries_are_named_by_form_not_ordinal(tmp_path: Path) -> None:
-    """A query was ``query_N``: deleting an earlier query renamed the later
-    ones. Named by its form, a later query keeps its name and id; two of one
-    form keep distinct node ids and both draw their prefix edges."""
+    """A query is named by its form, not by an ordinal (``query_N``, which
+    deleting an earlier query would renumber): a later query keeps its name
+    and id; two of one form keep distinct node ids and both draw their
+    prefix edges."""
     after = _check(analyze_sparql, tmp_path / "d", "q/two.rq",
                    "CONSTRUCT { ?s ex:p ?o } WHERE { ?s ex:p ?o . }\n",
                    "SELECT ?s WHERE { ?s ex:p ?o . }\n", "PREFIX ex: <http://example.org/>\n")

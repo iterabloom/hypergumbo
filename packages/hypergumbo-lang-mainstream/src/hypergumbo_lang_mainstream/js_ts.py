@@ -22,13 +22,12 @@ extract:
 - stable_ids over the FULL scope chain (``_jsts_scope``: classes, TypeScript
   namespaces/modules, named functions, methods by their key in any form
   (identifier, string, number, computed or private), class fields by their
-  key, ``static {}`` blocks (``JSTS_STATIC_BLOCK_LABEL``; fields, static
-  blocks and non-identifier method keys since v21), every variable declarator
-  that binds a single identifier, and the identifier property key that holds
-  an object literal or a callable; INV-fabih), so two ``class Inner`` in two
+  key, ``static {}`` blocks (``JSTS_STATIC_BLOCK_LABEL``), every variable
+  declarator that binds a single identifier, and the identifier property key
+  that holds an object literal or a callable; INV-fabih), so two ``class Inner`` in two
   namespaces or functions get distinct ids and deleting the first does not
   move the second. A callable labels the chain by its name and hashed
-  signature (``_jsts_callable_label``; since v19), so the locals of a getter
+  signature (``_jsts_callable_label``), so the locals of a getter
   and its setter or of two redeclared functions do not tie. Classes, interfaces, enums and type aliases mint
   ``overload_arity.scoped_table_stable_id``. A top-level declaration's scope
   is empty, and a member of a top-level class has its class as its scope.
@@ -37,32 +36,28 @@ extract:
 - The typed stable_id leaves a function or constructor type's parameter
   names out of every type it hashes (``_jsts_without_function_type_names``:
   ``(x: number) => void`` reads ``(number) => void``; a rest keeps ``...``,
-  an optional ``?``, a ``this:`` parameter stays). Through scheme v16 a
-  function type was hashed as written, so renaming a callback's inner
-  parameter moved the id
+  an optional ``?``, a ``this:`` parameter stays), so renaming a callback's
+  inner parameter moves no id
 - A parameter's default value is hashed as ``...``, at any depth of the
-  parameter (``_jsts_hashed_text``; stable-id v19, owner ruling 2026-11-23):
-  ``f(x: number = 5)`` and ``f(x: number = 6)`` are one function, and
-  ``f(x: number)`` another. Through v18 a TypeScript default was hashed as
-  written
+  parameter (``_jsts_hashed_text``): ``f(x: number = 5)`` and
+  ``f(x: number = 6)`` are one function, and ``f(x: number)`` another
 - A typed parameter's optional mark ``?`` and rest mark ``...`` are hashed
   before its type, in a function type's spelling (``x?: T`` -> ``?T``,
-  ``...xs: T[]`` -> ``...T[]``; ``_ts_parameter_mark_edits``; stable-id v20,
-  owner ruling 2026-11-24), so ``f(x?: number)`` and ``f(x: number)`` are
-  two functions. Through v19 the names-first normalizer dropped them with
-  the name. An untyped parameter (``x?``, ``...xs``) is hashed whole, marks
-  included
+  ``...xs: T[]`` -> ``...T[]``; ``_ts_parameter_mark_edits``), so
+  ``f(x?: number)`` and ``f(x: number)`` are two functions; the names-first
+  normalizer alone would drop the marks with the name. An untyped parameter
+  (``x?``, ``...xs``) is hashed whole, marks included
 - A callable's own type-parameter clause is hashed in front of its
   signature, each type parameter written as its position with its bound
-  (``_jsts_callable_hashed`` via ``normalize_with_type_parameters``;
-  stable-id v21): ``f<T extends string>(x: T): T`` hashes
+  (``_jsts_callable_hashed`` via ``normalize_with_type_parameters``):
+  ``f<T extends string>(x: T): T`` hashes
   ``<$0 extends string>($0):$0``, so renaming ``T`` moves no id and two
   overloads that differ only in a bound do not tie. A type parameter's
   default (``<K = string>``) is hashed as ``...``, as a value parameter's
-  is. Also since v21 a typed parameter's decorators are left out of the
-  hash (``_ts_parameter_decorators``): ``@Up({ t: 'jpeg' }) file?: F``
-  hashes as ``file?: F``. Through v20 a decorator whose arguments held a
-  ``:`` leaked its tail and the parameter's name into the hash
+  is. A typed parameter's decorators are left out of the hash
+  (``_ts_parameter_decorators``): ``@Up({ t: 'jpeg' }) file?: F`` hashes as
+  ``file?: F``; left in, a decorator whose arguments hold a ``:`` would leak
+  its tail and the parameter's name into the hash
 - The typed stable_id reads its texts from the syntax tree
   (``_jsts_hashed_text``), where ``layout_free`` (language-blind) cannot tell
   layout from code: the ``&`` or ``|`` that opens an intersection or union
@@ -76,9 +71,8 @@ extract:
   ``decorators`` slot (``_jsts_member_decorators``; methods, accessors and
   fields, TypeScript and JavaScript), and a static method labels the scope
   chain with ``static`` before its callable label (``static run(x)``); an
-  instance member hashes ``""``, so its id is the
-  one it had. Through scheme v16 ``static error(m)`` and ``error(m)`` (and the
-  callbacks inside them) tied and were split only by occurrence order
+  instance member hashes ``""``. So ``static error(m)`` and ``error(m)`` (and
+  the callbacks inside them) do not tie and are not split by occurrence order
 - ``field`` symbols for class properties and ``variable`` for module-level
   bindings
 - One ``file`` symbol per module, anchoring top-level calls
@@ -158,7 +152,7 @@ ADR-0064 (shared call resolution): the analyzer binds a call only on evidence
 JavaScript itself gives and that it has in hand, and hands every other call to
 the shared pass (the ``inherited_calls`` linker) with facts. No route looks a
 callee up by its name among the repository's declarations, by the npm package
-it sits in, or by a file's table of short names: those were the guesses.
+it sits in, or by a file's table of short names: those are guesses.
 
 - **The table** (``_import_scopes``): per file an ``ImportScope`` whose
   modules are FILES of the repository, the file the js-module linker's own
@@ -203,7 +197,7 @@ it sits in, or by a file's table of short names: those were the guesses.
   namespace binding). A namespace or default binding of a repository file
   (``util.f()``), a class this file declares or imports by name
   (``Util.f()``) and a namespace binding's class (``ns.Util.f()``) go out
-  with ``qualifier``. Unchanged: a library namespace's member, a receiver
+  with ``qualifier``. A library namespace's member, a receiver
   typed by a named import of an external module (``receiver_type_hint`` and
   the module), a bare ``JS_KNOWN_GLOBALS`` receiver, a catalogued
   constructor's module (``var_ctor_modules``), a ``<mod>.promises`` chain and
@@ -216,10 +210,10 @@ it sits in, or by a file's table of short names: those were the guesses.
   stub, so the analyzer binds these): a class the call site sees in scope
   (``lexical_scope``), else the class the table's binding names in its file,
   a barrel file followed to the declaring one (``import``), else the
-  run-wide class table by name, as before.
+  run-wide class table by name.
 - **Enclosing function**: ``_get_enclosing_function`` finds the caller by
   ``symbol_by_position`` (path, line, column), so duplicate names across
-  files do not collide. The function-declaration and method branches still
+  files do not collide. The function-declaration and method branches
   fall back to a name-keyed ``global_symbols`` lookup (same file only) when
   the position lookup misses.
 - **Edge annotation**: ``stamp_io_mode_from_call`` records the literal mode
@@ -344,7 +338,7 @@ Why This Design
   ``_registration_receiver``, and ``_registration_handlers``, which stops two
   levels down) still recurse
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES (history: WI-palus). Every type a typed
 stable id hashes is written through the file's named, namespace and default imports
 (``_jsts_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
@@ -554,8 +548,8 @@ class JstsTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     Overrides ``analyze()`` entirely because JS/TS analysis is extremely
     complex: it handles multiple file types (JS, TS, Svelte, Vue), uses
-    three passes (symbols, edges, usage contexts), and has custom resolvers
-    (NameResolver, ListNameResolver). The base class provides grammar
+    three passes (symbols, edges, usage contexts), and resolves names
+    with its own ``NameResolver`` instances. The base class provides grammar
     availability checking via ``_check_grammar_available()``.
     """
 
@@ -567,7 +561,7 @@ class JstsTreeSitterAnalyzer(TreeSitterAnalyzer):
     grammar_module = "tree_sitter_javascript"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
-        """Run the JS/TS analysis using the existing analyze logic."""
+        """Run the JS/TS analysis (``_analyze_javascript_impl``)."""
         return _analyze_javascript_impl(repo_root, max_files=max_files)
 
 
@@ -1707,19 +1701,13 @@ def _is_cross_package(file_path: Path, target_path: str) -> bool:
     return src_root != dst_root
 
 
-# JavaScript built-in constructor and global function names.
-# Calls like `Number(x)`, `String(x)`, `Boolean(x)` are type conversions,
-# not calls to user-defined functions.  Skip these during call resolution
-# to prevent false-positive edges to user-defined components that shadow
-# built-in names (e.g., a React component named `Number`).
 # Built-in method names that must not be bound by name alone.  These are
 # methods on Array, Map, Set, Object, etc. that appear on virtually every JS
 # object.  A call of one on a receiver this analyzer cannot type is reported
 # with the stub fact ``stdlib_member_name``, which makes the shared
 # single-holder name linker (ADR-0064) leave it unresolved.  Without it,
 # `items.forEach(cb)` resolves to a user-defined class that happens to
-# define `forEach`, inflating its in-degree and corrupting centrality:
-# measured on five trees, 15 of 20 sampled name binds were of this kind.
+# define `forEach`, inflating its in-degree and corrupting centrality.
 # Analogous to Rust's _RUST_GENERIC_TRAIT_METHODS blocklist.
 JS_BUILTIN_METHODS: frozenset[str] = frozenset({
     # Array methods
@@ -1750,6 +1738,11 @@ JS_BUILTIN_METHODS: frozenset[str] = frozenset({
     "log", "warn", "error", "info", "debug", "trace",
 })
 
+# JavaScript built-in constructor and global function names.
+# Calls like `Number(x)`, `String(x)`, `Boolean(x)` are type conversions,
+# not calls to user-defined functions.  Skip these during call resolution
+# to prevent false-positive edges to user-defined components that shadow
+# built-in names (e.g., a React component named `Number`).
 JS_BUILTIN_NAMES: set[str] = {
     # Primitives / wrapper constructors
     "Number", "String", "Boolean", "Symbol", "BigInt",
@@ -1786,7 +1779,7 @@ JS_BUILTIN_NAMES: set[str] = {
 # THIS SET IS HAND-MAINTAINED AND CAN DRIFT FROM THE CATALOGUE. A catalogued
 # global missing here sends every ``<global>.<m>()`` call to the ``external``
 # sentinel, ADR-0051's marker for *unreachable to the catalogue* -- for
-# ``process``, 33 catalogue rows (WI-kikar). The neighbouring
+# ``process``, every one of its catalogue rows (WI-kikar). The neighbouring
 # ``_derive_js_constructor_types`` derives its set FROM the catalogue for
 # exactly this reason, and this one cannot yet do the same: the catalogue does
 # not record which of its modules are GLOBALS (``process``, ``performance``)
@@ -1806,7 +1799,7 @@ JS_KNOWN_GLOBALS: frozenset[str] = frozenset({
     # Node globals — no import required, which is what Case 3b is for (WI-kikar).
     "process",        # ipc_recv/ipc_send (on, send), host_info_read (hrtime,
                       # uptime, getuid, memoryUsage), env_write (chdir),
-                      # ipc_recv (openStdin) — 33 rows
+                      # ipc_recv (openStdin)
     "performance",    # host_info_read (now); Node 16+ and browsers
 })
 
@@ -1928,7 +1921,7 @@ def _named_receiver_module(
 # (Node 18+ and browsers); unlike the JS_KNOWN_GLOBALS member receivers it is
 # invoked directly, so it needs its own emission path. Resolution to an
 # intra-repo or imported ``fetch`` takes precedence — only a truly-global bare
-# ``fetch()`` reaches this set (WI-zavad / emission-parity F2).
+# ``fetch()`` reaches this set (history: WI-zavad).
 JS_KNOWN_GLOBAL_CALLS: frozenset[str] = frozenset({
     "fetch",          # net_send (catalog: module fetch, functions [fetch])
     # code_execution sink (taint_sinks/code_execution.yaml, module eval,
@@ -1987,8 +1980,8 @@ _LEADING_OPERATOR_TYPES = {"intersection_type": "&", "union_type": "|"}
 _DEFAULT_VALUE_FIELDS = {
     "required_parameter": "value",
     "optional_parameter": "value",
-    # A type parameter's default type (``<K = string>``), since v21: hashed
-    # as its presence, as a value parameter's default is (WI-pumut).
+    # A type parameter's default type (``<K = string>``): hashed as its
+    # presence, as a value parameter's default is (WI-pumut).
     "type_parameter": "value",
     "assignment_pattern": "right",
     "object_assignment_pattern": "right",
@@ -2028,19 +2021,19 @@ def _ts_predicate_subject_position(predicate: "tree_sitter.Node", name: str) -> 
 def _ts_parameter_mark_edits(parameter: "tree_sitter.Node") -> list[tuple[int, int, str]]:
     """The edits that write a typed outer parameter's optional mark ``?`` or
     rest mark ``...`` before its type too: ``x?: T`` -> ``x?: ?T``,
-    ``...xs: T[]`` -> ``...xs: ...T[]``, ``{ a }?: O`` -> ``{ a }?: ?O``
-    (stable-id v20, owner ruling 2026-11-24). The mark beside the name is
-    left: the normalizer drops it with the name.
+    ``...xs: T[]`` -> ``...xs: ...T[]``, ``{ a }?: O`` -> ``{ a }?: ?O``.
+    The mark beside the name is left: the normalizer drops it with the name.
 
     The names-first normalizer keeps a typed parameter's text after its
-    ``:`` and drops the rest, the marks with the name, so through v19
-    ``f(x?: number)`` hashed like ``f(x: number)`` and ``f(...xs: T[])``
-    like ``f(xs: T[])``. Written before the type, a mark is hashed in a
-    function type's spelling, the one an interface's method member hashes
-    (:func:`_ts_function_parameter_type`), and :func:`_jsts_parameter_patterns`
-    normalizes the type behind it as an unmarked one. An untyped parameter
-    (``x?``, ``...xs``) has no type to write a mark before: the normalizer
-    hashes it whole, marks included, so it gets no edit."""
+    ``:`` and drops the rest, the marks with the name, so without these
+    edits ``f(x?: number)`` would hash like ``f(x: number)`` and
+    ``f(...xs: T[])`` like ``f(xs: T[])``. Written before the type, a mark
+    is hashed in a function type's spelling, the one an interface's method
+    member hashes (:func:`_ts_function_parameter_type`), and
+    :func:`_jsts_parameter_patterns` normalizes the type behind it as an
+    unmarked one. An untyped parameter (``x?``, ``...xs``) has no type to
+    write a mark before: the normalizer hashes it whole, marks included, so
+    it gets no edit."""
     annotation = parameter.child_by_field_name("type")
     if annotation is None:
         return []
@@ -2054,14 +2047,15 @@ def _ts_parameter_mark_edits(parameter: "tree_sitter.Node") -> list[tuple[int, i
 
 def _ts_parameter_decorators(parameter: "tree_sitter.Node") -> list["tree_sitter.Node"]:
     """The decorators of a TYPED outer parameter, which its hashed text
-    leaves out (stable-id v21, WI-jizos): ``@Up({ t: 'jpeg' }) file?: F``
-    hashes as ``file?: F``.
+    leaves out (WI-jizos): ``@Up({ t: 'jpeg' }) file?: F`` hashes as
+    ``file?: F``.
 
     The names-first normalizer keeps a typed parameter's text after its
-    first ``:`` and drops what precedes it, so a decorator was dropped with
-    the name, unless its arguments hold a ``:`` (``@Args({ name: 'id' })``,
-    ``@Up('a:b')``): there the cut fell inside the decorator, and the
-    decorator's tail and the parameter's own name were hashed. An untyped
+    first ``:`` and drops what precedes it, which drops a decorator with
+    the name only while its arguments hold no ``:``. In
+    ``@Args({ name: 'id' })`` or ``@Up('a:b')`` the cut falls inside the
+    decorator, and the decorator's tail and the parameter's own name would
+    be hashed; so the decorators are left out first. An untyped
     parameter is hashed whole, decorator included, and keeps it."""
     if parameter.child_by_field_name("type") is None:
         return []
@@ -2078,16 +2072,14 @@ def _jsts_hashed_text(
 
     - ``outer_parameter``: ``node`` is a parameter of the callable whose
       signature is hashed, and its optional or rest mark is written before
-      its type (:func:`_ts_parameter_mark_edits`; since v20). A parameter
+      its type (:func:`_ts_parameter_mark_edits`). A parameter
       of a function type inside it already hashes that spelling. A typed
-      one's decorators are left out (:func:`_ts_parameter_decorators`;
-      since v21).
+      one's decorators are left out (:func:`_ts_parameter_decorators`).
     - A parameter's default value is written ``...``, at any depth of the
       parameter (``x: number = 5`` -> ``x: number = ...``, ``{ a = 1 } = {}``
-      -> ``{ a = ... } = ...``): owner ruling 2026-11-23, stable-id v19. A
-      caller calls ``f(x = 5)`` and ``f(x = 6)`` alike, so they are one
-      function; that the parameter HAS a default stays hashed, as Python
-      hashes ``=…``. Through v18 a TypeScript default was hashed as written.
+      -> ``{ a = ... } = ...``). A caller calls ``f(x = 5)`` and
+      ``f(x = 6)`` alike, so they are one function; that the parameter HAS
+      a default stays hashed, as Python hashes ``=…``.
 
     - The ``&`` that opens an intersection written one member per line
       (``x:\\n  & A\\n  & B``, an ``intersection_type`` whose first child is the
@@ -2097,7 +2089,7 @@ def _jsts_hashed_text(
       ``layout_free`` drops it only after ``( < [ { , : =``, and prettier also
       writes one after a function type's ``=>`` and a conditional type's ``?``.
     - Whitespace inside a regex literal (a decorator's argument on an
-      untyped parameter, the one place a regex is still hashed) is meaning, and
+      untyped parameter, the one place a regex is hashed) is meaning, and
       ``layout_free`` reads ``/`` as punctuation, so each whitespace character
       of the pattern is written as its escape (:func:`_regex_pattern_hashed`):
       ``/a b/`` and ``/a  b/`` stay apart, in any layout of the signature. A
@@ -2107,15 +2099,16 @@ def _jsts_hashed_text(
     - A comment is not code: each ``comment`` node is written as one space.
     - A space is written after a type's ``:`` (``{a:T}``, ``[a:T]``,
       ``-?:T``) and before and after a conditional type's (``? C: D``) where
-      the source has none (since v19). ``layout_free`` spaces the hash
+      the source has none. ``layout_free`` spaces the hash
       alike anyway; the space is for the import rewrite
       (``canonical_type_names``), which reads a name right before a ``:``
-      as a label and one right after a ``:`` as no type name, so it left
-      ``C`` of ``A extends B ? C: D`` and ``T`` of ``{a:T}`` as written in
-      one layout and wrote them through the file's imports in the other.
+      as a label and one right after a ``:`` as no type name: without the
+      space it would leave ``C`` of ``A extends B ? C: D`` and ``T`` of
+      ``{a:T}`` as written in one layout and write them through the file's
+      imports in the other.
     - A type predicate's subject (``x is T``, ``asserts x``) is written as
       the position of the parameter it names, ``#0 is T``
-      (:func:`_ts_predicate_subject_position`; since v19): renaming the
+      (:func:`_ts_predicate_subject_position`): renaming the
       parameter moves nothing, and which parameter is narrowed stays.
       ``this is T`` is kept.
 
@@ -2208,11 +2201,10 @@ def _extract_jsts_signature(
     ):
         # ``function`` / ``function_expression`` cover both anonymous and named
         # function expressions used as values — e.g. Express route handlers
-        # ``app.get('/x', function h(req, res) {})`` (INV-golap route-handler gap).
+        # ``app.get('/x', function h(req, res) {})`` (INV-golap).
         # ``generator_function_declaration`` (``function* g() {}``) and
-        # ``generator_function`` (``const g = function*() {}``) reach signature
-        # parity via the same ``parameters``/``return_type`` fields (WI-zavad
-        # named function-node slice).
+        # ``generator_function`` (``const g = function*() {}``) carry the same
+        # ``parameters``/``return_type`` fields (WI-zavad).
         params_node = _find_child_by_field(node, "parameters")
         return_type_node = _find_child_by_field(node, "return_type")
     else:
@@ -2233,8 +2225,8 @@ def _extract_jsts_signature(
             param_strs.append(_node_text(child, source))
         elif child.type == "assignment_pattern":
             # Default parameter: x = 5, {a = 1} = {}. The pattern is the left
-            # field, read whole (until v19 the text was cut at its first "=",
-            # so {a = 1, b = 2} = {} read "{a = ..."). The default shows as
+            # field, read whole (a cut at the text's first "=" would read
+            # {a = 1, b = 2} = {} as "{a = ..."). The default shows as
             # "..."; the hashed text writes every default value so.
             left = child.child_by_field_name("left")
             if hashed or left is None:
@@ -2242,8 +2234,8 @@ def _extract_jsts_signature(
             else:
                 param_strs.append(f"{_node_text(left, source)} = {_DEFAULT_VALUE_HASHED}")
         elif child.type in ("object_pattern", "array_pattern"):
-            # A JavaScript destructured parameter: {a, b}, [c, d] (until v19
-            # it was dropped, and {a, b} and {a, b, e} hashed alike).
+            # A JavaScript destructured parameter: {a, b}, [c, d] (dropped,
+            # {a, b} and {a, b, e} would hash alike).
             param_strs.append(text(child, source))
         elif child.type == "rest_pattern":
             # Rest parameter: ...args
@@ -2332,13 +2324,14 @@ def _jsts_parameter_patterns(
 ) -> tuple[str, list[str]]:
     """``signature`` with each destructured or marked parameter of its own list
     made safe for :func:`~hypergumbo_core.analyze.base.normalize_signature_names_first`,
-    and the hashed texts it stood in for (stable-id v19; marks since v20).
+    and the hashed texts it stood in for.
 
     The shared normalizer splits a parameter list at its commas (a ``{`` that
     opens a parameter is a Dart group there, whose commas split) and takes a
-    parameter's text after its first ``:`` as its type: ``{a: x}`` hashed
-    ``x}`` (losing the key a caller writes) and a typed ``{a, b}: O`` hashed
-    ``{ a`` and ``O`` (its first bound names in, its last out).
+    parameter's text after its first ``:`` as its type: left to it, ``{a: x}``
+    would hash ``x}`` (losing the key a caller writes) and a typed
+    ``{a, b}: O`` would hash ``{ a`` and ``O`` (its first bound names in, its
+    last out).
 
     Each pattern is replaced by a stand-in (``_TS_PATTERN_STAND_IN``) that
     the normalizer reads as a parameter's name, and the caller puts the
@@ -2356,8 +2349,8 @@ def _jsts_parameter_patterns(
     A parameter whose type opens with an optional or rest mark (written
     there by :func:`_ts_parameter_mark_edits`: ``x?: ?T``, ``...xs: ...T[]``)
     is stood in for whole by its hashed text, the mark before the type as
-    the normalizer writes the type alone (``?`` + ``normalize_type(T)``,
-    since v20): the normalizer cuts a qualifier off a type's head only, and
+    the normalizer writes the type alone (``?`` + ``normalize_type(T)``):
+    the normalizer cuts a qualifier off a type's head only, and
     ``?ns.Foo`` would keep the ``ns.`` that ``ns.Foo`` loses.
     """
     from hypergumbo_core.analyze.base import find_matching_paren, normalize_type
@@ -2411,7 +2404,7 @@ def _ts_is_object_type_member_list(text: str, open_at: int, _close: int) -> bool
     """Whether the group opening at ``text[open_at]`` stands directly in an
     object type's braces: a method, call or construct signature's parameter
     list (``{ m(x: T): R }``, ``{ (x: T): R }``, ``{ new (x: T): R }``), a
-    function type written without ``=>`` (stable-id v19). A parenthesized
+    function type written without ``=>``. A parenthesized
     type there (``{ a: (A | B) }``) holds no ``name:`` part, so the
     function-type rule writes it as it was."""
     from hypergumbo_core.analyze.base import innermost_open_bracket
@@ -2426,17 +2419,17 @@ def _jsts_without_function_type_names(
     """``text`` (a TypeScript type, or a signature when ``declaration``) with
     each function or constructor type's parameter names left out:
     ``(x: number) => void`` reads ``(number) => void``, at any depth
-    (stable-id v17; :func:`_ts_function_parameter_type`,
+    (:func:`_ts_function_parameter_type`,
     :func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`),
     and so does an object type's method, call or construct signature
-    (:func:`_ts_is_object_type_member_list`; since v19). A declaration's
+    (:func:`_ts_is_object_type_member_list`). A declaration's
     default value reaches here as ``...`` (:func:`_jsts_hashed_text`), so no
     value is read as a type.
 
     ``member``: the declaration is an interface's method member, whose own
     parameters are written as a function type's are (``x?: T`` -> ``?T``):
     it is the method signature of an object type, and callers of ``I.m``
-    write none of its names (since v19; through v18 they were hashed)."""
+    write none of its names."""
     from hypergumbo_core.analyze.base import (
         drop_arrow_function_type_parameter_names,
         find_matching_paren,
@@ -2468,11 +2461,11 @@ def normalize_jsts_signature(
     """Normalize a JS/TS signature for typed stable_id (spec §6 typed tier).
 
     A function type's parameter names are left out of every type in it
-    (:func:`_jsts_without_function_type_names`; stable-id v17). A
+    (:func:`_jsts_without_function_type_names`). A
     destructured parameter is hashed as its type when it has one, else whole
-    (:func:`_jsts_parameter_patterns`; stable-id v19). A typed parameter's
+    (:func:`_jsts_parameter_patterns`). A typed parameter's
     optional or rest mark is hashed before its type (``?T``, ``...T``;
-    :func:`_ts_parameter_mark_edits`; stable-id v20)."""
+    :func:`_ts_parameter_mark_edits`)."""
     from hypergumbo_core.analyze.base import normalize_signature_names_first
     patterns: list[str] = []
     if signature:
@@ -2495,13 +2488,13 @@ def _jsts_callable_hashed(node: "tree_sitter.Node", source: bytes) -> Optional[s
     The callable's own type-parameter clause is hashed in front, each type
     parameter written as its position with its bound
     (``normalize_with_type_parameters``, the path Java, Groovy, Kotlin,
-    Scala, Swift and C# took in v16; TypeScript since v21, WI-pumut):
+    Scala, Swift and C# take too; WI-pumut):
     ``f<T extends string>(x: T): T`` hashes ``<$0 extends string>($0):$0``,
-    so two overloads that differ only in a bound no longer tie and renaming
+    so two overloads that differ only in a bound do not tie and renaming
     ``T`` moves no id. A type parameter's default is hashed as its presence
     (``<K = ...>``: the clause is read by :func:`_jsts_hashed_text`, which
     writes a value parameter's default so). A callable without a clause
-    hashes what it did.
+    hashes its normalized signature alone.
 
     The one reader for the callable's own id and for its label in the scope
     chain of what it declares (:func:`_jsts_callable_label`), so the two
@@ -3140,8 +3133,8 @@ def _route_options_websocket(call: "tree_sitter.Node", source: bytes) -> bool:
 
     The route records it as its transport, ``route_protocol: websocket``,
     and keeps its method ``GET``: the method names the marker and its
-    stable id (``make_route_stable_id``), which stay (owner ruling
-    2026-11-29)."""
+    stable id (``make_route_stable_id``), and the transport changes
+    neither."""
     args = call.child_by_field_name("arguments")
     for arg in args.named_children if args is not None else ():
         if arg.type != "object":
@@ -3964,9 +3957,10 @@ _HTTP_HANDLER_NAMES: frozenset[str] = frozenset({
 # ``createServer(...)`` (destructured-import shape: ``import { createServer }
 # from 'http'``) counts only when the file imports the name from one of them:
 # the name alone also calls ``net`` / ``tls`` servers (TCP, TLS) and every
-# library's own factory. vite's ``import { createServer } from './server'``
-# in its CLI became an ``HTTP ALL /`` route on the file, which made
-# TypeScript an application language and demoted vite's whole exported API.
+# library's own factory. Read by name alone, a library's own
+# ``import { createServer } from './server'`` (vite's CLI) becomes an
+# ``HTTP ALL /`` route on the file, which makes TypeScript an application
+# language and demotes the library's whole exported API.
 _NODE_HTTP_MODULES: frozenset[str] = frozenset({"http", "https", "http2"})
 
 # Qualified forms for Node stdlib HTTP servers. Maps ``receiver.method`` →
@@ -3995,10 +3989,10 @@ def _extract_http_handler_contexts(
     ``createServer`` (destructured-import shape) when the file imports it
     from ``http`` / ``https`` / ``http2`` (``node:`` or not; ESM or CommonJS
     destructuring). An ALIASED import (``createServer as createHttpServer``)
-    is not read: that would be new recall, and on vite it finds the dev
-    server's real HTTP server in ``server/ws.ts``, which makes TypeScript an
-    application language and demotes vite's exported API (owner decision
-    pending). Each emits a
+    is not read: reading it finds, on vite, the dev server's real HTTP
+    server in ``server/ws.ts``, which makes TypeScript an application
+    language and demotes the library's exported API; whether to accept
+    that is undecided. Each emits a
     ``kind="call"`` UsageContext whose ``context_name`` matches the
     source-text callee form. ``graphql.yaml`` and ``node-http.yaml`` then
     route these UCs through ``match_usage_patterns`` to assign route
@@ -4366,7 +4360,7 @@ def _extract_inheritance_edges(
 
     For each class or interface with base_classes metadata, creates
     extends/implements edges to base classes/interfaces that exist in the
-    analyzed codebase, and an unresolved-external edge (F4/A2) for a base that
+    analyzed codebase, and an unresolved-external edge for a base that
     resolves to none. This enables the type hierarchy linker to create
     dispatches_to edges for polymorphic dispatch. An interface source's edges
     are always ``extends`` (WI-kalug; see ``_pick_inheritance_target``).
@@ -4394,7 +4388,7 @@ def _extract_inheritance_edges(
                 interfaces_by_name[sym.name] = []
             interfaces_by_name[sym.name].append(sym)
 
-    # F4/A2 inputs for the unresolved-external fallback:
+    # Inputs for the unresolved-external fallback:
     # (1) per-(file, class) ``implements``-clause base names — gives an unresolved
     #     external base the correct edge type (``implements`` vs ``extends``);
     # (2) per-file import maps — give the external base a real module hint
@@ -4504,7 +4498,7 @@ def _extract_inheritance_edges(
             if picked is not None:
                 edges.append(_resolved_inheritance_edge(sym, *picked, run))
             elif base_sym is None and iface_sym is None:
-                # F4/A2: the base resolves to neither a project class nor a
+                # The base resolves to neither a project class nor a
                 # project interface. Before declaring it external, re-resolve an
                 # *aliased* import (``import { Base as B }``) on its canonical
                 # name — otherwise a local class imported under an alias would be
@@ -5053,10 +5047,9 @@ def _jsts_member_decorators(node: "tree_sitter.Node") -> str:
 
     A class may declare ``static error(m)`` beside ``error(m)``, ``static get
     x()`` beside ``get x()``, ``static count`` beside ``count``; each pair is
-    two members with one name and one signature, and until scheme v17 each
-    pair tied (split only by occurrence order). The spelling is Swift's
-    (``_swift_member_decorators``). An instance member hashes ``""`` as it did,
-    so its id does not move; ``readonly`` / ``override`` / ``async`` / an
+    two members with one name and one signature, which without this slot
+    would tie (split only by occurrence order). The spelling is Swift's
+    (``_swift_member_decorators``). ``readonly`` / ``override`` / ``async`` / an
     accessibility modifier are not hashed here."""
     return "static" if _jsts_is_static(node) else ""
 
@@ -5066,7 +5059,7 @@ def jsts_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     the NEAREST enclosing ``class_declaration`` only, or the bare name outside
     one. ``None`` when the node carries no name. Shared for the reason given on
     :func:`jsts_method_kind`. The member's own name is :func:`jsts_member_key`
-    (any key form, since v21)."""
+    (any key form)."""
     name = jsts_member_key(node, source)
     if name is None:
         return None
@@ -5105,7 +5098,7 @@ _JSTS_NAMED_SCOPES: frozenset[str] = frozenset({
 _JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
     "function_declaration", "generator_function_declaration", "method_definition",
 })
-#: The label of a class ``static {}`` block (since v21, WI-dokos point 3): a
+#: The label of a class ``static {}`` block (WI-dokos): a
 #: text no name can spell, so its locals leave the class's other unlabelled
 #: holders (a class decorator's argument, the ``extends`` expression). A block
 #: has no name and the contract forbids an ordinal, so two identical blocks
@@ -5113,7 +5106,7 @@ _JSTS_CALLABLE_SCOPES: frozenset[str] = frozenset({
 JSTS_STATIC_BLOCK_LABEL = "static {}"
 #: Class fields: a field labels the scope of its initializer by its key, as
 #: a variable does (:func:`_jsts_bound_value_label`), ``static`` in front of
-#: a static field (since v21, WI-dokos point 2).
+#: a static field (WI-dokos).
 _JSTS_FIELD_SCOPES: frozenset[str] = frozenset({
     "public_field_definition", "field_definition",
 })
@@ -5131,14 +5124,14 @@ def _jsts_callable_label(name: str, callable_node: "tree_sitter.Node", source: b
     ``r(a)``, ``m(number)void``, ``static run(x)``.
 
     A bare name is shared by a getter and its setter, by two redeclared
-    ``function r``, by same-named consts in two sibling blocks, and the
-    declarations local to them tied (WI-finam, the defect WI-podor fixed for
-    Swift; since scheme v19). A callable whose hashed text is ``()`` keeps
-    its bare name, so what it declares hashes what it did; a name followed
-    by ``(`` is never a bare name, so the spellings cannot meet. A static
-    member's label starts with ``static``. A getter and its setter need no
-    word: a setter takes one parameter, so its label always differs from
-    its getter's (``p`` or ``p()number`` against ``p(v)`` / ``p(number)``)."""
+    ``function r``, by same-named consts in two sibling blocks, so labelled
+    by name alone the declarations local to them would tie (WI-finam; Swift's
+    analogue is WI-podor). A callable whose hashed text is ``()`` keeps
+    its bare name; a name followed by ``(`` is never a bare name, so the
+    spellings cannot meet. A static member's label starts with ``static``.
+    A getter and its setter need no word: a setter takes one parameter, so
+    its label always differs from its getter's (``p`` or ``p()number``
+    against ``p(v)`` / ``p(number)``)."""
     text = layout_free(_jsts_callable_hashed(callable_node, source) or "", separators=True)
     label = name if text in ("", "()") else name + text
     if callable_node.type == "method_definition" and _jsts_is_static(callable_node):
@@ -5173,33 +5166,30 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     A callable (a function or method, or the variable or property a
     function value is bound to) is labelled by :func:`_jsts_callable_label`:
     its name and the signature its own id hashes, ``static`` in front of a
-    static member; one hashing ``()`` keeps its bare name. Until scheme v19 every callable was its bare name (``static
-    <name>`` since v17), so the locals of a getter and its setter, of two
-    redeclared functions or of two same-named consts in sibling blocks tied
-    (WI-finam). A property key (``a: { m() {} }``, ``a: function () {}``)
-    labels the chain when its value is an object literal or a callable (a
-    name: an identifier key; a string, number or computed key names none),
-    so two ``m`` of two objects under two keys no longer tie.
+    static member; one hashing ``()`` keeps its bare name. A property key
+    (``a: { m() {} }``, ``a: function () {}``) labels the chain when its
+    value is an object literal or a callable (a name: an identifier key; a
+    string, number or computed key names none),
+    so two ``m`` of two objects under two keys do not tie.
 
     A declarator labels a scope only when it binds one ``identifier``, as a
     variable-bound callable must to be named after it. Its ``name`` field is
     a destructuring ``object_pattern`` / ``array_pattern`` in ``const { a, b }
-    = useX(cb)``, whose text is no name: hashing it made renaming a binding
-    move every id in ``cb``, and where tree-sitter-typescript's error recovery
-    takes a callback's whole body for a "pattern" (koel's ``vi.mock(...,
+    = useX(cb)``, whose text is no name: hashing it would make renaming a
+    binding move every id in ``cb``, and where tree-sitter-typescript's error
+    recovery takes a callback's whole body for a "pattern" (``vi.mock(...,
     async original => original<typeof import('m')>())`` before a
-    ``describe``), the ids of every ``it`` callback hashed that body's text.
+    ``describe``), the ids of every ``it`` callback would hash that body's text.
     Such a declarator adds nothing; same-named callbacks it would have told
     apart are numbered by occurrence, as at file scope.
 
     A class field labels the chain by its key (:func:`jsts_member_key`),
     with its function value's signature when it holds one and ``static`` in
-    front of a static field, so the callbacks of two field initializers no
-    longer tie; a method's key is read whatever its form (a computed, string,
-    numeric or private key), so its locals no longer tie with those of every
-    other such method (since v21, WI-dokos points 2 and 4). A ``static {}``
-    block labels the chain ``static {}`` (:data:`JSTS_STATIC_BLOCK_LABEL`,
-    since v21, WI-dokos point 3).
+    front of a static field, so the callbacks of two field initializers do
+    not tie; a method's key is read whatever its form (a computed, string,
+    numeric or private key), so its locals do not tie with those of every
+    other such method (WI-dokos). A ``static {}`` block labels the chain
+    ``static {}`` (:data:`JSTS_STATIC_BLOCK_LABEL`).
 
     Left tied: two identical ``static {}`` blocks of one class, two
     callables of one name and one signature (``function s(a)`` declared
@@ -5616,9 +5606,9 @@ def _jsts_member_hashed(
     names out and written through the file's imports. A method member's own
     type-parameter clause is hashed in front, by position with its bounds
     (``normalize_with_type_parameters``, as for every other TypeScript
-    callable, :func:`_jsts_callable_hashed`; since v21, WI-pumut): the
+    callable, :func:`_jsts_callable_hashed`; WI-pumut): the
     bound-only overloads ``f<T extends string>(x: T): T`` and ``f<T extends
-    number>(x: T): T`` of one interface no longer tie."""
+    number>(x: T): T`` of one interface do not tie."""
     method = kind == "method"
 
     def normalize(text: Optional[str], type_params: Optional[list[str]]) -> str:
@@ -5810,7 +5800,7 @@ def _extract_implements_names(
     ``_extract_base_classes`` flattens ``extends`` and ``implements`` bases into
     one list, which is fine for the resolved path (the target Symbol's kind
     disambiguates: class -> extends, interface -> implements). The
-    unresolved-external fallback (F4) has no target kind, so it needs the clause
+    unresolved-external fallback has no target kind, so it needs the clause
     origin to label the edge correctly — an external ``implements OnInit``
     (Angular) must not be mislabeled ``extends``. JavaScript has no
     ``implements`` clause, so this returns ``[]`` for JS classes.
@@ -5903,8 +5893,8 @@ def _classify_anon_function(
 ) -> Optional[tuple[str, str]]:
     """Classify an anonymous arrow / function-expression / generator node.
 
-    Only documented callback idioms are classified (WI-zavad,
-    emission-parity F2). Returns ``(category, name)``:
+    Only documented callback idioms are classified (WI-zavad). Returns
+    ``(category, name)``:
 
     * ``("call_arg", "_cb_<callee>")`` — the function is passed as an argument
       to a call (``arr.forEach(x => {})``, ``el.addEventListener('x', cb)``).
@@ -5957,7 +5947,7 @@ _TS_TYPE_DECLARATION_NODES = frozenset({
 
 
 def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-palus, scheme v17).
+    """What the file's imports make a type name mean (WI-palus).
 
     A TypeScript import names a module by its specifier, so a bound name is
     written as TypeScript's own import type writes it: ``import { Foo } from
@@ -6040,7 +6030,7 @@ _JSTS_MEMBER_KEY_NODES: frozenset[str] = frozenset({
 def jsts_member_key(member: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The key a class member (``method_definition``, ``public_field_definition``
     / ``field_definition``) or an object-literal method declares, whatever its
-    form (stable-id v21, WI-dokos points 2 and 4): an identifier or a private
+    form (WI-dokos): an identifier or a private
     name as written (``m``, ``#m``); a string or numeric key as its literal
     text (``'s'`` -> ``s``, ``7``); a computed key whose expression is such a
     literal as that literal (``['str']`` -> ``str``: the key ``'str'`` names
@@ -6048,9 +6038,7 @@ def jsts_member_key(member: "tree_sitter.Node", source: bytes) -> Optional[str]:
     (``[Symbol.iterator]``). ``None`` for an empty string key.
 
     Public for the reason :func:`jsts_method_kind` is: the DDG spec keys a
-    method by :func:`jsts_method_name`, which reads its key here. Through
-    v20 only an identifier key was read: a method with any other key emitted
-    no symbol and labelled nothing, and a field labelled nothing at all."""
+    method by :func:`jsts_method_name`, which reads its key here."""
     key = next((c for c in member.children if c.type in _JSTS_MEMBER_KEY_NODES), None)
     if key is None:  # pragma: no cover - the grammar requires a member's key
         return None
@@ -6342,9 +6330,9 @@ def _extract_tree_symbols(
                 )
                 # Through the shared factory, like the router-config routes
                 # below: the marker is named for the ROUTE and carries the
-                # component in ``handler_ref``. Named after the component it
-                # was a second ``function`` of that name, and a call that
-                # reached the name without an import bound to the marker.
+                # component in ``handler_ref``. Named after the component, it
+                # would be a second ``function`` of that name, and a call that
+                # reached the name without an import would bind to the marker.
                 symbols.append(make_route_symbol(
                     language=lang,
                     path=str(file_path),
@@ -6748,7 +6736,7 @@ def _extract_tree_symbols(
                 )
                 symbols.append(symbol)
 
-        # Class FIELD symbols (WI-jusus, emission-parity F5). Class fields
+        # Class FIELD symbols (WI-jusus). Class fields
         # parse as public_field_definition (TS) / field_definition (JS); the
         # symbol gives class state an anchor and gives field decorators (lit
         # @property/@state) something to attach a decorated_by edge to. Mirrors the method_definition branch (fields are class members
@@ -6887,7 +6875,7 @@ def _extract_tree_symbols(
         # Anonymous arrow / function-expression / generator callbacks passed
         # as call arguments, and IIFEs, emit function symbols so body-calls
         # attribute to them (not the file pseudo-node) and linkers anchor on a
-        # real call-site symbol (WI-zavad, emission-parity F2). Route-handler
+        # real call-site symbol (WI-zavad). Route-handler
         # and variable-bound callbacks are already extracted (and added to
         # ``processed_handlers``), so the skip at the top of this loop prevents
         # double-emission. ``_classify_anon_function`` returns ``None`` for
@@ -6923,7 +6911,7 @@ def _extract_tree_symbols(
                         # ``@<column>`` so two same-callee callbacks on ONE
                         # line (``p.then(a => a, e => e)``, two ``_iife``s) get
                         # distinct ids; Symbol.name stays the clean display
-                        # name. ADR-0036 Ruling 1 (amended 2026-11-23) allows
+                        # name. ADR-0036 Ruling 1 allows
                         # the suffix; the validator checks it IS the column.
                         anon_name, "function", lang, column=span.start_col,
                     ),
@@ -7525,8 +7513,10 @@ def _get_enclosing_function(
 
     Uses symbol_by_position (keyed by file path + start position) for lookup,
     which correctly handles monorepos where multiple files define methods with
-    the same name (e.g., CatsController.create in 11 NestJS sample apps).
-    Falls back to global_symbols when symbol_by_position is unavailable.
+    the same name (e.g., CatsController.create in several NestJS sample apps).
+    Falls back to a name-keyed global_symbols lookup (same file only) when
+    symbol_by_position is unavailable, and, for a function declaration or a
+    method, when the position lookup misses.
 
     For arrow functions passed as callbacks (not assigned to variables), looks up
     the symbol by position using symbol_by_position. This enables call attribution
@@ -7795,14 +7785,15 @@ def _emit_anon_callback_reference_edges(
     edges: list[Edge],
 ) -> None:
     """Emit a companion ``references`` edge from *current_function* to each
-    inline anonymous-callback argument of *call_node* (WI-zavad anon-callback
-    slice) so the anonymous callback symbols are not dead-code false-positives.
+    inline anonymous-callback argument of *call_node* (WI-zavad) so the
+    anonymous callback symbols are not dead-code false-positives.
 
     The bare-identifier callback-reference path covers only *named* callbacks;
     inline anonymous ones (``foo(() => {})``, ``new Promise(cb)``) need this.
-    Gated on ``meta.anonymous`` so it fires ONLY for the symbols this slice
-    extracts — never for a route-handler or variable-bound arrow that happens
-    to occupy the same source position (those keep their existing edges; this
+    Gated on ``meta.anonymous`` so it fires ONLY for the anonymous-callback
+    symbols (:func:`_classify_anon_function`) — never for a route-handler or
+    variable-bound arrow that happens to occupy the same source position
+    (those have edges of their own; this
     avoids minting a spurious ``file -> route_handler`` reference that would
     shift in-degree/centrality for every Express inline route handler).
     """
@@ -8091,8 +8082,8 @@ def _extract_edges(
         argument a row is about is. The callee
         must not be repository code (``_names_repository_code``), which this
         pass reads off the call's own edges whether it bound the call or
-        handed it to the shared pass: which of the two it does moves with
-        every adapter round, and handler detection must not move with it.
+        handed it to the shared pass: which of the two it does may change,
+        and handler detection must not change with it.
         The positional handler of an
         Express-style route call is the route extractor's
         (``_extract_express_usage_contexts``) and is not recorded twice; its
@@ -8163,9 +8154,10 @@ def _extract_edges(
         """A ``references`` edge to the function a bare identifier in value
         position names, from the enclosing function or the module.
 
-        Shared by the object-literal arms and the META-mino bindings and
-        arrays. A name that resolves to no function, to the referencing
-        function itself, or across an npm package boundary names nothing.
+        Shared by the object-literal arms and by the function values stored
+        in bindings and arrays (META-mino). A name that resolves to no
+        function, to the referencing function itself, or across an npm
+        package boundary names nothing.
         """
         target = _resolve_value_ref(value_node, _node_text(value_node, source))
         if (
@@ -8310,10 +8302,10 @@ def _extract_edges(
                 elif child.type == "arguments":
                     args_node = child
 
-            # WI-zavad anon-callback slice: IIFE companion edge. When a call's
+            # IIFE companion edge (WI-zavad). When a call's
             # callee is a parenthesized anonymous function ``(function(){})()``,
             # emit a ``calls`` edge from the enclosing scope to the IIFE symbol
-            # (it runs immediately at load) so the new symbol is not a dead-code
+            # (it runs immediately at load) so the IIFE symbol is not a dead-code
             # false-positive and its invocation is visible in the graph.
             iife_callee = node.child_by_field_name("function")
             if (
@@ -8428,7 +8420,7 @@ def _extract_edges(
                         # which name. Nothing here looks a callee up by its
                         # name among the repository's declarations: the
                         # same npm package, the run-wide resolver and the
-                        # import-path match are gone as reasons to bind.
+                        # import-path match are no reasons to bind.
                         _in_table = (
                             callee is None and _bound_kind == _BOUND_IMPORT
                             and scope.named(func_name) is not None
@@ -8505,7 +8497,7 @@ def _extract_edges(
                             # are the function itself, matching the catalog's
                             # ``module: fetch, functions: [fetch]`` shape so the
                             # io-boundaries layer can tag the network call
-                            # (WI-zavad / emission-parity F2).
+                            # (WI-zavad).
                             dst_id = f"{lang}:{func_name}:0-0:{func_name}:unresolved"
                             edge = Edge.create(
                                 src=current_function.id,
@@ -8762,8 +8754,8 @@ def _extract_edges(
                         # WI-jomik: a receiver whose TYPE is a named import
                         # from an external module (``new Subject()`` from
                         # ``rxjs``, ``s: Subject``) calls that module's method,
-                        # not a same-named in-repo one (jotai: rxjs
-                        # ``subject.subscribe`` -> a test object's
+                        # not a same-named in-repo one (rxjs
+                        # ``subject.subscribe`` must not bind a test object's
                         # ``subscribe``). A catalogued constructor keeps its
                         # own route below (``_named_receiver_module``).
                         elif (
@@ -9003,18 +8995,12 @@ def _extract_edges(
                         # inside a Promise callback) names nothing and a
                         # declaration in this file wins over another file's.
                         target = _resolve_value_ref(arg, arg_name)
-                        # Route symbols can shadow function symbols in
-                        # global_symbols (last-one-wins).
-                        #
-                        # A route marker built by make_route_symbol is named
+                        # Every route marker (Express, JSX <Route>, router
+                        # configs) is built by make_route_symbol and named
                         # "{METHOD} {path}", which is never a valid identifier,
-                        # so an identifier lookup cannot return it and no
-                        # route-marker disambiguation is needed here (WI-zugob).
-                        # This does NOT hold for JSX <Route> markers: they are
-                        # hand-built in _extract_symbols and named after their
-                        # component, so a name lookup outside the binder's reach
-                        # (no import, no in-scope declaration) can return the
-                        # route marker in place of the component function.
+                        # so an identifier lookup in global_symbols cannot
+                        # return one and no route-marker disambiguation is
+                        # needed here (WI-zugob).
                         if (
                             target is not None
                             and target.kind in ("function", "method", "route")
@@ -9041,8 +9027,8 @@ def _extract_edges(
                                 origin_run_id=run.execution_id,
                                 evidence_type="callback_argument_reference",
                             ))
-                    # WI-zavad anon-callback slice: companion references edge for
-                    # inline anonymous callbacks (see helper).
+                    # Companion references edge for inline anonymous callbacks
+                    # (see helper; WI-zavad).
                     _emit_anon_callback_reference_edges(
                         node, args_node, current_function, symbol_by_position,
                         file_path, line_offset, run, edges,
@@ -9200,7 +9186,7 @@ def _extract_edges(
                 )
                 edges.append(edge)
 
-            # WI-zavad anon-callback slice: companion references edge for an
+            # Companion references edge (WI-zavad) for an
             # inline anonymous callback passed to a constructor — the canonical
             # ``new Promise((res, rej) => {})`` / ``new Observable(cb)`` form.
             _emit_anon_callback_reference_edges(
@@ -9440,8 +9426,8 @@ def _extract_symbols_and_edges(
 ) -> tuple[list[Symbol], list[Edge]]:
     """Extract symbols and edges from a parsed tree (legacy single-file).
 
-    This function is kept for backwards compatibility with single-file analysis.
-    For cross-file resolution, use the two-pass approach in analyze_javascript.
+    For single-file analysis; for cross-file resolution, use
+    analyze_javascript.
     """
     symbols = _extract_symbols(tree, source, file_path, lang, run)
     populate_docstrings_from_tree(tree.root_node, source, symbols)
@@ -9657,9 +9643,10 @@ def analyze_javascript(
 ) -> JsAnalysisResult:
     """Analyze all JavaScript/TypeScript/Svelte/Vue files in a repository.
 
-    Uses a two-pass approach:
+    Runs three passes (see the module docstring's How It Works):
     1. Parse all files and extract symbols into global registry
     2. Detect calls and resolve against global symbol registry
+    3. Build framework UsageContexts from each file's AST
 
     Returns a JsAnalysisResult with symbols, edges, and provenance.
     If tree-sitter is not available, returns empty result with skip info.
@@ -9676,8 +9663,9 @@ def _analyze_javascript_impl(
 ) -> JsAnalysisResult:
     """Internal implementation of JS/TS analysis.
 
-    Called by JstsTreeSitterAnalyzer.analyze() after grammar availability
-    has been checked by the base class.
+    Called by JstsTreeSitterAnalyzer.analyze(); it checks grammar
+    availability itself (``_check_grammar_available``) and returns a
+    skipped result when the grammar is missing.
     """
     start_time = time.time()
 

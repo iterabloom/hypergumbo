@@ -1,20 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A function a fixture runs in setup or teardown widens to its file's tests.
 
-Campaign 5 of 2026-11-18 (WI-kihah): with the body of
-``linkers/registry.py::clear_registry`` dropped, the toy linkers one test file
-registers stayed registered for the rest of the worker, and 278 tests of
-other files failed. ``clear_registry`` is test-only cleanup, called by that
-file's autouse fixture around each test; the 278 never run it, so the
-by-statement selector, which selects the tests that ran a changed statement,
-left every one of them out. A cleanup fault its own tests do not notice
-would leave every failure outside the selection.
+The hazard: with the body of ``linkers/registry.py::clear_registry``
+emptied, the toy linkers one test file registers stay registered for the
+rest of the worker, and tests of other files fail. ``clear_registry`` is
+test-only cleanup, called by that file's autouse fixture around each test;
+the failing tests never run it, so a selector that selects only the tests
+that ran a changed statement leaves every one of them out. A cleanup fault
+its own tests do not notice would leave every failure outside the selection
+(history: WI-kihah).
 
-Owner ruling of 2026-11-19: a changed block that runs during a test's
-TEARDOWN is not narrowed test by test; the selector selects every test the
-index records touching its file. Teardown only: setup also runs the analysis
-fixtures build (562 blocks of ordinary code on the index of that day). What
-these tests pin: the fold marks the blocks it saw run under a test's
+The rule: a changed block that runs during a test's TEARDOWN is not
+narrowed test by test; the selector selects every test the index records
+touching its file. Teardown only: setup also runs the analyses fixtures
+build, hundreds of blocks of ordinary code. What these tests pin: the fold marks the blocks it saw run under a test's
 ``|setup`` or ``|teardown`` context, and which phase; a partial run only adds
 marks; a full run that no longer sees one removes it; a file that is gone
 takes its marks with it; the selector widens a teardown block's change to the

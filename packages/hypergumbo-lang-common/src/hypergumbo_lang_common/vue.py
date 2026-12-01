@@ -39,8 +39,7 @@ Edges Extracted
   file's node (``file_reference_dst``); an aliased (``@/...``) or missing
   path keeps ``vue:<path>:0-0:<Name>:component`` for the Vue component
   linker; a tag with no import is an unresolved dangling component target
-  (ADR-0023 §6 folded the former `imports_component` type into
-  canonical `imports`)
+  (the edge type is canonical `imports`, ADR-0023 §6)
 
 Identity
 --------
@@ -49,11 +48,9 @@ id's name slot is the sanitized name (ADR-0036 Ruling 1). A directive and a
 slot hash the chain of elements around their element (``template/div``), and a directive
 also the expression it binds, in canonical spacing (``layout_free``: the
 expression is code, so ``tab  ===  'a'`` is ``tab === 'a'``, a string
-keeping its spaces; until scheme v19 it was hashed as written), so ``<p
-v-if="loading">`` and ``<p v-if="error">`` under one ``div`` are two
-identities and deleting the first
-moves nothing (they tied, and the per-file split pass numbered them, before the
-WI-tusad scheme bump); a ``<style>`` block hashes its attributes (``scoped``,
+keeping its spaces), so ``<p v-if="loading">`` and ``<p v-if="error">``
+under one ``div`` are two identities and deleting the first moves nothing
+(history: WI-tusad); a ``<style>`` block hashes its attributes (``scoped``,
 ``module``, ``lang``), so a global and a scoped block do not tie. Two identical
 directives in one element chain are a same-scope tie (ADR-0035 §1).
 
@@ -204,9 +201,9 @@ def _split_directive_attribute(text: str, value: str) -> list[tuple[str, str]]:
 
     tree-sitter-vue does not know Vue 3.4's valueless same-name shorthand
     (``:album`` for ``:album="album"``): it reads it and the attributes after
-    it as ONE node, ``:album\n    :layout="x"``, whose text the analyzer took
-    for one directive named ``v-bind:album\n    :layout`` (WI-radim: koel
-    had 13 such names, newline included). Each whitespace-separated name
+    it as ONE node, ``:album\n    :layout="x"``, whose text read whole
+    would be one directive named ``v-bind:album\n    :layout``, newline
+    included (history: WI-radim). Each whitespace-separated name
     before the ``=`` is its own directive; only the last has the value. A
     directive name holds no whitespace, so a node with one name is returned
     as it is.
@@ -351,9 +348,9 @@ class VueAnalyzer(TreeSitterAnalyzer):
 
         A ``template_element`` is extracted whole, and its subtree is not
         walked again here: a ``<template v-if>`` nested in it is a
-        ``template_element`` too, and walking into it emitted everything
-        inside it once more per enclosing ``<template>`` (WI-supar: 1,445
-        directive nodes on koel held 604 ids).
+        ``template_element`` too, and walking into it would emit everything
+        inside it once more per enclosing ``<template>``, many nodes sharing
+        one id (history: WI-supar).
         """
         if node.type == "template_element":
             self._extract_template_content(node, path, repo_root, symbols, edges, current_imports, execution_id)
@@ -578,8 +575,8 @@ class VueAnalyzer(TreeSitterAnalyzer):
         """Process a tag node (start_tag or self_closing_tag).
 
         ``execution_id`` is the pass's one AnalysisRun id, handed down from
-        ``analyze``: an edge that minted an id of its own here joined no run,
-        and the map failed the provenance cross-check on every component
+        ``analyze``: an edge that minted a run id of its own here would join
+        no run and fail the map's provenance cross-check on every component
         reference.
         """
         tag_name = ""
@@ -629,7 +626,7 @@ class VueAnalyzer(TreeSitterAnalyzer):
         rel_path = path.relative_to(repo_root)
         line = node.start_point[0] + 1
         # The elements this tag sits inside: the scope chain of its
-        # directives and slots (WI-tusad scheme bump).
+        # directives and slots (WI-tusad).
         enclosing = _enclosing_elements(node)
 
         is_component = (
@@ -649,13 +646,14 @@ class VueAnalyzer(TreeSitterAnalyzer):
                 )
                 import_path = current_imports.get(pascal_name, "")
 
-            # Cluster F per audit-findings 0011: per-reference component_ref
-            # Symbol was redundant (dst-kind leakage of imports Edge). Edge
-            # src is now the source-file id; the component name and source
-            # path move to Edge.meta. The Edge is emitted unconditionally —
-            # when import_path is empty (unresolved local reference), dst
-            # is a 5-part dangling component id so the relationship keeps
-            # representation in the graph. See WI-vobiv for dst-id discipline.
+            # A component reference is an imports Edge, not a per-reference
+            # Symbol (that would leak the dst kind of the Edge; audit-findings
+            # 0011, Cluster F). Its src is the source-file id; the component
+            # name and source path are in Edge.meta. The Edge is emitted
+            # unconditionally — when import_path is empty (unresolved local
+            # reference), dst is a 5-part dangling component id so the
+            # relationship keeps representation in the graph. See WI-vobiv
+            # for dst-id discipline.
             if import_path:
                 # A relative import of a file in the tree ends on that
                 # file's node; an aliased or missing one keeps the dangling
@@ -676,7 +674,7 @@ class VueAnalyzer(TreeSitterAnalyzer):
                 evidence_type="import",
                 # ADR-0039: the component reference is certain, so it
                 # derives the import base; an unimported tag names no import
-                # and is unresolved (ADR-0037). It was 0.95 / 0.6.
+                # and is unresolved (ADR-0037).
                 is_resolved=bool(import_path),
                 meta={
                     "import_path": import_path,
@@ -705,8 +703,7 @@ class VueAnalyzer(TreeSitterAnalyzer):
             # ``tab  ===  'a'`` is ``tab === 'a'``; a string keeps its spaces.
             # The name is the string both ids are minted from: the element
             # and the directive (``button:v-on:click``). The id's name slot
-            # is then the sanitized name (ADR-0036 Ruling 1), and neither id
-            # moved when the name gained its element (WI-funip).
+            # is then the sanitized name (ADR-0036 Ruling 1).
             bound = directive_values[i]
             directive_symbol_name = f"{tag_name}:{directive}"
             symbol_id, stable_id = make_doc_symbol_ids(

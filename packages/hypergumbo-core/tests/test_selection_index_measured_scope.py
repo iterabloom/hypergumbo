@@ -2,18 +2,17 @@
 """What a run did not measure, it cannot change; what it did not measure
 whole, it cannot vouch for.
 
-Two defects, one cause. The index took "this run recorded no line of file F
-for test T" to mean "T does not run F", whatever the run had measured.
+Two hazards, one cause: reading "this run recorded no line of file F for
+test T" as "T does not run F", whatever the run had measured.
 
-1. EDGES WERE LOST. Folding a run deleted EVERY edge of each test in it and
-   stored what the run saw. A run that measures one package then deletes the
-   test's edges into every other package; a run in another checkout deletes
-   its edges into this one (test ids are repo-relative, so checkouts share
-   them). In a day and a half this repository's index lost 26,212 of 412,614
-   test-to-file pairs that way, and narrowing would have dropped 66 test files
-   that execute the changed file.
+1. EDGES LOST. A fold that deleted EVERY edge of each test in it and stored
+   what the run saw would let a run that measures one package delete the
+   test's edges into every other package, and a run in another checkout
+   delete its edges into this one (test ids are repo-relative, so checkouts
+   share them). Narrowing would then drop test files that execute the
+   changed file.
 
-2. SILENCE WAS READ AS EVIDENCE. A test narrowing may drop is one the index
+2. SILENCE READ AS EVIDENCE. A test narrowing may drop is one the index
    has rows for and no row on a changed file. But a test last run with one
    package measured has rows, and no row on a file of another package, for a
    reason that says nothing about that file.
@@ -132,7 +131,7 @@ BOTH = {ONE: ["mod_a.fa", "mod_b.fb"]}
 class TestAFoldReplacesOnlyWhatItMeasured:
     def test_a_run_that_measured_one_package_keeps_the_edges_into_the_other(
             self, repo: Checkout, conn: sqlite3.Connection) -> None:
-        """The defect. The test runs both files in both runs; the second run
+        """Hazard 1. The test runs both files in both runs; the second run
         measured ``pkg_a`` only."""
         repo.fold(conn, BOTH)
         assert touching_tests(conn, [repo.a]) == touching_tests(conn, [repo.b]) == {ONE}
@@ -189,8 +188,8 @@ class TestInformed:
 
     def test_a_run_that_was_not_declared_complete_does_not(
             self, repo: Checkout, conn: sqlite3.Connection) -> None:
-        """The second defect: the test's latest run measured ``pkg_a`` alone,
-        so its having no row on ``mod_b`` says nothing."""
+        """Hazard 2: the test's latest run measured ``pkg_a`` alone, so its
+        having no row on ``mod_b`` says nothing."""
         repo.fold(conn, {ONE: ["mod_a.fa"]})
         assert self.informed(conn, repo) == {FILE_X}
         repo.fold(conn, {ONE: ["mod_a.fa"]}, measure=("pkg_a",), complete=False)
@@ -325,8 +324,8 @@ class TestDroppable:
 class TestRowsOfACheckoutThatIsGone:
     def test_they_are_removed_at_the_next_fold(
             self, repo: Checkout, conn: sqlite3.Connection, tmp_path: Path) -> None:
-        """Edges are no longer deleted by a later run elsewhere, so a deleted
-        worktree's rows would stay for good."""
+        """A later run elsewhere does not delete edges, so without this a
+        deleted worktree's rows would stay for good."""
         worktree = Checkout(tmp_path / "worktree")
         worktree.fold(conn, BOTH)
         repo.fold(conn, BOTH)

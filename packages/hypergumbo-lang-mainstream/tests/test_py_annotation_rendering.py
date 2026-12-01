@@ -3,16 +3,17 @@
 """A Python type annotation is shown whole, and hashed whole.
 
 ``_format_annotation`` has a case for six AST node kinds and, called bare,
-returns ``""`` for any other, so ``Callable[[int], None]`` was displayed, and
-recorded in ``meta["parameters"]``, as ``Callable[, None]``. The displayed
-signature, the parameter metadata and a class attribute's signature come from
-``ast.unparse``.
+returns ``""`` for any other, so it would display, and record in
+``meta["parameters"]``, ``Callable[[int], None]`` as ``Callable[, None]``. The
+displayed signature, the parameter metadata and a class attribute's signature
+come from ``ast.unparse``.
 
 The signature hashed into ``stable_id`` keeps the six-case rendering but has
 its holes filled (``fill_holes=True``: a node kind with no case is written by
 ``ast.unparse``), so two functions that differ only inside such an annotation
-no longer share an id. A function whose annotations use only the six kinds
-hashes the same text as before; the last tests pin both halves.
+do not share an id. A function whose annotations use only the six kinds
+hashes the six-case text unchanged; the ``FILLED`` and ``UNCHANGED`` tests pin
+both halves.
 
 A star inside a subscript (``tuple[*Ts]``, PEP 646) is Python 3.11 syntax and
 hypergumbo supports 3.10, whose parser refuses it. Those cases are listed in
@@ -35,7 +36,7 @@ from hypergumbo_lang_mainstream.py import (
     analyze_python,
 )
 
-# Annotation source -> what the six-case renderer made of it.
+# Annotation source -> what the bare six-case renderer makes of it.
 HOLES = {
     "Callable[[int, str], None]": "Callable[, None]",
     "Literal[-1, 1]": "Literal[, 1]",
@@ -83,8 +84,8 @@ def _symbols(tmp_path: Path, annotations: list[str]) -> dict[str, object]:
 
 
 def test_the_six_case_renderer_does_leave_holes() -> None:
-    """Reach: every shape in HOLES is one the old text got wrong, so the
-    assertions below are about something."""
+    """Reach: every shape in HOLES is one the bare six-case renderer gets
+    wrong, so the assertions below are about something."""
     for source, holed in HOLES.items():
         node = _parsed(source)
         if node is None:
@@ -132,8 +133,8 @@ def test_the_hashed_text_has_its_holes_filled() -> None:
     node = ast.parse("def f(cb: Callable[[int], None]) -> Literal[-1]: ...").body[0]
     assert isinstance(node, ast.FunctionDef)
     assert _format_function_signature(node) == "(cb: Callable[[int], None]) -> Literal[-1]"
-    # A filled text is longer; the hashed text is not cut (scheme v21,
-    # WI-gikif: it was cut at 60 characters and fell to the untyped tier).
+    # A filled text is longer; the hashed text is never cut, since a cut text
+    # loses its closing paren and falls to the untyped tier (WI-gikif).
     long = ast.parse(
         "def f(cb: Callable[[int, str], None], lit: Literal[-1, 1]) -> Callable[[int], str]: ...",
     ).body[0]
@@ -164,11 +165,12 @@ FILLED = {
     "x[1:2]": "x[1:2]",  # Slice
     "a().b": "a().b",  # Call under an Attribute
     "f()[int]": "f()[int]",  # Call under a Subscript
-    "int if X else str": "int if X else str",  # IfExp (was dropped whole)
+    "int if X else str": "int if X else str",  # IfExp (the six cases drop it whole)
     "Callable[[Callable[..., T]], T]": "Callable[[Callable[..., T]], T]",
 }
 # Annotations with no hole: the hashed text is the six-case text, unchanged,
-# including its deliberate or historical rewrites.
+# including the rewrites the six cases make (``...`` as ``Ellipsis``,
+# ``tuple[()]`` as ``tuple[]``).
 UNCHANGED = {
     "int": "int",
     "typing.Optional[int]": "typing.Optional[int]",
@@ -203,8 +205,8 @@ def test_an_annotation_with_no_hole_hashes_as_before(annotation: str, kept: str)
 
 def test_holes_are_filled_for_the_hash_only(tmp_path: Path) -> None:
     """A base class written as a call names no class: it is not in
-    ``base_classes`` (WI-bosor; it was ``""``, WI-pusan), and the class
-    still has its own id."""
+    ``base_classes`` (WI-bosor; history: WI-pusan), and the class still
+    has its own symbol."""
     (tmp_path / "m.py").write_text(
         "from collections import namedtuple\n\n"
         "class P(namedtuple('P', 'x y')):\n    pass\n")

@@ -121,8 +121,8 @@ object T {
     def test_the_project_object_still_resolves(self, tmp_path: Path, imports: str) -> None:
         """The control. An import that names the project's own path keeps the
         in-project edge. (With no import at all, ``Process`` of package
-        ``build`` is not visible from package ``tools``: before ADR-0064 a
-        name lookup among everything bound it; now it stays open.)"""
+        ``build`` is not visible from package ``tools``, so the call stays
+        open rather than bound by a name lookup among everything; ADR-0064.)"""
         result = self._analyze(tmp_path, f"""\
 package tools
 
@@ -153,9 +153,9 @@ object T {{
         own ``import org.apache.pekko`` makes ``import pekko.util.OptionVal``
         name it too. A single clause ``package org.apache.pekko.actor`` opens
         that package only, so ``util`` there is ``scala.util`` (ADR-0064: the
-        table places the path; before, any trailing run of the package was
-        accepted). A ``_root_`` path outside the symbol's package, and another
-        package tree, stay refused."""
+        table places the path; accepting any trailing run of the package
+        would read it as ``org.apache.pekko.util``). A ``_root_`` path outside
+        the symbol's package, and another package tree, stay refused."""
         from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
@@ -225,8 +225,8 @@ object T {{
         that block. The stub outside it does not carry the block's import in
         its module slot. The table the linkers read is one per file and holds
         the block's import too (ADR-0064's gap: an import in force over part
-        of a file), so the call outside stays OPEN rather than bound; before,
-        the analyzer bound it in-project."""
+        of a file), so the call outside stays OPEN rather than bound
+        in-project."""
         from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
@@ -258,8 +258,9 @@ object T {
         """A braced ``package a { ... }`` names the package of what it encloses.
         The caller imports ``other.Process``, which no file declares: the
         call is the library's whether the project's ``Process`` sits in one
-        braced package or beside another (before ADR-0064 a file of two braced
-        packages was given no package, and its symbols were never refused)."""
+        braced package or beside another. A file of two braced packages has
+        no single file package; were its symbols then never refused, the
+        second case would bind (ADR-0064)."""
         from _scala_linked import analyze_and_link as analyze_scala  # ADR-0064: the linkers bind
 
         result = analyze_scala(_write(tmp_path, {
@@ -357,9 +358,8 @@ class Use {
     def test_the_project_symbols_still_resolve(self, tmp_path: Path, imports: str, bound: bool) -> None:
         """Imported, the project's ``File``, ``launch`` and ``Launcher`` are the
         callees. Not imported, they are not visible from ``dev.acme.cli`` (the
-        code would not compile against them): the calls stay unresolved, where
-        a name lookup among the run's declarations used to bind them
-        (ADR-0064)."""
+        code would not compile against them): the calls stay unresolved rather
+        than bound by a name lookup among the run's declarations (ADR-0064)."""
         result = self._analyze(tmp_path, f"""\
 package dev.acme.cli
 

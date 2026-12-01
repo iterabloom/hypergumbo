@@ -104,12 +104,12 @@ INCLUSION_DECIDED_BY = "call_graph_reachability_minus_ddg_refutation"
 #: coarsened, update this value by hand — nothing will flag it (R16).
 COVERAGE_GRANULARITY = "function"
 
-#: Buckets in :func:`count_walk_verdicts` that are not one of taint's five
-#: verdicts. ``mixed`` is a COLLAPSED row whose members disagreed: the scalar
+#: Buckets in :func:`count_walk_verdicts` that are not one of taint's
+#: ``WALK_VERDICTS``. ``mixed`` is a COLLAPSED row whose members disagreed: the scalar
 #: ``walk_verdict`` is ``grp[0]``'s, and a collapsed group's members need not
 #: agree, so attributing such a row to its first member would publish a
 #: clean, plausible, entirely wrong breakdown — and in the flattering direction, since a row standing for
-#: one confirmed and three escaped members would read as fully adjudicated.
+#: one reached and three escaped members would read as fully adjudicated.
 #: ``unrecorded`` catches a finding whose verdict is ``""`` (deserialized from
 #: a map written before the field existed) or a value this module does not
 #: know; it is counted rather than dropped so the breakdown sums to the

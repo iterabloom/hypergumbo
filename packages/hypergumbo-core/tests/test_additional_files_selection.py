@@ -2,18 +2,20 @@
 """Which Additional Files a sketch picks and how much of each it prints
 (WI-papup).
 
-Two rules, each measured before it was chosen (the overview order's third,
-process files last, is tested in ``test_overview_rank.py``):
+Two rules (the overview order's third, process files last, is tested in
+``test_overview_rank.py``):
 
 - **The centrality list holds documents.** It is one of the three lists the
   section is filled from in turn, and it scores a file by the central
-  symbols it mentions per byte. A data or configuration file that holds a
-  few symbol names outscored prose about the code. On four repositories 9,
-  1, 13 and 9 of the list's first 15 files were not documentation.
-- **The README gets a real share of the content.** A file that did not fit
-  was cut to the median size of the files printed before it, floor 500
-  tokens; the first file has no median, so a README longer than the budget
-  was cut to the floor and the next, smaller file printed whole.
+  symbols it mentions per byte. Open to every file, a data or configuration
+  file that holds a few symbol names outscores prose about the code, and
+  such files can fill most of the list's first places.
+- **The README gets a real share of the content.** A file that does not fit
+  is cut to its harmonic share of the budget by position, so the first file
+  gets the most. Cutting to the median size of the files printed before it
+  is wrong for the first file, which has no median: a README longer than the
+  budget would be cut to the floor and the next, smaller file printed
+  whole.
 """
 
 from __future__ import annotations
@@ -118,7 +120,8 @@ def _long_readme(sections: int = 30) -> str:
 
 def test_a_readme_longer_than_the_budget_gets_more_than_the_floor(tmp_path: Path) -> None:
     """Budget 2,000 tokens, README about 3,400, then a 150-token note. The
-    README used to be cut to 500 tokens and the note printed whole."""
+    README must not be cut to the 500-token floor while the note prints
+    whole."""
     readme = _write(tmp_path, "README.md", _long_readme())
     note = _write(tmp_path, "docs/install-on-one-platform.md", "Install note. " * 40)
     section, included = _content(tmp_path, [readme, note], 2000)

@@ -4,9 +4,9 @@
 A receiver's type reaches a linker as a NAME: ``Conn``, ``Util.Helper``. A
 name is not an identity. Two types of one name in different namespaces are
 different types, and a call bound to "the class called Conn" is right only
-while the repository has one. Measured on real code (ADR-0064, the sample): a
-receiver whose type was known was bound to the wrong declaration in 17 of 36
-judged edges when another type shared the name.
+while the repository has one: once another type shares the name, a receiver
+whose type is known can be bound to the wrong declaration (ADR-0064 measures
+how often).
 
 ``visible_types`` turns the name into the declarations it can mean, by the
 rule a language with DECLARED names uses (namespaces: C#; the rule the
@@ -29,7 +29,7 @@ thing a call site needs on top, the order):
    header the file includes declares there (``ImportScope.library_globals``:
    C++ ``printf`` after ``#include <cstdio>``) is the header's when the walk
    reaches the global namespace: only a definition in the caller's own file
-   answers, never one in another file (owner ruling WI-rimon);
+   answers, never one in another file (history: WI-rimon);
 3. otherwise the file's wildcard imports (``using N;``) are searched
    together; a name two of them supply is a tie, and both are returned;
 4. otherwise, where packages do not nest: a name written with an owner
@@ -81,8 +81,8 @@ bind calls as JavaScript. ``callable_in_a_named_file`` adds one rule for a
 declaration found in a file the caller's table names: a C caller may also
 reach one labelled ``cpp``, because in a tree that holds C++ files every
 header is the C++ analyzer's. The rule does not run the other way, and C
-and C++ are otherwise not one language for calls: joining them was
-measured to lose C++ binds and gain none (``_INCLUDES_FILES_LABELLED``).
+and C++ are otherwise not one language for calls: joining them loses C++
+binds and gains none (``_INCLUDES_FILES_LABELLED`` says why).
 
 WHAT THIS DOES NOT DO. It does not hold an index: the caller supplies a
 function from a short name to the declarations of the kinds and language it
@@ -136,16 +136,15 @@ _ONE_CALL_LANGUAGE = {"typescript": "javascript", "vue": "javascript", "svelte":
 #: A language whose files INCLUDE files that another analyzer owns: in a tree
 #: that holds C++ files every header is the C++ analyzer's (``header_owner``),
 #: so the ``static inline`` function a ``.c`` file calls through its include
-#: is labelled ``cpp``, though that translation unit compiles it as C (owner
-#: ruling 2026-11-29). It is a fact about a file the caller's table NAMES,
-#: and is asked only there (``callable_in_a_named_file``).
+#: is labelled ``cpp``, though that translation unit compiles it as C. It is
+#: a fact about a file the caller's table NAMES, and is asked only there
+#: (``callable_in_a_named_file``).
 #:
-#: C and C++ are NOT one language for calls. Measured with them joined
-#: (2026-11-29, zstd, hiredis, libzmq, meson's test fixtures): 146 C++ binds
-#: lost and none gained, because a C++ bare name, looked up among every
-#: function of its language, then also met the ``static`` namesakes of
-#: unrelated ``.c`` files (zstd's ``lib/legacy/zstd_v0*.c`` each define their
-#: own ``MEM_readLE16``). CUDA and Objective-C are not listed: not measured.
+#: C and C++ are NOT one language for calls. Joined, a C++ bare name, looked
+#: up among every function of its language, would also meet the ``static``
+#: namesakes of unrelated ``.c`` files (zstd's ``lib/legacy/zstd_v0*.c`` each
+#: define their own ``MEM_readLE16``): C++ binds are lost and none gained.
+#: CUDA and Objective-C are not listed: their case has not been measured.
 _INCLUDES_FILES_LABELLED = {"c": "cpp"}
 
 

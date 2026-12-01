@@ -1422,9 +1422,10 @@ def get_importance_threshold(
 
 #: What a static call graph cannot see between a test and the code it
 #: exercises. ONE wording for every surface that prints a test-reach figure
-#: (the sketch's Tests line and ``test-coverage``'s disclaimer, WI-tigos):
-#: before, the sketch printed the figure as "estimated coverage" with no
-#: direction of error, and a repository held to 100% line coverage read 63%.
+#: (the sketch's Tests line and ``test-coverage``'s disclaimer, WI-tigos).
+#: Do not call the figure "coverage" or omit which way it errs: the static
+#: count misses tests that reach code indirectly, so a repository held to
+#: 100% line coverage can read far lower.
 STATIC_TEST_REACH_BLIND_SPOT = (
     "tests that reach code through dynamic dispatch, reflection, a macro or "
     "another process are not seen"

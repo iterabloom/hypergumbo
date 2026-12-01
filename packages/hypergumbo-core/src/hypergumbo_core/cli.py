@@ -694,24 +694,19 @@ _FORCED_GC_MIN_GRAPH = 500_000
 def _collect_if_large(graph_size: int) -> None:
     """Force a full garbage collection, on a large graph only.
 
-    ``run_survey`` forces a collection after writing each budget tier and
+    ``run_survey`` asks for a collection after writing each budget tier and
     once before the final write, to hand memory back early on very large
     repositories. A full collection walks every tracked object in the
-    PROCESS, so what it costs depends on the process and not on the run.
+    PROCESS, so what it costs depends on the process and not on the run: a
+    second or more on a large repository, and a large share of a test
+    worker's time.
 
-    MEASURED (2026-11-14, six repositories, 1,048 to 117,488 symbols; the
-    largest has 394,052 symbols and edges and takes 12 minutes): every one of
-    the four collections of every run freed 0 MB and found at most 472
-    objects, because the symbol and edge lists are released by reference
-    counting the moment they are deleted. Each cost 0.17 to 0.34 s on the
-    five smaller repositories and 1.4 to 1.6 s on the largest; inside a test
-    worker with a large heap, 0.36 s, which was 30% of the test time of the
-    forty slowest test files.
-
-    So below ``_FORCED_GC_MIN_GRAPH`` symbols and edges nothing is forced.
-    The threshold sits above the largest graph measured: no benefit was seen
-    up to there, and nothing larger was measured, so a larger run behaves as
-    it did before.
+    It frees next to nothing: the symbol and edge lists are released by
+    reference counting the moment they are deleted, so a collection finds
+    only stray cycles. So below ``_FORCED_GC_MIN_GRAPH`` symbols and edges
+    nothing is forced. The threshold sits above every graph size on which a
+    forced collection has been seen to free nothing; a larger run still
+    collects, since nothing shows that it gains nothing.
     """
     if graph_size >= _FORCED_GC_MIN_GRAPH:
         gc.collect()
@@ -862,9 +857,9 @@ def _get_or_run_analysis(
     """
     # If explicit --input provided, use it directly. A path that does not
     # exist, or cannot be read, is refused by the caller's load_substrate as
-    # SubstrateError, which main() maps to exit 2 (WI-nidun). This returned
-    # None for a missing path, and each of eleven callers returned 1 on its
-    # own, the code verify-claims gives a violated claim.
+    # SubstrateError, which main() maps to exit 2. Do not check it here and
+    # let each caller pick its own exit code: 1 is the code verify-claims
+    # gives a violated claim (history: WI-nidun).
     if explicit_input:
         return Path(explicit_input), True, []  # Treat explicit input as "cached"
 
@@ -2141,12 +2136,12 @@ def cmd_slice(args: argparse.Namespace) -> int:
 
             In rank_score those penalties act on the base only: the
             connectivity boost is added after them and the score clamps at
-            1.0. So a program's main that is a thin wrapper (main -> run;
-            alertmanager) sits at 1.0 with two out-edges, while an example
-            main with eight direct calls climbs back to 0.70, and this
-            score, which multiplies by the out-degree again, picked the
-            example. Applied to the whole score, the penalty keeps the seed
-            in production code whenever production code competes.
+            1.0. So a program's main that is a thin wrapper (main -> run)
+            sits at 1.0 with two out-edges, while an example main with many
+            direct calls climbs back close to it, and a score that
+            multiplies by the out-degree again would pick the example.
+            Applied to the whole score, the penalty keeps the seed in
+            production code whenever production code competes.
 
             Program starts (``PROGRAM_START_KINDS``, the registry's
             program-start role) get a 2x boost because they are the
@@ -3578,7 +3573,7 @@ def cmd_catalog(args: argparse.Namespace) -> int:
     else:  # pragma: no cover - frameworks dir always exists in installed package
         print("  (No framework patterns found)")
 
-    # Note about deprecated packs (suppress warning for now)
+    # Tell the reader packs are deprecated.
     print()
     print("Note: Packs are deprecated. Use --frameworks instead for semantic")
     print("      detection of routes, controllers, tasks, etc.")
@@ -7218,7 +7213,7 @@ def _taint_blind_reason(
 #: value means "absent" or is refused. Only ``request_ingress`` is read with
 #: a fallback (``ingress_candidates``' ``isinstance`` test, an older map's
 #: absent key); ``nodes``, ``edges`` and ``entrypoints`` are iterated as
-#: read, so a null crashed.
+#: read, so a null there would crash the loop.
 _VERIFY_CLAIMS_MAP_RECORD_LISTS: tuple[tuple[str, bool], ...] = (
     ("nodes", False),
     ("edges", False),
@@ -7227,10 +7222,8 @@ _VERIFY_CLAIMS_MAP_RECORD_LISTS: tuple[tuple[str, bool], ...] = (
 )
 
 #: The record fields ``verify-claims`` reads, and the type each must have.
-#: Each one, given another type, crashed a loop that read it into ``main``'s
-#: internal-error net (WI-nidun; measured on dev by replacing each field of a
-#: full node / edge / entrypoint / request_ingress record with 5, "s", a list,
-#: a mapping and true). Fields no reader trips on (``confidence``,
+#: Each one, given another type, crashes the loop that reads it into
+#: ``main``'s internal-error net (history: WI-nidun). Fields no reader trips on (``confidence``,
 #: ``is_resolved``, ``line``, ...) are not listed, so a map is not refused for
 #: a field nothing reads. ``origin`` is not listed either, though a number
 #: there crashes: ``Symbol.origin`` is a string, a written map holds a list
@@ -7280,16 +7273,16 @@ def _verify_claims_map_shape_error(behavior_map: Dict[str, Any]) -> Optional[str
     ``load_substrate`` checks that a ``--input`` file is a JSON object with a
     ``nodes`` key; it does not look inside. A record list of the wrong type
     (``"edges": 5``) or a record that is not an object (``"nodes": [5]``)
-    crashed the first loop that read it, and the crash reached ``main``'s
-    internal-error net, which then exited 1 -- the code ``verify-claims``
-    uses for ``violated`` (WI-tajup). Checked here, for this command only, rather than
+    would crash the first loop that reads it into ``main``'s internal-error
+    net (exit 70) instead of being refused as bad input (exit 2) (history:
+    WI-tajup). Checked here, for this command only, rather than
     in ``load_substrate``: every other ``--input`` consumer keeps its current
     behaviour.
 
     The fields inside each record that the command reads are checked too
     (:data:`_VERIFY_CLAIMS_RECORD_FIELDS`, WI-nidun): an edge whose ``src``
     is a number, a ``meta`` that is a string, a ``language`` that is a list
-    each crashed into the internal-error net. The message names the record
+    would each crash into the internal-error net. The message names the record
     and the field. A field nothing reads is not checked; that would be a
     schema validation, which a 300 MB map does not need to pass to be read.
     """
@@ -7366,8 +7359,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     ``EXIT_BAD_INPUT`` before a verdict exists -- the claims file (an empty
     one included), the ``--input`` map, a catalogue -- either returned here or
     raised as ``SubstrateError`` / ``CatalogueError``, which ``main`` maps to
-    2, so no bad input can read as a verdict. Two paths used to return 1, the
-    ``violated`` code: a missing claims file and a missing ``--input`` map.
+    2, so no bad input can read as a verdict.
 
     Built-in trust zones: the ``AUTO_SINK_ZONE_MAP`` zones in ``taint.py``
     (``host_fs``, ``subprocess``, ``network``, ``host_env``, ``ipc``,
@@ -7442,9 +7434,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         return EXIT_BAD_INPUT
     if not claims:
         # An empty file, ``{}``, ``claims: null``, ``claims: []`` or no
-        # ``claims:`` key (WI-nidun, owner ruling of 2026-11-19). It exited 0
-        # with "No claims found in file." on stdout, under --format json too,
-        # so a gate pointed at the wrong file passed having checked nothing.
+        # ``claims:`` key is bad input: answering 0 would let a gate pointed
+        # at the wrong file pass having checked nothing (history: WI-nidun).
         # ``load_claims`` still returns [] for it: the file is well formed,
         # and the refusal is the command's, not the loader's.
         print(
@@ -9343,9 +9334,9 @@ def value_reference_hops(
     ``ast_name_read``, js_ts ``object_field_reference`` /
     ``callback_argument_reference``, kotlin ``callable_reference``, ...), and
     never as a call: what calls it is the code it was handed to, usually
-    outside the repository. The dead-code walk followed call-family edges
-    only, so such a function, and everything only it calls, read dead
-    although deleting it breaks the code that holds it.
+    outside the repository. A walk over call-family edges alone reads such
+    a function, and everything only it calls, as dead, although deleting it
+    breaks the code that holds it.
 
     THE RULE is the edge type and the dst's kind, not the evidence or the
     language: a ``references`` edge whose dst is a callable of the dead-code
@@ -9380,8 +9371,8 @@ def overload_candidate_hops(edges: list[dict[str, Any]]) -> list[tuple[str, str]
     ``meta["overload_candidates"]`` (``<key>_values`` when collapsed call
     sites disagree). The call runs one of them and which is not known, so a
     walk that asks what MAY run reaches each from the caller; read as the
-    edge alone, a candidate the call really runs read dead because the pick
-    was another. Like the other hops these pairs join only the walk's own
+    edge alone, a candidate the call really runs would read dead because the
+    pick was another. Like the other hops these pairs join only the walk's own
     graph: no emitted edge changes.
     """
     hops: list[tuple[str, str]] = []
@@ -9693,8 +9684,8 @@ def cmd_repeat_finder(args: argparse.Namespace) -> int:
 #
 # MODULE-LEVEL ON PURPOSE, so consumers — its closure gate
 # (``test_dispatch_closure_gate``) among them — import THIS object instead of
-# keeping a second copy of the literal that could silently disagree (the
-# one-fact-two-homes shape INV-lalad found in taint and verify-claims).
+# keeping a second copy of the literal that could silently disagree with
+# it (history: INV-lalad).
 # Making the drift impossible is stronger than detecting it.
 #
 # calls:          direct function/method calls (also covers FFI/IPC/RPC
@@ -12893,14 +12884,14 @@ def _compute_supply_chain_summary(
 
 
 # ---------------------------------------------------------------------------
-# Handler slices (WI-sihok): per-route-handler forward slices emitted by `run`
+# Handler slices (WI-sihok): per-route-handler forward slices emitted by `survey`
 # ---------------------------------------------------------------------------
 
 # Default cap on per-handler forward slices written alongside the behavior
-# map. Matches the philosophy of the tiered sketches (hg.4k/16k/64k.json):
+# map. Matches the philosophy of the budget tiers (survey.4k/16k/64k.json):
 # bounded output without requiring manual selection. Users with more
 # handlers can raise the cap via --max-handler-slices or consult
-# slice.handler.index.json for the overflow list.
+# <stem>.slices/slice.handler.index.json for the overflow list.
 _DEFAULT_MAX_HANDLER_SLICES = 25
 
 # Forward-slice parameters for per-handler slices, matching the top-entry
@@ -13921,7 +13912,7 @@ def run_survey(
         sketch_precomputed: dict[str, str | list[str] | None] = {}
         # Agent instruction files are never quoted (sketch._held_back): found
         # once here for the configuration. The README description is kept
-        # even for an imported README (owner ruling 2026-11-20).
+        # even for an imported README, by owner decision.
         from .agent_instructions import find_instruction_files
 
         held_back = frozenset(find_instruction_files(repo_root))
@@ -14221,11 +14212,11 @@ def _silence_broken_std_streams() -> bool:
     stream's buffer, so every later flush fails too -- including the one
     Python makes at interpreter shutdown, and an interpreter whose final
     flush fails exits 120 whatever ``main`` returned. Pointing only stdout
-    at /dev/null (as this helper once did) left ``sketch ... 2>&1 | head``
-    and ``... 2>&1 >/dev/null | head`` at 120: the line that hit the dead
-    pipe was one of sketch's stderr lines (WI-lubig). Redirecting the fd
-    lets the pending text drain into /dev/null, so the shutdown flush is
-    quiet.
+    at /dev/null is not enough: under ``sketch ... 2>&1 | head`` or
+    ``... 2>&1 >/dev/null | head`` the line that hits the dead pipe can be
+    one of stderr's, and the run still exits 120 (history: WI-lubig).
+    Redirecting the fd lets the pending text drain into /dev/null, so the
+    shutdown flush is quiet.
 
     A healthy stream is only flushed, never redirected: its pending output
     reaches its reader. A stream that fails for another reason (closed:
@@ -14255,8 +14246,8 @@ def _point_stream_at_devnull(stream: Any) -> None:
 
 
 #: ``main``'s two exit codes of its own, set once for every command
-#: (WI-nidun, owner ruling of 2026-11-19). A command answers with 0..4 --
-#: verify-claims' 1 is ``violated``, and ``install-extras --check`` uses 1 as
+#: (history: WI-nidun). A command answers with 0..4 --
+#: verify-claims' 1 is ``violated``, and ``add-extras --check`` uses 1 as
 #: an answer too -- so a crash or a reader leaving the pipe must not share a
 #: code with any of them. 70 is ``EX_SOFTWARE`` from BSD ``sysexits.h``
 #: ("internal software error"); 141 is 128 + SIGPIPE, the status a shell
@@ -14269,8 +14260,8 @@ EXIT_BROKEN_PIPE = 141
 def main(argv: Optional[List[str]] = None) -> int:
     """Run one ``hypergumbo`` command; return its exit code.
 
-    The exit-code chokepoint for a broken pipe (owner ruling 2026-11-19,
-    WI-nidun: 141 for the whole CLI, whichever stream broke and wherever).
+    The exit-code chokepoint for a broken pipe: 141 for the whole CLI,
+    whichever stream broke and wherever (history: WI-nidun).
     ``_main`` parses and dispatches. Whichever way it ends -- a return, a
     ``BrokenPipeError`` from anywhere in it (a command's output, the
     did-you-mean refusal, the safety net's own message), or a

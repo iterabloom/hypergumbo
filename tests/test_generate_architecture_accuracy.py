@@ -190,12 +190,12 @@ def test_missing_package_root_fails_loudly(mod, monkeypatch, tmp_path):
 
 
 def test_the_self_analysis_skips_what_the_doc_never_reads(mod, monkeypatch, tmp_path):
-    """The regeneration is one ``hypergumbo run`` and five seconds of this
-    script (WI-lutok, measured 2026-11-22: 339 to 345 s). Two parts of that
-    run reach nothing the doc prints: the vendored tree-sitter grammars, which
-    the C analyzer reads for 35 to 49 s and ``--first-party-only`` then drops
-    whole, and the 19 side files (sketch previews, handler slices). Without
-    them the run is 262 s and its nodes and edges are the same."""
+    """The self-analysis ``hypergumbo run`` is nearly the whole cost of a
+    regeneration, so it leaves out what reaches nothing the doc prints: the
+    vendored tree-sitter grammars, which the C analyzer reads at length and
+    ``--first-party-only`` then drops whole, and the side files (sketch
+    previews, handler slices). Leaving them out keeps the same nodes and
+    edges; the tests stay in, as the doc says. (history: WI-lutok)"""
     seen: list[list[str]] = []
 
     def fake_run(args: list[str], description: str) -> None:

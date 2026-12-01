@@ -3,20 +3,18 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/framework_patterns.py
 """Apple's app frameworks are detected by their import, the only evidence there is.
 
-``swiftui.yaml`` (the SwiftUI ``App``, the UIKit and AppKit app delegates,
-the view controllers) loaded only when a ``Package.swift`` declared a
-dependency named ``swiftui``. No app does: SwiftUI, UIKit and AppKit ship
-with the platform SDK. And ``import SwiftUI`` did not load it either, because
-a one-word import promotes a framework only for an allowlist of web
-frameworks. On the examples of swift-composable-architecture (100 files
-importing SwiftUI, 8 ``App`` conformers, 3 app delegates) no framework was
-detected and no app was an entry.
+SwiftUI, UIKit and AppKit ship with the platform SDK, so no ``Package.swift``
+declares them as a dependency. ``swiftui.yaml`` (the SwiftUI ``App``, the
+UIKit and AppKit app delegates, the view controllers) therefore loads on an
+import of one of them in production code. A one-word import promotes a
+framework only when a list names it -- the route allowlist of web
+frameworks, or ``_IMPORT_IS_THE_EVIDENCE_FRAMEWORKS`` -- so without that
+entry no app type would ever be an entry point.
 
-The same file held the ``ParsableCommand`` rows, which belong to
-swift-argument-parser, a package dependency (``import ArgumentParser``):
-swift-argument-parser's own 235 commands were not commands. And
-``XCTestCase``, which is a test convention of the language and is only ever
-imported by tests.
+The ``ParsableCommand`` rows belong to ``swift-argument-parser.yaml``,
+loaded by the package dependency or by ``import ArgumentParser``, never by
+SwiftUI. ``XCTestCase`` is a test convention of the language, imported
+only by tests: its row applies to Swift symbols with no framework detected.
 """
 
 from __future__ import annotations

@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
-"""A Tcl call is bound on Tcl's own rule, or reported (ADR-0064, batch 5f).
+"""A Tcl call is bound on Tcl's own rule, or reported (ADR-0064).
 
 Tcl reads a command name in the namespace of the proc that runs it and then
-in the global one. The analyzer already followed that order, over a registry
-of the whole run keyed by a proc's absolute name, the last file registered
-winning, with a fallback on the bare word. So three different things carried
-the mark ``name``: a proc the global namespace declares once (Tcl's own
-rule), a proc that SEVERAL files declare (a pick: whichever was read last),
-and the fallback (a guess: ``other`` bound to ``util::other``).
-
-Measured on redis' ``tests`` tree before this: 737 of 777 resolved Tcl calls
-marked ``name``, 137 of them on a proc name that several files declare
-(test files that each define their own helper and are never loaded together).
+in the global one, and the analyzer follows that order. Three cases must not
+share one mark: a proc the global namespace declares once is Tcl's own rule
+and is bound; a proc that SEVERAL files declare is the caller's own file's
+or nobody's (test files that each define their own helper are never loaded
+together, so "whichever file was read last" is a pick); and a bare word is
+never bound to a proc of a namespace it does not name (``other`` is not
+``util::other``: that would be a guess).
 """
 from __future__ import annotations
 
@@ -69,7 +66,7 @@ def test_a_proc_the_global_namespace_declares_once_is_tcls_own_rule(tmp_path: Pa
     """One ``proc helper`` in the global namespace, in another file: a bare
     ``helper`` from a global proc and from a proc of a namespace both run it
     (the current namespace, then the global one). The language makes it
-    visible without an import: the mark says so, where it said ``name``."""
+    visible without an import, and the mark (``same_module``) says so."""
     _write(tmp_path, {
         "lib.tcl": "proc helper {x} {\n    return $x\n}\n",
         "app.tcl": (
@@ -87,8 +84,8 @@ def test_a_proc_the_global_namespace_declares_once_is_tcls_own_rule(tmp_path: Pa
 
 def test_a_bare_word_is_not_a_proc_of_a_namespace_it_does_not_name(tmp_path: Path) -> None:
     """``other 1`` from the global namespace is not ``util::other``: nothing
-    in Tcl's lookup leads there without an import. (The analyzer fell back
-    to a registry key of the bare word and bound it, marked ``name``.)"""
+    in Tcl's lookup leads there without an import, so a fallback on a
+    registry key of the bare word would bind it on a guess."""
     _write(tmp_path, {
         "main.tcl": "proc util::other {y} {\n    return $y\n}\nproc main {} {\n    other 1\n}\n",
     })

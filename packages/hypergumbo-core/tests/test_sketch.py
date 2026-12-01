@@ -1483,15 +1483,14 @@ class TestCollectSourceFiles:
 
 class TestSectionsHoldTheirBudgets:
     """Key Symbols and the Additional Files listing are cut by what they
-    cost (WI-borap, WI-nurid).
+    cost (history: WI-borap, WI-nurid).
 
-    Both were sized by a count: the budget divided by a constant number of
-    tokens per entry. A symbol with a signature and a docstring, or a long
-    path, costs several times the constant, so the section passed its
-    budget. The sketch's last step then drops whole sections from the end
-    until the text fits, and the section that passed its budget went with
-    them: killbill at 32k without source lost Key Symbols and Additional
-    Files entirely.
+    Sizing either by a count (the budget divided by a constant number of
+    tokens per entry) lets it pass its budget: a symbol with a signature
+    and a docstring, or a long path, costs several times such a constant.
+    The sketch's last step drops whole sections from the end until the
+    text fits, so a section that passes its budget can take itself and the
+    sections after it out of the sketch entirely.
     """
 
     DOC = "Does one thing, and this sentence says at some length what that thing is."
@@ -1577,8 +1576,8 @@ class TestSectionsHoldTheirBudgets:
         return section, listed
 
     def test_the_additional_files_listing_stops_at_its_budget(self, tmp_path: Path) -> None:
-        """Thirty paths of about 27 tokens each: 12 tokens an entry, the old
-        estimate, undercounts them by more than half."""
+        """Thirty paths of about 27 tokens each: a fixed estimate of 12
+        tokens an entry would undercount them by more than half."""
         whole, all_listed = self._listing(tmp_path, None)
         section, listed = self._listing(tmp_path, 200)
         assert len(all_listed) == 30 and len(whole) > 2 * 200 * 4  # reach
@@ -1617,15 +1616,14 @@ class TestSectionsHoldTheirBudgets:
     def test_source_content_is_printed_when_no_file_fits_whole(self, tmp_path: Path) -> None:
         """Forty source files of about 3,000 tokens and a budget of 3,000.
         No file fits whole, so the top-ranked ones are cut to their shares.
-        The shares used to be spread over all forty files, the first fell
-        under the 500-token floor, the section was empty, and the sketch was
-        809 tokens of its 3,000.
+        Spreading the shares over all forty files would put even the first
+        under the 500-token truncation floor and leave the section empty.
 
         A file's size is what matters here, not what is in it, so each is
         four functions and 110 lines of comment, in paragraphs of five (an
-        excerpt is cut at a paragraph break): forty files of ninety
-        functions each took the pipeline 10 s to analyse (18 s in a loaded
-        run), for an assertion about a budget."""
+        excerpt is cut at a paragraph break): bulking the files up with
+        functions instead makes the pipeline's analysis slow, for an
+        assertion about a budget."""
         for f in range(40):
             notes = "".join(
                 f"# note {i} on module {f}: a line of commentary to give the file some size, "
@@ -1649,8 +1647,8 @@ class TestSectionsHoldTheirBudgets:
     def test_a_sketch_keeps_every_section_when_entries_are_costly(self, tmp_path: Path) -> None:
         """End to end, without source content: functions with signatures
         and docstrings, and deep configuration paths. Key Symbols gets most
-        of what is left of the budget; sized by a count it passed the
-        budget, and the last step dropped it and Additional Files."""
+        of what is left of the budget; sized by a count it would pass the
+        budget, and the last step would drop it and Additional Files."""
         doc = "Does one thing, and this sentence says at some length what that thing is."
         for f in range(25):
             body = "".join(
@@ -1673,14 +1671,14 @@ class TestSectionsHoldTheirBudgets:
 
 
 class TestSourceFilesListingIsSizedByItsEntries:
-    """The Source Files listing holds the share it is given (WI-borap).
+    """The Source Files listing holds the share it is given (history:
+    WI-borap).
 
-    The number of entries used to be the share divided by a constant 12
-    tokens, set when an entry was a bare path. An entry with its module
-    docstring costs about 32, so the section took 2.6 times its share where
-    files carry docstrings. The listing is now cut by what its entries
-    cost, in any language, and a cut listing ends by saying what it left
-    out.
+    The listing is cut by what its entries cost, in any language, and a
+    cut listing ends by saying what it left out. A constant cost per entry
+    does not hold: a bare path costs about 12 tokens and an entry with its
+    module docstring about 32, so a count sized at 12 tokens an entry
+    takes 2.6 times its share where files carry docstrings.
     """
 
     @staticmethod
@@ -1770,7 +1768,7 @@ class TestSourceFilesListingIsSizedByItsEntries:
         """End to end: forty files with module docstrings. Without
         ``--with-source`` the listing's share is a quarter of what is left
         of the budget, so it is under a quarter of the budget. Sized at 12
-        tokens an entry it was about three times that."""
+        tokens an entry it would be about three times that."""
         text = "what this module is for, said at some length for the reader"
         for i in range(40):
             (tmp_path / f"mod_{i:02d}.py").write_text(
@@ -2245,9 +2243,9 @@ class TestFormatAdditionalFiles:
     def test_selection_needs_no_embedding_model(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Additional Files used to embed every candidate (WI-patof). The
-        selection must work, and be the same, with the embedding stack
-        present, absent or broken."""
+        """Additional Files selection loads no embedding model: it must
+        work, and be the same, with the embedding stack present, absent or
+        broken (history: WI-patof)."""
         from hypergumbo_core import sketch_embeddings
         from hypergumbo_core.sketch import _select_additional_files
 
@@ -3384,11 +3382,12 @@ class TestRouteMarkerEntryLine:
 
 
 class TestARouteIsListedOnce:
-    """One line per route: the route, what serves it, where that is (WI-tukag).
+    """One line per route: the route, what serves it, where that is
+    (history: WI-tukag).
 
     A framework's route can leave two entry points, the route marker and the
-    function that serves it, and the section listed both: one route, two
-    lines, the second with a raw symbol id where the handler's name belongs.
+    function that serves it. Listing both gives one route two lines, the
+    second with a raw symbol id where the handler's name belongs.
     The rule is about the two records of one route in any framework; the
     cases below are Starlette (the handler is a symbol id on the marker), Go
     (the linker's dispatch edge) and Express (a handler name).
@@ -3744,9 +3743,9 @@ class TestACutListSaysWhoseEntriesItLeftOut:
     how many of that file's entries are not shown (WI-nurid).
 
     A file heading followed by bullets reads as "this file's data models".
-    When the cut by rank fell inside the file, the heading showed part of
-    them and only the section's last line said anything was left out,
-    without saying where. The rule is about rank-then-group and holds for
+    When the cut by rank falls inside the file, the heading shows only part
+    of them, and the section's last line alone cannot say where the rest
+    are. The rule is about rank-then-group and holds for
     any language's models and for Key Symbols alike.
     """
 
@@ -3853,9 +3852,9 @@ class TestACutListSaysWhoseEntriesItLeftOut:
     def test_key_symbols_of_a_shown_file_are_counted_under_it(self) -> None:
         """Files of different sizes. Whatever the selection shows, each file
         shown accounts for every one of its own symbols, and the last line
-        for the symbols of the files not shown and no others. The section
-        used to end "... and N more symbols across 0 other files" with all
-        N in files shown above."""
+        for the symbols of the files not shown and no others: a last line
+        that also counted hidden symbols of shown files could read "... and
+        N more symbols across 0 other files"."""
         sizes = {"a.py": 12, "b.py": 9, "c.py": 7, "d.py": 4}
         symbols = self._functions(sizes)
         out = _format_symbols(symbols, [], Path("/fake/repo"), max_symbols=9)
@@ -3900,8 +3899,8 @@ class TestACutListSaysWhoseEntriesItLeftOut:
     def test_the_best_hidden_symbol_is_given_on_the_stars_scale(self) -> None:
         """One file, room for one symbol. The count line under it names the
         best symbol NOT shown as a share of the repository's highest
-        centrality, the scale the star is defined on. It used to read
-        "top score: 1.03": no scale, and not said to be a hidden symbol's."""
+        centrality, the scale the star is defined on. A bare "top score:
+        1.03" has no scale and does not say it is a hidden symbol's."""
         import re
 
         symbols = self._functions({"a.py": 3, "b.py": 1})
@@ -4387,7 +4386,7 @@ class TestFormatSymbols:
         Coverage test: 25 symbols sharing the name `execute` (well above
         name_threshold=10, so factor = max(0.1, 10/25) = 0.4x). exec0
         starts with 4 callers vs the unique-name symbol's 2; dampening
-        flips the order. Spans are 100 lines so trivial_sink (the existing
+        flips the order. Spans are 100 lines so trivial_sink (another
         sketch dampener) does not fire and confound the assertion.
         """
         repo_root = Path("/fake/repo")
@@ -5368,7 +5367,7 @@ class TestFormatStructureTree:
 
         result = _format_structure_tree(tmp_path, [])
 
-        # Should use tree format consistently (not deprecated bullet format)
+        # Tree format (a code block), not a bullet list, even with no files
         assert "```" in result  # Tree format uses code block
         assert "src/" in result
         assert "tests/" in result
@@ -5953,7 +5952,7 @@ class TestCollectImportantFiles:
             path="/completely/different/path/file.py",  # Not under tmp_path
             span=Span(1, 1, 1, 10),
         )
-        # Use entrypoint to trigger add_file directly (covers line 2245)
+        # An entrypoint sends the path straight to add_file, whose repo_root check rejects it
         entrypoint = Entrypoint(
             symbol_id="root:external",
             kind=EntrypointKind.CLI_COMMAND,
@@ -6581,9 +6580,9 @@ gem "puma"
         # Answer patterns should have version/name/license examples
         assert any("version" in p.lower() for p in ANSWER_PATTERNS)
         assert any("license" in p.lower() for p in ANSWER_PATTERNS)
-        # Big-picture questions should have database/ML questions
-        # (license questions removed - handled by ANSWER_PATTERNS to avoid
-        # matching verbose LICENSE file content)
+        # Big-picture questions should have database/ML questions. None asks
+        # about the license: ANSWER_PATTERNS covers license declarations, and a
+        # license question would match verbose LICENSE file content.
         assert any("database" in q.lower() for q in BIG_PICTURE_QUESTIONS)
         assert any("ml" in q.lower() or "jax" in q.lower() for q in BIG_PICTURE_QUESTIONS)
 
@@ -7318,7 +7317,7 @@ class TestLogScaledSampling:
 
 
 class TestAnalyzeTestFiles:
-    """Tests for _analyze_test_files function (consolidates _count_test_loc + _detect_test_summary)."""
+    """Tests for _analyze_test_files: test-file count, LOC and framework detection."""
 
     def test_no_test_files(self, tmp_path: Path) -> None:
         """Returns empty analysis when no test files exist."""
@@ -10376,11 +10375,13 @@ def test_test_analysis_skips_vendored_tests(tmp_path: Path) -> None:
 
 
 class TestKeySymbolFileEligibility:
-    """Which files Key Symbols may draw from (WI-toloj).
+    """Which files Key Symbols may draw from (history: WI-toloj).
 
-    The gate was "the top 20 files by score, plus every file holding an
-    entry point". Twenty did not grow with the budget, and the entry-point
-    clause had no bound, so a larger sketch filled with entry-point files.
+    The file limit grows with the symbol budget, and files admitted only
+    for holding an entry point are bounded. A fixed twenty files leaves a
+    larger sketch's extra symbols nowhere to go but those files, and an
+    unbounded entry-point clause fills a larger sketch with entry-point
+    files.
     """
 
     @staticmethod

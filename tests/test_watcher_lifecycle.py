@@ -1061,8 +1061,8 @@ class TestSyncTranscript:
         """sync-transcript.sh's EXIT trap must NOT delete the PID file
         when the file contains a PID other than the watcher's own.
 
-        Per-session PID files make this race vanishingly rare, but the
-        guard remains as defense-in-depth.
+        Per-session PID files make this race vanishingly rare; the guard
+        is defense-in-depth.
         """
         shared = _isolate_shared_scripts(tmp_path)
         sync_script = shared / "sync-transcript.sh"
