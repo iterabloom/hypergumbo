@@ -30,6 +30,16 @@ Symbols are registered by lowercased name in a multi-value registry
 resolution kind-prefers an entity over a same-named package/architecture/
 component (WI-morud).
 
+Citations
+---------
+Section numbers (§) are IEEE Std 1076-2008's, NOT verified against the
+standard, which is not freely published. Secondary evidence only: GHDL's
+analyzer sources quote the 2008 text under 7.3 (Configuration
+specification), 7.3.2 (Binding indication), 12.1 to 12.4 (declarative
+region, scope, visibility, use clauses), 13.1 (Design units) and 13.4
+(Context clauses), and the default binding under the 1993 number (5.2.2);
+13.2 (Design libraries) and 8.3 (Selected names) are not seen there.
+
 Instantiations
 --------------
 An instance (``component_instantiation_statement``; ``u : c;`` with no map,
@@ -38,14 +48,23 @@ component ``c``) is an ``instantiates`` edge from the enclosing architecture
 to the ENTITY it elaborates, found by position. ``entity [lib.]e[(a)]`` names
 the entity. A component instance (``u : c port map ...``, ``u : component
 c``) elaborates what a configuration specification of the architecture
-binds it to (IEEE 1076-2008 §7.3.2: ``use entity``, ``use configuration``,
-``use open`` for no edge), else the default binding (§7.3.3): the entity of
-the component's simple name in the target library. Configuration
+binds it to (§7.3 Configuration specification, its binding indication
+§7.3.2: ``use entity``, ``use configuration``, ``use open`` for no edge),
+else the default binding (§7.3.3, Default binding indication). That rule
+takes the first of three: (a) an entity of the component's simple name that
+is directly visible; (b) one that would be directly visible but for the
+component declaration of that name; (c) ``L.C``, with ``L`` the target
+library (the one holding the design unit that declares the component) and
+``C`` the component's simple name. This analyzer applies (c) alone, with
+``L`` = ``work`` read as the run: it does not read which entities a use
+clause makes visible, so where (a) or (b) would name an entity of another
+library, the edge names the run's entity of the name instead. Configuration
 declarations, which can rebind an instance from another design unit, are not
 read.
 
 Which entity a name means: ``work`` is the design's own library (§13.2) and a
-library holds one primary unit per simple name (§13.1). So an entity of the
+library holds one primary unit per simple name (§13.1; GHDL replaces a
+library's unit of the same name on re-analysis). So an entity of the
 design's library (``work.e``, or ``e`` alone) binds through the shared
 lookup when the run holds one entity of that name (``resolved_by`` ``name``)
 or several of which one is in the caller's own file (``same_file``). Several
@@ -77,7 +96,7 @@ a constrained type, a library's subprogram. The caller is the innermost
 subprogram, architecture, entity or package declaration, found by position;
 else the file.
 
-Which subprogram a name means is VHDL's visibility (IEEE 1076-2008 §12):
+Which subprogram a name means is VHDL's visibility (§12; see "Citations"):
 
 - directly visible (§12.3): one declared in a region around the call
   (``lexical_scope``);
@@ -89,6 +108,16 @@ Which subprogram a name means is VHDL's visibility (IEEE 1076-2008 §12):
   of the same profile (``import``);
 - an expanded name, ``p.f`` / ``work.p.f`` (§8.3): the package the call
   names (``qualified``).
+
+Two parts of §12 are not read, each conservative. Scope starts at the
+declaration (§12.2), but a region's subprograms are visible from anywhere in
+it here: a call before a later body in its region binds that body, which is
+right when an earlier declaration (a package specification) makes it
+visible and is code VHDL rejects otherwise. An inner declaration hides an
+outer homograph (§12.3), but here both stay candidates: a call two nested
+regions answer with the same profile is unresolved, never bound to the
+wrong one. Only a use clause's subprogram is hidden by a directly visible
+one of the same profile.
 
 One candidate binds. Several (overloads, or homographs from two use clauses)
 are narrowed by the number of arguments written; the argument TYPES, which
@@ -199,7 +228,7 @@ def _get_package_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
 
 
 #: The library a design's own units are analysed into: ``work`` denotes the
-#: current working library (IEEE 1076-2008 §13.2).
+#: current working library (§13.2, unverified; see "Citations").
 _WORK = "work"
 
 #: A reference to a design unit: (``entity`` / ``component`` /
@@ -287,10 +316,11 @@ def _bound_unit(
     """What an instance ``label : component`` elaborates, or None when unbound.
 
     A configuration specification naming the instance (by its label, else
-    ``all``, else ``others``) and the component binds it (IEEE 1076-2008
-    §7.3.2): ``use entity`` / ``use configuration`` names the unit, ``use
+    ``all``, else ``others``) and the component binds it (§7.3, its binding
+    indication §7.3.2): ``use entity`` / ``use configuration`` names the unit, ``use
     open`` leaves it unbound, a spec with no entity aspect keeps the default.
-    The default binding (§7.3.3) is the entity of the component's simple name
+    The default binding (§7.3.3, its alternative (c) only; see
+    "Instantiations" in the module docstring) is the entity of the component's simple name
     in the target library, the library holding the component's declaration:
     the design's own (``work``) here, since the run reads one design.
     """
@@ -313,9 +343,10 @@ def _architecture_label(node: "tree_sitter.Node", source: bytes) -> Optional[str
 
 # --- Subprograms and their calls (see "Calls" in the module docstring) -------
 
-#: Nodes that open a declarative region a subprogram body can stand in (IEEE
-#: 1076-2008 §12.1). A subprogram declared directly in one is visible to the
-#: end of it (§12.2), inner regions included.
+#: Nodes that open a declarative region a subprogram body can stand in
+#: (§12.1, unverified; see "Citations"). A subprogram declared directly in one is visible in all
+#: of it, inner regions included (§12.2 starts the scope at the declaration;
+#: see "Calls" in the module docstring).
 _REGION_TYPES = frozenset({
     "architecture_definition", "block_statement", "entity_declaration",
     "generate_body", "package_declaration", "package_definition",
@@ -995,7 +1026,8 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
         made it visible.
 
         Directly visible first, innermost region outward (§12.3): a
-        subprogram declared in a region around the call. Then the
+        subprogram declared in a region around the call; an inner one does
+        not hide an outer one here, so two of one profile are a tie. Then the
         potentially visible ones (§12.4): those of a package of the design's
         library a use clause names, unless a directly visible one has the
         same profile (a homograph hides it). Overloads of different profiles
@@ -1081,8 +1113,8 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
 
         An entity of the design's own library (``work``, or no library) binds
         when the run holds one entity of that name, or one in the caller's own
-        file: a library holds one primary unit per simple name (IEEE 1076-2008
-        §13.1), so two holders are two libraries and nothing at the site says
+        file: a library holds one primary unit per simple name (§13.1,
+        unverified; see "Citations"), so two holders are two libraries and nothing at the site says
         which. Another library's logical name is mapped by tool settings the
         source does not state, and a configuration is not a symbol: those, a
         tie, and an entity the run does not declare are unresolved edges.

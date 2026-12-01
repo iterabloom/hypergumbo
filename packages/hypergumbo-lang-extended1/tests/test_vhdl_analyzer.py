@@ -717,3 +717,25 @@ def test_calls_in_nested_regions(tmp_path):
     got = sorted((e.src.split(":")[-2], e.dst.split(":")[-2], e.resolved_by) for e in _calls(result))
     assert got == sorted([("rtl", "lp", "lexical_scope"), ("fact", "fact", "lexical_scope"),
                           ("fact", "one", "lexical_scope"), ("one", "sib", "lexical_scope")])
+
+
+def test_what_the_visibility_rule_leaves_unread(tmp_path):
+    """Pins the two parts of §12 the module docstring says are not read. A
+    region's later body is visible to an earlier call in it (§12.2 starts the
+    scope at the declaration: VHDL accepts this only when a specification
+    declared it first). An inner homograph does not hide the outer one
+    (§12.3): the call is a tie, unresolved, never the wrong one."""
+    later = _write(tmp_path, {"p.vhd": (
+        "package body p is\n"
+        "  function a(x : integer) return integer is begin return b(x); end;\n"
+        "  function b(x : integer) return integer is begin return x; end;\n"
+        "end package body;\n")})
+    (edge,) = _calls(later)
+    assert (edge.dst, edge.resolved_by) == (_sym(later, "function", "b").id, "lexical_scope")
+    (tmp_path / "x").mkdir()
+    nested = _write(tmp_path / "x", {"t.vhd": _top(
+        "  process\n    function f(x : integer) return integer is begin return 2; end;\n"
+        "  begin\n    s <= f(1);\n    wait;\n  end process;\n",
+        uses="", decls="  function f(x : integer) return integer is begin return 1; end;\n")})
+    (edge,) = _calls(nested)
+    assert not edge.is_resolved
