@@ -1626,10 +1626,13 @@ run_pytest() {
             # BACKGROUND, detached: no run waits on it and no wall time
             # includes it (a first scan of the archived transcripts takes
             # minutes). Its own lock serialises two of them. Never fails the run.
+            # 9>&- closes the smart-test lock (fd 9, the flock guard) in the
+            # collector: inherited, it would hold the lock after this run ended
+            # and refuse every smart-test until the collector finished.
             local cycle_log="${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/cycle-log"
             if [[ -x "$cycle_log" ]]; then
                 ( "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet \
-                    </dev/null >/dev/null 2>&1 & )
+                    </dev/null >/dev/null 2>&1 9>&- & )
             fi
         fi
 

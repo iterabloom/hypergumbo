@@ -472,6 +472,25 @@ def test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run(tmp_pat
     assert cycles.read_text().splitlines() == [f"--repo-root|{tmp_path}|collect|--quiet"]
 
 
+def test_the_cycle_log_collector_does_not_hold_the_smart_test_lock(tmp_path) -> None:
+    """smart-test holds its flock on fd 9 for its whole run. The collector
+    outlives the run, so it must not inherit fd 9: it would hold the lock
+    and every smart-test after this one would refuse to start."""
+    seen = tmp_path / "fd9.seen"
+    (call,) = _record_run(tmp_path, setup=[
+        "RUN_RECORDS=true",
+        'exec 9>"$TOOLS_ROOT/smart-test.lock"',
+        f"printf '#!/usr/bin/env bash\\n"
+        f"if [[ -e /proc/self/fd/9 ]]; then echo open; else echo closed; fi > {seen}\\n' "
+        '> "$TOOLS_ROOT/scripts/cycle-log"',
+        'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
+    assert "|run-record|" in call
+    deadline = time.monotonic() + 10
+    while not seen.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert seen.read_text().strip() == "closed"
+
+
 def test_a_dead_helper_does_not_change_the_runs_outcome(tmp_path) -> None:
     assert len(_record_run(tmp_path, setup=["RUN_RECORDS=true"], helper_rc=3)) == 1
 
