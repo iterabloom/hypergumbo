@@ -407,30 +407,17 @@ def _dart_import_bindings(tree: "tree_sitter.Tree", source: bytes) -> list[tuple
     ``import("x.dart").Foo``; ``import 'x.dart' show Foo;`` binds ``Foo`` to
     ``import("x.dart").Foo``. An import with neither binds no name it spells
     (every exported name, unlisted), and neither does a prefixed import's
-    ``show`` list (its names are reached through the prefix).
-    (:func:`_extract_import_hints`, the call resolver's map, binds a prefixed
-    import's shown names too.)"""
+    ``show`` list (its names are reached through the prefix). Read from the
+    one reader of the file's directives (:func:`_dart_directives`), the one
+    the call reader's table is built from (WI-bujit)."""
     bindings: list[tuple[str, str]] = []
-    for node in iter_tree(tree.root_node):
-        if node.type != "import_specification":
+    for directive in _dart_directives(tree, source):
+        if directive.kind != "import" or directive.uri is None:
             continue
-        uri = _extract_import_path(node, source)
-        if uri is None:  # pragma: no cover - an import always names a uri
-            continue
-        children = node.children
-        prefix = next((
-            c for i, c in enumerate(children)
-            if c.type == "identifier" and i and children[i - 1].type == "as"
-        ), None)
-        if prefix is not None:
-            bindings.append((node_text(prefix, source), f'import("{uri}")'))
-            continue
-        for combinator in children:
-            if combinator.type == "combinator" and combinator.children[0].type == "show":
-                for name in combinator.children[1:]:
-                    if name.type == "identifier":
-                        shown = node_text(name, source)
-                        bindings.append((shown, f'import("{uri}").{shown}'))
+        if directive.prefix is not None:
+            bindings.append((directive.prefix, f'import("{directive.uri}")'))
+        else:
+            bindings += [(shown, f'import("{directive.uri}").{shown}') for shown in directive.show]
     return bindings
 
 
