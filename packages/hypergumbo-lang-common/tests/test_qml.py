@@ -267,6 +267,28 @@ class TestQmlCalls:
             ("run", "own", "lexical_scope"), ("run", "outer", None),
             ("run", "own", "receiver_type")}
 
+    def test_a_component_delegate_is_scoped_inside_its_outer_component(self, tmp_path: Path) -> None:
+        # "Component Instance Hierarchy": a component declared inside another (a ``Component {}``
+        # delegate) is scoped as a child of the outer one: its own root and ids first, then the
+        # outer component's. Its ids are its own: the outer component does not see them.
+        _write(tmp_path, {"A.qml": (
+            "Item {\n    id: page\n    function fmt() { return 1 }\n    function shared() { return 1 }\n"
+            "    ListView {\n        delegate: Component {\n            Rectangle {\n"
+            "                id: card\n                function own() { return 2 }\n"
+            "                function shared() { return 2 }\n"
+            "                Text {\n                    text: own() + fmt() + shared() + page.fmt()\n"
+            "                }\n            }\n        }\n    }\n"
+            "    function run() { card.own() }\n}\n")})
+        result = analyze_qml(tmp_path)
+        by_id = {s.id: s for s in result.symbols}
+        rows = {(by_id[e.src].name, by_id[e.dst].name if e.dst in by_id else e.meta["callee_name"],
+                 by_id[e.dst].span.start_line if e.dst in by_id else None, e.resolved_by)
+                for e in result.edges}
+        assert rows == {
+            ("Item", "own", 9, "lexical_scope"), ("Item", "fmt", 3, "lexical_scope"),
+            ("Item", "shared", 10, "lexical_scope"), ("Item", "fmt", 3, "receiver_type"),
+            ("run", "own", None, None)}
+
     def test_names_the_language_defines_make_no_edge(self, tmp_path: Path) -> None:
         _write(tmp_path, {"A.qml": (
             "Item {\n    function run() {\n        console.log(qsTr(\"x\"))\n"
