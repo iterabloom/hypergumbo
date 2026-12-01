@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **404** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 144 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **70585** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16151, of which 9267 are functions, methods or classes
-- **285552** edges, test code included, by type:
-  - calls: 160156
-  - contains: 65711
-  - imports: 25470
-  - references: 15072
-  - instantiates: 14202
-  - module_attr_ref: 2891
-  - other: 2050
+- **405** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 145 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **71027** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16391, of which 9405 are functions, methods or classes
+- **287543** edges, test code included, by type:
+  - calls: 161383
+  - contains: 66140
+  - imports: 25591
+  - references: 15233
+  - instantiates: 14247
+  - module_attr_ref: 2894
+  - other: 2055
 
 ## Package Architecture
 
@@ -277,20 +277,20 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2272.5 | hypergumbo_core/ir.py |
-| `node_text` | function | 1686.4 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1314.9 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1058.2 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2282.1 | hypergumbo_core/ir.py |
+| `node_text` | function | 1721.9 | hypergumbo_core/analyze/base.py |
+| `Span` | class | 1318.0 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1097.1 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 887.7 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 882.2 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 842.0 | hypergumbo_core/ir.py |
-| `make_symbol_id` | function | 707.2 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 906.8 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 886.6 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 846.3 | hypergumbo_core/ir.py |
+| `make_symbol_id` | function | 711.4 | hypergumbo_core/analyze/base.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 574.3 | hypergumbo_core/discovery.py |
+| `find_files` | function | 582.4 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
-| `find_child_by_type` | function | 498.0 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 522.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
@@ -696,6 +696,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.overload_arity`**: Choose among same-named callables by the call's argument count.
 - **`hypergumbo_core.overview_rank`**: Order non-source files by how likely they are to explain the project.
 - **`hypergumbo_core.own_file_first`**: A name that several files declare: the caller's own file's, or nobo...
+- **`hypergumbo_core.own_member`**: The members a type declares, as a call in the type's body sees them...
 - **`hypergumbo_core.owner_ancestry`**: A call on an in-repo type it does not define reaches the type's LIB...
 - **`hypergumbo_core.partial_install_warnings`**: Runtime warnings for partial installations (ADR-0010 Item 8).
 - **`hypergumbo_core.pass_clock`**: Per-pass cost clock: a pass's wall time AND its own-thread CPU time.
@@ -1039,8 +1040,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 410c5fbae00d
-  commit_count: 10456
+  commit: e78894efb849
+  commit_count: 10498
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
