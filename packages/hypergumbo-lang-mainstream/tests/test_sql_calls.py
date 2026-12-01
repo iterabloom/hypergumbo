@@ -135,8 +135,9 @@ def test_overloads_and_redefinitions_are_a_tie_the_callers_file_alone_settles(tm
         ),
         "003.sql": "CREATE VIEW theirs AS SELECT f(1);\n",
         "004.sql": (
+            # Overloads of one argument count: the types decide, not read here.
             "CREATE FUNCTION o(x int) RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n"
-            "CREATE FUNCTION o(x int, y int) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION o(x text) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
             "CREATE VIEW ov AS SELECT o(1);\n"
         ),
     })
@@ -209,3 +210,60 @@ def test_a_quoted_table_name_keeps_its_case_for_a_foreign_key(tmp_path: Path) ->
     by_id = {s.id: s for s in result.symbols}
     refs = {(by_id[e.src].name, by_id[e.dst].name) for e in result.edges if e.edge_type == "references"}
     assert refs == {("a", '"Users"'), ("b", "users")}
+
+
+def test_overloads_are_narrowed_by_the_number_of_arguments(tmp_path: Path) -> None:
+    # PostgreSQL manual, "Function Type Resolution" step 1: the functions
+    # considered have the matching name AND argument count. OUT parameters
+    # are not part of the calling signature; a parameter with a DEFAULT may
+    # be omitted; a VARIADIC one takes any number.
+    _write(tmp_path, {
+        "fns.sql": (
+            "CREATE FUNCTION o(x int) RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION o(x int, y int) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION d(x int, y int DEFAULT 0) RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION d(x int, y int, z int) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION r(a int, OUT b int, OUT c int) RETURNS record AS $$ SELECT 1, 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION r(a int, b int) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION v(VARIADIC xs int[]) RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION v(a int, b int) RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+            "CREATE FUNCTION trg() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql;\n"
+            "CREATE FUNCTION trg(x int) RETURNS int AS $$ SELECT x $$ LANGUAGE sql;\n"
+        ),
+        "use.sql": (
+            "CREATE TABLE t (id int);\n"
+            "CREATE VIEW o1 AS SELECT o(1);\n"
+            "CREATE VIEW o2 AS SELECT o(1, 2);\n"
+            "CREATE VIEW o3 AS SELECT o(1, 2, 3);\n"
+            "CREATE VIEW d1 AS SELECT d(1);\n"
+            "CREATE VIEW d2 AS SELECT d(1, 2);\n"
+            "CREATE VIEW d3 AS SELECT d(1, 2, 3);\n"
+            "CREATE VIEW r1 AS SELECT r(1);\n"
+            "CREATE VIEW v3 AS SELECT v(1, 2, 3);\n"
+            "CREATE VIEW v2 AS SELECT v(1, 2);\n"
+            # A trigger's function takes no arguments; the ones written go to TG_ARGV.
+            "CREATE TRIGGER tt BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION trg('a', 'b');\n"
+        ),
+    })
+    result = analyze_sql_files(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    got = {}
+    for e in result.edges:
+        if e.edge_type == "calls":
+            dst = by_id.get(e.dst)
+            got[by_id[e.src].name] = (dst.signature if dst is not None else e.dst, e.resolved_by)
+    assert got == {
+        "o1": ("(x int) RETURNS int", resolved_by.SAME_MODULE),
+        "o2": ("(x int, y int) RETURNS int", resolved_by.SAME_MODULE),
+        # No declaration takes three: a function of the name, not chosen.
+        "o3": ("sql:external:0-0:o:unresolved", None),
+        "d1": ("(x int, y int DEFAULT 0) RETURNS int", resolved_by.SAME_MODULE),
+        # Two arguments: d(x, y DEFAULT 0) and nothing else.
+        "d2": ("(x int, y int DEFAULT 0) RETURNS int", resolved_by.SAME_MODULE),
+        "d3": ("(x int, y int, z int) RETURNS int", resolved_by.SAME_MODULE),
+        "r1": ("(a int, OUT b int, OUT c int) RETURNS record", resolved_by.SAME_MODULE),
+        "v3": ("(VARIADIC xs int[]) RETURNS int", resolved_by.SAME_MODULE),
+        # v(1, 2): the variadic one and v(a, b) both take two.
+        "v2": ("sql:external:0-0:v:unresolved", None),
+        "tt": ("() RETURNS trigger", resolved_by.SAME_MODULE),
+    }

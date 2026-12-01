@@ -141,24 +141,24 @@ def cmake(dp: str, third: bool) -> Program:
 
 
 def sql(dp: str, third: bool) -> Program:
-    # One database holds every file's functions and nothing is imported. A
-    # second unqualified ``helper()`` of the same signature would be a
-    # redefinition, so the decoy's helper is in schema ``decoy`` (not on the
-    # search path) and its local_fn is an overload ``local_fn(integer)``;
-    # the spare adds overloads of both names.
-    fn = "CREATE FUNCTION {name}({args}) RETURNS integer AS $$ SELECT {n} $$ LANGUAGE sql;\n"
+    # One database holds every file's functions and nothing is imported. The
+    # decoy's helper is in schema ``decoy`` (not on the search path); its
+    # local_fn() redefines main's (CREATE OR REPLACE in another migration:
+    # same name and argument count, a tie only the caller's file settles).
+    # The spare redefines both again.
+    fn = "CREATE {replace}FUNCTION {name}({args}) RETURNS integer AS $$ SELECT {n} $$ LANGUAGE sql;\n"
     files = {
-        "util.sql": fn.format(name="helper", args="", n=1),
-        f"{dp}decoy.sql": (fn.format(name="decoy.helper", args="", n=2) + "\n"
-                           + fn.format(name="local_fn", args="x integer", n=2)),
-        "main.sql": (fn.format(name="local_fn", args="", n=1) + "\n"
-                     + fn.format(name="via_import", args="", n="helper()") + "\n"
-                     + fn.format(name="via_own", args="", n="local_fn()")),
-        "bare.sql": fn.format(name="via_bare", args="", n="helper()"),
+        "util.sql": fn.format(replace="", name="helper", args="", n=1),
+        f"{dp}decoy.sql": (fn.format(replace="", name="decoy.helper", args="", n=2) + "\n"
+                           + fn.format(replace="OR REPLACE ", name="local_fn", args="", n=2)),
+        "main.sql": (fn.format(replace="", name="local_fn", args="", n=1) + "\n"
+                     + fn.format(replace="", name="via_import", args="", n="helper()") + "\n"
+                     + fn.format(replace="", name="via_own", args="", n="local_fn()")),
+        "bare.sql": fn.format(replace="", name="via_bare", args="", n="helper()"),
     }
     if third:
-        files["m_spare.sql"] = (fn.format(name="helper", args="x integer", n=3) + "\n"
-                                + fn.format(name="local_fn", args="x integer, y integer", n=3))
+        files["m_spare.sql"] = (fn.format(replace="OR REPLACE ", name="helper", args="", n=3) + "\n"
+                                + fn.format(replace="OR REPLACE ", name="local_fn", args="", n=3))
     return files
 
 

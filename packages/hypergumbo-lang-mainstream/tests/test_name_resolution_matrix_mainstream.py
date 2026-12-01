@@ -67,8 +67,8 @@ MARKS: dict[str, tuple[str, ...]] = {
 
 #: (language, shape) -> the cell with a third holder of the name, where it differs from ``MATRIX``.
 THIRD: dict[tuple[str, str], str] = {
-    # The spare's ``helper(integer)`` is an overload: two holders, nothing in
-    # the caller's file chooses (argument types are not read).
+    # The spare redefines ``helper()`` (same argument count): two holders,
+    # nothing in the caller's file chooses.
     ("sql", "import"): "unresolved",
     ("sql", "bare"): "unresolved",
 }
