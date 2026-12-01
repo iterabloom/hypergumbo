@@ -546,3 +546,45 @@ def test_end_to_end_each_call_reaches_what_dart_resolves(tmp_path: Path, decoy: 
         "untyped": ("unresolved", None),
         "Widget": (f"lib/{decoy}.dart", "import"),
     }
+
+
+@pytest.mark.parametrize("decoy", ["a_other", "z_other"])
+def test_end_to_end_an_inherited_member_follows_dart_s_lookup_order(tmp_path: Path, decoy: str) -> None:
+    """WI-riroz: the class, its ``with`` mixins right to left, then the
+    superclass; ``implements`` gives no body. A namesake in a file the caller
+    does not import binds nothing."""
+    root = _write(tmp_path / "t", {
+        "lib/util.dart": (
+            "class Base {\n  int baseM() => 1;\n  int both() => 1;\n}\n"
+            "mixin M1 {\n  int both() => 1;\n  int mixed() => 1;\n}\n"
+            "mixin M2 {\n  int mixed() => 1;\n}\n"
+            "abstract class Face {\n  int faced();\n}\n"
+        ),
+        f"lib/{decoy}.dart": "int baseM() => 2;\nint mixed() => 2;\nint faced() => 2;\n",
+        "lib/main.dart": (
+            "import 'util.dart';\n"
+            "class Kid extends Base with M1, M2 implements Face {\n"
+            "  int faced() => 1;\n"
+            "  void run() {\n"
+            "    baseM();\n"
+            "    both();\n"
+            "    mixed();\n"
+            "  }\n"
+            "  void up() { super.both(); }\n"
+            "}\n"
+            "void typed(Kid k) { k.mixed(); }\n"
+        ),
+    })
+    data = _survey(root)
+    assert _reached(data, "Kid.run") == {
+        "baseM": ("lib/util.dart", "own_type"),
+        "both": ("lib/util.dart", "own_type"),
+        "mixed": ("lib/util.dart", "own_type"),
+    }
+    nodes = {n["id"]: n for n in data["nodes"]}
+    targets = {
+        (nodes[e["src"]]["name"], nodes[e["dst"]]["name"]) for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved") and e["dst"] in nodes and e["src"] in nodes
+    }
+    assert {("Kid.run", "M1.both"), ("Kid.run", "M2.mixed"), ("Kid.up", "M1.both"),
+            ("typed", "M2.mixed")} <= targets

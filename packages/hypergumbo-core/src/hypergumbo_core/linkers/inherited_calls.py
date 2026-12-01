@@ -672,6 +672,42 @@ def _walk_left_to_right(
     return None
 
 
+def _walk_mixins_then_superclass(
+    start_class_id: str,
+    callee_short_name: str,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    method_index: _TypeHierarchyIndex,
+    depth_cap: int = _DEFAULT_DEPTH_CAP,
+) -> Symbol | None:
+    """Dart's member lookup (WI-riroz): the class, then its ``with`` mixins
+    (``includes``) RIGHT TO LEFT, then its superclass (``extends``) and that
+    class's chain the same way.
+
+    ``class C extends S with M1, M2`` is ``S`` with ``M1`` applied, then
+    ``M2``: the last mixin applied overrides the earlier ones and the
+    superclass (Dart Language Specification, "Mixins"). ``implements``
+    contributes no implementation and is not walked. A mixin's ``on`` type
+    (an ``extends`` edge the analyzer writes from the mixin) is the class a
+    call in the mixin's own body reaches next. The index keeps the order the
+    analyzer wrote a declaration's clauses in, which is source order.
+    """
+    methods_by_class: dict[str, Symbol] = dict(
+        method_index.methods_by_short_name.get(callee_short_name, []),
+    )
+    current: str | None = start_class_id
+    visited: set[str] = set()
+    for _ in range(depth_cap + 1):
+        if current is None or current in visited:
+            return None
+        visited.add(current)
+        parents = inheritance_index.get(current, [])
+        for class_id in [current, *reversed([p for p, t in parents if t == "includes"])]:
+            if class_id in methods_by_class:
+                return methods_by_class[class_id]
+        current = next((p for p, t in parents if t == "extends"), None)
+    return None
+
+
 # Per-language MRO dispatch. Hardcoded clauses (no YAML / no decorator
 # hooks) because the table is static language semantics (ADR-3bbb).
 _MRO_WALKERS: dict[str, Callable[
@@ -695,11 +731,7 @@ _MRO_WALKERS: dict[str, Callable[
     # recovers anything for it. lua writes ``base_classes`` for a table made
     # with ``R:extend(..)`` / ``R:subclass(..)`` and nothing else: most of
     # its tables have no type symbol a walk could start from, so it is
-    # unregistered too. dart
-    # emits extends/implements/includes edges but has no walker: its member
-    # lookup runs class, mixins right to left, then the superclass, and
-    # ``implements`` contributes no implementation, which no walker here
-    # models.)
+    # unregistered too.)
     "go": _walk_insertion_order,
     "rust": _walk_insertion_order,
     "php": _walk_single_then_interfaces,
@@ -713,6 +745,9 @@ _MRO_WALKERS: dict[str, Callable[
     "csharp": _walk_single_then_interfaces,
     "cpp": _walk_insertion_order,
     "objc": _walk_single_then_interfaces,
+    # Dart: the class, its ``with`` mixins right to left, then the
+    # superclass; never ``implements`` (WI-riroz).
+    "dart": _walk_mixins_then_superclass,
 }
 
 
@@ -1064,8 +1099,8 @@ def _extract_method_short_name(callee_name: str) -> str:
     #
     # Derived, not hand-copied, from the four emission paths:
     #   Site 1  — ``enclosing_class`` producers INTERSECT ``_MRO_WALKERS``
-    #             (zig stamps the hint but has no walker; so do dart and
-    #             lua, which are declared for Site 2 and the table)
+    #             (zig stamps the hint but has no walker; so does lua,
+    #             which is declared for Site 2 and the table)
     #   Site 2  — ``receiver_type_hint`` producers; these need NO walker,
     #             because step 1 resolves the method directly on the inferred
     #             type (this is what adds ``d`` and ``kotlin``)
@@ -1123,9 +1158,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # treats these uniformly; the walker looks up methods by class_id.
     # What counts as a type is the symbol-kind registry's answer (a record, an
     # enum, an actor and a contract hold methods like a class does), plus the
-    # Ruby ``module``, which is a mixin and not type-like in the registry's
-    # sense but is a method owner here.
-    type_kinds = type_like_kind_names() | {"module"}
+    # Ruby ``module`` and the Dart ``mixin``, which are not type-like in the
+    # registry's sense but are method owners here.
+    type_kinds = type_like_kind_names() | {"module", "mixin"}
     class_ids_by_name: dict[str, list[str]] = {}
     # Types by the LAST segment of their name, for a name read through a
     # file's table (``_type_meant``, ``_declaration_named``). Java and Kotlin

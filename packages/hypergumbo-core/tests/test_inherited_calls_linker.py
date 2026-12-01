@@ -22,6 +22,7 @@ from hypergumbo_core.linkers.inherited_calls import (
     _walk_insertion_order,
     _walk_left_to_right,
     _walk_linearization,
+    _walk_mixins_then_superclass,
     _walk_single_then_interfaces,
     link_inherited_calls,
 )
@@ -3474,9 +3475,8 @@ class TestFleetSite1Walkers:
     enclosing class's registered MRO walker traversing an ``extends`` edge to a
     base class's method. Validates the ``_MRO_WALKERS`` registration + Site-1
     dispatch for go/rust/php/js/ts/csharp/cpp/objc (the walker functions
-    themselves are covered by the ruby/groovy/java/scala/swift tests above;
-    dart/lua/zig are unregistered — lua/zig have no inheritance model, and
-    dart's mixin-first lookup order has no walker yet)."""
+    themselves are covered by the ruby/groovy/java/scala/swift/dart tests;
+    lua/zig are unregistered: they have no inheritance model)."""
 
     def test_each_fleet_language_recovers_inherited_call(self) -> None:
         from hypergumbo_core.analyze.base import make_unresolved_edge
@@ -3516,6 +3516,114 @@ class TestFleetSite1Walkers:
             )
             assert resolved[0].dst == base_m.id, lang
             assert _site(resolved[0]) == SITE_1, lang
+
+
+def _dart_type(sid: str, name: str, kind: str = "class") -> Symbol:
+    return Symbol(
+        id=sid, name=name, kind=kind, language="dart", path="/a.dart",
+        span=Span(start_line=1, end_line=5, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run", meta=None,
+    )
+
+
+def _dart_index(*symbols: Symbol) -> "object":
+    """build_method_index over Dart types (a ``mixin`` owns methods) and methods."""
+    from hypergumbo_core.linkers.type_hierarchy import build_method_index
+
+    owners = {s.id: s for s in symbols if s.kind in ("class", "mixin")}
+    by_name: dict[str, list[str]] = {}
+    for s in owners.values():
+        by_name.setdefault(s.name, []).append(s.id)
+    return build_method_index(list(symbols), by_name, owners)
+
+
+class TestWalkMixinsThenSuperclass:
+    """Dart (WI-riroz): the class, its ``with`` mixins right to left, then the
+    superclass and its chain; ``implements`` is never walked."""
+
+    def _walk(self, start: Symbol, callee: str, index: dict, *symbols: Symbol) -> Symbol | None:
+        return _walk_mixins_then_superclass(
+            start_class_id=start.id, callee_short_name=callee,
+            inheritance_index=index, method_index=_dart_index(start, *symbols), depth_cap=10,
+        )
+
+    def test_the_last_mixin_then_the_earlier_then_the_superclass(self) -> None:
+        s = _dart_type("sym:S", "S")
+        m1 = _dart_type("sym:M1", "M1", "mixin")
+        m2 = _dart_type("sym:M2", "M2", "mixin")
+        c = _dart_type("sym:C", "C")
+        s_f = _method("sym:S.f", "S.f", language="dart")
+        m1_f = _method("sym:M1.f", "M1.f", language="dart")
+        m1_g = _method("sym:M1.g", "M1.g", language="dart")
+        m2_g = _method("sym:M2.g", "M2.g", language="dart")
+        s_h = _method("sym:S.h", "S.h", language="dart")
+        index = {c.id: [(s.id, "extends"), (m1.id, "includes"), (m2.id, "includes")]}
+        found = {callee: self._walk(c, callee, index, s, m1, m2, s_f, m1_f, m1_g, m2_g, s_h)
+                 for callee in ("f", "g", "h")}
+        assert {k: v.id if v else None for k, v in found.items()} == {
+            "f": m1_f.id, "g": m2_g.id, "h": s_h.id}
+
+    def test_the_class_s_own_member_first_and_implements_never(self) -> None:
+        c = _dart_type("sym:C", "C")
+        i = _dart_type("sym:I", "I")
+        m = _dart_type("sym:M", "M", "mixin")
+        c_f = _method("sym:C.f", "C.f", language="dart")
+        m_f = _method("sym:M.f", "M.f", language="dart")
+        i_g = _method("sym:I.g", "I.g", language="dart")
+        index = {c.id: [(m.id, "includes"), (i.id, "implements")]}
+        assert self._walk(c, "f", index, i, m, c_f, m_f, i_g) is c_f
+        assert self._walk(c, "g", index, i, m, c_f, m_f, i_g) is None
+
+    def test_a_mixin_s_on_type_and_the_superclass_chain(self) -> None:
+        b = _dart_type("sym:B", "B")
+        a = _dart_type("sym:A", "A")
+        m = _dart_type("sym:M", "M", "mixin")
+        a_f = _method("sym:A.f", "A.f", language="dart")
+        index = {m.id: [(b.id, "extends")], b.id: [(a.id, "extends")]}
+        assert self._walk(m, "f", index, b, a, a_f) is a_f
+
+    def test_the_next_class_is_the_superclass_whatever_the_clause_order(self) -> None:
+        """A mixin applied to the class is no step of its superclass chain:
+        its ``on`` type is not the class's superclass."""
+        c = _dart_type("sym:C", "C")
+        m = _dart_type("sym:M", "M", "mixin")
+        s = _dart_type("sym:S", "S")
+        b = _dart_type("sym:B", "B")
+        s_f = _method("sym:S.f", "S.f", language="dart")
+        b_f = _method("sym:B.f", "B.f", language="dart")
+        index = {c.id: [(m.id, "includes"), (s.id, "extends")], m.id: [(b.id, "extends")]}
+        assert self._walk(c, "f", index, m, s, b, s_f, b_f) is s_f
+
+    def test_a_cycle_and_the_depth_cap_end_the_walk(self) -> None:
+        a = _dart_type("sym:A", "A")
+        b = _dart_type("sym:B", "B")
+        assert self._walk(a, "f", {a.id: [(b.id, "extends")], b.id: [(a.id, "extends")]}, b) is None
+        chain = [_dart_type(f"sym:S{i}", f"S{i}") for i in range(13)]
+        deep = _method("sym:S12.f", "S12.f", language="dart")
+        index = {chain[i].id: [(chain[i + 1].id, "extends")] for i in range(12)}
+        assert self._walk(chain[0], "f", index, *chain[1:], deep) is None
+
+    def test_registered_and_a_mixin_method_is_reached_through_the_linker(self) -> None:
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+
+        assert _MRO_WALKERS["dart"] is _walk_mixins_then_superclass
+        mixin = _dart_type("sym:dart:M", "M", "mixin")
+        mixin_f = _method("sym:dart:M.f", "M.f", language="dart")
+        kid = _dart_type("sym:dart:Kid", "Kid")
+        caller = _method("sym:dart:Kid.run", "Kid.run", language="dart")
+        ctx = LinkerContext(
+            repo_root=Path("/"), symbols=[mixin, mixin_f, kid, caller],
+            edges=[
+                _edge(kid.id, mixin.id, "includes"),
+                make_unresolved_edge(
+                    lang="dart", src_id=caller.id, callee_name="f", line=1,
+                    pass_id="t", run_id="t", enclosing_class="Kid",
+                ),
+            ],
+        )
+        resolved = [e for e in link_inherited_calls(ctx).edges if e.src == caller.id]
+        assert [e.dst for e in resolved] == [mixin_f.id]
+        assert _site(resolved[0]) == SITE_1
 
 
 class TestC3MergeDegradesOnAnInconsistentHierarchy:
