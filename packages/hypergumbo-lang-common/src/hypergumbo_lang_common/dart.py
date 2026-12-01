@@ -23,25 +23,23 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract classes, functions, methods, constructors, getters, setters, enums, mixins, extensions, fields, top-level variables;
-   record each type's heritage clauses
-2. Pass 2: Detect calls, imports, and instantiations using NameResolver.
-   A receiver's class is inferred from parameter types, constructor
-   assignments and the declared return type of the call that initialised
-   it, so ``db.save()`` resolves to ``Database.save``. A bare call whose
-   name three or more methods share (``ListNameResolver``,
-   ``ambiguity_threshold=3``) is dropped: the AMB-METHOD guard. A bare call
-   that binds to a different class's method only on weak evidence
-   (``defer_bare_method_call``; its own class's method binds), or that ties
-   among candidates one of which is a method (``defer_unresolved_tie``),
-   becomes an unresolved edge carrying the call site's enclosing class, for
-   the inherited-calls linker to settle. ``register_symbol`` keeps fields and
-   top-level variables out of the call registry, so neither shadows a
-   function or method.
+   record each type's heritage clauses, and each file's directives,
+   top-level declarations and import table
+2. Pass 2: Detect calls, imports and instantiations, every call shape read by
+   one reader (``_DartCalls``) on Dart's own scoping rule, written out in the
+   "Calls" block below (ADR-0064): a local function, a method the enclosing
+   type declares, a function of the caller's library and a construction
+   whose class the library declares or an import names are bound; every
+   other call is an unresolved edge with the facts in hand (the receiver's
+   written type, the qualifier, the enclosing class, ``super``, the argument
+   count), for the shared linkers, which read the file's table. No name is
+   looked up among the run's declarations.
 3. post_process: resolve the heritage clauses over every class and mixin of the
    run into ``extends`` / ``implements`` / ``includes`` edges. The analyzer
    labels these itself rather than leaving them to the shared inheritance
    linker: Dart has no interface kind, so only the clause separates
-   ``extends`` from ``implements`` (see the "Inheritance" block below).
+   ``extends`` from ``implements`` (see the "Inheritance" block below). A
+   part file is given its library's table.
 
 Identity (WI-tusad): functions and methods hash their normalized signature
 (``make_typed_stable_id``). Constructors, getters, setters, mixins and
@@ -131,8 +129,11 @@ AST Structure Notes
 - function_signature and function_body are siblings at the same level
 - Imports: import_or_export > library_import > import_specification >
   configurable_uri > uri > string_literal
-- Function calls: expression_statement containing identifier + selector
-  with argument_part > arguments
+- A postfix expression is a run of SIBLINGS: its head (an identifier,
+  ``this``, ``super``, a ``new`` expression...), then one ``selector`` per
+  ``.m`` / ``?.m`` / ``!`` / ``(args)``; a call is a selector holding an
+  ``argument_part``, read wherever it stands (a statement, an initializer, a
+  ``return``, an argument, an interpolation)
 
 IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
 stable id hashes is written through the file's prefixed imports and ``show`` lists
@@ -142,24 +143,24 @@ binds, or the file declares, is hashed as written.
 """
 from __future__ import annotations
 
+import posixpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, NamedTuple, Optional
 
-from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
+from hypergumbo_core.discovery import find_files
+from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
-    refused_tie,
     LABEL_SEPARATOR,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     ancestor_labels,
     layout_free,
-    defer_bare_method_call,
-    resolved_by_for_bare_call,
-    defer_unresolved_tie,
+    enclosing_declared_symbol,
     find_child_by_type,
     iter_tree,
     labelled_parameter,
@@ -180,14 +181,13 @@ from hypergumbo_core.analyze.base import (
     normalize_type,
     resolving_type_names,
     distinguish_same_line_ids,
-    SymbolsAt,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 
 from hypergumbo_core.symbol_indexes import SymbolByName
-from hypergumbo_core.symbol_resolution import ListNameResolver
+from hypergumbo_core.type_visibility import declaring_files
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -1254,85 +1254,6 @@ def _extract_parsed_symbols(
     return symbols
 
 
-def _find_enclosing_function(
-    node: "tree_sitter.Node",
-    function_scopes: SymbolsAt,
-) -> Optional[Symbol]:
-    """Find the function/method that contains this node.
-
-    By the declaration's POSITION (:func:`symbols_at`), not its line: two
-    functions on one line are two symbols. A symbol's span starts at its
-    signature, and a body's signature is the named sibling before it.
-    """
-    current = node.parent
-    while current:
-        if current.type in ("function_signature", "function_body"):
-            decl = current.prev_named_sibling if current.type == "function_body" else current
-            sym = symbol_declared_by(decl, function_scopes) if decl is not None else None
-            if sym is not None:
-                return sym
-            # A signature inside a method_signature: the method's start.
-            if current.parent and current.parent.type == "method_signature":  # pragma: no cover
-                sym = symbol_declared_by(current.parent, function_scopes)  # pragma: no cover
-                if sym is not None:  # pragma: no cover
-                    return sym  # pragma: no cover
-        current = current.parent
-    return None  # pragma: no cover - no enclosing function
-
-
-def _extract_import_hints(
-    tree: "tree_sitter.Tree",
-    source: bytes,
-) -> dict[str, str]:
-    """Extract import statements for disambiguation.
-
-    In Dart:
-        import 'path' as prefix; -> prefix maps to path
-        import 'path' show Name1, Name2; -> Name1 and Name2 map to path
-
-    Returns a dict mapping short names/prefixes to full import paths.
-    """
-    hints: dict[str, str] = {}
-
-    for node in iter_tree(tree.root_node):
-        if node.type != "import_specification":
-            continue
-
-        # Find the import path
-        import_path: Optional[str] = None
-        as_prefix: Optional[str] = None
-        show_names: list[str] = []
-        has_as = False
-
-        for child in node.children:
-            if child.type == "configurable_uri":
-                # Extract path from uri > string_literal
-                for sub in iter_tree(child):
-                    if sub.type == "string_literal":
-                        import_path = node_text(sub, source).strip("'\"")
-                        break
-            elif child.type == "as":
-                has_as = True
-            elif child.type == "identifier" and has_as:
-                as_prefix = node_text(child, source)
-            elif child.type == "combinator":
-                # Look for show followed by identifiers
-                is_show = False
-                for sub in child.children:
-                    if sub.type == "show":
-                        is_show = True
-                    elif sub.type == "identifier" and is_show:
-                        show_names.append(node_text(sub, source))
-
-        if import_path:
-            if as_prefix:
-                hints[as_prefix] = import_path
-            for name in show_names:
-                hints[name] = import_path
-
-    return hints
-
-
 def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """Extract the import path from an import/export directive using iterative traversal."""
     for n in iter_tree(node):
@@ -1343,65 +1264,891 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
     return None  # pragma: no cover - no string literal found
 
 
-def _extract_param_types(
-    node: "tree_sitter.Node", source: bytes
-) -> dict[str, str]:
-    """Extract parameter name -> type mapping from a Dart function signature.
+# ---------------------------------------------------------------------------
+# Calls (ADR-0064: an analyzer binds on its language's evidence, reports the rest)
+# ---------------------------------------------------------------------------
+#
+# WHAT A NAME AT A CALL MEANS IN DART (the Dart Language Specification: the
+# chapter "Libraries and Scripts", sections "Imports", "Exports" and "Parts";
+# the sections on lexical lookup, unqualified invocation and instance
+# creation. Cited as known, not re-read: no network here):
+#
+# 1. the innermost declaration around the use: a parameter, a local variable
+#    or a local function of an enclosing block or function (a closure sees the
+#    locals of the function around it);
+# 2. a member DECLARED by the enclosing class, mixin, enum or extension (an
+#    inherited member is not in the lexical scope);
+# 3. a top-level declaration of the caller's LIBRARY: its own file and the
+#    files ``part`` joins to it (``part of`` names the library back);
+# 4. the names the library's imports bring in: every public name of an
+#    imported library (and of what it ``export``s), a ``show`` list only those
+#    names, a ``hide`` list all but those; ``import 'x' as p`` puts the names
+#    behind the prefix ``p`` only;
+# 5. a name found nowhere lexically, inside an instance member, is
+#    ``this.name``: an inherited member.
+#
+# What the analyzer BINDS, on that evidence in hand: a local function (1,
+# ``lexical_scope``), a method the enclosing type declares (2, ``own_type``),
+# a top-level function of the library (3, ``same_module``), and a ``new`` /
+# ``const`` construction whose class is the library's (``same_module``) or
+# the one an import names (``import``: the shared layer reads no
+# ``instantiates`` stub of a table of files, so the analyzer follows the
+# import, as the JavaScript analyzer does). A name bound to a VALUE (a
+# parameter, a local variable, a field, a getter, a top-level variable) is a
+# call of what the value holds: no edge.
+#
+# What it REPORTS (``make_unresolved_edge``, with the facts in hand) for the
+# shared linkers, which read the file's table (``_dart_import_scope``): a bare
+# name the library does not declare (the linker reads the imports; inside a
+# type, ``enclosing_class`` for 5); ``p.f()`` on an import prefix and
+# ``C.m()`` on a type (``qualifier``); ``this.m()`` (``enclosing_class``),
+# ``super.m()`` (``super_receiver``); a method on a receiver whose declared or
+# constructed type is known (``receiver_type_hint``, the type as written); a
+# method on any other receiver (no fact). Every stub carries
+# ``argument_count`` unless its merged sites disagree.
+#
+# NOT READ: a call of a call's result (``f()()``), an index or a parenthesised
+# expression as the callee, a cascade section that is not ``..m(args)``, an
+# annotation's arguments, and calls in a constructor (its body and its
+# initializer list: the constructor is no caller here).
 
-    Dart function signatures look like:
-        int add(int x, int y) { ... }
-        void greet(String name) { ... }
-        void process(Database db, {bool verbose = false}) { ... }
+#: Node types whose declaration is a library's top-level TYPE, and its kind.
+_DART_TOP_LEVEL_TYPES: Final = {
+    "class_definition": "class", "mixin_declaration": "mixin",
+    "enum_declaration": "enum", "extension_declaration": "extension",
+    "extension_type_declaration": "class", "type_alias": "type_alias",
+}
 
-    Returns mapping like {"x": "int", "y": "int"} or {"db": "Database"}.
+#: The kinds a type name may be (a construction, a qualifier ``C.m()``).
+_DART_TYPE_KINDS: Final = frozenset(_DART_TOP_LEVEL_TYPES.values())
+
+#: Symbol kinds a call is attributed to when it is in their body.
+_DART_CALLER_KINDS: Final = frozenset({"function", "method", "getter", "setter"})
+
+#: Declarations a call outside every function is attributed to (a field's
+#: initialiser, INV-bamij); the file otherwise.
+_DART_ANCHOR_TYPES: Final = frozenset({
+    "class_definition", "mixin_declaration", "enum_declaration", "extension_declaration",
+})
+
+
+@dataclass(frozen=True)
+class _DartDirective:
+    """One directive of a file, as written. ``kind``: ``import``,
+    ``export``, ``part``, ``part_of`` or ``library``; ``uri`` its (first,
+    default) uri; ``name`` a ``library`` / ``part of`` dotted name."""
+
+    kind: str
+    uri: Optional[str] = None
+    prefix: Optional[str] = None
+    show: tuple[str, ...] = ()
+    hide: tuple[str, ...] = ()
+    conditional: bool = False
+    name: Optional[str] = None
+
+
+def _dart_dotted(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The text of a directive's ``dotted_identifier_list`` (``my.lib``), or None."""
+    dotted = find_child_by_type(node, "dotted_identifier_list")
+    return node_text(dotted, source) if dotted is not None else None
+
+
+def _dart_directives(tree: "tree_sitter.Tree", source: bytes) -> list[_DartDirective]:
+    """Every directive of the file, in order: the one reader of Dart's
+    imports, exports and parts."""
+    out: list[_DartDirective] = []
+    for node in iter_tree(tree.root_node):
+        if node.type == "library_name":
+            out.append(_DartDirective("library", name=_dart_dotted(node, source)))
+        elif node.type == "part_directive":
+            out.append(_DartDirective("part", uri=_extract_import_path(node, source)))
+        elif node.type == "part_of_directive":
+            has_uri = find_child_by_type(node, "uri") is not None
+            out.append(_DartDirective(
+                "part_of", uri=_extract_import_path(node, source) if has_uri else None,
+                name=_dart_dotted(node, source),
+            ))
+        elif node.type in ("import_specification", "library_export"):
+            children = node.children
+            prefix = next((
+                node_text(c, source) for i, c in enumerate(children)
+                if c.type == "identifier" and i and children[i - 1].type == "as"
+            ), None)
+            shown: list[str] = []
+            hidden: list[str] = []
+            for combinator in (c for c in children if c.type == "combinator"):
+                names = [node_text(n, source) for n in combinator.children if n.type == "identifier"]
+                (shown if combinator.children[0].type == "show" else hidden).extend(names)
+            uri_node = find_child_by_type(node, "configurable_uri")
+            out.append(_DartDirective(
+                "import" if node.type == "import_specification" else "export",
+                uri=_extract_import_path(node, source), prefix=prefix,
+                show=tuple(shown), hide=tuple(hidden),
+                conditional=uri_node is not None
+                and find_child_by_type(uri_node, "configuration_uri") is not None,
+            ))
+    return out
+
+
+#: ``name:`` in a ``pubspec.yaml``: the package a ``package:`` uri names.
+_DART_PUBSPEC_NAME = re.compile(r"^name:\s*['\"]?([A-Za-z_]\w*)", re.MULTILINE)
+
+
+def _dart_packages(repo_root: Path) -> dict[str, str]:
+    """Package name -> the package's directory relative to ``repo_root``
+    (``""`` at the root), from each ``pubspec.yaml`` of the tree: the
+    package configuration that a ``package:<name>/<path>`` uri is read
+    through maps it to ``<directory>/lib/<path>``. A name two pubspecs
+    declare is left out (which one a build sees is not written in the tree)."""
+    found: dict[str, list[str]] = {}
+    for pubspec in find_files(repo_root, ["pubspec.yaml"]):
+        match = _DART_PUBSPEC_NAME.search(pubspec.read_text(encoding="utf-8", errors="replace"))
+        if match is not None:
+            directory = pubspec.parent.relative_to(repo_root).as_posix()
+            found.setdefault(match.group(1), []).append("" if directory == "." else directory)
+    return {name: dirs[0] for name, dirs in found.items() if len(dirs) == 1}
+
+
+def _dart_uri_file(uri: str, from_rel: str, packages: dict[str, str]) -> Optional[str]:
+    """The tree file a uri names, as ``Symbol.path`` spells it, or None (a
+    ``dart:`` library, a package no pubspec of the tree declares, another
+    scheme, a path above the tree). A relative uri is read from the
+    directory of the file that writes it."""
+    if uri.startswith("package:"):
+        package, _, rest = uri[len("package:"):].partition("/")
+        root = packages.get(package)
+        return posixpath.normpath(posixpath.join(root, "lib", rest)) if root is not None and rest else None
+    if ":" in uri:
+        return None
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(from_rel), uri))
+    return None if path == ".." or path.startswith("../") else path
+
+
+def _dart_import_scope(
+    directives: list[_DartDirective], rel: str, packages: dict[str, str],
+    *, own: Optional[str] = None,
+) -> ImportScope:
+    """The table of the library whose file ``rel`` holds ``directives``
+    (ADR-0064; its modules are FILES). ``own``: the part file the table is
+    for, left out of the library's parts.
+
+    An import with no combinator: a wildcard on the file it names; ``show``:
+    the names it lists; ``as p``: a namespace binding (two imports under one
+    prefix: left out, the table holds one file per prefix); ``export``: a
+    re-export of the names it lists, else of every name; each ``part``: a
+    wildcard (its declarations are the library's). Left out: a ``dart:``
+    library and a package no pubspec of the tree declares. READ WIDER THAN
+    WRITTEN, the table having no form for them: ``hide`` (the hidden names
+    stay in the wildcard), a ``show`` behind a prefix, a conditional import
+    (its default uri only).
     """
-    param_types: dict[str, str] = {}
+    scope = ImportScope(module_kind=MODULES_ARE_FILES)
+    prefixes: dict[str, set[str]] = {}
+    for directive in directives:
+        if directive.uri is None or directive.kind not in ("import", "export", "part"):
+            continue
+        target = _dart_uri_file(directive.uri, rel, packages)
+        if target is None or target == own:
+            continue
+        if directive.kind == "part":
+            scope.add_open_wildcard(target)
+        elif directive.kind == "export":
+            for name in directive.show:
+                scope.add_reexport(target, name)
+            if not directive.show:
+                scope.add_reexport_all(target)
+        elif directive.prefix is not None:
+            prefixes.setdefault(directive.prefix, set()).add(target)
+        elif directive.show:
+            for name in directive.show:
+                scope.add_named(target, name)
+        else:
+            scope.add_open_wildcard(target)
+    for prefix, targets in prefixes.items():
+        if len(targets) == 1:
+            scope.add_namespace(min(targets), prefix)
+    return scope
 
-    # Find the formal_parameter_list child
-    params_node = find_child_by_type(node, "formal_parameter_list")
-    if params_node is None:
-        return param_types  # pragma: no cover - no params in function
 
-    for child in params_node.children:
-        if child.type == "formal_parameter":
-            # formal_parameter contains type_identifier + identifier
-            param_type: Optional[str] = None
-            param_name: Optional[str] = None
+def _dart_import_uris(directives: list[_DartDirective]) -> dict[str, str]:
+    """A prefix, and a name an unprefixed ``show`` lists, -> the uri of its
+    import: the module a stub of a call through it names."""
+    uris: dict[str, str] = {}
+    for directive in directives:
+        if directive.kind == "import" and directive.uri is not None:
+            for name in (directive.prefix,) if directive.prefix else directive.show:
+                uris[name] = directive.uri
+    return uris
 
-            for subchild in child.children:
-                if subchild.type == "type_identifier":
-                    param_type = node_text(subchild, source)
-                    # Strip generics: List<T> -> List (defensive - tree-sitter usually separates generics)
-                    if "<" in param_type:  # pragma: no cover
-                        param_type = param_type.split("<")[0]
-                elif subchild.type == "identifier":
-                    # First identifier after type is the parameter name
-                    if param_type is not None and param_name is None:
-                        param_name = node_text(subchild, source)
 
-            if param_type and param_name:
-                param_types[param_name] = param_type
+class _TopLevel(NamedTuple):
+    """One declaration a name means: its kind (a type kind, ``function``, or
+    ``value`` for a variable, a getter, a setter, a parameter), its symbol,
+    and a variable's written type."""
 
-        elif child.type == "optional_formal_parameters":
-            # Handle optional/named parameters: {Database db, bool verbose}
-            for opt_child in child.children:
-                if opt_child.type == "formal_parameter":
-                    param_type = None
-                    param_name = None
+    kind: str
+    symbol: Optional[Symbol]
+    type: Optional[str] = None
 
-                    for subchild in opt_child.children:
-                        if subchild.type == "type_identifier":
-                            param_type = node_text(subchild, source)
-                            if "<" in param_type:  # pragma: no cover - defensive
-                                param_type = param_type.split("<")[0]
-                        elif subchild.type == "identifier":
-                            if param_type is not None and param_name is None:
-                                param_name = node_text(subchild, source)
 
-                    if param_type and param_name:
-                        param_types[param_name] = param_type
+@dataclass
+class _DartRunFacts:
+    """What one run's first pass records for its second: the packages of the
+    tree; per file its directives, its top-level declarations by name, its
+    symbols and its table (a part's table is its library's, set once every
+    edge is read)."""
 
-    return param_types
+    packages: dict[str, str]
+    directives: dict[str, list[_DartDirective]] = field(default_factory=dict)
+    top_level: dict[str, dict[str, list[_TopLevel]]] = field(default_factory=dict)
+    symbols: dict[str, list[Symbol]] = field(default_factory=dict)
+    import_scopes: dict[str, ImportScope] = field(default_factory=dict)
+
+    def library_of(self, rel: str) -> str:
+        """The library file ``rel`` is a part of; ``rel`` when it is no part,
+        or its library is not in the tree or not one file."""
+        for directive in self.directives.get(rel, ()):
+            if directive.kind != "part_of":
+                continue
+            if directive.uri is not None:
+                library = _dart_uri_file(directive.uri, rel, self.packages)
+            else:
+                named = [f for f, ds in self.directives.items()
+                         if any(d.kind == "library" and d.name == directive.name for d in ds)]
+                library = named[0] if len(named) == 1 else None
+            return library if library in self.directives else rel
+        return rel
+
+    def library_files(self, rel: str) -> list[str]:
+        """The files of ``rel``'s library: the library file, then its parts."""
+        library = self.library_of(rel)
+        files = [library]
+        for directive in self.directives.get(library, ()):
+            if directive.kind == "part" and directive.uri is not None:
+                part = _dart_uri_file(directive.uri, library, self.packages)
+                if part is not None and part in self.directives and part not in files:
+                    files.append(part)
+        return files if rel in files else [*files, rel]
+
+    def scope_of(self, rel: str) -> ImportScope:
+        """The file's table: its own, or, for a part, its library's with a
+        wildcard on the library file."""
+        library = self.library_of(rel)
+        if library == rel:
+            return self.import_scopes.get(rel) or ImportScope(module_kind=MODULES_ARE_FILES)
+        scope = _dart_import_scope(self.directives[library], library, self.packages, own=rel)
+        scope.add_open_wildcard(library)
+        return scope
+
+
+def _dart_top_level(
+    tree: "tree_sitter.Tree", source: bytes, symbols: list[Symbol],
+) -> dict[str, list[_TopLevel]]:
+    """The file's top-level declarations, by name."""
+    index = symbols_at(symbols)
+    out: dict[str, list[_TopLevel]] = {}
+
+    def add(name: Optional[str], kind: str, node: "tree_sitter.Node", written: Optional[str] = None) -> None:
+        if name:
+            out.setdefault(name, []).append(_TopLevel(kind, symbol_declared_by(node, index), written))
+
+    for node in tree.root_node.children:
+        kind = _DART_TOP_LEVEL_TYPES.get(node.type)
+        ident = find_child_by_type(node, "identifier")
+        if kind == "type_alias":
+            add(_dart_type_alias_name(node, source), kind, node)
+        elif kind is not None:
+            add(_dart_owner_label(node, source), kind, node)
+        elif node.type in ("function_signature", "getter_signature", "setter_signature") and ident:
+            add(node_text(ident, source), "function" if node.type == "function_signature" else "value", node)
+        elif node.type in _DART_VALUE_LIST_TYPES:
+            written = _dart_written_type(_dart_value_type_nodes(node), source)
+            for name, item in _dart_value_names(node, source):
+                add(name, "value", item, written)
+    return out
+
+
+def _dart_value_type_nodes(list_node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The siblings before a value list that write its type (``final`` and
+    ``var`` end the run: :func:`_dart_value_type`)."""
+    parts: list["tree_sitter.Node"] = []
+    sibling = list_node.prev_sibling
+    while sibling is not None and sibling.type in _DART_TYPE_PART_NODE_TYPES:
+        parts.append(sibling)
+        sibling = sibling.prev_sibling
+    return parts[::-1]
+
+
+def _dart_written_type(nodes: Iterable["tree_sitter.Node"], source: bytes) -> Optional[str]:
+    """The named type a run of type nodes writes, its library prefix kept and
+    its type arguments and ``?`` dropped (``p.Db<int>?`` -> ``p.Db``); None
+    for no type, ``dynamic``, a function type and a record type."""
+    parts = [n for n in nodes if n.type in _DART_TYPE_PART_NODE_TYPES]
+    if any(n.type in ("function_type", "record_type") for n in parts):
+        return None
+    text = ".".join(node_text(n, source) for n in parts if n.type == "type_identifier")
+    return text if text and text != "dynamic" else None
+
+
+def _dart_parameters(
+    plist: Optional["tree_sitter.Node"], source: bytes,
+) -> list[tuple[str, Optional[str]]]:
+    """``(name, written type)`` per parameter of a ``formal_parameter_list``,
+    its ``[...]`` / ``{...}`` group included; a ``this.x`` / ``super.x``
+    parameter names none (it initialises a field)."""
+    found: list[tuple[str, Optional[str]]] = []
+    for child in plist.children if plist is not None else ():
+        members = (
+            [c for c in child.children if c.type == "formal_parameter"]
+            if child.type == "optional_formal_parameters" else [child]
+        )
+        for param in members:
+            name = _dart_parameter_name(param) if param.type == "formal_parameter" else None
+            if name is not None:
+                found.append((node_text(name, source), _dart_written_type(
+                    [c for c in param.children if c.end_byte <= name.start_byte], source)))
+    return found
+
+
+def _dart_argument_count(holder: "tree_sitter.Node") -> int:
+    """How many arguments a call writes, named ones included (``holder``:
+    the call's ``argument_part``, or a construction)."""
+    arguments = find_child_by_type(holder, "arguments")
+    return sum(1 for c in (arguments.children if arguments is not None else ())
+               if c.type in ("argument", "named_argument"))
+
+
+def _dart_member_name(selector: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """``m`` of a ``.m`` / ``?.m`` selector (or of ``super``'s own ``.m``),
+    or None for another selector (an index)."""
+    access = selector if selector.type == "unconditional_assignable_selector" else next(
+        (c for c in selector.children
+         if c.type in ("unconditional_assignable_selector", "conditional_assignable_selector")),
+        None,
+    )
+    name = find_child_by_type(access, "identifier") if access is not None else None
+    return node_text(name, source) if name is not None else None
+
+
+def _dart_is_call(node: "tree_sitter.Node") -> bool:
+    """A selector that applies arguments: ``(..)``."""
+    return node.type == "selector" and find_child_by_type(node, "argument_part") is not None
+
+
+def _dart_chain(
+    end: "tree_sitter.Node",
+) -> tuple[Optional["tree_sitter.Node"], list["tree_sitter.Node"]]:
+    """The head of the postfix expression ``end`` closes, and the selectors
+    between them, in order (``a.b!.c()``, from ``()``: ``a``, [``.b``,
+    ``.c``]; a ``!`` is left out, it changes no type's name). The grammar
+    writes a postfix expression as siblings: the head, then a selector each."""
+    selectors: list["tree_sitter.Node"] = []
+    node = end.prev_sibling
+    while node is not None and node.type in ("selector", "unconditional_assignable_selector"):
+        if node.type != "selector" or node.named_child_count:
+            selectors.append(node)
+        node = node.prev_sibling
+    return node, selectors[::-1]
+
+
+@dataclass(frozen=True)
+class _DartMember:
+    """A member a type declares: a ``method`` (``node``: where its symbol
+    starts) or a ``value`` (a field or a getter; ``type``: a field's written
+    type)."""
+
+    kind: str
+    node: "tree_sitter.Node"
+    type: Optional[str] = None
+
+
+def _dart_members(owner: "tree_sitter.Node", source: bytes) -> dict[str, _DartMember]:
+    """The members ``owner`` (a class, mixin, enum, extension or extension
+    type) declares in its body, by name. A setter is no call target and an
+    operator is not called by name: both are left out."""
+    body = next((c for c in owner.children
+                 if c.type in ("class_body", "extension_body", "enum_body")), None)
+    members: dict[str, _DartMember] = {}
+    for item in body.children if body is not None else ():
+        for sig in item.children if item.type in ("method_signature", "declaration") else ():
+            ident = find_child_by_type(sig, "identifier")
+            if sig.type == "function_signature" and ident is not None:
+                holder = item if item.type == "method_signature" else sig
+                members[node_text(ident, source)] = _DartMember("method", holder)
+            elif sig.type == "getter_signature" and ident is not None:
+                members[node_text(ident, source)] = _DartMember("value", sig)
+            elif sig.type in _DART_VALUE_LIST_TYPES:
+                written = _dart_written_type(
+                    [c for c in item.children if c.end_byte <= sig.start_byte], source)
+                for name, _item in _dart_value_names(sig, source):
+                    members[name] = _DartMember("value", sig, written)
+    return members
+
+
+def _dart_returned_type(resolved_sym: Symbol) -> Optional[str]:
+    """The class a function or method the analyzer found declares it returns
+    (:func:`_extract_dart_return_type_name`): the type of a local its call
+    initialises."""
+    return _extract_dart_return_type_name(resolved_sym.signature)
+
+
+@dataclass
+class _DartStub:
+    """A call reported for the shared linkers (``make_unresolved_edge``)."""
+
+    src: NodeId
+    name: str
+    line: int
+    call_construct: str
+    module_hint: str
+    argument_count: int
+    enclosing_class: Optional[str] = None
+    receiver_type_hint: Optional[str] = None
+    qualifier: Optional[str] = None
+    super_receiver: bool = False
+    instantiates: bool = False
+
+
+class _DartCalls:
+    """The call reader of one file: each call shape goes through
+    :meth:`read`, which binds it (the rule above) or reports it.
+
+    ``facts``: the run's first-pass record; ``symbols``: every symbol of the
+    file. ``var_types``: a local's or a parameter's written type, by name."""
+
+    def __init__(
+        self, source: bytes, rel: str, symbols: list[Symbol],
+        facts: _DartRunFacts, run_id: str,
+    ) -> None:
+        self.source = source
+        self.facts = facts
+        self.run_id = run_id
+        self.index = symbols_at(symbols)
+        self.file_id = make_file_id("dart", rel)
+        self.library = facts.library_files(rel)
+        self.scope = facts.scope_of(rel)
+        self.uris = _dart_import_uris(facts.directives.get(facts.library_of(rel), []))
+        self.var_types: dict[str, str] = {}
+        self.edges: list[Edge] = []
+        self.stubs: list[_DartStub] = []
+        self.types: dict[tuple[int, int], dict[str, _DartMember]] = {}
+        self.imported: dict[tuple[str, Optional[str]], list[Symbol]] = {}
+
+    # -- where a call is ---------------------------------------------------
+
+    def caller(self, node: "tree_sitter.Node") -> Optional[NodeId]:
+        """The id of the symbol whose body holds ``node`` (a function, method,
+        getter or setter), else of the type whose body does, else the file's;
+        None in a constructor (its body, its initializer list) and in an
+        annotation."""
+        current = node.parent
+        while current is not None:
+            if current.type == "annotation":
+                return None
+            decl: Optional["tree_sitter.Node"] = None
+            if current.type == "function_body":
+                decl = current.prev_named_sibling
+            elif current.type == "method_signature":
+                decl = current
+            elif current.type == "declaration":
+                decl = next((c for c in current.children if c.type in _DART_CONSTRUCTOR_NODES), None)
+            sym = symbol_declared_by(decl, self.index) if decl is not None else None
+            if sym is not None:
+                return sym.id if sym.kind in _DART_CALLER_KINDS else None
+            current = current.parent
+        anchor = enclosing_declared_symbol(node, self.index, _DART_ANCHOR_TYPES)
+        return anchor.id if anchor is not None else self.file_id
+
+    def owner(self, node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+        """The class, mixin, enum, extension or extension type around ``node``."""
+        current = node.parent
+        while current is not None and current.type not in _DART_OWNER_TYPES:
+            current = current.parent
+        return current
+
+    def member(self, node: "tree_sitter.Node", name: str) -> Optional[_DartMember]:
+        """The member ``name`` that the type around ``node`` declares."""
+        owner = self.owner(node)
+        if owner is None:
+            return None
+        key = (owner.start_byte, owner.end_byte)
+        if key not in self.types:
+            self.types[key] = _dart_members(owner, self.source)
+        return self.types[key].get(name)
+
+    def local(self, name: str, node: "tree_sitter.Node") -> Optional[_TopLevel]:
+        """``name``'s innermost local declaration around ``node``:
+        ``("function", symbol)`` for a local function, ``("value", None)``
+        for a parameter or a local variable; None when it is no local."""
+        current = node
+        while current.parent is not None and current.type not in _DART_OWNER_TYPES:
+            parent = current.parent
+            if parent.type == "block":
+                found: Optional[_TopLevel] = None
+                for statement in parent.children:
+                    if statement.start_byte >= node.start_byte:
+                        break
+                    found = self.declared_in(statement, name) or found
+                if found is not None:
+                    return found
+            elif parent.type in ("for_statement", "try_statement"):
+                # A loop variable is in the loop's scope; a catch parameter in
+                # the block after its clause.
+                holder = (find_child_by_type(parent, "for_loop_parts") if parent.type == "for_statement"
+                          else current.prev_sibling)
+                if holder is not None and self.declared_in(holder, name):
+                    return _TopLevel("value", None)
+            if any(p == name for p, _ in self.parameters(current)):
+                return _TopLevel("value", None)
+            current = parent
+        return None
+
+    def parameters(self, node: "tree_sitter.Node") -> list[tuple[str, Optional[str]]]:
+        """The parameters in scope in ``node`` when it is a function's body (a
+        function, method, local function, closure, setter, constructor)."""
+        if node.type not in ("function_body", "function_expression_body"):
+            return []
+        sig = node.prev_named_sibling
+        if sig is not None and sig.type == "method_signature":
+            sig = next((c for c in sig.children if c.type.endswith("signature")), None)
+        plist = sig if sig is not None and sig.type == "formal_parameter_list" else (
+            find_child_by_type(sig, "formal_parameter_list") if sig is not None else None)
+        return _dart_parameters(plist, self.source)
+
+    def declared_in(self, statement: "tree_sitter.Node", name: str) -> Optional[_TopLevel]:
+        """``name`` declared by one statement: a local function (with its
+        symbol), a local variable, a loop variable or a catch parameter."""
+        if statement.type == "local_function_declaration":
+            sig = next((n for n in iter_tree(statement) if n.type == "function_signature"), None)
+            ident = find_child_by_type(sig, "identifier") if sig is not None else None
+            if ident is not None and node_text(ident, self.source) == name:
+                return _TopLevel("function", symbol_declared_by(sig, self.index))
+            return None
+        names: list["tree_sitter.Node"] = []
+        for child in [statement, *statement.children] if statement.type == "for_loop_parts" else [statement]:
+            if child.type == "local_variable_declaration":
+                for definition in (c for c in child.children if c.type == "initialized_variable_definition"):
+                    names += [c for c in definition.children if c.type == "identifier"][:1]
+                    names += [i for c in definition.children if c.type == "initialized_identifier"
+                              for i in c.children if i.type == "identifier"][:1]
+            elif child.type == "for_loop_parts":
+                names += [c for c in child.children if c.type == "identifier"
+                          and c.next_sibling is not None and c.next_sibling.type == "in"]
+            elif child.type == "catch_clause":
+                parameters = find_child_by_type(child, "catch_parameters")
+                names += [c for c in (parameters.children if parameters is not None else ())
+                          if c.type == "identifier"]
+        return _TopLevel("value", None) if any(node_text(n, self.source) == name for n in names) else None
+
+    def library_decls(self, name: str) -> list[_TopLevel]:
+        """The top-level declarations of ``name`` in the caller's library."""
+        return [d for f in self.library for d in self.facts.top_level.get(f, {}).get(name, [])]
+
+    def imported_types(self, name: str, prefix: Optional[str] = None) -> list[Symbol]:
+        """The types ``name`` means through the file's imports (behind
+        ``prefix`` when given), re-exports followed (``declaring_files``),
+        asked once per file and name."""
+        if (name, prefix) not in self.imported:
+            self.imported[(name, prefix)] = self._imported_types(name, prefix)
+        return self.imported[(name, prefix)]
+
+    def _imported_types(self, name: str, prefix: Optional[str]) -> list[Symbol]:
+        if prefix is not None:
+            module = self.scope.namespace(prefix)
+            asked = [(module, name)] if module is not None else []
+        else:
+            bound = self.scope.named(name)
+            asked = ([(bound.module, bound.name)] if bound is not None
+                     else [(m, name) for m in self.scope.wildcard_modules])
+
+        def declares(file: str, wanted: str) -> bool:
+            return any(d.kind in _DART_TYPE_KINDS for d in self.facts.top_level.get(file, {}).get(wanted, []))
+
+        found: list[Symbol] = []
+        for module, wanted in asked:
+            for file, declared in declaring_files(module, wanted, declares, self.facts.import_scopes):
+                found += [d.symbol for d in self.facts.top_level[file][declared]
+                          if d.kind in _DART_TYPE_KINDS and d.symbol is not None and d.symbol not in found]
+        return found
+
+    def type_named(self, name: str, prefix: Optional[str] = None) -> Optional[tuple[Symbol, str]]:
+        """The one class a construction of ``name`` (behind ``prefix``) means
+        and what scoped it: the library's (``same_module``), else the one the
+        imports name (``import``); None when none, or two."""
+        if prefix is None:
+            own = [d.symbol for d in self.library_decls(name) if d.kind in _DART_TYPE_KINDS]
+            if own:
+                return (own[0], resolved_by.SAME_MODULE) if len(own) == 1 and own[0] is not None else None
+        found = self.imported_types(name, prefix)
+        return (found[0], resolved_by.IMPORT) if len(found) == 1 else None
+
+    def method_of(self, written: Optional[str], name: Optional[str]) -> Optional[Symbol]:
+        """The method ``name`` the class ``written`` (``C``, ``p.C``)
+        declares, when the type means one class (:meth:`type_named`)."""
+        prefix, _, type_name = (written or "").rpartition(".")
+        found = self.type_named(type_name, prefix or None) if type_name and name else None
+        if found is None:
+            return None
+        owner = found[0]
+        return next((
+            s for s in self.facts.symbols.get(owner.path, ())
+            if s.kind == "method" and s.name == f"{owner.name}.{name}"
+            and owner.span is not None and s.span is not None
+            and owner.span.start_line <= s.span.start_line <= owner.span.end_line
+        ), None)
+
+    # -- what a receiver is ------------------------------------------------
+
+    def receiver(
+        self, head: "tree_sitter.Node", selectors: list["tree_sitter.Node"],
+    ) -> tuple[str, Optional[str]]:
+        """What ``head`` + ``selectors`` is as a receiver: ``("this",
+        None)``, ``("super", None)``, ``("qualifier", written)`` (an import
+        prefix or a type: the call names its owner) or ``("value", written
+        type or None)``."""
+        if head.type in ("this", "super") and not selectors:
+            return (head.type, None)
+        if head.type in ("new_expression", "const_object_expression") and not selectors:
+            return ("value", self.constructed_type(head))
+        if head.type == "this" and len(selectors) == 1:
+            field = self.member(head, _dart_member_name(selectors[0], self.source) or "")
+            return ("value", field.type if field is not None else None)
+        if head.type != "identifier":
+            return ("value", None)
+        text = node_text(head, self.source)
+        if selectors:
+            member = _dart_member_name(selectors[0], self.source)
+            if len(selectors) == 1 and member is not None and self.imported_types(member, text):
+                return ("qualifier", f"{text}.{member}")
+            return ("value", None)
+        if self.local(text, head) is not None:
+            return ("value", self.var_types.get(text))
+        field = self.member(head, text)
+        if field is not None:
+            return ("value", field.type)
+        decls = self.library_decls(text)
+        if self.scope.namespace(text) is not None or any(d.kind in _DART_TYPE_KINDS for d in decls) or (
+                not decls and self.imported_types(text)):
+            return ("qualifier", text)
+        values = [d.type for d in decls if d.kind == "value"]
+        return ("value", values[0] if len(values) == 1 else None)
+
+    # -- the reader --------------------------------------------------------
+
+    def read(self, node: "tree_sitter.Node") -> None:
+        """One node of the walk: a call selector, a cascade call or a
+        construction is read; a declaration types its name."""
+        arguments = find_child_by_type(node, "argument_part") if node.type == "selector" else None
+        if arguments is not None:
+            head, selectors = _dart_chain(node)
+            if head is not None:
+                self.call(head, selectors, arguments)
+        elif node.type == "cascade_section":
+            self.cascade(node)
+        elif node.type in ("new_expression", "const_object_expression"):
+            self.construction(node)
+        elif node.type == "initialized_variable_definition":
+            self.declare(node)
+        elif node.type == "formal_parameter_list":
+            for name, written in _dart_parameters(node, self.source):
+                if written:
+                    self.var_types[name] = written
+        elif node.type == "for_loop_parts":
+            loop = next((c for c in node.children if c.next_sibling is not None
+                         and c.next_sibling.type == "in"), None)
+            written = _dart_written_type(
+                [c for c in node.children if loop is not None and c.end_byte <= loop.start_byte],
+                self.source)
+            if loop is not None and written:
+                self.var_types[node_text(loop, self.source)] = written
+
+    def declare(self, node: "tree_sitter.Node") -> None:
+        """``T x = ..`` types ``x`` as ``T``; ``var x = new T(..)`` as ``T``;
+        ``var x = f(..)`` as ``f``'s declared return type when ``f`` is a
+        function of the library."""
+        ident = find_child_by_type(node, "identifier")
+        if ident is None:  # pragma: no cover - the grammar names every definition
+            return
+        written = _dart_written_type([c for c in node.children if c.end_byte <= ident.start_byte], self.source)
+        after = [c for c in node.children if c.start_byte > ident.end_byte and c.type != "="]
+        if written is None and after and after[0].type in ("new_expression", "const_object_expression"):
+            written = self.constructed_type(after[0])
+        elif written is None and len(after) >= 2 and after[0].type == "identifier" and _dart_is_call(after[1]):
+            decls = self.library_decls(node_text(after[0], self.source))
+            if len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
+                written = _dart_returned_type(decls[0].symbol)
+        elif written is None and len(after) >= 3 and after[0].type == "identifier" and _dart_is_call(after[2]):
+            what, receiver_type = self.receiver(after[0], [])
+            method = self.method_of(receiver_type, _dart_member_name(after[1], self.source))
+            if what == "value" and method is not None:
+                written = _dart_returned_type(method)
+        if written:
+            self.var_types[node_text(ident, self.source)] = written
+
+    def call(
+        self, head: "tree_sitter.Node", selectors: list["tree_sitter.Node"],
+        arguments: "tree_sitter.Node",
+    ) -> None:
+        """``f(..)``, ``r.m(..)``, ``p.f(..)``, ``C.m(..)``, ``this.m(..)``,
+        ``super.m(..)``: the callee is the head or the last selector's name."""
+        if not selectors:
+            if head.type == "identifier":
+                self.bare(node_text(head, self.source), head, arguments)
+            return
+        name = _dart_member_name(selectors[-1], self.source)
+        if name is not None:
+            self.member_call(name, head, selectors[:-1], arguments)
+
+    def cascade(self, section: "tree_sitter.Node") -> None:
+        """``r..m(..)``: a method of the cascade's target ``r``."""
+        named = [c for c in section.children if c.type not in ("..", "?..")]
+        if [c.type for c in named] != ["cascade_selector", "argument_part"]:
+            return
+        ident = find_child_by_type(named[0], "identifier")
+        first = section
+        while first.prev_sibling is not None and first.prev_sibling.type == "cascade_section":
+            first = first.prev_sibling
+        head, selectors = _dart_chain(first)
+        if ident is not None and head is not None:
+            self.member_call(node_text(ident, self.source), head, selectors, named[1])
+
+    def bare(self, name: str, head: "tree_sitter.Node", arguments: "tree_sitter.Node") -> None:
+        """``f(..)``: a local function, the enclosing type's method, the
+        library's function; else reported, for the imports and the hierarchy."""
+        caller = self.caller(head)
+        if caller is None:
+            return
+        local = self.local(name, head)
+        if local is not None:
+            if local.symbol is not None:
+                self.bind(caller, local.symbol, head, resolved_by.LEXICAL_SCOPE)
+            return
+        member = self.member(head, name)
+        if member is not None:
+            target = symbol_declared_by(member.node, self.index) if member.kind == "method" else None
+            if target is not None:
+                self.bind(caller, target, head, resolved_by.OWN_TYPE)
+            return
+        decls = self.library_decls(name)
+        if len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
+            self.bind(caller, decls[0].symbol, head, resolved_by.SAME_MODULE)
+        elif not (len(decls) == 1 and decls[0].kind == "value"):
+            self.report(
+                caller, name, head, arguments, call_construct="function",
+                module_hint=self.uris.get(name),
+                enclosing_class=_find_enclosing_class(head, self.source),
+            )
+
+    def member_call(
+        self, name: str, head: "tree_sitter.Node", selectors: list["tree_sitter.Node"],
+        arguments: "tree_sitter.Node",
+    ) -> None:
+        """``name`` called on the receiver ``head`` + ``selectors``."""
+        caller = self.caller(head)
+        if caller is None:
+            return
+        what, written = self.receiver(head, selectors)
+        if what == "this":
+            member = self.member(head, name)
+            target = (symbol_declared_by(member.node, self.index)
+                      if member is not None and member.kind == "method" else None)
+            if target is not None:
+                self.bind(caller, target, head, resolved_by.OWN_TYPE, construct="method")
+            elif member is None:
+                self.report(caller, name, head, arguments, call_construct="method",
+                            enclosing_class=_find_enclosing_class(head, self.source))
+        elif what == "super":
+            self.report(caller, name, head, arguments, call_construct="method",
+                        enclosing_class=_find_enclosing_class(head, self.source), super_receiver=True)
+        elif what == "qualifier" and written is not None:
+            self.report(caller, name, head, arguments, call_construct="function",
+                        qualifier=written, module_hint=self.uris.get(written.partition(".")[0]))
+        else:
+            self.report(caller, name, head, arguments, call_construct="method",
+                        receiver_type_hint=written)
+
+    def constructed(self, node: "tree_sitter.Node") -> tuple[Optional[str], Optional[str]]:
+        """The import prefix and the class a ``new`` / ``const`` expression
+        names. The grammar reads ``new p.C()`` as it reads ``new C.named()``
+        (a type, then an identifier): the first is a prefix when the
+        library's imports declare it one."""
+        types = [node_text(c, self.source) for c in node.children if c.type == "type_identifier"]
+        named = find_child_by_type(node, "identifier")
+        if len(types) == 1 and named is not None and types[0] in self.uris:
+            return types[0], node_text(named, self.source)
+        return (types[0] if len(types) > 1 else None), (types[-1] if types else None)
+
+    def construction(self, node: "tree_sitter.Node") -> None:
+        """``new C(..)``, ``const p.C.named(..)``: an ``instantiates`` edge to
+        the class the name means, else a stub of the type as written."""
+        caller = self.caller(node)
+        prefix, name = self.constructed(node)
+        if caller is None or name is None:
+            return
+        found = self.type_named(name, prefix)
+        if found is not None:
+            self.bind(caller, found[0], node, found[1], instantiates=True)
+        else:
+            self.report(caller, name, node, node, call_construct="constructor",
+                        qualifier=prefix, instantiates=True,
+                        module_hint=self.uris.get(prefix or name))
+
+    def constructed_type(self, node: "tree_sitter.Node") -> Optional[str]:
+        """The type a ``new`` / ``const`` expression constructs, as written
+        (``p.C``)."""
+        prefix, name = self.constructed(node)
+        return f"{prefix}.{name}" if prefix and name else name
+
+    # -- emission ----------------------------------------------------------
+
+    def bind(
+        self, caller: NodeId, target: Symbol, at: "tree_sitter.Node", scoped: str,
+        *, instantiates: bool = False, construct: str = "function",
+    ) -> None:
+        """A resolved edge, marked with what scoped it."""
+        self.edges.append(Edge.create(
+            src=caller, dst=target.id, edge_type="instantiates" if instantiates else "calls",
+            line=at.start_point[0] + 1,
+            origin=PASS_ID, origin_run_id=self.run_id, evidence_type="ast_call",
+            resolution_score=1.0,
+            meta={"call_construct": "constructor" if instantiates else construct},
+            resolved_by=scoped,
+        ))
+
+    def report(
+        self, caller: NodeId, name: str, at: "tree_sitter.Node", arguments: "tree_sitter.Node",
+        *, call_construct: str, module_hint: Optional[str] = None,
+        enclosing_class: Optional[str] = None, receiver_type_hint: Optional[str] = None,
+        qualifier: Optional[str] = None, super_receiver: bool = False, instantiates: bool = False,
+    ) -> None:
+        """A call for the shared linkers, emitted by :meth:`finish`."""
+        self.stubs.append(_DartStub(
+            src=caller, name=name, line=at.start_point[0] + 1, call_construct=call_construct,
+            module_hint=module_hint or "external", argument_count=_dart_argument_count(arguments),
+            enclosing_class=enclosing_class, receiver_type_hint=receiver_type_hint,
+            qualifier=qualifier, super_receiver=super_receiver, instantiates=instantiates,
+        ))
+
+    def finish(self) -> list[Edge]:
+        """The edges: binds, then stubs. The stubs of one callee from one
+        caller are ONE edge after finalize, which keeps the first's facts and
+        every site's line: a group whose sites write different argument
+        counts states none (WI-sodor)."""
+        counts: dict[tuple[NodeId, str, str, bool], set[int]] = {}
+        for stub in self.stubs:
+            counts.setdefault((stub.src, stub.name, stub.module_hint, stub.instantiates), set()).add(
+                stub.argument_count)
+        for stub in self.stubs:
+            agreed = len(counts[(stub.src, stub.name, stub.module_hint, stub.instantiates)]) == 1
+            self.edges.append(make_unresolved_edge(
+                "dart", stub.src, stub.name, stub.line, PASS_ID, self.run_id,
+                module_hint=stub.module_hint, call_construct=stub.call_construct,
+                enclosing_class=stub.enclosing_class, receiver_type_hint=stub.receiver_type_hint,
+                qualifier=stub.qualifier, super_receiver=stub.super_receiver,
+                instantiates=stub.instantiates,
+                argument_count=stub.argument_count if agreed else None,
+            ))
+        return self.edges
 
 
 def _extract_edges_from_file(
@@ -1409,380 +2156,29 @@ def _extract_edges_from_file(
     source: bytes,
     file_path: str,
     file_symbols: list[Symbol],
-    resolver: NameResolver,
+    facts: _DartRunFacts,
     run_id: str,
-    import_hints: dict[str, str] | None = None,
-    method_resolver: ListNameResolver | None = None,
 ) -> list[Edge]:
-    """Extract call, import, and instantiation edges from a parsed Dart file.
-
-    Args:
-        import_hints: Optional dict mapping short names to full import paths for disambiguation.
-        method_resolver: Optional ListNameResolver for AMB-METHOD ambiguity guard.
-    """
-    if import_hints is None:  # pragma: no cover - defensive default
-        import_hints = {}
+    """The import and call-family edges of one file (the calls: :class:`_DartCalls`)."""
     edges: list[Edge] = []
     file_id = make_file_id("dart", file_path)
-
-    # Functions and methods by their declaration's position (a span-less
-    # symbol has none and is left out; callers skip attribution then).
-    function_scopes = symbols_at(
-        [s for s in file_symbols if s.kind in ("function", "method")],
-    )
-
-    # Variable type tracking: variable_name -> class_name
-    # Used for resolving method calls like db.save() to Database.save
-    var_types: dict[str, str] = {}
-
+    calls = _DartCalls(source, file_path, file_symbols, facts, run_id)
     for node in iter_tree(tree.root_node):
-        # Track parameter types from function declarations
-        if node.type == "function_signature":
-            param_types = _extract_param_types(node, source)
-            var_types.update(param_types)
-
-        # Track return types from function/method calls in variable declarations
-        # Pattern: var client = getClient() or var client = factory.create()
-        # AST: initialized_variable_definition > [inferred_type] identifier = identifier [selector(.method)] selector(args)
-        if node.type == "initialized_variable_definition":
-            children = list(node.children)
-            var_name = None
-            call_target = None
-            call_method = None
-            has_args = False
-            after_eq = False
-
-            for child in children:
-                if child.type == "identifier":
-                    if not after_eq:
-                        var_name = node_text(child, source)
-                    elif call_target is None:
-                        call_target = node_text(child, source)
-                elif child.type == "=":
-                    after_eq = True
-                elif child.type == "selector" and after_eq:
-                    for sel_child in child.children:
-                        if sel_child.type == "unconditional_assignable_selector":
-                            for sub in sel_child.children:
-                                if sub.type == "identifier":
-                                    call_method = node_text(sub, source)
-                        if sel_child.type in ("argument_part", "arguments"):
-                            has_args = True
-                    if any(
-                        c.type in ("argument_part", "arguments")
-                        for c in child.children
-                    ):
-                        has_args = True
-
-            if var_name and call_target and has_args:
-                resolved_sym = None
-                if call_method and call_target in var_types:
-                    # receiver.method() pattern
-                    class_name = var_types[call_target]
-                    qualified_name = f"{class_name}.{call_method}"
-                    path_hint = import_hints.get(class_name)
-                    lookup_result = resolver.lookup(
-                        qualified_name, path_hint=path_hint
-                    )
-                    if lookup_result.found and lookup_result.symbol:
-                        resolved_sym = lookup_result.symbol
-                elif not call_method:
-                    # Simple function call pattern
-                    path_hint = import_hints.get(call_target)
-                    lookup_result = resolver.lookup(
-                        call_target, path_hint=path_hint
-                    )
-                    if lookup_result.found and lookup_result.symbol:
-                        resolved_sym = lookup_result.symbol
-
-                if resolved_sym and resolved_sym.kind in ("function", "method"):
-                    ret_name = _extract_dart_return_type_name(
-                        resolved_sym.signature
-                    )
-                    if ret_name:
-                        # Verify return type class exists
-                        class_result = resolver.lookup(ret_name)
-                        if class_result.found:
-                            var_types[var_name] = ret_name
-
-        # Import/export directive
         if node.type == "import_or_export":
             import_path = _extract_import_path(node, source)
             if import_path:
-                module_id = f"dart:{import_path}:0-0:module:module"
-                edge = Edge.create(
+                edges.append(Edge.create(
                     src=file_id,
-                    dst=module_id,
+                    dst=f"dart:{import_path}:0-0:module:module",
                     edge_type="imports",
                     line=node.start_point[0] + 1,
                     origin=PASS_ID,
                     origin_run_id=run_id,
                     evidence_type="import",
-                )
-                edges.append(edge)
-
-        # Expression statement with function call pattern:
-        # expression_statement > identifier + selector(s)
-        # The AST can have multiple selectors: one for method name, one for arguments
-        # Example: db.save('test') -> identifier('db') + selector('.save') + selector("('test')")
-        if node.type == "expression_statement":
-            children = list(node.children)
-            first_ident = None
-            method_name = None
-            has_args = False
-
-            for child in children:
-                if child.type == "identifier" and first_ident is None:
-                    first_ident = node_text(child, source)
-                elif child.type == "selector":
-                    # Check for method name in unconditional_assignable_selector
-                    for sel_child in child.children:
-                        if sel_child.type == "unconditional_assignable_selector":
-                            for sub in sel_child.children:
-                                if sub.type == "identifier":
-                                    method_name = node_text(sub, source)
-                                    break
-                        # Check for arguments in this or any selector
-                        if sel_child.type in ("argument_part", "arguments"):
-                            has_args = True
-                    # Also check for argument_part directly in selector children
-                    if any(c.type == "argument_part" or c.type == "arguments" for c in child.children):
-                        has_args = True
-
-            if first_ident and has_args:
-                caller = _find_enclosing_function(node, function_scopes)
-                if caller:
-                    if method_name and first_ident in var_types:
-                        # Type-inferred method call: receiver.method()
-                        class_name = var_types[first_ident]
-                        qualified_name = f"{class_name}.{method_name}"
-                        path_hint = import_hints.get(class_name)
-                        lookup_result = resolver.lookup(qualified_name, path_hint=path_hint)
-                        if lookup_result.found and lookup_result.symbol:
-                            callee = lookup_result.symbol
-                            edge = Edge.create(
-                                src=caller.id,
-                                dst=callee.id,
-                                edge_type="calls",
-                                line=node.start_point[0] + 1,
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                evidence_type="ast_call",
-                                resolution_score=lookup_result.confidence,
-                                meta={"call_construct": "method", "resolution_quality": "type_inferred"},
-                                resolved_by=resolved_by.RECEIVER_TYPE,
-                            )
-                            edges.append(edge)
-                        elif refused_tie(lookup_result):
-                            # No receiver_type_hint: that would make Dart a
-                            # producer the inherited-calls linker reads, a
-                            # linking change left to the Dart adapter (WI-honoh).
-                            edges.append(make_unresolved_edge(
-                                "dart", caller.id, method_name,
-                                node.start_point[0] + 1, PASS_ID, run_id,
-                            ))
-                    elif not method_name:
-                        # Simple function call: func()
-                        # AMB-METHOD guard: when 3+ classes define the same
-                        # method name, suppress the edge to avoid false positives.
-                        path_hint = import_hints.get(first_ident)
-                        if method_resolver is not None:
-                            if method_resolver.too_ambiguous(first_ident, path_hint=path_hint):
-                                continue  # 3+ method candidates, suppress
-                        lookup_result = resolver.lookup(first_ident, path_hint=path_hint)
-                        if lookup_result.found and lookup_result.symbol:
-                            callee = lookup_result.symbol
-                            # INV-fahub: a bare call resolving only to a DIFFERENT
-                            # class's method on weak short-name evidence is a magnet
-                            # (dozens of call sites -> one arbitrary def). Defer it to
-                            # the inherited_calls Site-1 walker via an unresolved edge
-                            # that carries the call site's enclosing class; free
-                            # functions and same-class implicit-``this`` calls bind.
-                            enclosing_type = _find_enclosing_class(node, source)
-                            if defer_bare_method_call(
-                                callee.kind, callee.name,
-                                lookup_result.match_type, enclosing_type,
-                            ):
-                                edges.append(make_unresolved_edge(
-                                    "dart", caller.id, first_ident,
-                                    node.start_point[0] + 1, PASS_ID, run_id,
-                                    module_hint=path_hint or "external",
-                                    dst_ref=(
-                                        ExternalRef(
-                                            lang="dart",
-                                            module_path=path_hint,
-                                            name=first_ident,
-                                        )
-                                        if path_hint else None
-                                    ),
-                                    enclosing_class=enclosing_type,
-                                ))
-                            else:
-                                edge = Edge.create(
-                                    src=caller.id,
-                                    dst=callee.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    evidence_type="ast_call",
-                                    resolution_score=lookup_result.confidence,
-                                    meta={"call_construct": "function"},
-                                    resolved_by=resolved_by_for_bare_call(
-                                        callee.kind, callee.name,
-                                        lookup_result.resolved_by, enclosing_type,
-                                    ),
-                                )
-                                edges.append(edge)
-                        elif refused_tie(lookup_result):
-                            # A tie (WI-jomik, WI-gizon: no guess) is an unresolved
-                            # call; one among methods is deferred to Site-1 as a
-                            # weak pick was, by its enclosing class.
-                            edges.append(make_unresolved_edge(
-                                "dart", caller.id, first_ident,
-                                node.start_point[0] + 1, PASS_ID, run_id,
-                                module_hint=path_hint or "external",
-                                enclosing_class=_find_enclosing_class(node, source)
-                                if defer_unresolved_tie(lookup_result) else None,
-                            ))
-
-        # Method call in selector (obj.method()) - complex AST pattern
-        if node.type == "selector":  # pragma: no cover - method call detection
-            for child in node.children:
-                if child.type == "unconditional_assignable_selector":
-                    method_name = None
-                    for sub in child.children:
-                        if sub.type == "identifier":
-                            method_name = node_text(sub, source)
-                    # Check if followed by argument_part
-                    if method_name:
-                        has_args = any(c.type == "argument_part" for c in node.children)
-                        if has_args:
-                            caller = _find_enclosing_function(node, function_scopes)
-                            if caller:
-                                path_hint = import_hints.get(method_name)
-                                lookup_result = resolver.lookup(method_name, path_hint=path_hint)
-                                if lookup_result.found and lookup_result.symbol:
-                                    callee = lookup_result.symbol
-                                    # INV-fahub: same magnet gate as the simple-call
-                                    # path — a chained-receiver call whose receiver
-                                    # token was dropped must not confidently bind to
-                                    # an unrelated class's method on suffix evidence.
-                                    enclosing_type = _find_enclosing_class(node, source)
-                                    if defer_bare_method_call(
-                                        callee.kind, callee.name,
-                                        lookup_result.match_type, enclosing_type,
-                                    ):
-                                        edges.append(make_unresolved_edge(
-                                            "dart", caller.id, method_name,
-                                            node.start_point[0] + 1, PASS_ID, run_id,
-                                            module_hint=path_hint or "external",
-                                            dst_ref=(
-                                                ExternalRef(
-                                                    lang="dart",
-                                                    module_path=path_hint,
-                                                    name=method_name,
-                                                )
-                                                if path_hint else None
-                                            ),
-                                            enclosing_class=enclosing_type,
-                                        ))
-                                    else:
-                                        edge = Edge.create(
-                                            src=caller.id,
-                                            dst=callee.id,
-                                            edge_type="calls",
-                                            line=node.start_point[0] + 1,
-                                            origin=PASS_ID,
-                                            origin_run_id=run_id,
-                                            evidence_type="ast_call",
-                                            resolution_score=lookup_result.confidence,
-                                            meta={"call_construct": "method"},
-                                            resolved_by=resolved_by_for_bare_call(
-                                                callee.kind, callee.name,
-                                                lookup_result.resolved_by, enclosing_type,
-                                            ),
-                                        )
-                                        edges.append(edge)
-                                elif defer_unresolved_tie(lookup_result):
-                                    # A tie among methods (WI-jomik: no guess) is deferred
-                                    # exactly as a weak pick was.
-                                    edges.append(make_unresolved_edge(
-                                        "dart", caller.id, method_name,
-                                        node.start_point[0] + 1, PASS_ID, run_id,
-                                        module_hint=path_hint or "external",
-                                        enclosing_class=_find_enclosing_class(node, source),
-                                    ))
-
-        # Constructor invocation (ClassName() or new ClassName())
-        if node.type in ("new_expression", "const_object_expression"):
-            # Look for the type/class name
-            for child in node.children:
-                if child.type in ("type_identifier", "identifier"):
-                    class_name = node_text(child, source)
-                    caller = _find_enclosing_function(node, function_scopes)
-                    if caller:
-                        path_hint = import_hints.get(class_name)
-                        lookup_result = resolver.lookup(class_name, path_hint=path_hint)
-                        if lookup_result.found and lookup_result.symbol:
-                            callee = lookup_result.symbol
-                            edge = Edge.create(
-                                src=caller.id,
-                                dst=callee.id,
-                                edge_type="instantiates",
-                                line=node.start_point[0] + 1,
-                                origin=PASS_ID,
-                                origin_run_id=run_id,
-                                evidence_type="ast_call",
-                                resolution_score=lookup_result.confidence,
-                                meta={"call_construct": "constructor"},
-                                resolved_by=lookup_result.resolved_by,
-                            )
-                            edges.append(edge)
-
-                    # Track variable type from constructor assignment
-                    # Look for patterns like: var x = new ClassName() or final x = ClassName()
-                    # AST: initialized_variable_definition > identifier + new_expression
-                    parent = node.parent
-                    if parent and parent.type == "initialized_variable_definition":
-                        # Pattern: var x = new ClassName() or final x = new ClassName()
-                        var_name_node = find_child_by_type(parent, "identifier")
-                        if var_name_node:
-                            var_name = node_text(var_name_node, source)
-                            var_types[var_name] = class_name
-                    break
-
-        # Also detect ClassName() pattern (without new keyword) - look for type + arguments
-        # This is a complex AST pattern that's hard to trigger reliably in tests
-        if node.type == "primary":  # pragma: no cover - implicit constructor call
-            children = list(node.children)
-            for i, child in enumerate(children):
-                if child.type == "type_identifier":
-                    class_name = node_text(child, source)
-                    # Check for following arguments
-                    if i + 1 < len(children) and children[i + 1].type == "arguments":
-                        caller = _find_enclosing_function(node, function_scopes)
-                        if caller:
-                            path_hint = import_hints.get(class_name)
-                            lookup_result = resolver.lookup(class_name, path_hint=path_hint)
-                            if lookup_result.found and lookup_result.symbol:
-                                callee = lookup_result.symbol
-                                edge = Edge.create(
-                                    src=caller.id,
-                                    dst=callee.id,
-                                    edge_type="instantiates",
-                                    line=node.start_point[0] + 1,
-                                    origin=PASS_ID,
-                                    origin_run_id=run_id,
-                                    evidence_type="ast_call",
-                                    resolution_score=lookup_result.confidence,
-                                    meta={"call_construct": "constructor"},
-                                    resolved_by=lookup_result.resolved_by,
-                                )
-                                edges.append(edge)
-                    break
-
-    return edges
+                ))
+        else:
+            calls.read(node)
+    return edges + calls.finish()
 
 
 # ---------------------------------------------------------------------------
@@ -2011,21 +2407,33 @@ class DartAnalyzer(TreeSitterAnalyzer):
     #: ``_field_type_registry``: one analyzer instance serves one run at a time.
     _heritage_refs: Optional[list[_HeritageRef]] = None
 
+    #: ADR-0064: each file's directives, top-level declarations and table,
+    #: recorded in Pass 1 for the call reader of Pass 2; the tables are handed
+    #: over in ``AnalysisResult.import_scopes``. Set only while ``analyze()``
+    #: runs, as ``_heritage_refs``.
+    _facts: Optional[_DartRunFacts] = None
+
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
     ) -> AnalysisResult:
-        """The base two-pass run, bracketed by the heritage-record lifetime."""
+        """The base two-pass run, bracketed by the run's records, with one
+        ``ImportScope`` per file handed over (ADR-0064)."""
         self._heritage_refs = []
+        self._facts = _DartRunFacts(packages=_dart_packages(repo_root))
         try:
-            return super().analyze(repo_root, max_files)
+            result = super().analyze(repo_root, max_files)
+            result.import_scopes = self._facts.import_scopes
+            return result
         finally:
             self._heritage_refs = None
+            self._facts = None
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
-        """Extract symbols from a Dart file, recording its heritage clauses."""
+        """Extract symbols from a Dart file, recording its heritage clauses,
+        its directives, its top-level declarations and its table."""
         analysis = FileAnalysis()
         symbols = _extract_symbols_from_file(tree, source, rel_path, run.execution_id)
         # Two same-name declarations on one line are two symbols with one
@@ -2037,6 +2445,13 @@ class DartAnalyzer(TreeSitterAnalyzer):
             analysis.symbol_by_name[sym.name] = sym
         if self._heritage_refs is not None:
             self._heritage_refs.extend(_collect_heritage(tree, source, symbols))
+        if self._facts is not None:
+            directives = _dart_directives(tree, source)
+            self._facts.directives[rel_path] = directives
+            self._facts.top_level[rel_path] = _dart_top_level(tree, source, symbols)
+            self._facts.symbols[rel_path] = symbols
+            self._facts.import_scopes[rel_path] = _dart_import_scope(
+                directives, rel_path, self._facts.packages)
         return analysis
 
     def post_process(
@@ -2046,31 +2461,16 @@ class DartAnalyzer(TreeSitterAnalyzer):
         usage_contexts: list["UsageContext"],
         run: "AnalysisRun",
     ) -> tuple[list[Symbol], list[Edge], list["UsageContext"]]:
-        """Resolve the run's heritage clauses into inheritance edges."""
+        """Resolve the run's heritage clauses into inheritance edges, and give
+        each part file its library's table (once every edge is read, so no
+        file's calls saw a part's table half made)."""
+        if self._facts is not None:
+            facts = self._facts
+            parts = [rel for rel in facts.directives if facts.library_of(rel) != rel]
+            for rel in parts:
+                facts.import_scopes[rel] = facts.scope_of(rel)
         edges = edges + _heritage_edges(self._heritage_refs or [], symbols, run)
         return symbols, edges, usage_contexts
-
-    def get_import_aliases(
-        self, tree: "tree_sitter.Tree", source: bytes,
-    ) -> dict[str, str]:
-        """Extract import hints for disambiguation."""
-        return _extract_import_hints(tree, source)
-
-    def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
-        """Keep field/variable symbols OUT of the call-resolution registry (WI-jusus).
-
-        A ``field``/``variable`` is a data anchor, never a call or instantiation
-        target. Registering them would let a bare-named top-level ``variable``
-        clobber a same-named ``function``'s flat registry key (a false-negative
-        the edge-site kind cannot recover) and let a suffix-matched ``field``
-        shadow a real method — so both integrity vectors are closed at this one
-        chokepoint rather than by gating every edge site. They remain in
-        ``analysis.symbols`` (search / centrality / io-boundaries) because the
-        output symbol set is built independently of this registry.
-        """
-        if symbol.kind in ("field", "variable"):
-            return
-        super().register_symbol(symbol, global_symbols)
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
@@ -2079,23 +2479,16 @@ class DartAnalyzer(TreeSitterAnalyzer):
         run: "AnalysisRun", import_aliases: dict[str, str],
         resolver: "NameResolver",
     ) -> list[Edge]:
-        """Extract call, import, and instantiation edges from a Dart file."""
-        # AMB-METHOD: build method resolver for ambiguity guard.
-        # Dart's base register_symbol stores each symbol under its qualified
-        # name only (no short-name duplicates), so no dedup needed.
-        global_methods: dict[str, list[Symbol]] = {}
-        for sym in global_symbols.values():
-            if sym.kind == "method":
-                short = sym.name.split(".")[-1] if "." in sym.name else sym.name
-                global_methods.setdefault(short, []).append(sym)
-        method_resolver = ListNameResolver(global_methods, ambiguity_threshold=3)
+        """Extract call, import, and instantiation edges from a Dart file.
 
-        file_symbols = list(local_symbols.values())
+        The run-wide registry and resolver are not read: a call the file does
+        not bind on Dart's rule goes to the shared linkers (ADR-0064)."""
+        facts = self._facts if self._facts is not None else _DartRunFacts(packages={})
         return _extract_edges_from_file(
             tree, source, rel_path,
-            file_symbols, resolver,
-            run.execution_id, import_hints=import_aliases,
-            method_resolver=method_resolver,
+            # Every symbol of the file: ``local_symbols`` keeps one per name,
+            # and a call is anchored on its declaration by position.
+            self.file_symbols(local_symbols), facts, run.execution_id,
         )
 
 

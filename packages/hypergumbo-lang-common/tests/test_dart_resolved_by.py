@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""``resolved_by`` on Dart's call-family edges (audit 0030, WI-hirol).
+"""``resolved_by`` on Dart's call-family edges (audit 0030, WI-hirol; ADR-0064).
 
-One fixture per route: a method looked up on a parameter's declared type is
-``receiver_type``; a bare call bound to a method of the caller's own class is
-``own_type`` (``resolved_by_for_bare_call``); a bare call to a free function
-and a construction take the resolver lookup's own value (``name`` here).
-The inheritance edges (``_heritage_edges``, edge type from the clause) are
-never call-family and carry no mark.
+One fixture per route the analyzer binds itself: a bare call to a method of
+the caller's own class is ``own_type``; to a top-level function of the
+caller's library ``same_module``; a ``new`` of a class an import names
+``import``. A method on a typed parameter is not bound by the analyzer: it is
+reported with the type as written (``receiver_type_hint``), and the shared
+linker binds it through the file's table (``test_dart_call_facts.py``). The
+inheritance edges (``_heritage_edges``, edge type from the clause) are never
+call-family and carry no mark.
 """
 from pathlib import Path
 
@@ -38,11 +40,13 @@ def test_dart_routes(tmp_path: Path) -> None:
         "}\n"
     )
     result = analyze_dart(tmp_path)
-    assert _edge(result, "Runner.go", "Database.save").resolved_by == "receiver_type"
+    saved = _edge(result, "Runner.go", "save")
+    assert saved.is_resolved is False and saved.resolved_by is None
+    assert saved.meta["receiver_type_hint"] == "Database"
     assert _edge(result, "Runner.go", "Runner.tick").resolved_by == "own_type"
-    assert _edge(result, "Runner.go", "helper").resolved_by == "name"
+    assert _edge(result, "Runner.go", "helper").resolved_by == "same_module"
     made = _edge(result, "Runner.go", "Database", edge_type="instantiates")
-    assert made.resolved_by == "name"
+    assert made.resolved_by == "import"
     extends = [e for e in result.edges if e.edge_type == "extends"]
     assert extends
     assert all(e.resolved_by is None for e in extends)

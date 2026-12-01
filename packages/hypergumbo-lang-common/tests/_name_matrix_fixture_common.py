@@ -113,14 +113,15 @@ def cuda(dp: str, third: bool) -> Program:
 
 
 def dart(dp: str, third: bool) -> Program:
-    # The callers call as statements: the analyzer reads a call only as an
-    # expression statement (``helper();``), not inside ``return helper();``.
+    # A Dart library sees its own top-level declarations, then what its
+    # imports bring in: ``main`` binds its own ``local_fn`` and imports
+    # ``util``'s ``helper``; ``bare`` imports nothing.
     both = "int helper() {{\n  return {n};\n}}\n\nint local_fn() {{\n  return {n};\n}}\n"
     files = {
         "util.dart": "int helper() {\n  return 1;\n}\n",
         f"{dp}decoy.dart": both.format(n=2),
         "main.dart": ("import 'util.dart';\n\nint local_fn() {\n  return 1;\n}\n\n"
-                      "void via_import() {\n  helper();\n}\n\nvoid via_own() {\n  local_fn();\n}\n"),
+                      "int via_import() {\n  return helper();\n}\n\nvoid via_own() {\n  var x = local_fn();\n}\n"),
         "bare.dart": "void via_bare() {\n  helper();\n}\n",
     }
     if third:
