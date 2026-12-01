@@ -273,6 +273,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The smart-test playbook states explicit-run gating and new-def refusals.**
 - **A token rotation procedure** for a leaked forge token (`docs/sops/TOKEN_ROTATION_SOP.md`).
 - **A playbook for rewriting history in comments as present-tense rules.**
+- **Comments and docstrings in 120 files state present rules, not history**, and claims found false about the code are corrected.
 - **Audits 0028 and 0029 record the verdicts on the deleted framework rows**: 28 route rows, then the other 136.
 - Module docstrings: 67 corrected, 29 extended (two staleness audits).
 

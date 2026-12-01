@@ -16,13 +16,13 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **404** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 144 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **70220** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16104, of which 9231 are functions, methods or classes
-- **283986** edges, test code included, by type:
-  - calls: 159342
-  - contains: 65368
-  - imports: 25334
-  - references: 14882
-  - instantiates: 14140
+- **70224** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16106, of which 9232 are functions, methods or classes
+- **284009** edges, test code included, by type:
+  - calls: 159355
+  - contains: 65372
+  - imports: 25335
+  - references: 14885
+  - instantiates: 14142
   - module_attr_ref: 2872
   - other: 2048
 
@@ -196,7 +196,7 @@ A code symbol (function, class, etc.) detected by analysis.
 - `span`: Source location with lines and columns
 - `origin`: Provenance list (INV-jidat). Each element is a pass ID that contributed to this Symbol's existence, ordered chronologically (originating pass first). Single-element lists are the common case. Auto-normalized from scalar str for backward compat. The declared type is ``str | List[str]`` so this accepted-input contract holds at the type level; do NOT narrow it to ``List[str]`` — most producers pass a single scalar pass ID, and narrowing would produce arg-type errors at those call sites under mypy strict (INV-zogud). The stored value is always a list after ``__post_init__``.
 - `origin_run_id`: Unique execution ID of the analysis run
-- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp2:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``identity_schemes.value_label``). The label and the digest are versioned together: a scheme bump relabels every value and moves the digests its change touches (stableid-v15 was labels only; which digests each later scheme moved is in the spec's ``stable_id_scheme`` version history).
+- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp2:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``identity_schemes.value_label``). The label and the digest are versioned together: a scheme bump relabels every value and moves the digests its change touches (which digests each scheme bump moved is in the spec's ``stable_id_scheme`` version history).
 - `shape_id`: Structural *skeleton* hash — the parse subtree with identifiers, literals, comments, and punctuation STRIPPED (spec §6 ``shape_id``; compute_shape_id), so two symbols with the same code shape but different names/values collide. Compared within-language only (Python uses an ast-based variant). Contrast ``fingerprint``, which KEEPS identifiers/literals — ``shape_id`` is a strict coarsening of it. Serialized as ``hgshapeid<N>:<16hex>`` (``shape_id_scheme``; see ``stable_id`` on the labels).
 - `fingerprint`: Structural *content* hash of the symbol's parse subtree — shape PLUS identifiers and literals, whitespace/ comment-invariant, tagged with the scheme in ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors / synthetic spans. Producer: fingerprint.py. A ``language=None`` stand-in has no source to hash: its value is a digest of its id, labelled by ``stand_in_fingerprint_scheme`` (``hgstandinfp1:``; ``analyze.base.mint_stand_in_fingerprint``).
 - `quality`: Score and reason dict for quality assessment
@@ -243,7 +243,7 @@ A relationship between two symbols (e.g., function calls).
 - `alternatives`: ADR-0057 §6 candidate set on a folded edge: ``{field: [{"value", "origin": [pass_id, ...]}]}`` for the values the scalar does not carry; under ``confidence_source="corroborated"`` both producers' original confidences are here.
 - `rank_score`: Ranking prominence (0.0-1.0). Initializes from ``confidence`` and accumulates the ranking adjustments ADR-0039 ruling 3 relocates off ``confidence`` (e.g. the type-hierarchy fan-out dampener). Equal to ``confidence`` until a producer relocates its adjustment. Ranking consumers key on this; reliability consumers key on ``confidence``.
 - `meta`: Optional metadata dict. Dataflow edges store access_mode (ADR-0015) and channel here; cross-boundary edges store data_direction (ADR-0038 ruling 3). An edge that survived a collapse of two or more call sites stores the union of their lines in ``call_lines`` (see :func:`deduplicate_edges`); its absence means the one call site is ``line``.
-- `resolved_by`: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is), so the published shape is the one the mark had as a meta key; a ``meta`` dict that carries the key is refused.
+- `resolved_by`: What scoped the choice of a call-family edge's in-repository target (``receiver_type``, ``import``, ``same_file``, ``name``, ...), a value declared in :mod:`hypergumbo_core.resolved_by`; ``Edge.create`` refuses any other. Set on a ``calls`` / ``instantiates`` edge if and only if ``is_resolved`` is true and every call site that collapsed into the edge agreed; when sites disagreed it is ``None`` and ``meta["resolved_by_values"]`` lists the values. Finalize's edge-resolution verdict clears it on an edge that leaves the repository. Serialized inside the JSON form's ``meta`` (as ``evidence_type`` is); an in-memory ``meta`` dict that carries the key is refused.
 - `resolution_score`: The resolver's match grade ``Edge.create`` interpolated ``confidence`` from (ADR-0039 ruling 6), kept so finalize re-derives WITH it (WI-sakum); ``None`` on an ungraded edge, and cleared when finalize's verdict makes the edge unresolved (a grade on an unresolved edge is meaningless, ruling 6). Internal: not serialized, the published contract carries the graded ``confidence``.
 
 
@@ -509,7 +509,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `citation_gate_tests.py` | Tests reachable from a changed file by a STRING literal, for smart-test. |
 | `compare-survey-fingerprints.py` | Diff ``Symbol.fingerprint`` across two surveys of the same tree. |
 | `concept-audit-record` | Record the completion of a Fundamental Concept Audit. |
-| `coverage-select` | CLI for coverage-directed test selection (shadow phase). |
+| `coverage-select` | CLI for coverage-directed test selection. |
 | `coverage_only_deps.py` | Coverage-only test-dependency augmentation for ``scripts/smart-test`` (WI-zaziz). |
 | `cycle-log` | cycle-log: collect and report the cycle log. |
 | `dead-code-prospector-run.py` | Lightweight one-shot dead-code-maybe prospecting run. |
@@ -1039,8 +1039,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: b7f775da362c
-  commit_count: 10421
+  commit: 509130ef3357
+  commit_count: 10428
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
