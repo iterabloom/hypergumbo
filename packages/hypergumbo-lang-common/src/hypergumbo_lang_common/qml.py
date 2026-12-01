@@ -90,11 +90,12 @@ caller's own file:
   a handler of a library's signal, ``Component.onCompleted``) is called from
   the file's ``component`` symbol; a file whose root has no component symbol
   holds no such call.
-- Names the JavaScript global object defines (ECMA-262, "The Global
-  Object": ``parseInt``, ``Math``, ``JSON``, ...) and the ones the QML engine
-  adds (Qt documentation, "JavaScript Host Environment": ``qsTr``,
-  ``print``, ``console``, ``Qt``, ...) are not calls of the repository: no
-  edge, unless a scope declares the name first.
+- Names of the global object (ECMA-262, "The Global Object": ``parseInt``,
+  ``Math``, ``JSON``, ``globalThis``, the typed arrays, ...; and the QML
+  engine's additions, Qt documentation "QML Global Object": ``Qt``,
+  ``qsTr``, ``print``, ``console``, ``XMLHttpRequest``, ``DOMException``,
+  ...) are not calls of the repository: no edge, unless a scope declares
+  the name first. ``_LIBRARY_NAMES`` lists both sections whole.
 - Anything else (two declarations of one name in one scope, a name nothing
   visible declares, a call on a receiver that is not an id) is an
   unresolved edge from ``make_unresolved_edge``, with
@@ -221,21 +222,29 @@ def _match_symbol(line: str) -> Optional[tuple[str, str]]:
     return None
 
 
-#: Names the JavaScript global object defines (ECMA-262, "The Global Object":
-#: its function properties, constructors and namespace objects) and those the
-#: QML engine adds to it (Qt documentation, "JavaScript Host Environment"). A
-#: call of one, bare or on it as the receiver, is not a call of the repository
-#: unless a scope of the file declares the name first.
+#: Names of the global object a QML file's JavaScript runs in. ECMA-262, "The
+#: Global Object": its value properties, function properties (URI handling
+#: included), constructor properties and other properties, in that section's
+#: order. Qt documentation, "QML Global Object"
+#: (qtqml-javascript-qmlglobalobject): the host objects and functions the QML
+#: engine adds. A call of one, bare or on it as the receiver, is not a call of
+#: the repository unless a scope of the file declares the name first.
 _LIBRARY_NAMES: frozenset[str] = frozenset({
+    "globalThis", "Infinity", "NaN", "undefined",
     "eval", "isFinite", "isNaN", "parseFloat", "parseInt",
     "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent",
-    "Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Error",
-    "EvalError", "Function", "Map", "Number", "Object", "Promise", "Proxy",
-    "RangeError", "ReferenceError", "RegExp", "Set", "String", "Symbol",
-    "SyntaxError", "TypeError", "URIError", "WeakMap", "WeakSet",
+    "AggregateError", "Array", "ArrayBuffer", "AsyncDisposableStack", "BigInt",
+    "BigInt64Array", "BigUint64Array", "Boolean", "DataView", "Date",
+    "DisposableStack", "Error", "EvalError", "FinalizationRegistry",
+    "Float16Array", "Float32Array", "Float64Array", "Function", "Int8Array",
+    "Int16Array", "Int32Array", "Iterator", "Map", "Number", "Object", "Promise",
+    "Proxy", "RangeError", "ReferenceError", "RegExp", "Set", "SharedArrayBuffer",
+    "String", "SuppressedError", "Symbol", "SyntaxError", "TypeError",
+    "Uint8Array", "Uint8ClampedArray", "Uint16Array", "Uint32Array", "URIError",
+    "WeakMap", "WeakRef", "WeakSet",
     "Atomics", "JSON", "Math", "Reflect",
-    "Qt", "console", "print", "gc", "qsTr", "qsTranslate", "qsTrId",
-    "QT_TR_NOOP", "QT_TRANSLATE_NOOP", "QT_TRID_NOOP", "XMLHttpRequest",
+    "Qt", "qsTr", "qsTranslate", "qsTrId", "QT_TR_NOOP", "QT_TRANSLATE_NOOP",
+    "QT_TRID_NOOP", "gc", "print", "console", "XMLHttpRequest", "DOMException",
 })
 
 #: Grammar nodes that declare a QML object (``Type {}``, ``Behavior on x {}``).
@@ -468,7 +477,8 @@ def _call_edge(
         return None
     name = _text(callee.child_by_field_name("property"), source)
     receiver = callee.child_by_field_name("object")
-    if _type(receiver) == "identifier":
+    # The grammar gives ``undefined`` a node type of its own; it is a name of the global object.
+    if _type(receiver) in ("identifier", "undefined"):
         head = _text(receiver, source)
         if not any(head in level for level in site.levels):
             target = next((root.ids[head] for root in site.scope.components() if head in root.ids), None)
