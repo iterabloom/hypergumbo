@@ -410,5 +410,9 @@ def _by_file(
     # ``owner`` is looked up WHOLE: a namespace binding is keyed by the path
     # as the file writes it, one segment (``db``) or several (``crate.db``,
     # which the Rust analyzer records for a path it followed to a file).
-    bound_file = scope.namespace(owner)
-    return (declared(bound_file, head) if bound_file is not None else []), resolved_by.IMPORT
+    # Several files under one binding (Dart's imports sharing a prefix) are
+    # one namespace: what any of them declares, two declarations a tie.
+    found: list["Symbol"] = []
+    for bound_file in scope.namespaces(owner):
+        found += [c for c in declared(bound_file, head) if c not in found]
+    return found, resolved_by.IMPORT

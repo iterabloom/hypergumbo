@@ -1428,8 +1428,11 @@ def _dart_import_scope(
     for, left out of the library's parts.
 
     An import with no combinator: a wildcard on the file it names; ``show``:
-    the names it lists; ``as p``: a namespace binding (two imports under one
-    prefix: left out, the table holds one file per prefix); ``export``: a
+    the names it lists; ``as p``: a namespace binding, and the imports that
+    share a prefix one namespace group, the union of what they provide (a
+    name two of them provide as different declarations is a conflict: Dart
+    Language Specification, section "Imports", step one for prefixed
+    imports, and "Conflict Merging of Namespaces"); ``export``: a
     re-export of the names it lists, else of every name; each ``part``: a
     wildcard (its declarations are the library's). Left out: a ``dart:``
     library and a package no pubspec of the tree declares. READ WIDER THAN
@@ -1438,7 +1441,7 @@ def _dart_import_scope(
     (its default uri only).
     """
     scope = ImportScope(module_kind=MODULES_ARE_FILES)
-    prefixes: dict[str, set[str]] = {}
+    prefixes: dict[str, list[str]] = {}
     for directive in directives:
         if directive.uri is None or directive.kind not in ("import", "export", "part"):
             continue
@@ -1453,15 +1456,19 @@ def _dart_import_scope(
             if not directive.show:
                 scope.add_reexport_all(target)
         elif directive.prefix is not None:
-            prefixes.setdefault(directive.prefix, set()).add(target)
+            group = prefixes.setdefault(directive.prefix, [])
+            group += [target] if target not in group else []
         elif directive.show:
             for name in directive.show:
                 scope.add_named(target, name)
         else:
             scope.add_open_wildcard(target)
     for prefix, targets in prefixes.items():
-        if len(targets) == 1:
-            scope.add_namespace(min(targets), prefix)
+        for target in targets:
+            if len(targets) == 1:
+                scope.add_namespace(target, prefix)
+            else:
+                scope.add_namespace_group(target, prefix)
     return scope
 
 
@@ -1891,8 +1898,8 @@ class _DartCalls:
 
     def _imported_types(self, name: str, prefix: Optional[str]) -> list[Symbol]:
         if prefix is not None:
-            module = self.scope.namespace(prefix)
-            asked = [(module, name)] if module is not None else []
+            # Every file of the prefix (one namespace when imports share it).
+            asked = [(module, name) for module in self.scope.namespaces(prefix)]
         else:
             bound = self.scope.named(name)
             asked = ([(bound.module, bound.name)] if bound is not None
@@ -1987,7 +1994,7 @@ class _DartCalls:
         if self.own(head, text)[0]:
             return ("value", self.field_type(head, text))
         decls = self.library_decls(text)
-        if self.scope.namespace(text) is not None or any(d.kind in _DART_TYPE_KINDS for d in decls) or (
+        if self.scope.namespaces(text) or any(d.kind in _DART_TYPE_KINDS for d in decls) or (
                 not decls and self.imported_types(text)):
             return ("qualifier", text)
         values = [d.type for d in decls if d.kind == "value"]

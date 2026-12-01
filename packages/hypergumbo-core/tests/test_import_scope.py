@@ -163,3 +163,19 @@ def test_an_explicit_binding_can_be_read_on_its_own() -> None:
     scope.add_namespace("MyApp.Util", "U")
     assert scope.named("H") == CanonicalName("MyApp.Util", "Helper")
     assert scope.named("U") is None
+
+
+def test_a_namespace_group_names_every_module_of_one_prefix() -> None:
+    """Dart: two imports under one prefix make ONE namespace, the union of
+    what both provide. ``namespaces`` lists the modules; ``namespace`` answers
+    only for a prefix that names one module, so a reader that knows no
+    groups binds nothing through it."""
+    group = ImportScope()
+    for module in ("a.dart", "b.dart", "a.dart"):
+        group.add_namespace_group(module, "p")
+    assert group.namespaces("p") == ("a.dart", "b.dart")
+    assert group.namespace("p") is None
+    single = ImportScope()
+    single.add_namespace("a.dart", "p")
+    assert single.namespaces("p") == ("a.dart",)
+    assert single.namespaces("q") == ()

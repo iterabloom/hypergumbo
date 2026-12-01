@@ -176,6 +176,7 @@ class ImportScope:
     _wildcards: list[str] = field(default_factory=list)
     _reexports: dict[str, CanonicalName] = field(default_factory=dict)
     _reexport_alls: list[str] = field(default_factory=list)
+    _namespace_groups: dict[str, list[str]] = field(default_factory=dict)
 
     def add_named(
         self, module: str, name: str, alias: Optional[str] = None
@@ -205,6 +206,31 @@ class ImportScope:
             alias: The local namespace alias.
         """
         self._modules[alias] = module
+
+    def add_namespace_group(self, module: str, alias: str) -> None:
+        """Bind ``alias`` to ``module`` together with every other module
+        bound to it this way: one namespace that is the union of what the
+        modules provide.
+
+        Covers Dart's imports that share a prefix (``import 'a.dart' as p;
+        import 'b.dart' as p;``), which the language merges into one
+        namespace, a name two of them provide as different declarations
+        being a conflict (Dart Language Specification, "Imports", step one
+        for prefixed imports; "Conflict Merging of Namespaces"). Read with
+        :py:meth:`namespaces`; :py:meth:`namespace` does not answer for such
+        an alias, so a reader that knows no groups binds nothing through it.
+        """
+        modules = self._namespace_groups.setdefault(alias, [])
+        if module not in modules:
+            modules.append(module)
+
+    def namespaces(self, alias: str) -> tuple[str, ...]:
+        """Every module ``alias`` names: its one namespace binding, or the
+        modules of its group (:py:meth:`add_namespace_group`); none when it
+        is no alias."""
+        if alias in self._modules:
+            return (self._modules[alias],)
+        return tuple(self._namespace_groups.get(alias, ()))
 
     def add_wildcard(self, module: str, exports: Iterable[str]) -> None:
         """Bind every known export of a module under its bare name.

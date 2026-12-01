@@ -1686,9 +1686,11 @@ def _asked_through_a_qualifier(
     """
     parts = qualifier.split(".")
     for bound in range(len(parts), 0, -1):
-        module = scope.namespace(".".join(parts[:bound]))
-        if module is not None:
-            return [(module, ".".join([*parts[bound:], callee]))]
+        modules = scope.namespaces(".".join(parts[:bound]))
+        if modules:
+            # Several files under one binding (Dart's imports sharing a
+            # prefix) are asked each; two that declare the name are a tie.
+            return [(module, ".".join([*parts[bound:], callee])) for module in modules]
     return [(module, f"{qualifier}.{callee}") for module in scope.wildcard_modules]
 
 

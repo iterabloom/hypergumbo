@@ -1806,3 +1806,29 @@ def test_a_cpp_bare_call_does_not_meet_the_statics_of_c_files() -> None:
                             import_scopes={"lib/common/mem.h": ImportScope()})
         (edge,) = link_inherited_calls(ctx).edges
         assert edge.dst == own.id
+
+
+def test_a_function_through_a_namespace_group_is_bound_unless_two_files_declare_it() -> None:
+    """Dart: ``import 'a.dart' as p; import 'b.dart' as p;`` merge into one
+    namespace. ``p.only()`` is the one file's function; ``p.both()``, which
+    each file declares, is a conflict (Dart Language Specification,
+    "Conflict Merging of Namespaces"): unresolved."""
+    from hypergumbo_core.import_scope import MODULES_ARE_FILES
+
+    def fn(name: str, path: str) -> Symbol:
+        return Symbol(id=f"dart:{path}:1-1:{name}:function", name=name, kind="function",
+                      language="dart", path=path, span=Span(1, 1, 0, 0))
+
+    caller = Symbol(id="dart:lib/main.dart:1-3:run:function", name="run", kind="function",
+                    language="dart", path="lib/main.dart", span=Span(1, 3, 0, 0))
+    table = ImportScope(module_kind=MODULES_ARE_FILES)
+    table.add_namespace_group("lib/a.dart", "p")
+    table.add_namespace_group("lib/b.dart", "p")
+    symbols = [caller, fn("only", "lib/b.dart"), fn("both", "lib/a.dart"), fn("both", "lib/b.dart")]
+    stubs = [make_unresolved_edge("dart", caller.id, name, line, "t", "t", qualifier="p",
+                                  call_construct="function")
+             for line, name in ((2, "only"), (3, "both"))]
+    result = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=symbols, edges=stubs, import_scopes={"lib/main.dart": table}))
+    assert [(e.dst, e.resolved_by) for e in result.edges] == [
+        ("dart:lib/b.dart:1-1:only:function", "import")]
