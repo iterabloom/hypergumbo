@@ -1,0 +1,21 @@
+- op: create  # 4280
+  at: '2026-12-01T04:43:03Z'  # 4280
+  by: agent  # 4280
+  actor: jgstern_agent  # 4280
+  clock: 1  # 4280
+  nonce: '4280'  # 4280
+  data:  # 4280
+    kind: work_item  # 4280
+    title: "test_java.py: three tests assert nothing about what they are named for (native methods, constructor reference, method reference), and two assertion messages name a guard that is gone"  # 4280
+    status: todo_hard  # 4280
+    priority: 3  # 4280
+    parent:  # 4280
+    tags:  # 4280
+    - java  # 4280
+    - archaeology_round3  # 4280
+    isbefore: []  # 4280
+    duplicate_of: []  # 4280
+    not_duplicate_of: []  # 4280
+    pr_ref:  # 4280
+    description: "Found by archaeology round 3 (reviewer group G07). Confirmed by reading on dev 9f176cd29. All in packages/hypergumbo-lang-mainstream/tests/test_java.py.\n\n1. `test_detects_native_methods` (~:774): builds a class with two `native` methods, computes `native_methods`, and asserts nothing about it (only `result.run is not None`). The analyzer does detect native methods; nothing pins it.\n2. `test_constructor_reference` (~:3696): its docstring says `StringBuilder::new` is an `instantiates` edge; the only assertion is `assert result.symbols`. The edge exists and nothing pins it.\n3. `test_method_reference_no_enclosing_method` (~:3757): the fixture contains no `::` reference; `assert len(ref_edges) == 0` cannot fail.\n4. Assertion messages around :4146 and :4210 name a `_is_import_class_mismatch` guard \"Case 2/3\" that is no longer on those paths (a prose pass may not edit assertion messages).\n\nAcceptance: each test asserts the thing its name says (and would go red if the analyzer stopped doing it), and the two messages describe the code as it is."  # 4280
+    fields: {}  # 4280

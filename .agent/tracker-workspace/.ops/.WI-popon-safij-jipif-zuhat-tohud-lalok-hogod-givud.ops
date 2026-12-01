@@ -1,0 +1,20 @@
+- op: create  # f00a
+  at: '2026-12-01T04:43:30Z'  # f00a
+  by: agent  # f00a
+  actor: jgstern_agent  # f00a
+  clock: 1  # f00a
+  nonce: f00a  # f00a
+  data:  # f00a
+    kind: work_item  # f00a
+    title: "sketch.py: no-cover pragmas on the config per-file allocation pass exclude lines that test_sketch_config_semantic_blocks.py runs"  # f00a
+    status: todo_hard  # f00a
+    priority: 3  # f00a
+    parent:  # f00a
+    tags:  # f00a
+    - archaeology_round3  # f00a
+    isbefore: []  # f00a
+    duplicate_of: []  # f00a
+    not_duplicate_of: []  # f00a
+    pr_ref:  # f00a
+    description: "Found by archaeology round 3 (reviewer group G02). Confirmed by reading on dev 9f176cd29.\n\npackages/hypergumbo-core/src/hypergumbo_core/sketch.py ~:2428-2495: the per-file allocation pass of `_extract_config_info` marks its lines `# pragma: no cover - embedding output only`, with a NOTE that the path is never reached without sentence-transformers. packages/hypergumbo-core/tests/test_sketch_config_semantic_blocks.py monkeypatches `sketch._embedding_extraction_available` and `sketch._extract_config_hybrid` (:98-99) and runs exactly this pass in every environment. The pragmas therefore exclude from the 100% gate lines that tests execute: a line of that pass could lose its test and the gate would not see it.\n\nAcceptance: the pragmas come off the lines the test runs and the coverage gate stays green, or the remaining pragma'd lines are shown to be unreachable by that test."  # f00a
+    fields: {}  # f00a

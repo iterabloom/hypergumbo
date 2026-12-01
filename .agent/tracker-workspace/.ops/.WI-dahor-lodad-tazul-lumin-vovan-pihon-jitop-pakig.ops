@@ -21,3 +21,10 @@
     pr_ref:  # 6895
     description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. .agent/hooks/_shared/stop_logic.sh ~91-94: `tracker count-todos ... || { echo ERROR >&2; exit 1; }`, sourced by .agent/hooks/claude-code/stop.sh (set -e). Claude Code blocks a stop only on exit 2 or a JSON decision=block; another non-zero exit is reported as a non-blocking error. So the intended fail-closed path fails open under Claude Code. Not run live (needs a session with a broken tracker); other vendors' adapters not checked. Governance files: a fix needs human approval. r13, v13, orchestrator read of the scripts."  # 6895
     fields: {}  # 6895
+- op: discuss  # cb98
+  at: '2026-11-30T22:25:10Z'  # cb98
+  by: agent  # cb98
+  actor: jgstern_agent  # cb98
+  clock: 2  # cb98
+  nonce: cb98  # cb98
+  message: "Owner approval 2026-11-30 (verbatim): \"approved for auto-pr without --gov.\" The owner also said not to set this item to needs_human_review. Scope of the approved fix: the stop hook fail-closed path (.agent/hooks/_shared/stop_logic.sh, tracker count-todos failure) must actually block the stop under Claude Code: exit 2 or a JSON decision=block, not exit 1. Check each other vendor adapter (Codex, Cursor, Gemini) against its own hook exit-code contract in the same PR. Not started yet: the owner said not to begin work at the time of approval."  # cb98

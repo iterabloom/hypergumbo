@@ -36,3 +36,10 @@
   nonce: 09b9  # 09b9
   set:  # 09b9
     priority: 2  # 09b9
+- op: discuss  # f07e
+  at: '2026-12-01T03:00:28Z'  # f07e
+  by: agent  # f07e
+  actor: jgstern_agent  # f07e
+  clock: 4  # f07e
+  nonce: f07e  # f07e
+  message: "A Dart repository with application code is now local, cloned on the owner's instruction (2026-12-01): dart-lang/pub at ~/whole_bunch_of_repos/dart-pub, shallow clone at fe19066 (2026-11-04). 547 .dart files: 138 under lib/ and bin/ (36,559 lines), 402 under test/. This answers the first NOT CHECKED line of the description, and the sentence \"nothing local would measure it\" under WHY THE ROLLOUT LEFT IT no longer holds.\n\nBaseline at dev ab5148c87 (one run of hypergumbo run, 16 s; nothing judged): 1,687 Dart functions and methods, 473 of them with at least one outgoing calls edge (28%). Resolved calls from Dart callers: 519 = 415 marked name, 95 own_type, 9 receiver_type. Unresolved calls: 191. instantiates: 3, all marked name. Of the 415 by-name binds, 326 reach another file and 25 are on a short name more than one callable holds (message 6, chmod 6, _saveCredentials 4, _error 4).\n\nSo this tree exercises the by-name route (sherpa-onnx gave 9 such edges) and gives the adapter a before/after. NOT DONE: a count of call sites in the source, so how many calls are dropped on this tree is not known; no edge was read against the source.\n\nMap and counts: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/dart_baseline/. Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, step 4b (the owner agreed on 2026-12-01 that this item is fixed, with the adapters of that step)."  # f07e

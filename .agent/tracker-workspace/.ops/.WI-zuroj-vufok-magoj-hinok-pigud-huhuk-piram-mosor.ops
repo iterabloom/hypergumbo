@@ -27,3 +27,10 @@
   clock: 2  # 144f
   nonce: 144f  # 144f
   message: "2026-11-07 docstring audit (dev 4f2feb451b): rank_files still skips the generated and file_kind dampeners (ranking.py:1328-1337); 100 importers of a.py's file pseudo-symbol give rank_files [('a.py', 0.2), ...] while rank_symbols gives that symbol 0. sketch.py:6826 orders source files with rank_files. r15 (reproduced), v05 (read)."  # 144f
+- op: discuss  # 0632
+  at: '2026-12-01T04:44:14Z'  # 0632
+  by: agent  # 0632
+  actor: jgstern_agent  # 0632
+  clock: 3  # 0632
+  nonce: '0632'  # 0632
+  message: "Archaeology round 3 (reviewer group G16) re-found item 3's tiered half. Repro on dev 9f176cd29: an entry list of [main (confidence 0.95), then 200 routes (1.0)], each route calling one helper, main calling three; `format_tiered_behavior_map(..., target_tokens=4000)` returns 25 nodes with 13 routes and NO main, because compact.py ~:1940-1955 re-sorts the force-included entrypoints by (-confidence, symbol_id) before capping. The compact path takes the entry list's order (its docstring calls a confidence sort wrong), so item 3's compact half is done and the tiered half is not. Script: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/repros/compact_tiered.py (line \"F1\"). Priority left as it is."  # 0632

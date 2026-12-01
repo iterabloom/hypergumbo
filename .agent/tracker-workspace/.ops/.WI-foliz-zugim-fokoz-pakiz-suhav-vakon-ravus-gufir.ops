@@ -19,3 +19,19 @@
     pr_ref:  # 8b7b
     description: "STATEMENT\ndead-code-maybe does not list a function as a candidate when the only reason is that a call to it, or to something that reaches it, is an unresolved call of the map.\n\nWHAT HAPPENS NOW (dev c2585a3f0; cli.py cmd_dead_code_maybe)\nThe walk follows edges src to dst from the seeds. An unresolved call's dst is a placeholder, so for reachability an unresolved call is no call. ADR-0064 turned guessed binds into unresolved calls (unresolved beats a guess); each such call that was the last recorded way into a function turns that function, and what only it reaches, into a candidate.\n\nMEASURED (2026-11-29; 51 repositories; today's command on the maps from the start and from the end of ADR-0064; ~/hypergumbo_lab_notebook/downstream_11292026/diff.md)\n864 functions are candidates at the end and were not at the start (zstd 360, binaryen 116, rocksdb db/ 66, rust diesel 46, sherpa-onnx csrc 39, libzmq 34, nest 32, swift-nio 31, ...); 2,833 went the other way. Of 16 of the 864 sampled (at most 6 per repository) and judged blind from source, ALL 16 are live. Of 44 sampled that went the other way, 40 are live: the command is better on balance (40 of 60 differing answers right at the end), and every sampled new candidate is false.\n\nWHAT THE 16 LOST (read from the maps, not judged; cause_dead.txt)\n5 lost a right call edge to the function itself: 4 on zstd are WI-motop's (C calls into a function a header or another file defines, bound until batch 5g by the Lua FFI linker), 1 a C++ call of an overloaded method (sherpa-onnx kokoro-multi-lang-lexicon.cc InitLexicon, own_type at the start). 1 is a refused tie between platform variants of one function in one file (swift-nio atomics.swift sys_sched_yield under #if). 2 were held at the start by a guessed edge and are live as public interface or through a generic call (diesel PooledConnection.set_instrumentation, reqwest Url.as_str). 1 is mixed (workadventure MatrixChatThread.destroy). 7 have the same incoming call edges at the start and at the end: what they lost is further up the chain and was NOT traced.\n\nDIRECTIONS (not designed)\nAn unresolved call keeps its callee name and its facts: a function whose name an unresolved call of a reachable caller carries could be withheld the way no_call_evidence_withheld is, and listed apart. The hazard is the old one: a common name (get, close) would withhold everything of that name; the stub's facts (receiver, qualifier, argument count) narrow it.\n\nNOT CHECKED\nThe 848 new candidates not sampled. Which of the 2,833 dropped candidates were dropped for a wrong reason (4 of 44 sampled were dead or test-only). test-coverage, which walks a different edge set (WI-mofaz, WI-badom)."  # 8b7b
     fields: {}  # 8b7b
+- op: update  # 88da
+  at: '2026-12-01T04:47:15Z'  # 88da
+  by: agent  # 88da
+  actor: jgstern_agent  # 88da
+  clock: 2  # 88da
+  nonce: 88da  # 88da
+  set: {}  # 88da
+  add:  # 88da
+    isbefore: [WI-gizon-roril-bozol-gakov-dagiv-jujaf-hapol-dukot]  # 88da
+- op: discuss  # 4363
+  at: '2026-12-01T04:47:30Z'  # 4363
+  by: agent  # 4363
+  actor: jgstern_agent  # 4363
+  clock: 3  # 4363
+  nonce: '4363'  # 4363
+  message: "Call-graph plan 1 (owner ruled D1-D4 on 2026-12-01) takes this item first, as step 1 of PR A: the registry change (WI-gizon) refuses more by-name binds, and each refusal would otherwise become a false dead-code candidate. Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, sections 5 and 6."  # 4363

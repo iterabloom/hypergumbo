@@ -1,0 +1,22 @@
+- op: create  # faf8
+  at: '2026-12-01T04:43:43Z'  # faf8
+  by: agent  # faf8
+  actor: jgstern_agent  # faf8
+  clock: 1  # faf8
+  nonce: faf8  # faf8
+  data:  # faf8
+    kind: work_item  # faf8
+    title: "archaeology playbook: the re-pin cannot be its own commit (the commit hook refuses prose with citations off); three more notes from the first run"  # faf8
+    status: todo_hard  # faf8
+    priority: 4  # faf8
+    parent:  # faf8
+    tags:  # faf8
+    - playbook  # faf8
+    - dev_tooling  # faf8
+    - archaeology_round3  # faf8
+    isbefore: []  # faf8
+    duplicate_of: []  # faf8
+    not_duplicate_of: []  # faf8
+    pr_ref:  # faf8
+    description: "Found while running the playbook for the first time (archaeology round 3, PR #2489).\n\n.agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md, Phase 5 step 3, says to re-pin line citations with scripts/repin-line-citations \"as its own commit\". The pre-commit hook's \"Line citations\" check refuses a commit while any citation is off its anchor, so the prose commit cannot land first: the re-pin has to be staged in the same commit as the prose (observed: commit rc=1 with 7 citations off, then rc=0 once module_key_axis.py and signature_axis.py were re-pinned and staged with it).\n\nAlso worth a sentence each in the playbook, from the same round:\n- The 20-sub-agent concurrency limit: a round of more than 20 groups starts the rest as earlier ones finish.\n- Unchanged-since-last-round files that a round commit edited can be skipped (39 of 176 here); the check is `git diff --name-only <last round's commit> HEAD` plus `git show --name-only` of the round commits.\n- A reviewer's finding can be wrong (one of 27 here: a test said to have no comment in its fixture has two), which Phase 8 step 1 already guards.\n\nThe playbook file is under .agent/: editing it needs the owner's approval before the PR."  # faf8
+    fields: {}  # faf8

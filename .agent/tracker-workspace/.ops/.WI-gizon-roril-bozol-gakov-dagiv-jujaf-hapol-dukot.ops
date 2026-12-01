@@ -1,0 +1,22 @@
+- op: create  # 5850
+  at: '2026-12-01T04:46:47Z'  # 5850
+  by: agent  # 5850
+  actor: jgstern_agent  # 5850
+  clock: 1  # 5850
+  nonce: '5850'  # 5850
+  data:  # 5850
+    kind: work_item  # 5850
+    title: "core: the default symbol registry keeps one declaration per name (last writer wins), so a by-name bind with several holders is a hidden guess at confidence 1.0"  # 5850
+    status: todo_hard  # 5850
+    priority: 2  # 5850
+    parent:  # 5850
+    tags:  # 5850
+    - shared_call_resolution  # 5850
+    - call_resolution  # 5850
+    - call_graph_plan1  # 5850
+    isbefore: []  # 5850
+    duplicate_of: []  # 5850
+    not_duplicate_of: []  # 5850
+    pr_ref:  # 5850
+    description: "The default symbol registry keeps one declaration per name: `AnalyzerBase.register_symbol` does `global_symbols[symbol.name] = symbol`, so a second declaration of a name overwrites the first, and the lookup then finds one exact match at confidence 1.0. `symbol_resolution.py` already refuses a tie it can see (WI-jomik), so the by-name guess that ADR-0064 rules out (\"unresolved beats a guess\") is made here, at registration, where the lookup cannot see it.\n\nReach, counted by grep over the 44 analyzers not yet on the shared pass (grep level, not run): about 25 call the shared lookup; 17 override register_symbol, so a base-class change reaches them only partly; only 2 (Bash, PowerShell) pass `caller_path`, the argument the own-file rescue needs; 10 pass an import hint.\n\nOwner ruling D1: change it everywhere in one change, not language by language. The work (plan step 3):\n- the default registry keeps every holder of a name (`ListNameResolver`, used by Go, Java, C#, PHP, is that shape already);\n- one fixed order of evidence: the caller's own file, an import, a single holder, else unresolved with the candidates kept;\n- the borrowed rules inside the shared lookup become named steps with their own mark, and the first-match fallback goes (WI-rovol);\n- a per-language \"same declaration\" hook where several declarations are one thing (overloads, declare + define, `#if` variants).\n\nMeasure before and after on the languages with local repositories (Haskell, Elm, D, Jsonnet, Zig, Starlark, Nix); fixture only for the rest, said so in the PR. Moved edges go to a blind judge with bars written first.\n\nMust come after WI-foliz: until dead-code stops reading an unresolved call as no call, every refused guess becomes a false dead-code candidate. Per-analyzer probe lists: WI-bujih-nogoj (lang-common), WI-giroz-tisav (lang-extended1).\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 5850
+    fields: {}  # 5850

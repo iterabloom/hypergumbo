@@ -1,0 +1,24 @@
+- op: create  # 9b47
+  at: '2026-12-01T04:42:56Z'  # 9b47
+  by: agent  # 9b47
+  actor: jgstern_agent  # 9b47
+  clock: 1  # 9b47
+  nonce: 9b47  # 9b47
+  data:  # 9b47
+    kind: invariant  # 9b47
+    title: "java: test_java.py's wrong-bind negatives run analyze_java alone, which binds nothing since ADR-0064, so they cannot fail"  # 9b47
+    status: violated  # 9b47
+    priority: 3  # 9b47
+    parent:  # 9b47
+    tags:  # 9b47
+    - java  # 9b47
+    - shared_call_resolution  # 9b47
+    - archaeology_round3  # 9b47
+    isbefore: []  # 9b47
+    duplicate_of: []  # 9b47
+    not_duplicate_of: []  # 9b47
+    pr_ref:  # 9b47
+    description: "Found by archaeology round 3 (reviewer group G07; PR #2489 merged the prose only). Confirmed on dev 9f176cd29.\n\npackages/hypergumbo-lang-mainstream/tests/test_java.py holds negative tests that assert \"no edge from the caller to the WRONG class\" after calling `analyze_java` alone: around :3789 (TestClassNameCollision), :3943, :3992, :4098, :4156, :4228 and TestJavaTestSymbolPreference (:4804). Since ADR-0064 the Java analyzer binds a call only to the enclosing type's own member; every other call or `new` goes out unresolved and the `inherited_calls` linker binds it. So these assertions hold whatever the shared pass does: the tests cannot fail on the defect they name. None asserts first that the call edge exists.\n\nRepro (analyzer alone, the POSITIVE case, where a bind would be right): Config.java = `package com.example.config; public class Config { public static class Logger { public void log(String msg) {} } }`, App.java in the same package = `Config.Logger l = new Config.Logger(); l.log(\"x\");`. Observed: 1 `instantiates` and 1 `calls` edge, both to unbound stand-ins. Script and output: ~/hypergumbo_lab_notebook/archaeology_round3_12012026/repros/java_and_elixir.py, output_44c401f46.txt.\n\nThe shapes themselves ARE guarded through the whole pipeline in tests/test_java_call_facts.py (`test_end_to_end_a_typed_receiver_reaches_the_imported_class_not_a_namesake`, `test_end_to_end_new_reaches_the_imported_and_the_same_package_type`), which is why this is P3 and not higher. Not checked: whether each of the seven shapes has an end-to-end twin there.\n\nAcceptance: each of these tests either runs the pass that binds (and asserts reach first: the edge exists), or is deleted as covered by a named end-to-end test. Related: call-graph plan 1, step 2 (a fixture for every call-emitting analyzer through the shared pass)."  # 9b47
+    fields:  # 9b47
+      statement: "A test asserting that a call is not bound to a wrong target runs the pass that binds calls, and first asserts that the call edge exists"  # 9b47
+      root_cause: "The tests predate ADR-0064: the analyzer stopped binding these calls and the negatives were kept unchanged"  # 9b47
