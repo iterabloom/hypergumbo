@@ -1,0 +1,29 @@
+Original commit body from 4312e351753f00b60ce0b44e02ed219a91539f02:
+
+Call-graph completeness, plan 1, PR A: stop the guessing.
+
+Owner rulings D1-D4 (2026-12-01). ADR-0064 is now Accepted. No node id or stable id moves (measured: 0 changed on 51 repositories), so no bump.
+
+## What changes
+
+1. **dead-code-maybe no longer reads an unresolved call as no call.** A function reachable only through a call hypergumbo could not resolve is listed apart (`unresolved_call_withheld`), not as dead. Schema 0.4.0 -> 0.5.0 (an addition).
+2. **Three gates before any edge moves.**
+   - Name fixtures in three packages: one small program per call-emitting analyzer (49 of 56 outside the class fixture), a decoy holder of every callee, both file orders, a third holder. A cell that follows file order is a guess and names its item.
+   - A shrink-only pin of the places each source file binds a call by run-wide name (`.ci/by-name-bind-sites.json`), wired as a test.
+   - A validator check: a resolved call edge with no resolution mark is an error in `validation_report`. The 20 linker sites no test pinned now each have a test that goes red when the mark is dropped.
+3. **The symbol registry keeps every holder of a name.** A name several declarations hold is a tie, settled in one order: an import hint that names one holder, else the one holder in the caller's own file, else unresolved with the candidates kept. A qualifier the call site writes is never overruled by the caller's own file. Several hint matches choose none. Analyzers that dropped a call their lookup could not answer now keep a refused tie as an unresolved edge.
+4. **Twelve analyzers with private name tables follow the same rule:** Matlab, Racket, Scheme, Starlark, Fennel, Janet, Gleam, V, Odin, Luau, Circom, Solidity. Haskell, Gleam, Solidity and Starlark read their imports as the hint.
+
+## Measured
+
+51 repositories, before (71cff1aa2) and after (the tip before this text):
+- 737 resolved calls became unresolved. 148 moved to another target, 38 of them partial refusals. 20 calls became resolved. 432 new unresolved edges, most of them Rust calls inside macros. 10 edges folded. No node id or stable id moved. Unmarked resolved call edges: 0 before and after.
+- Blind judge, bars written before each sample:
+  - The binds now refused were right in 14 of 42. D's overloads account for most of the right ones; an argument-count step for D is filed as a follow-up.
+  - Of the calls that moved to another target, the new target is right in 26 of 26 and the old one was right in 0 of 26.
+- dead-code-maybe candidates: 41,226 -> 41,073.
+- Of the twelve private-table languages, only Solidity (4,541 calls) and Starlark (106 calls) have code in the 51 repositories, and neither moved. The other ten are measured by the fixtures alone.
+
+Gates: full suite 46,786 passed; check-package-coverage --serial, all packages 100%; typed self-map: test-only reachability and self-tree validation within baselines.
+
+Addresses WI-foliz, WI-pahig, WI-tavir, WI-pitok, WI-gizon, WI-rovol, WI-kanak.
