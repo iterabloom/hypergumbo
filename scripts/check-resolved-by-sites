@@ -7,7 +7,7 @@ why is documented there.
 
     scripts/check-resolved-by-sites                    # gate: exit 1 on an unmarked site or a moved pin
     scripts/check-resolved-by-sites --list [SUBSTR]    # unmarked sites, optionally of matching files
-    scripts/check-resolved-by-sites --update-baseline  # lower the old-spelling pins (shrink only)
+    scripts/check-resolved-by-sites --update-baseline  # lower the old-spelling and by-name pins (shrink only)
 """
 
 from __future__ import annotations
@@ -18,9 +18,12 @@ from pathlib import Path
 
 from hypergumbo_core.resolved_by_sites import (
     BASELINE_PATH,
+    NAME_SITES_BASELINE_PATH,
     baseline_document,
     compare_to_baseline,
     load_baseline,
+    name_sites_document,
+    scan_name_sites,
     scan_tree,
 )
 
@@ -41,25 +44,35 @@ def main(argv: list[str] | None = None) -> int:
             print(site.render())
         print(f"{len(shown)} unmarked site(s)")
         return 0
+    by_name = scan_name_sites(root)
     grown, shrunk = compare_to_baseline(current, load_baseline(root))
+    name_grown, name_shrunk = compare_to_baseline(
+        by_name, load_baseline(root, NAME_SITES_BASELINE_PATH))
     if args.update_baseline:
-        if grown and (root / BASELINE_PATH).exists():
+        refused = (grown if (root / BASELINE_PATH).exists() else []) + (
+            name_grown if (root / NAME_SITES_BASELINE_PATH).exists() else [])
+        if refused:
             print("refusing to raise a shrink-only pin:", file=sys.stderr)
-            for line in grown:
+            for line in refused:
                 print("  " + line, file=sys.stderr)
             return 1
         (root / BASELINE_PATH).write_text(baseline_document(current), encoding="utf-8")
-        print(f"pins rewritten for {len(current)} file(s)")
+        (root / NAME_SITES_BASELINE_PATH).write_text(
+            name_sites_document(by_name), encoding="utf-8")
+        print(f"pins rewritten for {len(current)} + {len(by_name)} file(s)")
         return 0
     for site in unmarked:
         print("UNMARKED " + site.render())
     for line in grown:
         print("GREW     " + line + "  (an old spelling gained a producer: read docs/audits/0030)")
-    for line in shrunk:
+    for line in name_grown:
+        print("GREW     " + line + "  (a bind by run-wide name was added: ADR-0064)")
+    for line in shrunk + name_shrunk:
         print("SHRANK   " + line + "  (lower the pin: --update-baseline)")
-    if unmarked or grown or shrunk:
+    if unmarked or grown or shrunk or name_grown or name_shrunk:
         return 1
-    print("resolved_by: every call-family creation site is marked; old-spelling pins hold")
+    print("resolved_by: every call-family creation site is marked; "
+          "old-spelling and by-name pins hold")
     return 0
 
 
