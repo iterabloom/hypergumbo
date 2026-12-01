@@ -372,7 +372,7 @@ class TestSolidityEdgeCases:
 
         edges, aliases = _extract_edges_from_tree(
             tree, source, str(temp_repo / "Empty.sol"),
-            {}, {}, "test-run-id", resolver,
+            {}, "test-run-id", resolver,
         )
 
         assert edges == []

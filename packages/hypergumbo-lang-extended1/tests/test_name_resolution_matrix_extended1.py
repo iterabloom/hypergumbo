@@ -83,7 +83,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "odin": ("unresolved", "right", "unresolved"),
     "pascal": ("unresolved", "right", "unresolved"),
     "pony": ("right", "right", "unresolved"),
-    "solidity": (ORDER, "right", "picked"),
+    "solidity": ("right", "right", "unresolved"),
     "tcl": ("unresolved", "right", "unresolved"),
     "v_lang": ("unresolved", "right", "unresolved"),
     "verilog": ("right", "right", "no_edge"),
@@ -110,7 +110,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "odin": ("-", "same_file", "-"),
     "pascal": ("-", "same_module", "-"),
     "pony": ("qualified", "own_type", "-"),
-    "solidity": ("name", "same_file", "name"),
+    "solidity": ("import", "same_file", "-"),
     "tcl": ("-", "same_module", "-"),
     "v_lang": ("-", "same_file", "-"),
     "verilog": ("import", "lexical_scope", "-"),
@@ -121,10 +121,7 @@ MARKS: dict[str, tuple[str, ...]] = {
 THIRD: dict[tuple[str, str], str] = {}
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
-GUESSES: dict[tuple[str, str], str] = {
-    ("solidity", "import"): "WI-giroz",
-    ("solidity", "bare"): "WI-giroz",
-}
+GUESSES: dict[tuple[str, str], str] = {}
 
 #: Declarations the analyzer gives no symbol: language -> ``{"<name>:<right|decoy>"}``.
 NO_SYMBOL: dict[str, set[str]] = {}
