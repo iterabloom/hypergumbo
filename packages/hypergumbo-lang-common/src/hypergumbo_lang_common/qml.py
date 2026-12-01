@@ -45,18 +45,23 @@ elements of one type without ids tie (the per-file split pass numbers them).
 Calls (WI-pinaj)
 ----------------
 What a name in QML's JavaScript means is the "Scope and Naming Resolution"
-page of the Qt documentation (qtqml-documents-scope): a JavaScript local
-first, then the scope object (the object the binding or function is written
-in), then the component scope (the ids of the component and its root
-object's members), then the JavaScript global object. The reader follows
-that order and binds only inside the caller's own file:
+page of the Qt documentation (qtqml-documents-scope). The page gives no
+single numbered order; what it does rank: the JavaScript scope (locals,
+parameters, inner functions) before everything ("JavaScript Scope"); ids
+before "other property names (except for those in the JavaScript Scope)",
+the scope object's included ("Component Scope"). It names the scope object's
+properties ("Binding Scope Object") and the root object's ("Component
+Scope") as both visible and does not order the two, so a name both declare
+is unresolved here rather than a pick. The reader binds only inside the
+caller's own file:
 
 - A bare call ``f()``: the functions declared in the enclosing JavaScript
-  blocks, a parameter or local of that name (a value: unresolved), then a
-  function or signal declared directly in the scope object, then one of the
-  component's root object. Bound: ``resolved_by="lexical_scope"``. An inline
-  ``component Name: Type {}`` is a component of its own: its root and ids
-  are its own.
+  blocks, a parameter or local of that name (a value: unresolved), then an
+  id of the component of that name (an object: unresolved), then a function
+  or signal declared directly in the scope object or the component's root
+  object, exactly one of them. Bound: ``resolved_by="lexical_scope"``. An
+  inline ``component Name: Type {}`` is a component of its own: its root
+  and ids are its own.
 - ``id.f()`` where ``id`` is an id of the component: a function or signal
   declared in that object. Bound: ``resolved_by="receiver_type"`` (the id
   names the object; the member is looked up on it). When the object does not
@@ -429,9 +434,12 @@ def _call_edge(
         for level in site.levels:
             if name in level:
                 return bind(level[name], name, resolved_by.LEXICAL_SCOPE, method=False)
-        for holder in (site.scope, site.scope.root):
-            if name in holder.members:
-                return bind(holder.members[name], name, resolved_by.LEXICAL_SCOPE, method=False)
+        if name in site.scope.root.ids:
+            return stub(name, method=False)  # the name is an object (ids come first)
+        holders = {site.scope, site.scope.root}
+        found = [decl for holder in holders for decl in holder.members.get(name, ())]
+        if found:
+            return bind(found, name, resolved_by.LEXICAL_SCOPE, method=False)
         return None if name in _LIBRARY_NAMES else stub(name, method=False)
     if callee is None or callee.type != "member_expression":
         return None
