@@ -32,10 +32,12 @@ reaches another template's signal, and then only B's. tree-sitter-circom
 binds ``<==`` tighter than ``.`` and ``[...]`` (``y <== c.out`` parses as
 ``(y <== c).out``), so a constraint is read from the leaves of its whole
 expression. A template or function name resolves to the referring file's
-definition, then the nearest one its includes reach, then the only one in
-the repository; with several and none visible, the last registered, at the
-``NameResolver`` ambiguity confidence. An include resolves next to the
-including file, else by path suffix, and its edge targets that file's node.
+definition, then the one definition its includes reach, then the only one in
+the repository. Several the includes reach, or several in the repository
+and none visible, is a refused tie (ADR-0064: an unresolved call beats a
+guess): an unresolved call edge, never a pick among them. A name nothing
+declares emits no call edge. An include resolves next to the including
+file, else by path suffix, and its edge targets that file's node.
 
 Why This Design
 ---------------
@@ -46,7 +48,6 @@ Why This Design
 """
 from __future__ import annotations
 
-import math
 import posixpath
 import warnings
 from collections import deque
@@ -66,6 +67,7 @@ from hypergumbo_core.analyze.base import (
     make_file_id,
     make_module_import_dst,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
     distinguish_same_line_ids,
 )
@@ -346,13 +348,15 @@ class _CircomScope:
       signal goes through a component (``c.in``), whose template is resolved
       first.
     - A template or function name resolves to the definition in the
-      referring file, else to the nearest one its includes reach (breadth
-      first), else to the only definition in the repository. Several
-      definitions none of which is visible keep the old last-registered
-      pick, with the ``NameResolver`` ambiguity confidence: circom's
-      namespace is that of the whole compilation unit, so a file can use a
-      template its *includer* brought in, and dropping the edge would be the
-      silent direction.
+      referring file, else to the one definition its includes reach, else
+      to the only definition in the repository. Several the includes reach
+      (circom rejects a name defined twice in one compilation unit, so the
+      tree holds more than one program, a vendored copy say), or several in
+      the repository none of which is visible, is a refused tie: nothing
+      says which, so no definition is chosen (ADR-0064) and the call is an
+      unresolved edge. It is not dropped: circom's namespace is that of the
+      whole compilation unit, so a file can use a template its *includer*
+      brought in, and a dropped call reads as no call.
     - An include resolves as the C closure does (``include_closure.py`` in
       hypergumbo-lang-mainstream): next to the including file first, else
       every repository file whose path ends with the include text at a path
@@ -413,9 +417,14 @@ class _CircomScope:
 
     def resolve_callable(
         self, name: str, path: str, kinds: frozenset[str],
-    ) -> Optional[tuple[Symbol, float, str]]:
+    ) -> Optional[tuple[Optional[Symbol], float, str]]:
         """The definition ``name`` names from ``path``, the match quality, and
-        what scoped the choice (a ``resolved_by`` value)."""
+        what scoped the choice (a ``resolved_by`` value).
+
+        ``None`` when nothing of that name and kind is defined. A refused tie
+        (several definitions and nothing choosing one) is ``(None, 0.0, "")``:
+        the call is in the repository, only its target is undecided.
+        """
         candidates = [s for s in self.callables.get(name, ()) if s.kind in kinds]
         if not candidates:
             return None
@@ -424,17 +433,17 @@ class _CircomScope:
             first_by_path.setdefault(sym.path, sym)
         if path in first_by_path:
             return first_by_path[path], NameResolver.CONFIDENCE_EXACT, resolved_by.SAME_FILE
-        for included in self.closure(path):
-            if included in first_by_path:
-                return (
-                    first_by_path[included], NameResolver.CONFIDENCE_EXACT,
-                    resolved_by.IMPORT,
-                )
-        if len(candidates) == 1:
+        reached = [first_by_path[p] for p in self.closure(path) if p in first_by_path]
+        if len(reached) == 1:
+            return reached[0], NameResolver.CONFIDENCE_EXACT, resolved_by.IMPORT
+        if not reached and len(candidates) == 1:
             return candidates[0], NameResolver.CONFIDENCE_EXACT, resolved_by.NAME
-        return candidates[-1], (
-            NameResolver.CONFIDENCE_AMBIGUOUS / math.sqrt(len(candidates))
-        ), resolved_by.NAME
+        return _REFUSED_TIE
+
+
+#: ``_CircomScope.resolve_callable``'s answer when several definitions hold a
+#: name and nothing chooses one.
+_REFUSED_TIE: tuple[Optional[Symbol], float, str] = (None, 0.0, "")
 
 
 def _callee_name(call: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -594,18 +603,26 @@ def _extract_edges_from_file(
     ) -> None:
         callee = _callee_name(call, source)
         resolved = scope.resolve_callable(callee, file_path, kinds) if callee else None
-        if resolved is not None:
-            edges.append(Edge.create(
-                src=src_id,
-                dst=resolved[0].id,
-                edge_type="calls",
-                evidence_type="ast_call",
-                line=line,
-                resolution_score=resolved[1],
-                origin=PASS_ID,
-                origin_run_id=run_id,
-                resolved_by=resolved[2],
+        if resolved is None or callee is None:
+            return
+        target = resolved[0]
+        if target is None:
+            # A ``calls`` edge, as the resolved instantiation is.
+            edges.append(make_unresolved_edge(
+                "circom", src_id, callee, line, PASS_ID, run_id,
             ))
+            return
+        edges.append(Edge.create(
+            src=src_id,
+            dst=target.id,
+            edge_type="calls",
+            evidence_type="ast_call",
+            line=line,
+            resolution_score=resolved[1],
+            origin=PASS_ID,
+            origin_run_id=run_id,
+            resolved_by=resolved[2],
+        ))
 
     for node in iter_tree(tree.root_node):
         # Include directives → import edges
@@ -649,10 +666,16 @@ def _extract_edges_from_file(
                     _definition_symbol_id(definition, source, file_path)
                     if definition is not None else None
                 )
-                if src_id:
+                target = resolved[0]
+                if src_id and target is None:
+                    edges.append(make_unresolved_edge(
+                        "circom", src_id, callee_name, node.start_point[0] + 1,
+                        PASS_ID, run_id,
+                    ))
+                elif src_id and target is not None:
                     edge = Edge.create(
                         src=src_id,
-                        dst=resolved[0].id,
+                        dst=target.id,
                         edge_type="calls",
                         evidence_type="ast_call",
                         line=node.start_point[0] + 1,
