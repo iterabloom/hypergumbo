@@ -50,7 +50,9 @@ defines and variables are known (collect-then-resolve, WI-dijof).
    makes visible); several (a ``define`` and a ``name = ...`` of one name in
    two files) are a tie the own file settles, else unresolved, as is a name
    only files outside the scope declare; a name no file declares (the
-   environment's, the command line's) makes no edge, and a computed name
+   environment's, the command line's) makes no edge, nor does the name of
+   a built-in function, which ``call`` always invokes "even if a make
+   variable by that name also exists" (8.8; ``MAKE_BUILTIN_FUNCTIONS``), and a computed name
    (``$(call $(F),x)``) is not read. The caller is each target of the
    enclosing rule (its recipe runs for each), the enclosing ``define``,
    else the file's node (a variable's value, a file-level ``$(eval ...)``).
@@ -401,6 +403,20 @@ def _process_make_tree(
 #: ``$(call name`` / ``${call name`` (``$$`` when escaped) in a ``define``
 #: body, which the grammar keeps as raw text.
 _RAW_CALL = re.compile(r"\$\$?[({]call\s+([^,)}\s]+)")
+#: GNU make's built-in function names: the summary in the manual's Quick
+#: Reference, node "Makefile Functions" ("Here is a summary of the built-in
+#: functions"), plus ``guile`` (node "Guile Function", present when make is
+#: built with GNU Guile). ``$(call <one of these>,...)`` invokes the built-in
+#: "even if a make variable by that name also exists" (node "Call
+#: Function"), so it is never a call of the repository's variable.
+MAKE_BUILTIN_FUNCTIONS: frozenset[str] = frozenset({
+    "abspath", "addprefix", "addsuffix", "and", "basename", "call", "dir",
+    "error", "eval", "file", "filter", "filter-out", "findstring",
+    "firstword", "flavor", "foreach", "guile", "if", "info", "intcmp",
+    "join", "lastword", "let", "notdir", "or", "origin", "patsubst",
+    "realpath", "shell", "sort", "strip", "subst", "suffix", "value",
+    "warning", "wildcard", "word", "wordlist", "words",
+})
 #: Symbol kinds a rule's targets take.
 _RULE_KINDS = ("target", "pattern_rule", "special_target")
 
@@ -536,7 +552,7 @@ def _make_call_edges(
     """
     edges: list[Edge] = []
     for name, line, node in _make_call_sites(info):
-        if not functions.holders(name):
+        if name in MAKE_BUILTIN_FUNCTIONS or not functions.holders(name):
             continue
         found = functions.lookup(
             name, allow_suffix=False, caller_path=info.rel_path,
