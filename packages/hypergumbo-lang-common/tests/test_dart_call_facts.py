@@ -118,6 +118,11 @@ def test_a_bare_call_binds_the_enclosing_type_s_method_and_reports_the_rest(tmp_
             "    field();\n"
             "    g();\n"
             "    inherited(1, a: 2);\n"
+            "    helperLocal();\n"
+            "  }\n"
+            "  void withLocal() {\n"
+            "    int helperLocal() => 1;\n"
+            "    helperLocal();\n"
             "  }\n"
             "}\n"
         ),
@@ -126,8 +131,11 @@ def test_a_bare_call_binds_the_enclosing_type_s_method_and_reports_the_rest(tmp_
         ("calls", "lib/main.dart", "Runner.tick", "own_type"),
         ("calls", "lib/main.dart", "Runner.st", "own_type"),
     ]
-    assert _stubs(edges) == [("calls", "inherited", {
-        "call_construct": "function", "argument_count": 2, "enclosing_class": "Runner"})]
+    # A local function of another method is no member of the type.
+    assert _stubs(edges) == [
+        ("calls", "inherited", {"call_construct": "function", "argument_count": 2, "enclosing_class": "Runner"}),
+        ("calls", "helperLocal", {"call_construct": "function", "argument_count": 0, "enclosing_class": "Runner"}),
+    ]
 
 
 def test_a_bare_call_binds_the_library_s_function_its_parts_included(tmp_path: Path) -> None:
