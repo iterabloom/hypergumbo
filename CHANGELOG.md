@@ -183,7 +183,20 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Eleven more analyzers refuse to guess among namesakes.**
 - **Haskell, Gleam, Solidity and Starlark imports choose among namesakes.**
 - **Circom no longer picks among duplicate templates.**
-- **Variable types no longer cross functions in ten languages.**
+- **Dart calls resolve by Dart's own scoping rules.**
+- **Dart constructions without `new` make instantiates edges.**
+- **Dart calls inherit through mixins, then the superclass.**
+- **The recovery linker no longer guesses Dart receivers.**
+- **QML calls, signal emits and handlers make edges.**
+- **CMake calls reach repository functions and macros.**
+- **CMake `include` and `add_subdirectory` become `includes` edges.**
+- **SQL triggers, views and function bodies call functions.**
+- **Make `$(call)` links to its `define`.**
+- **Make prerequisites resolve to targets defined later.**
+- **VHDL instances link architectures to their entities.**
+- **VHDL functions and procedures are symbols with calls.**
+- **Twig macro calls within one template are edges.**
+- **Variable types no longer cross functions in eleven languages, Dart included.**
 - **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
 - **An imported macro or multimethod is a callee; a behaviour callback declaration is never bound as the function called; a `super` call is never bound to a constructed class.**
 - **C#** tells `Policy` from `Policy<T>`, reads project-wide usings and types declared locals; delegate fields and extension methods are call targets.
