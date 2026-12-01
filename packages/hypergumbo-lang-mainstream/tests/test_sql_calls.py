@@ -174,3 +174,38 @@ def test_a_table_of_the_same_name_is_not_a_callee(tmp_path: Path) -> None:
     assert _calls(result) == {("latest", "s.sql:stamp", resolved_by.SAME_MODULE)}
     (edge,) = _call_edges(result)
     assert edge.dst.endswith(":stamp:function")
+
+
+def test_a_quoted_name_keeps_its_case_and_an_unquoted_one_folds(tmp_path: Path) -> None:
+    # PostgreSQL manual, "Identifiers and Key Words": FOO, foo and "foo" are
+    # one name; "Foo" and "FOO" are two others.
+    _write(tmp_path, {"q.sql": (
+        'CREATE FUNCTION "Foo"() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n'
+        "CREATE FUNCTION foo() RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+        'CREATE FUNCTION app."Bar"() RETURNS int AS $$ SELECT 3 $$ LANGUAGE sql;\n'
+        'CREATE VIEW quoted AS SELECT "Foo"();\n'
+        "CREATE VIEW upper_unquoted AS SELECT FOO();\n"
+        'CREATE VIEW quoted_lower AS SELECT "foo"();\n'
+        'CREATE VIEW quoted_upper AS SELECT "FOO"();\n'
+        'CREATE VIEW qualified AS SELECT APP."Bar"();\n'
+    )})
+    result = analyze_sql_files(tmp_path)
+    assert _calls(result) == {
+        ("quoted", 'q.sql:"Foo"', resolved_by.SAME_MODULE),
+        ("upper_unquoted", "q.sql:foo", resolved_by.SAME_MODULE),
+        ("quoted_lower", "q.sql:foo", resolved_by.SAME_MODULE),
+        ("qualified", 'q.sql:app."Bar"', resolved_by.QUALIFIED),
+    }
+
+
+def test_a_quoted_table_name_keeps_its_case_for_a_foreign_key(tmp_path: Path) -> None:
+    _write(tmp_path, {"t.sql": (
+        'CREATE TABLE "Users" (id int PRIMARY KEY);\n'
+        "CREATE TABLE users (id int PRIMARY KEY);\n"
+        'CREATE TABLE a (u int REFERENCES "Users"(id));\n'
+        "CREATE TABLE b (u int REFERENCES USERS(id));\n"
+    )})
+    result = analyze_sql_files(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    refs = {(by_id[e.src].name, by_id[e.dst].name) for e in result.edges if e.edge_type == "references"}
+    assert refs == {("a", '"Users"'), ("b", "users")}
