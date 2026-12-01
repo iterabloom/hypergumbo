@@ -218,6 +218,7 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_typed_stable_id,
     make_unresolved_edge,
+    refused_tie,
     node_text,
     visibility_from_modifiers,
     declares_async,
@@ -5004,6 +5005,13 @@ def _extract_edges_from_file(
                             if lr.found and lr.symbol is not None:
                                 target = lr.symbol
                                 _by = _owner_by if "::" in callee_name else lr.resolved_by
+                            elif refused_tie(lr):
+                                # Several declarations hold the name and nothing
+                                # chose one (WI-gizon): the call stays, unresolved.
+                                edges.append(make_unresolved_edge(
+                                    "rust", current_function.id, callee_name,
+                                    call_line, PASS_ID, run_id,
+                                ))
                         if target is not None:
                             # NO ``call_construct`` (WI-dapap). A ``macro_body``
                             # value would name the detector that found the site,

@@ -763,7 +763,14 @@ class NameResolver:
         Returns:
             LookupResult with the found symbol and match metadata.
         """
-        own_paths = {caller_path} if caller_path else set(self.current_file)
+        # A single ``path_hint`` is the call site naming where its target is
+        # (a qualifier, a receiver's module): the caller's own file is no
+        # evidence against it. A list (``path_hints``) is the file's import
+        # scope, which the own file comes before.
+        if path_hint and not path_hints:
+            own_paths: set[str] = set()
+        else:
+            own_paths = {caller_path} if caller_path else set(self.current_file)
         # Strategy 1: Exact match (O(1))
         held = self.holders(name)
         if admit is not None:

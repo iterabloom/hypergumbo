@@ -421,11 +421,18 @@ def _extract_edges_from_file(
                             callee_name = node_text(callee_name_node, source)
                             path_hint: Optional[str] = None
 
-                            # Check for qualified call (D.empty -> upper_case_identifier D)
-                            qualifier_node = find_child_by_type(value_qid, "upper_case_identifier")
-                            if qualifier_node:
-                                qualifier = node_text(qualifier_node, source)
-                                path_hint = import_aliases.get(qualifier)
+                            # A qualified call (D.empty, Views.Status.update) names
+                            # its module: the hint is that module's file, through
+                            # an import alias when the qualifier is one, so a
+                            # namesake in another file (the caller's own among
+                            # them) is never taken for it.
+                            qualifier = ".".join(
+                                node_text(c, source) for c in value_qid.children
+                                if c.type == "upper_case_identifier"
+                            )
+                            if qualifier:
+                                module = import_aliases.get(qualifier, qualifier)
+                                path_hint = module.replace(".", "/") + ".elm"
 
                             lookup_result = resolver.lookup(callee_name, path_hint=path_hint)
                             if lookup_result.found and lookup_result.symbol:
