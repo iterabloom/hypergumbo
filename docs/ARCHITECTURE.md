@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **403** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 143 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **70164** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16075, of which 9212 are functions, methods or classes
-- **283678** edges, test code included, by type:
-  - calls: 159163
-  - contains: 65314
-  - imports: 25307
-  - references: 14849
-  - instantiates: 14128
-  - module_attr_ref: 2871
-  - other: 2046
+- **404** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 144 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **70220** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16104, of which 9231 are functions, methods or classes
+- **283986** edges, test code included, by type:
+  - calls: 159342
+  - contains: 65368
+  - imports: 25334
+  - references: 14882
+  - instantiates: 14140
+  - module_attr_ref: 2872
+  - other: 2048
 
 ## Package Architecture
 
@@ -649,6 +649,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.construction`**: A construction reaches the code that runs on construction (INV-rolo...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
 - **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
+- **`hypergumbo_core.cycle_mentions`**: Item rows of the cycle log: when a tracker item was mentioned after...
 - **`hypergumbo_core.dataflow`**: YAML-driven dataflow classification for edges (ADR-0015).
 - **`hypergumbo_core.dataflow_scope`**: Published data-flow coverage scope for taint output — INV-karud cla...
 - **`hypergumbo_core.datamodels`**: Data model detection for code analysis.
@@ -1038,8 +1039,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: c763527b746e
-  commit_count: 10417
+  commit: b7f775da362c
+  commit_count: 10421
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
