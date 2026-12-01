@@ -608,7 +608,9 @@ PLAYBOOKS = [
 
     ("archaeology-detect-and-distill-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md",
-     "On-demand pass that finds comments and docstrings telling how the code came to be (what "
+     "Pass, on demand or when the session-start cadence reminder fires (commits since the last "
+     "round recorded with scripts/concept-audit-record --archaeology <round>; a reminder only, "
+     "the owner decides), that finds comments and docstrings telling how the code came to be (what "
      "it used to do, the bug or PR that changed it, a figure measured once on some corpus, a "
      "date, phase or audit) and rewrites them as present-tense rules, constraints and hazards, "
      "changing no executable line. A bare tracker or ADR ID is a pointer, not history, and may "

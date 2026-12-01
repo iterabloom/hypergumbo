@@ -33,6 +33,12 @@ it describes a moment, and the code moves on without it.
 ## 2. When to run
 
 - When the owner asks for it.
+- When the session-start reminder fires. The cadence hook of the concept audit
+  (`.agent/hooks/_shared/check_audit_cadence.py`) also counts development commits since the
+  last recorded round (`.agent/.last_archaeology_round.json`) and, past the threshold (default
+  72, `archaeology.commit_threshold` in `.agent/tracker/config.yaml`), asks the agent to raise
+  it with the owner. It is a reminder only: the owner decides whether a round runs and which
+  tiers it takes. The two reminders are separate items with separate records.
 - After a stretch of fast change by agents. History is written into comments at the moment of
   a fix, so it accumulates with commit volume (section 8 has a measured rate).
 - Not in place of the docstring-staleness audit. That audit looks for *wrong* text and picks
@@ -160,6 +166,10 @@ In this order:
      of each (Phase 8);
    - history deliberately left, and why;
    - stale text out of the round's reach (section 5).
+4. After the prose PR merges, record the round so the reminder counts from it:
+   `scripts/concept-audit-record --archaeology <round>` (for example `round-4`). It refuses
+   unless a Markdown write-up whose path contains "archaeology" (the round's
+   `archaeology_<name>_<date>/README.md` in the lab notebook) postdates the previous round.
 
 ### Phase 8. Follow-ups go in separate tracker items
 Reviewers are confined to prose, so what they find in code is listed, not fixed, and **each

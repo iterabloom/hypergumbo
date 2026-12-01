@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Session-start cadence check for the Fundamental Concept Audit.
+"""Session-start cadence check for the Fundamental Concept Audit and the
+archaeology detect-and-distill round.
 
-Reads ``.agent/.last_concept_audit.json`` to find the SHA + timestamp
+Two periodic owner-triggered jobs share one mechanism, each with its own
+record (``CADENCES``): the concept audit (``.agent/.last_concept_audit.json``,
+config section ``concept_audit``) and the archaeology round
+(``.agent/.last_archaeology_round.json``, config section ``archaeology``).
+Separate records because the two are run at different times: recording
+one must not silence the other. Each reminder is a separate item in the
+session-start message (``join_reminders``).
+
+For each, reads its state file to find the SHA + timestamp
 of the most recent recorded audit. Counts development commits between
 that SHA and HEAD (excluding tracker auto-syncs). If the count exceeds
 the threshold (default 72, configurable in ``.agent/tracker/config.yaml``
@@ -21,7 +30,10 @@ the audit cadence target is ≈ 2× that; empirical commits/calendar-day
 
 Audits are recorded by ``scripts/concept-audit-record <suspect-domain>``
 which updates the state file with the current HEAD SHA, ISO timestamp,
-and suspect name.
+and suspect name; an archaeology round by
+``scripts/concept-audit-record --archaeology <round>``. The archaeology
+threshold defaults to the concept audit's: history accumulates in
+comments with commit volume, which is what the count measures.
 
 Failure modes are silent: a missing state file, missing config, GC'd
 SHA, or git unavailable all return without output. The cadence hook is
@@ -32,10 +44,10 @@ default.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 # Discover repo root: this file lives at .agent/hooks/_shared/.
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -44,8 +56,10 @@ TRACKER_CONFIG = REPO_ROOT / ".agent" / "tracker" / "config.yaml"
 DEFAULT_THRESHOLD = 72
 
 
-def load_threshold(config_path: Path = TRACKER_CONFIG) -> int:
-    """Read the cadence threshold from ``config_path``.
+def load_threshold(
+    config_path: Path = TRACKER_CONFIG, section: str = "concept_audit",
+) -> int:
+    """Read the cadence threshold of ``section`` from ``config_path``.
 
     Returns ``DEFAULT_THRESHOLD`` if the file is missing, yaml is
     unavailable, or the key is absent — the cadence hook is a soft
@@ -62,7 +76,7 @@ def load_threshold(config_path: Path = TRACKER_CONFIG) -> int:
         config = yaml.safe_load(config_path.read_text()) or {}
         if not isinstance(config, dict):
             return DEFAULT_THRESHOLD
-        node = config.get("concept_audit") or {}
+        node = config.get(section) or {}
         if not isinstance(node, dict):
             return DEFAULT_THRESHOLD
         return int(node.get("commit_threshold", DEFAULT_THRESHOLD))
@@ -165,30 +179,120 @@ def build_message(
     return header + body
 
 
-def main(argv: list[str] | None = None) -> int:  # pragma: no cover
-    _ = argv  # not parsed; kept for parity with other hook scripts
-    state = load_state()
+class Cadence(NamedTuple):
+    """One periodic job the session-start hook reminds the owner of.
+
+    ``label_key`` names the state-file field holding what the last run was
+    about (the concept audit's suspect domain, the archaeology round's
+    name); the other fields (``last_audit_sha``, ``last_audit_iso_date``,
+    ``audits_run``) are shared, so one loader and one recorder serve both.
+    A ``NamedTuple``, not a dataclass: the tests load this file without
+    registering it in ``sys.modules``, which ``dataclass`` needs.
+    """
+
+    state_file: Path
+    config_section: str
+    label_key: str
+
+
+CONCEPT_AUDIT = Cadence(
+    state_file=STATE_FILE, config_section="concept_audit",
+    label_key="suspect_domain",
+)
+ARCHAEOLOGY = Cadence(
+    state_file=REPO_ROOT / ".agent" / ".last_archaeology_round.json",
+    config_section="archaeology", label_key="round",
+)
+CADENCES = (CONCEPT_AUDIT, ARCHAEOLOGY)
+
+ARCHAEOLOGY_PLAYBOOK = (
+    ".agent/agent_playbooks_protocols_sops_skills/"
+    "archaeology-detect-and-distill-playbook.md"
+)
+
+
+def build_archaeology_message(
+    *, commits: int, threshold: int, round_name: str, last_date: str,
+    dirty: bool,
+) -> str:
+    """Build the archaeology-round reminder (same shape as ``build_message``)."""
+    header = (
+        "[Archaeology detect-and-distill — cadence reminder]\n\n"
+        f"It has been {commits} commits since the last archaeology round "
+        f"({round_name or 'an unrecorded round'} on "
+        f"{last_date or 'an unknown date'}). Threshold: {threshold}."
+    )
+    if dirty:
+        return header + (
+            "\n\nWorking tree has uncommitted changes. A round edits "
+            "comments across many files from one clean branch (the "
+            "playbook's Phase 0); defer this until the tree is clean and "
+            "surface the reminder then."
+        )
+    return header + (
+        "\n\nSurface this to the user: ask whether to run an archaeology "
+        "round now (the owner chooses the tiers). The playbook lives at "
+        f"{ARCHAEOLOGY_PLAYBOOK}. Record completion with: "
+        "scripts/concept-audit-record --archaeology <round>"
+    )
+
+
+def reminder(
+    cadence: Cadence,
+    *,
+    state_path: Path | None = None,
+    config_path: Path = TRACKER_CONFIG,
+    repo_root: Path = REPO_ROOT,
+) -> str | None:
+    """Return ``cadence``'s reminder, or ``None`` when it is not due.
+
+    Silent (``None``) when there is no record, no SHA, the commit count
+    cannot be computed, or the count is under the threshold.
+    """
+    state = load_state(state_path or cadence.state_file)
     if state is None:
-        return 0
+        return None
     last_sha = state.get("last_audit_sha") or ""
     if not last_sha:
-        return 0
-
-    n = commits_since(last_sha)
+        return None
+    n = commits_since(last_sha, repo_root)
     if n < 0:
-        return 0  # could not compute; stay silent
-    threshold = load_threshold()
+        return None
+    threshold = load_threshold(config_path, cadence.config_section)
     if n < threshold:
-        return 0
-
-    msg = build_message(
-        commits=n,
-        threshold=threshold,
-        suspect=state.get("suspect_domain", ""),
-        last_date=state.get("last_audit_iso_date", ""),
-        dirty=has_dirty_tree(),
+        return None
+    label = state.get(cadence.label_key, "")
+    last_date = state.get("last_audit_iso_date", "")
+    dirty = has_dirty_tree(repo_root)
+    if cadence is ARCHAEOLOGY:
+        return build_archaeology_message(
+            commits=n, threshold=threshold, round_name=label,
+            last_date=last_date, dirty=dirty,
+        )
+    return build_message(
+        commits=n, threshold=threshold, suspect=label, last_date=last_date,
+        dirty=dirty,
     )
-    print(msg)
+
+
+def join_reminders(messages: list[str]) -> str:
+    """Join reminders so each stays its own item in the session-start text.
+
+    The separator is the one ``session_start_logic.sh`` puts between the
+    mode prompt and this script's output, for the same reason: an agent
+    that handles the first item must not read the second as handled.
+    """
+    return (
+        "\n\nALSO REQUIRED (separate item — do not treat as resolved by "
+        "handling the prompt above): "
+    ).join(messages)
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover
+    _ = argv  # not parsed; kept for parity with other hook scripts
+    messages = [m for c in CADENCES if (m := reminder(c)) is not None]
+    if messages:
+        print(join_reminders(messages))
     return 0
 
 

@@ -15,7 +15,8 @@
 SESSION_START_MESSAGE=""
 SESSION_START_NEEDS_PROMPT=false
 
-# Helper: append the Fundamental Concept Audit cadence reminder to
+# Helper: append the cadence reminders (the Fundamental Concept Audit and
+# the archaeology round; the script joins them as separate items) to
 # SESSION_START_MESSAGE when the audit-cadence script emits one. The
 # cadence check is a soft nudge — running it through this helper means
 # every code path below picks it up regardless of which mode-state

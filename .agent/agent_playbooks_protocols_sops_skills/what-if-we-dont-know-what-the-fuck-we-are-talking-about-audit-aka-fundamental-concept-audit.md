@@ -1397,6 +1397,13 @@ lives somewhere the script cannot see; it records and says so on
 stderr. This is the "a silent audit is no audit" anti-pattern made
 mechanical.
 
+The same hook carries a second, separate reminder: the archaeology
+detect-and-distill round, with its own record
+(`.agent/.last_archaeology_round.json`, written by
+`scripts/concept-audit-record --archaeology <round>`) and its own
+threshold (`archaeology.commit_threshold`, default 72). Recording one
+does not silence the other.
+
 The cadence mechanism is complementary to the static drift detection
 described in Step 4: the property test catches drift in *known*
 value-sets ("did the canonical list and consumer sets diverge?"); the
