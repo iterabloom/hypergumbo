@@ -47,6 +47,7 @@ this package's list that have no row here, each with its reason.
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pony.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/twig.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/v_lang.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/verilog.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/vhdl.py
@@ -86,6 +87,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "pony": ("right", "right", "unresolved"),
     "solidity": ("right", "right", "unresolved"),
     "tcl": ("unresolved", "right", "unresolved"),
+    "twig": ("unresolved", "right", "no_edge"),
     "v_lang": ("unresolved", "right", "unresolved"),
     "verilog": ("right", "right", "no_edge"),
     "vhdl": ("right", "right", "no_edge"),
@@ -114,6 +116,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "pony": ("qualified", "own_type", "-"),
     "solidity": ("import", "same_file", "-"),
     "tcl": ("-", "same_module", "-"),
+    "twig": ("-", "qualified", "-"),
     "v_lang": ("-", "same_file", "-"),
     "verilog": ("import", "lexical_scope", "-"),
     "vhdl": ("import", "lexical_scope", "-"),
