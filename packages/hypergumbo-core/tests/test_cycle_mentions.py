@@ -92,7 +92,7 @@ def world(tmp_path: Path) -> dict:
         _entry("2026-11-30T20:49:01.000Z", "last-prompt", "WI-sinot"),
         # The short id WI-jizos is two items; the full id is one of them.
         _entry("2026-11-29T09:00:00.000Z", "assistant", f"{JIZOS_A} and WI-jizos"),
-        _entry("2026-11-29T09:01:00.000Z", "attachment", "WI-jizos"),
+        _entry("2026-11-29T09:10:00.000Z", "attachment", "WI-jizos"),
         # Only once after filing: no row.
         _entry("2026-11-29T09:02:00.000Z", "assistant", "WI-lonel"),
         # An id of no item.
@@ -151,10 +151,44 @@ def test_a_short_id_counts_for_each_item_it_could_mean_and_a_full_id_for_one(
     (a,) = items[JIZOS_A]
     assert a["short_id_shared"] is True
     assert [a["mention_1"], a["mention_2"]] == [
-        "2026-11-29T09:00:00.000Z", "2026-11-29T09:01:00.000Z"]
+        "2026-11-29T09:00:00.000Z", "2026-11-29T09:10:00.000Z"]
     (b,) = items[JIZOS_B]
-    assert b["mentions"] == 2, "the short id at 09:00 and 09:01; the full id is A's"
+    assert b["mentions"] == 2, "the short id at 09:00 and 09:10; the full id is A's"
     assert "WI-lonel-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" not in items, "one mention"
+
+
+def test_ten_mentions_within_five_minutes_of_the_first_are_a_burst_and_get_no_row(
+        world: dict) -> None:
+    """Owner, 2026-12-01: filing an item can itself mention it ten times; a row
+    whose first and tenth mention are under five minutes apart is left out."""
+    world["loader"].items.append(Item("WI-burst-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg",
+                                      "2026-11-30T22:00:00Z"))
+    _append(world["live"], [_entry(f"2026-11-30T22:00:{s:02d}.000Z", "tool_result",
+                                   "WI-burst") for s in range(1, 11)])
+    _collect(world)
+    assert "WI-burst-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" not in _items(world)
+    _append(world["live"], [_entry("2026-11-30T23:00:00.000Z", "assistant", "WI-burst")])
+    _collect(world)
+    assert "WI-burst-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" not in _items(world), (
+        "the first ten are fixed: a later mention is an eleventh")
+
+
+def test_a_burst_of_fewer_than_ten_waits_for_a_mention_five_minutes_on(world: dict) -> None:
+    """With fewer than ten mentions the last one held stands in for the tenth."""
+    world["loader"].items.append(Item("WI-pairs-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg",
+                                      "2026-11-30T22:00:00Z"))
+    _append(world["live"], [_entry("2026-11-30T22:00:01.000Z", "assistant", "WI-pairs"),
+                            _entry("2026-11-30T22:00:02.000Z", "tool_result", "WI-pairs")])
+    _collect(world)
+    assert "WI-pairs-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" not in _items(world)
+    _append(world["live"], [_entry("2026-11-30T22:04:59.000Z", "assistant", "WI-pairs")])
+    _collect(world)
+    assert "WI-pairs-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" not in _items(world), (
+        "4 min 58 s after the first: still a burst")
+    _append(world["live"], [_entry("2026-11-30T22:05:01.000Z", "assistant", "WI-pairs")])
+    _collect(world)
+    (row,) = _items(world)["WI-pairs-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg"]
+    assert row["mentions"] == 4 and row["mention_4"] == "2026-11-30T22:05:01.000Z"
 
 
 def test_a_row_is_added_at_each_new_mention_up_to_ten_and_never_after(world: dict) -> None:
@@ -236,12 +270,12 @@ def test_the_tracker_is_asked_again_only_for_an_id_nobody_knows(world: dict) -> 
     assert world["loader"].calls == 1, "a known id needs no tracker"
     world["loader"].items.append(Item("WI-newid-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg",
                                       "2026-11-30T22:00:00Z"))
-    _append(world["live"], [_entry(f"2026-11-30T22:1{m}:00.000Z", "assistant", "WI-newid")
-                            for m in range(2)])
+    _append(world["live"], [_entry(f"2026-11-30T22:{m}0:00.000Z", "assistant", "WI-newid")
+                            for m in (1, 2)])
     _collect(world)
     assert world["loader"].calls == 2
     assert "WI-newid-aaaaa-bbbbb-ccccc-ddddd-eeeee-fffff-ggggg" in _items(world)
-    _append(world["live"], [_entry("2026-11-30T22:20:00.000Z", "assistant", "WI-zzzzz")])
+    _append(world["live"], [_entry("2026-11-30T22:30:00.000Z", "assistant", "WI-zzzzz")])
     _collect(world)
     assert world["loader"].calls == 2, "an id already asked about is not asked about again"
 

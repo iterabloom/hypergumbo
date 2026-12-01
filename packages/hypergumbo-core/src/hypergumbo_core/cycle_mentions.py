@@ -11,6 +11,14 @@ and its first ten such mentions. The bar of two, and counting only after
 ``created``, set aside most id collisions and items nobody took up; ten,
 not five, because filing an item can itself mention it several times.
 
+THE BURST RULE (owner, 2026-12-01). Two timestamps proved a weak bar: a
+tracker command and its output are two, and 3,621 of 3,771 items passed it.
+So a row is also left out while its last mention is under five minutes
+after its first: for a row of ten, the first and the tenth; for a shorter
+row, the last one known, so that a burst of two waits until a mention comes
+five minutes or more after the first. The first ten mentions are fixed, so
+an item whose ten all fall in one burst never gets a row.
+
 THE ROWS go into the cycle log (``"row": "item"``), which stays
 append-only: an item gets a row when it first has two mentions and another
 each time it gains one, up to ten (so at most nine rows); a reader takes
@@ -64,6 +72,7 @@ import os
 import re
 import subprocess  # nosec B404 -- the repository's own tracker script
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -73,6 +82,9 @@ from hypergumbo_core.cycle_log import _git_dir, _parse
 MAX_MENTIONS = 10
 #: An item gets a row once it has this many mentions.
 MIN_MENTIONS = 2
+#: ... and once its last mention held is this long after its first (owner,
+#: 2026-12-01): mentions closer together than this are the burst of filing it.
+BURST = timedelta(minutes=5)
 #: Entry types that re-record earlier text under a later time.
 COPIES = frozenset({"api-request-blob", "last-prompt"})
 _ID = re.compile(rb"(?<![A-Z])(?:WI|INV)-[a-z]{5}(?:-[a-z]{5})*(?![a-z])")
@@ -209,6 +221,13 @@ def _unknown(found: list[tuple[str, str, str]], items: _Items, asked: set[str]) 
     return {t for t, _, _ in found if not items.meant(t) and t not in asked}
 
 
+def _past_the_burst(mentions: list[Mention]) -> bool:
+    """Whether the last mention held is :data:`BURST` or more after the first:
+    the tenth for a full row, the last one known for a shorter one."""
+    first, last = _parse(mentions[0][0]), _parse(mentions[-1][0])
+    return first is not None and last is not None and last - first >= BURST
+
+
 def _logged_counts(log: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
     if log.exists():
@@ -288,7 +307,8 @@ def collect_mentions(*, repo: Path, log: Path, load_items: Callable[[], list[Ite
         rows: list[Row] = []
         for item_id in sorted(everything):
             mentions = _first_ten(everything[item_id])
-            if len(mentions) >= MIN_MENTIONS and len(mentions) > logged.get(item_id, 0):
+            if (len(mentions) >= MIN_MENTIONS and len(mentions) > logged.get(item_id, 0)
+                    and _past_the_burst(mentions)):
                 filed = (index["items"] or {}).get(item_id)
                 rows.append(_row(item_id, items, mentions, str(filed)))
                 logged[item_id] = len(mentions)
