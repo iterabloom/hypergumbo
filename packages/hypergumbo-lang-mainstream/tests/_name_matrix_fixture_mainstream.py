@@ -107,7 +107,26 @@ def powershell(dp: str, third: bool) -> Program:
     return files
 
 
-LANGS: dict[str, Callable[[str, bool], Program]] = {"bash": bash, "c": c, "powershell": powershell}
+def cmake(dp: str, third: bool) -> Program:
+    # ``main`` is the root CMakeLists.txt and ``include()``s util; ``bare``
+    # is a module no file includes, so nothing it can see defines helper.
+    both = "function(helper)\n  set(R {n})\nendfunction()\n\nfunction(local_fn)\n  set(R {n})\nendfunction()\n"
+    files = {
+        "util.cmake": "function(helper)\n  set(R 1)\nendfunction()\n",
+        f"{dp}decoy.cmake": both.format(n=2),
+        "CMakeLists.txt": ("include(util.cmake)\n\nfunction(local_fn)\n  set(R 1)\nendfunction()\n\n"
+                           "function(via_import)\n  helper()\nendfunction()\n\n"
+                           "function(via_own)\n  local_fn()\nendfunction()\n"),
+        "bare.cmake": "function(via_bare)\n  helper()\nendfunction()\n",
+    }
+    if third:
+        files["m_spare.cmake"] = both.format(n=3)
+    return files
+
+
+LANGS: dict[str, Callable[[str, bool], Program]] = {
+    "bash": bash, "c": c, "cmake": cmake, "powershell": powershell,
+}
 
 #: Languages where a name is visible without anything written in the calling
 #: file (C: external linkage across translation units), so ``via_bare`` bound

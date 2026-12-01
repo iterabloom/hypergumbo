@@ -30,6 +30,7 @@ fixture has a row for, each with its reason.
 """
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/bash.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cmake.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/powershell.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py
 from __future__ import annotations
@@ -46,6 +47,7 @@ SHAPES = [shape for shape, _, _ in fx.SHAPES]
 MATRIX: dict[str, tuple[str, ...]] = {
     "bash": ("unresolved", "right", "unresolved"),
     "c": ("right", "right", "right"),
+    "cmake": ("right", "right", "unresolved"),
     "powershell": ("unresolved", "right", "unresolved"),
 }
 
@@ -53,6 +55,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
 MARKS: dict[str, tuple[str, ...]] = {
     "bash": ("-", "same_file", "-"),
     "c": ("name", "same_file", "name"),
+    "cmake": ("import", "same_file", "-"),
     "powershell": ("-", "same_file", "-"),
 }
 
