@@ -8,17 +8,22 @@ from pathlib import Path
 
 from hypergumbo_core.resolved_by_sites import (
     BASELINE_PATH,
+    NAME_SITES_BASELINE_PATH,
     UnmarkedSite,
     baseline_document,
+    by_name_site_counts,
     compare_to_baseline,
     load_baseline,
+    name_sites_document,
     old_spelling_counts,
+    scan_name_sites,
     scan_tree,
     unmarked_sites,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _HEAD = "from hypergumbo_core.ir import Edge\n"
+_RESOLVER_HEAD = "from hypergumbo_core.symbol_resolution import NameResolver\n"
 
 
 def _unmarked(body: str) -> list[UnmarkedSite]:
@@ -123,6 +128,62 @@ def test_prose_and_values_that_do_not_fold_are_not_counted() -> None:
     ) == {}
 
 
+# --- a bind by run-wide name is counted -----------------------------------------
+
+
+def test_a_name_mark_is_counted_where_it_is_written() -> None:
+    assert by_name_site_counts(
+        "Edge.create(resolved_by=resolved_by.NAME)\n"
+        "_by = resolved_by.SAME_FILE if local else resolved_by.NAME\n"
+        "def f():\n"
+        "    return found, resolved_by.NAME\n"
+        "emit(table, edges, resolved_by.NAME)\n"
+    ) == {"name_mark": 4}
+
+
+def test_a_name_mark_that_is_only_read_is_not_counted() -> None:
+    assert by_name_site_counts(
+        '"""Prose that says resolved_by.NAME."""\n'
+        "# resolved_by.NAME in a comment\n"
+        "GUESSES = {resolved_by.NAME: False}\n"                 # a table keyed by the mark
+        "if mark == resolved_by.NAME:\n    pass\n"              # a comparison
+        "if mark in (resolved_by.NAME, resolved_by.IMPORT):\n    pass\n"
+        "resolved_by.IMPORT\n"                                  # another mark
+        "other.NAME\n"                                          # another module's NAME
+    ) == {}
+
+
+def test_a_lookup_given_the_name_alone_is_counted() -> None:
+    assert by_name_site_counts(
+        _RESOLVER_HEAD
+        + "resolver.lookup(name)\n"
+        + "own_package.lookup(name, allow_suffix=False)\n"
+        + "resolver.lookup(name, caller_path=path)\n"            # the caller's file
+        + "resolver.lookup(name, path_hint=hint)\n"              # an import
+        + "resolver.lookup(name, path_hints=hints)\n"
+        + "resolver.lookup(module, name)\n"                      # the module-keyed lookup
+        + "resolver.find(name)\n"
+        + "lookup(name)\n"
+    ) == {"plain_lookup": 2}
+
+
+def test_a_lookup_counts_only_in_a_file_that_imports_a_shared_resolver() -> None:
+    assert by_name_site_counts("catalog.lookup(name)\n") == {}
+    assert by_name_site_counts("from a import b\ncatalog.lookup(name)\n") == {}
+    assert by_name_site_counts(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from hypergumbo_core.symbol_resolution import ListNameResolver\n"
+        "scope.lookup(name)\n"
+    ) == {"plain_lookup": 1}
+
+
+def test_both_counts_of_one_file() -> None:
+    assert by_name_site_counts(
+        _RESOLVER_HEAD + "hit = resolver.lookup(name)\nmark = resolved_by.NAME\n"
+    ) == {"name_mark": 1, "plain_lookup": 1}
+
+
 # --- the pins ------------------------------------------------------------------
 
 
@@ -165,6 +226,25 @@ def test_scan_tree_reads_package_sources_only(tmp_path: Path) -> None:
     assert old == {"packages/p/src/p/a.py": {"resolution_quality=typed": 1}}
 
 
+def test_name_sites_round_trip_and_scan(tmp_path: Path) -> None:
+    src = tmp_path / "packages" / "p" / "src" / "p"
+    src.mkdir(parents=True)
+    (src / "a.py").write_text(_RESOLVER_HEAD + "resolver.lookup(name)\nmark = resolved_by.NAME\n")
+    (src / "clean.py").write_text("x = 1\n")
+    tests = tmp_path / "packages" / "p" / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("mark = resolved_by.NAME\n")
+    current = scan_name_sites(tmp_path)
+    assert current == {"packages/p/src/p/a.py": {"name_mark": 1, "plain_lookup": 1}}
+    assert load_baseline(tmp_path, NAME_SITES_BASELINE_PATH) == {}
+    (tmp_path / ".ci").mkdir()
+    (tmp_path / NAME_SITES_BASELINE_PATH).write_text(name_sites_document(current))
+    assert load_baseline(tmp_path, NAME_SITES_BASELINE_PATH) == current
+    assert "may only go down" in json.loads(
+        (tmp_path / NAME_SITES_BASELINE_PATH).read_text())["description"]
+    assert load_baseline(tmp_path) == {}
+
+
 def test_live_tree_is_clean() -> None:
     """The gate: every call-family creation site is marked, and no old spelling moved off its pin."""
     unmarked, current = scan_tree(_REPO_ROOT)
@@ -179,5 +259,21 @@ def test_live_tree_is_clean() -> None:
     )
     assert not shrunk, (
         "an old spelling lost a producer; lower its pin with "
+        "scripts/check-resolved-by-sites --update-baseline:\n" + "\n".join(shrunk)
+    )
+
+
+def test_live_tree_binds_by_name_only_where_pinned() -> None:
+    """The gate: no source file binds by run-wide name in more places than its pin."""
+    grown, shrunk = compare_to_baseline(
+        scan_name_sites(_REPO_ROOT), load_baseline(_REPO_ROOT, NAME_SITES_BASELINE_PATH),
+    )
+    assert not grown, (
+        "a bind by run-wide name was added (ADR-0064: unresolved beats a guess). Give the "
+        "lookup the caller's file or its imports, or leave the call unresolved:\n"
+        + "\n".join(grown)
+    )
+    assert not shrunk, (
+        "a bind by run-wide name was removed; lower its pin with "
         "scripts/check-resolved-by-sites --update-baseline:\n" + "\n".join(shrunk)
     )

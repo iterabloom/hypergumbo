@@ -50,8 +50,28 @@ argument, a literal value under the key in a dict display, and a literal
 assigned to a subscript of the key are counted, each branch of a conditional
 between literals included. A value built at run time is not seen.
 
+**3. Binds by run-wide name only shrink.** ADR-0064 rules that an
+unresolved call beats a guess, and a bind made on the name alone, with no
+file, import or type evidence, is where a guess is made. Each source file's
+places that make one are pinned in ``.ci/by-name-bind-sites.json``, under the
+same shrink-only rule as the old spellings, so the analyzers that still bind
+by name lose them one by one and no new analyzer or refactor adds one unseen.
+Two shapes are counted. ``name_mark``: ``resolved_by.NAME`` written where it
+is a value (passed, assigned, returned); a key of a dict display or an operand
+of a comparison only reads the mark and is not counted. ``plain_lookup``: a
+``.lookup(name)`` with one positional argument and none of the evidence
+keywords (``caller_path``, ``path_hint``, ``path_hints``), in a file that
+imports ``NameResolver`` or ``ListNameResolver``; such a lookup returns the
+one holder of the name, or a holder the registry chose, and its result is
+marked by match type, so the file may write no ``NAME`` at all. A bind that
+reaches the shared lookup through a helper of another name, or an analyzer's
+own dict read by name (``table.get(name)``), is not seen; the name-resolution
+fixtures (``packages/*/tests/_name_matrix_fixture_*.py``) are what catch
+those, by running each analyzer.
+
 ``scripts/check-resolved-by-sites`` is the thin CLI;
-``tests/test_resolved_by_sites.py::test_live_tree_is_clean`` is the gate.
+``tests/test_resolved_by_sites.py::test_live_tree_is_clean`` and
+``::test_live_tree_binds_by_name_only_where_pinned`` are the gates.
 """
 
 from __future__ import annotations
@@ -64,6 +84,7 @@ from pathlib import Path
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 
 BASELINE_PATH = Path(".ci/resolved-by-old-spellings.json")
+NAME_SITES_BASELINE_PATH = Path(".ci/by-name-bind-sites.json")
 
 #: The old spellings audit 0030 folds into the mark, by where they are written.
 OLD_RESOLUTION_QUALITY = frozenset({
@@ -180,6 +201,50 @@ def old_spelling_counts(source: str) -> dict[str, int]:
     return counts
 
 
+#: The shared resolvers whose ``lookup`` takes a bare name.
+_NAME_RESOLVERS = frozenset({"NameResolver", "ListNameResolver"})
+#: The ``lookup`` keywords that carry evidence beyond the name: the caller's
+#: file, or what the caller imports.
+_LOOKUP_EVIDENCE = frozenset({"caller_path", "path_hint", "path_hints"})
+
+
+def _is_name_mark(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Attribute) and node.attr == "NAME"
+        and isinstance(node.value, ast.Name) and node.value.id == "resolved_by"
+    )
+
+
+def _is_plain_lookup(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute) and node.func.attr == "lookup"
+        and len(node.args) == 1
+        and not any(keyword.arg in _LOOKUP_EVIDENCE for keyword in node.keywords)
+    )
+
+
+def by_name_site_counts(source: str) -> dict[str, int]:
+    """How many places ``source`` binds by run-wide name (``name_mark`` / ``plain_lookup``)."""
+    tree = ast.parse(source)
+    read_only: set[int] = set()
+    uses_resolver = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            read_only.update(id(key) for key in node.keys if key is not None)
+        elif isinstance(node, ast.Compare):
+            read_only.update(id(sub) for sub in ast.walk(node))
+        elif isinstance(node, ast.ImportFrom):
+            uses_resolver = uses_resolver or any(a.name in _NAME_RESOLVERS for a in node.names)
+    counts = {"name_mark": 0, "plain_lookup": 0}
+    for node in ast.walk(tree):
+        if _is_name_mark(node) and id(node) not in read_only:
+            counts["name_mark"] += 1
+        elif uses_resolver and _is_plain_lookup(node):
+            counts["plain_lookup"] += 1
+    return {name: count for name, count in counts.items() if count}
+
+
 def _source_files(repo_root: Path) -> list[tuple[Path, str]]:
     return [
         (path, path.relative_to(repo_root).as_posix())
@@ -200,8 +265,20 @@ def scan_tree(repo_root: Path) -> tuple[list[UnmarkedSite], dict[str, dict[str, 
     return unmarked, old
 
 
-def load_baseline(repo_root: Path) -> dict[str, dict[str, int]]:
-    path = repo_root / BASELINE_PATH
+def scan_name_sites(repo_root: Path) -> dict[str, dict[str, int]]:
+    """Each source file's by-name bind counts (files with any)."""
+    found: dict[str, dict[str, int]] = {}
+    for path, rel in _source_files(repo_root):
+        counts = by_name_site_counts(path.read_text(encoding="utf-8"))
+        if counts:
+            found[rel] = dict(sorted(counts.items()))
+    return found
+
+
+def load_baseline(
+    repo_root: Path, baseline: Path = BASELINE_PATH,
+) -> dict[str, dict[str, int]]:
+    path = repo_root / baseline
     if not path.exists():
         return {}
     pinned: dict[str, dict[str, int]] = json.loads(path.read_text(encoding="utf-8"))["counts"]
@@ -231,6 +308,17 @@ def baseline_document(current: dict[str, dict[str, int]]) -> str:
             "Shrink-only pins for scripts/check-resolved-by-sites (audit-findings "
             "0030, WI-gilip): how many places each source file writes an old "
             "spelling of 'how a call target was chosen'. A count may only go down."
+        ),
+        "counts": current,
+    }, indent=2, sort_keys=True) + "\n"
+
+
+def name_sites_document(current: dict[str, dict[str, int]]) -> str:
+    return json.dumps({
+        "description": (
+            "Shrink-only pins for scripts/check-resolved-by-sites (ADR-0064): how "
+            "many places each source file binds a call by run-wide name, with no "
+            "file, import or type evidence. A count may only go down."
         ),
         "counts": current,
     }, indent=2, sort_keys=True) + "\n"
