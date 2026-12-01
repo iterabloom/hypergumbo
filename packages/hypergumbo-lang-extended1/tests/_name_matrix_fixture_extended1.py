@@ -389,6 +389,25 @@ def tcl(dp: str, third: bool) -> Program:
     return files
 
 
+def twig(dp: str, third: bool) -> Program:
+    # A macro's span is its ``{% macro %}`` directive, so each declaration is one
+    # line holding the digit it yields.
+    both = "{{% macro helper(x) %}}{n}{{% endmacro %}}\n{{% macro local_fn(x) %}}{n}{{% endmacro %}}\n"
+    files = {
+        "util.twig": "{% macro helper(x) %}1{% endmacro %}\n",
+        f"{dp}decoy.twig": both.format(n=2),
+        # Another template's macro is unresolved (WI-jukag); the template's own,
+        # through ``_self``, is bound.
+        "main.twig": ("{% import 'util.twig' as util %}\n{% macro local_fn(x) %}1{% endmacro %}\n"
+                      "{% macro via_import() %}{{ util.helper(0) }}{% endmacro %}\n"
+                      "{% macro via_own() %}{{ _self.local_fn(0) }}{% endmacro %}\n"),
+        "bare.twig": "{% macro via_bare() %}{{ helper(0) }}{% endmacro %}\n",
+    }
+    if third:
+        files["m_spare.twig"] = both.format(n=3)
+    return files
+
+
 def v_lang(dp: str, third: bool) -> Program:
     both = "module {m}\n\npub fn helper() int {{\n\treturn {n}\n}}\n\npub fn local_fn() int {{\n\treturn {n}\n}}\n"
     files = {
@@ -462,7 +481,7 @@ LANGS: dict[str, Callable[[str, bool], Program]] = {
     "ada": ada, "apex": apex, "asm": asm, "circom": circom, "d_lang": d_lang, "fennel": fennel, "fish": fish,
     "gdscript": gdscript, "gleam": gleam, "hack": hack, "haxe": haxe, "janet": janet, "llvm_ir": llvm_ir,
     "luau": luau, "nim": nim, "odin": odin, "pascal": pascal, "pony": pony, "solidity": solidity, "tcl": tcl,
-    "v_lang": v_lang, "verilog": verilog, "vhdl": vhdl, "zig": zig,
+    "twig": twig, "v_lang": v_lang, "verilog": verilog, "vhdl": vhdl, "zig": zig,
 }
 
 #: Languages where a name is visible without anything written in the calling

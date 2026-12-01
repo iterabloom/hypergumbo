@@ -435,3 +435,119 @@ class TestControlFlowLabelsByKeyword:
             ("f", self._sid("f", ())), ("g", self._sid("g", ("if", "else"))),
             ("h", self._sid("h", ("if", "else"))), ("k", self._sid("k", ())),
         ]
+
+
+# --- Macro calls (WI-zobos) ----------------------------------------------------
+#
+# A macro call is a ``calls`` edge from the macro it stands in (else the
+# template's file) to the macro, when the template itself holds it: through
+# ``_self.m()`` (qualified) or a name a ``{% import _self as a %}`` /
+# ``{% from _self import m as a %}`` binds where the call stands (import). Another
+# template's macro stays an unresolved edge with what the site says (WI-jukag).
+
+_FORMS = "{% macro input(name) %}<input name=\"{{ name }}\">{% endmacro %}\n"
+
+
+def _call_edges(result: AnalysisResult) -> list:
+    return [e for e in result.edges if e.edge_type == "calls"]
+
+
+def _macro(result: AnalysisResult, name: str):
+    return next(s for s in result.symbols if s.kind == "macro" and s.name == name)
+
+
+class TestMacroCalls:
+    """Same-template macro calls are edges; other templates' are unresolved."""
+
+    def test_the_items_repro(self, tmp_path: Path) -> None:
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% import _self as forms %}\n{{ forms.input('x') }}\n{{ _self.input('y') }}\n"))
+        result = analyze_twig(tmp_path)
+        got = sorted((e.src, e.dst, e.line, e.resolved_by) for e in _call_edges(result))
+        file_id, macro = "twig:a.twig:1-1:file:file", _macro(result, "input").id
+        assert got == [(file_id, macro, 3, "import"), (file_id, macro, 4, "qualified")]
+        assert all(e.evidence_type == "ast_call_direct" for e in _call_edges(result))
+        # The call sites stay symbols, and no edge starts at one.
+        assert sorted(s.name for s in result.symbols if s.kind == "call_site") == ["_self.input", "forms.input"]
+
+    def test_a_call_in_a_macro_comes_from_the_macro(self, tmp_path: Path) -> None:
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% macro field(n) %}\n  {% import _self as me %}\n  <div>{{ me.input(n) }}</div>\n"
+            "{% endmacro %}\n{{ _self.field('x') }}\n"))
+        result = analyze_twig(tmp_path)
+        got = sorted((e.src, e.dst, e.resolved_by) for e in _call_edges(result))
+        assert got == sorted([
+            (_macro(result, "field").id, _macro(result, "input").id, "import"),
+            ("twig:a.twig:1-1:file:file", _macro(result, "field").id, "qualified"),
+        ])
+
+    def test_a_macros_import_is_its_own(self, tmp_path: Path) -> None:
+        """Twig's macro scoping: an import in a macro or a block binds only
+        there and overrides the template's; the template's binds everywhere."""
+        make_twig_file(tmp_path, "a.twig", (
+            "{% import 'other.twig' as f %}\n" + _FORMS
+            + "{% macro one() %}{% import _self as g %}{{ g.input(1) }}{% endmacro %}\n"
+            "{% macro two() %}{{ g.input(2) }}{{ f.input(3) }}{% endmacro %}\n"
+            "{% block body %}{% import _self as f %}{{ f.input(4) }}{% endblock %}\n"
+            "{{ f.input(5) }}\n"))
+        result = analyze_twig(tmp_path)
+        by_line = {e.line: e for e in _call_edges(result)}
+        assert by_line[3].dst == _macro(result, "input").id
+        assert by_line[3].src == _macro(result, "one").id
+        assert by_line[4].dst_ref.module_path == "other.twig"
+        assert len([e for e in _call_edges(result) if e.line == 4]) == 1  # g is one's alone
+        assert by_line[5].dst == _macro(result, "input").id
+        assert not by_line[6].is_resolved
+
+    def test_from_self_import(self, tmp_path: Path) -> None:
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% from _self import input as in_field, input %}\n{{ in_field('a') }}\n{{ input('b') }}\n"))
+        result = analyze_twig(tmp_path)
+        got = sorted((e.line, e.dst, e.resolved_by) for e in _call_edges(result))
+        macro = _macro(result, "input").id
+        assert got == [(3, macro, "import"), (4, macro, "import")]
+
+    def test_another_templates_macro_is_unresolved(self, tmp_path: Path) -> None:
+        """Even when the named template is in the tree: a template name is
+        resolved by loader paths the source does not state (WI-jukag)."""
+        make_twig_file(tmp_path, "forms.twig", _FORMS)
+        make_twig_file(tmp_path, "page.twig", (
+            "{% import 'forms.twig' as forms %}\n{% from \"forms.twig\" import input as f %}\n"
+            "{{ forms.input('a', 'b') }}\n{{ f('c') }}\n"))
+        result = analyze_twig(tmp_path)
+        got = sorted(
+            (e.line, e.is_resolved, e.meta.get("qualifier"), e.dst_ref.module_path, e.meta["argument_count"])
+            for e in _call_edges(result)
+        )
+        assert got == [(3, False, "forms", "forms.twig", 2), (4, False, None, "forms.twig", 1)]
+
+    def test_what_is_no_macro_call(self, tmp_path: Path) -> None:
+        """A Twig function, a variable's method, an attribute's method; a
+        namespace alias called as a macro, a macro alias used as a namespace."""
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{{ path('home') }}\n{{ input('x') }}\n{{ user.name() }}\n{{ a.b.input() }}\n"
+            "{% import _self as g %}{% from _self import input as h %}\n{{ g('x') }}\n{{ h.input('y') }}\n"))
+        assert _call_edges(analyze_twig(tmp_path)) == []
+
+    def test_one_alias_imported_twice_in_one_scope_is_unresolved(self, tmp_path: Path) -> None:
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% import _self as f %}\n{% import 'other.twig' as f %}\n{{ f.input(1) }}\n"))
+        (edge,) = _call_edges(analyze_twig(tmp_path))
+        assert not edge.is_resolved
+        assert edge.meta["qualifier"] == "f"
+        assert edge.dst_ref is None
+
+    def test_self_names_no_macro_of_the_template(self, tmp_path: Path) -> None:
+        make_twig_file(tmp_path, "a.twig", _FORMS + "{{ _self.missing(1) }}\n")
+        (edge,) = _call_edges(analyze_twig(tmp_path))
+        assert not edge.is_resolved
+        assert (edge.meta["callee_name"], edge.meta["qualifier"]) == ("missing", "_self")
+        assert edge.dst_ref is None
+
+    def test_calls_outside_an_output_directive(self, tmp_path: Path) -> None:
+        """In ``set``, ``if``, a filter chain and a concatenation."""
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% set x = _self.input('a') %}\n{% if _self.input('b') %}{% endif %}\n"
+            "{{ _self.input('c')|raw }}\n{{ 'a' ~ _self.input('d') }}\n"))
+        result = analyze_twig(tmp_path)
+        assert sorted(e.line for e in _call_edges(result)) == [2, 3, 4, 5]

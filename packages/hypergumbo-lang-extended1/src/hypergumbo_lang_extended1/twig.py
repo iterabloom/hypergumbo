@@ -28,7 +28,8 @@ Symbols Extracted
   ``elseif b``); ``{% else %}`` tests nothing and is not a symbol
 - **Call sites**: each ``{{ func() }}`` output call other than ``include()``
   becomes a symbol of kind ``call_site`` (signature ``{{ func() }}``, meta
-  ``arg_count`` and ``call_kind="function"``); no call edge is emitted
+  ``arg_count`` and ``call_kind="function"``); a macro call is also an edge
+  (below), which starts at the enclosing macro, never at the call site
 
 Edges Extracted
 ---------------
@@ -38,12 +39,38 @@ Edges Extracted
   for {% include "partial.twig" %} and {{ include() }}; the function form
   (template name taken from its first argument) is marked
   ``meta.form="function"``
+- **calls**: enclosing macro (else the template file) -> macro, for a call
+  of one of the template's own macros (see "Macro calls")
 
 The dst was ``twig:template:<name>``, no id: finalize folded every template
 of a repository into one ``twig:<unknown>:0-0:template`` node (WI-tatop). A
 template name is resolved by the application's loader paths, which the
 source does not state, so it is not looked up as a file of the tree: an
 in-tree template stays a stand-in named as written (``meta.template``).
+
+Macro calls
+-----------
+Twig's rules (Twig 3 documentation, tags ``macro`` / ``import`` / ``from``,
+"Macros Scoping"): a template's own macros are reachable as ``_self.m()``
+with no import; ``{% import src as a %}`` makes ``a.m()`` call ``src``'s
+``m`` and ``{% from src import m as a %}`` makes ``a()`` call it; an import
+at the template's top level binds in the whole template (its blocks and
+macros), one inside a block or a macro binds only there and overrides the
+template's. A template holds one macro per name. A bare ``f()`` with no
+``from`` import is a Twig function (``path()``), not a macro.
+
+So every ``function_call`` (in an output, ``set``, ``if``, a filter chain or
+an expression) is read, with the directives open around it (``_Site``,
+collected by the pass-2 walk): ``_self.m()`` binds the template's ``m``
+(``resolved_by`` ``qualified``); a name an import of ``_self`` in force
+binds, its template's ``m`` (``import``). The edge starts at the innermost
+open macro, else the template's file node. A call of another template's
+macro (``{% import 'forms.twig' as f %}``) waits on WI-jukag (a template is
+named by loader paths the source does not state): an unresolved edge
+(``make_unresolved_edge`` with ``qualifier``, ``argument_count`` and the
+template's name as written as ``module_hint``, so ``dst_ref`` states it). So are ``_self.m()`` naming no
+macro of the template and an alias imported twice in one scope. The
+``call_site`` symbols are unchanged.
 
 Spans and identity
 ------------------
@@ -71,8 +98,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -81,6 +109,7 @@ from hypergumbo_core.analyze.base import (
     make_doc_symbol_ids,
     make_file_id,
     make_module_import_dst,
+    make_unresolved_edge,
     distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -89,7 +118,7 @@ from hypergumbo_lang_extended1.template_scopes import close_block
 
 if TYPE_CHECKING:
     import tree_sitter
-    from hypergumbo_core.ir import AnalysisRun
+    from hypergumbo_core.ir import AnalysisRun, NodeId
     from hypergumbo_core.symbol_resolution import NameResolver
 
 
@@ -542,19 +571,165 @@ def _extract_output(
             _extract_function_call(child, node, rel_path, run_id, symbols_out, edges_out, scopes)
 
 
+class _Site(NamedTuple):
+    """A macro import or a function call, with the directives open around it
+    (``_Scopes.open`` when the walk reached it)."""
+
+    node: "tree_sitter.Node"
+    open: tuple[tuple[str, str], ...]
+
+
+#: The nodes ``_macro_call_edges`` reads.
+_SITE_TYPES = frozenset({"function_call", "import_statement", "from_statement"})
+
+
 def _extract_twig_symbols(
     node: "tree_sitter.Node", rel_path: str, run_id: str,
     symbols_out: list[Symbol], edges_out: list[Edge], scopes: _Scopes,
+    sites: Optional[list[_Site]] = None,
 ) -> None:
     """Extract symbols from a syntax tree node, in document order (the order
-    ``scopes`` needs to see opening and end tags)."""
+    ``scopes`` needs to see opening and end tags). ``sites``, when given,
+    collects every macro import and function call with its open scopes."""
+    if sites is not None and node.type in _SITE_TYPES:
+        sites.append(_Site(node, tuple(scopes.open)))
     if node.type == "statement_directive":
         _extract_statement(node, rel_path, run_id, symbols_out, edges_out, scopes)
     elif node.type == "output_directive":
         _extract_output(node, rel_path, run_id, symbols_out, edges_out, scopes)
 
     for child in node.children:
-        _extract_twig_symbols(child, rel_path, run_id, symbols_out, edges_out, scopes)
+        _extract_twig_symbols(child, rel_path, run_id, symbols_out, edges_out, scopes, sites)
+
+
+class _Import(NamedTuple):
+    """A name a macro import binds: ``{% import src as alias %}`` (``macro``
+    None: ``alias.m()`` calls src's ``m``) or ``{% from src import m as alias
+    %}`` (``alias()`` calls src's ``m``). ``source`` is ``_self`` or the
+    template name as written; ``owner`` the block or macro the import stands
+    in, None at the template's top level."""
+
+    alias: str
+    source: str
+    macro: Optional[str]
+    owner: Optional[tuple[str, str]]
+
+
+def _owner(open_scopes: tuple[tuple[str, str], ...]) -> Optional[tuple[str, str]]:
+    """The innermost open block or macro."""
+    return next((s for s in reversed(open_scopes) if s[0] in ("block", "macro")), None)
+
+
+def _imports_of(site: _Site) -> list[_Import]:
+    """The names an ``import_statement`` / ``from_statement`` binds."""
+    source = ""
+    names: list[str] = []
+    alias_next = False
+    found: list[_Import] = []
+    owner = _owner(site.open)
+    for child in site.node.children:
+        if child.type == "variable" or child.type in ("string", "interpolated_string"):
+            source = source or _get_node_text(child).strip("'\"")
+        elif child.type == "keyword":
+            alias_next = _get_node_text(child) == "as"
+        elif child.type == "name":
+            if alias_next and names:
+                names[-1] = names[-1].split(" as ")[0] + " as " + _get_node_text(child)
+            else:
+                names.append(_get_node_text(child))
+            alias_next = False
+    for entry in names:
+        macro, _, alias = entry.partition(" as ")
+        if site.node.type == "import_statement":
+            found.append(_Import(macro, source, None, owner))
+        else:
+            found.append(_Import(alias or macro, source, macro, owner))
+    return found
+
+
+def _macro_call_edges(
+    sites: list[_Site], rel_path: str, run_id: str, file_symbols: list[Symbol],
+) -> list[Edge]:
+    """One ``calls`` edge per macro call (see "Macro calls" in the module
+    docstring)."""
+    macros: dict[str, list[Symbol]] = {}
+    for sym in file_symbols:
+        if sym.kind == "macro":
+            macros.setdefault(sym.name, []).append(sym)
+    imports = [imp for site in sites if site.node.type != "function_call" for imp in _imports_of(site)]
+    edges: list[Edge] = []
+    for site in sites:
+        if site.node.type != "function_call":
+            continue
+        ident = next((c for c in site.node.children if c.type == "function_identifier"), None)
+        if ident is None:
+            continue  # pragma: no cover - the grammar requires one
+        parts = _get_node_text(ident).split(".")
+        qualifier: Optional[str]
+        if len(parts) == 2 and parts[0] == "_self":
+            source, macro, qualifier, mark = "_self", parts[1], "_self", resolved_by.QUALIFIED
+        elif len(parts) in (1, 2):
+            # The import that binds the name here: a block's or macro's own
+            # import overrides the template's (Twig: "Macros Scoping").
+            chain = [s for s in site.open if s[0] in ("block", "macro")]
+            visible = [
+                imp for imp in imports
+                if imp.alias == parts[0] and (imp.macro is None) == (len(parts) == 2)
+                and (imp.owner is None or imp.owner in chain)
+            ]
+            if not visible:
+                continue  # a Twig function or a variable's method, not a macro
+            depth = max(-1 if imp.owner is None else chain.index(imp.owner) for imp in visible)
+            innermost = {
+                (imp.source, imp.macro) for imp in visible
+                if (-1 if imp.owner is None else chain.index(imp.owner)) == depth
+            }
+            # Two imports of one alias in one scope: the call is a macro's,
+            # which one is not read (source "").
+            source, imported = next(iter(innermost)) if len(innermost) == 1 else ("", None)
+            macro = parts[1] if len(parts) == 2 else (imported or parts[0])
+            qualifier, mark = (parts[0] if len(parts) == 2 else None), resolved_by.IMPORT
+        else:
+            continue  # ``a.b.c()``: an attribute's method
+        line = site.node.start_point[0] + 1
+        src = _caller(site.open, line, macros) or make_file_id("twig", rel_path)
+        arguments = next((c for c in site.node.children if c.type == "arguments"), None)
+        argc = sum(1 for c in arguments.children if c.type == "argument") if arguments else 0
+        held = macros.get(macro, []) if source == "_self" else []
+        if len(held) == 1:
+            edges.append(Edge.create(
+                src=src,
+                dst=held[0].id,
+                edge_type="calls",
+                line=line,
+                origin=PASS_ID,
+                evidence_type="ast_call_direct",
+                origin_run_id=run_id,
+                resolved_by=mark,
+            ))
+            continue
+        # Another template's macro (its name is resolved by loader paths the
+        # source does not state, WI-jukag), or no single macro of the name
+        # here: unresolved, with what the site says.
+        edges.append(make_unresolved_edge(
+            "twig", src, macro, line, PASS_ID, run_id,
+            module_hint="" if source in ("_self", "") else source,
+            qualifier=qualifier, argument_count=argc,
+        ))
+    return edges
+
+
+def _caller(
+    open_scopes: tuple[tuple[str, str], ...], line: int, macros: dict[str, list[Symbol]],
+) -> Optional["NodeId"]:
+    """The macro a call stands in: the innermost open one, by its name (a
+    template holds one macro per name) and, if the file repeats it, the last
+    one declared before the call. None outside every macro."""
+    name = next((label[len("macro "):] for kind, label in reversed(open_scopes) if kind == "macro"), None)
+    if name is None:
+        return None
+    before = [m for m in macros.get(name, []) if m.span is not None and m.span.start_line <= line]
+    return before[-1].id if before else None
 
 
 class TwigAnalyzer(TreeSitterAnalyzer):
@@ -606,14 +781,19 @@ class TwigAnalyzer(TreeSitterAnalyzer):
         """Re-extract edges from Twig file during Pass 2.
 
         Since Twig edges don't need cross-file resolution, we simply
-        re-extract them from the AST.
+        re-extract them from the AST, and resolve the file's macro calls
+        against its own macros.
         """
         edges: list[Edge] = []
         symbols: list[Symbol] = []  # discarded
+        sites: list[_Site] = []
         _extract_twig_symbols(
             tree.root_node, rel_path, run.execution_id,
-            symbols, edges, _Scopes(),
+            symbols, edges, _Scopes(), sites,
         )
+        edges.extend(_macro_call_edges(
+            sites, rel_path, run.execution_id, self.file_symbols(local_symbols),
+        ))
         return edges
 
 
