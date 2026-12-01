@@ -1574,10 +1574,12 @@ def _extract_edges_from_file(
                             )
                             edges.append(edge)
                         elif refused_tie(lookup_result):
+                            # No receiver_type_hint: that would make Dart a
+                            # producer the inherited-calls linker reads, a
+                            # linking change left to the Dart adapter (WI-honoh).
                             edges.append(make_unresolved_edge(
                                 "dart", caller.id, method_name,
                                 node.start_point[0] + 1, PASS_ID, run_id,
-                                receiver_type_hint=class_name,
                             ))
                     elif not method_name:
                         # Simple function call: func()
