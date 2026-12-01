@@ -39,6 +39,20 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract functions, data types, type classes, instances with signatures
 2. Pass 2: Extract call edges and import edges using NameResolver
 
+Which declaration a call means (ADR-0064). The shared lookup reads every
+declaration of the name; the evidence handed to it is a FILE PATH, because its
+hints match holders' paths: module ``A.B.C`` is ``A/B/C.hs``
+(``_hs_module_file``). A qualified call (``M.f``, ``Data.Map.f``) passes the
+module its qualifier names, through an ``as`` alias, as the single
+``path_hint``: the call site naming where its target is, which the caller's
+own file never overrules. A bare call to a name several declarations hold
+passes the file's import scope for that name as ``path_hints``: the module of
+an unqualified import list naming it, and every module imported unqualified
+with no list or with a ``hiding`` list that does not name it
+(``_HsImports.scope``). A name one declaration holds binds to it as before,
+whatever the imports say. The unresolved stand-in's module hint below stays
+the alias's module NAME: the I/O catalogue rows modules by name, not by file.
+
 Unresolved calls (especially to Prelude and stdlib functions like readFile,
 writeFile, putStrLn) produce external edges in the format
 ``haskell:{module}:0-0:{name}:function`` so the I/O boundary tagging pass
@@ -111,7 +125,7 @@ from __future__ import annotations
 
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, ClassVar, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -760,9 +774,10 @@ _HS_PATTERN_TYPES: frozenset[str] = frozenset({"patterns"})
 def _hs_bare_identifier(
     node: "tree_sitter.Node", source: bytes,
 ) -> Optional[tuple[str, Optional[str]]]:
-    """``(name, module_alias)`` if *node* is a bare identifier, else ``None``.
+    """``(name, qualifier)`` if *node* is a bare identifier, else ``None``.
 
-    A ``qualified`` node keeps its alias separate rather than folded into the
+    A ``qualified`` node keeps its qualifier (an alias, or a module name)
+    separate rather than folded into the
     name, because the catalogue rows ``Data.Text.IO``'s ``getLine`` under a
     DIFFERENT boundary note from Prelude's and the alias is what tells them
     apart. Folding would produce ``T.getLine``, a module-qualified name in the
@@ -775,13 +790,19 @@ def _hs_bare_identifier(
         var_node = find_child_by_type(node, "variable")
         if var_node is None:
             return None  # pragma: no cover - the grammar always pairs them
-        module_alias: Optional[str] = None
-        if module_node is not None:
-            module_id_node = find_child_by_type(module_node, "module_id")
-            if module_id_node is not None:
-                module_alias = node_text(module_id_node, source)
-        return node_text(var_node, source), module_alias
+        return node_text(var_node, source), _hs_qualifier(module_node, source)
     return None
+
+
+def _hs_qualifier(
+    module_node: Optional["tree_sitter.Node"], source: bytes,
+) -> Optional[str]:
+    """The qualifier a ``qualified`` node writes, every part joined
+    (``M``, ``Data.Map``), or ``None`` when it writes none."""
+    if module_node is None:
+        return None  # pragma: no cover - the grammar always pairs them
+    parts = [node_text(c, source) for c in module_node.children if c.type == "module_id"]
+    return ".".join(parts) or None
 
 
 def _hs_collect_variables(node: "tree_sitter.Node", source: bytes) -> set[str]:
@@ -901,6 +922,40 @@ HASKELL_GATED_NAMES: frozenset[str] = _derive_haskell_gated_names()
 _HS_IMPLICIT_MODULE = "Prelude"
 
 
+def _hs_unqualified_import_decls(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+) -> Iterator[tuple[str, Optional[str], list[str]]]:
+    """Each import that is not ``qualified``: ``(module, list kind, names)``.
+
+    The list kind is ``None`` for an import with no list (every export comes
+    into scope), ``"hiding"`` for ``import M hiding (...)`` and ``"only"`` for
+    ``import M (...)``; ``names`` are the names the list writes. A
+    ``qualified`` import puts no bare name in scope, so it is not yielded.
+    """
+    for node in iter_tree(tree.root_node):
+        if node.type != "import":
+            continue
+        kinds = [c.type for c in node.children]
+        if "qualified" in kinds:
+            continue
+        module_node = next(
+            (c for c in node.children if c.type == "module"), None,
+        )
+        if module_node is None:  # pragma: no cover - defensive: a damaged import line
+            continue
+        import_list = next(
+            (c for c in node.children if c.type == "import_list"), None,
+        )
+        names = [] if import_list is None else [
+            node_text(c, source)
+            for c in import_list.children
+            if c.type == "import_name"
+        ]
+        kind = None if import_list is None else ("hiding" if "hiding" in kinds else "only")
+        yield node_text(module_node, source), kind, names
+
+
 def _extract_unqualified_imports(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -922,33 +977,57 @@ def _extract_unqualified_imports(
     explicit: dict[str, str] = {}
     prelude_hidden: set[str] = set()
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "import":
-            continue
-        kinds = [c.type for c in node.children]
-        if "qualified" in kinds:
-            continue
-        module_node = next(
-            (c for c in node.children if c.type == "module"), None,
-        )
-        import_list = next(
-            (c for c in node.children if c.type == "import_list"), None,
-        )
-        if module_node is None or import_list is None:
-            continue
-        names = [
-            node_text(c, source)
-            for c in import_list.children
-            if c.type == "import_name"
-        ]
-        module_name = node_text(module_node, source)
-        if "hiding" in kinds:
+    for module_name, kind, names in _hs_unqualified_import_decls(tree, source):
+        if kind == "hiding":
             if module_name == _HS_IMPLICIT_MODULE:
                 prelude_hidden.update(names)
-            continue
-        for name in names:
-            explicit[name] = module_name
+        elif kind == "only":
+            for name in names:
+                explicit[name] = module_name
     return explicit, prelude_hidden
+
+
+def _extract_open_imports(
+    tree: "tree_sitter.Tree",
+    source: bytes,
+) -> dict[str, frozenset[str]]:
+    """Each module imported unqualified with no list or a ``hiding`` list,
+    mapped to the names it hides: every other export of it is in scope."""
+    return {
+        module_name: frozenset(names)
+        for module_name, kind, names in _hs_unqualified_import_decls(tree, source)
+        if kind != "only"
+    }
+
+
+def _hs_module_file(module: str) -> str:
+    """The file a module lives in, as the shared lookup's hints match a
+    holder's path: ``A.B.C`` is ``A/B/C.hs`` (the Haskell convention)."""
+    return module.replace(".", "/") + ".hs"
+
+
+class _HsImports(NamedTuple):
+    """One file's import context, read once per file (scoping is file-wide)."""
+
+    #: ``import ... as A``: alias -> module name.
+    aliases: dict[str, str]
+    #: A name an unqualified import list writes -> that import's module.
+    explicit: dict[str, str]
+    #: The names ``import Prelude hiding (...)`` hides.
+    prelude_hidden: set[str]
+    #: :func:`_extract_open_imports`.
+    open_modules: dict[str, frozenset[str]]
+
+    def module_of(self, qualifier: str) -> str:
+        """The module a written qualifier names: an alias's, else itself."""
+        return self.aliases.get(qualifier, qualifier)
+
+    def scope(self, name: str) -> list[str]:
+        """The files of the modules that can bring bare ``name`` into scope."""
+        modules = [m for m, hidden in self.open_modules.items() if name not in hidden]
+        if name in self.explicit:
+            modules.append(self.explicit[name])
+        return [_hs_module_file(m) for m in modules]
 
 
 def _hs_bare_call_module(
@@ -1015,12 +1094,12 @@ def _hs_emit_call_edge(
     node: "tree_sitter.Node",
     source: bytes,
     callee_name: str,
-    path_hint: Optional[str],
+    qualifier: Optional[str],
     meta: dict[str, str],
     local_symbols: dict[str, Symbol],
     resolver: NameResolver,
     run_id: str,
-    unqualified_imports: tuple[dict[str, str], set[str]] = ({}, set()),
+    imports: _HsImports,
 ) -> Optional[Edge]:
     """One ``calls`` edge from *node*, resolved when the resolver knows it.
 
@@ -1030,11 +1109,21 @@ def _hs_emit_call_edge(
     split, the confidence numbers and the ``is_resolved`` flag (WI-nurun)
     drift apart between them -- the same reasoning ``_hs_call_meta`` records
     for its two arms.
+
+    The evidence is a file (module docstring): the qualifier's module as the
+    one ``path_hint``; for a bare name several declarations hold, the file's
+    import scope for it as ``path_hints``.
     """
     caller = _find_enclosing_function_haskell(node, source, local_symbols)
     if caller is None:
         return None
-    lookup_result = resolver.lookup(callee_name, path_hint=path_hint)
+    if qualifier:
+        lookup_result = resolver.lookup(
+            callee_name, path_hint=_hs_module_file(imports.module_of(qualifier)),
+        )
+    else:
+        scope = imports.scope(callee_name) if len(resolver.holders(callee_name)) > 1 else []
+        lookup_result = resolver.lookup(callee_name, path_hints=scope or None)
     # ADR-0039 ruling 6: a resolved callee's match quality (the resolver's
     # grade times the short-name penalty) interpolates in the ast_call band.
     resolution_score: float | None = None
@@ -1055,10 +1144,10 @@ def _hs_emit_call_edge(
         # fine. Only that population is stamped, and only from the file's own
         # import context; everything else keeps `external` and the permissive
         # short-name path it exists to enable. (history: WI-lokun)
-        module_hint = path_hint
+        module_hint = imports.aliases.get(qualifier) if qualifier else None
         if not module_hint and callee_name in HASKELL_GATED_NAMES:
             module_hint = _hs_bare_call_module(
-                callee_name, unqualified_imports[0], unqualified_imports[1],
+                callee_name, imports.explicit, imports.prelude_hidden,
                 HASKELL_PRELUDE_EXPORTS,
             )
         dst = f"haskell:{module_hint if module_hint else 'external'}:0-0:{callee_name}:function"
@@ -1159,7 +1248,10 @@ def _extract_edges_from_file(
     #: Which module brings each UNQUALIFIED name into scope, per file. Computed
     #: once here rather than per call site: it is a property of the file's
     #: import block, and Haskell's scoping is file-wide (WI-lokun).
-    unqualified_imports = _extract_unqualified_imports(tree, source)
+    imports = _HsImports(
+        import_aliases, *_extract_unqualified_imports(tree, source),
+        _extract_open_imports(tree, source),
+    )
     edges: list[Edge] = []
     file_id = make_file_id("haskell", file_path)
 
@@ -1200,7 +1292,8 @@ def _extract_edges_from_file(
                     # An unqualified class has no alias and so no hint.
                     alias, _, bare_class = class_name.rpartition(".")
                     class_lookup = resolver.lookup(
-                        bare_class, path_hint=import_aliases.get(alias),
+                        bare_class,
+                        path_hint=_hs_module_file(imports.module_of(alias)) if alias else None,
                     )
                     if class_lookup.found and class_lookup.symbol:
                         class_sym = class_lookup.symbol
@@ -1225,7 +1318,7 @@ def _extract_edges_from_file(
             if node.children:
                 first_child = node.children[0]
                 callee_name = None
-                path_hint: Optional[str] = None
+                qualifier: Optional[str] = None
 
                 if first_child.type == "variable":
                     callee_name = node_text(first_child, source)
@@ -1234,11 +1327,7 @@ def _extract_edges_from_file(
                     module_node = find_child_by_type(first_child, "module")
                     var_node = find_child_by_type(first_child, "variable")
                     if module_node and var_node:
-                        # Get module alias (M) from module_id
-                        module_id_node = find_child_by_type(module_node, "module_id")
-                        if module_id_node:
-                            alias = node_text(module_id_node, source)
-                            path_hint = import_aliases.get(alias)
+                        qualifier = _hs_qualifier(module_node, source)
                         callee_name = node_text(var_node, source)
                 elif first_child.type == "apply":  # pragma: no cover - curried application
                     # Curried application - get innermost function
@@ -1253,10 +1342,9 @@ def _extract_edges_from_file(
                 # so they produce edges matchable by the I/O boundary catalog.
                 if callee_name and callee_name != "return":
                     call_edge = _hs_emit_call_edge(
-                        node, source, callee_name, path_hint,
+                        node, source, callee_name, qualifier,
                         _hs_call_meta(node, source, callee_name),
-                        local_symbols, resolver, run_id,
-                        unqualified_imports,
+                        local_symbols, resolver, run_id, imports,
                     )
                     if call_edge is not None:
                         edges.append(call_edge)
@@ -1272,7 +1360,7 @@ def _extract_edges_from_file(
             identifier = _hs_bare_identifier(operand, source)
             if identifier is None:
                 continue
-            action_name, action_alias = identifier
+            action_name, action_qualifier = identifier
             if action_name == "return":
                 continue
             definition = _hs_enclosing_definition(operand)
@@ -1286,11 +1374,9 @@ def _extract_edges_from_file(
             if action_name in bound_name_cache[key]:
                 continue
             action_edge = _hs_emit_call_edge(
-                operand, source, action_name,
-                import_aliases.get(action_alias) if action_alias else None,
+                operand, source, action_name, action_qualifier,
                 {"call_construct": "monadic_action"},
-                local_symbols, resolver, run_id,
-                unqualified_imports,
+                local_symbols, resolver, run_id, imports,
             )
             if action_edge is not None:
                 edges.append(action_edge)
