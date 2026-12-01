@@ -1,0 +1,22 @@
+- op: create  # a00a
+  at: '2026-12-01T21:09:10Z'  # a00a
+  by: agent  # a00a
+  actor: jgstern_agent  # a00a
+  clock: 1  # a00a
+  nonce: a00a  # a00a
+  data:  # a00a
+    kind: work_item  # a00a
+    title: "Hooks read the tracker config from .agent/tracker/config.yaml, absent on a host using the /etc protected config, so every hook knob silently falls back to its default (progress_sentinel_dirs already differs)"  # a00a
+    status: todo_hard  # a00a
+    priority: 3  # a00a
+    parent:  # a00a
+    tags:  # a00a
+    - tracker  # a00a
+    - governance  # a00a
+    - hooks  # a00a
+    isbefore: []  # a00a
+    duplicate_of: []  # a00a
+    not_duplicate_of: []  # a00a
+    pr_ref:  # a00a
+    description: "WHAT\nThe session-start and stop hooks read the tracker's config from the in-repo path `.agent/tracker/config.yaml`. On a host that has opted into the host-protected config (protected_config.py, INV-mizid), that file does not exist: the config is `/etc/hypergumbo-tracker/<repo-id>*/config.yaml`, which the tracker's own loader (models.load_config -> protected_config.find_protected_config) reads and which it REFUSES to fall back from. The hooks read the missing file, catch the error, and use their built-in defaults, so every knob they document is dead on such a host: an owner who edits the value in /etc changes nothing, with no message.\n\nREADERS (dev e4b49445b; grep of scripts/, .agent/hooks/, .githooks/, packages/*/src outside the tracker package)\n- .agent/hooks/_shared/check_audit_cadence.py (TRACKER_CONFIG): concept_audit.commit_threshold, archaeology.commit_threshold (the second added 2026-12-01, PR #2496).\n- .agent/hooks/_shared/stop_logic.sh, three inline python reads: stop_hook.progress_sentinel_dirs, stop_hook.watched_process_patterns, stop_hook.watched_poll_seconds / watched_max_wait_seconds.\n- .agent/hooks/_shared/awaits_bakeoff_nudge.py: stop_hook.awaits_bakeoff_validation_nudge (threshold, stale_cycle_hours).\n- .agent/hooks/_shared/autopr_convergence_nudge.py: stop_hook.autopr_convergence_nudge.window.\n\nON THIS HOST TODAY (/etc/hypergumbo-tracker/8b85be80f37d_home_jgstern_agent_hypergumbo/config.yaml, root-owned, 2026-09-13; `.agent/tracker/` holds only config.yaml.template and tag_catalog.yaml)\n- Values that coincide with the hooks' defaults, so nothing differs YET: concept_audit.commit_threshold 72; watched_process_patterns (the same five); watched_poll_seconds 3; watched_max_wait_seconds 1800; awaits nudge threshold 5 / stale_cycle_hours 72; autopr window (no key in /etc; default either way).\n- One that differs: progress_sentinel_dirs. /etc lists packages/, docs/, scripts/ AND ~/hypergumbo_lab_notebook/; the hook's fallback is packages, docs, scripts. So the stop hook's circuit breaker does not count lab-notebook-only work as progress (autonomous mode only; not measured how often it tripped on that).\n\nEXPECTED\nThe hooks resolve the config by the tracker's rule (protected config when /etc/hypergumbo-tracker exists, refusing a silent fallback; else in-repo; else template), in ONE shared helper rather than six inline reads, and say on stderr (or in their output) when no config was found and defaults are used. Prefer importing hypergumbo_tracker.protected_config / models.load_config over re-deriving the repo-id glob; if the hooks must not import the package (system python3), say why and pin the duplicate to the original with a test.\n\nGOVERNANCE\nEvery file to change is under .agent/hooks/ (governance): needs the owner's approval before a PR.\n\nFound 2026-12-01 while answering the owner about INV-hivog (the host-protected config)."  # a00a
+    fields: {}  # a00a

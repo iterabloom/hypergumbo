@@ -1,0 +1,290 @@
+- op: create  # 34f3
+  at: '2026-12-01T21:20:48Z'  # 34f3
+  by: agent  # 34f3
+  actor: jgstern_agent  # 34f3
+  clock: 1  # 34f3
+  nonce: 34f3  # 34f3
+  data:  # 34f3
+    kind: work_item  # 34f3
+    title: "Two-user mode: the human runs plain htrac from their own home with their own pinned copy, and it finds the agent checkout's records (per-user default root, copy on PATH, drift notice, human-account writes)"  # 34f3
+    status: todo_hard  # 34f3
+    priority: 3  # 34f3
+    parent:  # 34f3
+    tags:  # 34f3
+    - tracker  # 34f3
+    - tracker_ux  # 34f3
+    - security  # 34f3
+    isbefore: []  # 34f3
+    duplicate_of: []  # 34f3
+    not_duplicate_of: []  # 34f3
+    pr_ref:  # 34f3
+    description: "PURPOSE (owner, 2026-12-01)\nOn a two-user deployment the human should work from their own home directory with their own (non-editable, pinned) tracker copy and never have to think about the fact that the tracker records live in the agent's checkout: plain `htrac <command>` from anywhere just works. The security fact stays INV-hivog's (the copy the human uses for human-authority commands must not be agent-editable); this item is the ergonomics that make that copy the one the human naturally uses.\n\nWHY IT IS NOT SEAMLESS TODAY (dev e4b49445b)\n- Root discovery is a walk up from the current directory to the first `.agent/` (packages/hypergumbo-tracker/src/hypergumbo_tracker/cli.py:164 `_find_tracker_root`); the only other way is the `--tracker-root` flag. From the human's home: \"error: no .agent/ directory found\". No per-user default, no environment variable.\n- The install recipe (setup.generate_human_shim) tells the human to call the copy by absolute path; nothing puts it on PATH.\n- Owner UAT 2026-12-01 (recorded on INV-hivog): a PyPI 0.12.0 non-editable copy under the human account reads this repo correctly with the /etc protected config in force, when run from inside the checkout.\n\nDESIGN (proposal; parts 2 and 3 need the owner's agreement on the details)\n1. On PATH: the recipe links the human copy as ~/.local/bin/htrac (or says how), so `htrac` means the human's copy.\n2. A per-user default root in the HUMAN's own config (for example ~/.config/hypergumbo-tracker/, XDG_CONFIG_HOME): default_root = <the agent checkout>/.agent. Resolution order: --tracker-root, then the walk up from cwd (working inside any repo still finds that repo), then the per-user default. `setup` writes it once. The human's home is 0750, so the agent can neither read nor change where the human's htrac points. (Unlike protected_config's no-environment-override rule, this is the human's own choice of DATA location in the human's own process; it does not move the /etc config lookup, which keys on the resolved repo.)\n3. Drift, visible but still pinned: the human copy compares its own version with the tracker version the checkout records (packages/hypergumbo-tracker/pyproject.toml, or a stamped file) and prints one line when it is behind. Upgrading stays an explicit human action. Reading agent-writable data here can only produce a wrong NOTICE, never run different code. This is INV-hivog's named residual (\"a stale copy fails in a confusing direction\").\n4. Writes from the human account must keep working when run from the human's home: the tracker's auto-sync (branch, commit, push, PR, CI poll) executed as the human in the agent's repository; the group permissions the recipe applies (project-dev, g+s); and which credentials a push from the human account uses.\n\nFIRST STEP: part 4, measured before anything is built: what two-user mode does today for a human-account write (a discuss on a scratch item from the human's copy, run inside the checkout), which git and forge credentials it uses, and what breaks. Owner-run, since the agent cannot act as the human account.\n\nNOT CHECKED\nPart 4 entirely; whether ~/.local/bin is on the owner's PATH; whether the TUI and serve take the same root resolution path as the CLI; how the per-user default should behave when the human has several checkouts (one default, or one per alias).\n\nRelated: INV-hivog-zosos-kozil-gibov-fikid-tusof-rumak-vuguz (the security fact); INV-mizid (the /etc protected config); WI-gurud (hooks read the tracker config from the in-repo path, absent on a host using /etc)."  # 34f3
+    fields: {}  # 34f3
+- op: update  # 2b00
+  at: '2026-12-01T21:21:20Z'  # 2b00
+  by: agent  # 2b00
+  actor: jgstern_agent  # 2b00
+  clock: 2  # 2b00
+  nonce: 2b00  # 2b00
+  set: {}  # 2b00
+  add:  # 2b00
+    not_duplicate_of: [INV-bofab-totiv-linod-janip-buzab-sukas-ramot-jazuf]  # 2b00
+- op: update  # 151c
+  at: '2026-12-01T21:21:20Z'  # 151c
+  by: agent  # 151c
+  actor: jgstern_agent  # 151c
+  clock: 3  # 151c
+  nonce: 151c  # 151c
+  set: {}  # 151c
+  add:  # 151c
+    not_duplicate_of: [WI-biguz-zimof-nujun-lahal-vijuh-nuhoj-dupom-vanor]  # 151c
+- op: update  # 8633
+  at: '2026-12-01T21:21:21Z'  # 8633
+  by: agent  # 8633
+  actor: jgstern_agent  # 8633
+  clock: 4  # 8633
+  nonce: '8633'  # 8633
+  set: {}  # 8633
+  add:  # 8633
+    not_duplicate_of: [WI-dolut-ligis-bamid-zarij-pamoj-sugih-mimaj-lalit]  # 8633
+- op: update  # aec9
+  at: '2026-12-01T21:21:21Z'  # aec9
+  by: agent  # aec9
+  actor: jgstern_agent  # aec9
+  clock: 5  # aec9
+  nonce: aec9  # aec9
+  set: {}  # aec9
+  add:  # aec9
+    not_duplicate_of: [WI-fonan-nisum-sujib-lutat-matag-fugip-sukuz-mitos]  # aec9
+- op: update  # 3ccf
+  at: '2026-12-01T21:21:21Z'  # 3ccf
+  by: agent  # 3ccf
+  actor: jgstern_agent  # 3ccf
+  clock: 6  # 3ccf
+  nonce: 3ccf  # 3ccf
+  set: {}  # 3ccf
+  add:  # 3ccf
+    not_duplicate_of: [WI-hinos-tosav-mofat-gizud-manos-vonop-jubot-kosuk]  # 3ccf
+- op: update  # 9a5c
+  at: '2026-12-01T21:21:21Z'  # 9a5c
+  by: agent  # 9a5c
+  actor: jgstern_agent  # 9a5c
+  clock: 7  # 9a5c
+  nonce: 9a5c  # 9a5c
+  set: {}  # 9a5c
+  add:  # 9a5c
+    not_duplicate_of: [WI-jiful-radam-sulig-zufar-kobol-bulig-sopup-linot]  # 9a5c
+- op: update  # e3dc
+  at: '2026-12-01T21:21:22Z'  # e3dc
+  by: agent  # e3dc
+  actor: jgstern_agent  # e3dc
+  clock: 8  # e3dc
+  nonce: e3dc  # e3dc
+  set: {}  # e3dc
+  add:  # e3dc
+    not_duplicate_of: [WI-jikok-tuhad-zalop-lotur-dumuf-novip-mujar-taroj]  # e3dc
+- op: update  # eba0
+  at: '2026-12-01T21:21:22Z'  # eba0
+  by: agent  # eba0
+  actor: jgstern_agent  # eba0
+  clock: 9  # eba0
+  nonce: eba0  # eba0
+  set: {}  # eba0
+  add:  # eba0
+    not_duplicate_of: [WI-jizam-razas-sihap-budol-jinab-lopad-todoj-votip]  # eba0
+- op: update  # cff7
+  at: '2026-12-01T21:21:22Z'  # cff7
+  by: agent  # cff7
+  actor: jgstern_agent  # cff7
+  clock: 10  # cff7
+  nonce: cff7  # cff7
+  set: {}  # cff7
+  add:  # cff7
+    not_duplicate_of: [WI-jizil-pajuh-nihih-bifij-salif-zavas-gujib-danop]  # cff7
+- op: update  # 3a0a
+  at: '2026-12-01T21:21:22Z'  # 3a0a
+  by: agent  # 3a0a
+  actor: jgstern_agent  # 3a0a
+  clock: 11  # 3a0a
+  nonce: 3a0a  # 3a0a
+  set: {}  # 3a0a
+  add:  # 3a0a
+    not_duplicate_of: [WI-kijup-vifih-gibad-kihaz-katat-likub-bodap-muvak]  # 3a0a
+- op: update  # 0eff
+  at: '2026-12-01T21:21:23Z'  # 0eff
+  by: agent  # 0eff
+  actor: jgstern_agent  # 0eff
+  clock: 12  # 0eff
+  nonce: 0eff  # 0eff
+  set: {}  # 0eff
+  add:  # 0eff
+    not_duplicate_of: [WI-lokun-luhij-bokim-suhun-lopuk-jozur-satuv-foril]  # 0eff
+- op: update  # 788d
+  at: '2026-12-01T21:21:23Z'  # 788d
+  by: agent  # 788d
+  actor: jgstern_agent  # 788d
+  clock: 13  # 788d
+  nonce: 788d  # 788d
+  set: {}  # 788d
+  add:  # 788d
+    not_duplicate_of: [WI-losig-domon-janak-rumop-rubas-rapas-vinuj-zohih]  # 788d
+- op: update  # 84cc
+  at: '2026-12-01T21:21:23Z'  # 84cc
+  by: agent  # 84cc
+  actor: jgstern_agent  # 84cc
+  clock: 14  # 84cc
+  nonce: 84cc  # 84cc
+  set: {}  # 84cc
+  add:  # 84cc
+    not_duplicate_of: [WI-lunul-niluk-huzad-bulip-gigor-duham-misof-novad]  # 84cc
+- op: update  # fb40
+  at: '2026-12-01T21:21:23Z'  # fb40
+  by: agent  # fb40
+  actor: jgstern_agent  # fb40
+  clock: 15  # fb40
+  nonce: fb40  # fb40
+  set: {}  # fb40
+  add:  # fb40
+    not_duplicate_of: [WI-manuz-navat-gagap-tasof-kopot-nafar-banun-paduk]  # fb40
+- op: update  # 13ea
+  at: '2026-12-01T21:21:24Z'  # 13ea
+  by: agent  # 13ea
+  actor: jgstern_agent  # 13ea
+  clock: 16  # 13ea
+  nonce: 13ea  # 13ea
+  set: {}  # 13ea
+  add:  # 13ea
+    not_duplicate_of: [WI-mubup-fabud-hadov-ludug-bokal-kagah-lidib-sopah]  # 13ea
+- op: update  # 167e
+  at: '2026-12-01T21:21:24Z'  # 167e
+  by: agent  # 167e
+  actor: jgstern_agent  # 167e
+  clock: 17  # 167e
+  nonce: 167e  # 167e
+  set: {}  # 167e
+  add:  # 167e
+    not_duplicate_of: [WI-nakut-pinas-nihaz-gohan-sirit-liror-lomop-vuduv]  # 167e
+- op: update  # 764e
+  at: '2026-12-01T21:21:24Z'  # 764e
+  by: agent  # 764e
+  actor: jgstern_agent  # 764e
+  clock: 18  # 764e
+  nonce: 764e  # 764e
+  set: {}  # 764e
+  add:  # 764e
+    not_duplicate_of: [WI-nusil-dihag-lukup-mapar-ronag-dumoh-ritah-nirok]  # 764e
+- op: update  # 868b
+  at: '2026-12-01T21:21:24Z'  # 868b
+  by: agent  # 868b
+  actor: jgstern_agent  # 868b
+  clock: 19  # 868b
+  nonce: 868b  # 868b
+  set: {}  # 868b
+  add:  # 868b
+    not_duplicate_of: [WI-rimip-buduh-dugol-sasod-lohag-rukov-lafab-monib]  # 868b
+- op: update  # 1c2a
+  at: '2026-12-01T21:21:25Z'  # 1c2a
+  by: agent  # 1c2a
+  actor: jgstern_agent  # 1c2a
+  clock: 20  # 1c2a
+  nonce: 1c2a  # 1c2a
+  set: {}  # 1c2a
+  add:  # 1c2a
+    not_duplicate_of: [WI-ripas-radik-bodof-husum-vijon-jodag-jurof-johup]  # 1c2a
+- op: update  # 8bb3
+  at: '2026-12-01T21:21:25Z'  # 8bb3
+  by: agent  # 8bb3
+  actor: jgstern_agent  # 8bb3
+  clock: 21  # 8bb3
+  nonce: 8bb3  # 8bb3
+  set: {}  # 8bb3
+  add:  # 8bb3
+    not_duplicate_of: [WI-rizug-bojon-lunav-nakak-volan-tobit-jukug-sobig]  # 8bb3
+- op: update  # 0c64
+  at: '2026-12-01T21:21:25Z'  # 0c64
+  by: agent  # 0c64
+  actor: jgstern_agent  # 0c64
+  clock: 22  # 0c64
+  nonce: 0c64  # 0c64
+  set: {}  # 0c64
+  add:  # 0c64
+    not_duplicate_of: [WI-roluz-vogil-hozal-ripob-jadol-povuj-fofoh-padop]  # 0c64
+- op: update  # 0905
+  at: '2026-12-01T21:21:25Z'  # 0905
+  by: agent  # 0905
+  actor: jgstern_agent  # 0905
+  clock: 23  # 0905
+  nonce: '0905'  # 0905
+  set: {}  # 0905
+  add:  # 0905
+    not_duplicate_of: [WI-satih-pitaz-gavad-runil-turil-nikub-tikum-hozij]  # 0905
+- op: update  # ab98
+  at: '2026-12-01T21:21:26Z'  # ab98
+  by: agent  # ab98
+  actor: jgstern_agent  # ab98
+  clock: 24  # ab98
+  nonce: ab98  # ab98
+  set: {}  # ab98
+  add:  # ab98
+    not_duplicate_of: [WI-sazap-dipub-tajof-limah-josib-mahum-ribar-pukom]  # ab98
+- op: update  # 4fc1
+  at: '2026-12-01T21:21:26Z'  # 4fc1
+  by: agent  # 4fc1
+  actor: jgstern_agent  # 4fc1
+  clock: 25  # 4fc1
+  nonce: 4fc1  # 4fc1
+  set: {}  # 4fc1
+  add:  # 4fc1
+    not_duplicate_of: [WI-sitaf-rumur-jilod-sosas-tisut-tigut-tagot-fosaj]  # 4fc1
+- op: update  # ecf6
+  at: '2026-12-01T21:21:26Z'  # ecf6
+  by: agent  # ecf6
+  actor: jgstern_agent  # ecf6
+  clock: 26  # ecf6
+  nonce: ecf6  # ecf6
+  set: {}  # ecf6
+  add:  # ecf6
+    not_duplicate_of: [WI-sulaf-mopur-jipag-nubaz-jomot-sipod-tivok-bivus]  # ecf6
+- op: update  # 72ea
+  at: '2026-12-01T21:21:26Z'  # 72ea
+  by: agent  # 72ea
+  actor: jgstern_agent  # 72ea
+  clock: 27  # 72ea
+  nonce: 72ea  # 72ea
+  set: {}  # 72ea
+  add:  # 72ea
+    not_duplicate_of: [WI-tavir-nifij-bivuk-balal-pinog-rukol-vuhiv-bilip]  # 72ea
+- op: update  # cf8f
+  at: '2026-12-01T21:21:27Z'  # cf8f
+  by: agent  # cf8f
+  actor: jgstern_agent  # cf8f
+  clock: 28  # cf8f
+  nonce: cf8f  # cf8f
+  set: {}  # cf8f
+  add:  # cf8f
+    not_duplicate_of: [WI-vokiz-muhif-bagiv-tazuj-supon-padik-nudoj-pigij]  # cf8f
+- op: update  # 304a
+  at: '2026-12-01T21:21:27Z'  # 304a
+  by: agent  # 304a
+  actor: jgstern_agent  # 304a
+  clock: 29  # 304a
+  nonce: 304a  # 304a
+  set: {}  # 304a
+  add:  # 304a
+    not_duplicate_of: [WI-vopub-nopuh-hufub-fimif-mulim-paham-molub-ruzup]  # 304a
+- op: update  # 0b3f
+  at: '2026-12-01T21:21:27Z'  # 0b3f
+  by: agent  # 0b3f
+  actor: jgstern_agent  # 0b3f
+  clock: 30  # 0b3f
+  nonce: 0b3f  # 0b3f
+  set: {}  # 0b3f
+  add:  # 0b3f
+    not_duplicate_of: [WI-zihuh-tabos-diluh-bihos-tanur-jogas-zanun-fafud]  # 0b3f
+- op: discuss  # 8d0f
+  at: '2026-12-01T21:21:27Z'  # 8d0f
+  by: agent  # 8d0f
+  actor: jgstern_agent  # 8d0f
+  clock: 31  # 8d0f
+  nonce: 8d0f  # 8d0f
+  message: "Similarity warnings at creation (30 items, shared vocabulary only) checked by title: none is this feature; all marked not-duplicate. A targeted title/description search (two-user, dual-account, tracker root, human install/account/copy/venv, per-user) found no duplicate. Related, closed: INV-rugi (per-user TUI preferences moved out of the shared checkout: the precedent for per-user state living with the user), WI-bujaz (permission repair in post-checkout/post-merge hooks: bears on part 4, human-account writes)."  # 8d0f
