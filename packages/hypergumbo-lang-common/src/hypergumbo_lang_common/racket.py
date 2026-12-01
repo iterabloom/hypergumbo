@@ -8,9 +8,15 @@ Symbols carry docstrings (extracted from the tree); functions also carry
 cyclomatic complexity and line span. Call confidence is derived from the
 evidence (ADR-0039): a call that resolves to a known symbol takes the
 ``ast_call_direct`` base; one that does not is still emitted as unresolved
-(ADR-0037), pointed at an ``edge_target.external_target`` stand-in (it was
-``racket:unresolved:<name>``, no id, WI-tatop), so an
+(ADR-0037), pointed at an ``edge_target.external_target`` stand-in, so an
 unresolved call is visible rather than absent.
+
+A call is resolved by the shared ``NameResolver.lookup`` over a
+``HolderRegistry`` of every definition by name, with the caller's file
+(ADR-0064): the one definition of the name (``resolved_by`` name), else the
+one in the caller's own file (``same_file``). A name several other files
+define is a tie the lookup refuses, and the call is unresolved, as a name
+nothing defines is; ``require`` forms are not read as evidence.
 
 Racket is a general-purpose programming language in the Lisp/Scheme family,
 known for its language-oriented programming features. It's widely used in
@@ -53,7 +59,6 @@ from typing import Any, Iterator, Optional, ClassVar, TYPE_CHECKING
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, _get_python_toolchain, make_pass_id
-from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -76,6 +81,7 @@ from hypergumbo_core.overload_arity import (
     nested_qualified_name,
 )
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
+from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_lang_common.scheme import form_scope, lambda_list_entries, lambda_list_signature
 
 if TYPE_CHECKING:
@@ -208,8 +214,14 @@ class _RacketExtractor:
         self._ts_analyzer = ts_analyzer
         self.symbols: list[Symbol] = []
         self.edges: list[Edge] = []
-        self._symbol_registry: dict[str, str] = {}  # name -> id
+        # Every definition of each name: a name two files define is a tie
+        # the lookup sees, not the one collected last (ADR-0064).
+        self._symbol_registry: dict[str, Symbol] = HolderRegistry()
+        self._resolver = NameResolver(self._symbol_registry)
         self._run_id: str = ""
+        # The current file's path as its symbols carry it (pass 2): the
+        # caller's own file for the lookup.
+        self._rel_path: str = ""
         # The current file's symbols by declaration position (pass 2).
         self._functions_at: SymbolsAt = {}
 
@@ -259,16 +271,15 @@ class _RacketExtractor:
 
         # Build symbol registry
         for sym in self.symbols:
-            self._symbol_registry[sym.name] = sym.id
+            self._symbol_registry[sym.name] = sym
 
         # Pass 2: Extract edges
         for path in racket_files:
             try:
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                self._functions_at = symbols_at(
-                    self.symbols, str(path.relative_to(self.repo_root)),
-                )
+                self._rel_path = str(path.relative_to(self.repo_root))
+                self._functions_at = symbols_at(self.symbols, self._rel_path)
                 self._extract_edges(tree.root_node, path)
             except Exception:  # pragma: no cover
                 pass
@@ -446,13 +457,17 @@ class _RacketExtractor:
                 if call_name not in special_forms and call_name not in builtins:
                     caller_id = self._find_enclosing_function(node, path)
                     if caller_id:
-                        callee_id = self._symbol_registry.get(call_name)
-                        # ADR-0039: a registry hit derives the ast_call_direct base and a miss
-                        # is unresolved (ADR-0037), deriving the unresolved base. The old
-                        # ``1.0 if hit else 0.6`` put every hit over the 0.85 ceiling.
-                        resolved = callee_id is not None
-                        if callee_id is None:
-                            callee_id = external_target("racket", call_name)[0]
+                        found = self._resolver.lookup(
+                            call_name, allow_suffix=False, caller_path=self._rel_path,
+                        )
+                        # ADR-0039: a bound call derives the ast_call_direct base; one
+                        # the lookup did not bind (no definition, or a tie it refused)
+                        # is unresolved (ADR-0037), deriving the unresolved base.
+                        resolved = found.symbol is not None
+                        callee_id = (
+                            found.symbol.id if found.symbol is not None
+                            else external_target("racket", call_name)[0]
+                        )
 
                         line = node.start_point[0] + 1
                         edge = Edge.create(
@@ -465,8 +480,7 @@ class _RacketExtractor:
                             evidence_type="ast_call_direct",
                             is_resolved=resolved,
                             evidence_lang="racket",
-                            # The run-wide name table, last declaration winning.
-                            resolved_by=resolved_by.NAME if resolved else None,
+                            resolved_by=found.resolved_by if resolved else None,
                         )
                         self.edges.append(edge)
 
