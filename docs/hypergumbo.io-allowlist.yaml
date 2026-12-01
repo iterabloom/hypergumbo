@@ -239,6 +239,45 @@ modules:
       primitive: '*.open[w]'
       family: fs_write
       count: 1
+  hypergumbo_core.cycle_mentions:
+    zone: dev_zone
+    commands:
+    - scripts/cycle-log collect
+    - scripts/smart-test (cycle-log collect after each recorded run)
+    purpose: item rows appended to the cycle log in the lab notebook (HG_CYCLE_LOG), its lock
+      file, and the mentions index beside it (written to a .tmp, then replaced); reads the
+      repository's own transcript copies under .agent/; dev tooling, no hypergumbo subcommand
+      imports it
+    sites:
+    - function: items_from_tracker.load
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: scripts/tracker --json list (this repository's tracker, read-only)
+      commands:
+      - scripts/cycle-log collect
+      purpose: every tracker item's id and created time
+    - function: collect_mentions
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+    - function: collect_mentions
+      primitive: os.replace
+      family: fs_write
+      count: 1
   hypergumbo_core.dataflow_scope:
     zone: in_process
     commands:

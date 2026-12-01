@@ -1621,12 +1621,15 @@ run_pytest() {
                 --kind "$run_kind" --exit "$exit_code" \
                 --base-branch "${BASE_BRANCH:-origin/dev}" \
                 --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" || true
-            # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run and
-            # any PR merged since the last run. Cheap: it reads both inputs
-            # from their ends. Never fails the run.
+            # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run, any
+            # PR merged since the last run and new transcript mentions. In the
+            # BACKGROUND, detached: no run waits on it and no wall time
+            # includes it (a first scan of the archived transcripts takes
+            # minutes). Its own lock serialises two of them. Never fails the run.
             local cycle_log="${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/cycle-log"
             if [[ -x "$cycle_log" ]]; then
-                "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet || true
+                ( "$cycle_log" --repo-root "${REPO_ROOT:-$PWD}" collect --quiet \
+                    </dev/null >/dev/null 2>&1 & )
             fi
         fi
 
