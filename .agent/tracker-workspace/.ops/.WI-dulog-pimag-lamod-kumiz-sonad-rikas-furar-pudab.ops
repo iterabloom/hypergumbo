@@ -1,0 +1,22 @@
+- op: create  # 6722
+  at: '2026-12-01T05:35:38Z'  # 6722
+  by: agent  # 6722
+  actor: jgstern_agent  # 6722
+  clock: 1  # 6722
+  nonce: '6722'  # 6722
+  data:  # 6722
+    kind: work_item  # 6722
+    title: "odin, v: a call qualified by an imported in-tree package (util.helper()) ends on a stand-in"  # 6722
+    status: todo_hard  # 6722
+    priority: 3  # 6722
+    parent:  # 6722
+    tags:  # 6722
+    - call_resolution  # 6722
+    - call_graph  # 6722
+    - call_matrix  # 6722
+    isbefore: []  # 6722
+    duplicate_of: []  # 6722
+    not_duplicate_of: []  # 6722
+    pr_ref:  # 6722
+    description: "WHAT\nA call qualified by an imported in-tree package ends on a stand-in in Odin and in V, with one declaration in the run:\n\n  Odin   main/main.odin:  import \"../util\"     util.helper()    -> stand-in named util.helper\n  V      main/main.v:     import util          util.helper()    -> stand-in named helper\n\nutil/util.odin and util/util.v declare helper once.\n\nEXPECTED: the call binds the helper of the package the import names.\n\nCAUSE (read in the code)\nodin.py: the member_expression branch always builds an unresolved edge named module.func (its module docstring states this). v_lang.py _selector_call_edge: a selector call on an imported module is always an unresolved call of that module. Neither looks the package up among the run's files.\n\nRELATED: the open item about Gleam, Odin, V and PowerShell imports ending on module stand-ins (not file nodes) is the import-edge half of the same gap; finding the package's files there gives this item what it needs.\n\nNOT MEASURED on real code: no Odin or V tree is on this machine.\n\nCLOSE WHEN pkg.f() on an imported in-tree package binds that package's f in both languages, pinned by tests, and the name fixture's odin and v_lang import cells read right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py odin v_lang"  # 6722
+    fields: {}  # 6722

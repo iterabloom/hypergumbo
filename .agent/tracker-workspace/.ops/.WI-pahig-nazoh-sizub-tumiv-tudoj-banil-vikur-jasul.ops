@@ -20,3 +20,10 @@
     pr_ref:  # 9f48
     description: "Plan step 2, a gate that moves no edge. The call-resolution fixture covers 17 languages. Extend it to every analyzer that emits `calls` edges (72 modules carry a `calls` literal): for every callee a decoy of the same name in another file, in both file layouts (callee read first, decoy read first), each case run through the whole pipeline with reach asserted first (the call edge exists).\n\nWhy: it is the acceptance test for the registry change where no real repository exists (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V, Matlab, Racket, Scheme, PureScript, Julia, F# have none locally), and it is what catches a wrong bind that an analyzer-only negative cannot (INV-jamul: test_java.py's negatives run the analyzer alone).\n\nAcceptance: every call-emitting analyzer has a row; a row that binds the decoy, or whose bind depends on file order, is red or carries a named item.\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 9f48
     fields: {}  # 9f48
+- op: discuss  # 0877
+  at: '2026-12-01T05:36:12Z'  # 0877
+  by: agent  # 0877
+  actor: jgstern_agent  # 0877
+  clock: 2  # 0877
+  nonce: '0877'  # 0877
+  message: "Progress 2026-12-01, on branch jgstern-agent/feat/call-graph-plan1-a (not merged yet): the name fixture exists in three packages (packages/hypergumbo-lang-{mainstream,common,extended1}/tests/_name_matrix_fixture_<pkg>.py with test_name_resolution_matrix_<pkg>.py; tests/test_name_matrix_runner_copies.py holds the three runner copies equal). 49 of the 56 call-emitting analyzers outside the 17-language class fixture have a pinned row, in both file orders and with a third holder. Not covered, each with its reason in the fixture: jupyter; agda, lean, tlaplus, jsonnet, cobol, wolfram. Every guess cell names an open item (the core registry item, or the per-package probe lists). Seven analyzer defects the fixture surfaced are filed apart (D, purescript, hack, haxe, gdscript, ada, odin / v). This item stays open until the PR merges."  # 0877

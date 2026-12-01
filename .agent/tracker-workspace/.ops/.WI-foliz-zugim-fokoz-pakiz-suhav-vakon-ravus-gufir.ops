@@ -35,3 +35,17 @@
   clock: 3  # 4363
   nonce: '4363'  # 4363
   message: "Call-graph plan 1 (owner ruled D1-D4 on 2026-12-01) takes this item first, as step 1 of PR A: the registry change (WI-gizon) refuses more by-name binds, and each refusal would otherwise become a false dead-code candidate. Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, sections 5 and 6."  # 4363
+- op: discuss  # de5c
+  at: '2026-12-01T05:00:03Z'  # de5c
+  by: agent  # de5c
+  actor: jgstern_agent  # de5c
+  clock: 4  # de5c
+  nonce: de5c  # de5c
+  message: "Plan 1 step 1, measured before building (2026-12-01; ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/README.md; prototype foliz/variants.py injects walk-only hops, no repository file changed; consumer code dev f90f2b812; the saved END maps of the 11-29 comparison, 50 trees).\n\nDESIGN TRIED: a second walk that also hops from the caller of an unresolved call onto the callables its facts admit; a function only the second walk reaches would be listed apart, not in dead_candidates. Variants: v0 same language family and short name; v1 + argument count; v2 + receiver type (an external receiver type admits nothing; a project type that owns a candidate admits only its own); v3 + only when one callable is left.\n\nRESULT (candidates moved off the list): of the 809 of the 864 that are still candidates under today's code: v0 721, v1 703, v2 672, v3 434. Of the 63,287 other candidates: v0 26,261 (41%), v1 25,127, v2 21,225 (34%), v3 1,706 (3%). Of the 16 judged live on 11-29: v0 14, v1 13, v2 13, v3 6. No variant adds a candidate.\n\nBARS, written before the run was read: (a) at least 12 of the 16 moved: v2 is the narrowest that meets it. (b) of 40 moved and 40 not-moved OLD candidates under v2 (seed 1201, at most 6 per tree), judged blind from source by four judges with the 11-29 brief, the moved arm's live rate beats the other's by 20 points: FAILED. Moved 38 live + 2 test_only (95%); not moved 34 live + 1 outside_only + 3 test_only + 2 dead (88%); difference 8 points.\n\nSO: not built; the choice is the owner's. Two things the sample shows besides: the rule moved no function a judge called dead; and only 7 of 80 randomly drawn old candidates are dead or test-only (about 10% weighted), so with 88% live in the unmoved arm no rule could clear a 20-point bar. The bar was set without the base rate."  # de5c
+- op: discuss  # 000a
+  at: '2026-12-01T05:10:22Z'  # 000a
+  by: agent  # 000a
+  actor: jgstern_agent  # 000a
+  clock: 5  # 000a
+  nonce: 000a  # 000a
+  message: "OWNER RULING 2026-12-01: build it (variant v2), although the selectivity bar failed. Asked \"should dead-code-maybe stop calling a function dead when the only reason is that hypergumbo couldn't work out who calls it?\", the owner answered \"agreed\". The precision finding (about one headline candidate in ten is dead or test-only) is filed as its own item."  # 000a
