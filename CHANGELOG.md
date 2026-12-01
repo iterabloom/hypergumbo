@@ -180,6 +180,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The validator reports resolved calls lacking a resolution mark.**
 - **Shared names no longer bind by file read order**; such calls stay unresolved.
 - **A call prefers its own file's declaration in every language.**
+- **Eleven more analyzers refuse to guess among namesakes.**
+- **Haskell, Gleam, Solidity and Starlark imports choose among namesakes.**
+- **Circom no longer picks among duplicate templates.**
 - **Variable types no longer cross functions in ten languages.**
 - **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
 - **An imported macro or multimethod is a callee; a behaviour callback declaration is never bound as the function called; a `super` call is never bound to a constructed class.**
