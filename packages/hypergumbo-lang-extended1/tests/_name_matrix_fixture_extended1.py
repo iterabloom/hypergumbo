@@ -419,6 +419,30 @@ def verilog(dp: str, third: bool) -> Program:
     return files
 
 
+def vhdl(dp: str, third: bool) -> Program:
+    def package(name: str, n: int, names: tuple[str, ...]) -> str:
+        spec = "".join(f"  function {f}(x : integer) return integer;\n" for f in names)
+        body = "".join(f"  function {f}(x : integer) return integer is begin return {n}; end function;\n"
+                       for f in names)
+        return f"package {name} is\n{spec}end package;\n\npackage body {name} is\n{body}end package body;\n"
+    files = {
+        "util.vhd": package("util", 1, ("helper",)),
+        f"{dp}decoy.vhd": package(f"{dp}decoy", 2, ("helper", "local_fn")),
+        # The use clause is the package's context clause; its body sees it (IEEE 1076-2008 §13.4).
+        "main.vhd": ("use work.util.all;\n\npackage main is\nend package;\n\npackage body main is\n"
+                     "  function local_fn(x : integer) return integer is begin return 1; end function;\n\n"
+                     "  function via_import return integer is\n  begin\n    return helper(0);\n  end function;\n\n"
+                     "  function via_own return integer is\n  begin\n    return local_fn(0);\n  end function;\n"
+                     "end package body;\n"),
+        "bare.vhd": ("package bare is\nend package;\n\npackage body bare is\n"
+                     "  function via_bare return integer is\n  begin\n    return helper(0);\n  end function;\n"
+                     "end package body;\n"),
+    }
+    if third:
+        files["m_spare.vhd"] = package("m_spare", 3, ("helper", "local_fn"))
+    return files
+
+
 def zig(dp: str, third: bool) -> Program:
     both = "fn helper() i32 {{\n    return {n};\n}}\n\nfn local_fn() i32 {{\n    return {n};\n}}\n"
     files = {
@@ -438,7 +462,7 @@ LANGS: dict[str, Callable[[str, bool], Program]] = {
     "ada": ada, "apex": apex, "asm": asm, "circom": circom, "d_lang": d_lang, "fennel": fennel, "fish": fish,
     "gdscript": gdscript, "gleam": gleam, "hack": hack, "haxe": haxe, "janet": janet, "llvm_ir": llvm_ir,
     "luau": luau, "nim": nim, "odin": odin, "pascal": pascal, "pony": pony, "solidity": solidity, "tcl": tcl,
-    "v_lang": v_lang, "verilog": verilog, "zig": zig,
+    "v_lang": v_lang, "verilog": verilog, "vhdl": vhdl, "zig": zig,
 }
 
 #: Languages where a name is visible without anything written in the calling

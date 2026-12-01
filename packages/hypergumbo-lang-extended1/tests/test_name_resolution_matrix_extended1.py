@@ -49,6 +49,7 @@ this package's list that have no row here, each with its reason.
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/v_lang.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/verilog.py
+# covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/vhdl.py
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/zig.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py
 from __future__ import annotations
@@ -87,6 +88,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "tcl": ("unresolved", "right", "unresolved"),
     "v_lang": ("unresolved", "right", "unresolved"),
     "verilog": ("right", "right", "no_edge"),
+    "vhdl": ("right", "right", "no_edge"),
     "zig": ("right", "right", "unresolved"),
 }
 
@@ -114,6 +116,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "tcl": ("-", "same_module", "-"),
     "v_lang": ("-", "same_file", "-"),
     "verilog": ("import", "lexical_scope", "-"),
+    "vhdl": ("import", "lexical_scope", "-"),
     "zig": ("import", "same_file", "-"),
 }
 
