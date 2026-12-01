@@ -301,3 +301,121 @@ def test_state_file_at_repo_root_is_valid_json():
     assert isinstance(state.get("last_audit_sha"), str)
     assert isinstance(state.get("suspect_domain"), str)
     assert isinstance(state.get("audits_run"), int)
+
+
+# --- two cadences: the concept audit and the archaeology round ---
+
+def _repo_with_commits(path: Path, n: int) -> str:
+    """A repository at ``path / "repo"``: state and config files written to
+    ``path`` stay outside it, so they do not make its tree dirty."""
+    path = path / "repo"
+    path.mkdir()
+    _init_repo(path)
+    sha0 = _commit(path, "seed.txt", "0", "seed")
+    for i in range(n):
+        _commit(path, f"f{i}.txt", str(i), f"c{i}")
+    return sha0
+
+
+def _state(path: Path, sha: str, label_key: str, label: str) -> Path:
+    state_path = path / "state.json"
+    state_path.write_text(json.dumps({
+        "last_audit_sha": sha, "last_audit_iso_date": "2026-12-01",
+        label_key: label, "audits_run": 3,
+    }))
+    return state_path
+
+
+def test_both_cadences_are_checked():
+    assert hook.CADENCES == (hook.CONCEPT_AUDIT, hook.ARCHAEOLOGY)
+    assert hook.CONCEPT_AUDIT.state_file.name == ".last_concept_audit.json"
+    assert hook.ARCHAEOLOGY.state_file.name == ".last_archaeology_round.json"
+
+
+def test_load_threshold_reads_the_archaeology_section(tmp_path: Path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("concept_audit:\n  commit_threshold: 99\n"
+                   "archaeology:\n  commit_threshold: 40\n")
+    assert hook.load_threshold(cfg, "archaeology") == 40
+    assert hook.load_threshold(cfg) == 99
+
+
+def test_archaeology_reminder_fires_past_its_threshold(tmp_path: Path):
+    sha0 = _repo_with_commits(tmp_path, 3)
+    state = _state(tmp_path, sha0, "round", "round-3")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("archaeology:\n  commit_threshold: 2\n")
+    msg = hook.reminder(hook.ARCHAEOLOGY, state_path=state, config_path=cfg,
+                        repo_root=tmp_path / "repo")
+    assert msg is not None
+    assert msg.startswith("[Archaeology detect-and-distill — cadence reminder]")
+    assert "3 commits since the last archaeology round (round-3" in msg
+    assert "archaeology-detect-and-distill-playbook.md" in msg
+    assert "scripts/concept-audit-record --archaeology <round>" in msg
+
+
+def test_reminder_is_silent_below_threshold(tmp_path: Path):
+    sha0 = _repo_with_commits(tmp_path, 1)
+    state = _state(tmp_path, sha0, "round", "round-3")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("archaeology:\n  commit_threshold: 5\n")
+    assert hook.reminder(hook.ARCHAEOLOGY, state_path=state, config_path=cfg,
+                         repo_root=tmp_path / "repo") is None
+
+
+def test_reminder_is_silent_without_state_or_sha(tmp_path: Path):
+    _repo_with_commits(tmp_path, 1)
+    assert hook.reminder(hook.ARCHAEOLOGY, state_path=tmp_path / "none.json",
+                         repo_root=tmp_path / "repo") is None
+    state = _state(tmp_path, "", "round", "round-3")
+    assert hook.reminder(hook.ARCHAEOLOGY, state_path=state,
+                         repo_root=tmp_path / "repo") is None
+
+
+def test_reminder_is_silent_when_commits_cannot_be_counted(tmp_path: Path):
+    _repo_with_commits(tmp_path, 1)
+    state = _state(tmp_path, "not-a-sha", "round", "round-3")
+    assert hook.reminder(hook.ARCHAEOLOGY, state_path=state,
+                         repo_root=tmp_path / "repo") is None
+
+
+def test_archaeology_reminder_defers_on_a_dirty_tree(tmp_path: Path):
+    sha0 = _repo_with_commits(tmp_path, 3)
+    (tmp_path / "repo" / "f0.txt").write_text("edited")
+    state = _state(tmp_path, sha0, "round", "round-3")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("archaeology:\n  commit_threshold: 1\n")
+    msg = hook.reminder(hook.ARCHAEOLOGY, state_path=state, config_path=cfg,
+                        repo_root=tmp_path / "repo")
+    assert msg is not None
+    assert "uncommitted" in msg.lower()
+    assert "concept-audit-record" not in msg
+
+
+def test_concept_reminder_keeps_its_wording(tmp_path: Path):
+    sha0 = _repo_with_commits(tmp_path, 3)
+    state = _state(tmp_path, sha0, "suspect_domain", "call-target-resolution")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("concept_audit:\n  commit_threshold: 2\n")
+    msg = hook.reminder(hook.CONCEPT_AUDIT, state_path=state, config_path=cfg,
+                        repo_root=tmp_path / "repo")
+    assert msg == hook.build_message(
+        commits=3, threshold=2, suspect="call-target-resolution",
+        last_date="2026-12-01", dirty=False,
+    )
+
+
+def test_two_reminders_are_joined_as_separate_items():
+    joined = hook.join_reminders(["first", "second"])
+    assert joined == (
+        "first\n\nALSO REQUIRED (separate item — do not treat as resolved "
+        "by handling the prompt above): second"
+    )
+    assert hook.join_reminders([]) == ""
+
+
+def test_archaeology_state_file_at_repo_root_is_valid_json():
+    state = json.loads(hook.ARCHAEOLOGY.state_file.read_text())
+    assert isinstance(state.get("last_audit_sha"), str)
+    assert isinstance(state.get("round"), str)
+    assert isinstance(state.get("audits_run"), int)

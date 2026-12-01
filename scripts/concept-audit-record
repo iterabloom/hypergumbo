@@ -3,7 +3,8 @@
 """Record the completion of a Fundamental Concept Audit.
 
 Usage:
-    scripts/concept-audit-record <suspect-domain>
+    scripts/concept-audit-record [--force] <suspect-domain>
+    scripts/concept-audit-record --archaeology [--force] <round>
 
 Updates ``.agent/.last_concept_audit.json`` with the current ``HEAD``
 SHA, an ISO-8601 timestamp (local zone), and the suspect-domain name.
@@ -37,6 +38,15 @@ happens to name the domain
 written up. Pass ``--force`` when the write-up genuinely lives
 somewhere this script cannot see; it records and says on stderr that
 it did.
+
+``--archaeology <round>`` records an archaeology detect-and-distill round
+instead, in ``.agent/.last_archaeology_round.json`` (the cadence hook's
+second reminder reads it; the concept audit's record is not touched, so
+recording one job never silences the other's reminder). Its write-up is
+a Markdown file of the lab notebook, at its top level or one directory
+down (a round's ``archaeology_<name>_<date>/README.md``), whose path
+contains "archaeology" and which postdates the previous round. The same
+refusal and the same ``--force`` apply.
 """
 
 from __future__ import annotations
@@ -51,6 +61,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STATE_FILE = REPO_ROOT / ".agent" / ".last_concept_audit.json"
+ARCHAEOLOGY_STATE_FILE = REPO_ROOT / ".agent" / ".last_archaeology_round.json"
 # Sibling-of-$HOME convention shared with the lab-notebook playbooks:
 # ``~/<repo-name>_lab_notebook``. Patched wholesale in tests.
 NOTEBOOK_ROOT = Path.home() / f"{REPO_ROOT.name}_lab_notebook"
@@ -138,17 +149,51 @@ def findings_documents(
         for path in sorted(root.glob("*.md")):
             if not needle or needle not in slug(path.name):
                 continue
-            if newer_than is not None:
-                mtime = datetime.datetime.fromtimestamp(
-                    path.stat().st_mtime, tz=datetime.timezone.utc,
-                )
-                cutoff = newer_than
-                if cutoff.tzinfo is None:
-                    cutoff = cutoff.replace(tzinfo=datetime.timezone.utc)
-                if mtime <= cutoff:
-                    continue
+            if not _newer(path, newer_than):
+                continue
             found.append(path)
     return found
+
+
+def _newer(path: Path, cutoff: datetime.datetime | None) -> bool:
+    """True when ``path`` was modified after ``cutoff`` (always, with none).
+
+    A naive ``cutoff`` is read as UTC.
+    """
+    if cutoff is None:
+        return True
+    mtime = datetime.datetime.fromtimestamp(
+        path.stat().st_mtime, tz=datetime.timezone.utc,
+    )
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=datetime.timezone.utc)
+    return mtime > cutoff
+
+
+def archaeology_documents(
+    *,
+    notebook_root: Path | None = None,
+    newer_than: datetime.datetime | None = None,
+) -> list[Path]:
+    """Return the lab-notebook write-ups of an archaeology round.
+
+    A round's record is a directory (``archaeology_round3_12012026/``
+    with its ``README.md``), so the search reads the notebook's top level
+    and one directory down, and matches "archaeology" in the path below
+    the root rather than in the file name. Deeper files are a round's
+    working material (briefs, reports), not its write-up.
+    """
+    if notebook_root is None:
+        notebook_root = NOTEBOOK_ROOT
+    if not notebook_root.is_dir():
+        return []
+    candidates = sorted(notebook_root.glob("*.md")) + sorted(
+        notebook_root.glob("*/*.md"))
+    return [
+        path for path in candidates
+        if "archaeology" in slug(str(path.relative_to(notebook_root)))
+        and _newer(path, newer_than)
+    ]
 
 
 def head_sha(repo_root: Path = REPO_ROOT) -> str:
@@ -176,8 +221,12 @@ def record(
     *,
     state_path: Path | None = None,
     repo_root: Path | None = None,
+    label_key: str = "suspect_domain",
 ) -> dict:
     """Update ``state_path`` with a fresh audit record and return the new state.
+
+    ``label_key`` names the field holding what was audited: the concept
+    audit's ``suspect_domain``, an archaeology round's ``round``.
 
     Increments ``audits_run`` (starting from any prior count) so the
     running total survives across recordings.
@@ -203,7 +252,7 @@ def record(
     state = {
         "last_audit_sha": sha,
         "last_audit_iso_date": iso,
-        "suspect_domain": suspect,
+        label_key: suspect,
         "audits_run": int(prior.get("audits_run", 0)) + 1,
     }
     state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -213,37 +262,53 @@ def record(
 
 def main(argv: list[str]) -> int:
     args = argv[1:]
-    force = False
-    if "--force" in args:
-        force = True
-        args = [a for a in args if a != "--force"]
+    force = "--force" in args
+    archaeology = "--archaeology" in args
+    args = [a for a in args if a not in ("--force", "--archaeology")]
     if len(args) != 1 or args[0].startswith("-"):
         print(
-            f"usage: {argv[0]} [--force] <suspect-domain>",
+            f"usage: {argv[0]} [--force] <suspect-domain>\n"
+            f"       {argv[0]} --archaeology [--force] <round>",
             file=sys.stderr,
         )
         return 2
-    suspect = args[0].strip()
-    if not suspect:
+    label = args[0].strip()
+    if not label:
         print(
             "error: suspect-domain must be non-empty",
             file=sys.stderr,
         )
         return 2
 
-    docs = findings_documents(
-        suspect, newer_than=prior_audit_time(STATE_FILE),
-    )
-    if not docs and not force:
-        print(
-            f"error: no findings document for {suspect!r} — refusing to "
-            f"advance the audit cadence.\n"
+    if archaeology:
+        state_file, label_key = ARCHAEOLOGY_STATE_FILE, "round"
+        what = f"archaeology round {label!r}"
+        docs = archaeology_documents(
+            newer_than=prior_audit_time(state_file),
+        )
+        wanted = (
+            f"  searched: {NOTEBOOK_ROOT} (top level and one directory down)\n"
+            "  for a *.md whose path contains \"archaeology\"\n"
+            "  and modified since the previous recorded round.\n"
+        )
+    else:
+        state_file, label_key = STATE_FILE, "suspect_domain"
+        what = f"audit of {label!r}"
+        docs = findings_documents(
+            label, newer_than=prior_audit_time(state_file),
+        )
+        wanted = (
             f"  searched: {REPO_ROOT / 'docs' / 'audits'}\n"
             f"            {REPO_ROOT / 'docs' / 'surveys'}\n"
             f"            {NOTEBOOK_ROOT}\n"
             "  for a *.md whose name contains the suspect domain "
             "(separators and case ignored)\n"
             "  and modified since the previous recorded audit.\n"
+        )
+    if not docs and not force:
+        print(
+            f"error: no findings document for the {what} — refusing to "
+            f"advance the cadence.\n{wanted}"
             "  A silent audit is no audit: write the findings up first, "
             "or pass --force if the\n"
             "  write-up lives somewhere this script cannot see.",
@@ -252,16 +317,16 @@ def main(argv: list[str]) -> int:
         return 2
     if not docs:
         print(
-            f"warning: recording {suspect!r} with --force — no findings "
+            f"warning: recording the {what} with --force — no findings "
             "document was found.",
             file=sys.stderr,
         )
 
-    state = record(suspect)
+    state = record(label, state_path=state_file, label_key=label_key)
     sha_short = state["last_audit_sha"][:8]
     witness = f"\n  write-up: {docs[0]}" if docs else ""
     print(
-        f"Recorded audit of {suspect!r} at {sha_short}.{witness}\n"
+        f"Recorded {what} at {sha_short}.{witness}\n"
         "Append the outcome to the playbook's Examples section by hand "
         "(prose is per-audit and lives there)."
     )
