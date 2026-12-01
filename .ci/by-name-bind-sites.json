@@ -45,9 +45,6 @@
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/purescript.py": {
       "name_mark": 1
     },
-    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/racket.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/scheme.py": {
       "name_mark": 1
     },
