@@ -31,6 +31,7 @@ fixture has a row for, each with its reason.
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/bash.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cmake.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/make.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/powershell.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/sql.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py
@@ -49,6 +50,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "bash": ("unresolved", "right", "unresolved"),
     "c": ("right", "right", "right"),
     "cmake": ("right", "right", "unresolved"),
+    "makefile": ("right", "right", "unresolved"),
     "powershell": ("unresolved", "right", "unresolved"),
     "sql": ("right", "right", "right"),
 }
@@ -58,6 +60,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "bash": ("-", "same_file", "-"),
     "c": ("name", "same_file", "name"),
     "cmake": ("import", "same_file", "-"),
+    "makefile": ("import", "same_file", "-"),
     "powershell": ("-", "same_file", "-"),
     "sql": ("same_module", "same_file", "same_module"),
 }

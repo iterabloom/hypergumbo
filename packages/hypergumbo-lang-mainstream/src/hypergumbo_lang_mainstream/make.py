@@ -13,26 +13,50 @@ This analyzer uses tree-sitter to parse Makefiles and extract:
   fragment, the including Makefile's; ``search_path_candidates``), else on
   the ``make_module_import_dst`` stand-in for the name as written
 - Define blocks (functions/macros)
+- ``$(call name,...)`` as a ``calls`` edge to the ``define`` (or the
+  recursively-expanded variable) it expands
 
 If tree-sitter-make is not installed, the analyzer
 gracefully degrades and returns an empty result.
 
 How It Works
 ------------
-Uses the TreeSitterAnalyzer base class with a custom ``analyze`` override
-because Makefile prerequisite references need the target registry built
-during the same pass (single-pass symbol+edge extraction).
+Uses the TreeSitterAnalyzer base class with a custom ``analyze`` override:
+prerequisites and calls are resolved only once every file's targets,
+defines and variables are known (collect-then-resolve, WI-dijof).
 
 1. Check if tree-sitter-make is available
 2. If not available, return skipped result (not an error)
-3. Single-pass analysis: parse all files, extract all targets, variables,
-   and prerequisite dependency edges together
-4. Create depends_on edges for target dependencies: 0.90 when the
-   prerequisite names an already-registered target, otherwise a dangling
+3. Pass 1, per file: targets, variables, defines and include edges; the
+   prerequisites, ``include`` names and the parse are kept for pass 2
+4. Pass 2: each file's SCOPE is itself, what it includes (transitively) and
+   what the makefiles that include it see (GNU make manual, 3.3 "Including
+   Other Makefiles": an included file is read as part of the makefile).
+   A prerequisite is looked up, exact case (names are case-sensitive), among
+   the TARGETS of its scope (not its variables or defines): one is the
+   ``depends_on`` dst at 0.90; several (a target two rules declare, as in
+   both branches of an ``ifeq``) are not chosen unless one is in the
+   prerequisite's own file; otherwise the dst is a dangling
    ``makefile:<prereq>:0-0:<prereq>:target`` edge at 0.70, the prerequisite
    filling both the path slot and the (sanitized) name slot (a file on disk
-   or a target defined elsewhere). ``$``-variable prerequisites are skipped,
-   not resolved.
+   or a target no file of the scope declares). Another Makefile's target of
+   the name is not in scope. ``$``-variable prerequisites are skipped, not
+   resolved.
+5. ``$(call name,...)`` (manual, 8.8 "The call Function": it expands the
+   variable ``name``, a ``define`` or a ``name = ...``) is looked up, exact
+   case, among the defines and variables of the call's scope through a
+   ``NameResolver`` over a ``HolderRegistry``: one is a ``calls`` edge
+   (``same_file`` for the call's own file's, ``import`` for one an include
+   makes visible); several (a ``define`` and a ``name = ...`` of one name in
+   two files) are a tie the own file settles, else unresolved, as is a name
+   only files outside the scope declare; a name no file declares (the
+   environment's, the command line's) makes no edge, and a computed name
+   (``$(call $(F),x)``) is not read. The caller is each target of the
+   enclosing rule (its recipe runs for each), the enclosing ``define``,
+   else the file's node (a variable's value, a file-level ``$(eval ...)``).
+   A recipe or a value is read through the grammar's ``function_call``
+   nodes; a ``define`` body is raw text to the grammar and is read with a
+   pattern for ``$(call name`` / ``$$(call name``.
 
 Dot-prefixed targets (``.PHONY``, ``.SUFFIXES``) are emitted with kind
 ``special_target`` rather than dropped. A variable assigned more than once
@@ -43,7 +67,8 @@ Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-make package for grammar
-- Single-pass because prerequisite references need the registry built in-flight
+- Two passes, so a prerequisite naming a target defined later in the
+  Makefile (the conventional ``all:`` at the top) resolves
 - Build-system-specific: targets, prerequisites, variables are first-class
 - Identity (ADR-0035, WI-tusad): targets, pattern rules, special targets and
   ``define`` blocks mint ``overload_arity.scoped_stable_id`` with the
@@ -57,9 +82,13 @@ Why This Design
 from __future__ import annotations
 
 import hashlib
+import posixpath
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
@@ -69,11 +98,13 @@ from hypergumbo_core.analyze.base import (
     make_file_id,
     make_module_import_dst,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
     sanitize_id_name_segment,
     TreeSitterAnalyzer,
 )
 from hypergumbo_core.analyze.edge_target import in_tree_file_id, search_path_candidates
+from hypergumbo_core.symbol_resolution import MATCH_EXACT, HolderRegistry, NameResolver
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
@@ -163,18 +194,35 @@ def _conditional_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]
     return None
 
 
+@dataclass
+class _MakeFile:
+    """One file's facts for pass 2: its symbols, prerequisites and includes."""
+
+    rel_path: str
+    source: bytes
+    root: "tree_sitter.Node"
+    symbols: list[Symbol] = field(default_factory=list)
+    #: ``(target symbol, prerequisite as written, line)``.
+    prerequisites: list[tuple[Symbol, str, int]] = field(default_factory=list)
+    #: ``include`` names as written.
+    includes: list[str] = field(default_factory=list)
+
+
 def _process_make_tree(
     root: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
     symbols: list[Symbol],
     edges: list[Edge],
-    target_registry: dict[str, str],
+    info: _MakeFile,
     *,
     run_id: str,
     abs_path: Path,
 ) -> None:
-    """Process Makefile AST tree to extract symbols and edges.
+    """Process Makefile AST tree: symbols and include edges (pass 1).
+
+    Prerequisites and include names are collected into ``info``; they are
+    resolved once every file's targets are known (pass 2, WI-dijof).
 
     Args:
         root: Root tree-sitter node to process
@@ -184,7 +232,7 @@ def _process_make_tree(
             the include lookup needs)
         symbols: List to append symbols to
         edges: List to append edges to
-        target_registry: Registry mapping target names to symbol IDs
+        info: The file's facts for pass 2
     """
     # Track seen variable names in this file to dedupe (e.g., ASFLAGS := ... / ASFLAGS += ...)
     seen_variables: set[str] = set()
@@ -223,7 +271,6 @@ def _process_make_tree(
                     origin=PASS_ID,
                 )
                 symbols.append(sym)
-                target_registry[var_name.lower()] = symbol_id
 
         elif node.type == "rule":
             # Extract targets and prerequisites
@@ -278,41 +325,16 @@ def _process_make_tree(
                         origin=PASS_ID,
                     )
                     symbols.append(sym)
-                    target_registry[target_name.lower()] = symbol_id
 
-                    # Create edges for prerequisites
+                    # Prerequisites are resolved in pass 2, when every
+                    # target of the run is known. Variable references are
+                    # skipped (not evaluated).
                     if prereqs_node:
-                        prereqs = _get_prerequisites(prereqs_node, source)
-                        for prereq in prereqs:
-                            # Skip variable references for now (could resolve later)
-                            if prereq.startswith("$"):
-                                continue
-
-                            if prereq.lower() in target_registry:
-                                dst_id = target_registry[prereq.lower()]
-                                confidence = 0.90
-                            else:
-                                # External file or unresolved target. A
-                                # 5-slot id (WI-bufar-pokam): the 4-slot
-                                # ``makefile:external:<prereq>:target`` fell
-                                # to finalize's ``<unknown>`` path fallback.
-                                dst_id = make_symbol_id(
-                                    "makefile", prereq, 0, 0,
-                                    sanitize_id_name_segment(prereq), "target",
-                                )
-                                confidence = 0.70
-
-                            edge = Edge.create(
-                                src=symbol_id,
-                                dst=dst_id,
-                                edge_type="depends_on",
-                                line=start_line,
-                                confidence=confidence,
-                                origin=PASS_ID,
-                                evidence_type="make_prerequisite",
-                                origin_run_id=run_id,
-                            )
-                            edges.append(edge)
+                        info.prerequisites.extend(
+                            (sym, prereq, start_line)
+                            for prereq in _get_prerequisites(prereqs_node, source)
+                            if not prereq.startswith("$")
+                        )
 
         elif node.type == "define_directive":
             define_name = _get_define_name(node, source)
@@ -346,10 +368,10 @@ def _process_make_tree(
                     origin=PASS_ID,
                 )
                 symbols.append(sym)
-                target_registry[define_name.lower()] = symbol_id
 
         elif node.type == "include_directive":
             include_files = _get_include_files(node, source)
+            info.includes.extend(include_files)
             start_line = node.start_point[0] + 1
 
             # ADR-0027 Cluster E sub-case (b) shape 3 (audit-findings 0010,
@@ -376,6 +398,174 @@ def _process_make_tree(
                 ))
 
 
+#: ``$(call name`` / ``${call name`` (``$$`` when escaped) in a ``define``
+#: body, which the grammar keeps as raw text.
+_RAW_CALL = re.compile(r"\$\$?[({]call\s+([^,)}\s]+)")
+#: Symbol kinds a rule's targets take.
+_RULE_KINDS = ("target", "pattern_rule", "special_target")
+
+
+def _closure(start: str, links: dict[str, set[str]]) -> set[str]:
+    """``start`` and every file reachable from it through ``links``."""
+    seen = {start}
+    todo = [start]
+    while todo:
+        for nxt in links.get(todo.pop(), ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
+def _make_scopes(files: dict[str, _MakeFile]) -> dict[str, set[str]]:
+    """The files whose targets and variables each file's rules see.
+
+    GNU make reads an included file as part of the makefile that includes it
+    (manual, 3.3 "Including Other Makefiles"), so a Makefile sees what it
+    includes, transitively, and an included fragment sees everything the
+    makefiles that include it see. An include is the file of the run that
+    the ``includes`` edge names (``search_path_candidates``); one this run
+    does not hold, or a name with a variable, adds nothing.
+    """
+    names = set(files)
+    downs: dict[str, set[str]] = {}
+    ups: dict[str, set[str]] = {}
+    for rel, info in files.items():
+        for written in info.includes:
+            target = next((
+                posixpath.normpath(c) for c in search_path_candidates(rel, written)
+                if posixpath.normpath(c) in names
+            ), None)
+            if target is not None:
+                downs.setdefault(rel, set()).add(target)
+                ups.setdefault(target, set()).add(rel)
+    return {
+        rel: {seen for u in _closure(rel, ups) for seen in _closure(u, downs)}
+        for rel in files
+    }
+
+
+def _make_dependency_edges(
+    info: _MakeFile, visible: set[str], targets: NameResolver, run_id: str,
+) -> list[Edge]:
+    """One ``depends_on`` edge per prerequisite (WI-dijof).
+
+    The prerequisite is looked up, exact case, among the TARGETS (not the
+    variables or defines) of the files ``visible`` holds: one is the dst at
+    0.90; several (a target two rules declare) are not chosen, unless one is
+    in the prerequisite's own file. Otherwise the dst is the dangling
+    ``makefile:<prereq>:0-0:<prereq>:target`` at 0.70: a file on disk, a
+    target no visible file declares. A 5-slot id (WI-bufar-pokam).
+    """
+    edges: list[Edge] = []
+    for target, prereq, line in info.prerequisites:
+        found = targets.lookup(
+            prereq, allow_suffix=False, caller_path=info.rel_path,
+            admit=lambda s: s.path in visible,
+        )
+        if found.symbol is not None:
+            dst_id: str = found.symbol.id
+            confidence = 0.90
+        else:
+            dst_id = make_symbol_id(
+                "makefile", prereq, 0, 0, sanitize_id_name_segment(prereq), "target",
+            )
+            confidence = 0.70
+        edges.append(Edge.create(
+            src=target.id,
+            dst=dst_id,
+            edge_type="depends_on",
+            line=line,
+            confidence=confidence,
+            origin=PASS_ID,
+            evidence_type="make_prerequisite",
+            origin_run_id=run_id,
+        ))
+    return edges
+
+
+def _make_call_sites(info: _MakeFile) -> Iterator[tuple[str, int, "tree_sitter.Node"]]:
+    """``(name, line, node)`` per ``$(call name,...)``; ``node`` is where it sits.
+
+    A recipe, a variable's value or a file-level ``$(eval ...)`` is a
+    ``function_call`` node; a ``define`` body is raw text, read with
+    ``_RAW_CALL``. A computed name (``$(call $(F),x)``) is not read.
+    """
+    for node in iter_tree(info.root):
+        if node.type == "function_call" and any(c.type == "call" for c in node.children):
+            args = next(c for c in node.children if c.type == "arguments")
+            name = node_text(args, info.source).split(",", 1)[0].strip()
+            if name and "$" not in name:
+                yield name, node.start_point[0] + 1, node
+        elif node.type == "raw_text" and node.parent is not None and node.parent.type == "define_directive":
+            text = node_text(node, info.source)
+            for match in _RAW_CALL.finditer(text):
+                if "$" not in match.group(1):
+                    line = node.start_point[0] + text[:match.start()].count("\n") + 1
+                    yield match.group(1), line, node
+
+
+def _make_callers(node: "tree_sitter.Node", info: _MakeFile) -> list[Optional[Symbol]]:
+    """The symbols a call at ``node`` runs for: the targets of the enclosing
+    rule (its recipe runs for each), the enclosing ``define``, else ``[None]``
+    (the file)."""
+    current: Optional["tree_sitter.Node"] = node
+    while current is not None:
+        if current.type in ("rule", "define_directive"):
+            kinds = _RULE_KINDS if current.type == "rule" else ("function",)
+            start = (current.start_point[0] + 1, current.start_point[1])
+            return [
+                s for s in info.symbols if s.kind in kinds and s.span is not None
+                and (s.span.start_line, s.span.start_col) == start
+            ]
+        current = current.parent
+    return [None]
+
+
+def _make_call_edges(
+    info: _MakeFile, visible: set[str], functions: NameResolver, run_id: str,
+) -> list[Edge]:
+    """A ``calls`` edge per ``$(call name,...)`` naming a variable of the run.
+
+    ``name`` is looked up, exact case, among the defines and variables of
+    the files ``visible`` holds: one is bound (``same_file`` when it is the
+    call's own file's, ``import`` when an include makes it visible); several
+    are a tie the call's own file settles, else unresolved, as is a name
+    only files outside the scope declare. A name no file declares (a
+    variable from the environment or the command line) makes no edge.
+    """
+    edges: list[Edge] = []
+    for name, line, node in _make_call_sites(info):
+        if not functions.holders(name):
+            continue
+        found = functions.lookup(
+            name, allow_suffix=False, caller_path=info.rel_path,
+            admit=lambda s: s.path in visible,
+        )
+        for caller in _make_callers(node, info):
+            src = caller.id if caller is not None else make_file_id("makefile", info.rel_path)
+            if found.symbol is None:
+                edges.append(make_unresolved_edge("makefile", src, name, line, PASS_ID, run_id))
+                continue
+            mark = found.resolved_by
+            if found.match_type == MATCH_EXACT:
+                mark = (resolved_by.SAME_FILE if found.symbol.path == info.rel_path
+                        else resolved_by.IMPORT)
+            edges.append(Edge.create(
+                src=src,
+                dst=found.symbol.id,
+                edge_type="calls",
+                evidence_type="ast_call",
+                line=line,
+                resolution_score=found.confidence,
+                is_resolved=True,
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                resolved_by=mark,
+            ))
+    return edges
+
+
 class MakeAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Makefile analyzer.
 
@@ -383,9 +573,9 @@ class MakeAnalyzer(TreeSitterAnalyzer):
     Extracts variables, targets, pattern rules, special targets, prerequisites,
     define blocks, and include directives.
 
-    Overrides ``analyze`` because Make prerequisite references need the target
-    registry built during the same pass (single-pass symbol+edge extraction),
-    similar to CMake's target_link_libraries.
+    Overrides ``analyze`` because prerequisites and ``$(call ...)`` are
+    resolved in a second pass, once every file's targets and variables are
+    known (module docstring).
     """
 
     # WI-juzig / INV-nidul: the LANGUAGE is the taxonomy's name (``makefile``:
@@ -402,12 +592,7 @@ class MakeAnalyzer(TreeSitterAnalyzer):
         repo_root: Path,
         max_files: Optional[int] = None,
     ) -> AnalysisResult:
-        """Run Makefile analysis with single-pass symbol+edge extraction.
-
-        Make prerequisite references need the target registry built during
-        symbol extraction, so both symbols and edges are extracted in a
-        single pass through ``_process_make_tree``.
-        """
+        """Run Makefile analysis: symbols per file, then prerequisites and calls."""
         import time as _time
         import warnings as _warnings
 
@@ -437,7 +622,7 @@ class MakeAnalyzer(TreeSitterAnalyzer):
 
         symbols: list[Symbol] = []
         edges: list[Edge] = []
-        target_registry: dict[str, str] = {}
+        parsed: dict[str, _MakeFile] = {}
 
         make_files = list(find_make_files(repo_root))
 
@@ -452,22 +637,47 @@ class MakeAnalyzer(TreeSitterAnalyzer):
                 files_analyzed += 1
 
                 # Process this file
+                info = _MakeFile(rel_path, source, tree.root_node)
                 _process_make_tree(
                     tree.root_node,
                     source,
                     rel_path,
-                    symbols,
+                    info.symbols,
                     edges,
-                    target_registry,
+                    info,
 
                     run_id=run.execution_id,
                     abs_path=make_path,
                 )
+                symbols.extend(info.symbols)
+                parsed[rel_path] = info
 
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 warnings_list.append(f"Failed to parse {make_path}: {e}")  # pragma: no cover
                 run.record_failed_file(str(make_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+
+        # Pass 2 (WI-dijof, collect-then-resolve): every target, define and
+        # variable of the run is known before a prerequisite or a call is
+        # read. Names are exact case (GNU make manual, 6 "How to Use
+        # Variables"); each name keeps every holder (ADR-0064).
+        targets: dict[str, Symbol] = HolderRegistry()
+        functions: dict[str, Symbol] = HolderRegistry()
+        for sym in symbols:
+            if sym.kind == "target":
+                targets[sym.name] = sym
+            elif sym.kind in ("function", "variable"):
+                functions[sym.name] = sym
+        visible = _make_scopes(parsed)
+        target_resolver = NameResolver(targets)
+        function_resolver = NameResolver(functions)
+        for rel_path, info in parsed.items():
+            edges.extend(_make_dependency_edges(
+                info, visible[rel_path], target_resolver, run.execution_id,
+            ))
+            edges.extend(_make_call_edges(
+                info, visible[rel_path], function_resolver, run.execution_id,
+            ))
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped
