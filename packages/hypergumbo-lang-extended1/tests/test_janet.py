@@ -309,3 +309,25 @@ class TestJanetResolvedBy:
         assert len(calls) == 1
         assert "helper" in calls[0].dst
         assert calls[0].resolved_by == "name"
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, an unresolved edge, never the one registered last (ADR-0064)."""
+        (tmp_path / "a.janet").write_text("(defn helper [x]\n  1)\n")
+        (tmp_path / "b.janet").write_text("(defn helper [x]\n  2)\n")
+        (tmp_path / "main.janet").write_text("(defn main []\n  (helper 2))\n")
+        result = analyze_janet(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a.janet").write_text("(defn helper [x]\n  1)\n")
+        (tmp_path / "main.janet").write_text("(defn helper [x]\n  2)\n\n(defn main []\n  (helper 2))\n")
+        result = analyze_janet(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        own = next(s for s in result.symbols if s.name == "helper" and s.path == "main.janet")
+        assert calls[0].dst == own.id
+        assert calls[0].resolved_by == "same_file"
