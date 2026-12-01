@@ -3,13 +3,13 @@
 
 Date: 2026-01-22
 Updated: 2026-11-25
-Status: Accepted
+Status: Partially superseded by ADR-0064 (§Decision, language by language)
 
-> A successor is proposed. [ADR-0064](0064-shared-call-resolution.md) (shared call resolution,
-> Proposed 2026-11-25) would replace this ADR's §Decision, the per-analyzer alias map passed to
-> `resolver.lookup()` as a path hint, with a per-file import table that a shared pass reads, one
-> language at a time. Until a language's batch lands, this ADR describes what is built for it;
-> no new analyzer is to be written to this pattern. Measured on 2026-11-25: a qualified call to
+> [ADR-0064](0064-shared-call-resolution.md) (shared call resolution, accepted 2026-12-01)
+> replaces this ADR's §Decision, the per-analyzer alias map passed to `resolver.lookup()` as a
+> path hint, with a per-file import table that a shared pass reads, one language at a time.
+> For a language not yet moved, this ADR describes what is built; no new analyzer is to be
+> written to this pattern. Measured on 2026-11-25: a qualified call to
 > an imported function is right in 4 of 13 fixture languages that have one.
 
 ## Context

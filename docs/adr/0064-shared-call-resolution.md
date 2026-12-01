@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0064: Shared call resolution: analyzers report, one pass decides; unresolved beats a guess
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-25
-- Supersedes (once accepted and built): ADR-0007 §"Decision" (per-analyzer path hints). Narrows ADR-0037 ruling 3. Extends ADR-0029. Completes what ADR-0006 withdrew on 2026-11-24.
-- Rulings 1 to 8 below are the owner's, given in session on 2026-11-24 and quoted where words exist. The document as a whole, and the three decisions of §"Open for the owner", await acceptance. §"The four pieces" is built for C#, JavaScript / TypeScript and Rust (the pilot) and for Java, Kotlin and PHP (batch 5a); the two sections "What ... built and measured" say how each came out, and "Overloads by the number of arguments written" what was added after them.
+- Supersedes: ADR-0007 §"Decision" (per-analyzer path hints, for each language as it moves to the shared pass).
+- Related: narrows ADR-0037 ruling 3; extends ADR-0029; completes what ADR-0006 withdrew on 2026-11-24.
+- Accepted by the owner on 2026-12-01 (decision D3 of the call-graph completeness plan: "re D1-4 I agree with your recommendations"), with D1 (the tie refusal as one change for every analyzer on the shared table) and D2 (no analyzer binds by repo-wide name). Rulings 1 to 8 below are the owner's, given in session on 2026-11-24 and quoted where words exist; §"Open for the owner" was ruled on 2026-11-29. §"The four pieces" is built for C#, JavaScript / TypeScript and Rust (the pilot) and for Java, Kotlin and PHP (batch 5a); the two sections "What ... built and measured" say how each came out, and "Overloads by the number of arguments written" what was added after them.
 
 ## Context
 
@@ -87,7 +88,7 @@ Read with these limits. Each (language, mark) cell holds 1 to 15 edges: the tabl
 
 ### The mark (built, PR #2389 and #2393)
 
-`Edge.resolved_by` names what scoped the choice of a call-family edge's in-repository target (a `meta` key until open question 2 was ruled; the JSON form still writes it inside `meta`). Its vocabulary, its rule ("name what scoped the search, not a check made on its result") and what it must not carry (a grade, a candidate count, locality, the call construct) are in `hypergumbo_core/resolved_by.py` and audit-findings 0030, and are adopted here. A call-family edge carries it if and only if it is resolved. The "only if" is by construction (finalize removes it from an edge that leaves the repository); the "if" is checked statically at creation sites and measured by census, and has no run-time gate yet (WI-pitok).
+`Edge.resolved_by` names what scoped the choice of a call-family edge's in-repository target (a `meta` key until open question 2 was ruled; the JSON form still writes it inside `meta`). Its vocabulary, its rule ("name what scoped the search, not a check made on its result") and what it must not carry (a grade, a candidate count, locality, the call construct) are in `hypergumbo_core/resolved_by.py` and audit-findings 0030, and are adopted here. A call-family edge carries it if and only if it is resolved. The "only if" is by construction (finalize removes it from an edge that leaves the repository); the "if" is checked statically at creation sites (`scripts/check-resolved-by-sites`) and at run time by the validator: a resolved call-family edge with no mark is a `cross_field` error in `validation_report` (check `resolved_call_carries_mark`).
 
 ### The four pieces (to build; the contract the pilot refines)
 
@@ -524,6 +525,16 @@ Smaller: Vue 904 and 904 (33 on another target), C# 113 to 141, Ruby 94 to 97, G
 **What the rollout rule becomes.** A pared set is chosen per language AND per layout: a manifest below the root, several manifests, a subtree analysed without its root, the test framework's macros, a workspace whose packages name build output, a script directory. The full pass found each of the four in one repository, and each was invisible in every pared pass because no pared repository had the layout. And a linker that reads what another linker guessed inherits the guess: the fallback flag existed so that consumers could filter on it, and the call pass, a consumer written after it, did not.
 
 **Not checked.** The moved edges outside the samples. Java, Kotlin, PHP, Scala, Rust and C#, whose repositories in the 51 are the ones their batches measured, were not judged again. The 21,027 remaining `name` binds are O1's. The count of unresolved calls is inflated by a stub whose answer its caller already has an edge to: it is left standing, not marked superseded (found here, filed). Whether other languages' manifests below the root are read (Rust reads every Cargo target; Swift finds `Package.swift`) was not tested with a fixture per language. Analysis time was not compared.
+
+## Every holder of a name (2026-12-01, D1)
+
+The default symbol registry kept one declaration per name: the base class's `register_symbol` wrote `global_symbols[name] = symbol`, so a second declaration overwrote the first and the shared lookup returned the survivor as an exact match. The guess rulings 1 and 2 rule out was made at registration, where no lookup could see it; the name fixtures (`packages/*/tests/_name_matrix_fixture_*.py`, one program per call-emitting analyzer, both file orders) showed it as calls that bind whichever file was read last.
+
+- The registry keeps every holder (`symbol_resolution.HolderRegistry`; it still answers as a dict, so analyzers that read or write it directly are unchanged). A name several declarations hold is a tie, settled in one order: an import hint that names one holder; else the one holder in the caller's own file (the base class tells the resolver which file it is reading); else unresolved, with the candidates kept. A hint the call site writes (a qualifier) is never overruled by the caller's own file. Hints that match several holders choose none.
+- An analyzer that dropped a call its lookup could not answer now emits a refused tie as an unresolved edge (`analyze.base.refused_tie`): a dropped call reads as no call to every consumer.
+- The places that still bind by name alone are counted per source file and may only become fewer (`.ci/by-name-bind-sites.json`).
+- Measured on 51 repositories (arms of the plan's working record): 759 resolved calls became unresolved, about 92 moved to another target, 20 calls were bound that were not; no node id or stable id changed. A blind judge found the refused binds right in 14 of 42 (D's overloads most of the right ones; an argument-count step for D is filed apart) and the moved ones right in 26 of 26 after against 0 of 26 before. `dead-code-maybe`'s candidates fell from 41,226 to 41,073: the refused calls are read as possible calls, not as no call.
+- The analyzers that kept a private name table, or built a plain one, follow the same rule: Matlab, Racket, Scheme, Starlark, Circom, Fennel, Gleam, Janet, Luau, Odin, Solidity, V; Haskell, Gleam, Solidity and Starlark read their imports as the hint (a module or label is the file it names). On the 51 repositories only Haskell's calls moved (22 bound through imports, 3 to another target); OpenZeppelin's 4,541 Solidity calls and 106 Starlark calls did not move; the other ten languages have no tree here and are pinned by the name fixtures alone.
 
 ## Open for the owner
 
