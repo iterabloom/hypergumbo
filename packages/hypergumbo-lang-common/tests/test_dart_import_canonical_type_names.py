@@ -64,3 +64,36 @@ def test_two_spellings_of_one_type_hash_alike(tmp_path: Path, case: str) -> None
 def test_an_unbound_spelling_hashes_apart(tmp_path: Path, case: str) -> None:
     first, second, name = APART[case]
     assert _id(tmp_path / "x", first, name) != _id(tmp_path / "y", second, name)
+
+
+def test_the_bindings_a_stable_id_reads_come_from_the_one_directive_reader() -> None:
+    """WI-bujit: the type names of a stable id and the call reader's table read
+    the same directives (``_dart_directives``). The bindings are those of
+    WI-palus: a prefix binds the library, an unprefixed ``show`` binds each
+    name; a plain, a ``hide``, a prefixed ``show``, an export and a part bind
+    nothing the file writes; a deferred import binds its prefix; a
+    conditional import binds through its default uri."""
+    import tree_sitter
+    from tree_sitter_language_pack import get_language
+
+    from hypergumbo_lang_common.dart import _dart_import_bindings
+
+    source = (
+        "import 'a.dart' as a;\n"
+        "import 'b.dart' show B1, B2;\n"
+        "import 'c.dart';\n"
+        "import 'h.dart' hide H;\n"
+        "import 'p.dart' as p show P;\n"
+        "import 'd.dart' deferred as d;\n"
+        "import 'y.dart' if (dart.library.io) 'y_io.dart' show Y;\n"
+        "export 'e.dart' show E;\n"
+        "part 'q.dart';\n"
+    ).encode()
+    tree = tree_sitter.Parser(get_language("dart")).parse(source)
+    assert _dart_import_bindings(tree, source) == [
+        ("a", 'import("a.dart")'),
+        ("B1", 'import("b.dart").B1'), ("B2", 'import("b.dart").B2'),
+        ("p", 'import("p.dart")'),
+        ("d", 'import("d.dart")'),
+        ("Y", 'import("y.dart").Y'),
+    ]
