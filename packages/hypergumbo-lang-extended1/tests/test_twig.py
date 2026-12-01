@@ -544,6 +544,29 @@ class TestMacroCalls:
         assert (edge.meta["callee_name"], edge.meta["qualifier"]) == ("missing", "_self")
         assert edge.dst_ref is None
 
+    def test_an_embed_body_sees_only_its_own_imports(self, tmp_path: Path) -> None:
+        """Twig: "Imported macros are not available in the body of embed tags,
+        you need to explicitly re-import macros inside the tag." An alias
+        imported at the template's level or in an enclosing block is not
+        bound inside an embed; one imported inside it is, and after the
+        embed closes the outer one is bound again. ``_self.m()`` inside an
+        embed is left unresolved."""
+        make_twig_file(tmp_path, "a.twig", _FORMS + (
+            "{% import _self as f %}\n"
+            "{% block outer %}{% import _self as b %}\n"
+            "{% embed 'card.twig' %}\n"
+            "  {% import _self as g %}\n"
+            "  {% block content %}{{ f.input(1) }}{{ b.input(2) }}{{ g.input(3) }}{{ _self.input(4) }}{% endblock %}\n"
+            "{% endembed %}\n"
+            "{{ b.input(5) }}{% endblock %}\n"
+            "{{ f.input(6) }}\n"))
+        result = analyze_twig(tmp_path)
+        macro = _macro(result, "input").id
+        # Line 6: g.input bound, _self.input unresolved, f / b no macro call there.
+        assert sorted((e.line, e.dst == macro, e.resolved_by) for e in _call_edges(result)) == [
+            (6, False, None), (6, True, "import"), (8, True, "import"), (9, True, "import"),
+        ]
+
     def test_calls_outside_an_output_directive(self, tmp_path: Path) -> None:
         """In ``set``, ``if``, a filter chain and a concatenation."""
         make_twig_file(tmp_path, "a.twig", _FORMS + (
