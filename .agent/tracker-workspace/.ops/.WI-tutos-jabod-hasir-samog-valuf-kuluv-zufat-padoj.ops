@@ -1,0 +1,22 @@
+- op: create  # a4b0
+  at: '2026-12-01T05:35:24Z'  # a4b0
+  by: agent  # a4b0
+  actor: jgstern_agent  # a4b0
+  clock: 1  # a4b0
+  nonce: a4b0  # a4b0
+  data:  # a4b0
+    kind: work_item  # a4b0
+    title: "gdscript: a call written on a receiver (Util.helper()) makes no calls edge, resolved or unresolved"  # a4b0
+    status: todo_hard  # a4b0
+    priority: 3  # a4b0
+    parent:  # a4b0
+    tags:  # a4b0
+    - call_resolution  # a4b0
+    - call_graph  # a4b0
+    - call_matrix  # a4b0
+    isbefore: []  # a4b0
+    duplicate_of: []  # a4b0
+    not_duplicate_of: []  # a4b0
+    pr_ref:  # a4b0
+    description: "WHAT\nA GDScript call written on a receiver makes no calls edge at all, neither resolved nor unresolved:\n\n  const Util = preload(\"res://util.gd\")\n  func via_import() -> int:\n      return Util.helper()         # no calls edge\n\nThe same holds when util.gd says class_name Util and no preload is used. A bare helper() in the same file binds (resolved_by name).\n\nEXPECTED: an edge for every call. Util.helper() on a preloaded script constant, or on a class_name, binds that script's function; any other receiver call is an unresolved edge carrying the callee name.\n\nCAUSE (read in the code)\ngdscript.py _extract_edges handles only nodes of type call whose direct child is an identifier. A receiver call is a different node shape in the grammar and is never visited. The module docstring says a callee the resolver cannot find still gets an edge: for these calls that is false.\n\nCONSEQUENCE: with no edge, such a call is invisible to every reader of unresolved calls (the dead-code second walk, the coverage figures).\n\nNOT MEASURED on real code: no GDScript tree was checked.\n\nCLOSE WHEN every receiver call makes an edge, the preload-constant and class_name forms bind the script's function, pinned by tests, and the name fixture's gdscript import cell reads right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py gdscript"  # a4b0
+    fields: {}  # a4b0
