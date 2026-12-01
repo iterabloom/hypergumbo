@@ -59,10 +59,19 @@ caller's own file:
   blocks, a parameter or local of that name (a value: unresolved), then an
   id of the component of that name (an object: unresolved), then a function
   or signal declared directly in the scope object or the component's root
-  object, exactly one of them. Bound: ``resolved_by="lexical_scope"``. An
-  inline ``component Name: Type {}`` is a component of its own: its root
-  and ids are its own.
-- ``id.f()`` where ``id`` is an id of the component: a function or signal
+  object, exactly one of them. Bound: ``resolved_by="lexical_scope"``.
+- A ``Component {}`` (a delegate) declares a component whose scope is a
+  child of the outer one ("Component Instance Hierarchy": "inline
+  sub-components whose component scopes are implicitly scoped as children
+  of the outer component"; its own name wins): its object is the root of
+  that component, its ids are its own and invisible outside, and a name it
+  does not hold is looked up in the outer component's ids and root. An
+  inline ``component Name: Type {}`` is not what that example shows and the
+  page does not speak to it: it is read as a component of its own (own
+  root, own ids, no outer scope), so such a call stays unresolved rather
+  than reaching the outer component.
+- ``id.f()`` where ``id`` is an id of the component (or of an outer one,
+  for a ``Component {}``): a function or signal
   declared in that object. Bound: ``resolved_by="receiver_type"`` (the id
   names the object; the member is looked up on it). When the object does not
   declare ``f`` and its type is a component of the tree (a ``Type.qml`` in
@@ -241,18 +250,27 @@ class _Object:
 
     ``members`` holds the function and signal declarations written directly in
     the object; ``component`` is the root object of the component it belongs
-    to (``None`` for a root: the file's, or an inline component's), whose
-    ``ids`` are the ids of that component.
+    to (``None`` for a root: the file's, an inline component's or a
+    ``Component {}``'s), whose ``ids`` are the ids of that component and whose
+    ``outer`` is the root of the component a ``Component {}`` is declared in.
     """
 
     type_name: str
     component: Optional["_Object"]
+    outer: Optional["_Object"] = None
     members: dict[str, list["tree_sitter.Node"]] = field(default_factory=dict)
     ids: dict[str, "_Object"] = field(default_factory=dict)
 
     @property
     def root(self) -> "_Object":
         return self.component or self
+
+    def components(self) -> Iterator["_Object"]:
+        """The roots of the components whose scopes this object sees, innermost first."""
+        root: Optional[_Object] = self.root
+        while root is not None:
+            yield root
+            root = root.outer
 
 
 class _Site(NamedTuple):
@@ -288,9 +306,13 @@ def _read_objects(program: "tree_sitter.Node", source: bytes) -> dict[tuple[int,
     while stack:
         node, parent = stack.pop()
         if node.type in _OBJECT_NODES:
-            inline = parent is None or _type(node.parent) == "ui_inline_component"
-            obj = _Object(_text(node.child_by_field_name("type_name"), source),
-                          None if inline or parent is None else parent.root)
+            type_name = _text(node.child_by_field_name("type_name"), source)
+            if parent is None or _type(node.parent) == "ui_inline_component":
+                obj = _Object(type_name, None)
+            elif parent.type_name.rpartition(".")[2] == "Component":
+                obj = _Object(type_name, None, outer=parent.root)
+            else:
+                obj = _Object(type_name, parent.root)
             objects[_key(node)] = obj
             for part in node.named_children:
                 if part.type == "ui_object_initializer":
@@ -434,12 +456,13 @@ def _call_edge(
         for level in site.levels:
             if name in level:
                 return bind(level[name], name, resolved_by.LEXICAL_SCOPE, method=False)
-        if name in site.scope.root.ids:
-            return stub(name, method=False)  # the name is an object (ids come first)
-        holders = {site.scope, site.scope.root}
-        found = [decl for holder in holders for decl in holder.members.get(name, ())]
-        if found:
-            return bind(found, name, resolved_by.LEXICAL_SCOPE, method=False)
+        for depth, root in enumerate(site.scope.components()):
+            if name in root.ids:
+                return stub(name, method=False)  # the name is an object (ids come first)
+            holders = {site.scope, root} if depth == 0 else {root}
+            found = [decl for holder in holders for decl in holder.members.get(name, ())]
+            if found:
+                return bind(found, name, resolved_by.LEXICAL_SCOPE, method=False)
         return None if name in _LIBRARY_NAMES else stub(name, method=False)
     if callee is None or callee.type != "member_expression":
         return None
@@ -448,7 +471,7 @@ def _call_edge(
     if _type(receiver) == "identifier":
         head = _text(receiver, source)
         if not any(head in level for level in site.levels):
-            target = site.scope.root.ids.get(head)
+            target = next((root.ids[head] for root in site.scope.components() if head in root.ids), None)
             if target is not None:
                 if name in target.members:
                     return bind(target.members[name], name, resolved_by.RECEIVER_TYPE, method=True)
