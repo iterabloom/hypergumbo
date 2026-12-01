@@ -8,6 +8,7 @@ defined in the same .vue file's <script> section.
 
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.vue_template_method import (
     _count_template_directives,
@@ -62,6 +63,7 @@ class TestVueTemplateMethodLinker:
         assert edge.dst == method.id
         assert edge.edge_type == "calls"
         assert (edge.meta or {}).get("mechanism") == "template"
+        assert edge.resolved_by == resolved_by.SAME_FILE
 
     def test_no_match_different_file(self) -> None:
         """Directive and method in different files don't link."""

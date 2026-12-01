@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.evidence_types import find_evidence_type
@@ -141,6 +142,7 @@ class TestNAPILinkerCAPI:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_napi_set_named_property_export(self, tmp_path: Path) -> None:
         """Detects napi_set_named_property as an export registration."""

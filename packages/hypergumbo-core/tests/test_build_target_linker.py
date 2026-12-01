@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, Symbol, Span, make_pass_id
 from hypergumbo_core.linkers.build_target import link_build_targets
 from hypergumbo_core.linkers.registry import LinkerContext
@@ -67,6 +68,7 @@ class TestBuildTargetLinker:
         assert edge.dst == main_sym.id
         assert edge.edge_type == "calls"
         assert edge.confidence >= 0.90
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_no_defines_target_edges(self) -> None:
         """No defines_target edges → no new edges."""

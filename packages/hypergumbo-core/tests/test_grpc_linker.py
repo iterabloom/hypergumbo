@@ -763,6 +763,8 @@ stub = user_pb2_grpc.UserServiceStub(channel)
             if e.edge_type == "calls" and e.meta.get("protocol") == "grpc"
         ]
         assert len(grpc_edges) >= 1
+        # The stub is joined to its servicer on the service name.
+        assert {e.resolved_by for e in grpc_edges} == {"key_match"}
 
 
 class TestGrpcJavaPatterns:

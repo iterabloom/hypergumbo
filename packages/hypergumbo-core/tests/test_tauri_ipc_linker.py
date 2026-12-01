@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -107,6 +108,7 @@ class TestTauriIPCLinkerBasic:
         assert edge.edge_type == "calls"
         assert edge.dst == rust_sym.id
         assert edge.confidence >= 0.85
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_links_multiple_commands(self, tmp_path: Path) -> None:
         """Multiple invoke calls in one file create separate edges."""
@@ -1012,6 +1014,7 @@ class TestTauriSpectaWrapperResolution:
         assert len(caller_edges) == 1
         # caller_invokes dst should be the ipc_publisher symbol
         assert caller_edges[0].dst == ipc_edges[0].src
+        assert caller_edges[0].resolved_by == resolved_by.KEY_MATCH
 
     def test_multiple_wrapper_imports(self, tmp_path: Path) -> None:
         """Importing multiple wrappers creates multiple caller_invokes edges."""

@@ -2,6 +2,7 @@
 """Tests for IPC linker."""
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Symbol, Span
 from hypergumbo_core.linkers.ipc import _bridge_function_sends, _bridge_wrapper_sends
 
@@ -1217,6 +1218,10 @@ window.api.openFile('/path');
         assert dst_sym is not None
         assert dst_sym.kind == "function"
         assert (dst_sym.meta or {}).get("framework_role") == "ipc_send"
+        # An object-method bridge edge: the channel is the key it binds on.
+        assert {
+            e.resolved_by for e in bridge_edges if "method" in e.meta
+        } == {resolved_by.KEY_MATCH}
 
     def test_bridge_confidence(self, tmp_path: Path) -> None:
         """bridge_invokes edges have 0.80 confidence."""
@@ -1434,6 +1439,10 @@ ipcMain.handle('container-provider-registry:listContainers', async () => {
             e.meta.get("channel") == "container-provider-registry:listContainers"
             for e in bridge_edges
         )
+        # A function-exposure bridge edge: the channel is the key it binds on.
+        assert {
+            e.resolved_by for e in bridge_edges if "function" in e.meta
+        } == {resolved_by.KEY_MATCH}
 
 
 class TestContextBridgeChainConnectivity:
