@@ -339,6 +339,24 @@ def purescript(dp: str, third: bool) -> Program:
     return files
 
 
+def qml(dp: str, third: bool) -> Program:
+    # A QML file is a component named after it: ``main`` makes ``Util`` visible by the
+    # directory's implicit import and reaches its ``helper`` through the id of an instance.
+    # Each declaration is one line: a QML symbol spans only its own line.
+    both = "Item {{\n    function helper() {{ return {n} }}\n    function local_fn() {{ return {n} }}\n}}\n"
+    files = {
+        "Util.qml": "Item {\n    function helper() { return 1 }\n}\n",
+        f"{dp}decoy.qml": both.format(n=2),
+        "main.qml": ("import QtQuick 2.0\nItem {\n    Util { id: util }\n    function local_fn() { return 1 }\n"
+                     "    function via_import() { return util.helper() }\n"
+                     "    function via_own() { return local_fn() }\n}\n"),
+        "bare.qml": "Item {\n    function via_bare() { return helper() }\n}\n",
+    }
+    if third:
+        files["m_spare.qml"] = both.format(n=3)
+    return files
+
+
 def r_lang(dp: str, third: bool) -> Program:
     both = "helper <- function() {{\n  {n}\n}}\n\nlocal_fn <- function() {{\n  {n}\n}}\n"
     files = {
@@ -431,6 +449,7 @@ LANGS: dict[str, Callable[[str, bool], Program]] = {
     "fortran": fortran, "fsharp": fsharp, "glsl": glsl, "haskell": haskell, "hlsl": hlsl,
     "julia": julia, "matlab": matlab, "nix": nix, "ocaml": ocaml, "purescript": purescript, "r_lang": r_lang,
     "racket": racket, "robot": robot, "scheme": scheme, "starlark": starlark, "wgsl": wgsl,
+    "qml": qml,
 }
 
 #: Languages where a name is visible without anything written in the calling

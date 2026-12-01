@@ -308,7 +308,7 @@ class TestInheritedCallsDeclaresItsWalkers:
         assert _clause_containing("inherited-calls-linker", "java") == [
             "c", "clojure", "cpp", "csharp", "d", "dart", "elixir", "erlang", "go",
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
-            "perl", "php", "python", "r", "ruby", "rust",
+            "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: rust's second producer
             "scala", "scip_python",  # WI-nanom: python's second producer
             "swift",
