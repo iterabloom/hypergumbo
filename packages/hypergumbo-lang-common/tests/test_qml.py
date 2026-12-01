@@ -154,15 +154,28 @@ class TestQmlCalls:
         assert {s.kind for s in result.symbols} == {"function"}
         assert result.edges == []
 
-    def test_the_scope_object_comes_before_the_root(self, tmp_path: Path) -> None:
+    def test_the_scope_object_and_the_root_are_not_ordered(self, tmp_path: Path) -> None:
+        # The Qt page gives the scope object's and the root object's names no order between them:
+        # a name both declare is unresolved; a name one of them declares binds there.
         _write(tmp_path, {"A.qml": (
             "Item {\n    function pick() { return 1 }\n    Rectangle {\n"
-            "        function pick() { return 2 }\n        function use() { pick() }\n    }\n"
+            "        function pick() { return 2 }\n        function own() { return 2 }\n"
+            "        function use() { pick(); own() }\n    }\n"
             "    function top() { pick() }\n}\n")})
         result = analyze_qml(tmp_path)
-        lines = {(by.name, e.line, next(s for s in result.symbols if s.id == e.dst).span.start_line)
-                 for e in result.edges for by in result.symbols if by.id == e.src}
-        assert lines == {("use", 5, 4), ("top", 7, 2)}
+        by_id = {s.id: s for s in result.symbols}
+        rows = {(by_id[e.src].name, e.line, by_id[e.dst].span.start_line if e.dst in by_id else None)
+                for e in result.edges}
+        assert rows == {("use", 6, None), ("use", 6, 5), ("top", 8, 2)}
+
+    def test_an_id_comes_before_a_member_name(self, tmp_path: Path) -> None:
+        # "IDs ... always take precedence over other property names (except for those in the
+        # JavaScript Scope)": ``helper`` is the object, not the root's function.
+        _write(tmp_path, {"A.qml": (
+            "Item {\n    function helper() { return 1 }\n    Rectangle { id: helper }\n"
+            "    function run() { helper() }\n"
+            "    function run2() { var helper = f; helper() }\n}\n")})
+        assert _pairs(analyze_qml(tmp_path)) == {("run", "helper", None), ("run2", "helper", None)}
 
     def test_a_nested_object_member_is_not_visible_from_the_root(self, tmp_path: Path) -> None:
         _write(tmp_path, {"A.qml": (
