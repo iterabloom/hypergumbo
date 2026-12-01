@@ -1,0 +1,34 @@
+Original commit body from 4bd316d335f5f5091750bba6400c567df363205a:
+
+The cycle log's merge rows time a change from its first commit, and
+agents commit late, so they do not say when work on an item began. The
+session transcripts do. The owner's rule: an item whose id appears in
+the transcripts at two or more timestamps later than its own created
+time gets an item row holding when it was filed and its first ten such
+mentions, each with who wrote the entry (human, assistant, tool_result,
+meta, summary, untyped, or the entry's own type). The log stays
+append-only: an item gets a row at 2 mentions and another at each new
+one up to 10; a reader takes the last.
+
+A mention is one transcript entry; the two entry types that re-record
+earlier text under a later time (api-request-blob, last-prompt) are not
+mentions. A short id shared by two items counts for each item it could
+mean, and those rows say so (80 short ids are shared).
+
+An index beside the log caches, per transcript file, how far it was
+read and each item's first ten mentions in it: an archive is read once,
+the live session from where the last read stopped, a replaced file
+again from its start. The items come from tracker --json list, asked
+again only for an id no known item has.
+
+smart-test now starts the collector in the background, detached, after
+the run's wall time is taken: the first scan of the 1.1 GB of archived
+transcripts took about 4 minutes on this machine, and ran inside a test
+run whose printed wall time it inflated to 257 s against 9 s of tests.
+
+Backfilled on this machine: 3,621 of 3,771 items have a row, 3,302 of
+them with all ten mentions; one tracker command and its output are two
+mentions, so the two-timestamp bar keeps most items. Reported, not
+changed: the rule is the owner's.
+
+Also in this PR: the background collector starts with smart-test's lock (fd 9) closed. Inherited, it held the lock after the run ended, and the next smart-test refused to start; a test checks it, and fails with the close removed. The I/O allowlist lists the new tracker call and notebook writes; ARCHITECTURE.md is regenerated.
