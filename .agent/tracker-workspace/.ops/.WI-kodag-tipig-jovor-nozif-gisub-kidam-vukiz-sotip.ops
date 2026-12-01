@@ -20,3 +20,10 @@
     pr_ref:  # 103b
     description: "Since PR #2476 a C++ call recorded as an ambiguous overload choice writes the admitted definitions in `meta.overload_candidates`, and `dead-code-maybe` reaches each (`cli.overload_candidate_hops`). Left: (1) `slice` (forward and reverse) follows the edge's pick only, so a slice from the caller misses the candidate the call really runs when the pick is another (sherpa-onnx keyword-spotter-transducer-impl.h:98: the pick is the `std::istream&` overload at 283, the callee is the template at 319). (2) Swift, F# and Nim also record ambiguous choices (`resolution_quality: ambiguous`) and write no candidates, so their records reach the pick only. Expected: every analyzer that records an ambiguous choice writes its candidates, and each reachability reader states whether it follows them. Owner ruling 2026-11-30: the C++ pick itself stays as it is. Seen on the follow-up branch of PR #2476 (lab notebook v21_followup_11302026); dev after its merge is 9117dc1f8."  # 103b
     fields: {}  # 103b
+- op: discuss  # 3de8
+  at: '2026-12-01T19:50:16Z'  # 3de8
+  by: agent  # 3de8
+  actor: jgstern_agent  # 3de8
+  clock: 2  # 3de8
+  nonce: 3de8  # 3de8
+  message: "Related item filed 2026-12-01: WI-bupaj-higad-dizaz-fosag-jujis-kunoh-momoh-masuz: refused ties (no pick) also drop their candidates; it proposes reusing this item's meta key. A fold is the owner's call."  # 3de8

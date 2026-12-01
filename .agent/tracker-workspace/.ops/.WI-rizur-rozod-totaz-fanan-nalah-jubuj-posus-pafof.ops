@@ -1,0 +1,38 @@
+- op: create  # 2d47
+  at: '2026-12-01T19:37:31Z'  # 2d47
+  by: agent  # 2d47
+  actor: jgstern_agent  # 2d47
+  clock: 1  # 2d47
+  nonce: 2d47  # 2d47
+  data:  # 2d47
+    kind: work_item  # 2d47
+    title: "Suggest how to split a long source file into modules, from the survey's same-file graph (consumer subcommand; design, not started)"  # 2d47
+    status: todo_hard  # 2d47
+    priority: 3  # 2d47
+    parent:  # 2d47
+    tags:  # 2d47
+    - feature  # 2d47
+    - refactoring_leads  # 2d47
+    - call_graph  # 2d47
+    isbefore: []  # 2d47
+    duplicate_of: []  # 2d47
+    not_duplicate_of: []  # 2d47
+    pr_ref:  # 2d47
+    description: "PURPOSE\nA consumer subcommand (sibling of repeat-finder's refactoring leads) that proposes how to split a long source file into modules, from the survey's graph. Owner idea, 2026-12-01; filed as a design item, not started.\n\nWHY THE SURVEY FITS\nThe survey already holds the signals: same-file calls / instantiates / references (after ADR-0064's PR A a name the caller's own file declares wins, so same-file edges are the graph's most reliable part); which other files use which symbols (keep each importer's set together = fewer import changes); module-level state (module_attr_ref); each symbol's imports; which tests reach which symbols (test-coverage). Language-agnostic: any analyzer with call edges.\n\nFIRST EVIDENCE (one probe, nothing judged; ~/hypergumbo_lab_notebook/split_suggest_12012026/: probe.py, probe_output.txt, cli_survey.json.gz)\nA copy of packages/hypergumbo-core/src/hypergumbo_core/cli.py (14.7k lines) surveyed alone at dev 473f62f66 (17 s, 185 MB): 213 functions/methods/classes, 289 same-file edges, 4 unresolved calls, 12 symbols with no same-file edge, the rest one component of 195 plus three pairs. Louvain over the same-file edges: 14-15 parts, modularity 0.69. The largest parts read as features: parser + extras (~2.7k lines), the shared survey-loading substrate + the query commands (~2.1k), verify-claims + I/O overlays (~2.0k), dead-code (~1.2k), cache (~0.9k), io-boundaries (~0.8k).\n\nWHAT THE FEATURE MUST HANDLE (from the probe and the repo's habits)\n- Hubs: build_parser touches every command and pulls parts together; a hub stays in the facade module rather than being clustered.\n- Import cycles between proposed parts (A calls B, B calls A): reported or merged; a proposal must be acyclic or say it is not.\n- The cost of moving a symbol beyond call edges: re-exports for `from module import x`; tests that patch `module.name` (this repo does it constantly); decorator registries; getattr dispatch.\n- Unresolved calls make parts look less connected: say how many calls were not seen (as dead-code-maybe does).\n- DETERMINISM, MEASURED: the same seeded Louvain on the same graph gave 15 parts (modularity 0.688) in one process and 14 (0.689) in another: the graph's node order follows Python's per-process string hashing. Sort nodes/edges before partitioning, or use a deterministic method.\n- Output to test by properties, not golden answers: every symbol placed once; cut edges counted (each becomes an import); no cycle, or the cycle named.\n\nEVALUATION IDEA\nThe repository's own history of files that people split is an answer key: replay a file before its split and compare the proposal with the split made.\n\nNOT CHECKED\nWhether the probe's parts make good modules (nobody read them as a split); test files (which would likely split by the source symbols each test reaches); any language but Python; files other than cli.py.\n\nRelated: WI-vogij (repeat-finder, refactoring leads), WI-jivip (refactor blast radius)."  # 2d47
+    fields: {}  # 2d47
+- op: update  # 7aed
+  at: '2026-12-01T19:37:46Z'  # 7aed
+  by: agent  # 7aed
+  actor: jgstern_agent  # 7aed
+  clock: 2  # 7aed
+  nonce: 7aed  # 7aed
+  set: {}  # 7aed
+  add:  # 7aed
+    not_duplicate_of: [WI-lorit-dikih-goduv-lubok-zosib-rikuh-patip-huhuh]  # 7aed
+- op: discuss  # b27c
+  at: '2026-12-01T19:40:41Z'  # b27c
+  by: agent  # b27c
+  actor: jgstern_agent  # b27c
+  clock: 3  # b27c
+  nonce: b27c  # b27c
+  message: "CORRECTION to the description's line \"Unresolved calls make parts look less connected: say how many calls were not seen (as dead-code-maybe does)\" (owner caught it, 2026-12-01). dead-code-maybe does not count calls it could not see; it reads calls it SAW whose TARGET the run did not choose. Two different quantities, and the feature must keep them apart:\n1. Seen, target not chosen: an unresolved edge to a stand-in, with the callee name and the call-site facts. Countable and nameable. dead-code-maybe reads each as possibly reaching any same-name, same-language-family, argument-compatible callable (cli.py unresolved_call_hops) and lists what only such calls reach as unresolved_call_withheld. A split suggester can count these, report them, and may use them as weak may-link edges.\n2. Never recorded: call shapes an analyzer does not emit (Dart's `var r = f()` before plan 1 PR B, getattr dispatch, callbacks stored in tables, reflection). No edge exists, so no consumer can count them; only an analyzer's own inventory of dropped shapes or a text-level count outside the graph can estimate them. The feature can only state these as a per-language limit, and they are the more dangerous kind: a proposed split looks clean exactly where the graph has holes."  # b27c
