@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Which declaration a name means when two files declare it, per analyzer (WI-pahig).
 
-``_name_matrix_fixture.py`` writes one small program per language: a helper
+``_name_matrix_fixture_mainstream.py`` writes one small program per language: a helper
 made visible by an import, a function of the caller's own file with a namesake
 elsewhere, and a call to a name nothing makes visible, each with a decoy in a
 file read before or after the others. This module pins what each analyzer and
@@ -38,7 +38,7 @@ from pathlib import Path
 
 import pytest
 
-import _name_matrix_fixture as fx
+import _name_matrix_fixture_mainstream as fx
 
 SHAPES = [shape for shape, _, _ in fx.SHAPES]
 
