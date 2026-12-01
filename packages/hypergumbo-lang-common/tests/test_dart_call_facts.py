@@ -625,3 +625,49 @@ def test_end_to_end_an_inherited_member_follows_dart_s_lookup_order(tmp_path: Pa
     }
     assert {("Kid.run", "M1.both"), ("Kid.run", "M2.mixed"), ("Kid.up", "M1.both"),
             ("typed", "M2.mixed")} <= targets
+
+
+@pytest.mark.parametrize("decoy", ["a_other", "z_other"])
+def test_end_to_end_two_imports_under_one_prefix_are_one_namespace(tmp_path: Path, decoy: str) -> None:
+    """Dart Language Specification, "Imports" (step one for prefixed imports):
+    the imports that share a prefix are conflict-merged into one namespace.
+    A name one of them provides is bound; a name both provide as different
+    declarations is a conflict (unresolved); one declaration reached through
+    both (a re-export) is no conflict."""
+    root = _write(tmp_path / "t", {
+        "lib/a.dart": "export 'shared.dart';\nint onlyA() => 1;\nint both() => 1;\nclass OnlyA {}\n",
+        "lib/b.dart": "export 'shared.dart';\nint onlyB() => 1;\nint both() => 2;\nclass Db {\n  int save() => 1;\n}\n",
+        "lib/shared.dart": "int sameDecl() => 1;\n",
+        f"lib/{decoy}.dart": "int onlyA() => 2;\nint onlyB() => 2;\nclass OnlyA {}\nclass Db {\n  int save() => 2;\n}\n",
+        "lib/main.dart": (
+            "import 'a.dart' as p;\n"
+            "import 'b.dart' as p;\n"
+            "void run(p.Db db) {\n"
+            "  p.onlyA();\n"
+            "  p.onlyB();\n"
+            "  p.both();\n"
+            "  p.sameDecl();\n"
+            "  new p.OnlyA();\n"
+            "  db.save();\n"
+            "}\n"
+        ),
+    })
+    data = _survey(root)
+    assert _reached(data, "run") == {
+        "onlyA": ("lib/a.dart", "import"),
+        "onlyB": ("lib/b.dart", "import"),
+        "both": ("unresolved", None),
+        "sameDecl": ("lib/shared.dart", "import"),
+        "OnlyA": ("lib/a.dart", "import"),
+        "save": ("lib/b.dart", "receiver_type"),
+    }
+
+
+def test_a_shared_prefix_is_a_namespace_group_in_the_table(tmp_path: Path) -> None:
+    result = analyze_dart(_write(tmp_path, {
+        "lib/a.dart": "int a() => 1;\n", "lib/b.dart": "int b() => 1;\n",
+        "lib/main.dart": "import 'a.dart' as p;\nimport 'b.dart' as p;\nimport 'a.dart' as q;\n",
+    }))
+    table = result.import_scopes["lib/main.dart"]
+    assert table.namespaces("p") == ("lib/a.dart", "lib/b.dart")
+    assert table.namespace("p") is None and table.namespace("q") == "lib/a.dart"

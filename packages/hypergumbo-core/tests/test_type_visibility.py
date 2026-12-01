@@ -538,3 +538,16 @@ def test_a_library_global_does_not_hide_an_enclosing_namespaces_function() -> No
     assert _how("read", "mylib.g", scope, [mine], caller_path="src/a.cpp") == (["mylib.read"], "same_module")
     # A written owner is not the global namespace either.
     assert _how("mylib.read", "f", scope, [mine], caller_path="src/a.cpp") == (["mylib.read"], "qualified")
+
+
+def test_a_name_through_a_namespace_group_is_every_file_s_declaration() -> None:
+    """Dart's ``import 'a.dart' as p; import 'b.dart' as p;``: ``p.Conn`` is
+    the declaration either file provides; both providing one is a tie."""
+    conns = [_file_type("Conn", "lib/a.dart"), _file_type("Pool", "lib/b.dart"),
+             _file_type("Conn", "lib/b.dart"), _file_type("Pool", "other/x.dart")]
+    scope = _file_scope()
+    scope.add_namespace_group("lib/a.dart", "p")
+    scope.add_namespace_group("lib/b.dart", "p")
+    assert _paths(visible_types("p.Pool", None, scope, conns, caller_path="lib/main.dart")) == ["lib/b.dart"]
+    assert _paths(visible_types("p.Conn", None, scope, conns, caller_path="lib/main.dart")) == [
+        "lib/a.dart", "lib/b.dart"]
