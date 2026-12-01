@@ -2,6 +2,8 @@
 """Tests for QML analyzer."""
 from pathlib import Path
 
+import pytest
+
 from hypergumbo_lang_common.qml import analyze_qml
 
 
@@ -293,6 +295,25 @@ class TestQmlCalls:
         _write(tmp_path, {"A.qml": (
             "Item {\n    function run() {\n        console.log(qsTr(\"x\"))\n"
             "        Math.max(parseInt(\"1\"), 2)\n        Qt.quit()\n    }\n}\n")})
+        assert analyze_qml(tmp_path).edges == []
+
+    #: ECMA-262, "The Global Object": its value, function, constructor and other properties.
+    ECMASCRIPT_GLOBALS = (
+        "globalThis Infinity NaN undefined eval isFinite isNaN parseFloat parseInt decodeURI "
+        "decodeURIComponent encodeURI encodeURIComponent AggregateError Array ArrayBuffer "
+        "AsyncDisposableStack BigInt BigInt64Array BigUint64Array Boolean DataView Date "
+        "DisposableStack Error EvalError FinalizationRegistry Float16Array Float32Array "
+        "Float64Array Function Int8Array Int16Array Int32Array Iterator Map Number Object Promise "
+        "Proxy RangeError ReferenceError RegExp Set SharedArrayBuffer String SuppressedError Symbol "
+        "SyntaxError TypeError Uint8Array Uint8ClampedArray Uint16Array Uint32Array URIError "
+        "WeakMap WeakRef WeakSet Atomics JSON Math Reflect").split()
+    #: Qt documentation, "QML Global Object": the host objects and functions.
+    QML_GLOBALS = ("Qt qsTr qsTranslate qsTrId QT_TR_NOOP QT_TRANSLATE_NOOP QT_TRID_NOOP gc print "
+                   "console XMLHttpRequest DOMException").split()
+
+    @pytest.mark.parametrize("name", ECMASCRIPT_GLOBALS + QML_GLOBALS)
+    def test_every_global_object_name_makes_no_edge(self, tmp_path: Path, name: str) -> None:
+        _write(tmp_path, {"A.qml": f"Item {{\n    function run() {{ {name}(); {name}.m() }}\n}}\n"})
         assert analyze_qml(tmp_path).edges == []
 
     def test_a_declaration_shadows_a_library_name(self, tmp_path: Path) -> None:
