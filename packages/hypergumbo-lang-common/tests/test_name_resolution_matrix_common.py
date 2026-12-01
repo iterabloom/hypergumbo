@@ -77,7 +77,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "haskell": ("unresolved", "right", "unresolved"),
     "hlsl": ("unresolved", "right", "unresolved"),
     "julia": ("unresolved", "right", "unresolved"),
-    "matlab": ("order:right/decoy", "order:right/decoy", "picked"),
+    "matlab": ("unresolved", "right", "unresolved"),
     "nix": ("unresolved", "right", "unresolved"),
     "ocaml": ("right", "right", "unresolved"),
     "purescript": ("unresolved", "right", "unresolved"),
@@ -104,7 +104,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "haskell": ("-", "same_file", "-"),
     "hlsl": ("-", "same_file", "-"),
     "julia": ("-", "same_file", "-"),
-    "matlab": ("name", "name", "name"),
+    "matlab": ("-", "same_file", "-"),
     "nix": ("-", "same_file", "-"),
     "ocaml": ("import", "lexical_scope", "-"),
     "purescript": ("-", "same_module", "-"),
@@ -118,14 +118,10 @@ MARKS: dict[str, tuple[str, ...]] = {
 
 #: (language, shape) -> the cell with a third holder of the name, where it differs from ``MATRIX``.
 THIRD: dict[tuple[str, str], str] = {
-    ("matlab", "import"): "order:?/decoy",
 }
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {
-    ("matlab", "import"): "WI-bujih",
-    ("matlab", "own"): "WI-bujih",
-    ("matlab", "bare"): "WI-bujih",
     ("racket", "import"): "WI-bujih",
     ("racket", "own"): "WI-bujih",
     ("racket", "bare"): "WI-bujih",

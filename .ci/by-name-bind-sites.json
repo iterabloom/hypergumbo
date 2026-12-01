@@ -39,9 +39,6 @@
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/hlsl.py": {
       "plain_lookup": 1
     },
-    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/matlab.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/nix.py": {
       "plain_lookup": 1
     },
