@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **404** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 144 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **70224** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16106, of which 9232 are functions, methods or classes
-- **284009** edges, test code included, by type:
-  - calls: 159355
-  - contains: 65372
-  - imports: 25335
-  - references: 14885
-  - instantiates: 14142
-  - module_attr_ref: 2872
-  - other: 2048
+- **70585** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16151, of which 9267 are functions, methods or classes
+- **285552** edges, test code included, by type:
+  - calls: 160156
+  - contains: 65711
+  - imports: 25470
+  - references: 15072
+  - instantiates: 14202
+  - module_attr_ref: 2891
+  - other: 2050
 
 ## Package Architecture
 
@@ -278,7 +278,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2272.5 | hypergumbo_core/ir.py |
-| `node_text` | function | 1683.0 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1686.4 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1314.9 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1058.2 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
@@ -1039,8 +1039,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 509130ef3357
-  commit_count: 10428
+  commit: 410c5fbae00d
+  commit_count: 10456
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
