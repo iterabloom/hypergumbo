@@ -1289,11 +1289,15 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
 #
 # What the analyzer BINDS, on that evidence in hand: a local function (1,
 # ``lexical_scope``), a method the enclosing type declares (2, ``own_type``),
-# a top-level function of the library (3, ``same_module``), and a ``new`` /
-# ``const`` construction whose class is the library's (``same_module``) or
-# the one an import names (``import``: the shared layer reads no
-# ``instantiates`` stub of a table of files, so the analyzer follows the
-# import, as the JavaScript analyzer does). A name bound to a VALUE (a
+# a top-level function of the library (3, ``same_module``), and a
+# construction whose class is the library's (``same_module``) or the one an
+# import names (``import``: the shared layer reads no ``instantiates`` stub of
+# a table of files, so the analyzer follows the import, as the JavaScript
+# analyzer does). Dart 2 writes a construction with or without ``new`` /
+# ``const``: ``C(..)`` is one when ``C`` names a class by the steps above,
+# ``p.C(..)`` when ``p`` is an import prefix and ``C`` its class, and
+# ``C.named(..)`` when the class ``C`` declares the constructor ``named``
+# (else ``C.m(..)`` is a static method: reported). A name bound to a VALUE (a
 # parameter, a local variable, a field, a getter, a top-level variable) is a
 # call of what the value holds: no edge.
 #
@@ -1309,8 +1313,10 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
 #
 # NOT READ: a call of a call's result (``f()()``), an index or a parenthesised
 # expression as the callee, a cascade section that is not ``..m(args)``, an
-# annotation's arguments, and calls in a constructor (its body and its
-# initializer list: the constructor is no caller here).
+# annotation's arguments, ``this(..)`` / ``super(..)`` in an initializer
+# list. A call in a constructor's body or initializer list is the
+# constructor's; in a field initializer the type's; at the top level the
+# file's.
 
 #: Node types whose declaration is a library's top-level TYPE, and its kind.
 _DART_TOP_LEVEL_TYPES: Final = {
@@ -1323,7 +1329,7 @@ _DART_TOP_LEVEL_TYPES: Final = {
 _DART_TYPE_KINDS: Final = frozenset(_DART_TOP_LEVEL_TYPES.values())
 
 #: Symbol kinds a call is attributed to when it is in their body.
-_DART_CALLER_KINDS: Final = frozenset({"function", "method", "getter", "setter"})
+_DART_CALLER_KINDS: Final = frozenset({"function", "method", "getter", "setter", "constructor"})
 
 #: Declarations a call outside every function is attributed to (a field's
 #: initialiser, INV-bamij); the file otherwise.
@@ -1727,7 +1733,9 @@ class _DartCalls:
         self.file_id = make_file_id("dart", rel)
         self.library = facts.library_files(rel)
         self.scope = facts.scope_of(rel)
-        self.uris = _dart_import_uris(facts.directives.get(facts.library_of(rel), []))
+        directives = facts.directives.get(facts.library_of(rel), [])
+        self.uris = _dart_import_uris(directives)
+        self.prefixes = {d.prefix for d in directives if d.kind == "import" and d.prefix}
         self.var_types: dict[str, str] = {}
         self.edges: list[Edge] = []
         self.stubs: list[_DartStub] = []
@@ -1897,6 +1905,29 @@ class _DartCalls:
             and owner.span.start_line <= s.span.start_line <= owner.span.end_line
         ), None)
 
+    def construction_of(self, written: str, name: str) -> Optional[tuple[Symbol, str]]:
+        """The class ``written.name(..)`` constructs, and what scoped it:
+        ``p.C(..)`` (``written`` an import prefix, ``name`` its class), or a
+        named constructor the class ``written`` declares (``C.named(..)``,
+        ``p.C.named(..)``). None for anything else (a static method)."""
+        if written in self.prefixes:
+            return self.type_named(name, written)
+        prefix, _, type_name = written.rpartition(".")
+        found = self.type_named(type_name, prefix or None)
+        if found is None:
+            return None
+        owner = found[0]
+        named = f"{owner.name}.{owner.name}.{name}"
+        return found if any(s.kind == "constructor" and s.name == named
+                            for s in self.facts.symbols.get(owner.path, ())) else None
+
+    def constructs(self, name: str, decls: list[_TopLevel]) -> bool:
+        """A bare ``name(..)`` is a construction: ``name`` is a type of the
+        library, or, the library declaring nothing of the name, one its
+        imports name (Dart 2 writes a construction as a call)."""
+        return any(d.kind in _DART_TYPE_KINDS for d in decls) or (
+            not decls and bool(self.imported_types(name)))
+
     # -- what a receiver is ------------------------------------------------
 
     def receiver(
@@ -1920,7 +1951,9 @@ class _DartCalls:
             member = _dart_member_name(selectors[0], self.source)
             if len(selectors) == 1 and member is not None and self.imported_types(member, text):
                 return ("qualifier", f"{text}.{member}")
-            return ("value", None)
+            constructed = (len(selectors) == 1 and _dart_is_call(selectors[0]) and self.local(text, head) is None
+                           and self.constructs(text, self.library_decls(text)))
+            return ("value", text if constructed else None)
         if self.local(text, head) is not None:
             return ("value", self.var_types.get(text))
         field = self.member(head, text)
@@ -1974,14 +2007,19 @@ class _DartCalls:
         if written is None and after and after[0].type in ("new_expression", "const_object_expression"):
             written = self.constructed_type(after[0])
         elif written is None and len(after) >= 2 and after[0].type == "identifier" and _dart_is_call(after[1]):
+            _, written = self.receiver(after[0], after[1:2])
             decls = self.library_decls(node_text(after[0], self.source))
-            if len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
+            if written is None and len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
                 written = _dart_returned_type(decls[0].symbol)
         elif written is None and len(after) >= 3 and after[0].type == "identifier" and _dart_is_call(after[2]):
             what, receiver_type = self.receiver(after[0], [])
-            method = self.method_of(receiver_type, _dart_member_name(after[1], self.source))
-            if what == "value" and method is not None:
-                written = _dart_returned_type(method)
+            member = _dart_member_name(after[1], self.source)
+            built = (self.construction_of(receiver_type, member)
+                     if what == "qualifier" and receiver_type is not None and member is not None else None)
+            method = self.method_of(receiver_type, member) if what == "value" else None
+            # The type as written: ``p.C`` for ``p.C(..)``, ``C`` for ``C.named(..)``.
+            written = (f"{receiver_type}.{member}" if receiver_type in self.prefixes else receiver_type) if (
+                built is not None) else (_dart_returned_type(method) if method is not None else None)
         if written:
             self.var_types[node_text(ident, self.source)] = written
 
@@ -2032,6 +2070,8 @@ class _DartCalls:
         decls = self.library_decls(name)
         if len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
             self.bind(caller, decls[0].symbol, head, resolved_by.SAME_MODULE)
+        elif self.constructs(name, decls):
+            self.instantiate(self.type_named(name), name, head, arguments)
         elif not (len(decls) == 1 and decls[0].kind == "value"):
             self.report(
                 caller, name, head, arguments, call_construct="function",
@@ -2061,8 +2101,12 @@ class _DartCalls:
             self.report(caller, name, head, arguments, call_construct="method",
                         enclosing_class=_find_enclosing_class(head, self.source), super_receiver=True)
         elif what == "qualifier" and written is not None:
-            self.report(caller, name, head, arguments, call_construct="function",
-                        qualifier=written, module_hint=self.uris.get(written.partition(".")[0]))
+            built = self.construction_of(written, name)
+            if built is not None:
+                self.bind(caller, built[0], head, built[1], instantiates=True)
+            else:
+                self.report(caller, name, head, arguments, call_construct="function",
+                            qualifier=written, module_hint=self.uris.get(written.partition(".")[0]))
         else:
             self.report(caller, name, head, arguments, call_construct="method",
                         receiver_type_hint=written)
@@ -2074,22 +2118,30 @@ class _DartCalls:
         library's imports declare it one."""
         types = [node_text(c, self.source) for c in node.children if c.type == "type_identifier"]
         named = find_child_by_type(node, "identifier")
-        if len(types) == 1 and named is not None and types[0] in self.uris:
+        if len(types) == 1 and named is not None and types[0] in self.prefixes:
             return types[0], node_text(named, self.source)
         return (types[0] if len(types) > 1 else None), (types[-1] if types else None)
 
     def construction(self, node: "tree_sitter.Node") -> None:
         """``new C(..)``, ``const p.C.named(..)``: an ``instantiates`` edge to
         the class the name means, else a stub of the type as written."""
-        caller = self.caller(node)
         prefix, name = self.constructed(node)
-        if caller is None or name is None:
+        if name is not None:
+            self.instantiate(self.type_named(name, prefix), name, node, node, prefix)
+
+    def instantiate(
+        self, found: Optional[tuple[Symbol, str]], name: str,
+        at: "tree_sitter.Node", arguments: "tree_sitter.Node", prefix: Optional[str] = None,
+    ) -> None:
+        """An ``instantiates`` edge, from the caller of ``at``, to the class
+        found, else a stub of the type as written."""
+        caller = self.caller(at)
+        if caller is None:
             return
-        found = self.type_named(name, prefix)
         if found is not None:
-            self.bind(caller, found[0], node, found[1], instantiates=True)
+            self.bind(caller, found[0], at, found[1], instantiates=True)
         else:
-            self.report(caller, name, node, node, call_construct="constructor",
+            self.report(caller, name, at, arguments, call_construct="constructor",
                         qualifier=prefix, instantiates=True,
                         module_hint=self.uris.get(prefix or name))
 
