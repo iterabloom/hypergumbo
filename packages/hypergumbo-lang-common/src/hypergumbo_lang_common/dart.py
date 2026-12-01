@@ -1753,7 +1753,7 @@ class _DartStub:
 
 class _DartCalls:
     """The call reader of one file: each call shape goes through
-    :meth:`read`, which binds it (the rule above) or reports it.
+    :meth:`read_node`, which binds it (the rule above) or reports it.
 
     ``facts``: the run's first-pass record; ``symbols``: every symbol of the
     file. ``var_types``: a local's or a parameter's written type, by name,
@@ -2015,10 +2015,15 @@ class _DartCalls:
 
     # -- the reader --------------------------------------------------------
 
-    def read(self, node: "tree_sitter.Node") -> None:
+    def read_node(self, node: "tree_sitter.Node") -> None:
         """One node of the walk: a call selector, a cascade call or a
         construction is read; a declaration types its name; a function
-        opens the scope its parameters and locals close with."""
+        opens the scope its parameters and locals close with.
+
+        Not named ``read``: ``scripts/check-allowlist-commands`` binds a
+        method called on an unknown receiver (``response.read()``) to every
+        class that defines that name when few do, so a ``read`` here would
+        put the analyzer registry inside the install commands' reach."""
         self.var_types.close_scopes_before(node)
         scope = _dart_function_span(node)
         if scope is not None:
@@ -2281,7 +2286,7 @@ def _extract_edges_from_file(
                     evidence_type="import",
                 ))
         else:
-            calls.read(node)
+            calls.read_node(node)
     return edges + calls.finish()
 
 
