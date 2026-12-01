@@ -7,7 +7,7 @@ Detects:
 - Load statements as imports
 - Variable assignments (only names starting with an uppercase letter, e.g. constants)
 - Dependency edges between targets
-- Function call edges (resolved via NameResolver, with load-alias path hints for cross-file calls)
+- Function call edges (resolved via NameResolver, with the ``load``-named file as the path hint)
 
 A symbol inside a function (a nested ``def``, a target a macro declares)
 hashes the enclosing functions' names (INV-fabih); top-level ones keep their
@@ -40,7 +40,20 @@ Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
    The label as written stays in ``meta["build_label"]``. It used to be pasted
    into the dst raw, which is no id; on grpc that gave 479 edges to one
    nameless ``<unknown>`` node.
-6. Build a NameResolver from the global symbol registry and run a second pass to resolve function calls into `calls` edges, using load aliases as path hints for cross-file resolution. A callee no file here defines (a builtin such as ``print``, a native rule) is the stand-in ``starlark:external:0-0:<name>:unresolved`` (``edge_target.external_target``), at the ``ast_call`` unresolved base as before.
+6. Build a NameResolver over a ``HolderRegistry`` of every function by name
+   and run a second pass that resolves calls into ``calls`` edges with the
+   shared rule (ADR-0064). A name the file loads (``load(":f.bzl", "x")``,
+   or ``y = "x"`` for an alias) is looked up under the loaded name with the
+   file the label names as the path hint, which picks that file's
+   definition (``resolved_by`` import) and is never overruled by the
+   caller's own file; a label naming no file of the run hints at none. Any
+   other name binds to its one definition (``name``), else to the one in
+   the caller's own file (``same_file``). A name several files define with
+   no such evidence is a tie the lookup refuses, and the call is the
+   stand-in ``starlark:external:0-0:<name>:unresolved``
+   (``edge_target.external_target``), at the ``ast_call`` unresolved base,
+   as a callee no file here defines (a builtin such as ``print``, a native
+   rule) is.
 
 Why This Design
 ---------------
@@ -73,7 +86,7 @@ from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, Symbol, format_legacy_dst,
     make_pass_id,
 )
-from hypergumbo_core.symbol_resolution import NameResolver
+from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import nested_qualified_name
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
@@ -135,7 +148,7 @@ class _FileContext:
         symbols: list[Symbol],
         edges: list[Edge],
         target_ids: dict[str, str],
-        load_aliases: Optional[dict[str, str]] = None,
+        load_aliases: Optional[dict[str, tuple[str, str]]] = None,
         file_anchor: str = "",
         package_targets: Optional[dict[tuple[str, str], str]] = None,
         pending_deps: Optional[list[tuple[NodeId, str, int, str]]] = None,
@@ -147,7 +160,11 @@ class _FileContext:
         self.symbols = symbols
         self.edges = edges
         self.target_ids = target_ids
-        self.load_aliases: dict[str, str] = load_aliases if load_aliases is not None else {}
+        # Each name a ``load`` binds in this file -> (label, the name it
+        # loads): the evidence a call to it is resolved with in pass 2.
+        self.load_aliases: dict[str, tuple[str, str]] = (
+            load_aliases if load_aliases is not None else {}
+        )
         # WI-bokab (v7): file-identity anchor for this file's symbols. Folded into
         # compute_stable_id's containing slot (when the symbol carries no enclosing
         # scope) so same-(kind, name) symbols in different files hash distinctly.
@@ -249,9 +266,9 @@ def _process_load(ctx: _FileContext, node: "tree_sitter.Node") -> None:
     - Aliased: load("file.bzl", alias = "symbol") -> imports symbol as alias
 
     Both forms record one pending import per loaded name, which
-    ``_resolve_load_edges`` turns into an edge once every file is read.
-    Aliased imports also populate ctx.load_aliases for use in call resolution
-    with path_hint disambiguation.
+    ``_resolve_load_edges`` turns into an edge once every file is read, and
+    bind the local name in ``ctx.load_aliases`` to (label, loaded name), the
+    evidence pass 2 resolves a call to it with.
     """
     arg_list = find_child_by_type(node, "argument_list")
     if not arg_list:
@@ -282,13 +299,9 @@ def _process_load(ctx: _FileContext, node: "tree_sitter.Node") -> None:
 
     if source_file:
         line = node.start_point[0] + 1
-        for sym in loaded_symbols:
-            ctx.pending_loads.append((source_file, sym, line, ctx.rel_path))
-
-        for alias, original_name in aliased_symbols:
+        for alias, original_name in [(n, n) for n in loaded_symbols] + aliased_symbols:
             ctx.pending_loads.append((source_file, original_name, line, ctx.rel_path))
-            # Track alias for path_hint resolution
-            ctx.load_aliases[alias] = source_file
+            ctx.load_aliases[alias] = (source_file, original_name)
 
 
 def _process_target(analyzer: "TreeSitterAnalyzer", ctx: _FileContext,
@@ -357,6 +370,20 @@ def _parse_label(label: str, package: str) -> tuple[Optional[str], str, str]:
     return repo, package, label[1:] if label.startswith(":") else label
 
 
+def _load_target(
+    label: str, rel_path: str, run_files: set[str],
+) -> tuple[Optional[str], Optional[str], str, str]:
+    """The run file a ``load`` label in ``rel_path`` names (None when it names
+    none of the run's files), with the label's ``(repo, package, file name)``."""
+    repo, pkg, file_name = _parse_label(label, posixpath.dirname(rel_path))
+    # ``//dir/file.bzl``, the spelling without a colon, parses as a package.
+    target = None if repo is not None else next(
+        (p for p in (posixpath.join(pkg, file_name), pkg) if p in run_files),
+        None,
+    )
+    return target, repo, pkg, file_name
+
+
 def _resolve_load_edges(
     pending: list[tuple[str, str, int, str]],
     symbols: list[Symbol],
@@ -376,12 +403,7 @@ def _resolve_load_edges(
             top_level.setdefault((sym.path, sym.name), sym.id)
     edges: list[Edge] = []
     for label, name, line, rel_path in pending:
-        repo, pkg, file_name = _parse_label(label, posixpath.dirname(rel_path))
-        # ``//dir/file.bzl``, the spelling without a colon, parses as a package.
-        target = None if repo is not None else next(
-            (p for p in (posixpath.join(pkg, file_name), pkg) if p in run_files),
-            None,
-        )
+        target, repo, pkg, file_name = _load_target(label, rel_path, run_files)
         ref: Optional[ExternalRef] = None
         if target is not None:
             dst = top_level.get((target, name)) or make_file_id("starlark", target)
@@ -509,12 +531,15 @@ def _extract_starlark_symbols(analyzer: "TreeSitterAnalyzer", ctx: _FileContext,
 def _extract_starlark_edges(ctx: _FileContext, root_node: "tree_sitter.Node",
                             local_symbols: dict[str, Symbol],
                             resolver: NameResolver,
-                            load_aliases: dict[str, str]) -> None:
+                            run_files: set[str]) -> None:
     """Extract call edges from Starlark AST (pass 2).
 
-    Uses load_aliases to provide path_hint for cross-file call resolution.
-    For aliased imports like `load(":rules.bzl", cr = "custom_rule")`,
-    a call to `cr()` will use `:rules.bzl` as path_hint for disambiguation.
+    A call to a name the file loads is looked up under the loaded name, with
+    the file the label names as the path hint: after
+    ``load(":rules.bzl", cr = "custom_rule")``, ``cr()`` is ``custom_rule``
+    of ``rules.bzl``. A label naming no file of the run (``@repo//...``) is
+    passed as written, a hint no definition here matches. Every other call
+    is looked up with the caller's own file (ADR-0064).
     """
     for node in iter_tree(root_node):
         if node.type == "call":
@@ -523,16 +548,16 @@ def _extract_starlark_edges(ctx: _FileContext, root_node: "tree_sitter.Node",
             if target_name and target_name != "load":
                 caller = _find_enclosing_function_starlark(node, ctx.source, local_symbols)
                 if caller:
-                    # Check if this is an aliased call
                     path_hint: Optional[str] = None
                     original_name = target_name
+                    if target_name in ctx.load_aliases:
+                        label, original_name = ctx.load_aliases[target_name]
+                        path_hint = _load_target(label, ctx.rel_path, run_files)[0] or label
 
-                    if target_name in load_aliases:
-                        # This is an aliased import, use path_hint for disambiguation
-                        path_hint = load_aliases[target_name]
-
-                    # Use resolver for callee resolution with path_hint
-                    lookup_result = resolver.lookup(original_name, path_hint=path_hint)
+                    lookup_result = resolver.lookup(
+                        original_name, allow_suffix=False,
+                        path_hint=path_hint, caller_path=ctx.rel_path,
+                    )
                     # ADR-0039 ruling 6: resolver match quality interpolates in the
                     # pathway band; an external target derives the unresolved base
                     # (ADR-0037).
@@ -603,11 +628,12 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
         pending_deps: list[tuple[NodeId, str, int, str]] = []
         pending_loads: list[tuple[str, str, int, str]] = []
 
-        # Global symbol registry for cross-file resolution
-        global_symbol_registry: dict[str, Symbol] = {}
+        # Every function of each name, so a name two files define is a tie
+        # the lookup sees rather than the one read last (ADR-0064).
+        global_symbol_registry: dict[str, Symbol] = HolderRegistry()
 
         # Store parsed files for pass 2 (with load_aliases)
-        parsed_files: list[tuple[str, bytes, object, dict[str, str]]] = []
+        parsed_files: list[tuple[str, bytes, object, dict[str, tuple[str, str]]]] = []
 
         # Pass 1: Extract symbols from all files
         for file_path in find_starlark_files(repo_root):
@@ -643,9 +669,8 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
             # Store for pass 2 (including load_aliases for path_hint resolution)
             parsed_files.append((rel_path, source, tree, ctx.load_aliases))
 
-        edges.extend(_resolve_load_edges(
-            pending_loads, symbols, {rel for rel, _, _, _ in parsed_files}, run_id,
-        ))
+        run_files = {rel for rel, _, _, _ in parsed_files}
+        edges.extend(_resolve_load_edges(pending_loads, symbols, run_files, run_id))
         edges.extend(_resolve_dependency_edges(pending_deps, package_targets, run_id))
 
         # Create resolver from global registry
@@ -666,7 +691,7 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
                 load_aliases=load_aliases,
             )
 
-            _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, load_aliases)
+            _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, run_files)
 
         duration_ms = int((_time.time() - start_time) * 1000)
         return AnalysisResult(
