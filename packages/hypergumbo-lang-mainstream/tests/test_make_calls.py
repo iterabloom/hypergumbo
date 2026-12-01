@@ -106,6 +106,22 @@ def test_what_no_visible_file_declares_is_unresolved_and_a_name_none_declares_is
     }
 
 
+def test_call_of_a_built_in_function_name_is_the_built_in_not_the_variable(tmp_path: Path) -> None:
+    # GNU make manual, "The call Function": "If variable is the name of a
+    # built-in function, the built-in function is always invoked (even if a
+    # make variable by that name also exists)."
+    _write(tmp_path, {"Makefile": (
+        "info = mine\ndefine shell\nx\nendef\ndefine mine\ny\nendef\n"
+        "all:\n\t$(call info,hi) $(call shell,ls) $(call filter-out,a,a b) $(call mine)\n"
+        "define wrap\n$$(call wildcard,*.c) $$(call mine)\nendef\n"
+    )})
+    result = analyze_make_files(tmp_path)
+    assert _edges(result, "calls") == {
+        ("all", "Makefile:mine", resolved_by.SAME_FILE),
+        ("wrap", "Makefile:mine", resolved_by.SAME_FILE),
+    }
+
+
 def test_a_prerequisite_defined_later_in_the_makefile_resolves(tmp_path: Path) -> None:
     _write(tmp_path, {"Makefile": "all: foo lib.o\n\nfoo:\n\techo foo\n\nlib.o: lib.c\n\tcc -c lib.c\n"})
     result = analyze_make_files(tmp_path)
