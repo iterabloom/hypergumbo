@@ -1064,8 +1064,8 @@ def _extract_method_short_name(callee_name: str) -> str:
     #
     # Derived, not hand-copied, from the four emission paths:
     #   Site 1  — ``enclosing_class`` producers INTERSECT ``_MRO_WALKERS``
-    #             (dart/zig stamp the hint but have no walker; so does lua,
-    #             which is declared for Site 2 and the table)
+    #             (zig stamps the hint but has no walker; so do dart and
+    #             lua, which are declared for Site 2 and the table)
     #   Site 2  — ``receiver_type_hint`` producers; these need NO walker,
     #             because step 1 resolves the method directly on the inferred
     #             type (this is what adds ``d`` and ``kotlin``)
@@ -1088,7 +1088,7 @@ def _extract_method_short_name(callee_name: str) -> str:
     # the axis for it.
     depends_on=[
         [
-            "c", "clojure", "cpp", "csharp", "d", "elixir", "erlang", "go",
+            "c", "clojure", "cpp", "csharp", "d", "dart", "elixir", "erlang", "go",
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
             "perl", "php", "python", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust

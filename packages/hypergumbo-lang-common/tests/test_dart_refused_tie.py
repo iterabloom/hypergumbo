@@ -38,10 +38,27 @@ def test_a_typed_call_two_declarations_answer_is_an_unresolved_edge(tmp_path: Pa
     assert "save" in edge.dst
 
 
-def test_with_one_declaration_the_typed_call_binds(tmp_path: Path) -> None:
+def test_with_one_declaration_imported_the_typed_call_binds(tmp_path: Path) -> None:
+    """The type is the one the caller's import names: the shared linker binds
+    the call through the file's table. (Before ADR-0064's Dart adapter the
+    analyzer bound it by name with no import written; Dart makes no type of
+    another file visible without one, and that case is the test above.)"""
+    import contextlib
+    import io
+    import json
+
+    from hypergumbo_core.cli import run_behavior_map
+
     (tmp_path / "db.dart").write_text(_DATABASE.format(n=1))
-    (tmp_path / "main.dart").write_text("void process(Database db) {\n  db.save('x');\n}\n")
-    result = analyze_dart(tmp_path)
-    saves = [s for s in result.symbols if s.name == "Database.save"]
-    edges = [e for e in result.edges if e.edge_type == "calls" and e.dst == saves[0].id]
-    assert len(edges) == 1 and edges[0].is_resolved is not False
+    (tmp_path / "main.dart").write_text(
+        "import 'db.dart';\n\nvoid process(Database db) {\n  db.save('x');\n}\n")
+    out = tmp_path / "map.json"
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        run_behavior_map(tmp_path, out_path=out, progress=False, enable_handler_slices=False,
+                         no_sketch_fan_out=True, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    saves = [n["id"] for n in data["nodes"] if n["name"] == "Database.save"]
+    edges = [e for e in data["edges"] if e["type"] == "calls" and e["dst"] in saves
+             and not (e.get("meta") or {}).get("superseded_by")]
+    assert len(edges) == 1 and edges[0]["is_resolved"] is True
+    assert edges[0]["meta"]["resolved_by"] == "receiver_type"

@@ -6,9 +6,6 @@
     "packages/hypergumbo-core/src/hypergumbo_core/receiver_blind_magnets.py": {
       "resolution_quality=ambiguous": 1
     },
-    "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py": {
-      "resolution_quality=type_inferred": 1
-    },
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fsharp.py": {
       "resolution_quality=ambiguous": 1
     },

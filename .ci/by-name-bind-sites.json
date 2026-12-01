@@ -22,7 +22,7 @@
       "name_mark": 1
     },
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/dart.py": {
-      "plain_lookup": 2
+      "plain_lookup": 1
     },
     "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/fortran.py": {
       "plain_lookup": 1
