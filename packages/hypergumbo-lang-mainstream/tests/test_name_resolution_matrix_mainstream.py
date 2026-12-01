@@ -32,6 +32,7 @@ fixture has a row for, each with its reason.
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cmake.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/powershell.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/sql.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "c": ("right", "right", "right"),
     "cmake": ("right", "right", "unresolved"),
     "powershell": ("unresolved", "right", "unresolved"),
+    "sql": ("right", "right", "right"),
 }
 
 #: language -> what scoped the choice behind each cell (``resolved_by``; ``-`` where no edge was resolved).
@@ -57,10 +59,16 @@ MARKS: dict[str, tuple[str, ...]] = {
     "c": ("name", "same_file", "name"),
     "cmake": ("import", "same_file", "-"),
     "powershell": ("-", "same_file", "-"),
+    "sql": ("same_module", "same_file", "same_module"),
 }
 
 #: (language, shape) -> the cell with a third holder of the name, where it differs from ``MATRIX``.
-THIRD: dict[tuple[str, str], str] = {}
+THIRD: dict[tuple[str, str], str] = {
+    # The spare's ``helper(integer)`` is an overload: two holders, nothing in
+    # the caller's file chooses (argument types are not read).
+    ("sql", "import"): "unresolved",
+    ("sql", "bare"): "unresolved",
+}
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {

@@ -124,14 +124,44 @@ def cmake(dp: str, third: bool) -> Program:
     return files
 
 
+def sql(dp: str, third: bool) -> Program:
+    # One database holds every file's functions and nothing is imported. A
+    # second unqualified ``helper()`` of the same signature would be a
+    # redefinition, so the decoy's helper is in schema ``decoy`` (not on the
+    # search path) and its local_fn is an overload ``local_fn(integer)``;
+    # the spare adds overloads of both names.
+    fn = "CREATE FUNCTION {name}({args}) RETURNS integer AS $$ SELECT {n} $$ LANGUAGE sql;\n"
+    files = {
+        "util.sql": fn.format(name="helper", args="", n=1),
+        f"{dp}decoy.sql": (fn.format(name="decoy.helper", args="", n=2) + "\n"
+                           + fn.format(name="local_fn", args="x integer", n=2)),
+        "main.sql": (fn.format(name="local_fn", args="", n=1) + "\n"
+                     + fn.format(name="via_import", args="", n="helper()") + "\n"
+                     + fn.format(name="via_own", args="", n="local_fn()")),
+        "bare.sql": fn.format(name="via_bare", args="", n="helper()"),
+    }
+    if third:
+        files["m_spare.sql"] = (fn.format(name="helper", args="x integer", n=3) + "\n"
+                                + fn.format(name="local_fn", args="x integer, y integer", n=3))
+    return files
+
+
 LANGS: dict[str, Callable[[str, bool], Program]] = {
-    "bash": bash, "c": c, "cmake": cmake, "powershell": powershell,
+    "bash": bash, "c": c, "cmake": cmake, "powershell": powershell, "sql": sql,
 }
 
 #: Languages where a name is visible without anything written in the calling
-#: file (C: external linkage across translation units), so ``via_bare`` bound
-#: to ``util``'s helper is the language's answer and not a pick.
-ONE_NAMESPACE: frozenset[str] = frozenset({"c"})
+#: file, so ``via_bare`` bound to ``util``'s helper is the language's answer
+#: and not a pick.
+ONE_NAMESPACE: frozenset[str] = frozenset({
+    # C: external linkage across translation units.
+    "c",
+    # SQL: every file is applied to one database, whose schemas hold the
+    # functions; an unqualified name is looked up through the search path,
+    # with no import (PostgreSQL manual, 5.10 "Schemas", 5.10.4 "The Schema
+    # Search Path"). A name declared once is the function a call means.
+    "sql",
+})
 
 # --- RUNNER (identical in every package's copy) -------------------------------
 SHAPES = [("import", "via_import", "helper"), ("own", "via_own", "local_fn"), ("bare", "via_bare", "helper")]

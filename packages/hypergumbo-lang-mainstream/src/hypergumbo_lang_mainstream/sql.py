@@ -11,6 +11,10 @@ This analyzer uses tree-sitter to parse SQL files and extract:
 - Trigger definitions (CREATE TRIGGER)
 - Index definitions (CREATE INDEX)
 - Foreign key reference relationships
+- Calls to the repository's own functions (``calls``): a trigger's
+  ``EXECUTE FUNCTION|PROCEDURE``, and a function used in a view, an index
+  expression, a column default or check, another function's body, or a
+  statement at file level
 
 If tree-sitter with SQL support is not installed, the analyzer
 gracefully degrades and returns an empty result.
@@ -19,7 +23,41 @@ How It Works
 ------------
 Uses TreeSitterAnalyzer base class for two-pass orchestration:
 1. Pass 1: Extract tables, views, functions, triggers, indexes (fingerprints stamped later by the central post-pass, not here)
-2. Pass 2: Extract foreign key reference edges using NameResolver
+2. Pass 2: Extract foreign key reference edges using NameResolver, and the
+   call edges (below)
+
+Calls (ADR-0064)
+----------------
+Every ``.sql`` file of a repository is applied to one database, whose
+schemas hold the functions; an unqualified name is looked up through the
+search path and a qualified ``app.f`` in schema ``app``, with no import
+(PostgreSQL manual, 5.10 "Schemas" and 5.10.4 "The Schema Search Path";
+unquoted names fold to lower case, 4.1.1 "Identifiers and Key Words", so
+names are looked up lower-cased, quoted ones too). So the database is ONE
+namespace for a name: the name as written (``app.f`` or ``f``) is looked up
+among the repository's functions (``admit``: functions only, not a table of
+the name) through the base class's ``NameResolver``. One declaration is
+bound (``same_module``; ``qualified`` for a schema-qualified call). Several
+are a tie: overloads, which PostgreSQL tells apart by argument types
+(10.3 "Functions"), not read here, or one function redefined across
+migrations (``CREATE OR REPLACE``), which the order of application settles;
+the one in the caller's own file is bound (``same_file``), else the call is
+unresolved (``make_unresolved_edge``, the schema as ``qualifier``). A name
+declared only under another schema (``f()`` against ``app.f``; ``app.g()``
+against ``g``) is unresolved: the search path decides. A name no file
+declares is a builtin (``count``, ``lower``) or an extension's, and makes
+no edge; a repository function named like a builtin is bound like any other
+(``pg_catalog``, searched first, is not modelled).
+
+A call is an ``invocation`` node the grammar builds; the caller is the
+``CREATE`` statement holding it (function, view, index, table, trigger),
+else the file's node. A dollar-quoted body is parsed as SQL: a
+``LANGUAGE sql`` body is read whole, a plpgsql body where its statements are
+SQL (``SELECT .. INTO``, ``INSERT``, ``RETURN f()``); plpgsql's own
+statements (``v := f()``, ``IF f() THEN``, ``PERFORM f()``) are ERROR nodes
+and their calls are not read, nor is a body in single quotes. Known limits:
+``CREATE PROCEDURE`` / ``CALL`` do not parse (WI-furid), and a file the
+grammar reads as one ERROR node yields no calls.
 
 The base class handles grammar checking, parser creation, file discovery,
 and result assembly. This module provides only the SQL-specific extraction
@@ -45,16 +83,21 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
+    make_file_id,
     make_symbol_id,
+    make_unresolved_edge,
     node_text,
+    refused_tie,
 )
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
+from hypergumbo_core.symbol_resolution import MATCH_EXACT
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
@@ -481,6 +524,116 @@ def _extract_sql_edges(
                                 edges.append(edge)
 
 
+#: Statements whose symbol is the caller of the calls inside them.
+_CALLER_STATEMENTS: dict[str, str] = {
+    "create_function": "function", "create_view": "view", "create_index": "index",
+    "create_table": "table", "create_trigger": "trigger",
+}
+
+
+def _is_function(symbol: Symbol) -> bool:
+    """What a call can reach: a declared function, not a table or view of the name."""
+    return symbol.kind == "function"
+
+
+def _trigger_function(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The ``object_reference`` a trigger's ``EXECUTE FUNCTION|PROCEDURE name()`` names.
+
+    A ``create_trigger`` without one does not parse (the statement is an
+    ERROR node), so None is the grammar's to give, not a shape seen here.
+    """
+    children = node.children
+    execute = next((i for i, c in enumerate(children) if c.type == "keyword_execute"), len(children))
+    return next((c for c in children[execute:] if c.type == "object_reference"), None)
+
+
+def _call_sites(
+    root: "tree_sitter.Node",
+) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]]:
+    """``(callee object_reference, caller statement or None)`` per call site.
+
+    A call is an ``invocation`` node the grammar builds, wherever it sits (a
+    view's query, an index expression, a column default or check, a
+    function body), or the function a ``CREATE TRIGGER`` executes. The
+    caller is the ``CREATE`` statement that holds it, else None (a statement
+    at file level: ``SELECT f();``).
+    """
+    stack: list[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]] = [(root, None)]
+    while stack:
+        node, owner = stack.pop()
+        if node.type in _CALLER_STATEMENTS:
+            owner = node
+        if node.type == "invocation":
+            callee = find_child_by_type(node, "object_reference")
+            if callee is not None:
+                yield callee, owner
+        elif node.type == "create_trigger":
+            target = _trigger_function(node)
+            if target is not None:
+                yield target, owner
+        stack.extend((child, owner) for child in reversed(node.children))
+
+
+def _extract_sql_calls(
+    root: "tree_sitter.Node",
+    source: bytes,
+    rel_path: str,
+    file_symbols: list[Symbol],
+    resolver: "NameResolver",
+    *,
+    run_id: str,
+) -> list[Edge]:
+    """A ``calls`` edge per call of a function the repository declares (module docstring)."""
+    declared = {
+        (s.span.start_line - 1, s.span.start_col, s.kind): s
+        for s in file_symbols if s.span is not None
+    }
+    file_id = make_file_id("sql", rel_path)
+    edges: list[Edge] = []
+    for callee, owner in _call_sites(root):
+        caller = None if owner is None else declared.get(
+            (*owner.start_point, _CALLER_STATEMENTS[owner.type]),
+        )
+        src = caller.id if caller is not None else file_id
+        written = node_text(callee, source)
+        key = written.lower()
+        qualifier, _, short = written.rpartition(".")
+        line = callee.start_point[0] + 1
+        found = resolver.lookup(key, allow_suffix=False, caller_path=rel_path, admit=_is_function)
+        if found.symbol is not None:
+            mark = found.resolved_by
+            if found.match_type == MATCH_EXACT:
+                mark = resolved_by.QUALIFIED if qualifier else resolved_by.SAME_MODULE
+            edges.append(Edge.create(
+                src=src,
+                dst=found.symbol.id,
+                edge_type="calls",
+                evidence_type="ast_call",
+                line=line,
+                resolution_score=found.confidence,
+                is_resolved=True,
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                resolved_by=mark,
+            ))
+            continue
+        if not refused_tie(found):
+            # No declaration of the name as written. Under another schema
+            # (``app.f`` for ``f()``, ``g`` for ``app.g()``) it is a function
+            # of the repository the search path may or may not reach: an
+            # unresolved call. Nowhere: a builtin or an extension's.
+            elsewhere = resolver.lookup(
+                short.lower(), allow_suffix=True, caller_path=rel_path, admit=_is_function,
+            )
+            if elsewhere.symbol is None and not elsewhere.candidates:
+                continue
+        edges.append(make_unresolved_edge(
+            "sql", src, short, line, PASS_ID, run_id,
+            module_hint=qualifier or "external", qualifier=qualifier or None,
+        ))
+    return edges
+
+
 class SqlAnalyzer(TreeSitterAnalyzer):
     """SQL language analyzer using tree-sitter-sql."""
 
@@ -515,7 +668,7 @@ class SqlAnalyzer(TreeSitterAnalyzer):
         run: "AnalysisRun", import_aliases: dict[str, str],
         resolver: "NameResolver",
     ) -> list[Edge]:
-        """Extract foreign key reference edges from SQL."""
+        """Extract foreign key reference edges and call edges from SQL."""
         file_symbols = [s for s in local_symbols.values() if s.path == rel_path]
         edges: list[Edge] = []
         _extract_sql_edges(
@@ -524,6 +677,10 @@ class SqlAnalyzer(TreeSitterAnalyzer):
 
             run_id=run.execution_id,
         )
+        edges.extend(_extract_sql_calls(
+            tree.root_node, source, rel_path, self.file_symbols(local_symbols), resolver,
+            run_id=run.execution_id,
+        ))
         return edges
 
 
