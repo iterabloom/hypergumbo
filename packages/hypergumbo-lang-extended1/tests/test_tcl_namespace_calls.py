@@ -2,16 +2,15 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tcl.py
 """A Tcl call resolves the way Tcl resolves a command name.
 
-The analyzer looked a callee up by the word as written in a registry keyed
-by each proc's own word, so ``util::helper 1`` missed the proc declared as
-``proc helper`` inside ``namespace eval util`` (its key was ``helper``) and
-ended on a stand-in; only a proc DECLARED as ``proc util::other`` was found
-under its qualified name. A bare word went to whichever proc of that word
-was registered last, whatever namespace the call was in.
-
 Tcl reads ``::a::b`` from the global namespace, and any other name first in
 the namespace of the proc that runs it and then in the global one; a name
 ``namespace import`` brought into that namespace is found there too.
+
+So a proc is found by its namespace path, not by the word it was declared
+with: ``util::helper 1`` reaches ``proc helper`` inside ``namespace eval
+util`` as it reaches a proc declared ``proc util::other``, and a bare word
+reaches the proc of the caller's namespace before the global one, never
+whichever proc of that word a registry holds last.
 """
 from __future__ import annotations
 
@@ -100,7 +99,7 @@ def test_a_namespace_qualified_call_reaches_the_proc_declared_in_the_namespace(
     assert "util::helper" in procs and "helper" in procs  # reach
     assert dst[17] == procs["util::helper"]   # util::helper 1
     assert dst[18] == procs["util::helper"]   # ::util::helper 3
-    # Control: a proc declared by its qualified name was already found.
+    # Control: a proc declared by its qualified name is found too.
     assert dst[19] == procs["util::other"]
     # Control: a namespace the tree does not declare stays a stand-in.
     assert dst[20].endswith(":0-0:thing:unresolved")

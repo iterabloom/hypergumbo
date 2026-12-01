@@ -108,9 +108,9 @@ def _sources_nothing_can_cite() -> list:
 
     Every spelling of a citation keeps the basename whole, so a source whose
     basename is written nowhere else has no citer, by measurement on the tree
-    as it stands. A source chosen by NAME cannot play this part: the control
-    named one module as uncited until four tests declared ``# covers:`` on
-    it, and then went red on a change that had nothing to do with the gate.
+    as it stands. A source chosen by NAME cannot play this part: the first
+    test that declares ``# covers:`` on it makes it cited, and the control
+    goes red on a change that has nothing to do with the gate.
     """
     texts = {
         path: path.read_text(encoding="utf-8", errors="ignore")

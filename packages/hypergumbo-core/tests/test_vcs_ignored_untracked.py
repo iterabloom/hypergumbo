@@ -4,9 +4,8 @@
 ADR-0004 §"Installed dependency source" point 9 (WI-jolov). A working tree
 holds files a clean checkout of the same commit does not: local outputs,
 editor state, and secrets files (``.env``, ``credentials.json``,
-``terraform.tfvars``). Discovery had no rule for them. Measured before the
-rule, on a repository of 5 tracked files and 248 ignored ones: 134 of the
-248 had graph nodes, and a sketch printed the content of up to 107.
+``terraform.tfvars``). Without a rule for them, discovery analyses them:
+they become graph nodes, and a sketch prints their content.
 
 The rule is the VCS's own answer, never a list of names: ignored by the
 work tree's rules (``git check-ignore``) AND absent from HEAD. It is applied
@@ -99,8 +98,9 @@ def _no_remembered_answers() -> Iterator[None]:
 
 class TestIgnoredAndUntrackedIsNotAnalysed:
     def test_the_secrets_case(self, tmp_path: Path) -> None:
-        """Files of the kinds a sketch used to quote in full. No name here is
-        known to hypergumbo; the repository's own ignore rules are."""
+        """Files of the kinds a sketch would quote in full if discovery kept
+        them. No name here is known to hypergumbo; the repository's own
+        ignore rules are."""
         root = _repo(tmp_path / "r", {"src/app.py": "x = 1\n", "config.yaml": "a: 1\n"},
                      "config/secrets.yml\ncredentials.json\n*.tfvars\n*.local.toml\n"
                      "notes.md\n.env\n",

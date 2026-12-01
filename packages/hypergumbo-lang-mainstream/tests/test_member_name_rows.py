@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Rows about what a member is called, asked of what the analyzers record.
 
-Eighteen shipped rows anchored a method's name at its start with
-``symbol_name: "^..."``. The Python, Ruby, Swift, Scala and Groovy analyzers
-name a method with its owner (``TestMath.test_adds``, Ruby
-``MathTest#test_adds``), so those rows matched nothing: no test method of a
-class was a test function in five languages, and no Falcon responder was a
-route handler. The tests that existed for the rows handed them symbols built
-by hand, named the way the row's author expected.
+The Python, Ruby, Swift, Scala and Groovy analyzers name a method with its
+owner (``TestMath.test_adds``, Ruby ``MathTest#test_adds``), so a row that
+anchors a method's name at its start (``symbol_name: "^..."``) matches no
+method of a class: no test method of a class would be a test function, and
+no Falcon responder a route handler. A test that hands a row symbols built
+by hand, named the way the row's author expects, cannot see that.
 
 Every test here runs the ANALYZER on source and gives its symbols to the
 shipped rows (``enrich_symbols``), with paths made relative to the tree as
@@ -334,9 +333,8 @@ _GROOVY_SPEC = (
 )
 # The same specification with a feature method after its two fixture methods.
 # The grammar does not recover from this arrangement: groovy.py then records
-# no class, `setup` and `cleanupSpec` WITHOUT their class, and no `helper`
-# (424 of the 2,801 Groovy methods of gradle's testing/ tree are recorded
-# without a class). The row has to read both shapes.
+# no class, `setup` and `cleanupSpec` WITHOUT their class, and no `helper`.
+# The row has to read both shapes.
 _GROOVY_SPEC_WITH_FEATURE = (
     "import spock.lang.Specification\n\n"
     "class MathSpec extends Specification {\n"

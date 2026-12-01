@@ -3,15 +3,11 @@
 
 WHY THIS MODULE EXISTS. ``Files.readAllBytes(p)``, ``System.getenv(k)`` and
 ``Instant.now()`` are STATIC calls: the name before the dot is the owning type,
-not a value. java writes that owner into the edge's module slot (INV-suril,
-INV-hahak), so the call reaches its catalogue row. kotlin and scala did not
-(WI-kilap). Both emitted the bare method under the ``external`` placeholder,
-explicit import or not, so every catalogued JDK static in those two languages
-classified as nothing -- measured on fixtures through the production analyzer
-and ``classify_call``, with ``println`` / ``File.delete`` classifying in the
-same run as controls. On sbt, 76 of the untyped-receiver disclosure sites were
-real ``Files.x`` / ``System.x`` / ``Instant.now`` calls, and that disclosure
-was their only signal.
+not a value. The owner goes into the edge's module slot (java: INV-suril,
+INV-hahak), so the call reaches its catalogue row. A bare method under the
+``external`` placeholder, explicit import or not, classifies as nothing, and
+the untyped-receiver disclosure is then its only signal. This module gives
+kotlin and scala the owner rules java applies (history: WI-kilap).
 
 TWO SOURCES OF AN OWNER FOR A SIMPLE NAME, and nothing else:
 
@@ -25,8 +21,7 @@ A capitalised name that is neither stays unqualified, and the analyzer keeps its
 placeholder: a bare simple name in the module slot asserts a module that does
 not exist (INV-fazim). Wildcard imports are not expanded here. java writes a
 disjunction for them, but for scala that is not free: an unenumerated disjunct
-withholds every verdict under INV-zimud's ALL-gate. That is a separate change
-with its own measurement.
+withholds every verdict under INV-zimud's ALL-gate.
 
 A DOTTED PATH WRITTEN AT THE CALL SITE IS A THIRD SOURCE.
 ``java.nio.file.Files.readAllBytes(p)`` states its owner inline, the same fact
@@ -46,39 +41,38 @@ today; the exclusion keeps the slot true, not a match count.
 A PROJECT TYPE IS NEVER AN OWNER HERE, imported or not, as in java
 (``java._qualify_receiver_type``: "a project class is left alone: it is not a
 module"). The Tier-2 linkers resolve a call on a project type from the
-placeholder. Measured the first time this shipped without the rule: detekt's
-``Issue.Entity(...)`` on an imported project class took the import path as its
-slot, and 4 resolved calls into the project were lost (1 in sbt, 1 in gatling).
-The same rule is what keeps a project type named ``System`` from being read as
+placeholder. Without the rule, a call on an imported project class
+(``Issue.Entity(...)``) takes the import path as its slot, and the call into
+the project is lost to the linkers. The same rule is what keeps a project
+type named ``System`` from being read as
 java.lang's. The caller says whether the name is a project type; this module
 cannot know.
 
 AN IMPORT VALUE WITH NO DOT IS NOT A PATH. scala's import parser records the
 relative wildcard ``import Parser.*`` as ``Parser -> "Parser"``, and writing
-that into the slot is the bare simple name INV-fazim forbids. It put 101 bare
-``Def`` slots into sbt before this rule.
+that into the slot is the bare simple name INV-fazim forbids.
 
 AN EXPLICIT IMPORT OUTRANKS A SAME-NAMED PROJECT SYMBOL IN ANOTHER PACKAGE
 (WI-tipoh). The resolver matches a name across the whole project, and the hint
 kotlin and scala pass it is a DOTTED import path, which it compares against
-FILE paths, so it never matched. An exact name match also returns before any
-hint is read. So ``import scala.sys.process.Process`` followed by
-``Process(cmd)`` bound to spark's unrelated test ``case class Process``, and to
-scala3's sbt-build ``object Process``. It was a false call edge, and the launch
-never reached the catalogue. :func:`imported_elsewhere` is the check
-kotlin applies to a symbol the resolver hands back. The symbol stays only
-when its qualified name IS the import, or lies under it (``Issue.Entity`` under
-``dev.acme.api.Issue``). A symbol with no qualified name is kept. That is the
-old behaviour, and nothing can be decided without the name. scala applies a
-looser rule of its own (see ``scala._import_names_elsewhere``).
+FILE paths, so it never matches. An exact name match also returns before any
+hint is read. Unchecked, ``import scala.sys.process.Process`` followed by
+``Process(cmd)`` binds to any unrelated project ``case class Process`` or
+``object Process``: a false call edge, and the launch never reaches the
+catalogue. :func:`imported_elsewhere` is the check kotlin applies to a symbol
+the resolver hands back. The symbol stays only when its qualified name IS the
+import, or lies under it (``Issue.Entity`` under ``dev.acme.api.Issue``). A
+symbol with no qualified name is kept: nothing can be decided without the
+name. scala applies a looser rule of its own (see
+``scala._import_names_elsewhere``).
 
 THE PROCESS'S OWN STANDARD STREAMS ARE THE SECOND THING THE THREE SHARE
 (WI-rabum). ``System.out`` / ``System.err`` are ``java.io.PrintStream`` fields,
 and java.yaml rows both the fields (``attributes: [out, err]``, logging) and
 PrintStream's writers, the latter only where the call is stamped
-``io_target_kind: std_stream``. java typed and stamped them (WI-dorus); kotlin
-and scala inherited the rows through ``_CATALOG_PARENTS`` and emitted neither
-record. The spellings, the type, the stamp, the shadow rule
+``io_target_kind: std_stream``. kotlin and scala inherit those rows through
+``_CATALOG_PARENTS``, so they must type and stamp the streams as java does
+(WI-dorus). The spellings, the type, the stamp, the shadow rule
 (:func:`bare_system_is_java_lang`) and the attribute map the shared
 ``emit_module_attribute_refs`` is handed (:func:`java_lang_system_aliases`)
 live here, so the three analyzers cannot drift apart on them.
@@ -86,14 +80,14 @@ live here, so the three analyzers cannot drift apart on them.
 A MEMBER ACCESS WITH NO ARGUMENT LIST IS A CALL ONLY WHERE A ROW SAYS SO
 (WI-bojud-sator). scala calls a parameterless method without parentheses
 (``Runtime.getRuntime.availableProcessors``) and kotlin reads a Java getter as a
-synthetic property (``proc.inputStream``), so neither parses as a call and no
-edge existed for any receiver typing to reach. The grammar cannot tell that
+synthetic property (``proc.inputStream``), so neither parses as a call, and
+without an edge no receiver typing reaches it. The grammar cannot tell that
 access from a FIELD read (``System.out``) or a ``val``, so
 :func:`is_known_library_method` admits it only where the library is KNOWN to
 declare a method there: a library-signature row (``Runtime.getRuntime``) or a
 ``function`` / ``method`` io_primitives row (``Runtime.availableProcessors``).
-An ``attribute`` row is a field. An owner no row names adds nothing, which is
-the old behaviour, so a constant is never recorded as a call.
+An ``attribute`` row is a field. An owner no row names adds nothing, so a
+constant is never recorded as a call.
 """
 from __future__ import annotations
 
@@ -542,10 +536,11 @@ def imported_elsewhere(qualified: str | None, imported: str | None) -> bool:
     qualified and its analyzer records a qualified name. kotlin's default
     companion object is named ``Companion`` in an import (``import
     okhttp3.Headers.Companion.headersOf``) but not in the member's qualified name
-    (``okhttp3.Headers.headersOf``), so that segment is dropped before comparing.
-    Reading it literally withheld 207 correct okhttp edges. scala's imports may be
-    relative and its symbol names omit enclosing objects, so scala applies its own
-    looser rule (``scala._import_names_elsewhere``).
+    (``okhttp3.Headers.headersOf``), so that segment is dropped before comparing;
+    read literally, every member imported through ``Companion`` would look
+    imported from elsewhere and its correct edge would be withheld. scala's
+    imports may be relative and its symbol names omit enclosing objects, so
+    scala applies its own looser rule (``scala._import_names_elsewhere``).
     """
     if not imported or "." not in imported or not qualified:
         return False
@@ -566,8 +561,7 @@ def inline_qualified_owner(
 
     ``java.nio.file.Files.readAllBytes(p)`` with no import states its owner at
     the use site, the same fact ``import java.nio.file.Files`` states at the top
-    of the file. First written for scala (INV-vokut) and shared with kotlin
-    (INV-dupol), where the same inline form emitted no edge at all.
+    of the file. Shared by scala and kotlin (history: INV-vokut, INV-dupol).
 
     Taken only when the path's ROOT is one of the language's standard ``roots``
     and the file does not bind that name itself: ``cfg.inner.Target.go()`` is a
@@ -663,11 +657,11 @@ def is_std_output_receiver(receiver_text: str, *, bare_system_is_java_lang: bool
 def java_lang_system_aliases(*, bare_system_is_java_lang: bool) -> dict[str, str]:
     """The ``imports`` map kotlin and scala hand ``emit_module_attribute_refs``.
 
-    WI-rabum. ONLY ``java.lang.System``: its three fields are the only JVM
+    ONLY ``java.lang.System`` (WI-rabum): its three fields are the only JVM
     attributes any catalogue rows, and an access on any other imported name
-    would put modules with no rows in front of the uncatalogued-module gate --
-    an unmeasured change java's broader map (every import) was not asked to make
-    here. The fully-qualified spelling always maps; the bare one only where
+    would put modules with no rows in front of the uncatalogued-module gate.
+    java's own map is broader (every import); its effect on kotlin and scala
+    is unmeasured, so they keep to this one. The fully-qualified spelling always maps; the bare one only where
     ``System`` is java.lang's.
     """
     aliases = {JAVA_LANG_SYSTEM: JAVA_LANG_SYSTEM}

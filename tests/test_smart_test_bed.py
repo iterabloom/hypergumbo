@@ -11,12 +11,11 @@ THREE LAYERS, because each can be wrong while the others look right:
   in ``tree/``, and every reader glob has to match a file, or a declaration
   scores against nothing and passes vacuously.
 * THE WIRING, end to end. The harness runs the REAL smart-test in target mode
-  on three edits, each chosen because one stage of the selection is the only
+  on a set of edits, each chosen because one stage of the selection is the only
   thing that can produce its result: the coverage union is the only way to
   select the string-dispatch test, narrowing (on by default) the only way to drop the
-  import-only one, and both need the index the clean-tree ``--full`` run folds
-  (the path that used to fold nothing). The harness exits 2 when no index was
-  built.
+  import-only one, and both need the index the clean-tree ``--full`` run folds.
+  The harness exits 2 when no index was built.
 
 NEEDS THE INSTALLED PACKAGES (a stable ``hypergumbo`` for the slice, pytest-cov
 for the index), so the cron's test-agent-infra step ignores this file and
@@ -250,13 +249,14 @@ def test_the_rank_of_the_first_must_test_is_its_run_position() -> None:
 
 def test_a_targeted_run_measures_every_package_and_keeps_edges_into_them(
         tmp_path: Path) -> None:
-    """The change is in bed-core alone. The run that tests it used to measure
-    bed-core alone, and folding it deleted every edge the tests it ran had
-    into bed-app: ``test_cli.py`` runs ``bedapp/cli.py`` and the index no
-    longer said so, so narrowing a later change to ``cli.py`` could drop it.
+    """The change is in bed-core alone, yet the run that tests it measures
+    every package and tells the index it did. A run that measured bed-core
+    alone would, when folded, delete every edge its tests have into bed-app:
+    ``test_cli.py`` runs ``bedapp/cli.py``, the index would stop saying so,
+    and narrowing a later change to ``cli.py`` could drop it.
 
-    A targeted run now measures every package and tells the index it did,
-    which is also the only kind of run after which a test may be dropped.
+    A run that measured every package is also the only kind after which a
+    test may be dropped.
     """
     root = bed.materialize(tmp_path / "bed")
     index = tmp_path / "index.sqlite"
@@ -323,10 +323,10 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
     assert f"{core}test_registry.py" not in dispatch["selected"]["manifest"]
     assert f"{core}test_registry.py" in dispatch["selected"]["union"]
 
-    # WI-zunug: a rename changes chain_a's import line, which is import-time
-    # code. test_cli_usage only IMPORTS chain_a, so no coverage row ties it to
-    # the change, and narrowing dropped it. Changed import-time code now
-    # refuses narrowing.
+    # A rename changes chain_a's import line, which is import-time code.
+    # test_cli_usage only IMPORTS chain_a, so no coverage row ties it to the
+    # change and narrowing would drop it; changed import-time code therefore
+    # refuses narrowing (history: WI-zunug).
     rename = scores["rename"]
     assert f"{app}test_cli_usage.py" in rename["must"]
     assert f"{app}test_cli_usage.py" in rename["selected"]["narrow"]
@@ -350,16 +350,16 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
     # which imports one of those three inside its test function (an import
     # in a function body is an edge in a test file).
     # WHICH ones the slice leaves out depends on the hypergumbo build that
-    # slices: 9.0.0 (the pipx build smart-test prefers) leaves out all of
-    # them, 9.2.0 (this tree's build, which CI slices with) follows the module
-    # attribute read. So the reach assertion is that the slice misses some
-    # reader, not which.
+    # slices: the pipx build smart-test prefers and this tree's build (which
+    # CI slices with) can differ, e.g. on following the module attribute
+    # read. So the reach assertion is that the slice misses some reader, not
+    # which.
     const = scores["constant-read-elsewhere"]
     readers = {f"{core}test_reads_attr.py", f"{core}test_reads_name.py",
                f"{core}test_reads_at_import.py", f"{core}test_imports_late.py"}
     # THE KNOWN MISS. reads_lazily.py is a SOURCE module that imports limits
     # inside a function, and an import there is not an edge (counting those
-    # put cli's whole closure under every test file of the real tree). Its
+    # would put cli's whole closure under every test file of the real tree). Its
     # test fails when the constant changes and the manifest does not hold it.
     lazy_source = f"{core}test_reads_lazily.py"
     assert readers | {lazy_source} <= set(const["must"])
@@ -383,10 +383,10 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
     # body of limits.ceiling, and reads_at_import.py calls ceiling() once, as
     # it loads, and keeps the result. test_reads_at_import fails when ceiling
     # breaks and never runs ceiling itself: no call edge reaches it from a
-    # test, and no coverage row ties it to the function. Until the index
-    # marked functions it saw run under no test's context, it was in no stage
-    # of this edit's selection. The mark makes the edit take the file's import
-    # closure, like a change to the module body.
+    # test, and no coverage row ties it to the function. The index marks the
+    # functions it saw run under no test's context, and that mark makes the
+    # edit take the file's import closure, like a change to the module body;
+    # without it the test would be in no stage of this edit's selection.
     body_limits = scores["body-edit-limits"]
     at_import = f"{core}test_reads_at_import.py"
     assert {at_import, f"{core}test_limits.py"} <= set(body_limits["must"])
@@ -395,9 +395,10 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
         assert set(body_limits["must"]) <= set(body_limits["selected"][stage]), stage
         assert not set(body_limits["should_not"]) & set(body_limits["selected"][stage]), stage
 
-    # WI-kazig: a deleted module has no symbol for the slice to start from,
-    # so the test still importing it was left out whenever another edit kept
-    # the run targeted. A deleted file takes the import closure too.
+    # A deleted module has no symbol for the slice to start from, so the slice
+    # alone misses a test still importing it whenever another edit keeps the
+    # run targeted. A deleted file therefore takes the import closure too
+    # (history: WI-kazig).
     gone = scores["delete-module-and-edit"]
     assert gone["mode"] == "targeted"
     assert f"{app}test_legacy.py" in gone["must"]

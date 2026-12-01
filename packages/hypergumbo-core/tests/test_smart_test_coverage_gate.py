@@ -77,8 +77,8 @@ def test_baseline_uses_merge_base_not_stale_marker() -> None:
         f"function body:\n{body}"
     )
     # The consumption signal is a read of the marker FILE (git show
-    # …:last-green-sha.txt); prose that merely *names* the marker to explain why
-    # we no longer use it is fine (and desirable documentation).
+    # …:last-green-sha.txt); prose that merely *names* the marker, e.g. to
+    # explain why it is not the baseline, is fine (and desirable documentation).
     assert "last-green-sha.txt" not in body, (
         "get_baseline still consumes the last-green-sha marker as the baseline "
         "(reads …:last-green-sha.txt). Under a routinely-stale marker this "
@@ -448,12 +448,12 @@ def test_run_pytest_trusts_the_exit_code_when_nothing_can_be_counted(
 # WI-birog: the COVERAGE block may not claim "(all files at 100%)" about files
 # it did not see.
 #
-# Two log shapes made it do exactly that. (1) A run under
-# `.coveragerc.no-embeddings` (no `show_missing` there until this fix) printed
-# a report with no Missing column, and the gap pattern required one, so
-# `member_names.py 40 1 98%` matched nothing and the block said 100%. (2) A run
-# with no per-file report at all (`--cov-report=`, which the self-selected
-# path passes, or `--no-cov`) left nothing to match, and the block said 100%.
+# Two log shapes defeat a gap pattern that trusts a fixed column layout.
+# (1) A report with no Missing column (any coverage config without
+# `show_missing`): a pattern requiring that column matches nothing in
+# `member_names.py 40 1 98%`, and the block would say 100%. (2) No per-file
+# report at all (`--cov-report=`, which the self-selected path passes, or
+# `--no-cov`): nothing to match, and the block would say 100%.
 # The rule: list every row whose percent is below 100 whatever the columns,
 # say so when there is no per-file report, and print the 100% line only over
 # a report that was read and had no gap.
@@ -481,7 +481,7 @@ def _summary(out: str) -> str:
 def test_a_gap_is_listed_when_the_report_has_no_missing_column(
     tmp_path: Path,
 ) -> None:
-    """THE filed shape: `.coveragerc.no-embeddings` reports without Missing."""
+    """A report without the Missing column."""
     rc, out = _drive_run_pytest(
         tmp_path,
         log_body=(
@@ -509,7 +509,7 @@ def test_a_gap_is_listed_when_the_report_has_no_missing_column(
 def test_a_gap_is_listed_when_the_report_has_a_missing_column(
     tmp_path: Path,
 ) -> None:
-    """The shape that always worked (pyproject's `show_missing = true`)."""
+    """The shape pyproject's `show_missing = true` prints."""
     _, out = _drive_run_pytest(
         tmp_path,
         log_body=(

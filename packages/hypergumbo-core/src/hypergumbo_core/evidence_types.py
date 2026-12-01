@@ -125,8 +125,8 @@ class EvidenceTypeSpec:
 
     ``base_confidence_unresolved`` is the variant for unresolved edges
     (``Edge.is_resolved=False``) on pathways whose reliability is
-    is_resolved-conditioned (the multimodal call types ``ast_call`` /
-    ``ast_call_direct``). ``None`` means the pathway is not
+    is_resolved-conditioned (``ast_call`` / ``ast_call_direct`` /
+    ``macro_expansion``). ``None`` means the pathway is not
     is_resolved-conditioned and ``base_confidence`` applies regardless.
     """
 
@@ -523,18 +523,16 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
 
 # --- Detection-reliability seeds (ADR-0039 / WI-nurun confidence:F1) ---------
 # Single authoritative table of per-evidence-type base confidences for the
-# single-valued inference pathways. The two multimodal call-types
-# (``ast_call`` / ``ast_call_direct``), whose confidence is conditioned on
-# ``is_resolved``, carry their (resolved, unresolved) pair inline on the spec
-# above and are intentionally absent here. Each value is the edge-weighted
-# modal confidence of that pathway's producers (the corpus-dominant value,
-# with the AST-scan site modal as the fallback for pathways absent from the
-# self-corpus), so a producer that omits ``confidence=`` and lets
-# ``Edge.create`` derive publishes the dominant cohort's value, and
+# single-valued inference pathways. The pathways whose confidence is
+# conditioned on ``is_resolved`` (``ast_call`` / ``ast_call_direct`` /
+# ``macro_expansion``) carry their (resolved, unresolved) pair inline on the
+# spec above and are intentionally absent here. Each value is the dominant
+# confidence among that pathway's producers, so a producer that omits
+# ``confidence=`` and lets ``Edge.create`` derive publishes that value, and
 # per-emitter outliers collapse to one canonical value: confidence is derived
 # from evidence, not hardcoded per emitter (INV-suvil; WI-nurun). Keys are
 # disjoint from the inline-seeded specs above
-# (``test_confidence_seeds_disjoint_from_inline``). The entries marked
+# (``test_confidence_seeds_disjoint_from_inline_seeds``). The entries marked
 # "ADR-0039 ruling 6" are seeded at their producers' exact-match base: those
 # producers pass the resolver grade as ``Edge.create(resolution_score=...)``,
 # which scales within a band and so needs a seeded base.

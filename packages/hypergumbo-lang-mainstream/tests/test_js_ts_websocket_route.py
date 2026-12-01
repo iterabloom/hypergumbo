@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/js_ts.py
 """A fastify route registered with ``{ websocket: true }`` records its
-transport (WI-rikum part 1).
+transport (WI-rikum).
 
 ``fastify.get('/ws', { websocket: true }, handler)`` is the
 ``@fastify/websocket`` form: the connection is a WebSocket upgrade of a GET.
-It was an ``http_route`` GET entry like any other. The route now carries
-``route_protocol: websocket`` in meta (the registered key ``routes.route_of``
-reads, INV-tibap) and its method stays ``GET``: the marker is still named
-``GET /ws`` and its stable id, and the inline handler's, are what they were
-(owner ruling 2026-11-29: meta, no bump).
+The route carries ``route_protocol: websocket`` in meta (the registered key
+``routes.route_of`` reads, INV-tibap) and its method stays ``GET``: the
+marker is named ``GET /ws``, and its stable id and the inline handler's are
+the GET route's (``make_route_stable_id("GET", ...)``); the transport is
+meta only and moves no id.
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def test_inline_websocket_handler_records_its_transport(tmp_path: Path) -> None:
     meta = handlers[0].meta or {}
     assert meta.get("route_protocol") == "websocket"
     assert meta.get("http_method") == "GET"
-    # the id is the GET route's, as it was
+    # the id is the GET route's: the transport moves no id
     assert handlers[0].stable_id == make_route_stable_id("GET", "/ws")
     # controls: a plain route, ``websocket: false`` and a shorthand or spread
     # option (whose value is not written here) record no transport

@@ -2,12 +2,10 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/go.py
 """Every ``go.mod`` of the tree names a module, wherever it sits (ADR-0064).
 
-The analyzer read the ROOT ``go.mod`` only. A repository whose module is
-below the root (harbor: its one ``go.mod`` is ``src/go.mod``) then had no
-module at all: every import was left out of the file's table, and every call
-through an import, and every receiver typed through one, was unresolved. On
-harbor that was 9,507 of 15,079 resolved Go calls, found by the full
-51-repository pass at the end of the rollout; no pared pass held such a tree.
+A repository whose one ``go.mod`` is below the root (``src/go.mod``) still
+has a module. Reading the ROOT ``go.mod`` only would give it none: every
+import would be left out of the file's table, and every call through an
+import, and every receiver typed through one, would go unresolved.
 
 Go's own rule: an import path is provided by the module whose path is its
 longest prefix, and a directory belongs to the nearest ``go.mod`` above it.

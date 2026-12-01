@@ -18,60 +18,55 @@ This analyzer uses tree-sitter to parse Swift files and extract:
   ``!`` beside a type -- and ``normalize_swift_signature`` keeps those
   decorations beside the core, which is also hashed as written, its
   qualifier included (``Feature.State`` and ``Other.State`` differ; see
-  IMPORTED TYPE NAMES below). Until scheme v15 the renderers
-  read six type node kinds and dropped the rest, so ``f(x: some P)`` hashed
-  as ``f()``. A function's and an ``init``'s argument labels are hashed
+  IMPORTED TYPE NAMES below), so ``f(x: some P)`` never hashes as ``f()``.
+  A function's and an ``init``'s argument labels are hashed
   (``labels=True``: ``f(from:)`` is not ``f(to:)``; an ``_`` parameter
   hashes its type alone, an operator's parameter names and every internal
   name are left out), and so are ``static`` / ``class`` (one word) and an
   operator's ``prefix`` / ``postfix`` in the ``decorators`` slot
-  (``_swift_member_decorators``); until scheme v17 neither was, and each
-  such pair tied. Default values and ``throws`` are not hashed; a
+  (``_swift_member_decorators``), so ``static func f()`` and ``func f()``
+  do not tie. Default values and ``throws`` are not hashed; a
   declaration's own generic clause leads the hashed text by position
   (``normalize_with_type_parameters``). A function type's parameter names
   are not hashed either, in any type (``_swift_without_function_type_names``:
   ``(_ x: Int) -> Void`` reads ``(Int) -> Void``; a tuple's labels, which are
-  its type, stay); until scheme v17 renaming a callback's inner parameter
-  moved the id
+  its type, stay), so renaming a callback's inner parameter does not move
+  the id
 - Every stable_id hashes the FULL chain of enclosing types and functions
   (``_swift_scope``), so two nested ``class Inner`` in different outer types
   do not tie, and deleting one outer type does not move the other's ids;
   types mint ``overload_arity.scoped_table_stable_id`` (INV-fabih). An
   ``init`` / ``deinit`` is scoped as a method of its type is, so the inits of
-  two function-local ``struct Inner`` in ``f`` and ``g`` differ (they hashed
-  the type chain alone until scheme v15). Every declaration that owns code
-  labels the chain: a type by its name, a ``func`` / ``init`` / ``deinit`` /
-  ``subscript`` by its name and hashed text, its decorators and ``async``
-  written in front (``_swift_callable_label``; ``async`` since scheme v21, so
-  the locals of ``func f()`` and ``func f() async`` do not tie), a
-  property by its name, a setter / observer by its word -- so a local
-  function in an ``init``, an accessor or one of two overloads is scoped by
-  that callable (until scheme v17 only types and ``func`` names labelled it,
-  and the locals of two inits tied). A branch arm adds its keyword (``if``,
-  ``else``, ``guard``, ``do``, ``catch``; since scheme v21), so ``if a {
+  two function-local ``struct Inner`` in ``f`` and ``g`` differ. Every
+  declaration that owns code labels the chain: a type by its name, a
+  ``func`` / ``init`` / ``deinit`` / ``subscript`` by its name and hashed
+  text, its decorators and ``async`` written in front
+  (``_swift_callable_label``, so the locals of ``func f()`` and
+  ``func f() async`` do not tie), a property by its name, a setter /
+  observer by its word -- so a local function in an ``init``, an accessor
+  or one of two overloads is scoped by that callable. A branch arm adds its
+  keyword (``if``, ``else``, ``guard``, ``do``, ``catch``), so ``if a {
   struct L }`` and ``else { struct L }`` do not tie; two same-named locals of
   two unbound closures, or of two arms with one keyword, still share a
-  chain. An
-  extension's ``where`` clause joins its label (``Array where Element: P``),
-  so the same member in two differently constrained extensions of one type
-  does not tie (it did until scheme v15). The ``#if`` branches open at each
+  chain. An extension's ``where`` clause joins its label (``Array where
+  Element: P``), so the same member in two differently constrained
+  extensions of one type does not tie. The ``#if`` branches open at each
   level join the chain too (``_swift_branches``: ``#if os(iOS)``, ``#if
   os(iOS) #else``), so ``#if DEBUG func g()`` and ``#else func g()`` do not
-  tie (they did until scheme v17); a guard is hashed as written, so editing
-  it moves what it guards
+  tie; a guard is hashed as written, so editing it moves what it guards
 - Names are read whole, ``$`` included (``_$isIdentityEqual``, ``A$B``):
   tree-sitter-swift accepts ``$`` only at an identifier's start, so
   ``SwiftAnalyzer.parse_source`` parses a copy with every inner ``$`` spelled
   ``_`` (``_swift_parse_bytes``, one byte for one) and names are read from
-  the real bytes. Until scheme v16 ``func _$foo`` was emitted as ``_`` and a
-  call ``_$foo()`` called ``_``. A backquoted name is read without its
-  backquotes (``_swift_name``: ``func \\`default\\`()`` is ``S.default``,
-  reached by ``self.default()``); a raw identifier that is no identifier
-  without them keeps them. Until scheme v21 the stable id hashed them
+  the real bytes; parsed as written, ``func _$foo`` would be named ``_``.
+  A backquoted name is read without its backquotes (``_swift_name``:
+  ``func \\`default\\`()`` is ``S.default``, reached by ``self.default()``),
+  and so is it hashed in the stable id; a raw identifier that is no
+  identifier without them keeps them
 - Initialisers (``constructor``, ``Type.init``, with ``meta["arg_labels"]`` and
   ``meta["parameters"]``) and deinitialisers (``method``, ``Type.deinit``)
 - Enum cases and protocol requirements as ``field`` / member symbols (a
-  requirement's id hashes ``async`` since scheme v21, as a method's does)
+  requirement's id hashes ``async``, as a method's does)
 - Stored properties (``field``) and top-level bindings (``variable``)
 - Route-marker symbols, extracted per file and appended in ``post_process``
 - Function call relationships, and ``references`` edges where a symbol is
@@ -100,7 +95,7 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    to (:class:`_SwiftModules`: a SwiftPM target by its manifest or the
    ``Sources/<T>`` / ``Tests/<T>`` layout, an Xcode target's folder, else the
    tree's one unnamed module, which adds nothing). The module is in no
-   symbol id and no stable id (ADR-0064, batch 5d: no id moved).
+   symbol id and no stable id (ADR-0064).
 2. Pass 2: Extract call, import and ``references`` edges, and each file's
    import table (:func:`_swift_import_scope`, ADR-0064): a table of
    NAMESPACES whose own namespace is the file's module, with ``import Other``
@@ -212,13 +207,13 @@ modifier list of its own: enum cases, protocol requirements, and the
 route-marker symbols added in ``post_process``. A type recovered from an
 ERROR node carries no modifiers and leaves ``is_exported`` unset (``None``).
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES. Every type a typed
 stable id hashes is written through the file's kind imports (``import struct Foundation.URL``)
 (``_swift_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
-binds, or the file declares, is hashed as written. Since scheme v19
-(WI-juzom) ``Swift.X`` is written ``X`` unless the file declares ``X``, and a
-dictionary's key type is rewritten like any other.
+binds, or the file declares, is hashed as written. ``Swift.X`` is written
+``X`` unless the file declares ``X``, and a dictionary's key type is
+rewritten like any other. (history: WI-palus, WI-juzom)
 """
 from __future__ import annotations
 
@@ -575,8 +570,8 @@ def _swift_imports(tree: "tree_sitter.Tree", source: bytes) -> list[tuple[str, O
 #: or ``self`` call is decided through its type whatever its name.
 #:
 #: The instance methods the standard library's reference documents, type by
-#: type as grouped below (developer.apple.com/documentation/swift: 71 type
-#: pages, checked on 2026-11-29); NOT taken from the repositories measured.
+#: type as grouped below (developer.apple.com/documentation/swift); a name is
+#: added from that reference, never because analysed repositories call it.
 #: Methods only: a property is not called. Not screened: a method the
 #: reference documents only as a type's ``static func`` (``Task.sleep``,
 #: ``Task.detached``: written on the type, so the call carries a qualifier;
@@ -585,8 +580,8 @@ def _swift_imports(tree: "tree_sitter.Tree", source: bytes) -> list[tuple[str, O
 #: members (their modules are libraries of the platform, not the standard
 #: library), and the standard library's global functions (``print``, ``min``,
 #: ``zip``): a bare call is never bound by its name in a language of declared
-#: names. Not found on the pages read: ``appending`` (the KeyPath pages list
-#: no members); it stays, as ``KeyPath.appending(path:)``, unchecked.
+#: names. One entry is unverified: ``appending`` (``KeyPath.appending(path:)``),
+#: since the reference's KeyPath pages list no members.
 _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
     # Sequence (and LazySequenceProtocol, AsyncSequence, which repeat these)
     "makeIterator", "next", "map", "compactMap", "flatMap", "filter", "forEach",
@@ -661,12 +656,11 @@ _SWIFT_LIBRARY_MEMBER_NAMES: frozenset[str] = frozenset({
 })
 
 #: ``ImportScope.library_names_screened`` for every Swift file's table: OFF,
-#: so the single-holder name linker binds no Swift call (ADR-0064 O1, the
-#: owner's ruling of 2026-11-29). Measured on, with the screen above: 12 of 15
-#: binds read blind were right (two enum cases built through an implicit
-#: member and bound to the one function of that name, one library method),
-#: and 1,779 calls of the 51 measured repositories were bound this way. Twelve
-#: in fifteen is a guess, and an unresolved call beats one. The screen still
+#: so the single-holder name linker binds no Swift call (ADR-0064 O1). Even
+#: behind the screen above, binding a call to the one declaration that holds
+#: its name is a guess -- an enum case built through an implicit member lands
+#: on a same-named function, a library method on the project's one method of
+#: that name -- and an unresolved call beats a guessed one. The screen still
 #: marks its stubs (``stdlib_member_name``).
 _LIBRARY_NAMES_SCREENED = False
 
@@ -708,8 +702,8 @@ _SWIFT_STDLIB_QUALIFIED_RE = re.compile(r"\bSwift\.([^\W\d]\w*)")
 
 
 def _swift_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-palus, scheme v17),
-    and the standard library's names (WI-juzom, scheme v19).
+    """What the file's imports make a type name mean, and the standard
+    library's names (history: WI-palus, WI-juzom).
 
     Bound: a kind import of one type, ``import struct Foundation.URL``, binds
     ``URL`` to ``Foundation.URL``. A module import (``import Foundation``) binds
@@ -760,18 +754,18 @@ def _swift_name(node: "tree_sitter.Node", source: bytes) -> str:
     """The NAME an identifier node spells, backquotes of an escaped
     identifier off (:func:`_swift_unescaped`).
 
-    WI-balib. ``func \\`default\\`()`` declares the method a call spells
+    ``func \\`default\\`()`` declares the method a call spells
     ``self.default()`` or ``self.\\`default\\`()``; read with ``node_text`` the
-    declaration was ``S.\\`default\\``` and only the backquoted call reached it.
-    Every place that compares a declared name with a used one -- a symbol's
-    name and its owner's, a call's callee and receiver, a local binding and
-    its use, a reference -- reads names through here, so the two sides agree
-    whatever either writes. Since scheme v21 the stable id hashes the name
-    read here too, in a symbol's own ``name`` slot and in the scope labels of
+    declaration would be ``S.\\`default\\``` and only the backquoted call would
+    reach it. Every place that compares a declared name with a used one -- a
+    symbol's name and its owner's, a call's callee and receiver, a local
+    binding and its use, a reference -- reads names through here, so the two
+    sides agree whatever either writes. The stable id hashes the name read
+    here too, in a symbol's own ``name`` slot and in the scope labels of
     what it encloses (a type, a callable, a property, a subscript's argument
     labels, the file's declared type names): ``func \\`run\\`()`` and ``func
-    run()`` are one function, and adding backquotes that are not needed
-    moved its id until then.
+    run()`` are one function, and adding backquotes that are not needed does
+    not move its id. (history: WI-balib)
     """
     return _swift_unescaped(node_text(node, source))
 
@@ -850,9 +844,9 @@ def _subscript_name(node: "tree_sitter.Node", source: bytes) -> str:
     (``key k``): ``s[0]`` calls ``subscript(i: Int)``, ``s[key: "a"]`` calls
     ``subscript(key k: String)``. The one name of an unlabelled parameter is
     the internal name, which no caller writes, so it is not the subscript's
-    name: until scheme v21 ``subscript(i: Int)`` was ``subscript(i:)`` and
-    renaming ``i`` moved its id (WI-sorir). The name is the symbol's, its
-    stable id's and the scope label of what it declares.
+    name, and renaming ``i`` does not move its id. The name is the symbol's,
+    its stable id's and the scope label of what it declares. (history:
+    WI-sorir)
     """
     labels: list[str] = []
     for child in node.children:
@@ -904,11 +898,10 @@ def _swift_parameter_type_text(param: "tree_sitter.Node", source: bytes) -> Opti
     parameter modifier (``inout``, ``borrowing``, ``consuming``,
     ``@escaping``, ``@autoclosure``), a type attribute (``@Sendable``), and
     the ``...`` of a variadic or the ``!`` of an implicitly unwrapped
-    optional. A default value is not in the parameter node. Until scheme
-    v15 only six type node kinds were read and the rest dropped: ``inout``,
-    ``...`` and ``!`` were lost, and a parameter typed ``some P``, ``any P``,
-    ``A & B``, ``repeat each T`` or ``~Copyable`` vanished from the
-    signature (the type-hole sweep, owner ruling 2026-11-16).
+    optional. A default value is not in the parameter node. Reading only a
+    fixed list of type node kinds instead loses ``inout``, ``...`` and
+    ``!``, and drops a parameter typed ``some P``, ``any P``, ``A & B``,
+    ``repeat each T`` or ``~Copyable`` from the signature.
     """
     kids = param.children
     colon = next((i for i, c in enumerate(kids) if c.type == ":"), None)
@@ -1063,16 +1056,15 @@ def _swift_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     first, as :func:`~hypergumbo_lang_mainstream.py.python_callable_label`
     writes them: ``f(from:Int)Int``, ``init(a:Int)``, ``static g``,
     ``async f``, ``subscript(_:)(Int)Int``. Swift overloads ``func f()`` with
-    ``func f() async``, whose own ids differ by ``async``; until scheme v21
-    what they declare tied (WI-lijuv).
+    ``func f() async``, whose own ids differ by ``async``, so their labels
+    differ by it too and what they declare does not tie.
 
     A name alone is shared by two ``init``s of a type, two overloads, a
-    ``static`` and an instance ``func``, and two subscripts; the declarations
-    local to them tied (WI-podor: TCA's ``IfLetStore.open`` in two inits). A
-    callable whose hashed text is ``()`` with no decorator -- ``func f()``,
-    ``init()``, ``deinit`` -- keeps its bare name, so what it declares hashes
-    what it did; a name followed by ``(`` is never a bare name, so the two
-    spellings cannot meet.
+    ``static`` and an instance ``func``, and two subscripts; labelled by name
+    alone, the declarations local to them would tie. A callable whose hashed
+    text is ``()`` with no decorator -- ``func f()``, ``init()``, ``deinit``
+    -- keeps its bare name; a name followed by ``(`` is never a bare name, so
+    the two spellings cannot meet. (history: WI-lijuv, WI-podor)
     """
     if node.type == "init_declaration":
         name = "init"
@@ -1097,8 +1089,9 @@ def _swift_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[s
     bound name, ``static`` first for a type property; ``None`` for a pattern
     that binds no single name (``let (a, b) = ...``). A computed property's
     body, an observer, and an initialiser closure are code the property owns,
-    so what they declare is scoped by it (two computed properties' local
-    ``func calc`` tied; so did two closures bound to ``let a`` and ``let b``).
+    so what they declare is scoped by it (without it, two computed
+    properties' local ``func calc`` would tie, as would the locals of two
+    closures bound to ``let a`` and ``let b``).
     """
     pat = find_child_by_type(node, "pattern")
     id_node = find_child_by_type(pat, "simple_identifier") if pat is not None else None
@@ -1126,30 +1119,29 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     its siblings: a type by its name; a ``func``, ``init``, ``deinit`` or
     ``subscript`` by :func:`_swift_callable_label` (name, hashed signature,
     ``static``); a property by :func:`_swift_property_label`; a setter /
-    ``_modify`` / ``willSet`` / ``didSet`` by its word. Until scheme v17 only
-    types and ``func`` names were labels, so a local function's scope was its
-    TYPE when it sat in an ``init``, an accessor or a subscript, and two
+    ``_modify`` / ``willSet`` / ``didSet`` by its word. With only types and
+    ``func`` names as labels, a local function's scope would be its TYPE
+    when it sits in an ``init``, an accessor or a subscript, and two
     same-named locals of two inits, two overloads, two properties or a
-    getter and a setter tied (WI-podor). A branch arm is labelled by its
-    keyword (:func:`_swift_arm_label`: ``if``, ``else``, ``guard``, ``do``,
-    ``catch``; since scheme v21, WI-lijuv). A closure has no name and adds
-    nothing: two same-named locals of two unbound closures, or of two arms
-    with one keyword in one body, still share a chain (split by occurrence
-    order).
+    getter and a setter would tie. A branch arm is labelled by its keyword
+    (:func:`_swift_arm_label`: ``if``, ``else``, ``guard``, ``do``,
+    ``catch``). A closure has no name and adds nothing: two same-named
+    locals of two unbound closures, or of two arms with one keyword in one
+    body, still share a chain (split by occurrence order).
 
     An extension with a ``where`` clause is labelled by the extended type's
     name followed by the clause (:func:`_swift_extension_clause`), each name
     written through the file's imports (:func:`_swift_type_names`):
     ``extension Array where Element: P`` and the same extension with
     ``Element: Q`` may each declare an ``f()``, and the two are different
-    functions, which a name-only label made tie (WI-lonoh). An extension
-    without a clause keeps the bare name, so its members hash what they did.
+    functions, which a name-only label would make tie. An extension without
+    a clause is labelled by the bare name.
 
-    Since scheme v17 the ``#if`` branches enclosing a declaration are in the
-    chain too (:func:`_swift_branches`, WI-kosug), at the level they open in:
-    ``#if os(iOS) func f()`` and ``#else func f()`` in one type tied until
-    then (split only by occurrence order). A declaration outside every
-    ``#if`` has the chain it had.
+    The ``#if`` branches enclosing a declaration are in the chain too
+    (:func:`_swift_branches`), at the level they open in, so ``#if os(iOS)
+    func f()`` and ``#else func f()`` in one type do not tie. A declaration
+    outside every ``#if`` gets no branch label. (history: WI-podor, WI-lijuv,
+    WI-lonoh, WI-kosug)
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         arm = _swift_arm_label(n)
@@ -1184,9 +1176,9 @@ def _swift_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     return labels
 
 
-#: WI-lijuv part 1 (owner decision C1, 2026-11-29): the statements that make
-#: a body a branch ARM, by the keyword that labels it. An ``if``'s arms are
-#: told apart by position (:func:`_swift_arm_label`).
+#: The statements that make a body a branch ARM, by the keyword that labels
+#: it. An ``if``'s arms are told apart by position (:func:`_swift_arm_label`).
+#: (history: WI-lijuv)
 _SWIFT_ARM_KEYWORDS: dict[str, str] = {
     "guard_statement": "guard", "do_statement": "do", "catch_block": "catch",
 }
@@ -1195,10 +1187,9 @@ _SWIFT_ARM_KEYWORDS: dict[str, str] = {
 def _swift_arm_label(node: "tree_sitter.Node") -> Optional[str]:
     """The scope label of a branch arm, by its KEYWORD only, or ``None``.
 
-    WI-lijuv part 1 (decision C1). ``if a { struct L {} } else { struct L {}
-    }`` declares two types, and so do two ``do { }`` / ``catch { }`` bodies;
-    with no label between them and the function they sit in, they tied
-    (swift-nio's ``makePath`` in an ``if`` and its ``else``). A body
+    ``if a { struct L {} } else { struct L {} }`` declares two types, and so
+    do two ``do { }`` / ``catch { }`` bodies; with no label between them and
+    the function they sit in, they would tie. A body
     (``statements``) is labelled by the statement that owns it: an ``if``'s
     by ``if`` before its ``else`` and ``else`` after it, a ``guard``'s by
     ``guard``, a ``do``'s by ``do``, a ``catch`` clause's by ``catch``; and an
@@ -1207,8 +1198,8 @@ def _swift_arm_label(node: "tree_sitter.Node") -> Optional[str]:
 
     Never the condition text or an ordinal (ADR-0035): editing a condition
     or adding an arm moves nothing, and two arms with one keyword in one
-    scope (two ``do`` blocks) still tie, which the ruling accepts. A
-    closure, a loop body and a ``switch`` case are not arms here.
+    scope (two ``do`` blocks) still tie, an accepted limit. A closure, a
+    loop body and a ``switch`` case are not arms here. (history: WI-lijuv)
     """
     parent = node.parent
     if parent is None:
@@ -1859,8 +1850,8 @@ _SWIFT_FUNCTION_PARAMETER_NAME_RE = re.compile(
 def _swift_without_function_type_names(text: str, *, declaration: bool = False) -> str:
     """``text`` (a type, or a signature when ``declaration``) with each
     function type's parameter names left out: ``(_ x: Int) -> Void`` reads
-    ``(Int) -> Void``, at any depth (stable-id v17;
-    :func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`).
+    ``(Int) -> Void``, at any depth
+    (:func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`).
 
     A Swift function type cannot carry argument labels (``_`` is required
     before a name), so these names are documentation; a declaration's own
@@ -1875,10 +1866,10 @@ def _swift_without_function_type_names(text: str, *, declaration: bool = False) 
         text, _SWIFT_FUNCTION_ARROW_RE, _SWIFT_FUNCTION_PARAMETER_NAME_RE, declaration=declaration)
 
 
-#: WI-zagon part 2 (owner decision C5, 2026-11-29): the standard library's
-#: generic types that Swift also writes as sugar, and the sugar each folds to
-#: from its type arguments; ``None`` for an argument count the sugar has no
-#: spelling for. The sugar is canonical: only the rarer long form moves.
+#: The standard library's generic types that Swift also writes as sugar, and
+#: the sugar each folds to from its type arguments; ``None`` for an argument
+#: count the sugar has no spelling for. The sugar is canonical, so folding
+#: changes the hashed text of the rarer long form only. (history: WI-zagon)
 _SWIFT_SUGAR: dict[str, Callable[[list[str]], Optional[str]]] = {
     "Array": lambda args: f"[{args[0]}]" if len(args) == 1 else None,
     "Dictionary": lambda args: f"[{args[0]}: {args[1]}]" if len(args) == 2 else None,
@@ -1921,10 +1912,9 @@ def _swift_sugared(text: str) -> str:
     """``text`` (a type, or a signature) with every standard-library long
     form written as its sugar, at any depth: ``Array<Int>`` -> ``[Int]``,
     ``Optional<Int>`` -> ``Int?``, ``Dictionary<String, [Int]>`` ->
-    ``[String: [Int]]`` (WI-zagon part 2, owner decision C5).
+    ``[String: [Int]]`` (history: WI-zagon).
 
-    The two spellings name one type and hashed apart until scheme v21. Run
-    after :func:`canonical_type_names`, so ``Swift.Optional<Int>`` is folded
+    The two spellings name one type, so they hash alike. Run after :func:`canonical_type_names`, so ``Swift.Optional<Int>`` is folded
     too. A long form whose name the file declares (its own ``Optional``)
     or that has an argument count no sugar spells is kept, its arguments
     still folded.
@@ -1963,20 +1953,19 @@ def _swift_normalize_type(raw_type: str, type_params: list[str] | None) -> str:
     """One type of a Swift signature, normalized for the typed stable_id.
 
     Every type is hashed AS WRITTEN, its qualifier included: ``Feature.State``
-    and ``Other.State`` hash apart (WI-ririg owner ruling: the hash is
-    spelling-dependent), except the standard library's module qualifier in an
-    analyzed file (``Swift.Int`` is ``Int``, WI-juzom). Until the
-    WI-ririg commit the head of a qualified type was cut to its last segment
-    (``strip_fqn_prefix``), so two overloads on two same-named nested types
-    tied; v15 also cut a metatype ``Int.Type`` to ``Type``. A name the file
+    and ``Other.State`` hash apart (the hash is spelling-dependent), except
+    the standard library's module qualifier in an analyzed file
+    (``Swift.Int`` is ``Int``). Cutting a qualified type to its last segment
+    (``strip_fqn_prefix``) would make two overloads on two same-named nested
+    types tie, and read a metatype ``Int.Type`` as ``Type``. A name the file
     imports by kind (``import struct Foundation.URL``) is written as the path it
     names (:func:`_swift_type_names`). Declared type parameters are written as
     their position. The decorations around the
     core -- prefixes matched by ``_SWIFT_TYPE_PREFIX_RE``, a variadic's
     ``...``, and the members of a top-level ``A & B`` -- are taken off and
-    written back with single spaces (``A&B`` -> ``A & B``), as they were when
-    the strip needed them out of its way, so an unqualified type hashes the
-    text it hashed.
+    written back with single spaces (``A&B`` -> ``A & B``), so the hashed
+    text does not depend on how they are spaced. (history: WI-ririg,
+    WI-juzom)
     """
     from hypergumbo_core.analyze.base import normalize_generic_params
 
@@ -2027,8 +2016,7 @@ def normalize_swift_signature(
     :func:`~hypergumbo_core.analyze.base.labelled_parameter`:
     ``(from: Int) -> Int`` -> ``(from:Int)Int``, ``(_: Int)`` -> ``(Int)``.
     A call names its callee by these labels, so ``f(from:)`` and ``f(to:)``
-    are two functions; until scheme v17 both hashed ``(Int)Int`` and tied. A
-    function or an ``init`` passes it; a subscript does not (its word is the
+    are two functions, not one ``(Int)Int``. A function or an ``init`` passes it; a subscript does not (its word is the
     internal name unless a second one is written, and the subscript's name
     carries its labels, :func:`_subscript_name`), nor does an operator (an
     operator's parameters take no labels).
@@ -2120,9 +2108,8 @@ def _swift_member_decorators(node: "tree_sitter.Node") -> str:
     x`` beside ``var x`` (stored or computed), a ``static subscript`` beside a
     ``subscript``, and a protocol may require both; and ``prefix func -(v:
     V)`` beside ``postfix func -(v: V)``. Each pair is two members with one
-    name and one signature, and until scheme v17 each pair tied (split only
-    by occurrence order). An instance member hashes ``""`` as it did, so its
-    id does not move. Read from the node, not :func:`_extract_modifiers_swift`:
+    name and one signature, which only this slot tells apart. An instance
+    member hashes ``""``. Read from the node, not :func:`_extract_modifiers_swift`:
     a bare ``class func f()`` parses its ``class`` OUTSIDE ``modifiers``
     (``final class func`` inside), and ``prefix`` / ``postfix`` are not
     modifiers the symbol lists.
@@ -2160,10 +2147,10 @@ def _extract_symbols_from_file(
     reads the file's declared type names from ``_SWIFT_DECLARED_TYPES``).
 
     ``module``: the module the file is compiled into (:class:`_SwiftModules`),
-    written in front of every symbol's ``qualified_name`` (ADR-0064, batch 5d:
+    written in front of every symbol's ``qualified_name`` (ADR-0064:
     ``App.Outer.Inner.go``). It is in no stable id and no symbol id (both hash
-    ``Symbol.name`` and :func:`_swift_scope`), so it moves neither; ``""``, the
-    unnamed module, adds nothing.
+    ``Symbol.name`` and :func:`_swift_scope`), so it changes neither; ``""``,
+    the unnamed module, adds nothing.
     """
     names = _swift_type_names(tree, source)
     declared = _SWIFT_DECLARED_TYPES.set(names.declared)
@@ -4913,10 +4900,10 @@ def _swift_parse_bytes(source: bytes) -> bytes:
     an identifier character spelled ``_`` (WI-jujog).
 
     tree-sitter-swift accepts ``$`` only at the start of an identifier
-    (``$0``, ``$binding``), so ``func _$isIdentityEqual`` parsed as ``_`` and
-    an ERROR node: the function was named ``_``, ``struct A$B`` was ``A``,
-    ``var _$reg`` was a wildcard pattern and emitted nothing, and a call
-    ``_$m()`` called ``_``. Spelled ``_``, the grammar reads one identifier;
+    (``$0``, ``$binding``), so parsed as written ``func _$isIdentityEqual``
+    reads as ``_`` and an ERROR node: the function would be named ``_``,
+    ``struct A$B`` would be ``A``, ``var _$reg`` would be a wildcard pattern
+    emitting nothing, and a call ``_$m()`` would call ``_``. Spelled ``_``, the grammar reads one identifier;
     the substitution is one byte for one, so every span is unchanged, and
     the analyzer reads every name from the real bytes (``_$isIdentityEqual``).
     A ``$`` in a string or a comment changes nothing the analyzer reads: the

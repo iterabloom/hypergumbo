@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The cycle log: how long a change takes to reach dev, kept append-only.
 
-WHY THIS EXISTS. Work that made local tests and CI faster has been seen to
-help and then fade. The owner asked (2026-11-30) for numbers that match the
-experience of the cycle, collected continuously, so that a drop is seen as a
-number rather than a feeling. It collects; it does not diagnose. The report
+WHY THIS EXISTS. A speedup to local tests or CI can help and then fade
+unnoticed. This log keeps numbers that match the experience of the cycle,
+collected continuously, so that a drop is seen as a number rather than a
+feeling. It collects; it does not diagnose. The report
 marks a change against the recent past and says nothing about its cause.
 
 THE LOG. ``~/hypergumbo_lab_notebook/cycle_log.jsonl`` (``HG_CYCLE_LOG``),
-one JSON object per line, appended and never rewritten. Two kinds of row:
+one JSON object per line, appended and never rewritten. Three kinds of row:
 
 * ``"row": "merge"``, one per PR the auto-pr ledger
   (``.git/AUTOPR_HISTORY.jsonl``, INV-rahib) recorded as merged:
@@ -27,8 +27,8 @@ one JSON object per line, appended and never rewritten. Two kinds of row:
     ``local_test_seconds``: the local ``smart-test`` runs in the window
     since the previous merge (``run_records.jsonl``). A test that ran in
     three runs counts three times. Seconds are summed over the runs that
-    stored a duration (``local_runs_timed`` of them; none did before
-    2026-11-30).
+    stored a duration (``local_runs_timed`` of them; older run records
+    store none).
   - ``lines_added``, ``lines_deleted``, ``files_changed``: the PR's diff;
     ``manifest_lines`` is the part of it in ``.ci/affected-tests.txt``,
     which every PR regenerates.
@@ -44,8 +44,8 @@ one JSON object per line, appended and never rewritten. Two kinds of row:
 THE WINDOW IS TIME, NOT THE BRANCH. A merge's local runs are the runs that
 ended after the previous merge and by this one. The work is one thing at a
 time (AGENTS.md), so the window is the PR's; the auto-pr ledger does not
-name the PR's branch, so nothing finer is available for the history. Runs
-now store their branch (``branch``) for a finer cut later.
+name the PR's branch, so nothing finer is available for the history. Run
+rows store their branch (``branch``), which a finer cut can use.
 
 A PR'S COMMITS are found by walking dev's first-parent history back from the
 merged commit, stopping at the previous merged commit, at a ``tracker:``

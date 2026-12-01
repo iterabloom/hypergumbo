@@ -224,10 +224,11 @@ def _host_language(pattern: PhoenixPattern) -> str:
     """The language of the file a site was found in: its stand-in's
     ``discovery_language`` and id language slot (ADR-0031, ADR-0034).
 
-    The taxonomy's, not the tree-sitter grammar table's, which has no ``.ex``
-    entry: every stand-in had ``discovery_language=None`` (the cross_field
-    Class B canary) and an id slot reading ``phoenix``. The files are the
-    ``*.ex`` / ``*.exs`` :func:`_find_elixir_files` finds, all ``elixir``.
+    The taxonomy's, not the tree-sitter grammar table's: that table has no
+    ``.ex`` entry, so reading it would give every stand-in
+    ``discovery_language=None`` (the cross_field Class B canary) and an id
+    slot reading ``phoenix``. The files are the ``*.ex`` / ``*.exs``
+    :func:`_find_elixir_files` finds, all ``elixir``.
     """
     language = get_language(Path(pattern.file_path))
     assert language is not None  # *.ex / *.exs only
@@ -300,14 +301,14 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
     created_symbol_ids: set[str] = set()
 
     def _make_symbol_id(pattern: PhoenixPattern, event: str) -> NodeId:
-        # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. The id used
-        # to end in the EVENT (``phoenix:<file>:<l>-<l>:send:<event>``), so
-        # its kind slot held an event name, and an event with a colon
-        # (``user:joined``) shifted every slot. As in linkers/ipc.py, the
-        # name slot is the Symbol's name, ``phoenix:<type>:<event>``, which
-        # carries the role; the factory sanitizes it (ADR-0036 Ruling 1).
+        # ADR-0036 Ruling 2: the kind slot is the Symbol's kind. Ending the
+        # id in the EVENT (``...:send:<event>``) would put an event name in
+        # the kind slot, and an event with a colon (``user:joined``) would
+        # shift every slot. As in linkers/ipc.py, the name slot is the
+        # Symbol's name, ``phoenix:<type>:<event>``, which carries the role;
+        # the factory sanitizes it (ADR-0036 Ruling 1).
         # ADR-0034: the language slot is the stand-in's discovery language
-        # (``elixir``); it read ``phoenix``, which is no language.
+        # (``elixir``), never ``phoenix``, which is no language.
         return make_symbol_id(
             _host_language(pattern), pattern.file_path, pattern.line, pattern.line,
             f"phoenix:{pattern.type}:{event}", "function",
@@ -327,8 +328,7 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
             # event. The protocol identity belongs in protocol_origin, not
             # language (hence language=None rather than a literal
             # "elixir"); discovery_language records the actual host file's
-            # language (typically elixir, but Phoenix could surface from a
-            # non-elixir consumer in future bindings).
+            # language (``elixir``: only *.ex / *.exs files are scanned).
             symbols.append(Symbol(
                 id=sym_id,
                 name=f"phoenix:{pattern.type}:{event}",

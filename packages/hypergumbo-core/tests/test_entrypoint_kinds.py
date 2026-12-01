@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The entrypoint-kind axis: one registry declares each kind's role (ADR-0063).
 
-Audit 0027 found five readers of ``EntrypointKind`` each holding a
-hand-written set of kinds, and the sets disagreeing. The registry
+Readers of ``EntrypointKind`` that each hold a hand-written set of kinds
+disagree (history: audit 0027). The registry
 (``hypergumbo_core.entrypoint_kinds``) gives every kind one role and every
 reader computes its set from roles. These tests are the axis's property test:
 
 * registry invariants: every kind has exactly one role, every role has a kind;
-* the owner's rulings of 2026-11-21, pinned one by one with the ruling's text
+* the owner's rulings (audit 0027), pinned one by one with the ruling's text
   in the failure message, so an edit to the registry that breaks a ruling
   says which (among them the sketch headings: each kind declares its own, and
-  the four request headings the sketch showed before the registry stay);
+  the four request headings keep the kinds they hold, ``DEV_HEADINGS``);
 * every derived set equals its role query, and each reader behaves by role;
 * the drift check finds a hand-written group of kinds anywhere outside the
-  registry (and found all five on the tree before the registry);
+  registry (including the five sets the registry replaced, ``_BEFORE``);
 * the keep-with-a-trigger watcher: a single-kind branch on a kind audit 0027
   kept under a trigger is either listed with its reason or fails;
 * a framework-, platform-, language- or mechanism-named kind records why the
@@ -159,7 +159,7 @@ def test_ruled_roles_are_marked_ruled_and_go_handler_is_not_ruled() -> None:
         EntrypointKind.HOSTED_APPLICATION,
     }, RULING
     go = K._SPEC_BY_KIND[EntrypointKind.GO_HANDLER]
-    # go_handler is unruled (WI-hamiz): it keeps the role its behaviour implied.
+    # go_handler is unruled (WI-hamiz): it keeps the role its behaviour implies.
     assert go.ruling == K.NOT_RULED and go.role == ROLE_REQUEST_INGRESS
 
 
@@ -171,8 +171,9 @@ def test_program_start_kinds_is_the_role_query() -> None:
 
 
 def test_request_ingress_kinds_is_the_role_query_and_unchanged() -> None:
-    """The ingress set is the role query, and holds the seven kinds it held
-    before the registry (taint seeds and verify-claims read it)."""
+    """The ingress set is the role query, and holds exactly these seven
+    kinds: taint seeds and verify-claims read it, so a change to it changes
+    what they seed and withhold."""
     assert REQUEST_INGRESS_KINDS == {k.value for k in kinds_with_role(ROLE_REQUEST_INGRESS)}
     assert REQUEST_INGRESS_KINDS == {
         "http_route", "go_handler", "graphql_server", "controller",
@@ -215,12 +216,10 @@ RULING_HEADINGS = (
     "get a heading of their own. The registry stores a heading per kind.' The roles "
     "are accepted as proposed; only the sketch's headings change.")
 
-#: The headings the sketch showed before the registry (dev's hand-written
-#: groups at c54c3f52a), each with the kinds it held that still exist, in
-#: the section's order. "Mobile" is the one heading renamed ("Hosted
-#: Applications"), which the owner did not object to. electron_preload, under
-#: "CLI & Scripts" there, is a hosted application and left it (agent 2's
-#: proposal, accepted).
+#: The headings the ruling keeps, each with the kinds it holds, in the
+#: section's order (history: dev's hand-written groups at c54c3f52a, where
+#: "Hosted Applications" was "Mobile"). electron_preload is a hosted
+#: application, not under "CLI & Scripts".
 DEV_HEADINGS: tuple[tuple[str, frozenset[str]], ...] = (
     ("CLI & Scripts", frozenset({"cli_command", "main_function", "main_guard",
                                  "electron_main"})),
@@ -240,7 +239,7 @@ _FOUR = ("HTTP Routes", "Controllers", "GraphQL", "WebSocket Handlers")
 
 @pytest.mark.parametrize("heading", _FOUR)
 def test_ruling_the_four_request_headings_stay_with_the_kinds_they_held(heading: str) -> None:
-    """Exactly the kinds dev showed there: no kind joins or leaves them."""
+    """Exactly the kinds ``DEV_HEADINGS`` lists there: no kind joins or leaves them."""
     groups = dict(_ENTRYPOINT_GROUPS)
     assert heading in groups, RULING_HEADINGS
     assert groups[heading] == dict(DEV_HEADINGS)[heading], RULING_HEADINGS
@@ -259,7 +258,7 @@ def test_ruling_dev_headings_keep_their_order() -> None:
 
 def test_ruling_no_heading_merges_the_request_kinds() -> None:
     """One heading for the whole request-ingress role ("Request Handlers")
-    is what the owner declined."""
+    is ruled out."""
     assert "Request Handlers" not in ENTRY_POINT_HEADINGS, RULING_HEADINGS
     assert len(role_headings(ROLE_REQUEST_INGRESS)) == 5, RULING_HEADINGS
 
@@ -296,8 +295,8 @@ def _calls(src: Symbol, dsts: list[Symbol]) -> list[Edge]:
 
 
 def test_electron_main_ranks_with_the_program_starts() -> None:
-    """Before the registry ``electron_main`` was a program start to the sketch
-    alone; among equal scores it now precedes a route like a main does."""
+    """``electron_main`` is a program start to the ranking too: among equal
+    scores it precedes a route like a main does."""
     helpers = [_sym(f"h{i}", "m/util.js", language="javascript", line=100 + i)
                for i in range(12)]
     app = _sym("main.js", "z/main.js", kind="file", language="javascript",
@@ -328,7 +327,7 @@ def test_electron_main_ranks_with_the_program_starts() -> None:
     ({"concept": "npm_bin", "framework": "config-conventions"}, "CLI & Scripts"),
 ])
 def test_sketch_files_each_kind_under_its_heading(concept: dict, heading: str) -> None:
-    """Four of these fell through to "Other" before the registry."""
+    """Each kind shows under its own heading; none falls through to "Other"."""
     sym = _sym("thing", "app/thing.py", concepts=[concept])
     eps = detect_entrypoint_candidates([sym], [])
     out = _format_entrypoints(eps, [sym], Path("/repo"))
@@ -338,8 +337,7 @@ def test_sketch_files_each_kind_under_its_heading(concept: dict, heading: str) -
 
 def test_a_guard_only_script_demotes_its_languages_exports() -> None:
     """``main_guard`` is a program start, so a production guard-only script
-    says the language hosts a program, as a ``main()`` does (and as the guard
-    did before WI-tuvun split it from ``main_function``)."""
+    says the language hosts a program, as a ``main()`` does."""
     export = _sym("api", "pkg/api.py", concepts=[{"concept": "library_export"}])
     guard = _sym("run.py", "pkg/run.py", kind="file", concepts=[{"concept": "main_guard"}])
     alone = {ep.symbol_id: ep for ep in detect_entrypoint_candidates([export], [])}
@@ -621,10 +619,10 @@ def test_every_kind_has_a_live_producer() -> None:
 
 
 def test_the_concepts_the_detector_reads_and_nothing_emits() -> None:
-    """Every concept an entry arm reads has a producer. ``liveview`` had
-    none from the deletion of the phoenix.yaml ``use`` rows on the decorator
-    key (audit 0027, WI-jilik) until the ``adopts:`` row (WI-movur). Concept
-    names no detector reads, the other direction, are WI-rafop."""
+    """Every concept an entry arm reads has a producer: a row that cannot
+    fire (a ``decorator:``-keyed row in a language whose analyzer writes no
+    decorators) does not count (history: ``liveview``, WI-jilik, WI-movur).
+    Concept names no detector reads, the other direction, are WI-rafop."""
     assert _producerless_kinds()[1] == set()
 
 
@@ -703,8 +701,7 @@ def _ranked(sid: str, kind: EntrypointKind, rank: float) -> Entrypoint:
 
 
 def test_a_heading_shows_every_kind_it_holds() -> None:
-    """HTTP Routes holds two kinds (routes and Go handlers, as it did before
-    the registry). A Go handler ranked below ten routes still gets a line
+    """HTTP Routes holds two kinds (routes and Go handlers). A Go handler ranked below ten routes still gets a line
     when the share is three: cut by rank alone, the share would hold three
     routes and the section would not say the repository has a handler."""
     syms = [_sym(f"r{i}", f"app/r{i}.go", language="go") for i in range(10)]
@@ -719,8 +716,8 @@ def test_a_heading_shows_every_kind_it_holds() -> None:
 
 def test_a_cut_that_shows_every_kind_is_the_plain_cut() -> None:
     """Where the plain cut (by rank, ties dealt one per file) already shows
-    each kind of the heading, it is kept as it is: the lines are the ones
-    the sketch chose before the every-kind rule. Here the tied share of two
+    each kind of the heading, it is kept as it is: the every-kind rule does
+    not change it. Here the tied share of two
     is dealt to a.go's route and b.go's handler; reserving each kind's FIRST
     entry would show a.go's handler instead."""
     syms = [_sym("r", "app/a.go", language="go", line=1),
@@ -752,8 +749,8 @@ def test_the_rule_deals_the_rest_around_the_lines_it_reserved() -> None:
 
 
 def test_a_controller_under_many_routes_keeps_its_own_heading() -> None:
-    """thc's case (one controller under 182 routes): the controller has a
-    heading of its own again, and so a share of its own."""
+    """One controller under many routes: the controller has a heading of
+    its own, and so a share of its own."""
     syms = [_sym(f"r{i}", f"app/r{i}.py") for i in range(10)] + [_sym("C", "app/c.py")]
     eps = [_ranked(s.id, EntrypointKind.HTTP_ROUTE, 1.0) for s in syms[:10]]
     eps.append(_ranked(syms[10].id, EntrypointKind.CONTROLLER, 0.5))
@@ -813,8 +810,8 @@ def test_ruling_hosted_application_ranks_with_routes_not_with_program_starts() -
     assert EntrypointKind.HOSTED_APPLICATION not in PROGRAM_START_KINDS, RULING_HOSTED
     # Never request ingress: an application object receives no request itself.
     assert "hosted_application" not in REQUEST_INGRESS_KINDS, RULING_HOSTED
-    # Still says its language hosts an application (the export demotion), as
-    # it did while it was filed under main_function.
+    # Still says its language hosts an application (the export demotion),
+    # as a program start does.
     assert EntrypointKind.HOSTED_APPLICATION in APPLICATION_KINDS, RULING_HOSTED
 
 
@@ -839,7 +836,8 @@ def test_ruling_an_application_object_is_a_hosted_application(
 ) -> None:
     """The kind says what the entry is; the framework stays where the
     analyzer put it, on the symbol's concept (``meta.concepts``), and in the
-    label. Confidence and evidence are what they were under main_function."""
+    label. Confidence and evidence are the framework-pattern ones (0.90,
+    ``framework_pattern``)."""
     concept = {"concept": "application", "framework": framework}
     app = _sym("app", "srv/app.py", kind=symbol_kind, concepts=[concept])
     (ep,) = detect_entrypoint_candidates([app], [])
@@ -857,16 +855,16 @@ def test_ruling_an_application_object_is_a_hosted_application(
 def test_ruling_the_other_application_rows_keep_or_take_their_kind(
     concept: dict, kind: EntrypointKind,
 ) -> None:
-    """The 7 program starts by construction now carry the ``entrypoint``
-    concept (still main_function); the 2 ParsableCommand rows carry
-    ``command`` (cli_command)."""
+    """The 7 program starts by construction carry the ``entrypoint``
+    concept (main_function); the 2 ParsableCommand rows carry ``command``
+    (cli_command)."""
     sym = _sym("Main", "src/Main.scala", kind="object", language="scala", concepts=[concept])
     (ep,) = detect_entrypoint_candidates([sym], [])
     assert ep.kind is kind, RULING_HOSTED
 
 
 # The 33 rows audit 0027 read as the ``application`` concept, by file and
-# matcher, and the destination the ruling gives each. ``application`` now
+# matcher, and the destination the ruling gives each. ``application``
 # means a server-hosted application object; ``entrypoint`` a framework's
 # program start; ``command`` a CLI command; ``None`` the row is gone.
 _APPLICATION_ROWS: tuple[tuple[str, str, str, str | None], ...] = (
@@ -901,9 +899,8 @@ _APPLICATION_ROWS: tuple[tuple[str, str, str, str | None], ...] = (
     ("scotty.yaml", "usage", "^scottyT$", None),
     ("scotty.yaml", "usage", "^scottyOpts$", None),
     ("yesod.yaml", "usage", "^(warp|warpEnv|warpDebug|warpTLS|toWaiApp|toWaiAppPlain)$", None),
-    # 2 ParsableCommand types -> cli_command. The rows were in swiftui.yaml
-    # when ruled; they are swift-argument-parser's and moved to its own file
-    # (2026-11-22). The ruled destination is unchanged.
+    # 2 ParsableCommand types -> cli_command. They are swift-argument-parser's
+    # rows, in its own file (the ruling places them in swiftui.yaml).
     ("swift-argument-parser.yaml", "base_class", "^ParsableCommand$", "command"),
     ("swift-argument-parser.yaml", "base_class", "^AsyncParsableCommand$", "command"),
     # 3 Yesod Template Haskell dispatch generators -> not entries
@@ -984,9 +981,9 @@ def _kinds_by_name(nodes: list[Symbol]) -> dict[str, str]:
 
 
 def test_ruling_the_dedup_keeps_application_objects_beside_a_main() -> None:
-    """audit 0027 B, ``probe3/server.py``: a Tornado ``Application`` and a
-    Flask ``app`` in a file with ``def main()`` and a guard were silently
-    dropped. Only the guard goes."""
+    """A Tornado ``Application`` and a Flask ``app`` in a file with ``def
+    main()`` and a guard are kept; only the guard goes (history: audit 0027
+    B)."""
     main = _sym("main", "server.py", line=23, concepts=[{"concept": "main_function"}])
     guard = _sym("server.py", "server.py", kind="file", concepts=[{"concept": "main_guard"}])
     cls = _sym("Application", "server.py", kind="class", line=8,
@@ -1006,9 +1003,8 @@ def test_ruling_the_dedup_keeps_application_objects_beside_a_main() -> None:
 def test_ruling_the_dedup_never_drops_a_program_start_that_is_not_the_guard(
     concept: dict,
 ) -> None:
-    """The dedup used to keep, per file, only the program starts on a
-    function. A program start on any other symbol in a file with a function
-    main is a second start, not the guard's double."""
+    """A program start on any symbol other than the guard, in a file with a
+    function main, is a second start, not the guard's double."""
     main = _sym("main", "tool.py", line=20, concepts=[{"concept": "main_function"}])
     guard = _sym("tool.py", "tool.py", kind="file", concepts=[{"concept": "main_guard"}])
     other = _sym("Other", "tool.py", kind="class", line=5, concepts=[concept])

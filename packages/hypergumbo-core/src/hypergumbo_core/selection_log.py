@@ -1,20 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Durable evidence log for the coverage-selection shadow phase.
 
-WHY THIS EXISTS AS A SEPARATE THING. The shadow shipped writing a single JSON
-file that every run overwrote. The phase was designed to accrue evidence for
-free from ordinary work, and as built it accrued nothing: each observation
-destroyed the last, so the exit criterion could never be evaluated no matter
-how long it ran.
+WHY A LOG AND NOT A FILE. The shadow phase accrues evidence for free from
+ordinary work, and its exit criterion is judged over many runs. A single file
+that every run overwrites keeps only the last observation, so the criterion
+could never be evaluated no matter how long the phase ran.
 
 The evidence is a FORWARD-ONLY TIME SERIES. An observation depends on what a
 particular commit changed, what the index knew at that moment, and what failed.
 None of that is reconstructable afterwards, so every run without a log is a
-permanently lost data point — which is why this is append-only and why it was
-worth interrupting the phase order to build.
+permanently lost data point — which is why this is append-only.
 
-THE CRITERION IS NOT A COUNT OF MISSES. A run can miss 87 files and lose
-nothing, because none of them failed; that is the normal case. The only
+THE CRITERION IS NOT A COUNT OF MISSES. A run can miss dozens of files and
+lose nothing, because none of them failed; that is the normal case. The only
 disqualifying result is a test that ran, FAILED, and sits in a file coverage
 would not have selected. Counting raw misses would reject the selector on its
 first ordinary green run.
@@ -45,10 +43,9 @@ against a stored graph is a test file the fresh walk names, the stored
 graph's selection lacks, and the change did not itself edit: smart-test
 always runs an edited test file, so a new or edited one that an older graph
 cannot know is not a loss. A run with no stored graph to compare is stored
-with the reason and counts for nothing. Rows written before 2026-11-17
-compared a walk of an older SURVEY seeded with the change's source files
-only; their ``graph`` holds a ``survey`` path where later rows hold an
-``id``.
+with the reason and counts for nothing. A row whose ``graph`` holds a
+``survey`` path rather than an ``id`` is of an earlier kind: it compared a
+walk of an older SURVEY seeded with the change's source files only.
 
 THE RUN RECORDS are what a selector that does not exist yet will be judged
 on. The shadow log above stores only the misses of ONE selector, so a new
@@ -392,8 +389,8 @@ def append_run_record(
     ``branch`` is the branch checked out (``None`` on a detached HEAD);
     ``wall_s`` is the run's wall seconds up to the end of its tests and
     ``tests_s`` the tests' part of it, as ``smart-test`` timed them. Both are
-    ``None`` when not given: rows written before 2026-11-30 lack the three
-    keys, and the cycle log (``cycle_log.py``) reads either as "not measured".
+    ``None`` when not given; older rows lack the three keys, and the cycle
+    log (``cycle_log.py``) reads either as "not measured".
     """
     _append(log_path, {
         "at": at,
@@ -413,16 +410,15 @@ def append_run_record(
     })
 
 
-#: Owner ruling, 2026-11-17: the by-statement selector may select once this
+#: The by-statement selector's bar, set by the owner: it may select once this
 #: many runs had a failed test it could have left out, and it left none out.
 STATEMENT_BAR = 30
 
 #: The selector's own code, and the code that writes a row about it. A run
 #: whose change touches one of these was answered by a selector other than
 #: the merged one (a half-written one, or a mutation control of this very
-#: code), so its row is no evidence about the merged one. The first row ever
-#: to show a failed test left out was such a row: written two minutes before
-#: the commit that defined the field, by a formula that commit does not have.
+#: code), so its row is no evidence about the merged one, even when it shows
+#: a failed test left out.
 SELECTOR_FILES = frozenset({
     "packages/hypergumbo-core/src/hypergumbo_core/statement_select.py",
     "packages/hypergumbo-core/src/hypergumbo_core/statement_diff.py",
@@ -451,9 +447,7 @@ class StatementBar:
     #: The informative runs in which the selector also LEFT TESTS OUT (it
     #: selected fewer tests than reached the changed functions). Only these
     #: test it: where it selects every test that reached the function there is
-    #: nothing it could have missed. In the first planted-fault campaign 25
-    #: runs were informative and 9 of them were of this kind. THE BAR IS
-    #: COUNTED ON THESE.
+    #: nothing it could have missed. THE BAR IS COUNTED ON THESE.
     left_out: Mapping[str, int]
     #: ``(when, run kind, head, the failed tests left out)`` for every row in
     #: which the selector left out a failed test that reached a changed function.
@@ -465,7 +459,7 @@ class StatementBar:
     @property
     def verdict(self) -> str:
         """``missed`` / ``not met`` / ``met``. One miss is not offset by any
-        number of clean runs (owner ruling: it stays off and is filed)."""
+        number of clean runs: the selector stays off and the miss is filed."""
         if self.misses:
             return "missed"
         if sum(self.left_out.values()) < STATEMENT_BAR:
@@ -501,17 +495,16 @@ def evaluate_statement_bar(records: Iterable[Mapping[str, object]]) -> Statement
     WHAT THIS COUNT CANNOT SEE. A failed test the index does not pair with
     the changed function at all is not in ``failed_not_selected``: work done
     once and shared (a memoised function, a module-scoped fixture, a
-    subprocess) leaves most of its dependents unpaired, and a planted-fault
-    campaign found 13 such failing tests in 3 of 93 runs while this count
-    read "met". A clean count here is necessary for selecting test by test,
-    and it is not sufficient.
+    subprocess) leaves most of its dependents unpaired, so such tests can
+    fail while this count reads "met". A clean count here is necessary for
+    selecting test by test, and it is not sufficient.
 
-    A row written before the selector recorded which tests it had narrowed
-    (no ``failed_reaching_a_narrowed_block``) cannot be informative: it does
-    not say whether the selector narrowed anything. It can still be a miss,
-    and a miss in any row counts, except a row whose change was to the
-    selector's own code (:data:`SELECTOR_FILES`): that row was not written by
-    the selector being judged.
+    A row with no ``failed_reaching_a_narrowed_block`` (one written before
+    the selector recorded which tests it had narrowed) cannot be
+    informative: it does not say whether the selector narrowed anything. It
+    can still be a miss, and a miss in any row counts, except a row whose
+    change was to the selector's own code (:data:`SELECTOR_FILES`): that row
+    was not written by the selector being judged.
 
     A FAILED TEST WHOSE OWN FILE THE CHANGE EDITS IS SET ASIDE, in both
     counts. The row's ``failed_not_selected`` is the selector's answer alone.
@@ -521,9 +514,8 @@ def evaluate_statement_bar(records: Iterable[Mapping[str, object]]) -> Statement
     the test could not have been left out of a run, and its failure says
     nothing about the selector either way (a test edited to assert new
     behaviour fails until the source follows, whatever statements the old
-    test ran). The one row that ever read ``missed`` on this repository's
-    records (2026-11-19) was that. ``edited`` counts what was set aside, and
-    the summary prints it, so the exclusion is never silent.
+    test ran). ``edited`` counts what was set aside, and the summary prints
+    it, so the exclusion is never silent.
     """
     rows = list(records)
     uncounted: dict[str, int] = {}

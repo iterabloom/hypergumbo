@@ -476,11 +476,12 @@ class TestLuaFFILinkerEdgeCases:
         self, tmp_path: Path, caller_language: str,
     ) -> None:
         """A call its own analyzer left unresolved is not a Lua FFI call
-        (WI-patin; ADR-0064). zstd holds no Lua: 448 C calls, 86 C++, 30
-        Python and one shell command (``split``) were bound there to a
-        same-named C or C++ function and labelled an FFI bridge; once c.py
-        refused a name several files define, 481 more were bound right
-        back, lowest id first."""
+        (ADR-0064): only a Lua caller's unresolved call is this linker's.
+        Reading every language's would bind C, C++, Python and shell calls
+        to a same-named C or C++ function and label them an FFI bridge, even
+        in a repository that holds no Lua, and would re-bind, lowest id
+        first, a name the C analyzer refused because several files define
+        it. (history: WI-patin)"""
         from hypergumbo_core.linkers.lua_ffi import link_lua_ffi
 
         caller = f"{caller_language}:tool.x:1-9:run:function"
@@ -799,7 +800,7 @@ class TestLuaFFILinkerRegistry:
 
 
 # ---------------------------------------------------------------------------
-# INV-zuhub property tests: lua_ffi cross-file collision fallback (WI-ruzin PR1)
+# INV-zuhub property tests: lua_ffi cross-file collision fallback (history: WI-ruzin)
 # ---------------------------------------------------------------------------
 
 

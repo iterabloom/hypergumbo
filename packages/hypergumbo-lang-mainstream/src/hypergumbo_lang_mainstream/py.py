@@ -260,19 +260,18 @@ ID Schemes
   ``containing_stable_id`` (ADR-0035 §1). Functions and methods use the typed tier
   (``make_typed_stable_id``: kind, normalized signature, visibility, decorators,
   ``name``, ``qualified_name``, plus an ``:async`` marker for an ``async def``);
-  since scheme v21 the hashed signature text is never cut, so every ``def``
-  normalizes. The untyped formula (``_compute_stable_id``: kind, param count, arity
-  flags, decorators, ``name``, ``qualified_name``, ``occurrence_index`` and the
+  the hashed signature text is never cut, so every ``def`` normalizes. The
+  untyped formula (``_compute_stable_id``: kind, param count, arity flags,
+  decorators, ``name``, ``qualified_name``, ``occurrence_index`` and the
   same ``:async`` marker) is the one a class takes; for a ``def`` it is only a
   defensive fallback. The tier of a ``def`` is chosen in one place,
   ``python_callable_stable_id``, which ``jupyter.py`` also calls for a notebook's
   functions. The ``qualified_name`` hashed is the chain of enclosing classes and
   functions, each ``def`` labelled by its name, hashed signature, decorators and
   ``async`` (``python_scope_labels``), so the locals of a ``@property`` getter and its
-  setter, or of two redefinitions of ``def f``, do not tie (they did until
-  scheme v19, WI-finam). Since scheme v21 the chain also has each branch arm
-  between two scopes, by its keyword (``if`` / ``else`` / ``try`` / ``except`` /
-  ``finally``; ``python_scope_labels(..., arms=True)``), so the two ``def f`` of a
+  setter, or of two redefinitions of ``def f``, do not tie (history: WI-finam).
+  The chain also has each branch arm between two scopes, by its keyword
+  (``if`` / ``else`` / ``try`` / ``except`` / ``finally``; ``python_scope_labels(..., arms=True)``), so the two ``def f`` of a
   ``try`` / ``except`` do not tie either; two arms of one keyword in one scope
   still do. A method hashes its class's name, the arms between the class and the
   ``def``, and its own name (``python_method_stable_id``); the rest of the chain
@@ -333,7 +332,7 @@ Why This Design
 - Import resolution handles both absolute and relative imports
 - Rich metadata feeds YAML-driven framework pattern enrichment (ADR-3aaa)
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES (WI-palus). Every type a typed
 stable id hashes is written through the file's ``from ... import`` and ``import ... as`` bindings
 (``python_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
@@ -1385,7 +1384,7 @@ def _extract_decorator_info(dec: ast.expr) -> dict[str, object]:
     # The name is the decorator's whole head (the callee of a call), written
     # with its holes filled: ``@a().b`` is ``a().b``, not its tail ``.b``,
     # and ``@registry[0]`` is ``registry[0]`` (WI-bosor). A plain or dotted
-    # name is written as before. Not a stable-id input: the id hashes
+    # name is written as it reads. Not a stable-id input: the id hashes
     # ``_extract_py_decorator_names``.
     head = dec.func if isinstance(dec, ast.Call) else dec
     name = _format_annotation(head, fill_holes=True)
@@ -1410,11 +1409,10 @@ def _base_class_names(bases: list[ast.expr]) -> list[str]:
 
     A base whose head is not a dotted name -- a call
     (``namedtuple("P", "x y")``), a starred list (``*bases``), an attribute
-    of a call (``make().Inner``) -- names no class: it is left out, where it
-    used to be written ``""``, a base named nothing (no ``extends`` edge was
-    emitted for it, WI-pusan). Every consumer of the list (the inheritance
-    passes, framework rules on a base or a parent base) reads its entries as
-    class names."""
+    of a call (``make().Inner``) -- names no class: it is left out rather
+    than written as ``""``, a base named nothing (history: WI-pusan). Every
+    consumer of the list (the inheritance passes, framework rules on a base
+    or a parent base) reads its entries as class names."""
     names: list[str] = []
     for base in bases:
         head = base.value if isinstance(base, ast.Subscript) else base
@@ -1428,10 +1426,10 @@ def _class_body_defs(cls: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFunct
     its direct items and those under a compound statement of the body (the
     arms of an ``if`` / ``try`` / ``match``, a ``with``, a loop's body and
     ``else``). Each binds a name in the class namespace, as a direct
-    ``def`` does, so each is a method of the class (WI-sinoz-mafid: one
-    under ``if`` / ``try`` was emitted as a ``function`` with a bare name,
-    owned by the file). A nested ``class`` and a ``def``'s own body are
-    other scopes and are not entered."""
+    ``def`` does, so each is a method of the class; reading the direct items
+    alone would emit one under ``if`` / ``try`` as a file-owned ``function``
+    with a bare name (history: WI-sinoz-mafid). A nested ``class`` and a
+    ``def``'s own body are other scopes and are not entered."""
     found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
 
     def walk(nodes: Iterable[ast.AST]) -> None:
@@ -1515,8 +1513,8 @@ def _format_annotation(node: ast.expr, fill_holes: bool = False) -> str:
     ``fill_holes=True`` writes the hole's whole sub-tree with ``ast.unparse``
     and keeps the six cases everywhere else. This is the text hashed into a
     function's ``stable_id`` (``_format_function_signature``'s default call):
-    an annotation with no hole renders byte-for-byte as before, and two
-    annotations that differ only inside a hole no longer render alike.
+    an annotation with no hole renders by the six cases alone, and two
+    annotations that differ only inside a hole render differently.
     """
     if isinstance(node, ast.Name):
         return node.id
@@ -1550,18 +1548,19 @@ def _display_annotation(node: ast.expr) -> str:
     """A type annotation as the source wrote it, for display and metadata.
 
     ``ast.unparse`` writes every node a valid tree can hold, so the text has
-    no holes. :func:`_format_annotation` has a case for six node kinds and
-    returns ``""`` for the rest, which printed ``Callable[[int], None]`` as
-    ``Callable[, None]``, ``Literal[-1, 1]`` as ``Literal[, 1]`` and
-    ``Annotated[int, Field(gt=0)]`` as ``Annotated[int, ]``, in the displayed
-    signature and in ``meta["parameters"]`` alike.
+    no holes. :func:`_format_annotation` has a case for six node kinds and,
+    without ``fill_holes``, returns ``""`` for the rest, which would print
+    ``Callable[[int], None]`` as ``Callable[, None]``, ``Literal[-1, 1]`` as
+    ``Literal[, 1]`` and ``Annotated[int, Field(gt=0)]`` as
+    ``Annotated[int, ]``, in the displayed signature and in
+    ``meta["parameters"]`` alike.
 
     The signature hashed into a function's ``stable_id`` does not come from
     here: it keeps the six-case rendering, with its holes filled
-    (``_format_annotation(..., fill_holes=True)``), so the identity of a
-    function whose annotations had no hole did not move when the holes were
-    filled (a stable-id scheme bump). Everything a reader or a consumer sees
-    comes from here.
+    (``_format_annotation(..., fill_holes=True)``), because a change to the
+    hashed text moves the identity of every function it touches (a
+    stable-id scheme bump). Everything a reader or a consumer sees comes
+    from here.
     """
     return ast.unparse(node)
 
@@ -1580,7 +1579,7 @@ def _format_arg(arg: ast.arg, display: bool = False) -> str:
 
 # The DISPLAY Symbol.signature uses real default values and this generous
 # cap; the stable_id / typed-normalize input keeps the "=…" default form and
-# is never cut (scheme v21, WI-gikif; it was cut at 60 characters).
+# is never cut (WI-gikif).
 _DISPLAY_SIGNATURE_MAX_LEN = 240
 
 
@@ -1612,13 +1611,12 @@ def _format_function_signature(
       (``render_defaults=False``). Its output feeds ``normalize_python_signature``
       → ``make_typed_stable_id``, so it MUST stay byte-stable: any change here
       churns Python identities. Defaults render as a bare ``=…``; the text is
-      never cut, whatever ``max_len`` says (until scheme v21 it was cut at 60
-      characters, which dropped the closing paren, so the def fell to the
-      untyped stable_id and two long ``@overload`` stubs tied; WI-gikif). Annotations are
-      the six-case rendering with holes filled
-      (``_format_annotation(..., fill_holes=True)``); the ``/`` and bare
-      ``*`` markers are written, and ``*args`` / ``**kwargs`` with their
-      annotations (WI-gikif; before scheme v21 neither was).
+      never cut, whatever ``max_len`` says: a cut drops the closing paren,
+      so the def falls to the untyped stable_id, where two long
+      ``@overload`` stubs tie (WI-gikif). Annotations are the six-case
+      rendering with holes filled (``_format_annotation(...,
+      fill_holes=True)``); the ``/`` and bare ``*`` markers are written, and
+      ``*args`` / ``**kwargs`` with their annotations (WI-gikif).
     * **display ``Symbol.signature``** — called with ``render_defaults=True`` and
       a wide ``max_len``. Renders real default values and, when still over
       length, truncates the parameter list while PRESERVING the return type
@@ -1700,8 +1698,8 @@ def _format_function_signature(
 
     # Display mode only: over ``max_len``, keep the return type and mark the
     # elision (WI-hopiz). The hashed text is never cut (WI-gikif): a cut
-    # dropped the closing paren, so the signature did not normalize and the
-    # def fell to the untyped tier, where two long ``@overload`` stubs tied.
+    # drops the closing paren, so the signature does not normalize and the
+    # def falls to the untyped tier, where two long ``@overload`` stubs tie.
     if render_defaults and len(sig) > max_len:
         keep = max(max_len - len(ret_str) - 2, 1)
         sig = args_str[:keep] + "…)" + ret_str
@@ -2909,8 +2907,8 @@ def _py_import_bindings(tree: ast.AST) -> list[tuple[str, str]]:
 
 
 def python_type_names(tree: ast.AST) -> FileTypeNames:
-    """What the file's imports make a name in an annotation mean (WI-palus,
-    scheme v17): ``Optional[List[int]]`` under ``from typing import List``
+    """What the file's imports make a name in an annotation mean (WI-palus):
+    ``Optional[List[int]]`` under ``from typing import List``
     and ``Optional[typing.List[int]]`` hash alike, as ``typing.List``.
 
     Bound: :func:`_py_import_bindings`. Declared: every class the file
@@ -2954,9 +2952,8 @@ def python_callable_stable_id(
             name=name, qualified_name=qualified_name,
             is_async=isinstance(node, ast.AsyncFunctionDef),
         )
-    # Defensive since scheme v21: the hashed text is never cut, so it always
-    # has its closing paren and normalizes (WI-gikif); until then a signature
-    # past 60 characters took this untyped tier.
+    # Defensive: the hashed text is never cut, so it always has its closing
+    # paren and normalizes (WI-gikif).
     return _compute_stable_id(  # pragma: no cover
         node, containing_stable_id=containing_stable_id,
         name=name, qualified_name=qualified_name,
@@ -2975,7 +2972,7 @@ def python_method_stable_id(
     ``def`` (decision C1, WI-vijov: ``C.if.g``; a direct method has none) and
     the method's name hashed as its qualified name. The one method formula
     for ``py.py`` and ``jupyter.py`` (a notebook method is a method of its
-    class, owner ruling 2026-11-30, WI-sinoz-mafid)."""
+    class; history: WI-sinoz-mafid)."""
     arms = python_scope_labels(item, parent_of, arms=True)[
         len(python_scope_labels(cls, parent_of, arms=True)) + 1:
     ]
@@ -3041,11 +3038,12 @@ def python_callable_label(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
     A name alone is shared by a ``@property`` getter and its ``@p.setter``, by
     a ``@staticmethod`` and a method of one name, and by two redefinitions of
-    ``def f``; the declarations local to them tied (WI-finam, the defect
-    WI-podor fixed for Swift). A ``def`` whose hashed text is ``()`` with no
-    decorator and no ``async`` keeps its bare name, so what it declares hashes
-    what it did; a name followed by ``(`` or a space is never a bare name, so
-    the spellings cannot meet. Two redefinitions with the same signature and
+    ``def f``, so a name-only label would tie the declarations local to them
+    (history: WI-finam; Swift's counterpart: WI-podor). A ``def`` whose
+    hashed text is ``()`` with no decorator and no ``async`` keeps its bare
+    name, so what it declares hashes as under a name-only chain; a name
+    followed by ``(`` or a space is never a bare name, so the spellings
+    cannot meet. Two redefinitions with the same signature and
     decorators get one label: nothing they declare tells them apart.
     """
     norm_sig, decorators = _python_callable_hashed(node)
@@ -3102,17 +3100,18 @@ def python_scope_labels(
     (ADR-0035 §1, WI-gitun). ``parent_of`` maps ``id(child)`` to its parent.
 
     A class is labelled by its name, a ``def`` by :func:`python_callable_label`
-    (its name, hashed signature, decorators, ``async``). Until scheme v19 a
-    ``def`` was its bare name, so two same-named locals of a getter and its
-    setter, or of two redefinitions of ``def f``, tied (WI-finam). Only the
-    identity chain: the in-module name a Symbol's ``qualified_name`` field
-    and the name registries carry is unchanged. Used by ``py.py`` and
-    ``jupyter.py``.
+    (its name, hashed signature, decorators, ``async``): labelled by its bare
+    name, two same-named locals of a getter and its setter, or of two
+    redefinitions of ``def f``, would tie (history: WI-finam). These labels
+    are the identity chain only: the in-module name a Symbol's
+    ``qualified_name`` field and the name registries carry does not use
+    them. Used by ``py.py`` and ``jupyter.py``.
 
-    ``arms`` (the stable ids of ``py.py`` and ``jupyter.py``, scheme v21): each branch arm between
-    two scopes is a label too, by its keyword (:func:`_branch_arm_label`),
-    so the two ``def f`` of a ``try`` / ``except`` or of an ``if`` /
-    ``else`` no longer tie (decision C1, WI-vijov). Two arms of one keyword
+    ``arms`` (the stable ids of ``py.py`` and ``jupyter.py``): each branch
+    arm between two scopes is a label too, by its keyword
+    (:func:`_branch_arm_label`), so the two ``def f`` of a ``try`` /
+    ``except`` or of an ``if`` / ``else`` do not tie (decision C1,
+    WI-vijov). Two arms of one keyword
     in one scope (two ``if`` statements) still tie. Without ``arms`` the
     chain is the one the name registry is keyed by.
     """
@@ -3896,10 +3895,10 @@ class _ModuleFiles:
 
     5. when NO entry above holds the module: the importer's own directory and
        each directory above it up to the repository root, nearest first
-       (ADR-0064, open question 4, the owner's ruling of 2026-11-29). This
-       entry is not Python's: it stands for a path the files do not state. A
-       program started with ``PYTHONPATH`` set (harbor's API tests: a package
-       whose files ``import base``, their sibling), or a script run from
+       (ADR-0064, open question 4). This entry is not Python's: it stands
+       for a path the files do not state. A program started with
+       ``PYTHONPATH`` set (API tests in a package whose files ``import
+       base``, their sibling), or a script run from
        inside a directory that is also a package (``from utils.misc import
        x`` under the script's directory) imports a neighbour by a name no
        modelled entry gives. The evidence is that the file is there and
@@ -3917,11 +3916,11 @@ class _ModuleFiles:
     apply to its own imports only, not to the modules it imports, although
     they run in the same interpreter: a module imported by two scripts that
     add different directories has no one load path, and the edits of the
-    file that imported it first are not known here. A module that names no file is a library's, and nothing in
-    the tree is bound to it, however many in-tree modules END with its name:
-    the dotted-suffix match this replaces bound ``from app.crud import X`` to
-    ``backend.app.crud`` and ``from json import dumps`` to an in-tree
-    ``pkg/json.py`` alike.
+    file that imported it first are not known here. A module that names no
+    file is a library's, and nothing in the tree is bound to it, however
+    many in-tree modules END with its name: a dotted-suffix match would bind
+    ``from app.crud import X`` to ``backend.app.crud`` and ``from json import
+    dumps`` to an in-tree ``pkg/json.py`` alike.
 
     A name asked of a module is the declaration the file makes of it (its
     module-level registry key), else the name the file itself imports under
@@ -4436,8 +4435,8 @@ def _base_module_is_in_tree(
 
     Biases to True on any suffix hit by design: a false positive merely DROPS an
     external ``extends`` edge (a small recall loss), whereas a false negative
-    would mint a workspace-prefixed phantom ``external_symbol`` — an INV-nuzas
-    regression, the failure mode this guard exists to prevent.
+    would mint a workspace-prefixed phantom ``external_symbol`` — the
+    INV-nuzas failure this guard exists to prevent.
     """
     if module_path in intree_modules:
         return True
@@ -9632,10 +9631,9 @@ def _frame_defs(stack: ScopeStack | None) -> dict[str, Symbol]:
     The caller's own frame (its nested functions and local classes), and the
     local classes of the enclosing functions that no nearer plain local
     hides (:meth:`ScopeStack.lookup_enclosing`). An enclosing function's
-    class comes before the module here because that is Python's order and
-    because it is what the registry gave before it was keyed by scope chain:
-    a function-local class answered its bare name everywhere in the file,
-    its own closures included. An enclosing function's nested FUNCTION is
+    class comes before the module here because that is Python's order: a
+    closure of that function reaches the local class by its bare name before
+    anything the module binds. An enclosing function's nested FUNCTION is
     not listed: for those the enclosing lookup stays the last resort.
     Empty at a site with no scope stack.
     """
@@ -9676,8 +9674,8 @@ def _self_receiver_class_id(
 ) -> str | None:
     """The id of the class whose instance ``self`` denotes in a caller, or None.
 
-    Found by POSITION, never by name (WI-kutal; LIVE.md §3, INV-mozas /
-    INV-midag): Python resolves ``self`` like any other name, so the frame that
+    Found by POSITION, never by name (WI-kutal; INV-mozas / INV-midag):
+    Python resolves ``self`` like any other name, so the frame that
     owns it is the INNERMOST function frame that BINDS ``self`` (param or
     assignment). A closure inside a method binds none, so it reads the
     method's; a nested function that declares its own ``self`` param owns it.
@@ -9800,8 +9798,8 @@ def _walk_dotted_name(
     else its submodule (``pkg.sub.A.B`` under ``import pkg.sub``). Anything
     else -- a hop on a function or a variable, a member the class's own body
     does not declare -- is not known here and yields ``None``: there is no
-    fallback to the last segment, which is how ``A.B`` used to be answered by
-    whichever ``B`` was registered last.
+    fallback to the last segment, which would answer ``A.B`` with whichever
+    ``B`` was registered last.
     """
     for attr in attrs:
         if current is not None:

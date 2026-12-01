@@ -85,10 +85,9 @@ Re-record (3 s) rather than edit: create the crate above, run
    ``type_alias`` Symbols (WI-bamar).
    :data:`AARDVARK_DNS_PAIRING` pins it, and
    :data:`AARDVARK_DNS_AGREEMENT_TALLY` pins that the paired records agree on
-   ``kind`` 150 times out of 150 (135 until stable-id v15 moved Rust's
-   ``const`` items off ``variable``). ADR-0057 §3 cites 138 of 169 from a
-   scratch-script measurement; the number the committed rule gives on the
-   committed input is the one the merge pass (WI-kokiz) must reproduce.
+   ``kind`` 150 times out of 150. ADR-0057 §3's 138 of 169 comes from a
+   scratch script; the number the committed rule gives on the committed
+   input is the one the merge pass (WI-kokiz) must reproduce.
 
 Re-record either fixture rather than editing it: the crate is at
 ``aardvark_dns/crate``; restore upstream's ``Cargo.lock`` into it (README
@@ -235,8 +234,7 @@ AARDVARK_DNS_PAIRING: Final[dict[str, int]] = {
 #: all 150. The 15 ``const`` items are ``const`` on both arms: rust.py emits the
 #: registry's ``const`` kind for a module-level ``const`` and the Rust SCIP
 #: translation refines SCIP's ``Constant`` (generic ``constant``) to the same
-#: kind. Until stable-id v15 these 15 were the only disagreement (``variable``
-#: from rust.py vs ``constant``). Statics agree (``variable`` on both).
+#: kind. Statics agree (``variable`` on both).
 AARDVARK_DNS_AGREEMENT_TALLY: Final[dict[str, int]] = {
     "paired": 150,
     "agree": 150,
@@ -254,8 +252,8 @@ AARDVARK_DNS_AGREEMENT_TALLY: Final[dict[str, int]] = {
 
 #: The SCIP arm's occurrence edges on the recording and their tree-sitter
 #: twins (WI-zapuk). A "twin" is a tree-sitter edge on the same (src, dst)
-#: after both endpoints are paired through the declared anchors. The eleven
-#: twins that differ are tuple-struct / variant CONSTRUCTION sites the
+#: after both endpoints are paired through the declared anchors. The nine
+#: twins that differ (``twins_references_calls``) are tuple-struct / variant CONSTRUCTION sites the
 #: tree-sitter arm labels ``calls`` while the SCIP target is a struct or
 #: variant. (Named without "edge type": see AARDVARK_DNS_AGREEMENT_TALLY.)
 AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
@@ -269,25 +267,23 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # src/test/test.rs:37 ``config::parse_configs(..)`` (after
     # ``use aardvark_dns::config``) binds src/config/mod.rs, the edge SCIP
     # emits (WI-lirik).
-    # 133 / 122 / 11 until ADR-0064's Rust adapter. The tree-sitter arm ALONE
-    # now binds a call only on Rust's own evidence in hand (its own module, a
-    # declaration of this file, a rooted path it followed); every other call
-    # goes out as a stub with facts and is bound AFTER the merge, by the shared
-    # linkers, which this harness does not run (it stops where the
-    # backend-agreement instrument reads). Of the 68 SCIP calls that lost
-    # their twin here, 67 are calls into another file (a qualifier 29, a
-    # receiver type 18, no fact 20) and one a `Self::` call inside
-    # `tokio::select!`. Measured through the whole pipeline on this crate, the
-    # analyzer plus the linkers reach the same target as SCIP on 118 of the
-    # 129 paired SCIP calls.
+    # The tree-sitter arm ALONE binds a call only on Rust's own evidence in
+    # hand (its own module, a declaration of this file, a rooted path it
+    # followed, ADR-0064); every other call goes out as a stub with facts and
+    # is bound AFTER the merge, by the shared linkers, which this harness does
+    # not run (it stops where the backend-agreement instrument reads). Of the
+    # 68 SCIP calls whose tree-sitter counterpart is such a stub here, 67 are
+    # calls into another file (a qualifier 29, a receiver type 18, no fact
+    # 20) and one a `Self::` call inside `tokio::select!`. Through the whole
+    # pipeline on this crate (not pinned here), the analyzer plus the linkers
+    # reach the same target as SCIP on 118 of the 129 paired SCIP calls.
     "twins": 70,
     "twins_calls_calls": 61,
     "twins_references_calls": 9,
     # After the merge pass rewires endpoints (WI-kokiz), the 61 calls/calls
     # twins fall onto 55 DISTINCT (src, dst, edge_type) keys — SCIP emits one
     # edge per call occurrence and within-arm dedup already folds repeats —
-    # so deduplicate_edges removes exactly 55 cross-arm duplicates (94 before
-    # ADR-0064's Rust adapter, see above).
+    # so deduplicate_edges removes exactly 55 cross-arm duplicates.
     "shared_call_keys_after_fold": 55,
     # Edges the fold absorbs into those 55 survivors (WI-binis): the 61 SCIP
     # twins plus each arm's own repeats of the same key — a producer's repeated
@@ -298,10 +294,9 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # a src, a call line, the edge type AND the declared callee name with a
     # resolved edge from a producer they lack (superseded), and how many share
     # the site and type but name a DIFFERENT callee (two calls on one line:
-    # never demoted). Until ADR-0064's Rust adapter the superseded stubs were
-    # three, each a `wrap` SCIP resolves to `Result::wrap`. The tree-sitter arm
-    # now reports with facts the calls it used to bind by name, so SCIP's
-    # resolved edge supersedes 26 of its stubs here (fourteen callees:
+    # never demoted). The tree-sitter arm reports with facts every call it
+    # does not bind on Rust's own evidence, so SCIP's resolved edge
+    # supersedes 26 of its stubs here (fourteen callees:
     # `AardvarkError::msg`, `DNSBackend::lookup`, `Result::wrap`, ...); in a
     # whole run the shared linkers then bind most of those stubs themselves.
     # Includes `std::io::Error::new(..)` at src/server/serve.rs:384, written
@@ -312,13 +307,12 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # and src/test/test.rs), anchored on the file rather than dropped
     # (INV-bamij). Those are file-sourced, so AARDVARK_DNS_EDGE_OVERLAP, which
     # pairs records by symbol, does not see them (310 there).
-    # 256 until INV-zabud: twenty stubs carried a module slot taken from a
-    # same-named variable of ANOTHER function (`err.into()` in
-    # `impl From<nix::Error>` read `std::io::Error`; `ctrs.push(..)` on a Vec
-    # read `std::collections::HashMap`). Each function's own binding now
-    # answers: eleven keep a slot of their own or the `external` placeholder,
-    # nine fold into a stub of the same name the caller already had.
-    # 247 / 3 / 23 until ADR-0064's Rust adapter (see above).
+    # A stub's module slot comes from its own function's binding, never from
+    # a same-named variable of ANOTHER function (which would give `err.into()`
+    # in `impl From<nix::Error>` the slot `std::io::Error`, and `ctrs.push(..)`
+    # on a Vec `std::collections::HashMap`); a call with no binding of its own
+    # keeps the `external` placeholder or folds into a stub of the same name
+    # the caller already has (INV-zabud).
     "stub_calls": 321,
     "superseded_stubs": 26,
     "co_located_same_type_not_superseded": 55,
@@ -364,10 +358,10 @@ AARDVARK_DNS_ATTRIBUTE_AGREEMENT = {
     "stable_id": (0, 150, 0, 0),
 }
 # Per (edge type, resolved) after the fold: (both producers, rust only, rust_analyzer only).
-# The 55 "both" calls are the corroborated edges (94 until ADR-0064's Rust
-# adapter: the tree-sitter arm reports the rest as stubs the shared linkers
-# bind after the merge, so here they are SCIP's alone, 45); the incumbent
-# emits no `references` edge and the SCIP arm no edge to an external stub.
+# The 55 "both" calls are the corroborated edges; the tree-sitter arm reports
+# the rest as stubs the shared linkers bind after the merge, so here they are
+# SCIP's alone (45). The incumbent emits no `references` edge and the SCIP arm
+# no edge to an external stub.
 AARDVARK_DNS_EDGE_OVERLAP = {
     # The harness's dedup drops self-loops as a survey's does (WI-vosop), and
     # test.rs:37 binds config/mod.rs, corroborated by SCIP (WI-lirik).

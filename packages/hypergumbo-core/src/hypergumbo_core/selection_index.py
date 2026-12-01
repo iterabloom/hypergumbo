@@ -26,8 +26,9 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    own file list. A run that measured one package knows nothing about a test's
    edges into another, and a run in one checkout nothing about another
    checkout's files (test ids are repo-relative, so checkouts share them while
-   paths are absolute). Replacing everything lost this repository's index
-   26,212 of 412,614 test-to-file pairs in a day and a half.
+   paths are absolute). Replacing everything would delete pairs the run had
+   no evidence about, and with many checkouts and partial runs those losses
+   pile up fast.
 
 2. **Import-time blocks belong to every test that touches the file.** Module
    bodies, class attributes and decorators execute once at import, under the
@@ -40,12 +41,11 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    A FUNCTION CAN RUN AT IMPORT TOO, and then it is import-time code whatever
    kind of block it is. ``TABLE = build()`` in a module body runs ``build``
    under no test's context; a test that reads ``TABLE`` never runs ``build``
-   itself and has no row for it. 113 of this repository's 6,515 functions
-   have a statement that runs while some module is imported, and narrowing,
-   asked about one statement added to ``io_boundary.load_catalog``, dropped
-   the test files of two analyzers whose modules call it at import. So the
-   fold keeps which function blocks had a statement in coverage's empty
-   context (``at_import_block``; :func:`blocks_run_at_import`), and a change
+   itself and has no row for it. Left unmarked, a change to such a function
+   lets narrowing drop the test files of the modules that call it while they
+   load. So the fold keeps which function blocks had a statement in
+   coverage's empty context (``at_import_block``;
+   :func:`blocks_run_at_import`), and a change
    to one of them counts as import-time code changed. The mark is added by
    any run that sees it and removed only by a full run that does not (a
    partial run loads fewer modules, so not seeing it there says nothing).
@@ -59,18 +59,16 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    records a test's setup, call and teardown as separate contexts, and a
    fixture that runs for every test (the root conftest's autouse teardown
    calls ``declared_test_inputs.install_declaration``) leaves a row for
-   every test. Counting that row once took this repository's unmeasured
-   list from 6,916 tests to 227 in one full run, and narrowing then dropped
-   test files that drive ``coverage-select`` through a subprocess for a
-   change to the code it runs. The rows of the other two phases are still
-   stored as edges (the code did run during the test); they never make the
-   test one coverage has spoken for. Costs 244 tests whose in-process work
-   is all in a setup fixture: they are held back like the rest. Coverage
-   can never
-   select them, so they are recorded explicitly (on full runs only: a targeted
-   run's ``--cov`` scope makes silence meaningless) and reported by
-   :class:`Selection`, which is what stops ``--narrow`` (below) from silently
-   dropping them.
+   every test. Counting that row would make nearly every test look measured,
+   and narrowing would then drop test files that drive their code only
+   through a subprocess (``coverage-select``'s tests, for one). The rows of
+   the other two phases are still stored as edges (the code did run during
+   the test); they never make the test one coverage has spoken for. The
+   cost: a test whose in-process work is all in a setup fixture is held back
+   like the rest. Coverage can never select them, so they are recorded
+   explicitly (on full runs only: silence under a narrower ``--cov`` scope
+   means nothing) and reported by :class:`Selection`, which is what stops
+   ``--narrow`` (below) from silently dropping them.
 
 4. **A test's rows are evidence about a file only if its latest run measured
    that file, as part of a run that measured everything.** "No row on F" means
@@ -83,9 +81,9 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    of every test file in it; a test that ran and left no row is recorded as
    such. :func:`informed_test_files` answers "whose silence about these files
    is evidence", and narrowing drops nothing else
-   (:func:`droppable_test_files`). An index written before runs were recorded
-   has no latest run for any test, so nothing in it is droppable until its
-   tests run again: the state the lost edges left is distrusted by
+   (:func:`droppable_test_files`). A test file with no recorded run (every
+   file of an index written before run records existed) is not droppable until
+   its tests run again: rows no run vouches for are distrusted by
    construction, not repaired by a guess.
 
 5. **A pair also records WHICH statements of the block the test ran, and
@@ -127,9 +125,8 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    module, class or session fixture runs once per worker, inside the setup
    of whichever test needs it first (its post-yield half inside the teardown
    of whichever is last). Labelled with the running test, the code it ran
-   belonged to ONE of the tests that depend on it, and a change to that code
-   selected that one. A planted-fault campaign found failing tests the index
-   did not pair with the changed function for exactly this reason. So the
+   would belong to ONE of the tests that depend on it, a change to that code
+   would select that one, and the others would fail unselected. So the
    recorder plugin (``scripts/pytest_plugins/pytest_source_reads.py``) runs
    such work under a coverage context of its own
    (:func:`shared_context`: ``|shared|fixture|<key>``) and records which
@@ -152,7 +149,7 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    of every entry's fill, which is more than it needs and never less. A
    body that runs outside every test, or on a thread other than the one the
    tests run on, is not labelled; the first is code run under no test, as
-   before. A cached function made before the plugin was imported cannot be
+   above. A cached function made before the plugin was imported cannot be
    wrapped: the plugin lists it and :func:`update_from_run` marks it as run
    under no test (``unlabelled_caches``).
    THE SAME FOR WORK KEPT BY HAND (a module-level dict, a global, a flag
@@ -172,9 +169,10 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    run Python is one coverage cannot speak for.** A test that runs some
    measured code itself AND starts a child that runs package source is
    "measured" (semantic 3), yet has no row for what the child ran: its
-   silence about a block is not evidence. Coverage inside the children was
-   tried and not chosen (cost x1.3 to x4 per child, and three ways to lose a
-   child's data with no error). The recorder plugin already writes every
+   silence about a block is not evidence. Measuring coverage inside the
+   children is the obvious alternative and is not used: it multiplies each
+   child's cost, and a child's data can be lost with no error. The recorder
+   plugin already writes every
    process a test starts (``read_test.opaque``, kept in this file by
    :mod:`~hypergumbo_core.prose_only`), and
    :func:`coverage_cannot_speak_for` reads it: a test with a recorded start
@@ -193,18 +191,18 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    ``|setup`` / ``|teardown`` context, so the pairs say the fixture's tests
    ran it. When that code is cleanup (``clear_registry``, resetting a
    declaration, emptying a cache), the tests that depend on it are the ones
-   that run AFTER it, which never run it: campaign 5 of 2026-11-18 dropped
-   ``clear_registry``'s body and 278 tests of other files failed, none of
-   them paired with it. So the fold marks the function blocks it saw run in
-   a fixture phase, and which phase (``fixture_phase_block``:
-   :data:`FIXTURE_SETUP`, :data:`FIXTURE_TEARDOWN`;
+   that run AFTER it, which never run it: emptying ``clear_registry``'s body
+   fails tests of other files, none of them paired with it. So the fold
+   marks the function blocks it saw run in a fixture phase, and which phase
+   (``fixture_phase_block``: :data:`FIXTURE_SETUP`, :data:`FIXTURE_TEARDOWN`;
    :func:`blocks_run_in_fixtures`), kept like the import-time marks (added by
    any run, re-marked by a full run, gone with a dead checkout's file), and
    the by-statement selector answers a change to a block marked
-   :data:`FIXTURE_TEARDOWN` with every test that touched its file (owner
-   ruling 2026-11-19, WI-kihah: teardown only, because setup also runs the
-   analysis fixtures build, 562 blocks of ordinary code that day). The table
-   is an addition no reader depends on; :data:`FORMAT` does not move.
+   :data:`FIXTURE_TEARDOWN` with every test that touched its file. Teardown
+   only: setup also runs the analyses fixtures build, hundreds of blocks of
+   ordinary analyzer code, and widening on those would add thousands of
+   tests to a one-function change (history: WI-kihah). The table is an
+   addition no reader depends on; :data:`FORMAT` does not move.
    NOT COVERED: a test that depends on the cleanup and never touched its
    file (it reaches the leaked state through code of another file only).
 
@@ -236,7 +234,7 @@ records); and
 ``refusal`` is set, with the run set left whole, when a blocker fires or the
 result would be empty.
 
-CHECKOUTS THAT ARE GONE. Because a fold no longer deletes edges into files it
+CHECKOUTS THAT ARE GONE. Because a fold does not delete edges into files it
 did not measure, the rows of a deleted worktree would stay for good. Each fold
 removes the files that are no longer on disk and are not source files of its
 own checkout, with their blocks and pairs, and the runs of checkout
@@ -249,8 +247,8 @@ STORAGE. Each test, source file and block is stored ONCE and numbered; the
 run), in a ``WITHOUT ROWID`` table with
 a second index by block. Spelling the three names out per pair (a pytest node
 id, an absolute path, a block name: about 236 bytes, held again in the
-primary-key index) is what made this repository's index 3.8 GB for 4.5 million
-pairs. ``PRAGMA user_version`` holds :data:`FORMAT`. :func:`open_index` converts
+primary-key index) makes an index of a few million pairs several gigabytes.
+``PRAGMA user_version`` holds :data:`FORMAT`. :func:`open_index` converts
 a file of the earlier, spelled-out format (:func:`convert_format_1`) and refuses
 a format it does not know (:class:`IndexFormatError`), because a file read with
 the wrong schema looks like an EMPTY index, and to narrowing an empty index
@@ -425,8 +423,8 @@ _RECORDS_OF_BLOCK = (
 _DROP_RECORDS_OF_BLOCK = "UPDATE test_block SET statements = NULL WHERE block = ?"
 
 #: The records of block ``?2``, as they stand, kept under version ``?1``. A
-#: version is a row of its own so that a kept record does not repeat a digest
-#: (measured on this repository's index: 52 bytes a record with it).
+#: version is a row of its own so that a kept record does not repeat a digest,
+#: which would make each record several times larger.
 _KEEP_RECORDS_OF_BLOCK = (
     "INSERT OR REPLACE INTO kept_record (version, test, statements) "
     "SELECT ?, test, statements FROM test_block "
@@ -1336,10 +1334,10 @@ def update_from_run(
     )
     # Recording a test as unmeasured is the opposite: it is a claim that the
     # test ran and produced NOTHING, which is only meaningful when coverage was
-    # watching everything. smart-test's targeted path scopes --cov to the
-    # CHANGED SOURCE FILES ONLY, so on an ordinary run most tests legitimately
+    # watching everything, and only a full run is taken to have been. Under a
+    # --cov scope narrower than the tests' reach, most tests legitimately
     # touch nothing in scope. Trusting that would mark most of the suite
-    # unmeasured after a single targeted run -- and select_tests EXCLUDES
+    # unmeasured after a single such run -- and select_tests EXCLUDES
     # unmeasured tests, so most of the suite would become permanently
     # unselectable while every unit test stayed green.
     if ran_tests is not None and full_run:
@@ -1474,9 +1472,9 @@ def _drop_unreferenced_runs(cur: sqlite3.Cursor) -> None:
 def _forget_dead_checkouts(conn: sqlite3.Connection, checkout: str) -> None:
     """Remove what the index holds about checkouts that no longer exist.
 
-    A fold used to delete a test's edges wherever they pointed, so the rows of
-    a deleted worktree went away as its tests ran elsewhere. They no longer
-    do, and worktrees are made and removed all the time. A source file outside
+    A fold replaces a test's edges only inside the files its run measured, so
+    nothing else ever removes the rows of a deleted worktree, and worktrees are
+    made and removed all the time. A source file outside
     ``checkout`` that is not on disk belongs to a checkout that is gone: its
     blocks and pairs are removed, and so is a run whose checkout directory is
     gone. A missing SOURCE file of ``checkout`` itself (``packages/*/src``
@@ -1999,8 +1997,9 @@ def narrowing_blockers(
     """Reasons this change set must not be narrowed at all.
 
     Deliberately NOT triggered by ``new_blocks`` or by unknown test / non-
-    coverable paths — see the module-level tests for why each of those looks
-    like a blocker and is not.
+    coverable paths — see RULE 3 in the module docstring of
+    ``packages/hypergumbo-core/tests/test_selection_narrow.py`` for why each
+    of those looks like a blocker and is not.
     """
     def rel(p: str) -> str:
         prefix = f"{repo_root}/"

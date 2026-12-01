@@ -5,15 +5,16 @@ WHAT THESE PROTECT is the honesty of a verdict that will later be used to
 justify letting a selector DROP tests. Three ways this could quietly lie, one
 class each:
 
-  * counting raw misses as the criterion — a green run can miss 87 files and
-    lose nothing, so that would reject the selector on its first ordinary day
+  * counting raw misses as the criterion — a green run can miss dozens of
+    files and lose nothing, so that would reject the selector on its first ordinary day
   * counting observations that rest on nothing (cold index, all-new code) —
     they report every test as a miss AND advance the commit counter
   * treating "no failure data" as "nothing failed" — the difference between
     not looking and looking and finding nothing
 
-The append-only property has its own test because the defect this module
-exists to fix was exactly a file being overwritten every run.
+The append-only property has its own test because a log overwritten every
+run accumulates no evidence, which is the failure this module exists to
+prevent.
 """
 from __future__ import annotations
 
@@ -64,8 +65,8 @@ def _row(**kw) -> dict:
 
 
 class TestAppendOnly:
-    """The defect this module fixes: the shadow overwrote its output every run,
-    so no evidence could ever accumulate."""
+    """An output overwritten every run lets no evidence accumulate, so every
+    append keeps the lines before it."""
 
     def test_a_second_observation_does_not_replace_the_first(
         self, tmp_path,
@@ -142,10 +143,10 @@ class TestTheCriterionIsFailures:
 
 class TestObservationsThatRestOnNothing:
     def test_a_collapsed_join_is_not_evidence_either(self) -> None:
-        """OBSERVED: the shadow originally ran BEFORE the suite and read the
-        PREVIOUS run's junit, so the join fell to 0% and the failure set
-        belonged to a different commit. Such a row shows zero dangerous misses
-        and would have supplied clean-looking evidence for free."""
+        """A shadow that reads another run's junit (run BEFORE the suite, it
+        finds the PREVIOUS run's) joins almost nothing, and its failure set
+        belongs to a different commit. Such a row shows zero dangerous misses
+        and would supply clean-looking evidence for free."""
         rows = [_row(sha=f"c{i}", trustworthy=False)
                 for i in range(DEFAULT_MIN_COMMITS)]
         ev = evaluate(rows)
@@ -392,8 +393,8 @@ def _run(kind: str = "explicit", *, state: str = "s1",
 
 
 class TestStatementBar:
-    """The by-statement selector's bar (owner ruling of 2026-11-17): 30 runs
-    in which a failed test could have been left out, and none was."""
+    """The by-statement selector's bar, set by the owner: 30 runs in which a
+    failed test could have been left out, and none was."""
 
     def test_only_a_run_where_a_failed_test_could_have_been_left_out_counts(self) -> None:
         bar = evaluate_statement_bar([
@@ -411,8 +412,7 @@ class TestStatementBar:
 
     def test_the_bar_counts_only_runs_in_which_the_selector_left_tests_out(self) -> None:
         """Where it selects every test that reached the function there is
-        nothing it could have missed: 16 of the first campaign's 25
-        informative runs were of that kind."""
+        nothing it could have missed."""
         took_them_all = [_run(state=f"a{n}", failed=["t::a"], at_risk=["t::a"],
                               selected=10, reached=10) for n in range(STATEMENT_BAR)]
         bar = evaluate_statement_bar(took_them_all)
@@ -488,10 +488,9 @@ class TestStatementBar:
     def test_a_failed_test_of_a_file_the_change_edits_is_not_the_selectors(self) -> None:
         """A run of the tests reads a changed test file whole: the caller of
         the selector never deselects one of its tests, and the selector's
-        record of such a test is of the test as it WAS. The row of 2026-11-19
-        that read MISSED was this: a test edited to expect another exit code,
-        run red before the source followed. It is neither a miss nor a run
-        that could have shown one."""
+        record of such a test is of the test as it WAS. A test edited to
+        expect another exit code, run red before the source follows, is
+        neither a miss nor a run that could have shown one."""
         edited = "packages/p/tests/test_cli.py"
         row = {**_run(failed=[f"{edited}::test_exit", "t::other"],
                       at_risk=[f"{edited}::test_exit"], left_out=[f"{edited}::test_exit"]),

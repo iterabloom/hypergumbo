@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""CLI for coverage-directed test selection (shadow phase).
+"""CLI for coverage-directed test selection.
 
 DELIBERATELY THIN. Every decision lives in hypergumbo_core.{block_hash,
 selection_index,selection_shadow,selection_log,prose_only,import_closure},
@@ -176,7 +176,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     if args.full:
         # Said on every full run, the only run that rewrites the list: it is
         # what keeps narrowing from dropping a test coverage cannot see into,
-        # and it once fell from 6,916 to 227 with nothing printed anywhere.
+        # and without this line a collapse of the list goes unseen.
         print(f"[coverage-select] full run: coverage cannot speak for "
               f"{conn.execute(count).fetchone()[0]} test(s) (their own call ran no "
               f"measured code); {before} before this run", file=sys.stderr)
@@ -558,7 +558,7 @@ def cmd_import_closure(args: argparse.Namespace) -> int:
     The call-edge slice lists a module that imports the changed file but
     reaches a test of that module only through a call into the changed file.
     A constant read, a module attribute read and a value computed at import
-    are not calls, so such a test was left out of the manifest
+    are not calls, so the slice alone leaves such a test out of the manifest
     (:mod:`hypergumbo_core.import_closure` has the case and the cost).
     smart-test unions this answer in.
 
@@ -723,7 +723,7 @@ SELECT_TOO_FAR_BEHIND = 6
 
 #: The oldest stored graph smart-test selects from, in commits: the largest
 #: age at which a stored graph was compared with a fresh one and lost no test
-#: file (the plan's step 1b). Owner ruling, 2026-11-17.
+#: file. Set by the owner; raise it only on that comparison's evidence.
 MAX_GRAPH_AGE = 93
 #: Test files that only OTHER people's changes since the graph reach. Past
 #: this many, a fresh analysis is the cheaper answer: each such file runs in

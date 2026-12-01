@@ -51,11 +51,9 @@ is a call expression. A construction bound by name (``new Conn()``) carries
 ``ast_new``, and a function bound through its imported name carries
 ``ast_call_direct``. WHICH site bound it is the resolution mark
 (``Edge.resolved_by``: ``own_type`` for Site 1, ``receiver_type`` or
-``qualified`` for Sites 2 and 3) and the confidence above. The four
-receiver-flavoured evidence types the sites once carried
-(``ast_call_inherited``, ``ast_call_type_inferred``,
-``ast_call_inherited_method``, ``ast_call_inherited_field``) said the same
-thing a second time and were folded (ADR-0064, open question 3).
+``qualified`` for Sites 2 and 3) and the confidence above. A per-Site
+evidence type would say the same thing a second time, so there is none.
+(history: ADR-0064, open question 3)
 
 Each unresolved edge produces at most one resolved edge from the three
 Sites. A call by imported name in a file compiled once per build (a Clojure
@@ -706,10 +704,9 @@ _MRO_WALKERS: dict[str, Callable[
     "rust": _walk_insertion_order,
     "php": _walk_single_then_interfaces,
     # Kotlin: one superclass, then interfaces (which may carry default
-    # implementations). Its analyzer has stamped ``enclosing_class`` on the
-    # bare calls it withholds since INV-fahub and said this linker resolves
-    # the inherited ones; until ADR-0064's batch 5a no walker was registered
-    # for it, so nothing did.
+    # implementations). Its analyzer stamps ``enclosing_class`` on the bare
+    # calls it withholds and leaves the inherited ones to this linker; without
+    # this entry nothing resolves them. (history: INV-fahub, ADR-0064 batch 5a)
     "kotlin": _walk_single_then_interfaces,
     "javascript": _walk_single_then_interfaces,
     "typescript": _walk_single_then_interfaces,
@@ -1012,16 +1009,16 @@ def _definitions_first(
     are not the value's. ``False``, the call is written on the type's NAME
     (``Show.show(f)``): the singleton is asked first, since the name used as
     a value is the singleton. A preference, not a filter: a member only the
-    other one declares is still found. Measured on cats and sbt before this
-    order: 95 binds on the wrong one of a class and its companion object.
+    other one declares is still found. Without it, a member both declare is
+    bound on the wrong one of a class and its companion object.
 
     A type may be declared several times and all of them be one type
     (Objective-C: ``@interface`` in ``Store.h``, ``@implementation`` in
     ``Store.m``). The lookups below take the first declaration that holds the
     method; a header's is a declaration without a body, and a call bound there
-    goes no further. Measured on two Objective-C trees before this order: 768
-    of 1,036 binds landed on a header's declaration while the definition was
-    in the tree. Where no declaration is in a header the order is unchanged.
+    goes no further, so asking the header first binds the call to it while
+    the definition is in the tree. Where no declaration is in a header the
+    order is unchanged.
     """
     def asked_late(class_id: str) -> tuple[bool, bool]:
         symbol = class_symbols.get(class_id)
@@ -1127,8 +1124,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # What counts as a type is the symbol-kind registry's answer (a record, an
     # enum, an actor and a contract hold methods like a class does), plus the
     # Ruby ``module``, which is a mixin and not type-like in the registry's
-    # sense but is a method owner here. The linker's own list had left
-    # ``record`` out.
+    # sense but is a method owner here.
     type_kinds = type_like_kind_names() | {"module"}
     class_ids_by_name: dict[str, list[str]] = {}
     # Types by the LAST segment of their name, for a name read through a
@@ -1332,7 +1328,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         # it. Where the caller's file handed over its import table, the table
         # and the caller's enclosing scopes say which declaration is meant;
         # that declaration is then used exactly as a producer-threaded
-        # ``receiver_type_id`` is. No table: the name lookup, as before.
+        # ``receiver_type_id`` is. No table: the name lookup.
         scoped_by = resolved_by.RECEIVER_TYPE
         settled_type_ids: list[str] | None = None
         if scope is not None and not inherited_field_receiver:
@@ -1402,11 +1398,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 #: Languages that write a construction as a call (``Request(url)``): a bare
 #: call there may name a TYPE. Elsewhere a type is constructed with ``new``,
 #: reported as an ``instantiates`` stub, and a bare call names a function only.
-#: Swift measured before it joined (batch 5d, two trees): of 2,350 bare
-#: calls its analyzer had bound to a type by a run-wide name, this lookup
-#: gives 2,151 the same type, 108 another (10 read: the other module's type
-#: before, the caller's own module's now) and leaves 91 open. Scala's
-#: ``Foo(x)`` is a case class's or a companion object's ``apply``.
+#: In Swift a type named by a bare call is the one visible from the caller,
+#: so where two modules declare it the caller's own module's type is bound,
+#: not whichever one a run-wide name match finds. Scala's ``Foo(x)`` is a
+#: case class's or a companion object's ``apply``.
 _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 
 
@@ -1432,9 +1427,9 @@ def _declaration_named(
     ONE declaration, or ``None``: nothing of that name is visible (a
     library's), two packages supply it, or a function and a type share the
     name in the scope that answers. Several declarations with one qualified
-    name and one kind of thing are one: the overloads of a function (the
-    first in its file is bound; overload selection is not made, WI-tosut) and
-    the parts of a type. Where several FILES declare it, the caller's own
+    name and one kind of thing are one: the overloads of a function (of those
+    that can take ``argument_count``, the first in its file is bound; argument
+    types are not read, WI-tosut) and the parts of a type. Where several FILES declare it, the caller's own
     file's declaration is the one meant: two scripts that each define a
     function of one name are not loaded together.
 
@@ -1615,9 +1610,8 @@ def _is_a_callable_function(symbol: Symbol) -> bool:
     reaches an implementation or nothing, never the slot. (An abstract METHOD
     is another matter: a call bound to a type's declared method is the
     hierarchy walk's, and is not asked here.) Counted as a candidate, a slot
-    beside the function of its name made two declarations of it (a tie), and
-    a slot alone was bound: 7 of 15 newly bound Elixir calls read by a blind
-    judge in batch 5e."""
+    beside the function of its name would make two declarations of it (a
+    tie), and a slot alone would be bound as the callee."""
     return symbol.kind == "function" and "abstract" not in (symbol.modifiers or ())
 
 
@@ -1630,11 +1624,11 @@ def _is_a_callable_function(symbol: Symbol) -> bool:
 #: NOT a variable, though a variable can hold a function (Clojure ``(def pred
 #: (complement nil?))``; JavaScript ``const writeFile =
 #: promisify(fs.writeFile)``): a call bound to the variable hides what the
-#: variable holds from the passes that read call targets. Measured when it
-#: was tried: the taint pass matched the bound variable ``.../fs.js:
-#: writeFile`` to the catalogued ``fs.writeFile`` by its file name while the
-#: I/O classification saw nothing (``test_io_taint_agreement``, the shape
-#: the pilot left unresolved on purpose). Such a call stays open.
+#: variable holds from the passes that read call targets: the taint pass
+#: would match a bound variable ``.../fs.js:writeFile`` to the catalogued
+#: ``fs.writeFile`` by its file name while the I/O classification sees
+#: nothing, a disagreement ``test_io_taint_agreement`` rejects. Such a call
+#: stays open.
 _INVOKED_BY_NAME_KINDS = ("macro", "multimethod")
 
 
@@ -1937,7 +1931,7 @@ def _admitting(
     that need the least help to take it stay (``best_by_arity``: every
     parameter given an argument, before a default, before a variadic one);
     among those, the caller itself left out when another remains, the
-    walkers keep the one the index lists last, as before: the types of the
+    walkers keep the one the index lists last: the types of the
     arguments are not read (WI-tosut).
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}

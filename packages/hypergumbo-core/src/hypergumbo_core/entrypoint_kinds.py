@@ -8,15 +8,13 @@ inference pathway only, ADR-0028). Every kind has exactly one ROLE: what starts
 or dispatches the code at that entry. A reader that treats a group of kinds
 alike asks for a role, never for a list of kinds.
 
-WHY THIS MODULE EXISTS. Until it did, five readers each held a hand-written
-set of kinds, and the sets disagreed (audit 0027, "Five hand-written sets over
-one enum"): ``electron_main`` was a program start to the sketch and to nobody
-else; a manifest-declared executable ranked first among ties but got no 2x
-boost in ``slice --entry auto``; nine kinds fell through every sketch group to
-"Other"; and the sets still held 24 kinds nothing produced, the ADR-0023
-silent-drift shape. Readers branching on hand-written groups of values is
-ADR-0024's condition for a full axis, so the vocabulary moved here and gained
-the template's four artifacts:
+WHY THIS MODULE EXISTS. Readers that each hold a hand-written set of kinds
+drift apart: a kind is a program start to one reader and not to another,
+falls through every sketch group to "Other", or stays listed after nothing
+produces it (the ADR-0023 silent-drift shape; history: audit 0027, "Five
+hand-written sets over one enum"). Readers branching on hand-written groups
+of values is ADR-0024's condition for a full axis, so the vocabulary lives
+here, with the template's four artifacts:
 
 - this registry (:data:`ENTRYPOINT_KINDS`, :data:`ENTRYPOINT_ROLES`, the
   accessors :func:`entrypoint_kinds_on_axis` / :func:`kinds_with_role` /
@@ -54,8 +52,9 @@ written out):
 Readers that compare ONE kind (the build-wrapper demotion on
 ``shell_script``, the Go ``cmd/`` penalty on ``main_function``, the
 INV-hosuh dedup on the ``main_guard`` / ``main_function`` pair (a guard and
-the function main of its file are one start; until WI-fasij it grouped the
-whole program-start role and dropped any start not on a function), the
+the function main of its file are one start; grouping the whole
+program-start role instead would drop any start not on a function; history:
+WI-fasij), the
 connectivity-boost skips, the route-label dedup's label scheme, taint's
 per-kind parameter contracts) ask about that kind's own behaviour, not about
 a group, and stay as they are; :data:`NOT_A_ROLE_QUESTION` lists the
@@ -68,24 +67,22 @@ be listed in :data:`KNOWN_WATCHED_READS` with why it is the kind's own
 behaviour. An unlisted comparison, or a listed one that is gone, fails the
 check: that is the trigger firing.
 
-RULINGS. The owner ruled on 2026-11-21 (audit 0027, recorded on WI-holud):
-program start is the package's declared executable, the convention main
+RULINGS. By the owner's ruling (audit 0027, recorded on WI-holud): program
+start is the package's declared executable, the convention main
 (``main_function``), ``main_guard`` and ``electron_main``, and nothing else;
 ``shell_script`` and ``script_module`` stay fallback; ``android_application``
 and the Verilog top module are hosted application. Server-hosted application
 objects (a Flask ``app``, a Tornado ``Application``) have their own kind,
 ``hosted_application``, in that role: they rank with routes (tie rank 2), not
-with program starts, which they had shared ``main_function`` with until
-WI-fasij (the same ruling). Each spec records whether
+with program starts (history: WI-fasij). Each spec records whether
 its role was ruled or is proposed here; ``go_handler`` is unruled (WI-hamiz)
 and keeps the role its behaviour implies.
 
-SKETCH HEADINGS ARE DECLARED PER KIND. One heading per role had merged the
-sketch's "HTTP Routes", "Controllers", "GraphQL" and "WebSocket Handlers"
-into one, and changed the heading on 14 of 26 measured repositories. The
-owner ruled (2026-11-21, asked directly): "The four headings stay. Middleware
-and error handlers, which fell to 'Other', get a heading of their own. The
-registry stores a heading per kind." So each spec names its heading, one of
+SKETCH HEADINGS ARE DECLARED PER KIND, not per role: one heading per role
+would merge the sketch's "HTTP Routes", "Controllers", "GraphQL" and
+"WebSocket Handlers" into one. By the owner's ruling those four headings
+stay, middleware and error handlers have a heading of their own, and the
+registry stores a heading per kind. So each spec names its heading, one of
 :data:`ENTRY_POINT_HEADINGS` (the section's order), and a role's kinds may
 show under several (:func:`role_headings`); the roles themselves are as
 proposed.
@@ -113,18 +110,15 @@ class EntrypointKind(Enum):
     A kind names what the entry IS; the framework that registered it and
     the mechanism that found it go in ``meta`` (ADR-0027's rule for
     ``Symbol.kind``, carried over by audit 0027). Every member has a
-    producer and a role (:data:`ENTRYPOINT_KINDS`). The 21 framework-named
-    route / controller kinds (``django_view``, ``express_route``, ...) and
-    ``electron_renderer`` were folded into ``http_route`` / ``controller``
-    and ``html_entry`` / ``script_module``, and ``cli_main`` removed
-    outright, at ``SCHEMA_VERSION`` 0.22.0: nothing had produced them since
-    their detectors were removed (#331), so no map held them. In the same
-    version ``package_executable`` took a manifest's executables off
-    ``cli_command``, which they had shared with framework subcommands, told
-    apart only by ``meta.evidence_type`` (ADR-0028: a pathway, not a
-    category), and ``hosted_application`` took a server's application
-    objects and the Verilog top module off ``main_function``, the
-    convention main's kind (audit 0027, ruled 2026-11-21).
+    producer and a role (:data:`ENTRYPOINT_KINDS`). A route or controller
+    is ``http_route`` / ``controller`` whichever framework registered it (a
+    kind whose name carries a framework or platform says why in its spec's
+    ``name_basis``). A manifest's executables are
+    ``package_executable``, not ``cli_command`` (a framework subcommand's
+    kind), because ``meta.evidence_type`` names a pathway, not a category
+    (ADR-0028); a server's application objects and the Verilog top module
+    are ``hosted_application``, not ``main_function`` (the convention
+    main's kind). (History: ``SCHEMA_VERSION`` 0.22.0, audit 0027.)
     """
 
     HTTP_ROUTE = "http_route"
@@ -201,7 +195,7 @@ class EntrypointRoleSpec:
     A role has no sketch heading of its own: each KIND declares the heading
     it shows under (:class:`EntrypointKindSpec`), so the request-ingress
     role spreads over five headings and the program-start and command roles
-    share one (the owner's ruling of 2026-11-21, below).
+    share one (by the owner's ruling; see ``ENTRY_POINT_HEADINGS``).
     """
 
     name: str
@@ -288,15 +282,13 @@ H_REFLECTED: Final[str] = "Framework-Reflected Classes"
 H_LIBRARY: Final[str] = "Library API"
 H_OTHER: Final[str] = "Other"
 
-#: The Entry Points headings, in the section's order. OWNER RULING 2026-11-21
-#: (asked directly, after one heading per role had merged four): keep the
-#: headings the sketch showed before the registry, in their order: "CLI &
-#: Scripts", "HTTP Routes", "Controllers", "GraphQL", "WebSocket Handlers",
-#: "Event & Background Tasks", "Mobile" (renamed "Hosted Applications"),
-#: "Library API", "Other". Middleware and error handlers, which had fallen to
-#: "Other", get a heading of their own after the other request headings;
-#: forms and serializers get theirs before "Library API". The registry stores
-#: a heading per kind, in each kind's spec.
+#: The Entry Points headings, in the section's order, set by the owner's
+#: ruling (audit 0027): one heading per KIND, not per role, so "HTTP
+#: Routes", "Controllers", "GraphQL" and "WebSocket Handlers" stay
+#: separate. Middleware and error handlers have a heading of their own after
+#: the other request headings, rather than "Other"; forms and serializers
+#: have theirs before "Library API". The registry stores a heading per kind,
+#: in each kind's spec.
 ENTRY_POINT_HEADINGS: Final[tuple[str, ...]] = (
     H_CLI, H_HTTP_ROUTES, H_CONTROLLERS, H_GRAPHQL, H_WEBSOCKET, H_MIDDLEWARE,
     H_TASKS, H_HOSTED, H_REFLECTED, H_LIBRARY, H_OTHER,
@@ -506,12 +498,11 @@ def kind_tie_rank(kind: EntrypointKind) -> int:
     1. any other program start;
     2. every other role.
 
-    ADR-0039 ruling 3 as amended 2026-11-19: among ties, a manifest script,
-    then a main / main guard, then the rest. Before ``package_executable``
-    existed, rank 0 read ``meta.evidence_type == "manifest_declared"``,
-    because the manifest's executables shared ``cli_command`` with framework
-    subcommands; ADR-0028 says that field names the inference pathway, so
-    reading it as a category was the leak audit 0027 documented.
+    ADR-0039 ruling 3 as amended: among ties, a manifest script, then a
+    main / main guard, then the rest. Read from the kind alone, never from
+    ``meta.evidence_type == "manifest_declared"``: that field names the
+    inference pathway (ADR-0028), and reading it as a category is the leak
+    audit 0027 documented.
     """
     if kind is EntrypointKind.PACKAGE_EXECUTABLE:
         return 0

@@ -117,10 +117,10 @@ This analyzer uses tree-sitter to parse Elixir files and extract:
     declare, in source order, once each (``use MyAppWeb, :live_view`` ->
     ``["MyAppWeb", "Phoenix.LiveView"]``). It is what a framework row's
     ``adopts:`` key reads: ``use Oban.Worker`` makes a module a task, ``use
-    Phoenix.Channel`` a websocket handler. The edges alone left the module
-    with no fact a row could match, so the module the framework starts had
-    no entry and its callbacks hung off it unreached. A module adopting
-    nothing has no key.
+    Phoenix.Channel`` a websocket handler. The edges alone give a row no
+    fact to match, so without the key the module the framework starts has
+    no entry and its callbacks go unreached. A module adopting nothing has
+    no key.
 
   A directive inside ``quote`` belongs to the module that runs ``use`` and
   emits nothing here (the INV-sinah rule), and so does a ``@callback`` there;
@@ -1366,7 +1366,7 @@ def _is_pipe_rhs(node: "tree_sitter.Node", source: bytes) -> bool:
 
     Read by FIELD, not position: a comment line between pipe stages is a
     child of the ``binary_operator`` too, so ``children[1]`` is not always
-    the operator (livebook's data.ex pipes are commented mid-chain).
+    the operator (a pipe chain with a commented stage).
     """
     parent = node.parent
     if parent is None or parent.type != "binary_operator":
@@ -1973,8 +1973,9 @@ def _extract_registrations(
     ``plug :authenticate``, ``plug MyApp.Auth``, ``action_fallback M``,
     ``socket "/s", M``, ``channel "t", M``, ``live_render(conn, M)``,
     ``import_types M``, ``forward "/x", to: M``: the framework calls what
-    the argument names, and nothing in the repository does, so that code had
-    no caller and no entry. Recorded when ALL hold:
+    the argument names, and nothing in the repository does, so without
+    this record that code has no caller and no entry. Recorded when ALL
+    hold:
 
     1. the call is bare (no receiver) and its name is not a function of the
        enclosing module (``plug(conn, :x)`` calling the module's own ``plug``
@@ -2237,8 +2238,8 @@ def _dispatching_modules(tree: "tree_sitter.Tree", source: bytes) -> set[str]:
     """Modules whose ``__using__`` is the Phoenix web-module dispatcher.
 
     The generator's ``defmacro __using__(which) when is_atom(which), do:
-    apply(__MODULE__, which, [])`` (plus plausible's ``__using__([{which,
-    opts}])`` clause): ``use AppWeb, :live_view`` runs ``AppWeb.live_view()``
+    apply(__MODULE__, which, [])`` (plus the ``__using__([{which,
+    opts}])`` clause some apps add): ``use AppWeb, :live_view`` runs ``AppWeb.live_view()``
     and injects the ``quote`` it returns. Only a module with such a clause has
     its ``def`` quotes indexed as templates -- in any other module a ``def``
     returning a quote is an ordinary function.
@@ -2757,12 +2758,12 @@ def _module_symbol(
 ) -> Symbol:
     """The ``module`` symbol of a ``defmodule`` / ``defprotocol`` / ``defimpl``.
 
-    Its stable_id is the table formula (``module:elixir:path:name``) the
-    run's backstop gave it, over the name in canonical spacing
-    (``layout_free``, WI-radim): ``defmodule Foo . Bar`` and ``defmodule
-    Foo.\n  Bar`` are the module ``Foo.Bar``, and the backstop hashed each
-    name as written. A name written the usual way hashes what it did. The
-    displayed name stays as written."""
+    Its stable_id is the table formula (``module:elixir:path:name``) over
+    the name in canonical spacing (``layout_free``, WI-radim):
+    ``defmodule Foo . Bar`` and ``defmodule Foo.\n  Bar`` are the module
+    ``Foo.Bar``, and hashing the name as written would give each spelling
+    its own id. A name written without stray whitespace is unchanged by
+    the canonicalization. The displayed name stays as written."""
     span = _span_of(node)
     return Symbol(
         id=make_symbol_id(
@@ -3165,9 +3166,9 @@ def _extract_symbols_from_tree(
 #: a guard FUNCTION (no "(macro)" note), screened here as an operator;
 #: ``binding/0|1`` is a macro that returns the caller's binding (neither
 #: control nor definition); ``unless/2`` is deprecated in v1.20.5 ("Use
-#: if/2 instead") and still valid. Four do NOT fit "call no function", and are
-#: kept here as they were (what the analyzer should emit for them is a
-#: separate question): ``super/1`` calls the overridden function
+#: if/2 instead") and still valid. Four do NOT fit "call no function" and
+#: are screened here all the same (what the analyzer should emit for them
+#: is an open question): ``super/1`` calls the overridden function
 #: (``defoverridable/1``); ``defdelegate/2`` defines a public function that
 #: delegates to another module; ``defguard/1`` and ``defguardp/1`` define a
 #: guard macro (public, private). The analyzer makes no symbol for the
@@ -3275,10 +3276,11 @@ class _ElixirCalls:
     * ``:ets.f(..)``: a stub on the atom's module; ``mod.f(..)`` /
       ``@attr.f(..)``: a stub on a receiver (``call_construct="method"``).
 
-    Deleted: the file's table of every module's functions by short name
-    (``same_file``), the import gate over the run's functions by short name,
-    the run-wide ``NameResolver`` lookups, the exact name tried before the
-    alias, and binds to every surviving candidate.
+    Not done here, because each binds a call to a function Elixir would not
+    call: a file table of every module's functions by short name, an import
+    gate over the run's functions by short name, a run-wide
+    ``NameResolver`` lookup, trying the written name before alias
+    expansion, and binding one call to several surviving candidates.
     """
 
     source: bytes
@@ -3592,19 +3594,20 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         symbol: Symbol,
         global_symbols: dict[str, Any],
     ) -> None:
-        """Register symbol by qualified name only.
+        """Register symbol by qualified name.
 
-        The ``NameResolver`` suffix index handles short-name lookups.
         Also builds a multi-arity index under ``__multi__`` key: one name,
-        every arity (``f/1`` and ``f/2`` are two symbols named ``M.f``). The
-        ``__multi__`` index keeps both short and qualified name keys because
-        call sites use bare function names (e.g., ``handle_call``) to look up
-        every arity of ``MyApp.Server.handle_call``.
+        every arity (``f/1`` and ``f/2`` are two symbols named ``M.f``),
+        keyed by both the short and the qualified name. Every reader in this
+        module looks ``__multi__`` up by qualified name (``Mod.f``); the
+        base class's ``NameResolver`` is handed to ``extract_edges_from_file``
+        but not consulted (``_ElixirCalls``).
 
         A ``defstruct`` ``field`` (WI-jusus) is skipped: it is a data anchor,
-        never a call target, and its qualified name (``User.name``) would
-        otherwise suffix-match a bare ``name(…)`` call and mint a wrong ``calls``
-        edge. It still reaches output via ``analysis.symbols``.
+        never a call target, and under its qualified name (``User.name``) it
+        would be a candidate for a qualified call ``User.name(..)`` and mint
+        a wrong ``calls`` edge. It still reaches output via
+        ``analysis.symbols``.
 
         A ``@callback`` declaration (WI-vitas) is filed under
         ``global_symbols["__callbacks__"][<behaviour module>]`` and NOWHERE

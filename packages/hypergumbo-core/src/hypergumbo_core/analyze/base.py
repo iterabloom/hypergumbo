@@ -75,8 +75,8 @@ Shared Components
   distinct: a type is cut only at a qualifier, and a parameter list is split
   only at commas outside every bracket pair and string literal, except that
   a brace opening a parameter (Dart's ``{int a, int b}`` named-parameter
-  group) is not treated as a pair, so its commas still split. Since scheme
-  v17 a type name is written through the file's imports before it is hashed
+  group) is not treated as a pair, so its commas still split. A type name
+  is written through the file's imports before it is hashed
   (``FileTypeNames``, set per file by ``resolving_type_names``), so an imported
   and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
@@ -675,8 +675,8 @@ def make_symbol_id(
         name: Symbol name
         kind: Symbol kind (function, class, etc.)
         column: The node's start column (``Symbol.span.start_col``), written
-            after the name as ``@<column>`` (ADR-0036 Ruling 1, amended
-            2026-11-23). Pass it only where the five slots would not tell two
+            after the name as ``@<column>`` (ADR-0036 Ruling 1). Pass it
+            only where the five slots would not tell two
             nodes of one file apart: a producer whose names are synthetic
             passes it always (JavaScript anonymous callbacks, ``_cb_map@16``);
             same-line twins of a declared name get it from
@@ -967,7 +967,7 @@ def synthesize_file_symbols_for_dangling_edges(
             repo-relative and ``span.end_line`` reflects each file's
             actual line count.
         origin_run_id: Execution id of the ``AnalysisRun`` the orchestrator
-            emits for this synthesis pass (synthetic:F1). Stamped into each
+            emits for this synthesis pass. Stamped into each
             synthesized Symbol's ``origin_run_id`` so the node->AnalysisRun
             JOIN resolves. Defaults to ``""`` for callers (unit tests) that
             don't supply a run.
@@ -1024,7 +1024,7 @@ def synthesize_file_symbols_for_dangling_edges(
                 ),
                 origin="orchestrator_file_symbol_synthesis",
                 # The orchestrator-emitted AnalysisRun's execution_id, so the
-                # node->AnalysisRun JOIN resolves (synthetic:F1). '' when the
+                # node->AnalysisRun JOIN resolves. '' when the
                 # caller supplies no run.
                 origin_run_id=origin_run_id,
             )
@@ -1038,7 +1038,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     origin_run_id: str = "",
 ) -> list[Symbol]:
     """Synthesize a ``kind="file"`` anchor for every path that has content
-    nodes but no file anchor (WI-dagif, file-anchor:F1).
+    nodes but no file anchor (WI-dagif).
 
     Sibling of :func:`synthesize_file_symbols_for_dangling_edges`: that pass is
     keyed on dangling ``make_file_id`` EDGE endpoints (WI-ramuv); this one is
@@ -1059,7 +1059,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     anchors cannot empty that surface. Nodeless files (yaml/markdown/config files
     with zero nodes) are deliberately NOT anchored here;
     :func:`synthesize_file_anchors_for_paths` mints those for the candidates the
-    caller selects (file-anchor:F4, WI-rajod).
+    caller selects (WI-rajod).
 
     Args:
         symbols: All Symbols collected from analyzers + the dangling-edge pass.
@@ -1124,7 +1124,7 @@ def synthesize_file_anchors_for_paths(
     origin_run_id: str = "",
 ) -> list[Symbol]:
     """Mint a ``kind="file"`` anchor for each ``(rel_path, language)`` whose path
-    has no existing Symbol (file-anchor:F1).
+    has no existing Symbol.
 
     Generic path-keyed minter: the caller (``all_analyzers``) selects the
     candidates via :func:`taxonomy.additional_file_candidates` + ``get_language``
@@ -1727,10 +1727,10 @@ def mint_shape_id(structure: str) -> ShapeId:
 
 #: How a stable id is written when it is folded into ANOTHER id's hash input
 #: (a containing scope, a file anchor, the id an occurrence or route re-mint
-#: extends). This is hash input, not a label: it is the text the stableid-v14
-#: values had, and it stays that text so that relabelling values (v14 -> v15)
-#: moved no digest. Changing it moves every nested id, which is a stable-id
-#: scheme bump (ADR-0035 §"Value labels").
+#: extends). This is hash input, not a label: it stays fixed whatever label
+#: the folded value is displayed with, so relabelling values moves no digest.
+#: Changing it moves every nested id, which is a stable-id scheme bump
+#: (ADR-0035 §"Value labels").
 _NESTED_ID_HASH_LABEL = "sha256:"
 
 #: The labels a stable id may carry: tree-sitter / ``ast``, then SCIP.
@@ -1921,8 +1921,7 @@ def _spaced(before: Optional[_HashToken], prev: _HashToken, cur: _HashToken,
             after: Optional[_HashToken], list_comma: bool, closes_angle: bool) -> bool:
     """Whether one space stands between ``prev`` and ``cur`` in the canonical
     spelling (:func:`layout_free`), decided by the tokens alone. Each choice is
-    the spelling the analysed texts held most often (WI-kumoh; counted over
-    thirteen repositories, notebook pr3/agent7)."""
+    the spelling most common in analysed source (history: WI-kumoh)."""
     p, c = prev[0], cur[0]
     if prev[1] == cur[1] == "P" and [t[0] for t in _hash_tokens(p + c)] != [p, c]:
         return True  # ``- >`` is not ``->``, ``: :`` not ``::``
@@ -1976,9 +1975,9 @@ def layout_free(text: str, *, separators: bool = False) -> str:
     (``Map<String, Integer>``) and none after a comma of a list a normalizer
     joined (the top-level parameter list, a decorator list: ``(String,int)``);
     one around ``->``, ``=>``, ``|``, ``==``, an infix ``&`` or ``+``, and a
-    ``=`` before a value; one after ``:``. Each choice is the spelling the
-    analysed texts held most often, so those texts hash byte for byte as
-    before and only the other spellings move: ``& mut T`` hashes as ``&mut
+    ``=`` before a value; one after ``:``. Each choice is the spelling most
+    source already uses, so most texts hash as written and only the other
+    spellings are rewritten: ``& mut T`` hashes as ``&mut
     T``, ``Map<String,\\n Integer>`` as ``Map<String, Integer>``,
     ``vector<vector<int> >`` as ``vector<vector<int>>``.
 
@@ -2280,7 +2279,7 @@ def make_doc_stable_id(
     language: str, path: str, kind: str, name: str, start_line: int, end_line: int,
     scope: "Sequence[str]" = (),
 ) -> StableId:
-    """Stable identity for documentation / config noise-node Symbols (id-format:F2).
+    """Stable identity for documentation / config noise-node Symbols.
 
     Identity formula:
     ``sha256("doc:{language}:{path}:{kind}:{scope/.../name}")[:16]``.
@@ -2605,8 +2604,7 @@ def make_synthetic_symbol_identity(
     sym: Symbol, occurrence: int = 0,
 ) -> tuple[StableId, str, str]:
     """Chokepoint resolver: derive ``(stable_id, display_label, fingerprint)``
-    for a Class-B synthetic stand-in Symbol from its already-set fields
-    (synthetic:F2).
+    for a Class-B synthetic stand-in Symbol from its already-set fields.
 
     **Injective stable_id (ADR-0035 §1 zero-by-design-collisions).** The key is
     ``(protocol_origin, kind, path, name, occurrence)`` hashed via
@@ -2652,7 +2650,7 @@ def make_synthetic_symbol_identity(
 
 def populate_synthetic_class_b_identity(symbols: list[Symbol]) -> None:
     """Backstop identity/display stamping for Class-B synthetic protocol-synth
-    Symbols (synthetic:F2).
+    Symbols.
 
     A Class-B stand-in (ADR-0031: ``language is None`` AND ``protocol_origin``
     set) minted by a linker may ship without ``stable_id`` / ``display_label`` /
@@ -2958,10 +2956,10 @@ def make_typed_stable_id(
     ``def``'s decorator names (``@staticmethod``, ``@lru_cache``), Swift and
     JS/TS the ``static`` of a type member.  A producer that passes nothing
     hashes nothing: the Java analyzer passes no annotation, so ``@Override``
-    or ``@Deprecated`` on a method moves no id (the owner's decision of
-    2026-11-30: no two Java declarations differ by an annotation alone, and
-    hashing them would move an id when ``@Override`` is added; the spec
-    lists it under the facts left out of the hash by decision).
+    or ``@Deprecated`` on a method moves no id (no two Java declarations
+    differ by an annotation alone, and hashing them would move an id when
+    ``@Override`` is added; the spec lists it under the facts left out of
+    the hash by decision).
 
     Args:
         kind: Symbol kind (``"function"``, ``"method"``, ``"class"``).
@@ -3279,8 +3277,8 @@ def strip_at_last_dot(type_name: str) -> str:
     ``_go_cut_type``, ``_go_type``) and Dart (``_dart_type_is_kept``) call it
     directly: each writes its own rule for when a cut is deliberate (Go: a
     tuple element's name and pointer stars may go with the qualifier; Dart: a
-    library prefix only), and the texts those languages hash were defined
-    against exactly this cut, so it stays as it is.
+    library prefix only), and those languages' hashed texts depend on
+    exactly this cut, so changing it would move their ids.
     """
     if "<" in type_name:
         base, rest = type_name.split("<", 1)
@@ -3313,8 +3311,8 @@ def strip_fqn_prefix(type_name: str, *, keep_type_path: bool = False) -> str:
     last dot before the first ``<`` or ``[``) when what it removes is a run of dotted
     identifiers and what it leaves starts with a type name. Any other cut goes
     through a type, so such a type is returned as written: a tuple
-    (``(Int, A.B)``, which stable-id scheme v15 hashed as ``B)``), a function type (``(A) ->
-    B.C``, hashed ``C``: its parameters were swallowed), an annotated or
+    (``(Int, A.B)``, which the bare cut leaves as ``B)``), a function type
+    (``(A) -> B.C``, cut to ``C``, its parameters swallowed), an annotated or
     keyword-prefixed type (``@Ann a.B``, ``ref Foo.Bar``, ``suspend (a.B) ->
     C``), a receiver function type (``String.() -> Unit``).
 
@@ -3322,7 +3320,7 @@ def strip_fqn_prefix(type_name: str, *, keep_type_path: bool = False) -> str:
     enclosing types of a nested type, the segments from the first one that
     starts with an upper-case letter (``java.util.Map.Entry`` -> ``Map.Entry``,
     so ``Map.Entry`` and ``Other.Entry`` stay two types; ``java.lang.String``
-    -> ``String`` as before), and a Scala singleton type (``x.type``) is kept
+    -> ``String`` as without it), and a Scala singleton type (``x.type``) is kept
     whole. Those languages' packages start with a lower-case letter by
     convention; in C# and Swift a namespace or module does not, so there a
     nested type is still cut to its last segment.
@@ -3524,11 +3522,10 @@ def split_params_top_level(params_str: str, *, quotes: str = SIGNATURE_QUOTES) -
     still split: only a brace inside a parameter (``opts: {a: A, b: B}``)
     holds its commas.
 
-    Stable-id scheme v15 split differently (every ``<`` opened, every closer
-    closed, braces and strings were text), so ``a: ((Int) -> Int, (Int) ->
-    Int)`` split at its inner comma, ``opts: {a: A, b: B}`` lost ``b:``, and
-    Scala's ``<:<`` left an implicit clause unsplit, hashing its parameter
-    names.
+    The naive split (every ``<`` opens, every closer closes, braces and
+    strings are text) cuts ``a: ((Int) -> Int, (Int) -> Int)`` at its inner
+    comma, loses ``b:`` from ``opts: {a: A, b: B}``, and leaves a Scala
+    implicit clause holding ``<:<`` unsplit, hashing its parameter names.
     """
     parts: list[str] = []
     stack: list[str] = []
@@ -3561,7 +3558,7 @@ def split_params_top_level(params_str: str, *, quotes: str = SIGNATURE_QUOTES) -
 
 
 # ---------------------------------------------------------------------------
-# Type names written through the file's imports (WI-palus, scheme v17)
+# Type names written through the file's imports (WI-palus)
 # ---------------------------------------------------------------------------
 
 
@@ -3572,11 +3569,11 @@ class FileTypeNames:
     One type has several spellings in one file: ``String`` and
     ``java.lang.String``, ``Callable`` (imported) and
     ``java.util.concurrent.Callable``, Rust's ``fmt::Display`` (``use
-    std::fmt``) and ``std::fmt::Display``. Until scheme v17 a type inside a
-    compound type (a generic argument, a function type, a tuple, an array)
-    was hashed as written, so two spellings of one declaration hashed apart.
-    Owner ruling 2026-11-20: rewrite a name through the file's imports, with
-    local information only, so both spellings hash alike.
+    std::fmt``) and ``std::fmt::Display``. Hashed as written, a type inside
+    a compound type (a generic argument, a function type, a tuple, an array)
+    would make two spellings of one declaration hash apart, so a name is
+    rewritten through the file's imports, with local information only, and
+    both spellings hash alike.
 
     :meth:`canonical` reads every name chain of a type text (identifiers
     joined by :attr:`separator`) and writes it as:
@@ -3589,7 +3586,7 @@ class FileTypeNames:
       into every file (``defaults``, spelling -> simple name:
       ``java.lang.String`` -> ``String``) -> that simple name, so a default
       type is hashed by the name it is written with everywhere and only its
-      rarer qualified spelling moves. This is the one place the rule does not
+      rarer qualified spelling is rewritten. This is the one place the rule does not
       write a full path: the default imports are the same for every file, so
       the simple name names the same type in every file that does not declare
       its own, and writing the full path instead would move every id whose
@@ -3862,8 +3859,8 @@ def normalize_signature_types_first(
     ``keep_type_path`` and ``quotes`` are passed to :func:`strip_fqn_prefix`
     and to :func:`split_params_top_level` / :func:`find_matching_paren`.
     ``keep_qualifier`` (C#) skips the FQN strip: each type is hashed as
-    written, its qualifier included (``A.B`` and ``C.B`` hash apart; WI-ririg
-    owner ruling), then through the file's names (:func:`normalize_type`).
+    written, its qualifier included (``A.B`` and ``C.B`` hash apart;
+    WI-ririg), then through the file's names (:func:`normalize_type`).
     """
     if not signature:
         return None
@@ -3928,10 +3925,10 @@ def labelled_parameter(label: Optional[str], hashed_type: str) -> str:
     argument label (``f(from: 1)`` calls ``func f(from x: Int)``, which is not
     ``func f(to x: Int)``) and a Dart named parameter (``f(a: 1)``). Two
     declarations that differ only there are two callables, and without the
-    name they shared an id. ``label`` is that caller-side name as the
+    name they would share an id. ``label`` is that caller-side name as the
     language spells it in a call (a Swift ``_``, a positional parameter:
-    ``None``), so a parameter with no label hashes exactly its type, as it did
-    before labels were hashed. The separator cannot occur at the top level of
+    ``None``), so a parameter with no label hashes exactly its type. The
+    separator cannot occur at the top level of
     a hashed type text (a dictionary's ``[K: V]`` is bracketed), so
     ``a:T`` is not some type's spelling.
     """
@@ -4082,35 +4079,35 @@ def normalize_signature_go(
     alone (``[]pkg.T``). No name is hashed: a grouped ``a, b int`` is
     ``int,int`` and a named result list ``(n int, err error)`` is
     ``(int,error)`` (:func:`_go_without_parameter_names`, the rule a function
-    type's lists already took). Through scheme v20 the first name of a group
-    was hashed (``(a,int)``) and a result element kept its name (``(n
-    int,err error)``) unless a qualifier was cut, so renaming either moved
-    the id while Go, having no overloading, needed neither (WI-ruduh). A
-    named result list is split by :func:`_go_split_top_level`; an unnamed one
-    keeps the split of :func:`_go_split_tuple_result`, a historical rewrite
-    kept because changing it would move identities that lose nothing: it
-    does not see braces or strings and reads ``<-`` as a bracket, and the
-    elements it makes are written whole, so it loses no type.
+    type's lists take): Go has no overloading, so a parameter name never has
+    to tell two declarations apart, and hashing one would let a rename move
+    the id (history: WI-ruduh). A named result list is split by
+    :func:`_go_split_top_level`; an unnamed one by
+    :func:`_go_split_tuple_result`, because switching it would move ids that
+    lose nothing: it does not see braces or strings and reads ``<-`` as a
+    bracket, but the elements it makes are written whole, so it loses no
+    type.
 
-    What was lost by accident, and is now written: a parameter's type was
-    its LAST whitespace token, so ``chan int``, ``<-chan int``, ``chan<-
-    int`` and ``int`` hashed alike, ``func(int) error`` hashed as
-    ``error``, ``map[string] int`` as ``int``, ``pkg.List[int, string]`` as
-    ``string]``, and ``struct{ a int }`` / ``interface{ A() }`` as ``}``;
-    and the FQN cut is at the last dot of a type with no ``[``,
-    so ``chan pkg.T`` hashed as ``T`` and ``func(x pkg.A) error`` as ``A)
-    error``, in a result as well as a parameter. A variadic ``...T`` (which
-    the analyzer used to drop) is ``...`` followed by ``T`` normalized as a
-    parameter type. A type whose old text lost nothing hashes as before, so
-    only declarations that had a hole move: :func:`_go_param_type`,
-    :func:`_go_result_type` and :func:`_go_tuple_result_element` each
-    compute the old text and keep it when :func:`_go_fqn_cut_is_deliberate`
-    says the only cut was a qualifier.
+    Everything else in a type is written. Reducing a parameter's type to its
+    last whitespace token would make ``chan int``, ``<-chan int``, ``chan<-
+    int`` and ``int`` hash alike, ``func(int) error`` hash as ``error``,
+    ``map[string] int`` as ``int``, ``pkg.List[int, string]`` as
+    ``string]``, and ``struct{ a int }`` / ``interface{ A() }`` as ``}``; an
+    FQN cut at the last dot of a type with no ``[`` would hash ``chan
+    pkg.T`` as ``T`` and ``func(x pkg.A) error`` as ``A) error``, in a
+    result as well as a parameter. A variadic ``...T`` is ``...`` followed by
+    ``T`` normalized as a parameter type. :func:`_go_param_type`,
+    :func:`_go_result_type` and :func:`_go_tuple_result_element` each try the
+    bare cut first (the leading ``*`` stripped as above, then
+    :func:`strip_at_last_dot`; for a parameter, only on a one-token type) and
+    keep it when :func:`_go_fqn_cut_is_deliberate` says the only cut was a
+    qualifier; otherwise the type is written whole (a parameter or single
+    result through :func:`_go_type`). Writing every type whole instead would
+    move ids that lose nothing.
 
     A function type's parameter and result names are left out first, at any
-    depth (:func:`drop_go_function_type_parameter_names`; stable-id v17):
-    ``(cb func(x int) error)`` hashes ``(func(int) error)``. Through v16 the
-    type was written whole, its names included.
+    depth (:func:`drop_go_function_type_parameter_names`):
+    ``(cb func(x int) error)`` hashes ``(func(int) error)``.
     """
     if not signature:
         return None
@@ -4208,8 +4205,8 @@ def _go_is_function_type_list(text: str, open_at: int, _close: int) -> bool:
     """Whether the group opening at ``text[open_at]`` is a function type's
     parameter list: the ``func`` keyword stands before it, or it stands
     directly inside an interface literal's braces (``interface{ M(x int) }``,
-    a method spec: stable-id v19; the only other group there is a method's
-    result list, which is rewritten alike)."""
+    a method spec; the only other group there is a method's result list,
+    which is rewritten alike)."""
     if _GO_FUNC_KEYWORD_BEFORE_RE.search(text, 0, open_at) is not None:
         return True
     brace = innermost_open_bracket(text, open_at)
@@ -4221,11 +4218,11 @@ def drop_go_function_type_parameter_names(text: str) -> str:
     """``text`` (a Go type or signature) with the parameter and result names
     of each function type in it left out: ``func(x int) error`` reads
     ``func(int) error``, ``func(a, b int) (n int, err error)`` reads
-    ``func(int, int) (int, error)``, at any depth (stable-id v17;
-    :func:`drop_function_type_parameter_names`). A function type's list is
+    ``func(int, int) (int, error)``, at any depth
+    (:func:`drop_function_type_parameter_names`). A function type's list is
     a group the ``func`` keyword stands before, or an interface literal's
     method spec (``interface{ M(x int) (n int) }`` reads ``interface{
-    M(int) (int) }``; since v19), and its result list the group right after
+    M(int) (int) }``), and its result list the group right after
     it; a declaration's own lists are not (its result names stay as
     :func:`normalize_signature_go` writes them)."""
     return drop_function_type_parameter_names(
@@ -4286,7 +4283,7 @@ def _go_param_type(part: str, type_params: list[str] | None) -> str:
     """The hashed type of one parameter part, its name already left out
     (:func:`_go_without_parameter_names`)."""
     typ = part.strip()
-    # The old text: the last whitespace token, one "*" off, qualifier cut.
+    # The bare cut, tried on a one-token type: one "*" off, qualifier cut.
     old = _go_strip_one_star(typ.split()[-1])
     if len(typ.split()) == 1 and _go_fqn_cut_is_deliberate(old):
         return _go_cut_type(old, type_params)
@@ -4314,8 +4311,8 @@ def _go_result_elements(results: str) -> list[str]:
     """The elements of a parenthesized Go result list, as hashed: a named
     list (``n int, err error``) split by :func:`_go_split_top_level` with its
     names left out (``int``, ``error``; :func:`_go_without_parameter_names`),
-    an unnamed one split by :func:`_go_split_tuple_result` as through scheme
-    v20 (:func:`normalize_signature_go` says why)."""
+    an unnamed one split by :func:`_go_split_tuple_result`
+    (:func:`normalize_signature_go` says why)."""
     parts = [p.strip() for p in _go_split_top_level(results) if p.strip()]
     unnamed = _go_without_parameter_names(parts)
     if unnamed == parts:
@@ -4324,10 +4321,9 @@ def _go_result_elements(results: str) -> list[str]:
 
 
 def _go_split_tuple_result(params_str: str) -> list[str]:
-    """Split a Go tuple result ``(a, b)`` at its commas, the way every
-    analyzer split a parameter list through stable-id scheme v15: each of
-    ``<``, ``[`` and ``(`` opens a level and each of ``>``, ``]`` and ``)``
-    closes one, braces and strings are text. Go keeps it for its tuple
+    """Split a Go tuple result ``(a, b)`` at its commas, the naive way:
+    each of ``<``, ``[`` and ``(`` opens a level and each of ``>``, ``]`` and
+    ``)`` closes one, braces and strings are text. Go keeps it for its tuple
     results only: each element it makes is written whole, so it loses no
     type, and splitting there with :func:`split_params_top_level` would move
     ids that lose nothing (``(<-chan int, error)`` would lose a space).
@@ -4360,7 +4356,7 @@ def _go_split_top_level(params: str) -> list[str]:
     ``struct{ a, b int }`` parameter type) or a string literal (a struct
     tag); ``<`` is not a bracket (in Go it is only the channel arrow, which
     ``split_params_top_level`` takes for one, so ``(c <-chan int, d int)``
-    was one part). Parts are not stripped and empty parts are kept.
+    would be one part). Parts are not stripped and empty parts are kept.
     """
     parts: list[str] = []
     depth = 0
@@ -4389,8 +4385,8 @@ def find_matching_paren(s: str, start: int, *, quotes: str = SIGNATURE_QUOTES) -
 
     A parenthesis inside a string literal (opened by a character of ``quotes``,
     as in :func:`split_params_top_level`) is text: ``(@A(")") String x)``
-    closes at its last ``)``, where stable-id scheme v15 closed it inside the
-    string and read the rest as the return type.
+    closes at its last ``)``; a scan blind to strings would close it inside
+    the string and read the rest as the return type.
     """
     if start >= len(s) or s[start] != "(":
         return -1
@@ -4449,9 +4445,9 @@ def drop_function_type_parameter_names(
     is called positionally, so Kotlin ``(x: Int) -> Unit`` and ``(y: Int) ->
     Unit`` are one type, as are Swift ``(_ x: Int) -> Void``, Go ``func(x
     int)`` and TypeScript ``(x: number) => void`` with another name. A typed
-    stable_id hashes types, so it hashes none of them (stable-id v17; through
-    v16 a type was hashed as written, and renaming a callback's inner
-    parameter moved every id that mentioned it).
+    stable_id hashes types, so it hashes none of them: hashed as written,
+    renaming a callback's inner parameter would move every id that mentions
+    it.
 
     Each ``(...)`` group of ``text`` (strings skipped) for which
     ``is_parameter_list(text, open, close)`` holds is a function type's
@@ -5125,10 +5121,10 @@ def emit_module_attribute_refs(
         # last component alone: ``std::env::consts::OS`` in the name slot
         # would hold ``::`` and not parse, while the path slot already carries
         # ``std::env::consts`` -- and the last component is exactly the name
-        # the boundary node took when finalize parsed the qualified spelling
-        # from the right (``std::numbers::pi`` under module ``std`` -> ``pi``),
-        # so no boundary node moves (R1 of WI-tatop; rust and cpp are the
-        # scoped_path languages).
+        # finalize gives the boundary node when it parses the qualified
+        # spelling from the right (``std::numbers::pi`` under module ``std``
+        # -> ``pi``), so the boundary node's name is the same either way
+        # (history: WI-tatop R1; rust and cpp are the scoped_path languages).
         edges_out.append(Edge.create(
             src=(owner.id if owner is not None else caller_symbol.id),
             dst=make_symbol_id(

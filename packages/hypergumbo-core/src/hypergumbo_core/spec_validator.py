@@ -92,8 +92,7 @@ and how many carry the suffix). The last two are measurements: they emit no
 ``ValidationViolation``. The name-slot round-trip is ALSO a check,
 ``_check_name_slot_roundtrip``: a mismatch is an ``id_format`` error unless
 its (producer, kind) is a declared hole in ``KNOWN_NAME_SLOT_HOLES``. That
-table is empty and only shrinks: the JavaScript anonymous callback's
-``@<column>`` was its last entry until the suffix was ruled legal.
+table is empty and only shrinks.
 
 One output shape
 ----------------
@@ -458,8 +457,8 @@ def _check_node_id_uniqueness(symbols: Iterable[Any]) -> list[ValidationViolatio
     other uniqueness checks of this class
     (``_check_stable_id_per_file_uniqueness``,
     ``_check_one_file_node_per_path``) it is an ``error``, not a measured
-    statistic: the measured fleet is at zero, which is the bar the name-slot
-    statistic must reach before it becomes a check. The file
+    statistic: no producer is expected to emit a shared id, so each one is
+    a producer defect. The file
     pseudo-symbol is skipped, because ``_check_one_file_node_per_path``
     already counts two records of one file id. Ordered by id.
     """
@@ -2039,7 +2038,7 @@ def _check_id_format(symbols: Iterable[Any]) -> list[ValidationViolation]:
 
 #: ``Edge.id``'s canonical shape — a content digest, NOT the five-slot node
 #: grammar. Minted at ``ir.py``'s ``edge:sha256:{edge_hash}`` and copied into
-#: roughly fifteen per-language ``_make_edge_id`` helpers.
+#: the per-language ``_make_edge_id`` helpers.
 _CANONICAL_EDGE_ID_PATTERN = re.compile(r"^edge:sha256:[0-9a-f]{16}$")
 
 
@@ -2350,7 +2349,7 @@ def _check_id_roundtrip(symbols: Iterable[Any]) -> list[ValidationViolation]:
 # ----------------------------------------------------------------------
 #
 # Ruling 1: the id's name slot is ``sanitize_id_name_segment(Symbol.name)``,
-# or (amended 2026-11-23, owner) that name followed by ``@<column>``, the
+# or that name followed by ``@<column>``, the
 # node's start column: what tells two nodes of one file with one name, one
 # kind and one line apart. JavaScript anonymous callbacks always carry it
 # (``_cb_forEach@33``); a same-line twin of a declared name gets it from
@@ -2394,8 +2393,9 @@ def _name_slot_producer(sym: Any) -> str:
 #: mismatch from a listed pair is a declared hole, counted in
 #: ``name_slot_stats`` and not reported as a violation. The producer is
 #: ``_name_slot_producer``'s: the originating pass id. Shrink-only (see above).
-#: EMPTY since 2026-11-23: its last entry, the JavaScript anonymous callback's
-#: ``_cb_<callee>@<col>``, is the ruled grammar now (``_column_suffix_is_legal``).
+#: Currently EMPTY: a column suffix such as the JavaScript anonymous
+#: callback's ``_cb_<callee>@<col>`` is legal grammar
+#: (``_expected_name_slots``), not a hole.
 KNOWN_NAME_SLOT_HOLES: dict[tuple[str, str], tuple[str, str]] = {}
 
 
@@ -2403,7 +2403,7 @@ def _expected_name_slots(sym: Any) -> tuple[str, Optional[str]]:
     """The two legal name slots of ``sym``: its sanitized name, and that name
     with ``@<start column>`` (``None`` when the node has no span).
 
-    ADR-0036 Ruling 1 as amended 2026-11-23: the suffix tells two nodes of one
+    ADR-0036 Ruling 1 (as amended): the suffix tells two nodes of one
     file with one name, one kind and one line apart, and it must BE the
     node's start column, so a slot cannot carry an arbitrary number.
     """

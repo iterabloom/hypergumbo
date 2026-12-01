@@ -55,9 +55,9 @@ def test_no_strict_producer_violations_for_evidence_type():
 
 
 def test_ast_call_method_not_emitted_after_cluster_d_fold():
-    """No producer emits the folded-out ``ast_call_method`` evidence type: a
-    method call is ``ast_call`` + ``meta['call_construct']='method'`` per
-    audit-findings 0012 (Cluster 28D apex/peer collapse; WI-nibis)."""
+    """No producer emits ``ast_call_method``, which is not an evidence type:
+    a method call is ``ast_call`` + ``meta['call_construct']='method'``
+    (history: audit-findings 0012, WI-nibis)."""
     emitted = find_emitted_evidence_types(REPO_ROOT)
     assert "ast_call_method" not in emitted
 
@@ -1206,7 +1206,7 @@ def test_helper_constructor_without_sink_kwarg_is_not_a_sink(tmp_path: Path):
 def test_helper_nested_closure_is_discovered(tmp_path: Path):
     """The dominant emit-helper shape across analyzers is a NESTED closure
     (``def make_symbol(...)`` inside ``analyze(...)``) — thrift, ocaml, dart,
-    haskell, solidity, and ~half a dozen more. The fixpoint must descend into
+    haskell and solidity among them. The fixpoint must descend into
     nested function defs, not just module-level ones, or the census silently
     undercounts (the INV-numat trap)."""
     _write(
@@ -1295,8 +1295,7 @@ def test_ratchet_diff_clean():
 
 
 #: One test per axis, not one loop: each finder reads every source file of the
-#: repository. Under coverage, on the machine this was split on, the four take
-#: 13 to 19 s apiece; as one test they were 67 s, the slowest test of most
+#: repository, so the four as one test would be the slowest test of most
 #: selections, and the slowest test bounds a run's wall time whatever the
 #: worker count.
 @pytest.mark.parametrize(

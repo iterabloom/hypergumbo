@@ -11,8 +11,10 @@ order from capability tags. The two load-bearing dependencies are visible as adj
 sites rather than declared edges:
 
 * **R2 (hard):** `_finalize_recompute_run_signature` runs strictly *after*
-  `_finalize_stamp_run_lifecycle` — else it would re-hash a signature over fields a later
-  stamp still changes. Pinned by a white-box ordering test, not just by position.
+  `_finalize_stamp_run_lifecycle`, so no lifecycle stamp lands after the signature is
+  hashed. (The stamp currently backfills only ``pass_version``, which is not a signature
+  input; the order keeps a future stamp of a hashed field from making the signature
+  stale.) Pinned by a white-box ordering test, not just by position.
 * **R3 (hard):** `_finalize_referential_integrity` is the *last* violation-appending
   sub-step — it validates exactly the substrate that serializes (§7). Pinned by a test.
 
@@ -283,8 +285,8 @@ def _finalize_recompute_run_signature(ctx: FinalizeContext) -> None:
     config_fingerprint/toolchain (ir.py); analyzers then stamp the real values but never
     re-hash, so without this sub-step the emitted signature is stale (history: WI-luzud).
     Recompute from the AR dict's final ``pass``/``version``/``config_fingerprint``/
-    ``toolchain``. R2: strictly after the stamp sub-step (so the inputs are final before
-    they are hashed).
+    ``toolchain``. R2: strictly after the stamp sub-step (so no lifecycle stamp lands
+    after the hash).
     """
     for run in ctx.analysis_runs:
         run["run_signature"] = _compute_run_signature(

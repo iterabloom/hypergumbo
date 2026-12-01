@@ -32,7 +32,7 @@ logic.
 
 Why This Design
 ---------------
-- TreeSitterAnalyzer eliminates ~150 lines of boilerplate
+- TreeSitterAnalyzer eliminates boilerplate orchestration code
 - Optional dependency keeps base install lightweight
 - The grammar is the language pack's build of tree-sitter-agda, not the
   ``tree-sitter-agda`` 1.3.3 wheel (see "Grammar" below)
@@ -50,10 +50,9 @@ Agda-Specific Considerations
 - A ``primitive`` block's entries are ``type_signature`` nodes (one
   ``field_name`` per declared name), emitted as functions
 - A signature of several names declares one symbol per name: ``t f : B`` the
-  functions ``t`` and ``f`` (one ``atom`` each in its ``function_name``; the
-  one function ``t f`` before stable-id scheme v21), ``tt ff : B`` in a
-  ``data`` body two constructors, ``field x y : B`` two fields (only ``x``
-  before); each takes the signature's references (WI-joful-ropar)
+  functions ``t`` and ``f`` (one ``atom`` each in its ``function_name``),
+  ``tt ff : B`` in a ``data`` body two constructors, ``field x y : B`` two
+  fields; each takes the signature's references (history: WI-joful-ropar)
 
 Grammar
 -------
@@ -61,13 +60,12 @@ The grammar is the upstream tree-sitter-agda that tree-sitter-language-pack
 builds (``language_pack_name``), a later commit of the same repository than
 the ``tree-sitter-agda`` 1.3.3 wheel on PyPI (the wheel's only release). The
 two have the same node kinds and no fields, so this module reads either; the
-later commit carries an upstream fix to the layout scanner. Under 1.3.3 a
-layout block of one entry (``data Unit : Set where / tt : Unit``, a one-line
-``postulate``) split the next signature into two ``function`` nodes, so that
-declaration was not emitted (INV-vokir), and nested layout blocks lost or
-misplaced their scope chains (WI-molon). On agda-stdlib (1,248 files) the
-files parsed through error recovery go from 747 under 1.3.3 to 510.
-Neither grammar parses every file: a file parsed through error recovery is
+later commit carries an upstream fix to the layout scanner, and fewer files
+parse through error recovery under it. Under 1.3.3 a layout block of one
+entry (``data Unit : Set where / tt : Unit``, a one-line ``postulate``)
+splits the next signature into two ``function`` nodes, so that declaration
+is not emitted (INV-vokir), and nested layout blocks lose or misplace their
+scope chains (WI-molon). Neither grammar parses every file: a file parsed through error recovery is
 reported in ``limits.failed_files`` with a ``partial_parse`` reason.
 
 Scope and identity (INV-kagib, WI-tusad)
@@ -86,13 +84,12 @@ telescope as extra parameters, so ``f`` in a ``module _`` inside ``module A``
 is ``A.f`` and is looked up as ``A.f``. The rule holds with or without
 parameters, nested in another anonymous module, inside a named module or a
 record, and inside or around a ``private`` block. Emitted as a module named
-``_`` (``A._`` when nested), two of them tied on that name and were split by
-order, so deleting the first moved the second's stable_id.
+``_`` (``A._`` when nested), two of them would tie on that name and be split
+by order, so deleting the first would move the second's stable_id.
 
-Every declaration is emitted. Before, a per-file set of seen names kept only
-the first symbol of any name, so ``run`` in ``module B`` was dropped when
-``module A`` also declared it, and a second record's ``field fst`` vanished.
-(A forward ``data D : Set`` is a ``data_signature`` node, not emitted, so the
+Every declaration is emitted, same-name ones included: ``run`` in ``module
+B`` beside ``run`` in ``module A``, the ``field fst`` of a second record.
+Keeping only the first symbol of a name per file would drop them. (A forward ``data D : Set`` is a ``data_signature`` node, not emitted, so the
 later ``data D where`` is the one data symbol.) Two declarations with one
 chain (a ``go`` in the ``where`` block of each of two clauses of ``run``) are
 a same-scope tie the per-file occurrence pass orders. Every ``where`` block
@@ -100,17 +97,16 @@ nests under the clause that owns it, later blocks included (two top-level
 functions, two clauses of one function, a block after a one-entry layout
 block); nested ``module`` / ``record`` / ``data`` blocks keep the chain of the
 module around them and of the code after them (WI-molon). Under the 1.3.3
-wheel both failed after a layout-scanner error (see "Grammar"). Names
+wheel both fail after a layout-scanner error (see "Grammar"). Names
 carry the chain where code outside the block uses it: ``A.run``, ``Pair.fst``
 (a field), ``A.Tree`` (a data type in a nested module). A constructor is in
 scope in its module under its bare name, so it is named ``zero`` (``A.zero``
 in a nested module) while its chain holds the data type (``Nat.zero``), and
 two data types' same-name constructors stay apart. A ``where``-bound function
 keeps its bare name (``go``) and holds the enclosing function in its chain
-(``A.run/go``). A nested module is named the same way (``A.C``; WI-tusad
-scheme bump, INV-fabih): it kept its bare name, so ``module C`` in modules
-``A`` and ``B`` shared one table key and deleting ``A`` moved ``B.C``'s id.
-Its id is the backstop's module table formula over that name.
+(``A.run/go``). A nested module is named the same way (``A.C``; INV-fabih):
+under its bare name, ``module C`` in modules ``A`` and ``B`` would share one
+table key, and deleting ``A`` would move ``B.C``'s id. Its id is the backstop's module table formula over that name.
 
 Functions, constructors, postulates, data types, records and fields mint the
 ADR-0035 producer stable_id through ``overload_arity.declared_arity_stable_id``
@@ -192,10 +188,9 @@ def _get_function_name_from_lhs(lhs_node: "tree_sitter.Node", source: bytes) -> 
 def _signature_names(lhs_node: "tree_sitter.Node", source: bytes) -> list[str]:
     """Every name a type signature declares: ``t f : B`` declares ``t`` and ``f``.
 
-    The signature's ``function_name`` holds one ``atom`` per declared name.
-    Before stable-id scheme v21 the whole ``function_name`` text was ONE
-    function, ``t f``. A ``function_name`` with no ``atom`` (none was seen)
-    keeps its text as the one name (:func:`_get_function_name_from_lhs`).
+    The signature's ``function_name`` holds one ``atom`` per declared name,
+    each its own symbol, never one function named ``t f``. A
+    ``function_name`` with no ``atom`` (none was seen) keeps its text as the one name (:func:`_get_function_name_from_lhs`).
     (history: WI-joful-ropar)
     """
     fn_name = find_child_by_type(lhs_node, "function_name")
@@ -221,7 +216,7 @@ def _declared_name_list(names: list[str]) -> Optional[list[str]]:
     """*names* when they are two or more declared names, else None.
 
     FAIL CLOSED: a list holding a reserved token or a comment is a misread
-    signature, and the caller then emits what it always did (one name), so a
+    signature, and the caller then emits one name, so a
     misparse never turns into a run of symbols named ``:`` and ``→``.
     """
     if len(names) < 2 or any(
@@ -353,7 +348,7 @@ def _extract_symbols_from_file(
         if kind == "module":
             # The backstop's table formula over the name, which carries the
             # enclosing modules (``A.C``) like every other declaration's
-            # (INV-fabih: the bare ``C`` of two nested modules tied).
+            # (INV-fabih: the bare ``C`` of two nested modules would tie).
             name, chain = _declared_names(node, source, name)
             stable_id = None
         else:
@@ -545,8 +540,11 @@ def _extract_edges_from_file(
 
     Detects:
     - import: Import statements (open import, import)
-    - references: Pattern clause body references (confidence 0.80)
-    - references: Type signature references (confidence 0.75)
+    - references: Pattern clause body references
+    - references: Type signature references
+
+    Each reference's resolution_score is its match grade: exact for this
+    file's definition of the name, else the repo-wide resolver's grade.
 
     Type signature scanning is critical for Agda because types carry
     architectural dependencies (e.g., ``f : Vec A n → Vec B n`` depends
@@ -695,8 +693,8 @@ def _extract_edges_from_file(
                             origin=PASS_ID,
                             origin_run_id=run_id,
                             # ADR-0039 ruling 6: the resolver's grade interpolates in
-                            # the reference band (it was 0.80 for a definition body and
-                            # 0.75 for a type signature, whatever the match quality).
+                            # the reference band; a definition body and a type
+                            # signature are graded alike, by match quality.
                             resolution_score=confidence,
                         ))
 

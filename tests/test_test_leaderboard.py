@@ -2,11 +2,11 @@
 """``scripts/test-leaderboard`` stores each test under pytest's node id (WI-jagus).
 
 junit's ``classname`` is the module's dotted path followed by any classes.
-The leaderboard took its last dotted part as a class, so every module-level
-test function (``classname`` ends at the module) was stored under a path that
-does not exist: ``a/tests.py::test_x::name`` for ``a/tests/test_x.py::name``.
-On 2026-11-19 that was 12,647 of 41,671 keys, and every join of timings to
-test ids missed them (smart-test's time estimate counted them as 0 s).
+Reading its last dotted part as a class stores every module-level test
+function (``classname`` ends at the module) under a path that does not exist:
+``a/tests.py::test_x::name`` for ``a/tests/test_x.py::name``. Every join of
+timings to test ids then misses those keys, and smart-test's time estimate
+counts them as 0 s. A store may still hold keys of that broken shape.
 
 Pinned: the node id of a module-level function, of a method, of a nested
 class and of a package whose name holds a dash; a broken key already in the

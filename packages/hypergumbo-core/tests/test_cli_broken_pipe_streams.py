@@ -1,24 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A broken pipe on stdout OR stderr exits 141, from anywhere in ``main``.
 
-THE DEFECT. ``hypergumbo sketch <repo> 2>&1 | head`` and
-``hypergumbo sketch <repo> 2>&1 >/dev/null | head`` exited 120, not 141 (the
-owner's ruling of 2026-11-19: a broken pipe exits 141 for the whole CLI). The
-``print`` that hit the dead pipe was one of sketch's stderr lines. ``main``
-caught the ``BrokenPipeError`` and returned 141, but pointed only STDOUT at
-/dev/null; the unwritten stderr line stayed in stderr's buffer, Python's
-shutdown flush of stderr failed again, and an interpreter whose final flush
-fails exits 120 whatever ``main`` returned.
+THE HAZARD. An interpreter whose shutdown flush of a standard stream fails
+exits 120, whatever ``main`` returned. In ``hypergumbo sketch <repo> 2>&1 |
+head`` or ``hypergumbo sketch <repo> 2>&1 >/dev/null | head`` the ``print``
+that hits the dead pipe can be one of sketch's stderr lines, so catching the
+``BrokenPipeError`` and pointing only STDOUT at /dev/null is not enough: the
+unwritten stderr line stays in stderr's buffer, the shutdown flush of stderr
+fails again, and the process exits 120. The same mechanism reaches a write
+that fails before command dispatch (``--help`` into a closed pipe: on Python
+3.11+ argparse swallows the ``OSError`` and calls ``sys.exit(0)``, leaving
+the text in the buffer) and an argparse usage error into a closed stderr.
 
-Two neighbours of the same mechanism exited 120 as well: a write that
-failed before command dispatch (``--help`` into a closed pipe: argparse
-swallows the ``OSError`` and calls ``sys.exit(0)``, leaving the text in the
-buffer) and an argparse usage error into a closed stderr.
-
-THE RULE these tests hold. ``main`` flushes BOTH standard streams on every
-way out -- a return, a ``BrokenPipeError`` from anywhere in it, and a
-``SystemExit`` -- points every stream whose flush fails with EPIPE at
-/dev/null, and then exits 141.
+THE RULE these tests hold: a broken pipe exits 141 for the whole CLI.
+``main`` flushes BOTH standard streams on every way out -- a return, a
+``BrokenPipeError`` from anywhere in it, and a ``SystemExit`` -- points every
+stream whose flush fails with EPIPE at /dev/null, and then exits 141.
 
 The in-process tests drive the code path (subprocess tests contribute no
 coverage); the subprocess tests are the only honest check of the exit

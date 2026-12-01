@@ -1,24 +1,24 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A session hook returns before the slow transcript work, not after it.
 
-The defect these tests pin: a vendor hook runs under a short budget (Claude
-Code: 5 s) and is killed when it overruns. Rotation and the start-time sweeps
-compress, validate and secret-scrub whole transcripts, which reach hundreds
-of megabytes. Measured on a 395 MB slot, the session-end hook was cut off at
-5.0 s at two consecutive session ends ("SessionEnd hook ... failed: Hook
-cancelled"), so the ``.last_*`` slots stopped rotating; the next session
-start then tried to archive the un-rotated transcript BEFORE launching its
-watcher, was cut off too, and ran with no watcher at all.
+The hazard these tests pin: a vendor hook runs under a short budget (Claude
+Code: 5 s) and is killed when it overruns ("SessionEnd hook ... failed: Hook
+cancelled"). Rotation and the start-time sweeps compress, validate and
+secret-scrub whole transcripts, which reach hundreds of megabytes, so a hook
+that does that work itself is cut off. A cut-off session-end hook leaves the
+``.last_*`` slots unrotated; a session-start hook that archives an un-rotated
+transcript BEFORE launching its watcher is cut off too, and the session runs
+with no watcher at all.
 
-The cure under test: a hook does O(1) work (queue entry, kill or start the
+The design under test: a hook does O(1) work (queue entry, kill or start the
 watcher) and hands the rest to a detached worker that runs under the
 rotation lock (``transcript_rotation_queue.sh``).
 
 How slowness is produced: the sandbox's ``scrub_secrets.py`` is replaced by
 a stub that sleeps before passing the content through, so "slow archive" is
 a property of the fixture and not of the machine. The ordering assertions
-(hook returned WHILE the stub is still sleeping) are what fail on the
-synchronous design; no assertion depends on an absolute wall-clock bound
+(hook returned WHILE the stub is still sleeping) are what fail when the
+hook does the work itself; no assertion depends on an absolute wall-clock bound
 shorter than the stub's sleep.
 
 Safety: session ids are unique per test (the kill script's ``pgrep`` fallback
@@ -513,8 +513,8 @@ class TestSessionStartBudget:
             if (agent / ".archived-transcripts").exists() else True
 
     def test_sweep_removes_a_dead_writers_partial(self, tmp_path: Path) -> None:
-        """A writer killed mid-archive leaves ``*.partial.<pid>`` behind
-        (three were found, 204 MB). The sweep removes those whose writer is
+        """A writer killed mid-archive leaves a ``*.partial.<pid>`` file
+        behind. The sweep removes those whose writer is
         gone, the directory they emptied, and nothing else."""
         repo = _sandbox(tmp_path)
         agent = repo / ".agent"

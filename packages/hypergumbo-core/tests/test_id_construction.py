@@ -241,10 +241,10 @@ class TestOneClassifier:
 class TestTheKindSlotAgainstTheSymbolsKind:
     """A grammatical id can still name the wrong kind (ADR-0036 Ruling 2).
 
-    Two producers called the factory correctly and handed it a ROLE word
-    (``export_entry``, ``test_case``) as ``kind``, then built the Symbol with
-    its real kind; two more wrote the word into a helper. The grammar check
-    passed all four. So where the id's kind word and ``Symbol(kind=...)`` are
+    A producer can call the factory correctly and hand it a ROLE word
+    (``export_entry``, ``test_case``) as ``kind``, then build the Symbol with
+    its real kind, or write such a word into a helper; the grammar check
+    passes both. So where the id's kind word and ``Symbol(kind=...)`` are
     both readable in one function, they are compared."""
 
     def test_a_role_word_handed_to_the_factory_is_a_mismatch(self, tmp_path: Path) -> None:
@@ -299,9 +299,10 @@ class TestTheKindSlotAgainstTheSymbolsKind:
     def test_a_helper_is_read_at_its_return_not_by_its_parameter_names(
         self, tmp_path: Path,
     ) -> None:
-        """The websocket linker's shape, which the first form of this rule
-        reported: the helper takes a ``kind`` it appends to the NAME slot, and
-        writes the Symbol's kind in the kind slot itself."""
+        """The websocket linker's shape, which a rule reading the helper's
+        parameter names would misreport: the helper takes a ``kind`` it
+        appends to the NAME slot, and writes the Symbol's kind in the kind
+        slot itself."""
         root = _write(tmp_path, '''
             def _make_symbol_id(path, line, event, kind, language="python"):
                 return make_symbol_id(language, path, line, line, f"{event}-{kind}", "function")
@@ -564,10 +565,10 @@ class TestTheEdgeEndpoints:
     """``src=`` / ``dst=`` of an edge answer to the NODE grammar (WI-tatop).
 
     An endpoint is a node's id, so a hand-built one is judged by ADR-0036's
-    five-slot grammar through the same three hops as ``Symbol(id=...)``. About
-    40 endpoints in 23 producers were spelled ``f"{rel_path}:file"``,
-    ``f"meson:subdir:{d}"``, ``f"r:external:{pkg}::{f}"``: none parses, and
-    finalize folded every edge of one spelling into one ``<unknown>`` node.
+    five-slot grammar through the same three hops as ``Symbol(id=...)``. A
+    hand-built endpoint such as ``f"{rel_path}:file"``, ``f"meson:subdir:{d}"``
+    or ``f"r:external:{pkg}::{f}"`` does not parse, and finalize folds every
+    edge of one such spelling into one ``<unknown>`` node.
     """
 
     @pytest.mark.parametrize("call", [
@@ -711,8 +712,8 @@ def _reasons(unjudged: list[str]) -> list[str]:
 class TestAnEndpointThroughAParameter:
     """An endpoint that arrives through a parameter is followed to the call
     sites of its function, one call level, in its module and through an
-    import in another (WI-jozih). Before, the hop stopped at the parameter's
-    name: ``make_unresolved_edge``'s ``src_id`` was never read."""
+    import in another (WI-jozih). A hop that stopped at the parameter's
+    name would never read ``make_unresolved_edge``'s ``src_id``."""
 
     def test_a_hand_built_argument_in_the_same_module_is_judged(
         self, tmp_path: Path,

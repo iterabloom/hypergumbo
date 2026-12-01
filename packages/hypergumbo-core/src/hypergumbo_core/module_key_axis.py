@@ -25,7 +25,7 @@ names a local binding at one call site; ``resp`` is not where ``read`` is
 defined. That is the same cut ADR-0023 made for ``Edge.edge_type`` -- properties
 of an endpoint are queried from the endpoint, not smuggled into the label -- and
 the receiver's type already has a home in ``Edge.meta["receiver_type_hint"]``
-(stamped by seventeen analyzers, read by neither ``io_boundary`` nor ``taint``;
+(stamped by many analyzers, read by neither ``io_boundary`` nor ``taint``;
 WI-monul).
 
 WHY THIS IS A STRUCTURAL-POLICY AXIS RATHER THAN A REGISTRY OF VALUES. Module
@@ -37,42 +37,26 @@ permits and that :mod:`hypergumbo_core.qualified_name_axis` already uses; the
 sibling io-boundary axis (ADR-0050) takes the heavyweight enumerable shape
 instead, and the two differ for this reason rather than by accident.
 
-WHAT WENT WRONG WITHOUT AN AXIOM. ``ExternalRef.module_path`` did not merely
-lack a declaration -- it carried a FALSE one:
+WHY ``free-text`` IS THE WRONG DECLARATION. ``free-text`` means no consumer
+branches on the value, and ``io_boundary._module_matches`` does: it tells a
+type from a sub-package by spelling (``_extra_component_names_a_type`` asks
+whether the extra component's case DISAGREES with the component it follows),
+a proxy for the axiom rather than the axiom itself. A rule that reads
+capitalisation as "type" carries no information wherever module names are
+capitalised (haskell, swift, objc, parts of elixir and javascript). The static
+linter cannot catch a false ``free-text`` declaration: it requires the
+justification to be PRESENT, not TRUE.
 
-    module_path: str  # axis: free-text -- module import path in
-    source-language grammar; consumers display/lookup, never branch on
-    the value itself.
-
-``_module_matches`` branches on the value itself. It decided type-vs-sub-package
-from ORTHOGRAPHY (``longer_raw[shared][:1].isupper()``), on a rule its own
-docstring justified by GO's naming convention while serving all fifteen
-catalogues -- so the discriminator was information-free wherever module names are
-capitalised (haskell 100%, swift 97%, objc 95%, elixir 52%, javascript 21%). It
-now asks whether the extra component's case DISAGREES with the component it
-follows (``io_boundary._extra_component_names_a_type``) -- still a spelling
-proxy, not the axiom. The static linter accepted the declaration because a
-``free-text`` justification is required to be PRESENT, not TRUE.
-
-The measured consequence is twenty separately-filed tracker items that
-reduce to this one conflation -- INV-linub, INV-zuvib, INV-hahak, INV-fofoj,
-INV-januj, INV-kotob, INV-mumov, INV-safig, INV-fokik, INV-funuf, INV-zimud,
-INV-papih, INV-dijor, WI-zazul, WI-damir, WI-sugom, WI-gudak, WI-papar,
-WI-kamin, WI-monul. They file as separate analyzer bugs because no document said
-what the field was for, so each mismatch read as a local defect. Two of them
-turned out to be ONE defect in two languages (INV-fofoj's java half IS
-INV-januj), which is the signature of a missing axis rather than of unrelated
-bugs. On a 22-repository cold cohort (2026-11-15), 52.0% of the module slots
-on the 138,506 edges that point at an external stand-in are not a single module
-identity: the ``external`` sentinel 46.5%, a disjunction 5.2% (a cpp/c
-``module-set-`` handle 4.3%, a java comma-joined set 0.8%), ``<unknown>`` 0.3%.
-
-The producer surface says the same thing in a different way: 54 ``ExternalRef``
-construction sites across 22 analyzers when this axis was declared (2026-09-01),
-and the local feeding ``module_path`` is
-variously ``path_hint``, ``module_hint``, ``module_name``, ``mod``, ``hint``,
-``ns``, ``pkg``, ``receiver_name``, ``wildcard_module`` and the literal
-``"redirect"``. The analyzers do not agree on what to call the thing.
+Without the axiom, each module-slot mismatch reads as a local analyzer defect
+and is filed as one; ADR-0051 lists the tracker items that reduce to this one
+conflation (two of them are ONE defect in two languages: INV-fofoj's java half
+IS INV-januj). In emitted maps the slot of an edge pointing at an external
+stand-in often carries something other than a single module identity: the
+``external`` sentinel, a disjunction (a cpp/c ``module-set-`` handle, a java
+comma-joined set) or ``<unknown>`` -- the notions declared below. Producers
+also disagree on what the thing is: the local feeding ``module_path`` is
+variously ``path_hint``, ``module_hint``, ``module_name``, ``mod``, ``ns``,
+``receiver``, ``wildcard_module`` and the literal ``"redirect"``.
 
 SCOPE: THIS DECLARES, IT DOES NOT MIGRATE. Nothing here changes what any
 analyzer emits. ``external_symbol`` node ids embed the module slot
@@ -89,7 +73,7 @@ from typing import Final
 
 #: The axiom, as one sentence, so a consumer can quote it without
 #: re-deriving it from prose. Cited by ADR-0051 and by WI-virav's
-#: annotation sweep over the 20-item pile.
+#: annotation sweep.
 MODULE_KEY_AXIOM: Final[str] = (
     "The module key names the STATIC OWNER PATH of the called symbol -- the "
     "namespace or type in which it is DEFINED, spelled in the source "
@@ -243,7 +227,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/swift.py"
                 ),
-                line=4188,
+                line=4175,
                 anchor='module_hint=_external_type or "external",',
                 note=(
                     "WAS the conflation in its purest form, and the single "
@@ -294,7 +278,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/cpp.py"
                 ),
-                line=2987,
+                line=2985,
                 anchor="module_hint = module_slot(_slots)",
                 note=(
                     "Every header the file can see (its own includes, quoted "
@@ -349,7 +333,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/js_ts.py"
                 ),
-                line=9843,
+                line=9831,
                 anchor='"process": "process",',
                 note=(
                     "The identity mapping that puts a global's own name into "
@@ -361,7 +345,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/js_ts.py"
                 ),
-                line=1796,
+                line=1789,
                 anchor="JS_KNOWN_GLOBALS",
                 note=(
                     "The globals treated as addressable owners — 11 as of "

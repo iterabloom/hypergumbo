@@ -1563,7 +1563,7 @@ class TestSemanticEntryDetection:
 
     def test_pyproject_script_entrypoint_detection(self) -> None:
         """pyproject.toml [project.scripts] entries are the package's executables."""
-        # pyproject_script concept will come from config-conventions.yaml
+        # pyproject_script concept comes from config-conventions.yaml
         sym = Symbol(
             id="toml:pyproject.toml:10-10:my-app:script",
             name="my-app",
@@ -2029,8 +2029,7 @@ class TestSemanticEntryDetection:
         The two concepts build two kinds (CLI_COMMAND, PACKAGE_EXECUTABLE), so
         the one-entry-per-symbol dedup (INV-liraj) chooses: the most confident,
         the manifest's 0.99 over the command's 0.95, whichever concept comes
-        first. (Until SCHEMA_VERSION 0.22.0 both were CLI_COMMAND and the
-        first concept's entry was kept.)
+        first.
         """
         sym = Symbol(
             id="json:package.json:5-5:my-cli:bin",
@@ -2042,7 +2041,7 @@ class TestSemanticEntryDetection:
             meta={"concepts": [
                 # command processed first (0.95) - e.g., Click/Typer command
                 {"concept": "command", "framework": "click"},
-                # npm_bin processed second, should be skipped (0.99)
+                # npm_bin processed second (0.99), and kept: more confident
                 {"concept": "npm_bin", "framework": "config-conventions"},
             ]},
         )
@@ -2247,9 +2246,12 @@ class TestConnectivityBasedRanking:
         ]
         assert len(main_eps) >= 2
 
-        # Entrypoints are sorted by rank_score desc, then language weight,
-        # then effective out-degree desc.  The compiler main (1 direct + 0.5 * 50 transitive
-        # = 26 effective) should outrank the utility main (10 effective).
+        # Entrypoints are sorted by rank_score desc, then kind tie rank,
+        # detection confidence, language weight and effective out-degree
+        # (``_rank_order``). Both are D mains, so once both reach the 1.0
+        # cap they tie on everything before out-degree, and the compiler main
+        # (1 direct + 0.5 * 50 transitive = 26 effective) should outrank the
+        # utility main (10 effective).
         compiler_idx = next(
             i for i, ep in enumerate(main_eps) if ep.symbol_id == compiler_main.id
         )
@@ -2778,8 +2780,8 @@ class TestEntrypointRankingPenalties:
     def test_support_dir_entrypoint_penalized_via_broad_path_heuristic(
         self, tmp_path
     ) -> None:
-        """The ranker penalizes on the BROAD ``paths.is_test_file``
-        ("test-or-support" code), NOT the narrow supply-chain
+        """The ranker penalizes on ``paths.is_test_node``, built on the BROAD
+        ``paths.is_test_file`` ("test-or-support" code), NOT the narrow supply-chain
         ``Symbol.is_test_file`` role flag (concept-audit KEEP verdict, WI-popok).
 
         A ``main()`` in a ``mocks/`` dir must stay deprioritized even though the
@@ -3427,10 +3429,9 @@ class TestConnectivityFallback:
 
         A library whose only detected entries are its test methods: each is a
         ``test_function`` candidate at 0.80 x 0.1 (test file) = 0.08, under
-        the 0.10 floor. The fallback asked only whether ANY candidate had been
-        detected, so it stayed off and the list came out empty (the Ruby
-        bindings of whisper.cpp went from five entries to none once class
-        test methods were detected). It now asks whether any would be kept.
+        the 0.10 floor. The fallback asks whether any candidate would be
+        kept, not whether any was detected: asked of detection, it stays off
+        and the list comes out empty.
         """
         work = make_symbol("transcribe", kind="function", path="ext/whisper.c",
                            language="c", start_line=1, end_line=10)
@@ -4157,15 +4158,15 @@ class TestApplicationLibraryExportDemotion:
     ) -> None:
         """Only production code says the language hosts an application: a
         main in a test, example or vendored file does not demote the
-        library's exports (jedis: 13 test-tree mains demoted 987 exports)."""
+        library's exports."""
         nodes, export_id = self._library_with(trigger_path, tier)
         kept = {e.symbol_id: e for e in detect_entrypoints(nodes, [])}
         assert export_id in kept
         assert kept[export_id].rank_score == pytest.approx(0.75)
 
     def test_one_production_main_still_demotes_exports(self) -> None:
-        """An application with a single production program start (ripgrep:
-        one binary main beside 549 exports) keeps the demotion: no count
+        """An application with a single production program start (one
+        binary main beside hundreds of exports) keeps the demotion: no count
         threshold."""
         nodes, export_id = self._library_with("src/main/java/app/Main.java")
         assert export_id not in {e.symbol_id for e in detect_entrypoints(nodes, [])}
@@ -5257,8 +5258,8 @@ class TestFrontendRouteSupression:
 class TestEntrypointConceptDetection:
     """Tests for generic 'entrypoint' concept -> entrypoint mapping.
 
-    The 'entrypoint' concept is used by electron.yaml, cli.yaml, cli-go.yaml,
-    cli-ruby.yaml, and akka-http.yaml. These tests verify that
+    The 'entrypoint' concept is emitted by electron.yaml, http4s.yaml,
+    zio.yaml and swiftui.yaml. These tests verify that
     _detect_from_concepts() maps it to an entrypoint.
     """
 
@@ -5655,7 +5656,7 @@ class TestDiversityCap:
 
 
 class TestApplicationConceptDetection:
-    """The two framework-object concepts (audit 0027, ruled 2026-11-21).
+    """The two framework-object concepts (audit 0027).
 
     ``application`` is an application object a server or runtime hosts
     (Flask / FastAPI ``app``, a Tornado ``Application`` subclass):

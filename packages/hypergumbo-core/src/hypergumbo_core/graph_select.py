@@ -10,12 +10,9 @@ caller (``coverage-select graph-select``) asks git and hands the answers in.
 1. WHAT TO SEED. Not the change's own files alone. A path from a test to a
    changed file that exists today and not in the stored graph uses an edge
    made since the graph, and an edge is made in a file that changed since the
-   graph (over seven pull requests, none of 3,948 differing edges had both
-   ends in unchanged files). So the seeds are every file that DIFFERS between
-   the graph's tree and today's, plus the change's own files. That is the
-   seeding the 741 commit pairs behind this design were measured with. It
-   names a superset of what the change alone needs, and the surplus grows
-   with the graph's age.
+   graph. So the seeds are every file that DIFFERS between the graph's tree
+   and today's, plus the change's own files. That names a superset of what
+   the change alone needs, and the surplus grows with the graph's age.
 
 2. WHAT THE SURPLUS COSTS, AND WHEN TO REFUSE. The test files only the
    OTHER seeds reach are tests of other people's merged work: they pass
@@ -25,29 +22,26 @@ caller (``coverage-select graph-select``) asks git and hands the answers in.
    cheaper answer, and the graph it leaves is of this tree.
 
 3. FILES ADDED SINCE THE GRAPH. A file that did not exist has no node in the
-   graph, so seeding it reaches nothing. :func:`judge_added` applies the
-   owner's rule (decision 14b of the plan this came from):
+   graph, so seeding it reaches nothing. :func:`judge_added` applies this
+   rule:
 
    * an added TEST file runs itself: it is put in the answer;
    * any other added file is left to the changed files that MENTION it. A
      file is used through an import, a path or a name, and each of those is a
      line added somewhere else in the change; that file is a seed already;
-   * an added file nothing mentions needs a fresh analysis. Over 149 pull
-     requests that happened in 3, each a tree of fixtures a test reads by
-     scanning a directory;
+   * an added file nothing mentions needs a fresh analysis. The usual case
+     is a tree of fixtures a test reads by scanning a directory;
    * an added ``conftest.py`` always needs one. pytest applies it to every
-     test under its directory without anything naming it. None was added in
-     the 149 pull requests, so this is a rule without a measurement;
+     test under its directory without anything naming it;
    * the tracker's data (under ``.agent/tracker/`` and
      ``.agent/tracker-workspace/``) needs none. Every ``tracker add`` writes
      a new op file and nothing names it, but no analysis gives tracker data
-     a node (the stored graph of 2026-11-18 held none of its paths), so a
-     fresh analysis answers nothing more for it. It once cost a run 331 s.
+     a node, so a fresh analysis answers nothing more for it and would only
+     spend a whole-repository analysis (history: WI-pufug).
 
-   "Mentions" is textual, as it was measured: the added file's stem as a
-   whole word (its full name when the stem is three characters or fewer), in
-   a line added to another changed file. A line that holds the file's path
-   holds its stem.
+   "Mentions" is textual: the added file's stem as a whole word (its full
+   name when the stem is three characters or fewer), in a line added to
+   another changed file. A line that holds the file's path holds its stem.
 
 THE ANSWER IS A VERDICT (:class:`Verdict`). Only ``USE`` comes with files to
 act on. The other two say why a fresh analysis is needed, as does the caller's
@@ -76,7 +70,8 @@ _SHORT_STEM = 3
 
 
 def is_test_file(path: str) -> bool:
-    """Whether ``path`` is a test file (``tests/test_*.py`` at any depth)."""
+    """Whether ``path`` is a test file (``tests/test_*.py`` or
+    ``tests/BRANCHES_test_*.py`` at any depth)."""
     return bool(_TEST_FILE.search(path))
 
 

@@ -99,7 +99,7 @@ def world(tmp_path: Path) -> dict:
          "exit": 0, "wall_s": 20.0, "tests_s": 15.0, "branch": "a"},
         {"at": "2026-11-30T10:45:00+00:00", "kind": "explicit", "tests_ran": 10,
          "exit": 1, "wall_s": 5.0, "tests_s": 3.0, "branch": "b"},
-        # Written before durations were stored: counted, not timed.
+        # A record with no duration (an older one): counted, not timed.
         {"at": "2026-11-30T11:20:00+00:00", "kind": "explicit", "tests_ran": 10, "exit": 0},
         {"at": "2026-11-30T11:50:00+00:00", "kind": "selected", "tests_ran": 20,
          "exit": 0, "wall_s": 7.0, "tests_s": 6.0, "branch": "b"},

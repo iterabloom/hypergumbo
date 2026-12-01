@@ -1,18 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/include_closure.py
-"""Which definition a C name means from a file: C's linkage rule (ADR-0064,
-batch 5g).
+"""Which definition a C name means from a file: C's linkage rule (ADR-0064).
 
-c.py looked every name up in one table of the whole run keyed by name, the
-first ``.c`` file read winning. On eight repositories all 33,730 resolved C
-calls were marked ``name``; 733 of them went to ANOTHER file's function when
-the caller's own file defines the name (redis' test modules, each its own
-shared object; zstd's example programs), and 730 more were on a name several
-files define and the caller's does not. The rule, in C's own order: the
-file's own definition; the one definition in a file its includes reach; the
-one definition another file can link to (a ``static`` of another ``.c`` file
-is none); otherwise unresolved. Every fixture is run in both file orders.
+The rule, in C's own order: the file's own definition; the one definition in
+a file its includes reach; the one definition another file can link to (a
+``static`` of another ``.c`` file is none); otherwise unresolved. One table
+of the whole run keyed by name, the first ``.c`` file read winning, would
+send a call to ANOTHER file's function where the caller's own file defines
+the name (test modules that are each their own shared object, example
+programs that share a helper name), and would bind a name several files
+define and the caller's does not. Every fixture is run in both file orders,
+so no answer depends on which file is read first.
 """
 from __future__ import annotations
 
@@ -185,7 +184,7 @@ def test_a_call_of_a_name_that_is_only_a_type_binds_nothing(tmp_path) -> None:
 
 def test_the_first_of_a_files_alternatives_is_kept(tmp_path) -> None:
     """Two ``#if`` alternatives of one name in one file are one function to
-    its callers; the first is the one bound, as before the rule."""
+    its callers; the first is the one bound."""
     result = _analyze(tmp_path, {
         "a.c": "#ifdef _WIN32\nint open_it(void) { return 1; }\n#else\nint open_it(void) { return 2; }\n#endif\n"
                "int run(void) { return open_it(); }\n",

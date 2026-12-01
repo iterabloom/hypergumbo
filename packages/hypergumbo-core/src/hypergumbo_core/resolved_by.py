@@ -9,15 +9,14 @@ declaration and not another of the same name. A resolved call-family edge
 carries exactly one value; an unresolved one carries none, because nothing was
 chosen.
 
-WHY IT EXISTS. The question used to be answered in parts, in seven places
-(``docs/audits/0030-call-target-resolution.md``): a receiver-flavoured
-``evidence_type`` in some analyzers, ``meta["resolution_quality"]`` or
-``meta["receiver"]`` in others, a grade folded into ``confidence``, a shared
-resolver's ``match_type`` that never left the resolver. No one of them was
-total, and the largest population answered with nothing: a call bound through
-an import and a call bound to the only function of that name in the repository
-were the same record. One field with one vocabulary makes "how many resolved
-calls rest on a name alone" a count.
+WHY IT EXISTS. Answered in parts — a receiver-flavoured ``evidence_type``,
+a ``meta`` key in some analyzers, a grade folded into ``confidence``, a shared
+resolver's ``match_type`` that never leaves the resolver — the question has no
+total answer, and a call bound through an import and a call bound to the only
+function of that name in the repository are the same record
+(``docs/audits/0030-call-target-resolution.md`` surveys those parts). One
+field with one vocabulary makes "how many resolved calls rest on a name
+alone" a count.
 
 WHAT THE FIELD MUST NOT CARRY.
 
@@ -52,9 +51,8 @@ raises on any other.
 ONE READER DECIDES ON IT. ``receiver_blind_magnets`` asks the mark first
 whether the type that owns the target was established
 (``MARK_IDENTIFIES_TARGET``): the typed binds and the inherited-call
-recoveries are spelled ``ast_call`` since the fold of the receiver-flavoured
-evidence types, and only the mark tells them from a bind by name. Everything
-else writes and counts it.
+recoveries are spelled ``ast_call``, like a bind by name, and only the mark
+tells them apart. Everything else writes and counts it.
 """
 
 from __future__ import annotations
@@ -62,11 +60,11 @@ from __future__ import annotations
 from typing import Final
 
 #: The name of the ``Edge`` field, and the key it is written under inside the
-#: JSON form's ``meta`` (the way ``evidence_type`` is: ``Edge.to_dict``). It was
-#: a ``meta`` key in memory too until ADR-0064's open question 2 was ruled:
-#: about ninety producer modules write it, and ADR-0024's fold-residue rule
-#: promotes a key that two or more write. A field cannot be dropped by a
-#: linker that replaces ``edge.meta`` after creation, which a key was, twice.
+#: JSON form's ``meta`` (the way ``evidence_type`` is: ``Edge.to_dict``). In
+#: memory it is a field, not a ``meta`` key: many producer modules write it,
+#: ADR-0024's fold-residue rule promotes a key that two or more write, and a
+#: field cannot be dropped by a linker that replaces ``edge.meta`` after
+#: creation, as a key can (ADR-0064 open question 2).
 RESOLVED_BY_KEY: Final = "resolved_by"
 
 #: The companion ``ir._absorb_call_site`` writes into ``Edge.meta`` when the

@@ -4,10 +4,8 @@
 
 ``TEST_F(Fixture, Name) { Reopen(); }`` is a member function of a class
 derived from ``Fixture``. The grammar reads the macro as a function named
-``TEST_F``, so the call had no class to ask and stayed unresolved once the
-same-file lookup by name was deleted: on rocksdb's ``db/`` 3,208 resolved
-calls, found by the full pass at the end of the rollout (batch 5d's two C++
-trees hold no fixture file). The analyzer now reports the fixture as the
+``TEST_F``, which belongs to no class, so read as written the call has no
+class to ask and stays unresolved. The analyzer reports the fixture as the
 call's ``enclosing_class`` and the shared hierarchy walk binds it.
 """
 from __future__ import annotations

@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/js_ts.py
 """A function value bound to an object-literal key, and an anonymous
-``export default`` function, are symbols (WI-tobuf part 2).
+``export default`` function, are symbols (WI-tobuf).
 
 ``{ k: function (a) {} }`` / ``{ j: (b) => b }`` and ``export default
-function (q) {}`` (also the arrow and generator forms) emitted nothing: a
-call in their bodies was credited to the enclosing variable or the file, and
-a reader of the map could not find them. Each is now a ``function`` named
-after its key (``k``), or ``default`` for the default export, positioned at
-the function value, as a variable-bound function is.
+function (q) {}`` (also the arrow and generator forms) are each a
+``function`` named after its key (``k``), or ``default`` for the default
+export, positioned at the function value, as a variable-bound function is.
+A call in their bodies is credited to them, not to the enclosing variable
+or the file, and a reader of the map finds them.
 
-What the change must NOT do: move a stable id of any symbol that existed.
-The labels their locals hash are unchanged (a key with a callable value
-already labelled the chain ``k(a)``; a default export labels nothing), and
-the new symbols hash a chain no existing symbol hashes.
+These symbols must NOT move the stable id of any other symbol. The labels
+their locals hash do not depend on the holder being a symbol (a key with a
+callable value labels the chain ``k(a)``; a default export labels
+nothing), and these symbols hash a chain no other symbol hashes.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def test_property_functions_are_symbols(tmp_path: Path) -> None:
         # the function VALUE positions the symbol, as for ``const f = () => 1``
         assert _named(here, "k")[0].span.start_col == 5
         # control: a computed or numeric key names nothing; a non-function
-        # value and the shorthand method stay as they were
+        # value names no symbol, and the shorthand method is a ``method``
         assert not _named(here, "comp") and not _named(here, "7")
         assert not _named(here, "v")
         assert [s.kind for s in _named(here, "m")] == ["method"]
@@ -112,7 +112,7 @@ def test_holder_references_property_function(tmp_path: Path) -> None:
     """The code that builds the object references the function it binds to
     a key, as ``{ create: make }`` references ``make``: without the edge a
     pool's ``{ create: function () {...} }`` and every helper only it calls
-    read as dead (knex ``lib/client.js``)."""
+    read as dead."""
     root = tmp_path / "r"
     root.mkdir()
     (root / "a.js").write_text(
@@ -166,7 +166,7 @@ def test_commonjs_object_function_is_exported(tmp_path: Path) -> None:
 def test_same_line_key_functions_get_distinct_node_ids(tmp_path: Path) -> None:
     """Two functions bound to one key on one line are two symbols: the later
     one's node id takes its start column (``@<column>``), and each is the
-    src of its own call (nest packages/core guards-consumer.spec.ts)."""
+    src of its own call."""
     root = tmp_path / "r"
     root.mkdir()
     (root / "a.js").write_text(
@@ -183,10 +183,9 @@ def test_same_line_key_functions_get_distinct_node_ids(tmp_path: Path) -> None:
 
 def test_locals_keep_their_labels(tmp_path: Path) -> None:
     """The ids of the locals inside a property function and a default export
-    are what they were before the holders became symbols: these pins were
-    read on the base arm (dev 1f7bc8914, scheme v20), except the callback in
-    the arrow-valued field ``C.m``, which the field's label moved in v21
-    (WI-dokos point 2; was d76eed5f6153346c)."""
+    do not depend on their holders being symbols: the pins are the ids those
+    locals hash with the holders' labels in their scope chains, the callback
+    in the arrow-valued field ``C.m`` with the field's label (WI-dokos)."""
     root = tmp_path / "r"
     root.mkdir()
     (root / "a.ts").write_text(

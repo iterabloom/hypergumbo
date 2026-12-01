@@ -2,18 +2,16 @@
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/cuda.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/glsl.py
 """A CUDA or GLSL function several files define is the caller's own file's,
-or nobody's (ADR-0064, batch 5g).
+or nobody's (ADR-0064).
 
-Both analyzers looked a call up in a table of the whole run keyed by the
-LOWERCASED name, the last file read winning. A shader file is a program of
-its own, and so is a CUDA translation unit with its own helper: on whisper's
-Vulkan shaders 38 of 403 resolved calls went to another file's function
-when the caller's file defines the name and 134 more were on a name several
-files define; on two CUDA trees 59 and 108 of 2,317. The caller's own file's
-definition is bound (``core.own_file_first``); a name several files define
-and the caller's does not is unresolved; a name one other file defines keeps
-its bind and its mark ``name`` (no ``#include`` is read). Both languages are
-case-sensitive, and the name is looked up as written.
+A shader file is a program of its own, and so is a CUDA translation unit
+with its own helper, so a table of the whole run keyed by name, the last
+file read winning, binds a call to another file's function. The caller's
+own file's definition is bound (``hypergumbo_core.own_file_first``); a name
+several files define and the caller's does not is unresolved; a name one
+other file defines keeps its bind and its mark ``name`` (no ``#include`` is
+read). Both languages are case-sensitive, and the name is looked up as
+written, never lowercased.
 """
 from __future__ import annotations
 
@@ -107,8 +105,8 @@ _POOL = "struct {tag}_pool {{ int alloc(int n) {{ return n; }} }};\n"
 
 @pytest.mark.parametrize("first, second", _ORDERS)
 def test_a_cuda_call_through_a_receiver_is_not_given_to_the_callers_own_file(tmp_path, first, second) -> None:
-    """whisper's ggml-cuda.cu: ``src0_dd_alloc.alloc(pool, size)`` is the
-    member of the receiver's class, declared in common.cuh; the file's own
+    """``src0_dd_alloc.alloc(pool, size)`` (a ggml-cuda.cu shape) is the
+    member of the receiver's class, declared in a header; the file's own
     ``alloc`` belongs to another class. Which file the call is written in
     says nothing about a member: several holders, no bind."""
     calls = _calls(analyze_cuda_files(_write(tmp_path, {

@@ -1,32 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A catalogue's lookup indices are built when first read, and are its own.
 
-``IoBoundaryCatalog`` built its three lookup dictionaries in
-``__post_init__``, on every construction. ``load_catalog`` constructs a
-catalogue eleven times on the way to the one it returns (the shipped file,
-each overlay, and a ``dataclasses.replace`` for every field it restores after
-a merge), so loading the Python catalogue indexed its 758 rows eleven times:
-half of the 7 ms the load takes, and one ``verify-claims`` run makes about
-forty loads. After the YAML parse was kept, ``load_catalog`` was the largest
-fixed cost left in the forty slowest test files: 145 of 777 test-seconds, in
-9,118 calls (``~/hypergumbo_lab_notebook/slow_tests_11142026/catalog``).
-
-The indices are now built by the first lookup. What is pinned:
+``load_catalog`` constructs a catalogue several times on the way to the one
+it returns (the shipped file, each overlay, and a ``dataclasses.replace`` for
+every field it restores after a merge), so building ``IoBoundaryCatalog``'s
+three lookup dictionaries in ``__post_init__`` would index every row once per
+construction, on a load that one ``verify-claims`` run and many test files
+repeat (measurements: ``~/hypergumbo_lab_notebook/slow_tests_11142026/catalog``).
+The indices are built by the first lookup instead. What is pinned:
 
 * constructing or loading a catalogue builds nothing, the first read through
   ANY reader builds once, and later reads build nothing;
 * every reader answers on a catalogue nothing has read before;
 * a catalogue made from another with ``dataclasses.replace`` has its own
   index objects. ``replace`` hands the new object the old one's field values,
-  the index dictionaries among them; building in place then emptied the
-  ORIGINAL's index too (``replace(c, primitives=[])`` made ``c.lookup``
-  return nothing);
+  the index dictionaries among them, so building in place would empty the
+  ORIGINAL's index too (``replace(c, primitives=[])`` would make
+  ``c.lookup`` return nothing);
 * equality does not depend on whether a catalogue has been read.
 
 The index dictionaries are private and empty until the first lookup: read
 them through ``lookup`` / ``lookup_all`` / ``_short_rows``, never directly
-(``test_io_boundary_first_party_attribution.py`` read ``_by_short`` and saw
-nothing).
+(a reader of ``_by_short`` on an unread catalogue sees nothing).
 """
 
 from __future__ import annotations

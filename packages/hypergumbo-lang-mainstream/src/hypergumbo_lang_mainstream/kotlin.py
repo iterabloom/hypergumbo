@@ -16,11 +16,10 @@ This analyzer uses tree-sitter to parse Kotlin files and extract:
   name already hashed. Every declaration that owns code labels the chain: a
   ``fun`` and a secondary constructor by name and hashed signature, a
   property, a setter, an ``init`` block and an enum entry each by what
-  tells it from its siblings, and since scheme v21 a companion object by
-  ``companion``, so the locals of two constructors, two overloads or two
-  getters do not tie (they did until scheme v19, WI-finam), nor do a
-  companion member and the same-named member of its class (until v21,
-  WI-zopan).
+  tells it from its siblings, and a companion object by ``companion``, so
+  the locals of two constructors, two overloads or two getters do not tie,
+  nor do a companion member and the same-named member of its class
+  (history: WI-finam, WI-zopan).
 - Interface declarations (interface)
 - Method declarations (inside classes/objects)
 - Secondary constructors (``constructor(..)`` in a class body), each a
@@ -149,10 +148,9 @@ through each file's import table (``_kotlin_import_scope``, handed over in
   standard library defines on its types (``stdlib_member_name``, the screen
   :data:`_KOTLIN_LIBRARY_MEMBER_NAMES`).
 
-Nothing here looks a callee up by its name among the run's declarations any
-more: the run-wide name table, the same-file name table and the explicit
-import's re-check of their answer (WI-tipoh) are the import table's work now.
-A variable initialised by a call the linkers bind (``val r =
+Nothing here looks a callee up by its name among the run's declarations:
+which declaration a written name means is the import table's work. A
+variable initialised by a call the linkers bind (``val r =
 Factory.make()``) is still typed by that callee's declared return type: the
 callee is found, binding nothing, by the rule the linkers apply
 (``_visible_declaration`` through the file's imports and package,
@@ -217,10 +215,10 @@ included, goes in front, so ``fun <T : Number> f(x: T): T`` hashes
 ``<$0 : Number>($0)$0`` and renaming ``T`` moves no id. A function type's parameter names are left out of
 every type hashed, a property's and a receiver's too
 (``_kt_without_function_type_names``: ``(x: Int) -> Unit`` reads ``(Int) ->
-Unit``; until scheme v17 renaming one moved the id). ``suspend`` is not in the text; it is the
+Unit``), so renaming one moves no id. ``suspend`` is not in the text; it is the
 ``:async`` slot of ``make_typed_stable_id``. A class property hashes its
 declared type as written, of any kind, preceded by ``Receiver.`` when it is
-an extension property. A renderer that skipped a type kind made two
+an extension property. A renderer that skips a type kind makes two
 declarations that differ only in that type share one id.
 
 Population of ``is_exported`` follows Kotlin's default-public rule: a
@@ -244,9 +242,9 @@ construction is never narrowed. Every stub a call makes carries ``argument_count
 spread makes it unknown), which the shared linkers read to leave out the
 overloads that cannot take it. The bind made here, the enclosing type's own
 member, chooses the same way: of the overloads the count admits, the one
-declared last, the one taken before the count was read (``_own_member``).
+declared last (``_own_member``).
 
-IMPORTED TYPE NAMES (stable-id scheme v17, WI-palus). Every type a typed
+IMPORTED TYPE NAMES (WI-palus). Every type a typed
 stable id hashes is written through the file's imports (an alias as what it names) and the default imports
 (``_kotlin_type_names``, read once per file and set with ``resolving_type_names``), so an
 imported and a qualified spelling of one type hash alike; a name nothing
@@ -358,7 +356,7 @@ def find_kotlin_files(repo_root: Path) -> Iterator[Path]:
 
 
 def _is_kotlin_tree_sitter_available_legacy() -> bool:  # pragma: no cover - replaced by TreeSitterAnalyzer
-    """Legacy availability check -- replaced by TreeSitterAnalyzer._check_grammar_available."""
+    """Unused stub: the grammar check is TreeSitterAnalyzer._check_grammar_available."""
     pass
 
 
@@ -378,9 +376,9 @@ def _extract_kotlin_receiver_type(
     receiver through, so a receiver after modifiers (``private fun
     String.x()``, ``@Suppress("x") fun Int.z()``), after type parameters
     (``inline fun <T> List<T>.w()``) or of any type kind (``fun String?.y()``)
-    is recorded. Until WI-kafum a reader of its own stopped at the first
-    ``modifiers`` or ``type_parameters`` child and read ``user_type`` only, so
-    those carried no receiver (WI-fuhav's reader).
+    is recorded. A reader that stops at the first ``modifiers`` or
+    ``type_parameters`` child, or reads ``user_type`` only, records no
+    receiver for those (history: WI-fuhav, WI-kafum).
     """
     receiver = _kt_receiver_type_node(func_node)
     return node_text(receiver, source) if receiver is not None else None
@@ -678,14 +676,12 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     ``f(Int)``, ``f(vararg Int)``, ``ext String.(Int)``, ``<init>(String)``.
 
     A name alone is shared by two overloads and by an extension function
-    on two receivers; the declarations local to them tied (WI-finam, the
-    defect WI-podor fixed for Swift). (A companion object's ``fun`` and its
-    class's are told apart by the companion's own label, ``companion``, in
-    :func:`_kotlin_scope` since scheme v21; from v19 to v20 a companion
-    member's label started with the word instead.) A ``fun`` whose hashed
-    text is ``()`` keeps its bare name, so what it declares hashes what it
-    did; a name followed by ``(`` or by a space is never a bare name, so the
-    spellings cannot meet. A constructor has no name of its own: it is
+    on two receivers, so the declarations local to them would tie (history:
+    WI-finam; Swift's twin is WI-podor). A companion object's ``fun`` and
+    its class's are told apart by the companion's own label, ``companion``,
+    in :func:`_kotlin_scope`, not here. A ``fun`` whose hashed text is
+    ``()`` is labelled by its bare name; a name followed by ``(`` or by a
+    space is never a bare name, so the spellings cannot meet. A constructor has no name of its own: it is
     ``<init>`` followed by its hashed text, ``()`` included.
     """
     text = layout_free(_kotlin_callable_hashed(node, source) or "", separators=True)
@@ -699,10 +695,10 @@ def _kotlin_callable_label(node: "tree_sitter.Node", source: bytes) -> str:
     return name
 
 
-#: The scope label of a companion object (scheme v21, WI-zopan), named or
-#: not: a class has one companion, so its name tells nothing apart (and
-#: renaming it moves no id). The word PR #2354 put in front of a companion
-#: member's own label until v21, now the label of the object itself.
+#: The scope label of a companion object, named or not: a class has one
+#: companion, so its name tells nothing apart (and renaming it moves no id).
+#: It keeps a companion member apart from the same-named member of its class
+#: (history: WI-zopan).
 _KOTLIN_COMPANION_LABEL: Final = "companion"
 
 
@@ -713,9 +709,9 @@ def _kotlin_property_label(node: "tree_sitter.Node", source: bytes) -> Optional[
     destructuring declaration, which binds no single name.
 
     A getter, a setter and an initialiser (a lambda, an ``object`` literal)
-    are code the property owns, so what they declare is scoped by it: two
-    getters' local ``fun g()`` tied, as did two lambdas bound to ``val a``
-    and ``val b``. The keyword makes a property's label two words, which no
+    are code the property owns, so what they declare is scoped by it;
+    otherwise two getters' local ``fun g()`` would tie, as would two lambdas
+    bound to ``val a`` and ``val b``. The keyword makes a property's label two words, which no
     function's label is.
     """
     var_decl = find_child_by_type(node, "variable_declaration")
@@ -756,20 +752,18 @@ def _kotlin_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
     a ``fun`` or secondary constructor by :func:`_kotlin_callable_label`; an
     ``init`` block by ``init {}``; a property by
     :func:`_kotlin_property_label`; a setter by ``set`` (a getter adds
-    nothing, like Swift's). Until scheme v19 only classes, objects and
-    ``fun`` names were labels, so a function local to a constructor, an
-    accessor, an ``init`` block or a property's lambda was scoped by its
-    class, and two same-named locals of two constructors, two overloads, two
-    getters, a getter and its setter, or a companion ``fun`` and its class's
-    tied (WI-finam); so did the members two enum entries override. A
-    lambda, an ``object`` literal and a block have no name and add nothing:
-    two same-named locals of two unbound lambdas, or of two ``init`` blocks,
-    still share a chain (split by occurrence order). Since scheme v21 a
-    companion object is a label, :data:`_KOTLIN_COMPANION_LABEL` (WI-zopan):
-    until then a companion member and the same-named member of its class
-    (``companion object { fun f() }`` beside ``fun f()``) shared the class's
-    chain and tied. Every companion member's id, and everything declared
-    under one, moved once with it.
+    nothing, like Swift's); a companion object by
+    :data:`_KOTLIN_COMPANION_LABEL`. With only classes, objects and ``fun``
+    names as labels, a function local to a constructor, an accessor, an
+    ``init`` block or a property's lambda would be scoped by its class, and
+    two same-named locals of two constructors, two overloads, two getters, a
+    getter and its setter would tie, as would the members two enum entries
+    override; without the companion's label a companion member and the
+    same-named member of its class (``companion object { fun f() }`` beside
+    ``fun f()``) would share the class's chain and tie (history: WI-finam,
+    WI-zopan). A lambda, an ``object`` literal and a block have no name and
+    add nothing: two same-named locals of two unbound lambdas, or of two
+    ``init`` blocks, share a chain (split by occurrence order).
     """
     def label(n: "tree_sitter.Node") -> Optional[str]:
         if n.type in ("function_declaration", "secondary_constructor"):
@@ -983,9 +977,9 @@ def _kotlin_property_scope(node: "tree_sitter.Node") -> Optional[str]:
 #: parameter's type, a return type, an extension receiver, a property's
 #: declared type. ``dynamic`` (Kotlin/JS) is an anonymous token, not a named
 #: node. Annotations and ``suspend`` sit INSIDE these (a ``type_modifiers``
-#: child), so the node's text carries them. The renderers read only the first
-#: three until the PR 2 scheme bump and dropped the other three, with their
-#: parameter, from the text a stable_id hashes.
+#: child), so the node's text carries them. A renderer that reads only some
+#: of these kinds drops a parameter typed by any other, with its type, from
+#: the text a stable_id hashes.
 _KT_TYPE_SLOT_NODES: Final[frozenset[str]] = frozenset({
     "user_type", "nullable_type", "function_type",
     "parenthesized_type", "non_nullable_type", "dynamic",
@@ -1005,8 +999,8 @@ _KT_FUNCTION_PARAMETER_NAME_RE = re.compile(r"(?:`[^`]*`|[^\W\d]\w*)\s*:(?!:)\s*
 def _kt_without_function_type_names(text: str, *, declaration: bool = False) -> str:
     """``text`` (a type, or a signature when ``declaration``) with each
     function type's parameter names left out: ``(x: Int) -> Unit`` reads
-    ``(Int) -> Unit``, at any depth (stable-id v17;
-    :func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`).
+    ``(Int) -> Unit``, at any depth
+    (:func:`~hypergumbo_core.analyze.base.drop_function_type_parameter_names`).
     A function type is a group its ``->`` follows; Kotlin has no tuple type,
     so no other group is followed by one."""
     from hypergumbo_core.analyze.base import drop_arrow_function_type_parameter_names
@@ -1166,7 +1160,7 @@ def _extract_kotlin_signature(
     - "(vararg xs: Int)" for a vararg parameter
 
     Every type node kind (``_KT_TYPE_SLOT_NODES``) is written as its source
-    text; a parameter or return type of a kind with no branch used to vanish.
+    text, so no parameter or return type is dropped for its kind.
     The extension receiver is not part of this text (it is in
     ``meta.extension_receiver`` and in the hashed text, see
     ``normalize_kotlin_signature``). Default values, ``crossinline`` /
@@ -1228,8 +1222,8 @@ def normalize_kotlin_signature(
     Every type keeps a nested type's enclosing types (``keep_type_path``:
     a receiver ``Map.Entry<K, V>`` and ``Other.Entry<K, V>`` hash apart,
     as do parameters ``Foo.Bar`` and ``Baz.Bar``), and a function, ``suspend``
-    or annotated type is written whole (the shared FQN strip no longer cuts
-    them at their last dot).
+    or annotated type is written whole (the shared FQN strip does not cut
+    it at its last dot).
     """
     from hypergumbo_core.analyze.base import (
         find_matching_paren,
@@ -1270,16 +1264,16 @@ def _extract_kotlin_return_type_name(signature: str | None) -> str | None:
     """Extract the return type name from a Kotlin function signature.
 
     Kotlin signatures use the format ``(params): ReturnType``.
-    Returns the type name only if it is a simple identifier; Tier 2
-    (WI-jujup) strips the nullable ``?`` suffix so the underlying type
-    still drives ``var_types`` inference at call sites. Returns None
+    Returns the type name only if it is a simple identifier, after
+    stripping a nullable ``?`` suffix so the underlying type still drives
+    ``var_types`` inference at call sites (WI-jujup). Returns None
     for ``Unit`` return type (which is already omitted from the
     signature by ``_extract_kotlin_signature``).
 
     Examples:
         ``"(): ServiceClient"`` → ``"ServiceClient"``
         ``"(name: String): User"`` → ``"User"``
-        ``"(): User?"`` → ``"User"`` (WI-jujup nullable strip)
+        ``"(): User?"`` → ``"User"`` (nullable suffix stripped)
         ``"()"`` → ``None``
         ``"(): List<String>"`` → ``None``
     """
@@ -1292,9 +1286,9 @@ def _extract_kotlin_return_type_name(signature: str | None) -> str | None:
     if not after_paren.startswith(":"):
         return None
     ret_part = after_paren[1:].strip()
-    # WI-jujup Tier 2 escape hatch: strip the nullable ``?`` suffix.
-    # ``Foo?`` is structurally ``Foo``; downstream ``class_symbols``
-    # lookup gates on the bare type anyway.
+    # Strip the nullable ``?`` suffix: ``Foo?`` is structurally ``Foo``,
+    # and the type lookup the result feeds (``_visible_declaration`` in
+    # ``_type_declared_variable``) takes a bare type name.
     if ret_part.endswith("?"):
         ret_part = ret_part[:-1].rstrip()
     if ret_part and ret_part.isidentifier():
@@ -1352,11 +1346,14 @@ class FileAnalysis:
 
     - Function returns (val obj = getMyClass()), when the call resolves to a
       project function whose declared return type is a project class
-    WI-nasuf: it also binds a DECLARED type (``val c: Connection = make()``), a bare or
-    dotted constructor (``java.io.File(p)``), and a chained construction
-    (``File(p).writeText(s)``); an instance-method call nothing resolves emits an
-    unresolved edge whose module slot is the receiver's type qualified through the
-    file's imports (or the ``external`` placeholder), stamped ``call_construct: method``.
+    - A DECLARED type (``val c: Connection = make()``), a bare or dotted
+      constructor (``java.io.File(p)``), and a chained construction
+      (``File(p).writeText(s)``)
+
+    An instance-method call nothing resolves emits an unresolved edge whose
+    module slot is the receiver's type qualified through the file's imports
+    (or the ``external`` placeholder), stamped ``call_construct: method``
+    (WI-nasuf).
     """
 
     symbols: list[Symbol] = field(default_factory=list)
@@ -1389,8 +1386,7 @@ def _kt_declared_type(type_node: "tree_sitter.Node | None", source: bytes) -> st
 def _kt_constructor_type(callee: "tree_sitter.Node", source: bytes) -> str | None:
     """The type a constructor CALLEE names -- ``File`` or ``java.io.File`` -- or ``None``.
 
-    A bare capitalised identifier is a constructor by Kotlin convention (the
-    rule the ``property_declaration`` branch already applied); a dotted
+    A bare capitalised identifier is a constructor by Kotlin convention; a dotted
     navigation whose last segment is capitalised is a qualified one. Anything
     else (``make()``, ``obj.build()``) is a call whose result this analyzer
     cannot type here.
@@ -1399,7 +1395,7 @@ def _kt_constructor_type(callee: "tree_sitter.Node", source: bytes) -> str | Non
         name = node_text(callee, source)
         return name if name[:1].isupper() else None
     if callee.type == "navigation_expression":
-        # okhttp writes builder chains one segment per line
+        # A builder chain may be written one segment per line
         # (``Request\n  .Builder()``); the segments are the evidence, not the
         # whitespace between them.
         text = "".join(node_text(callee, source).split())
@@ -1416,10 +1412,10 @@ def _kt_chain_root_constructor(call_expr: "tree_sitter.Node", source: bytes) -> 
     ``MockResponse``, ``Cfg(..).subConfig("a").subConfig("b")`` names ``Cfg`` -- or ``None``.
 
     The local is typed from the chain's ROOT constructor rather than only when
-    the outermost callee is a constructor: a builder chain returns its root's
-    type often enough to be right at the okhttp and detekt sites checked, and
-    no better evidence exists here (typing a builder's return type is
-    WI-lalot's). (WI-nasuf)
+    the outermost callee is a constructor: the root's type is the best
+    evidence here of what a builder chain returns. It is wrong for a chain
+    whose last link returns another type; reading each link's declared
+    return type is not done (WI-lalot). (WI-nasuf)
     """
     node: "tree_sitter.Node | None" = call_expr
     depth = 0
@@ -1721,7 +1717,7 @@ _KOTLIN_LIBRARY_MEMBER_NAMES: Final = frozenset({
 
 
 def _kotlin_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
-    """What the file's imports make a type name mean (WI-palus, scheme v17).
+    """What the file's imports make a type name mean (WI-palus).
 
     Bound: :func:`_kotlin_import_bindings`. Defaults: kotlin's default imports
     (:func:`jvm_implicit_imports.kotlin_default_spellings`), so
@@ -1800,10 +1796,9 @@ def _extract_user_type_name(user_type_node: "tree_sitter.Node", source: bytes) -
 
     Every identifier of the path, joined with ``.``: ``List``,
     ``WebSocket.Factory``, ``kotlin.collections.List``. The first identifier
-    alone was returned until ADR-0064's batch 5a, so ``class C :
-    WebSocket.Factory`` recorded the base ``WebSocket`` and C "implemented"
-    the outer interface: with a hierarchy walker, ``c.close()`` was then bound
-    to ``WebSocket.close``. The inheritance linker reads a dotted base by its
+    alone would record ``class C : WebSocket.Factory``'s base as
+    ``WebSocket``, so C would "implement" the outer interface and a hierarchy
+    walker would bind ``c.close()`` to ``WebSocket.close``. The inheritance linker reads a dotted base by its
     last segment and checks the owner it is written with.
     """
     parts = [
@@ -1831,14 +1826,14 @@ def _extract_symbols_from_file(
 ) -> FileAnalysis:
     """Extract symbols from a single Kotlin file.
 
-    WI-bokab (v7): ``file_stable_id`` is the file-identity anchor for this
-    file's symbols. ``KotlinAnalyzer.analyze`` computes it once per file from
+    ``file_stable_id`` is the file-identity anchor for this file's symbols
+    (WI-bokab). ``KotlinAnalyzer.analyze`` computes it once per file from
     the REPO-RELATIVE path (``make_file_stable_id("kotlin", normalize_path(rel_path))``)
     — ``file_path`` here is ABSOLUTE (``find_kotlin_files`` yields absolute
     paths), so it cannot be folded directly. The anchor is threaded into the
     ``make_typed_stable_id`` call's ``file_stable_id=`` slot so same-name
     functions/methods in different files hash distinctly. Defaults to ``""``
-    (the no-op fold) for legacy/test callers that don't supply it.
+    (the no-op fold) for callers that don't supply it.
 
     ``rel_path`` is that repo-relative path, for the identity inputs that take
     a path rather than the anchor: a top-level ``val``'s
@@ -1881,12 +1876,12 @@ def _extract_parsed_symbols(
         # ``constructor(x: Long) : this(..)`` in a class body is a
         # ``kind="constructor"`` named ``C.constructor`` (the keyword it is
         # written with, as Scala's ``def this`` is ``Foo.this``), its id over
-        # its parameter list like an overload's. The calls in its body stay
+        # its parameter list like an overload's. The calls in its body are
         # drawn from its class (``_get_enclosing_function`` stops at a
         # ``fun`` only): a Kotlin construction ``C(x)`` is a ``calls`` edge
         # to the class, which ``construction.initializer_hops`` (reading
-        # ``instantiates``) does not carry on to a constructor, so a walk
-        # from the construction would no longer reach them.
+        # ``instantiates``) does not carry on to a constructor, so drawn from
+        # the constructor they would be unreachable from the construction.
         if node.type in ("function_declaration", "secondary_constructor"):
             is_constructor = node.type == "secondary_constructor"
             name_node = _find_child_by_field(node, "name")
@@ -1939,10 +1934,7 @@ def _extract_parsed_symbols(
                 # (``fun Receiver.name() {}``) and record the receiver type in
                 # meta for the receiver_type_dispatch linker. Visibility alone
                 # decides ``is_exported``: a ``private`` / ``internal``
-                # extension is not public API. (An override to True stood
-                # here; the old receiver reader never saw a receiver after a
-                # visibility modifier, so it only ever applied to an
-                # extension that was exported already.)
+                # extension is not public API.
                 receiver_type = _extract_kotlin_receiver_type(node, source)
                 func_is_exported = not any(
                     m in modifiers for m in ("private", "internal", "protected")
@@ -2063,9 +2055,9 @@ def _extract_parsed_symbols(
                 # consequences worth knowing: `class` is in both
                 # `containment.CONTAINER_KINDS` and the slicer's set, so these
                 # members root and expand correctly without any kind change;
-                # but anything keyed on kind="enum" (including the G2
-                # emission-parity matrix's `_ENUM_CONTAINER_KINDS`) will never
-                # see a Kotlin enum at all. Verify this by contains-out or a
+                # but anything keyed on kind="enum" (including the
+                # emission-parity matrix's `_ENUM_CONTAINER_KINDS` in
+                # hypergumbo-core's tests) will never see a Kotlin enum at all. Verify this by contains-out or a
                 # reverse slice, never by an enum-kind query.
                 #
                 # Unlike Swift, each constant is its own `enum_entry` node, so
@@ -2179,11 +2171,11 @@ def _extract_parsed_symbols(
                 analysis.symbols.append(symbol)
                 analysis.symbol_by_name[object_name] = symbol
 
-        # Property declaration (val/var) — WI-jusus (emission-parity F5): emit a
+        # Property declaration (val/var): emit a
         # kind="field" Symbol for a class/object/interface/enum-body property and
         # a kind="variable" Symbol for a top-level (module) property. A function-/
         # block-local val/var is a local binding, not an API surface, and is
-        # skipped (see _kotlin_property_scope).
+        # skipped (see _kotlin_property_scope). (history: WI-jusus)
         elif node.type == "property_declaration":
             scope = _kotlin_property_scope(node)
             if scope is not None:
@@ -2225,9 +2217,8 @@ def _extract_parsed_symbols(
                 else:
                     # A top-level property is hashed by (path, name); an
                     # extension property's receiver goes in front of the
-                    # name, layout-free (scheme v21, WI-kafum): ``val
-                    # String.tp`` and ``val Int.tp`` tied until then. One
-                    # with no receiver hashes what it did.
+                    # name, layout-free, so ``val String.tp`` and ``val
+                    # Int.tp`` do not tie (history: WI-kafum).
                     full_name = prop_name
                     stable_id = make_variable_stable_id(
                         "kotlin", normalize_path(rel_path),
@@ -2508,10 +2499,10 @@ def _extract_edges_from_file(
     def _synthetic_getter(nav: "tree_sitter.Node") -> tuple[str, str] | None:
         """``(owner, getter)`` when a property read is a known Java getter call.
 
-        WI-bojud-sator: kotlin reads ``getInputStream()`` as ``.inputStream``
-        (and ``isEmpty()`` as ``.isEmpty``), so the read parses as a
-        ``navigation_expression`` and emitted no edge, while the rows are keyed
-        by the Java method. The owner is the type the file establishes for the
+        Kotlin reads ``getInputStream()`` as ``.inputStream`` (and
+        ``isEmpty()`` as ``.isEmpty``), so the read parses as a
+        ``navigation_expression``, which on its own emits no edge, while the
+        rows are keyed by the Java method (WI-bojud-sator). The owner is the type the file establishes for the
         receiver -- a typed local, a library call chain, or another such getter
         -- and the read counts only where a row says that owner declares the
         getter (:func:`is_known_library_method`), so a field or a kotlin
@@ -2712,11 +2703,10 @@ def _extract_edges_from_file(
         Of several (the overloads of a method), the ones that can take the
         ``argument_count`` arguments the call writes
         (``overload_arity.best_by_arity`` over their ``meta["parameters"]``),
-        and of those the one declared LAST, the one taken before the count was
-        read: the types of the arguments are not read (WI-tosut). None of them
-        taking it is ``None``: the call is reported, for the linkers to look
-        in the type's ancestors. A name whose last declaration is not of
-        ``kinds`` is ``None``, as before."""
+        and of those the one declared LAST: the types of the arguments are not
+        read (WI-tosut). None of them taking it is ``None``: the call is
+        reported, for the linkers to look in the type's ancestors. A name
+        whose last declaration is not of ``kinds`` is ``None``."""
         owner = enclosing_declared_symbol(node, decl_index, _SUPER_OWNER_NODES)
         if owner is None or not owner.qualified_name:
             return None
@@ -2736,7 +2726,8 @@ def _extract_edges_from_file(
         """``::member`` / ``this::member``: the enclosing class's OWN member
         first (``_own_member``); when this class declares no such member (an
         extension function, an inherited one) the name lookup of ``name_key``
-        stands. A callable reference is not a call: ADR-0064 has not moved it."""
+        stands. A callable reference is not a call, so it is looked up here
+        rather than handed to the linkers as ADR-0064 hands calls."""
         own = _own_member(node, member, kinds=None)
         if own is not None:
             return LookupResult(symbol=own, confidence=NameResolver.CONFIDENCE_EXACT)
@@ -2750,7 +2741,7 @@ def _extract_edges_from_file(
         superclass first, then the interfaces, past the enclosing type's own
         override (ADR-0064). The enclosing type is the one whose declaration
         contains the call. The module slot names the first declared base
-        through its import (or java.lang), as before, for the taint gates.
+        through its import (or java.lang), for the taint gates.
         """
         owner_sym = enclosing_declared_symbol(call, decl_index, _SUPER_OWNER_NODES)
         bases = list((owner_sym.meta or {}).get("base_classes", [])) if owner_sym else []
@@ -3537,8 +3528,8 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         # ``nums: List<Int>`` matches ``fun List<Int>.sumSafe()``.
         # Read from every file's symbols, not from ``global_symbols``, which
         # keeps ONE symbol per name: a top-level ``fun module()`` there
-        # replaced ``fun Application.module()``, so neither ``app.module()``
-        # nor ``Application::module`` could find the extension. The dict by
+        # replaces ``fun Application.module()``, and then neither
+        # ``app.module()`` nor ``Application::module`` finds the extension. The dict by
         # id keeps each symbol once.
         ext_syms_by_id: dict[str, Symbol] = {
             sym.id: sym

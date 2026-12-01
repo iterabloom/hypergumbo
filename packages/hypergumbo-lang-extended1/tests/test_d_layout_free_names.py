@@ -2,14 +2,13 @@
 # covers: packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/d_lang.py
 """A D name's layout is not a stable-id input.
 
-The D analyzer mints untyped-tier ids, whose formula hashes the name as
-written unless the language was in core's opt-in set (now: in every language
-but the content ones, ``without_layout``). A D
-module's name is its declaration's text, so ``module pkg.sub.m;`` and the
-same declaration written over lines were two names and two ids (WI-sidus).
+The D analyzer mints untyped-tier ids, whose formula hashes the name
+``without_layout`` (every language but the content ones,
+``CONTENT_NAME_LANGUAGES``). A D module's name is its declaration's text, so
+``module pkg.sub.m;`` and the same declaration written over lines are one
+name and one id; hashed as written they would be two (history: WI-sidus).
 Every other D name the analyzer emits is an identifier, which
-``layout_free`` leaves as it is (0 of 21,706 D untyped ids changed on dub
-and dmd).
+``without_layout`` leaves as it is.
 """
 from __future__ import annotations
 

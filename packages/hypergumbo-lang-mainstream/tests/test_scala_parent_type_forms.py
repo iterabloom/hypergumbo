@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Every parent-type form Scala's grammar parses lands in ``base_classes``.
 
-A parent written as a stable path (``IOApp.Simple``, ``a.b.C``), with type
+Besides a bare ``type_identifier`` and a ``generic_type`` over one, that is
+a parent written as a stable path (``IOApp.Simple``, ``a.b.C``), with type
 arguments on a path (``a.B[T]``), with constructor arguments on a path
-(``a.B(x)``) or as a projection (``Outer#Inner``) was dropped: only a bare
-``type_identifier`` and a ``generic_type`` over one were read. So
-``object Server extends IOApp.Simple`` carried no base class, and http4s.yaml's
-``^IOApp\\.Simple$`` entrypoint row could not fire. The name is recorded as
-written, type and constructor arguments dropped; ``derives`` and self-types
-are not parents and stay out.
+(``a.B(x)``) or as a projection (``Outer#Inner``). A reader that drops any of
+these leaves ``object Server extends IOApp.Simple`` with no base class, and
+http4s.yaml's ``^IOApp\\.Simple$`` entrypoint row cannot fire. The name is
+recorded as written, type and constructor arguments dropped; ``derives`` and
+self-types are not parents and stay out.
 """
 from __future__ import annotations
 

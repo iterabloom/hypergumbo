@@ -6,15 +6,15 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   specifier without a body mints nothing when it only names a type: a
   forward declaration (``class Fwd;``, nested ``class Impl;``), a ``friend
   class F;``, an elaborated type specifier (``void f(class X *p)``)
-  (``_cpp_names_a_type``, WI-rosog). Before v21 each was a ``class`` node
-  beside the definition, and same-named ones tied in the stable id. A class
+  (``_cpp_names_a_type``, WI-rosog): a ``class`` node for each beside the
+  definition would tie same-named ones in the stable id (scheme v21). A class
   the analyzed files forward-declare and never define keeps ONE node, its
   first forward declaration by path (``_cpp_undefined_forward_classes``):
   rocksdb's ``db/`` defines ``DB::Put`` against ``class DB;`` alone. A
   bodiless class head that is parse recovery is still minted: it is the only
-  symbol that class has. The three class macros that caused most of them
-  (``class EXPORT X : B {``, ``class X FINAL : B {``, a member macro call
-  with no ``;``) are blanked for the parse of a damaged file
+  symbol that class has. Three class-macro shapes that produce such
+  recovery (``class EXPORT X : B {``, ``class X FINAL : B {``, a member
+  macro call with no ``;``) are blanked for the parse of a damaged file
   (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
@@ -179,13 +179,13 @@ Call-edge details:
   (``_cpp_scope_slot``), so two nested ``class Inner`` (or two in sibling
   namespaces, or two namespace-level ``run``) and their members do not tie.
   Top-level declarations and members of top-level classes hash an empty
-  slot. Since scheme v19 the preprocessor branches open at a declaration
-  are in the slot too, at the level they open in (``c_family_open_guards``,
+  slot. The preprocessor branches open at a declaration are in the slot
+  too (scheme v19), at the level they open in (``c_family_open_guards``,
   WI-sifar; a whole-file include guard is not a branch), so ``K::run`` under
   ``#ifdef FAST`` and under its ``#else`` do not tie; and so are the
   functions and bound lambdas enclosing a local declaration, by name and
   hashed parameter types (WI-finam: the locals of ``h(int)`` and
-  ``h(double)`` do not tie), and, since v20, its cv- and ref-qualifiers.
+  ``h(double)`` do not tie), and its cv- and ref-qualifiers (v20).
 - **Qualified members** (WI-pohom-turot): a member function's ``const`` /
   ``volatile`` / ``&`` / ``&&`` after its parameter list fill the
   decorators slot (``c_family_function_qualifiers``), so ``T& data()`` and
@@ -327,9 +327,9 @@ PASS_ID = make_pass_id("cpp")
 #: ``stdlib_member_name``: the library is a second holder of the name, so the
 #: shared name step (``single_holder_name``) does not bind it to the
 #: repository's one method of that name. A typed receiver is not screened: its
-#: type decides. The public member functions the standard library reference
-#: lists for each class template named below (en.cppreference.com, 70 class
-#: pages, inherited members included; checked on 2026-11-29). Operators
+#: type decides. Each family holds the public member functions the standard
+#: library reference (en.cppreference.com) lists for the class templates its
+#: comment names, inherited members included. Operators
 #: (``operator[]``, ``operator()``) are not names a call writes. Not listed:
 #: the protected members of the stream buffers and of ``basic_ios``
 #: (``setg``, ``underflow``, ``pbump``): only a derived class calls them, as a
@@ -417,9 +417,9 @@ _CPP_STL_METHODS: frozenset[str] = frozenset().union(*_CPP_STL_METHODS_BY_FAMILY
 #: The analyzer marks the library's member names (``_CPP_STL_METHODS``) on its
 #: stubs all the same, but does not let the shared name step bind an untyped
 #: receiver's call to the repository's one method of its name (ADR-0064).
-#: Measured ON (libzmq, grpc/src/cpp, batch 5d): 311 binds, 11 right of 15
-#: read; the 4 wrong were calls on a receiver typed by an interface the tree
-#: does not declare, bound to the tree's one implementation of it.
+#: Turned ON, that step binds a call on a receiver typed by an interface the
+#: tree does not declare to the tree's one implementation of it, which need
+#: not be the object the receiver holds.
 LIBRARY_NAMES_SCREENED = False
 
 # Backwards compatibility alias
@@ -511,19 +511,19 @@ def _cpp_scope_slot(node: "tree_sitter.Node", source: bytes, name: str) -> str:
     member of a nested one.
 
     The preprocessor branches open at ``node`` are in the chain too, at the
-    level they open in (``c_family_open_guards``, WI-sifar): ``#ifdef FAST
-    int run(int)`` and ``#else int run(int)`` in one class tied until scheme
-    v19. A branch label (it starts with ``#``) is never a name the member
+    level they open in (``c_family_open_guards``, WI-sifar; scheme v19), so
+    ``#ifdef FAST int run(int)`` and ``#else int run(int)`` in one class do
+    not tie. A branch label (it starts with ``#``) is never a name the member
     spells, so the drop skips it: ``K::run`` under ``#ifdef FAST`` in ``class
-    K`` hashes ``#ifdef FAST/K::run``. An unguarded declaration hashes what it
-    did.
+    K`` hashes ``#ifdef FAST/K::run``. An unguarded declaration's slot holds
+    no branch label.
 
     The functions and bound lambdas enclosing ``node`` are in the slot too
     (WI-finam, scheme v19), by name and hashed parameter types: a local
     ``struct L`` of ``f()`` and of ``g()``, of ``h(int)`` and ``h(double)``,
-    of two constructors or of two lambdas bound to ``a`` and ``b`` tied
-    until then, its fields and methods with it. A declaration outside every
-    function hashes what it did.
+    of two constructors or of two lambdas bound to ``a`` and ``b`` would
+    otherwise tie, its fields and methods with it. A declaration outside
+    every function has no callable in its slot.
     """
     chain = _cpp_scope_chain(node, source, guards=True, functions=True)
     scopes = [i for i, label in enumerate(chain) if not label.startswith("#")]
@@ -570,9 +570,9 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     ``template_type`` (``template <> struct Tp<int> { .. }``, ``template
     <class T> struct Tp<T*> { .. }``) and is named as written, arguments
     kept: ``Tp<int>``, whose members are ``Tp<int>::z``, the name the
-    out-of-class definition ``int Tp<int>::z()`` has. Without it the
-    specialisation was no class, and the members of ``Tp<int>`` and
-    ``Tp<double>`` were both bare ``z`` and tied (WI-rosog).
+    out-of-class definition ``int Tp<int>::z()`` has. Read as no class, the
+    members of ``Tp<int>`` and ``Tp<double>`` would both be bare ``z`` and
+    tie (history: WI-rosog).
     """
     name_node = _find_child_by_type(node, "type_identifier")
     if name_node is not None:
@@ -1053,9 +1053,9 @@ def _cpp_prototype_scope(node: "tree_sitter.Node") -> bool:
     """Whether ``node`` stands where a prototype can: one of
     ``_CPP_PROTOTYPE_SCOPES``, through any ``#if`` blocks and unparsed
     regions around it. Without them, a default written on a header's prototype
-    (``void setup(int timeout = 60);`` inside the include guard) never reached
-    the definition, and a call ``setup()`` could take no definition by its
-    argument count (ADR-0064's stubs carry it)."""
+    (``void setup(int timeout = 60);`` inside the include guard) would never
+    reach the definition, and a call ``setup()`` could take no definition by
+    its argument count (ADR-0064's stubs carry it)."""
     parent = node.parent
     while parent is not None and parent.type in _CPP_PREPROC_BLOCKS:
         parent = parent.parent
@@ -1109,7 +1109,7 @@ def _prefer_non_template(
     names the PICK: exactly one non-template among several admitted
     candidates, some of them templates, is the edge's target, and the record
     stays ambiguous with every admitted candidate, its confidence unchanged.
-    Two or more non-templates: the choice as it was."""
+    Two or more non-templates: the choice is returned unchanged."""
     if not choice.ambiguous:
         return choice
     plain = [c for c in choice.admitted if c.id not in template_ids]
@@ -1733,7 +1733,7 @@ def _emit_cpp_type_definition(
     its data members (WI-jusus). A struct or union without one mints nothing.
     A class without one mints nothing when its context shows it only NAMES a
     type (``_cpp_names_a_type``, WI-rosog); one whose context is parse
-    recovery is kept as before: ``class X ZMQ_FINAL : public B { .. }``
+    recovery is kept: ``class X ZMQ_FINAL : public B { .. }``
     reads as a bodiless ``class X`` beside an ``ERROR``, and that symbol is
     the only one the misparsed class has (WI-divus). A union is a type as a
     struct is: its members are its fields, and a member function is its
@@ -2157,9 +2157,8 @@ def _cpp_import_scope(
     A table of NAMESPACES with ``own_namespace=None``: C++ namespaces nest and
     reopen, and a name is looked up from the innermost enclosing scope out
     (C#'s rule, ``type_visibility``). ``library_names_screened`` is
-    ``LIBRARY_NAMES_SCREENED``, OFF: with the shared name step on, 11 of 15
-    of its binds read on libzmq and grpc/src/cpp were right, the 4 wrong ones
-    calls on an interface the tree does not declare bound to its one
+    ``LIBRARY_NAMES_SCREENED``, OFF: with the shared name step on, a call on
+    an interface the tree does not declare is bound to its one
     implementation (the constant says more). What fills it:
 
     - ``using namespace N;`` / ``using namespace a::b;`` brings every name of
@@ -2176,8 +2175,8 @@ def _cpp_import_scope(
       implied using-directive, ``add_open_wildcard("<enclosing>::<unit>")``.
 
     The table is the file's own: a using-directive or -declaration in a
-    HEADER the file includes is in scope in the file too, and is not added
-    (the trees measured have none). A directive is read file-wide, where C++
+    HEADER the file includes is in scope in the file too, and is not added.
+    A directive is read file-wide, where C++
     scopes one inside a namespace or function body to that block. A leading
     ``::`` is dropped. Type aliases (``using T = X;``, ``typedef``) name a
     type, not a namespace, and are not read.
@@ -2307,8 +2306,7 @@ def _cpp_gtest_fixture(node: "tree_sitter.Node", source: bytes) -> Optional[str]
     ``Fixture`` and its bases like a call in any member function. The grammar
     reads the unexpanded macro as a function named ``TEST_F`` whose first
     parameter's type is the fixture: that spelling is what is read here.
-    Without it such a call had no class to ask (rocksdb's ``db/``: 3,208
-    resolved calls lost when the same-file lookup by name was deleted).
+    Without it such a call has no class to ask.
     """
     parent = node.parent
     while parent is not None and parent.type != "function_definition":
@@ -2968,7 +2966,7 @@ def _extract_edges_from_tree(
         untyped call on a receiver (``method``) names no module: its home is
         the receiver's type, which no header names. Any other call carries
         the headers the file can see (WI-rupik / INV-zikul), with ``std``
-        when the call or a using-directive names it (WI-bapuk), as before."""
+        when the call or a using-directive names it (WI-bapuk)."""
         namespace = written.split("::")[0] if "::" in written else ""
         _slots: list[str] = []
         if namespace in _CPP_CATALOGUE_NAMESPACES:
@@ -3203,7 +3201,6 @@ def _extract_edges_from_tree(
                 PASS_ID, run.execution_id,
             ))
 
-    # Stack entries: (node, current_function_context)
     # Stack entries: (node, the symbol its edges are drawn from, whether that
     # symbol STANDS IN for a definition with no symbol of its own).
     stack: list[tuple["tree_sitter.Node", Optional[Symbol], bool]] = [
@@ -3410,8 +3407,8 @@ def _extract_edges_from_tree(
                 if lk.found and lk.symbol is not None:
                     target = lk.symbol
             # A BARE name as a value names a free function; a member is
-            # spelled ``&C::m`` (or ``C::m`` for a static). The suffix
-            # lookup bound ``dst += size`` to ``PicList::size`` (x265).
+            # spelled ``&C::m`` (or ``C::m`` for a static). A suffix
+            # lookup would bind ``dst += size`` to a member ``PicList::size``.
             kinds = ("function",) if node.type == "identifier" else ("function", "method")
             # The lookup is the cheap filter: only a name that IS some
             # function pays for the scope checks.
@@ -3705,7 +3702,7 @@ def _merge_prototype_defaults(
     ``g(int a = 0)`` and ``g(int* a)`` declared, ``T::g(int* a)`` is not
     given the other overload's default (WI-dujor). With none written alike
     (a typedef or using-declared spelling) every same-count prototype
-    contributes, as before. Several matching prototypes contribute the UNION
+    contributes. Several matching prototypes contribute the UNION
     of their defaults: a looser bound can only keep a candidate, never
     exclude one. The merge runs after the stable id is minted; it changes
     ``meta`` only.
@@ -3754,15 +3751,15 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     byte for byte (WI-divus):
 
     - of a class head with two names before its base list or body, the one
-      spelled as a macro (the first when both are): ``class SHERPA_ONNX_API
-      X : public MoveOnly<..> {`` was a function definition whose class and
-      methods had no symbol and a one-line class ``SHERPA_ONNX_API``;
-      ``class pipe_t ZMQ_FINAL : public object_t {`` (``ZMQ_FINAL`` is
-      ``final``) a file-scope compound literal;
-    - a line holding one macro call and no ``;`` in a class body:
-      ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` before ``};`` put the next
-      class inside this one (losing ``zmq::``) and minted a field
-      ``trie_t::trie_t``. Outside a class body such a line is a definition's
+      spelled as a macro (the first when both are). Unblanked, ``class
+      SHERPA_ONNX_API X : public MoveOnly<..> {`` parses as a function
+      definition whose class and methods have no symbol, beside a one-line
+      class ``SHERPA_ONNX_API``; ``class pipe_t ZMQ_FINAL : public object_t
+      {`` (``ZMQ_FINAL`` is ``final``) as a file-scope compound literal;
+    - a line holding one macro call and no ``;`` in a class body.
+      Unblanked, ``ZMQ_NON_COPYABLE_NOR_MOVABLE (trie_t)`` before ``};``
+      puts the next class inside this one (losing ``zmq::``) and mints a
+      field ``trie_t::trie_t``. Outside a class body such a line is a definition's
       head (``TEST(A, B)`` then ``{``) and is left alone.
     """
     out = bytearray(source)

@@ -234,8 +234,7 @@ file's ``symbol_by_name`` lists a method under its bare name too. Several
 same-package candidates are build-constraint variants of one declaration
 (``p_linux.go`` / ``p_windows.go``); the path-sorted first is bound at
 ``1/sqrt(N)``, as the shared declared-name lookup binds one qualified name
-declared several times (measured on caddy, logrus and pgx at ADR-0064's
-step 5b: 9 calls). A name the caller's package does not declare, in a file
+declared several times. A name the caller's package does not declare, in a file
 with dot imports, is reported for the shared import step
 (``add_open_wildcard``), with the first dot import in its dst slot.
 
@@ -353,13 +352,11 @@ if TYPE_CHECKING:
 PASS_ID = make_pass_id("go")
 
 # Well-known Go standard library interface and concrete-type methods.
-# When a method call ``x.Lock()`` has no inferred receiver type and
-# the method name is in this set, the call is marked ``stdlib_member_name``
-# so that no shared step binds it to the repository's one method of that
-# name. Without this guard,
-# ``DirLocker.Lock`` (the only repo-defined Lock method) absorbs 255+
-# false in-degree edges from unrelated ``sync.Mutex.Lock()`` calls,
-# making it falsely rank #1 in centrality.
+# When a method in this set is called on a receiver (``x.Lock()``), the
+# call is marked ``stdlib_member_name`` so that no shared step binds it to
+# the repository's one method of that name. Without this guard, a
+# repository's only ``Lock`` method absorbs every ``sync.Mutex.Lock()``
+# call as false in-degree and ranks falsely high in centrality.
 # Also covers sync.Map methods (Store, Load, etc.) and sync.WaitGroup.
 #
 # This set covers the most common interface methods from:
@@ -423,7 +420,7 @@ _GO_LIBRARY_NAMES_SCREENED: Final = False
 # Fiber uses lowercase: Get, Post, Put, Delete, Patch, Head, Options
 #
 # Route detection produces two outputs from the same extraction pass:
-# 1. UsageContext records — matched by YAML patterns (ADR-3aaa v1.1.x) to enrich
+# 1. UsageContext records — matched by YAML patterns (ADR-3aaa) to enrich
 #    handler symbols with concept: route metadata.
 # 2. Route-marker symbols (kind="function" + meta.framework_role="route")
 #    — consumed by the route_handler linker to create dispatches_to edges.
@@ -533,10 +530,10 @@ def _extract_go_signature(
     a ``parameter_declaration`` as ``names type`` (or ``type`` when unnamed)
     with the source text of its ``type`` field, and a
     ``variadic_parameter_declaration`` as ``name ...type`` (or ``...type``).
-    Before, a type node outside a ten-kind list (a ``generic_type`` such as
-    ``List[int]``, a ``parenthesized_type``) dropped its parameter, and a
-    variadic parameter was dropped always, so ``f(xs ...int)`` and
-    ``f(xs ...string)`` hashed one text. The result is the source text of
+    No type node is special-cased (a ``generic_type`` such as ``List[int]``
+    and a ``parenthesized_type`` are written as any other): a parameter left
+    out of the text would make ``f(xs ...int)`` and ``f(xs ...string)``
+    hash one text. The result is the source text of
     the ``result`` field. The type parameter list is not part of this text
     (see :func:`_go_type_parameters_text`).
 
@@ -1768,9 +1765,9 @@ def _extract_receiver_type_from_node(
     returning just the type name in either case (e.g., ``"User"``). A generic
     receiver (``s *Stack[T]``, ``s Stack[T]``) is a ``generic_type``, read to
     its base type without its type arguments (``"Stack"``), as the ``*`` is
-    left out: it was read as no type, so the method was named and hashed as
-    the package's bare ``Push`` and two generic types' ``Push`` of one file
-    tied (WI-ruduh).
+    left out. Read as no type, the method would be named and hashed as the
+    package's bare ``Push``, and two generic types' ``Push`` in one file
+    would tie (history: WI-ruduh).
 
     Returns an empty string if no type can be extracted.
     """
@@ -3307,14 +3304,13 @@ def _go_return_type_from_signature(signature: str | None) -> str | None:
 
 
 
-#: Go wrapper constructors whose BOUNDARY is a property of their argument.
+#: Calls whose I/O TARGET is one of their arguments, and which one.
 #:
+#: A wrapper constructor's BOUNDARY is a property of its argument.
 #: ``go.yaml`` files ``bufio.{NewScanner,NewReader}`` as ``ipc_recv`` on the
 #: note "When wrapping os.Stdin" -- a condition no catalogue row can enforce,
-#: because the row sees the callee and the answer is in the ARGUMENT. On the
-#: ADR-0049 cohort's Go repositories almost every resolved wrapper argument is
-#: an ``os.Open`` handle and none is ``os.Stdin`` (WI-lipis).
-#: Calls whose I/O TARGET is one of their arguments, and which one.
+#: because the row sees the callee and the answer is in the ARGUMENT, which
+#: is far more often an ``os.Open`` handle than ``os.Stdin`` (WI-lipis).
 #:
 #: The WRITE side has the same shape one argument in: ``fmt.Fprintf(w, ...)``
 #: and ``io.WriteString(w, s)`` cross whatever ``w`` is, which no fixed
@@ -3323,8 +3319,8 @@ def _go_return_type_from_signature(signature: str | None) -> str | None:
 #: ``io_target_kind`` from the named argument; a bare identifier whose last
 #: binding is a call to a member is followed INTO that member's argument
 #: (``tw := tabwriter.NewWriter(os.Stdout, ...)`` then ``fmt.Fprintf(tw,
-#: ...)`` -- the largest resolvable write shape on the six-repo corpus); and
-#: WI-vutav's receiver hop requires the receiver's binding to be a member.
+#: ...)``); and WI-vutav's receiver hop requires the receiver's binding to be
+#: a member.
 #: The non-transferring wrappers (``tabwriter.NewWriter``, ``bufio.NewWriter``,
 #: ``io.LimitReader``) are here for the hop; a stamp on their own call edge is
 #: inert because no catalogue rows them, and disclosed here rather than
@@ -3339,7 +3335,7 @@ _GO_TARGET_ARGUMENT_INDEX: Final[Mapping[tuple[str, str], int]] = {
 }
 
 #: How many binding / wrapper hops the classifier follows before abstaining.
-#: Three covers the deepest measured shape (``w = f`` <- ``f, _ :=
+#: Three covers a two-hop shape (``w = f`` <- ``f, _ :=
 #: os.Create(p)``, or ``bw := bufio.NewWriter(f)`` <- ``os.Create``) with one
 #: to spare; the cap exists so a self-referential rebinding cannot loop.
 _GO_TARGET_HOP_LIMIT: Final[int] = 3
@@ -3365,14 +3361,13 @@ _GO_NULL_DEVICES: Final[tuple[str, ...]] = ("io.Discard", "ioutil.Discard")
 _GO_STD_STREAMS: Final[tuple[str, ...]] = ("os.Stdin", "os.Stdout", "os.Stderr")
 
 #: A channel whose far end is ANOTHER PROCESS: the child's three pipes, and
-#: an OS pipe (whose far end may be handed to one). gocryptfs's write of a
-#: plaintext to ``cmd.StdinPipe()`` is measurement 0012's headline row.
+#: an OS pipe (whose far end may be handed to one).
 _GO_PIPE_PRODUCERS: Final[tuple[str, ...]] = (
     ".StdinPipe(", ".StdoutPipe(", ".StderrPipe(", "os.Pipe(",
 )
 
-#: A connection. ``.Accept(`` is INV-bagok's caddy case (``c, _ :=
-#: ln.Accept()``); the dials are the client side. A connection is
+#: A connection. ``.Accept(`` is the server side (``c, _ :=
+#: ln.Accept()``; history: INV-bagok); the dials are the client side. A connection is
 #: ``net_stream`` UNLESS its network says otherwise (WI-potog,
 #: :func:`_go_socket_family_kind`): a Unix-domain one is ``pipe``.
 _GO_NET_STREAM_PRODUCERS: Final[tuple[str, ...]] = (
@@ -3419,7 +3414,7 @@ _GO_ACCEPT_CALL: Final[re.Pattern[str]] = re.compile(r"(\w+)\.Accept\(\)")
 #: be stdout, a file or a pipe end), ``bufio.Writer`` / ``tabwriter.Writer``
 #: abstain (the wrapper's target is in the caller's scope). ``net.UnixConn``
 #: is a ``pipe``: a Unix-domain socket is process-local IPC, not a network
-#: stream -- WI-baran's answer for c's ``send``, applied by WI-potog. A
+#: stream, as c.py classifies ``send`` on one (WI-baran, WI-potog). A
 #: ``net.Conn`` of unknown family stays ``net_stream``.
 _GO_TYPED_TARGET_KINDS: Final[Mapping[tuple[str, str], str]] = {
     ("bytes", "Buffer"): "in_memory",
@@ -3438,9 +3433,9 @@ _GO_TYPED_TARGET_KINDS: Final[Mapping[tuple[str, str], str]] = {
 #: source from -- the sensitivity of a file read depends on what is stored, so
 #: ``fs_read`` is absent from ``AUTO_SOURCE_LABEL_MAP`` by design.
 #:
-#: Most resolved bare-local ``bufio.New*`` sites in the ADR-0049 cohort wrap
-#: one of these (WI-lipis), which makes it the LARGEST false-source
-#: population the wrapper row would create -- larger than the in-memory case.
+#: A ``bufio.New*`` wrapper's argument is most often one of these, so a
+#: wrapper row read as a source regardless of its argument would mint false
+#: sources mostly from file reads, more than from in-memory ones (WI-lipis).
 _GO_FILE_HANDLE_PRODUCERS: Final[tuple[str, ...]] = (
     "os.Open(", "os.OpenFile(", "os.Create(", "os.CreateTemp(",
     "ioutil.TempFile(", "ioutil.OpenFile(",
@@ -3495,8 +3490,8 @@ def _go_last_binding(
     A deliberately smaller instrument than a reaching-def solver, and its
     answers are a SUBSET of one: the enclosing function only, textual line
     order only, no branch or loop reasoning. The analyzer runs before any DDG
-    exists, so the alternative is not "use the DDG here" but "answer nothing",
-    and 74.1% of the resolvable population is a single ``:=`` five lines up.
+    exists, so the alternative is not "use the DDG here" but "answer nothing";
+    the common shape it serves is a single ``:=`` a few lines up.
 
     ORDER IS THE WHOLE POINT rather than a detail. A scan that took the last
     match in the FILE would read a rebinding below the call as if it reached
@@ -3634,8 +3629,8 @@ def _go_typed_target_kind(
 
     WI-suhug. The last resort of the argument classifier, for a name with no
     visible binding: a parameter (``w http.ResponseWriter``), or a ``var sb
-    strings.Builder`` taken by address (96 of the 105 ``&ident`` write sites
-    on the six-repo corpus). The type's package alias is resolved through the
+    strings.Builder`` taken by address (the common ``&ident`` write
+    target). The type's package alias is resolved through the
     file's imports to its import-path tail before the table is consulted, so
     an in-repo type that happens to be spelled ``bytes.Buffer`` under a local
     ``bytes`` package is not the stdlib's; an unqualified type is in-repo by
@@ -3785,10 +3780,10 @@ def _go_wrapped_handle_kind(
 
     WI-lipis. Same shape as bash's redirect target (INV-nular): ONE catalogue
     row whose boundary depends on a per-call-site fact the row cannot see, so
-    the analyzer stamps the discriminator and the consumers read it. WI-suhug
-    pointed it at the WRITE side too: ``fmt.Fprintf(w, ...)`` stamps from
-    ``w`` exactly as ``bufio.NewReader(r)`` stamps from ``r``, and which
-    argument is the target is :data:`_GO_TARGET_ARGUMENT_INDEX`'s to say.
+    the analyzer stamps the discriminator and the consumers read it. The
+    WRITE side is served the same way (WI-suhug): ``fmt.Fprintf(w, ...)``
+    stamps from ``w`` exactly as ``bufio.NewReader(r)`` stamps from ``r``, and
+    which argument is the target is :data:`_GO_TARGET_ARGUMENT_INDEX`'s to say.
 
     Returns None for everything not provable: a parameter of an interface
     type, a struct field, a value from a function this file does not bind.
@@ -4035,7 +4030,8 @@ def _extract_function_reference_edges(
     as an argument to another function — e.g. ``r.Get("/path", ViewIssue)`` —
     it will typically be called by the receiving function.  This creates a
     ``calls`` edge with ``evidence_type="function_reference_arg"`` and lower
-    confidence (0.70) to enable reverse-slice navigation from route handlers
+    confidence (0.70 at most: an own-package hit in another file is scaled
+    down by its match score) to enable reverse-slice navigation from route handlers
     and callback targets.
 
     Handles two forms:
@@ -4393,7 +4389,7 @@ def _go_registration_callee(
     :func:`_go_library_type`. A method on a value is named AS WRITTEN,
     receiver included (``r.Use``, ``m.cron.AddFunc``; whitespace collapsed):
     the receiver's type is known here only for some receivers, so the rows
-    name the method (``\\.Use$``), as the deleted rows named receivers.
+    name the method (``\\.Use$``), not the receiver.
     Any other callee (a bare name, which in Go is the caller's own package or
     a dot import; an index; a literal) names nothing.
     """
@@ -5163,8 +5159,9 @@ def _extract_edges_from_file(
                             if _go_library_name(callee_name):
                                 _meta["stdlib_member_name"] = True
                                 if recv_ref is None and full_import_path is None:
-                                    # The older spelling of the same fact on a
-                                    # receiver nobody typed (WI-gilip folds it).
+                                    # The same fact again, in the spelling
+                                    # ``receiver`` consumers read, on a receiver
+                                    # nobody typed (to be folded: WI-gilip).
                                     _meta["receiver"] = "stdlib"
                             if callee_name[0].islower() and full_import_path is None:
                                 # An unexported method: of the caller's own
@@ -6257,8 +6254,11 @@ def _extract_go_routes(
                                                     f"go:external:0-0:"
                                                     f"{handler_ref}:function"
                                                 )
-                                            # ADR-0028 Phase 3 / audit-findings 0014:
-                                            # framework-dispatch leak.
+                                            # The dispatch convention goes in
+                                            # meta["framework_dispatch"]; the
+                                            # evidence_type names only how the
+                                            # edge was inferred (ADR-0028 Phase 3,
+                                            # audit-findings 0014).
                                             mount_edges.append(Edge.create(
                                                 src=enclosing.id,
                                                 dst=dst_id,
@@ -6802,7 +6802,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
             wiring = _extract_go_swagger_wiring(tree.root_node, source)
             handler_wiring.update(wiring)
 
-            # Extract usage contexts for YAML pattern matching (v1.1.x)
+            # Extract usage contexts for YAML pattern matching
             usage_contexts = _extract_go_usage_contexts(
                 tree.root_node, source, go_file, analysis.symbol_by_name
             )
@@ -6843,8 +6843,8 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     #
     # CRITICAL: do NOT key struct method sets or struct symbols by short
     # name across files.  Many Go packages declare a type with the same
-    # short name (e.g., 18 packages in alertmanager declare
-    # ``type Notifier struct``).  Aggregating them globally loses the
+    # short name (e.g., each notifier package of a repository declaring
+    # its own ``type Notifier struct``).  Aggregating them globally loses the
     # per-package association and causes only the first struct to
     # receive the ``base_classes`` annotation.  Iterate per *package*
     # (i.e., per directory) instead — Go packages are exactly one
