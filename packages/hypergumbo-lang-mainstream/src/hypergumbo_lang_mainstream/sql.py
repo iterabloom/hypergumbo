@@ -38,15 +38,20 @@ name, ``"Foo"`` and ``"FOO"`` two others), so every declaration, call and
 foreign key is keyed by ``_sql_key``. So the database is ONE
 namespace for a name: the name (``app.f`` or ``f``) is looked up
 among the repository's functions (``admit``: functions only, not a table of
-the name) through the base class's ``NameResolver``. One declaration is
-bound (``same_module``; ``qualified`` for a schema-qualified call). Several
-are a tie: overloads, which PostgreSQL tells apart by argument types
-(10.3 "Functions"), not read here, or one function redefined across
-migrations (``CREATE OR REPLACE``), which the order of application settles;
-the one in the caller's own file is bound (``same_file``), else the call is
-unresolved (``make_unresolved_edge``, the schema as ``qualifier``). A name
-declared only under another schema (``f()`` against ``app.f``; ``app.g()``
-against ``g``) is unresolved: the search path decides. A name no file
+the name, and only those whose parameters take the number of arguments the
+call writes: "Function Type Resolution" step 1 considers "the functions with
+the matching name and argument count" (``_sql_call_bounds``: an OUT
+parameter is not counted, one with a DEFAULT may be omitted, a VARIADIC one
+takes any number; a trigger passes none), through the base class's
+``NameResolver``. One declaration is bound (``same_module``; ``qualified``
+for a schema-qualified call). Several are a tie: overloads of one argument
+count, which the argument types tell apart (later steps of that procedure,
+not read here), or one function redefined across migrations
+(``CREATE OR REPLACE``), which the order of application settles; the one in
+the caller's own file is bound (``same_file``), else the call is unresolved
+(``make_unresolved_edge``, the schema as ``qualifier``). A name declared
+only under another schema (``f()`` against ``app.f``; ``app.g()`` against
+``g``), or only with other argument counts, is unresolved. A name no file
 declares is a builtin (``count``, ``lower``) or an extension's, and makes
 no edge; a repository function named like a builtin is bound like any other
 (``pg_catalog``, searched first, is not modelled).
@@ -81,6 +86,7 @@ Why This Design
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from pathlib import Path
@@ -104,7 +110,7 @@ from hypergumbo_core.symbol_resolution import MATCH_EXACT
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 from hypergumbo_core.overload_arity import (
-    PARAMETERS_KEY, node_declared_arity_stable_id, parameter_entry,
+    PARAMETERS_KEY, ArityBounds, node_declared_arity_stable_id, parameter_entry,
 )
 
 if TYPE_CHECKING:
@@ -555,6 +561,23 @@ _CALLER_STATEMENTS: dict[str, str] = {
 }
 
 
+def _admits(
+    symbol: Symbol, argc: int, call_bounds: dict[tuple[str, int, int], ArityBounds],
+) -> bool:
+    """Can a call passing ``argc`` arguments reach ``symbol``? True when its
+    bounds are not known (no CREATE FUNCTION node was read for it)."""
+    span = symbol.span
+    bounds = None if span is None else call_bounds.get((symbol.path, span.start_line, span.start_col))
+    return bounds is None or bounds.admits(argc)
+
+
+def _callable_with(
+    symbol: Symbol, *, argc: int, call_bounds: dict[tuple[str, int, int], ArityBounds],
+) -> bool:
+    """What a call passing ``argc`` arguments can reach: a function that takes them."""
+    return _is_function(symbol) and _admits(symbol, argc, call_bounds)
+
+
 def _is_function(symbol: Symbol) -> bool:
     """What a call can reach: a declared function, not a table or view of the name."""
     return symbol.kind == "function"
@@ -571,16 +594,53 @@ def _trigger_function(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
     return next((c for c in children[execute:] if c.type == "object_reference"), None)
 
 
+def _sql_call_bounds(node: "tree_sitter.Node") -> ArityBounds:
+    """How many arguments a call of a CREATE FUNCTION passes.
+
+    An OUT parameter is not part of the calling signature (PostgreSQL manual,
+    "SQL Functions with Output Parameters"); a parameter with a DEFAULT (or
+    ``=``) may be omitted ("Function Type Resolution", step 1's substep on
+    defaults); a VARIADIC one takes any number from zero up (the manual's
+    "one or more occurrences" unless it has a default: zero is admitted here,
+    one wider than the language).
+    """
+    required = total = 0
+    unbounded = False
+    args = find_child_by_type(node, "function_arguments")
+    for arg in args.children if args is not None else ():
+        if arg.type != "function_argument":
+            continue
+        kinds = {c.type for c in arg.children}
+        if "keyword_out" in kinds:
+            continue
+        if "keyword_variadic" in kinds:
+            unbounded = True
+            continue
+        total += 1
+        if not kinds & {"keyword_default", "="}:
+            required += 1
+    return ArityBounds(required=required, maximum=None if unbounded else total)
+
+
+def _argument_count(invocation: "tree_sitter.Node") -> int:
+    """How many arguments an ``invocation`` writes: its top-level commas plus
+    one, or zero for ``f()``."""
+    inner = [c for c in invocation.children if c.type not in ("object_reference", "(", ")")]
+    return sum(1 for c in inner if c.type == ",") + 1 if inner else 0
+
+
 def _call_sites(
     root: "tree_sitter.Node",
-) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]]:
-    """``(callee object_reference, caller statement or None)`` per call site.
+) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"], int]]:
+    """``(callee object_reference, caller statement or None, argument count)``.
 
     A call is an ``invocation`` node the grammar builds, wherever it sits (a
     view's query, an index expression, a column default or check, a
     function body), or the function a ``CREATE TRIGGER`` executes. The
     caller is the ``CREATE`` statement that holds it, else None (a statement
-    at file level: ``SELECT f();``).
+    at file level: ``SELECT f();``). A trigger's function passes no
+    argument: it is "declared as taking no arguments", the ones written
+    reaching it as TG_ARGV (manual, CREATE TRIGGER, ``function_name``).
     """
     stack: list[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]] = [(root, None)]
     while stack:
@@ -590,11 +650,11 @@ def _call_sites(
         if node.type == "invocation":
             callee = find_child_by_type(node, "object_reference")
             if callee is not None:
-                yield callee, owner
+                yield callee, owner, _argument_count(node)
         elif node.type == "create_trigger":
             target = _trigger_function(node)
             if target is not None:
-                yield target, owner
+                yield target, owner, 0
         stack.extend((child, owner) for child in reversed(node.children))
 
 
@@ -604,6 +664,7 @@ def _extract_sql_calls(
     rel_path: str,
     file_symbols: list[Symbol],
     resolver: "NameResolver",
+    call_bounds: dict[tuple[str, int, int], ArityBounds],
     *,
     run_id: str,
 ) -> list[Edge]:
@@ -614,7 +675,7 @@ def _extract_sql_calls(
     }
     file_id = make_file_id("sql", rel_path)
     edges: list[Edge] = []
-    for callee, owner in _call_sites(root):
+    for callee, owner, argc in _call_sites(root):
         caller = None if owner is None else declared.get(
             (*owner.start_point, _CALLER_STATEMENTS[owner.type]),
         )
@@ -622,7 +683,10 @@ def _extract_sql_calls(
         key = _sql_key(node_text(callee, source))
         qualifier, _, short = key.rpartition(".")
         line = callee.start_point[0] + 1
-        found = resolver.lookup(key, allow_suffix=False, caller_path=rel_path, admit=_is_function)
+        found = resolver.lookup(
+            key, allow_suffix=False, caller_path=rel_path,
+            admit=functools.partial(_callable_with, argc=argc, call_bounds=call_bounds),
+        )
         if found.symbol is not None:
             mark = found.resolved_by
             if found.match_type == MATCH_EXACT:
@@ -664,6 +728,17 @@ class SqlAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.sql"]
     grammar_module = "tree_sitter_sql"
 
+    def __init__(self) -> None:
+        super().__init__()
+        #: Each CREATE FUNCTION's call arity, by (path, start line, start
+        #: column), filled in pass 1 for pass 2 (``_sql_call_bounds``).
+        self._call_bounds: dict[tuple[str, int, int], ArityBounds] = {}
+
+    def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
+        """The base class's two passes, with this run's arity table."""
+        self._call_bounds = {}
+        return super().analyze(repo_root, max_files)
+
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
@@ -676,6 +751,11 @@ class SqlAnalyzer(TreeSitterAnalyzer):
             analysis, symbol_registry,
         )
         analysis.symbol_by_name.update(symbol_registry)
+        for sym in analysis.symbols:
+            if sym.kind == "function" and sym.span is not None:
+                self._call_bounds[(rel_path, sym.span.start_line, sym.span.start_col)] = (
+                    _sql_call_bounds(analysis.node_for_symbol[sym.id])
+                )
         return analysis
 
     def register_symbol(
@@ -702,7 +782,7 @@ class SqlAnalyzer(TreeSitterAnalyzer):
         )
         edges.extend(_extract_sql_calls(
             tree.root_node, source, rel_path, self.file_symbols(local_symbols), resolver,
-            run_id=run.execution_id,
+            self._call_bounds, run_id=run.execution_id,
         ))
         return edges
 
