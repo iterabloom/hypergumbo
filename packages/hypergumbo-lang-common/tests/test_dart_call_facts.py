@@ -203,13 +203,17 @@ def test_calls_outside_a_function_are_the_type_s_or_the_file_s(tmp_path: Path) -
         "  Box.bodied() : v = f() { f(); }\n"
         "}\n"
         "@Deprecated(f())\n"
+        "@Box.other(Box.s())\n"
+        "@Wrap(const Box.other(1))\n"
         "void annotated() {}\n"
     )}))
     calls = [e for e in result.edges if e.edge_type == "calls"]
     by_id = {s.id: s for s in result.symbols}
     callers = sorted(by_id[e.src].name if e.src in by_id else e.src.split(":")[1] for e in calls)
-    # A constructor's body and initializer list, and an annotation: no caller.
-    assert callers == ["Box", "Box.got", "Box.put", "lib/main.dart"]
+    # A constructor's body, its initializer list and its redirection are the
+    # constructor's (WI-sujon); an annotation's arguments are read by no one.
+    assert callers == ["Box", "Box.Box", "Box.Box.bodied", "Box.Box.bodied", "Box.Box.named",
+                       "Box.got", "Box.put", "lib/main.dart"]
 
 
 # --- calls on a receiver ------------------------------------------------------------
@@ -409,6 +413,72 @@ def test_every_file_hands_over_a_table_and_a_part_has_its_library_s(tmp_path: Pa
         "lib/util.dart", "lib/p.dart", "lib/gone.dart")
     assert scopes["lib/p.dart"].wildcard_modules == ("lib/util.dart", "lib/gone.dart", "lib/main.dart")
     assert scopes["lib/util.dart"].wildcard_modules == ()
+
+
+# --- a construction written as a call (WI-sujon) ------------------------------------------
+
+
+def test_a_call_of_a_class_is_a_construction(tmp_path: Path) -> None:
+    edges = _edges(tmp_path, {
+        "lib/decoy.dart": _DECOY + "class Own {}\n",
+        "lib/a.dart": "class Thing {\n  Thing();\n  Thing.named();\n  static int s() => 1;\n}\nclass Tie {}\n",
+        "lib/b.dart": "class Tie {}\nint free() => 1;\n",
+        "lib/main.dart": (
+            "import 'a.dart' as p;\n"
+            "import 'a.dart';\n"
+            "import 'b.dart';\n"
+            "class Own {\n  Own();\n  Own.named();\n  static int s() => 1;\n}\n"
+            "void run() {\n"
+            "  Own();\n"
+            "  Own.named();\n"
+            "  Own.s();\n"
+            "  Thing(1);\n"
+            "  p.Thing();\n"
+            "  Thing.named();\n"
+            "  p.Thing.named();\n"
+            "  Thing.s();\n"
+            "  Tie();\n"
+            "  Tie.make();\n"
+            "  free();\n"
+            "}\n"
+        ),
+    }, "run")
+    assert _bound(edges) == [
+        ("instantiates", "lib/main.dart", "Own", "same_module"),
+        ("instantiates", "lib/main.dart", "Own", "same_module"),
+        ("instantiates", "lib/a.dart", "Thing", "import"),
+        ("instantiates", "lib/a.dart", "Thing", "import"),
+        ("instantiates", "lib/a.dart", "Thing", "import"),
+        ("instantiates", "lib/a.dart", "Thing", "import"),
+    ]
+    assert _stubs(edges) == [
+        ("calls", "s", {"call_construct": "function", "argument_count": 0, "qualifier": "Own"}),
+        ("calls", "s", {"call_construct": "function", "argument_count": 0, "qualifier": "Thing"}),
+        ("instantiates", "Tie", {"call_construct": "constructor", "argument_count": 0}),
+        ("calls", "make", {"call_construct": "function", "argument_count": 0, "qualifier": "Tie"}),
+        ("calls", "free", {"call_construct": "function", "argument_count": 0}),
+    ]
+
+
+def test_a_construction_written_as_a_call_types_its_value(tmp_path: Path) -> None:
+    edges = _edges(tmp_path, {
+        "lib/db.dart": "class Db {\n  Db();\n  Db.named();\n  int save() => 1;\n}\n",
+        "lib/main.dart": (
+            "import 'db.dart' as p;\n"
+            "import 'db.dart';\n"
+            "void run() {\n"
+            "  var a = Db();\n"
+            "  a.save();\n"
+            "  var b = p.Db();\n"
+            "  b.save();\n"
+            "  var c = Db.named();\n"
+            "  c.save();\n"
+            "  Db().save();\n"
+            "}\n"
+        ),
+    }, "run")
+    hints = [s[2].get("receiver_type_hint") for s in _stubs(edges) if s[1] == "save"]
+    assert hints == ["Db", "p.Db", "Db", "Db"]
 
 
 # --- end to end: the shared linkers read the table --------------------------------------
