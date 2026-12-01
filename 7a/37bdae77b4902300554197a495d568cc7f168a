@@ -1,0 +1,12 @@
+Original commit body from ba2d0c9db2a41976020236b5db7a4f1e9cda0ff6:
+
+The session-start cadence hook now also reminds the owner of the archaeology detect-and-distill round, on the same mechanism as the Fundamental Concept Audit (owner request, 2026-12-01).
+
+- Two jobs, two records: `.agent/.last_concept_audit.json` (unchanged) and the new `.agent/.last_archaeology_round.json` (first record: round 3, 9f176cd29). Threshold `archaeology.commit_threshold`, default 72 commits. Each due reminder is a separate item; recording one does not silence the other.
+- A reminder only: it asks the agent to raise the round with the owner and runs nothing; with uncommitted changes it defers, as the concept reminder does.
+- `scripts/concept-audit-record --archaeology <round>` records a round; it refuses unless a lab-notebook write-up whose path contains "archaeology" postdates the previous round (`--force` records anyway and says so).
+- Docs: the archaeology playbook ("When to run", Phase 7), the concept audit playbook's cadence section, the AGENTS.md bullet, the playbook summary in on_transcript_change.py, the session-start comment.
+
+Governance paths (`.agent/**`, AGENTS.md): owner-approved in session, 2026-12-01.
+
+Tests: 15 new in tests/test_check_audit_cadence.py and tests/test_concept_audit_record.py; five mutations each turn a test red. Pre-PR: quick 280 passed, self-selected 3,802 passed.
