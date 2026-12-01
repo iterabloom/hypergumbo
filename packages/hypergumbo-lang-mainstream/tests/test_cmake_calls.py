@@ -216,3 +216,49 @@ def test_a_module_two_module_directories_hold_is_not_chosen(tmp_path: Path) -> N
     includes = {(e.dst, e.is_resolved) for e in result.edges if e.edge_type == "includes"}
     assert includes == {(make_module_import_dst("cmake", "Tools"), False)}
     assert [e.dst for e in _calls(result.edges)] == ["cmake:external:0-0:tool:unresolved"]
+
+
+def test_a_relative_include_is_read_from_the_processing_cmakelists_directory(tmp_path: Path) -> None:
+    # include() states no rule for a relative path; the narrowest reading is
+    # the current source directory: the CMakeLists.txt being processed, which
+    # for an included module is its includer's. No directory above is tried.
+    _write(tmp_path, {
+        "CMakeLists.txt": "include(cmake/a.cmake)\nadd_subdirectory(sub)\n",
+        "cmake/a.cmake": "include(b.cmake)\ninclude(${CMAKE_CURRENT_LIST_DIR}/c.cmake)\n",
+        "b.cmake": "function(root_b)\nendfunction()\n",
+        "cmake/b.cmake": "function(module_b)\nendfunction()\n",
+        "cmake/c.cmake": "function(module_c)\nendfunction()\n",
+        # Only the root holds cmake/x.cmake: sub's relative include misses.
+        "sub/CMakeLists.txt": "include(cmake/x.cmake)\n",
+        "cmake/x.cmake": "function(x)\nendfunction()\n",
+    })
+    result = analyze_cmake_files(tmp_path)
+    includes = {(e.src, e.dst) for e in result.edges if e.edge_type == "includes"}
+    a = make_file_id("cmake", "cmake/a.cmake")
+    assert (a, make_file_id("cmake", "b.cmake")) in includes
+    assert (a, make_file_id("cmake", "cmake/c.cmake")) in includes
+    assert (make_file_id("cmake", "sub/CMakeLists.txt"), make_module_import_dst("cmake", "cmake/x.cmake")) in includes
+    assert not {dst for _, dst in includes} & {make_file_id("cmake", "cmake/b.cmake"), make_file_id("cmake", "cmake/x.cmake")}
+
+
+def test_a_module_two_directories_include_reads_a_relative_path_from_both(tmp_path: Path) -> None:
+    _write(tmp_path, {
+        "CMakeLists.txt": "add_subdirectory(x)\nadd_subdirectory(y)\n",
+        "x/CMakeLists.txt": "include(../common/m.cmake)\n",
+        "y/CMakeLists.txt": "include(../common/m.cmake)\n",
+        # From x/ and from y/ ``local.cmake`` is two files: not chosen.
+        "common/m.cmake": "include(local.cmake)\ninclude(${CMAKE_SOURCE_DIR}/shared.cmake)\n",
+        "x/local.cmake": "",
+        "y/local.cmake": "",
+        "shared.cmake": "",
+        # Included by no file: a relative include has no directory to read from.
+        "orphan.cmake": "include(shared.cmake)\n",
+    })
+    result = analyze_cmake_files(tmp_path)
+    got = {(e.src, e.dst, e.is_resolved) for e in result.edges if e.edge_type == "includes"
+           if e.src in (make_file_id("cmake", "common/m.cmake"), make_file_id("cmake", "orphan.cmake"))}
+    assert got == {
+        (make_file_id("cmake", "common/m.cmake"), make_module_import_dst("cmake", "local.cmake"), False),
+        (make_file_id("cmake", "common/m.cmake"), make_file_id("cmake", "shared.cmake"), True),
+        (make_file_id("cmake", "orphan.cmake"), make_module_import_dst("cmake", "shared.cmake"), False),
+    }
