@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **402** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 142 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **69973** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 15991, of which 9162 are functions, methods or classes
-- **282765** edges, test code included, by type:
-  - calls: 158585
-  - contains: 65135
-  - imports: 25235
-  - references: 14801
-  - instantiates: 14112
-  - module_attr_ref: 2855
-  - other: 2042
+- **403** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 143 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **70164** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16075, of which 9212 are functions, methods or classes
+- **283678** edges, test code included, by type:
+  - calls: 159163
+  - contains: 65314
+  - imports: 25307
+  - references: 14849
+  - instantiates: 14128
+  - module_attr_ref: 2871
+  - other: 2046
 
 ## Package Architecture
 
@@ -278,20 +278,20 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2272.5 | hypergumbo_core/ir.py |
-| `node_text` | function | 1679.6 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1683.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1314.9 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1054.3 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1058.2 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 887.7 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 877.8 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 837.7 | hypergumbo_core/ir.py |
-| `make_symbol_id` | function | 703.0 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 882.2 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 842.0 | hypergumbo_core/ir.py |
+| `make_symbol_id` | function | 707.2 | hypergumbo_core/analyze/base.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 574.3 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
+| `find_child_by_type` | function | 498.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
-| `find_child_by_type` | function | 496.0 | hypergumbo_core/analyze/base.py |
 
 ## Pattern System
 
@@ -511,6 +511,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `concept-audit-record` | Record the completion of a Fundamental Concept Audit. |
 | `coverage-select` | CLI for coverage-directed test selection (shadow phase). |
 | `coverage_only_deps.py` | Coverage-only test-dependency augmentation for ``scripts/smart-test`` (WI-zaziz). |
+| `cycle-log` | cycle-log: collect and report the cycle log. |
 | `dead-code-prospector-run.py` | Lightweight one-shot dead-code-maybe prospecting run. |
 | `deleak-ledger` | Delete-only de-leaker for the dogfood issue ledger (agent_notes). |
 | `finetune-transcript-model` | G-Vendi-guided data selection and finetuning for the local transcript model. |
@@ -647,6 +648,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
 - **`hypergumbo_core.construction`**: A construction reaches the code that runs on construction (INV-rolo...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
+- **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
 - **`hypergumbo_core.dataflow`**: YAML-driven dataflow classification for edges (ADR-0015).
 - **`hypergumbo_core.dataflow_scope`**: Published data-flow coverage scope for taint output — INV-karud cla...
 - **`hypergumbo_core.datamodels`**: Data model detection for code analysis.
@@ -1036,8 +1038,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: c25332bd263f
-  commit_count: 10385
+  commit: c763527b746e
+  commit_count: 10417
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
