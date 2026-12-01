@@ -109,6 +109,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A `main`'s confidence is measured per language**, 0.90 (Python) or 0.95 (Go, Java, Rust, …).
 - **`compact` seeds entry points in the entry list's order**, not by confidence.
 - **`dead-code-maybe` 0.4.0 withholds callables of languages lacking call edges.** Functions held as values are no longer dead code, and every candidate of an ambiguous C++ overload is reached.
+- **`dead-code-maybe` 0.5.0 no longer reads an unresolved call as no call.** A function reached only through one is listed in `unresolved_call_withheld`, not as a dead candidate.
 - **Sketch headings**: "Middleware & Error Handlers" and "Framework-Reflected Classes" are new; "Mobile" is now "Hosted Applications".
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed.**

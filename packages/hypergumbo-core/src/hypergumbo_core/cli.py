@@ -163,7 +163,9 @@ ambiguous overload record, ``overload_candidate_hops``), from the ``--seeds`` se
 dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
-files. An unreached callable is a candidate only if the run holds a call
+files. A second walk also steps from the caller of each unresolved call onto
+the callables its facts admit (``unresolved_call_hops``); a candidate that
+walk reaches is listed apart, not reported. An unreached callable is a candidate only if the run holds a call
 edge onto some callable of its language and kind (``call_evidence_groups``);
 the others are withheld and listed apart, with their groups.
 
@@ -9388,6 +9390,141 @@ def overload_candidate_hops(edges: list[dict[str, Any]]) -> list[tuple[str, str]
     return hops
 
 
+#: Languages whose source files call each other's declarations with no
+#: foreign-function layer between them, so an unresolved call written in one
+#: may run a declaration of another (a C file calling a function that a C++
+#: header defines). Every language not listed is a family of its own.
+_CALL_COMPATIBLE_LANGUAGES: Final[dict[str, str]] = {
+    "c": "c-family", "cpp": "c-family", "objc": "c-family", "cuda": "c-family",
+    "javascript": "js-family", "typescript": "js-family",
+    "java": "jvm", "kotlin": "jvm", "scala": "jvm", "groovy": "jvm",
+}
+
+
+def _call_family(language: str | None) -> str:
+    return _CALL_COMPATIBLE_LANGUAGES.get(language or "", language or "")
+
+
+def _bare_type_name(written: str | None) -> str:
+    """The short name of a type as a call site or a member name writes it:
+    no pointer or reference mark, no type arguments, no qualifier."""
+    from .member_names import member_short_name
+
+    head = (written or "").strip().lstrip("*&")
+    for opener in "<[( ":
+        head = head.split(opener, 1)[0]
+    return member_short_name(head) if head else ""
+
+
+def _call_fact_values(meta: dict[str, Any], key: str) -> list[Any]:
+    """One call-site fact of an edge: its value, or every value where the
+    call sites collapsed into the edge disagree (``<key>_values``)."""
+    values = meta.get(f"{key}_values")
+    return list(values) if isinstance(values, list) else [meta.get(key)]
+
+
+def _takes_argument_count(node: dict[str, Any], count: Any) -> bool:
+    """Whether a declaration can take ``count`` arguments. True when either
+    side states nothing: only two stated facts that disagree refuse."""
+    parameters = (node.get("meta") or {}).get("parameters")
+    if not isinstance(count, int) or not isinstance(parameters, list):
+        return True
+    if not all(isinstance(parameter, dict) for parameter in parameters):
+        return True
+    if any(
+        "..." in f"{parameter.get('name', '')}{parameter.get('type', '')}"
+        or str(parameter.get("name", "")).startswith("*")
+        for parameter in parameters
+    ):
+        return True
+    required = sum(1 for parameter in parameters if not parameter.get("default"))
+    return required <= count <= len(parameters)
+
+
+def unresolved_call_hops(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+) -> list[tuple[str, str]]:
+    """Walk-only ``(caller, callable)`` pairs: what an unresolved call may run
+    (WI-foliz).
+
+    A call the run did not bind is an edge to a stand-in. It keeps the
+    callee's name and the facts read at the call site, and the run declined
+    to choose among the declarations of that name: unresolved beats a guess
+    (ADR-0064). The call still runs one of them, or something outside the
+    tree. Read as "no call", it makes a function whose only recorded way in
+    is such a call look unreached, with everything only it reaches.
+
+    A call admits a function or method when all of these hold:
+
+    * the same language family (``_CALL_COMPATIBLE_LANGUAGES``) and the same
+      short name;
+    * an argument count the declaration can take, where the call states one
+      and the declaration states its parameters;
+    * where the call states its receiver's type (``receiver_type_hint`` or
+      ``qualifier``): the type is one the tree declares, and the callable is
+      that type's own member if the type has a member of the name. A type
+      with no such member narrows nothing, since the member may be an
+      ancestor's. A type the tree does not declare admits nothing: the call
+      runs code outside the tree.
+
+    These pairs are for a walk that asks what MAY be reached. They are not
+    evidence that any one of them is called, they join no emitted edge, and
+    a common name (``get``, ``close``) admits every holder of it.
+    """
+    from .member_names import member_owner, member_short_name
+    from .symbol_kinds import type_like_kind_names
+
+    by_id = {node["id"]: node for node in nodes}
+    type_kinds = type_like_kind_names()
+    callables: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    declared_types: set[tuple[str, str]] = set()
+    for node in nodes:
+        if node.get("protocol_origin"):
+            continue
+        key = (_call_family(node.get("language")), member_short_name(node.get("name") or ""))
+        if node.get("kind") in _DEAD_CODE_CALLABLE_KINDS:
+            callables.setdefault(key, []).append(node)
+        elif node.get("kind") in type_kinds:
+            declared_types.add(key)
+
+    call_family_types = call_family_edge_types()
+    hops: list[tuple[str, str]] = []
+    for edge in edges:
+        if edge.get("is_resolved") is not False or edge.get("type") not in call_family_types:
+            continue
+        meta = edge.get("meta") or {}
+        caller = by_id.get(edge.get("src", "")) or {}
+        family = _call_family(meta.get("evidence_lang") or caller.get("language"))
+        callee = (
+            meta.get("callee_name")
+            or (edge.get("dst_ref") or {}).get("name")
+            or (by_id.get(edge.get("dst", "")) or {}).get("name")
+            or ""
+        )
+        candidates = callables.get((family, member_short_name(callee)), []) if callee else []
+        counts = _call_fact_values(meta, "argument_count")
+        candidates = [
+            node for node in candidates
+            if any(_takes_argument_count(node, count) for count in counts)
+        ]
+        receiver_types = {
+            _bare_type_name(written)
+            for fact in ("receiver_type_hint", "qualifier")
+            for written in _call_fact_values(meta, fact) if written
+        } - {""}
+        if receiver_types:
+            in_tree = {name for name in receiver_types if (family, name) in declared_types}
+            if not in_tree:
+                continue
+            own = [
+                node for node in candidates
+                if _bare_type_name(member_owner(node.get("name") or "")) in in_tree
+            ]
+            candidates = own or candidates
+        hops.extend((edge["src"], node["id"]) for node in candidates)
+    return hops
+
+
 def call_evidence_groups(
     nodes: list[dict], edges: list[dict], callable_ids: set[str],
 ) -> tuple[dict[str, tuple[str, str]], set[tuple[str, str]]]:
@@ -9750,6 +9887,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     ``no_call_evidence_withheld``, their groups in ``no_call_evidence_groups``
     (both always present): absence of the instrument is not evidence of no
     caller.
+
+    An unresolved call is not read as no call (WI-foliz). A second walk also
+    steps from the caller of each unresolved call onto the callables its
+    facts admit (``unresolved_call_hops``). A callable still a candidate
+    after every demoter, which that walk reaches, is withheld from
+    ``dead_candidates`` and listed in ``unresolved_call_withheld`` (always
+    present), counted in ``summary.withheld_unresolved_call``. The first
+    walk's figures (``reachable_functions``, the disclosure buckets, each
+    candidate's ``reachability``) do not move.
     """
     repo_root = Path(args.path).resolve()
 
@@ -9888,6 +10034,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         call_graph.setdefault(_caller, []).append(_candidate)
 
     reachable = _bfs_reachable(seed_ids, call_graph)
+
+    # The second walk (WI-foliz): the same graph, plus a step from the caller
+    # of every unresolved call onto the callables its facts admit. What only
+    # this walk reaches is listed apart below, never as a dead candidate.
+    # ``reachable`` and every figure derived from it stay the first walk's.
+    may_call_graph = {src: list(dsts) for src, dsts in call_graph.items()}
+    for _caller, _callable in unresolved_call_hops(nodes, edges):
+        may_call_graph.setdefault(_caller, []).append(_callable)
+    may_reach = _bfs_reachable(seed_ids, may_call_graph)
 
     # dispatch:F2 disclosure buckets (computed for the production headline
     # view). ``entrypoint_only_dead`` exposes the strict entrypoint-only
@@ -10145,6 +10300,14 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     _FFI_RANK_BOOST = 10
 
     # Sort by (cross-lang hits + shape boost + FFI boost) desc, then LOC desc
+    # WI-foliz, after every demoter above so that none of their buckets
+    # moves: of what is still a candidate, the callables the second walk
+    # reaches are listed apart. Reached once an unresolved call is read as a
+    # call that may run what its facts admit is not known to be called, and
+    # is not evidence of no caller either.
+    withheld_unresolved_call = [n for n in dead_candidates if n["id"] in may_reach]
+    dead_candidates = [n for n in dead_candidates if n["id"] not in may_reach]
+
     dead_candidates.sort(
         key=lambda n: (
             -(
@@ -10257,6 +10420,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # edge lands on any callable of their language and kind in
                 # this run. Not in dead_candidates or dead_percent.
                 "withheld_no_call_evidence": len(withheld_no_evidence),
+                # WI-foliz: unreached callables NOT reported because a walk
+                # that reads each unresolved call as a call of what its
+                # facts admit does reach them. Not in dead_candidates or
+                # dead_percent.
+                "withheld_unresolved_call": len(withheld_unresolved_call),
             },
             "dead_candidates": [
                 {
@@ -10313,6 +10481,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_no_evidence
             ],
+            # WI-foliz. ALWAYS PRESENT, empty when no unreached callable is
+            # reached through an unresolved call: "nothing was withheld" and
+            # "this build has no such rule" must read apart.
+            "unresolved_call_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                }
+                for n in withheld_unresolved_call
+            ],
         }
         print(json.dumps(
             add_schema_envelope(
@@ -10349,6 +10532,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 f"{group['callables']} unreached, not reported: no call edge "
                 f"lands on any {group['language']} {group['kind']} in this run"
             )
+        # WI-foliz, unconditionally for the same reason.
+        print(
+            "  withheld, reached only through an unresolved call: "
+            f"{len(withheld_unresolved_call)}"
+        )
         print()
 
         if dead_candidates:
@@ -11772,6 +11960,15 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         "(text:\n"
         "'withheld, no call evidence'; JSON: no_call_evidence_groups and\n"
         "no_call_evidence_withheld), not as dead."
+        "\n\nA call the run could not bind is not read as no call. A function "
+        "that is\n"
+        "reached only when each unresolved call is taken to run the functions "
+        "its name,\n"
+        "argument count and receiver type admit is listed as withheld (text: "
+        "'withheld,\n"
+        "reached only through an unresolved call'; JSON: "
+        "unresolved_call_withheld), not as\n"
+        "dead."
     )
 
     test_coverage_epilog = """\
