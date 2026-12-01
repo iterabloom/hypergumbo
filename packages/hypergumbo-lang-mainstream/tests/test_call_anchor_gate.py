@@ -53,7 +53,10 @@ CLASSIFIED: dict[str, tuple[str, str]] = {
     "rust": ("verified", "test_rust_call_anchor::test_two_impls_of_one_method"),
     "scala": ("verified", "test_scala_call_anchor::test_same_named_methods_in_two_classes"),
     "swift": ("verified", "test_swift_call_anchor::test_overloads_are_told_apart"),
+    "cmake": ("verified", "test_call_anchor_gate::test_cmake_same_named_callables"),
     "groovy": ("verified", "test_call_anchor_gate::test_groovy_same_named_callables"),
+    "make": ("verified", "test_call_anchor_gate::test_make_same_named_callables"),
+    "sql": ("verified", "test_call_anchor_gate::test_sql_same_named_callables"),
     "objc": ("verified", "test_call_anchor_gate::test_objc_same_named_callables"),
     "perl": ("verified", "test_call_anchor_gate::test_perl_same_named_callables"),
     "php": ("verified", "test_call_anchor_gate::test_php_same_named_callables"),
@@ -166,6 +169,44 @@ def _assert_contained(result, calls: list[int]) -> None:
     assert {a[3] for a in anchors} >= set(calls), anchors  # reach
     for name, start, end, line in anchors:
         assert start <= line <= end, (name, start, end, line)
+
+
+def test_cmake_same_named_callables(tmp_path: Path) -> None:
+    """Same-named shape: a function defined twice in one file (a later definition
+    replaces the earlier for later calls), each body calling another function."""
+    from hypergumbo_lang_mainstream.cmake import analyze_cmake_files
+
+    (tmp_path / "CMakeLists.txt").write_text(
+        "function(one)\nendfunction()\nfunction(two)\nendfunction()\n"
+        "function(run)\n  one()\nendfunction()\n"
+        "function(run)\n  two()\nendfunction()\n"
+    )
+    _assert_contained(analyze_cmake_files(tmp_path), [6, 9])
+
+
+def test_make_same_named_callables(tmp_path: Path) -> None:
+    """Same-named shape: a double-colon target written twice, each recipe calling a
+    different define."""
+    from hypergumbo_lang_mainstream.make import analyze_make_files
+
+    (tmp_path / "Makefile").write_text(
+        "define one\necho 1\nendef\ndefine two\necho 2\nendef\n"
+        "all::\n\t$(call one)\nall::\n\t$(call two)\n"
+    )
+    _assert_contained(analyze_make_files(tmp_path), [8, 10])
+
+
+def test_sql_same_named_callables(tmp_path: Path) -> None:
+    """Same-named shape: two overloads of one function, each body calling another."""
+    from hypergumbo_lang_mainstream.sql import analyze_sql_files
+
+    (tmp_path / "a.sql").write_text(
+        "CREATE FUNCTION one() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n"
+        "CREATE FUNCTION two() RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;\n"
+        "CREATE FUNCTION run(a int) RETURNS int AS $$\n  SELECT one()\n$$ LANGUAGE sql;\n"
+        "CREATE FUNCTION run(a int, b int) RETURNS int AS $$\n  SELECT two()\n$$ LANGUAGE sql;\n"
+    )
+    _assert_contained(analyze_sql_files(tmp_path), [4, 7])
 
 
 def test_groovy_same_named_callables(tmp_path: Path) -> None:
