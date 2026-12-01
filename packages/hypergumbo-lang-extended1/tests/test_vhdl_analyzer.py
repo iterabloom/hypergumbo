@@ -9,6 +9,8 @@ Tests verify that the analyzer correctly extracts:
 - Architecture-entity relationships
 """
 
+import pytest
+
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.ir import PASS_VERSION
 from hypergumbo_core import __version__
@@ -309,3 +311,178 @@ end architecture rtl;
     # Check for implements edge
     impl_edges = [e for e in result.edges if e.edge_type == "implements"]
     assert len(impl_edges) >= 1
+
+
+# --- Instantiations (WI-vikor part 1) ----------------------------------------
+#
+# A component or entity instantiation is an ``instantiates`` edge from the
+# enclosing architecture to the entity it elaborates. ``work`` is the design's
+# own library (IEEE 1076-2008 §13.2) and a library holds one primary unit per
+# simple name (§13.1), so an entity name with one holder in the run binds; a
+# tie, another library, a configuration, or an entity the run does not declare
+# is an unresolved edge.
+
+_CHILD = "entity child is end entity;\narchitecture rtl of child is begin end architecture;\n"
+
+
+def _write(tmp_path, files: dict[str, str]):
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    return analyze_vhdl_files(tmp_path)
+
+
+def _inst(result: AnalysisResult) -> list:
+    return [e for e in result.edges if e.edge_type == "instantiates"]
+
+
+def _sym(result: AnalysisResult, kind: str, name: str, path: str | None = None):
+    return next(s for s in result.symbols if s.kind == kind and s.name == name
+                and (path is None or s.path == path))
+
+
+def test_entity_instantiation_is_an_instantiates_edge(tmp_path):
+    """The item's repro: ``u1 : entity work.child`` in top's architecture."""
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity top is end entity;\narchitecture rtl of top is\nbegin\n"
+        "  u1 : entity work.child;\nend architecture;\n")})
+    (edge,) = _inst(result)
+    top_arch = next(s for s in result.symbols if s.kind == "architecture" and s.path == "a.vhd"
+                    and s.span.start_line == 4)
+    assert edge.src == top_arch.id
+    assert edge.dst == _sym(result, "entity", "child").id
+    assert edge.is_resolved
+    assert edge.resolved_by == "name"
+    assert edge.evidence_type == "ast_new"
+    assert edge.line == 6
+
+
+@pytest.mark.parametrize("form", [
+    "u2 : adder port map (a => x);",
+    "u3 : component adder port map (a => x);",
+    "u4 : entity work.adder(rtl) port map (a => x);",
+    "u5 : ENTITY Work.Adder;",
+    "u6 : entity adder;",
+])
+def test_every_instantiation_form_reaches_the_entity(tmp_path, form):
+    """A component instantiation binds by the default binding (§7.3.3): the
+    entity of the component's name in the work library."""
+    result = _write(tmp_path, {
+        "adder.vhd": "entity adder is end entity;\narchitecture rtl of adder is begin end;\n",
+        "pkg.vhd": "package p is\n  component adder is port (a : in bit); end component;\nend package;\n",
+        "top.vhd": ("use work.p.all;\nentity top is end entity;\narchitecture rtl of top is\n"
+                    f"  signal x : bit;\nbegin\n  {form}\nend architecture;\n"),
+    })
+    (edge,) = _inst(result)
+    assert edge.src == _sym(result, "architecture", "rtl", "top.vhd").id
+    assert edge.dst == _sym(result, "entity", "adder").id
+
+
+def test_a_label_only_component_instance_is_an_instantiation(tmp_path):
+    """``u7 : child;`` parses as a concurrent procedure call; a component of
+    that name makes it an instantiation."""
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity top is end entity;\narchitecture rtl of top is\n"
+        "  component child is end component;\nbegin\n  u7 : child;\nend architecture;\n")})
+    (edge,) = _inst(result)
+    assert edge.dst == _sym(result, "entity", "child").id
+
+
+@pytest.mark.parametrize("statement", ["u : proc_x;", "u : child(1);", "u : p.all;"])
+def test_a_labelled_statement_that_names_no_component_is_no_instance(tmp_path, statement):
+    """No component of the name, an argument list, a selected name: a call or
+    nothing, never an instantiation."""
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity top is end entity;\narchitecture rtl of top is\n"
+        f"  component child is end component;\nbegin\n  {statement}\nend architecture;\n")})
+    assert _inst(result) == []
+
+
+def test_an_instantiation_in_a_generate_or_block_comes_from_the_architecture(tmp_path):
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity top is end entity;\narchitecture rtl of top is\nbegin\n"
+        "  g : for i in 0 to 1 generate\n    u : entity work.child;\n  end generate;\n"
+        "  b : block begin u2 : entity work.child; end block;\nend architecture;\n")})
+    top_arch = next(s for s in result.symbols if s.kind == "architecture" and s.span.start_line == 4)
+    assert [e.src for e in _inst(result)] == [top_arch.id, top_arch.id]
+
+
+@pytest.mark.parametrize("decoy", ["a_", "z_"])
+def test_two_entities_of_the_name_are_a_tie(tmp_path, decoy):
+    """Two holders (two libraries), nothing choosing: unresolved, both file orders."""
+    result = _write(tmp_path, {
+        "m_child.vhd": _CHILD,
+        f"{decoy}other.vhd": _CHILD,
+        "top.vhd": "entity top is end;\narchitecture rtl of top is\nbegin\n  u : entity work.child;\nend;\n",
+    })
+    (edge,) = _inst(result)
+    assert not edge.is_resolved
+    assert edge.resolved_by is None
+    assert edge.meta["callee_name"] == "child"
+    assert edge.meta["qualifier"] == "work"
+
+
+@pytest.mark.parametrize("decoy", ["a_", "z_"])
+def test_the_entity_of_the_callers_own_file_wins_a_tie(tmp_path, decoy):
+    result = _write(tmp_path, {
+        f"{decoy}other.vhd": _CHILD,
+        "top.vhd": _CHILD + "entity top is end;\narchitecture rtl of top is\nbegin\n  u : entity work.child;\nend;\n",
+    })
+    (edge,) = _inst(result)
+    assert edge.dst == _sym(result, "entity", "child", "top.vhd").id
+    assert edge.resolved_by == "same_file"
+
+
+@pytest.mark.parametrize("unit, qualifier", [
+    ("entity mylib.child", "mylib"),
+    ("configuration work.cfg", "work"),
+    ("entity work.missing", "work"),
+])
+def test_what_the_run_cannot_place_is_unresolved(tmp_path, unit, qualifier):
+    """Another library's logical name is mapped by tool settings the source does
+    not state; a configuration is not a symbol; an entity the run does not
+    declare is outside it."""
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        f"entity top is end;\narchitecture rtl of top is\nbegin\n  u : {unit};\nend;\n")})
+    (edge,) = _inst(result)
+    assert not edge.is_resolved
+    assert edge.meta["qualifier"] == qualifier
+    assert edge.meta["callee_name"] == unit.split(".")[-1]
+
+
+def test_a_configuration_specification_rebinds_the_component(tmp_path):
+    """``for u1 : child use entity work.other`` names the entity (§7.3.2);
+    ``use open`` leaves the instance unbound; a spec with no entity aspect
+    keeps the default binding; ``all`` / ``others`` cover the other labels."""
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity other is end;\nentity third is end;\nentity top is end;\n"
+        "architecture rtl of top is\n  component child is end component;\n"
+        "  for u1 : child use entity work.other(rtl);\n"
+        "  for u2 : child use open;\n"
+        "  for u3 : child generic map (n => 1);\n"
+        "  for u4, u5 : child use configuration work.cfg;\n"
+        "  for others : child use entity third;\n"
+        "begin\n  u1 : child port map (a => b);\n  u2 : child port map (a => b);\n"
+        "  u3 : child port map (a => b);\n  u4 : child port map (a => b);\n"
+        "  u6 : child port map (a => b);\nend;\n")})
+    by_line = {e.line: e for e in _inst(result)}
+    lines = {n: i + 1 for i, n in enumerate(result_lines(tmp_path / "a.vhd"))}
+    assert by_line[lines["u1"]].dst == _sym(result, "entity", "other").id
+    assert lines["u2"] not in by_line
+    assert by_line[lines["u3"]].dst == _sym(result, "entity", "child").id
+    assert not by_line[lines["u4"]].is_resolved
+    assert by_line[lines["u4"]].meta["callee_name"] == "cfg"
+    assert by_line[lines["u6"]].dst == _sym(result, "entity", "third").id
+
+
+def test_a_configuration_specification_for_all_instances(tmp_path):
+    result = _write(tmp_path, {"a.vhd": _CHILD + (
+        "entity other is end;\nentity top is end;\narchitecture rtl of top is\n"
+        "  component child is end component;\n  for all : child use entity work.other;\n"
+        "begin\n  u1 : child port map (a => b);\nend;\n")})
+    (edge,) = _inst(result)
+    assert edge.dst == _sym(result, "entity", "other").id
+
+
+def result_lines(path) -> list[str]:
+    """The first word of each line of ``path`` (an instance label where there is one)."""
+    return [line.split(":")[0].strip() for line in path.read_text().splitlines()]
