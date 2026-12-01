@@ -177,6 +177,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **An imported function is bound through its import**, barrel files and `pub use` followed.
 - **A name several declarations hold no longer binds a call** in those three languages.
 - **A name one declaration holds binds only as a last resort** (JS/TS, Rust), marked `resolved_by: name`.
+- **The validator reports resolved calls lacking a resolution mark.**
 - **Variable types no longer cross functions in ten languages.**
 - **A Tcl proc, Pascal routine or assembly label that several files declare** binds in the caller's own file, or not at all.
 - **An imported macro or multimethod is a callee; a behaviour callback declaration is never bound as the function called; a `super` call is never bound to a constructed class.**

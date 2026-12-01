@@ -183,6 +183,11 @@ _REACH: dict[str, Any] = {
         if n.get("kind") == "file" and str(n.get("id")).endswith(":1-1:file:file")
     ),
     "node_id_uniqueness": lambda bm: sum(1 for n in bm["nodes"] if n.get("id")),
+    # resolved call-family edges: what the mark check reads
+    "resolved_call_carries_mark": lambda bm: sum(
+        1 for e in bm["edges"]
+        if e.get("type") in ("calls", "instantiates") and e.get("is_resolved") is not False
+    ),
     "no_harmful_receiver_blind_magnets": _method_call_pool,
 }
 
