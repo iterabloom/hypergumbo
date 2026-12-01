@@ -19,3 +19,10 @@
     pr_ref:  # 03c1
     description: "Found by the 2026-11-07 docstring staleness audit (dev 4f2feb451b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11072026/review, verify and blind). Corpus impact not measured. symbol_resolution.py:740-750 returns the first match when neither hint stage narrows to one; the same first-substring pattern is at :329-337 and :428-435. ListNameResolver accepts a hint only when it narrows to one (:1002-1003). NameResolver({'A.run':a,'B.run':b}).lookup('run', path_hint='util') with both under lib/util/ returns a (path_hint, 0.9); without the hint it is suffix_ambiguous. path_hint callers include haskell, ocaml, julia, dart, fsharp, elm, zig, csharp. r16, v06."  # 03c1
     fields: {}  # 03c1
+- op: discuss  # ef9c
+  at: '2026-12-01T10:44:35Z'  # ef9c
+  by: agent  # ef9c
+  actor: jgstern_agent  # ef9c
+  clock: 2  # ef9c
+  nonce: ef9c  # ef9c
+  message: "NameResolver half done in PR #2493 (merged 2026-12-01; commit fa6b075a6). NameResolver's suffix route no longer returns the first of several hint matches: the hints narrow the set, then the own-file step, else unresolved (suffix_ambiguous, candidates kept). Repro of this item re-run as a test: NameResolver({'A.run':a,'B.run':b}).lookup('run', path_hint='util') with both under lib/util/ -> symbol None, suffix_ambiguous (test_holder_registry.py::test_hints_that_match_several_suffix_candidates_do_not_pick_the_first); test_symbol_resolution.py's test that pinned the first match now pins the refusal. NOT DONE, so the item stays open: SymbolResolver, which the title also names, was not changed; it still returns the first of several candidates when a caller passes allow_ambiguous (graded 1/sqrt(N)), and its name-only and path-hint routes (the item's :329-337 and :428-435) were not re-read for this fix."  # ef9c

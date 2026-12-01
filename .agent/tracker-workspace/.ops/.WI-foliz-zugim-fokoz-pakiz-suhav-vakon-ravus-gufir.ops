@@ -49,3 +49,18 @@
   clock: 5  # 000a
   nonce: 000a  # 000a
   message: "OWNER RULING 2026-12-01: build it (variant v2), although the selectivity bar failed. Asked \"should dead-code-maybe stop calling a function dead when the only reason is that hypergumbo couldn't work out who calls it?\", the owner answered \"agreed\". The precision finding (about one headline candidate in ten is dead or test-only) is filed as its own item."  # 000a
+- op: update  # 6028
+  at: '2026-12-01T10:44:34Z'  # 6028
+  by: agent  # 6028
+  actor: jgstern_agent  # 6028
+  clock: 6  # 6028
+  nonce: '6028'  # 6028
+  set:  # 6028
+    status: done  # 6028
+- op: discuss  # b3ee
+  at: '2026-12-01T10:44:34Z'  # b3ee
+  by: agent  # b3ee
+  actor: jgstern_agent  # b3ee
+  clock: 7  # b3ee
+  nonce: b3ee  # b3ee
+  message: "Done in PR #2493 (merged 2026-12-01; dev 1d73ff20a; commit d5c6c7648). dead-code-maybe takes a second walk over the call graph plus hops through each unresolved call to the in-tree callables it could name (same call family, name, admitted argument count, receiver type when the tree declares it); a function reached only that way is listed apart in unresolved_call_withheld (summary.withheld_unresolved_call), not as dead. DEAD_CODE_MAYBE_SCHEMA_VERSION 0.5.0. Behavioural evidence: packages/hypergumbo-core/tests/test_dead_code_unresolved_calls.py (29 tests through the CLI command; a mutation of the hop rule turns them red). Measured with this code on the 50 saved maps: 21,843 listed apart = 671 of the 809 new candidates + 21,172 old; 13 of 16 judged-live new candidates moved; no other bucket moved. Owner ruled to build though the pre-registered selectivity bar (b) failed (8 points against 20; the bar was set without the base rate). After step 3 of the same PR, on 51 trees: dead_candidates 41,226 -> 41,073 while 737 calls became unresolved; the refused calls are absorbed by this walk. Record: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/README.md."  # b3ee

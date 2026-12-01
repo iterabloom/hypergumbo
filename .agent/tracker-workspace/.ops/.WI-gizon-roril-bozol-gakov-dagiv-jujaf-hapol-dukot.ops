@@ -20,3 +20,18 @@
     pr_ref:  # 5850
     description: "The default symbol registry keeps one declaration per name: `AnalyzerBase.register_symbol` does `global_symbols[symbol.name] = symbol`, so a second declaration of a name overwrites the first, and the lookup then finds one exact match at confidence 1.0. `symbol_resolution.py` already refuses a tie it can see (WI-jomik), so the by-name guess that ADR-0064 rules out (\"unresolved beats a guess\") is made here, at registration, where the lookup cannot see it.\n\nReach, counted by grep over the 44 analyzers not yet on the shared pass (grep level, not run): about 25 call the shared lookup; 17 override register_symbol, so a base-class change reaches them only partly; only 2 (Bash, PowerShell) pass `caller_path`, the argument the own-file rescue needs; 10 pass an import hint.\n\nOwner ruling D1: change it everywhere in one change, not language by language. The work (plan step 3):\n- the default registry keeps every holder of a name (`ListNameResolver`, used by Go, Java, C#, PHP, is that shape already);\n- one fixed order of evidence: the caller's own file, an import, a single holder, else unresolved with the candidates kept;\n- the borrowed rules inside the shared lookup become named steps with their own mark, and the first-match fallback goes (WI-rovol);\n- a per-language \"same declaration\" hook where several declarations are one thing (overloads, declare + define, `#if` variants).\n\nMeasure before and after on the languages with local repositories (Haskell, Elm, D, Jsonnet, Zig, Starlark, Nix); fixture only for the rest, said so in the PR. Moved edges go to a blind judge with bars written first.\n\nMust come after WI-foliz: until dead-code stops reading an unresolved call as no call, every refused guess becomes a false dead-code candidate. Per-analyzer probe lists: WI-bujih-nogoj (lang-common), WI-giroz-tisav (lang-extended1).\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 5850
     fields: {}  # 5850
+- op: update  # 7951
+  at: '2026-12-01T10:44:35Z'  # 7951
+  by: agent  # 7951
+  actor: jgstern_agent  # 7951
+  clock: 2  # 7951
+  nonce: '7951'  # 7951
+  set:  # 7951
+    status: done  # 7951
+- op: discuss  # 8516
+  at: '2026-12-01T10:44:35Z'  # 8516
+  by: agent  # 8516
+  actor: jgstern_agent  # 8516
+  clock: 3  # 8516
+  nonce: '8516'  # 8516
+  message: "Done in PR #2493 (merged 2026-12-01; commits fa6b075a6, 45da766d1, 692a92658, and the twelve private-table analyzers fbb9818e2..127ece9a6). The default registry is symbol_resolution.HolderRegistry (answers as a dict, keeps every holder); NameResolver.lookup settles a tie by an import hint naming one holder, else the one holder in the caller's own file (the base class sets resolver.current_file), else unresolved with candidates; a single path_hint (a qualifier) is never overruled by the own file; analyzers that dropped a refused tie emit it unresolved (analyze.base.refused_tie). Evidence: name fixtures in three packages (guess cells 0 in mainstream, 0 in lang-common, 0 in lang-extended1 at merge, from 70+), test_holder_registry.py; 51-tree arms (71cff1aa2 -> 139b5fc7e): 737 refused, 148 retargeted (38 partial refusals), 20 gained, 0 node / stable ids changed; blind judge: refused binds right 14/42, retargets after 26/26 vs before 0/26; full suite 46,786 passed. NOT done here (filed / open): D overloads (WI-rutag: refusals lose D's right overload picks, 8 of 15 judged); an exact single holder still answers before a single path_hint (WI-kanak point 2); the per-language 'same declaration' hook exists only as llvm_ir's define-before-declare (admit=)."  # 8516
