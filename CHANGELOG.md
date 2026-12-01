@@ -272,6 +272,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Docs state the full suite's schedule**: 01:00, 09:00 and 21:00 UTC.
 - **The smart-test playbook states explicit-run gating and new-def refusals.**
 - **A token rotation procedure** for a leaked forge token (`docs/sops/TOKEN_ROTATION_SOP.md`).
+- **A playbook for rewriting history in comments as present-tense rules.**
 - **Audits 0028 and 0029 record the verdicts on the deleted framework rows**: 28 route rows, then the other 136.
 - Module docstrings: 67 corrected, 29 extended (two staleness audits).
 

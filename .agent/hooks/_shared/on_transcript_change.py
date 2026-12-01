@@ -606,6 +606,32 @@ PLAYBOOKS = [
      "subcommand consolidation. Anti-pattern: auditing a dirty tree. Always regenerate "
      "docs/ARCHITECTURE.md before pushing to stay within the verify-generated 15-commit window."),
 
+    ("archaeology-detect-and-distill-playbook",
+     ".agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md",
+     "On-demand pass that finds comments and docstrings telling how the code came to be (what "
+     "it used to do, the bug or PR that changed it, a figure measured once on some corpus, a "
+     "date, phase or audit) and rewrites them as present-tense rules, constraints and hazards, "
+     "changing no executable line. A bare tracker or ADR ID is a pointer, not history, and may "
+     "stay. Detect: scan every tracked Python file once with scripts/archaeology_heuristic.py "
+     "at a 50-word floor (never its default of 10: scores of short blocks are outside the fit), "
+     "then cut tiers at 0.9, 0.8 and 0.5, each excluding the files of the tier above; keep the "
+     "scan in the lab notebook, named by commit, for the next comparison. The score picks FILES "
+     "to read, never blocks to cut: a flagged file is reviewed whole. Read a few flagged blocks "
+     "yourself before starting any sub-agent. Review: one sub-agent per group of related files, "
+     "in a stated order, with the brief in the playbook's appendix. Three owner rules: (1) NO "
+     "SUB-AGENT STRONGER THAN OPUS, and the model is named on every sub-agent call, because a "
+     "sub-agent given none inherits the session's model; (2) a reviewer is not told how many "
+     "blocks are suspected or which, and it reads every block, reporting blocks listed against "
+     "blocks read; (3) what reviewers find in code or tests becomes separate tracker items, "
+     "each confirmed by a repro first, and is never fixed in the prose PR. Reviewers edit only "
+     "comments and docstrings in their own files, leave machine-read comments alone, keep text "
+     "that tests or tools read, run no tests and no state-changing git. Integrate: the "
+     "code-change check over every touched file (scripts/prose-only-files BASE --code prints "
+     "nothing; extensionless scripts need the appendix checker), cross-file leftovers, "
+     "scripts/repin-line-citations as its own commit, regenerated documents. Run the tests "
+     "first and write the test manifest second. Re-scan and report before and after at the "
+     "same thresholds; no file may be newly flagged."),
+
     ("tracker-hygiene-dedup-meta-analysis-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/tracker-hygiene-dedup-meta-analysis-playbook.md",
      "On-demand (human-triggered, never cadence-driven) sweep over the COMMITTED tracker "
