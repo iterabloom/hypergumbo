@@ -976,3 +976,46 @@ class TestPhpPropertyIsNoCallTarget:
         member = _typed_sym("py:Holder.start", "start", "field", None)
         recovered = link_method_call_recovery(_one_candidate_ctx(member)).edges
         assert [e.dst for e in recovered] == [member.id]
+
+
+class TestLanguagesOutOfRecovery:
+    """A language whose analyzer reports every receiver it can type takes no class hint.
+
+    Dart's adapter (ADR-0064) stamps ``receiver_type_hint`` wherever Dart's
+    own evidence types a receiver; what it leaves unstamped is a value it
+    cannot type (a field, an untyped local, a call's result) or a bare call.
+    The class hint then names a class the caller merely constructs: on
+    dart-lang/pub 13 of 15 such binds read were wrong (owner ruling,
+    2026-12-01: Dart opts out).
+    """
+
+    def _dart_case(self, language: str) -> list:
+        prefix = language
+        main = _sym(f"{prefix}:a.x:5-9:main:function", "main", "function",
+                    language=language, path="a.x", start=5, end=9)
+        cls = _sym(f"{prefix}:l.x:1-30:LockFile:class", "LockFile", "class",
+                   language=language, path="l.x", start=1, end=30)
+        parse = _sym(f"{prefix}:l.x:10-20:LockFile.parse:method", "LockFile.parse",
+                     "method", language=language, path="l.x", start=10, end=20)
+        edges = [
+            _edge(main.id, cls.id, "instantiates", line=6),
+            _edge(cls.id, parse.id, "contains", line=10),
+            _edge(main.id, f"{prefix}:external:0-0:parse:unresolved", "calls",
+                  line=7, evidence_type="ast_method_unresolved"),
+        ]
+        return [[main, cls, parse], edges]
+
+    def test_a_dart_caller_takes_no_class_hint(self) -> None:
+        symbols, edges = self._dart_case("dart")
+        assert link_method_call_recovery(_ctx(symbols, edges)).edges == []
+
+    def test_the_same_shape_in_another_language_still_recovers(self) -> None:
+        symbols, edges = self._dart_case("kotlin")
+        result = link_method_call_recovery(_ctx(symbols, edges))
+        assert [e.dst for e in result.edges] == [symbols[2].id]
+
+    def test_the_named_set(self) -> None:
+        from hypergumbo_core.linkers.method_call_recovery import (
+            _LANGUAGES_OUT_OF_RECOVERY,
+        )
+        assert _LANGUAGES_OUT_OF_RECOVERY == frozenset({"dart"})

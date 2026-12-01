@@ -40,6 +40,11 @@ A single post-analysis pass, language-agnostic. For each caller N:
   3y. Refuse when the producer stamped ``meta.receiver == "field_chain"``: the
      receiver is a member chain (``v.p.m()``), so a class the caller
      instantiates is not it (WI-sulas).
+  3v. Refuse a call of a language in ``_LANGUAGES_OUT_OF_RECOVERY`` (read from
+     the stub's language slot): its analyzer stamps ``receiver_type_hint``
+     wherever the language's own evidence types the receiver, so an unstamped
+     call is a value it cannot type or a bare call, and a class the caller
+     constructs is a guess about it.
   3w. Refuse when the producer stamped ``meta.super_receiver``: the call is
      written on the caller's parent (``super.m()``), which a class the caller
      constructs is not.
@@ -244,6 +249,16 @@ def _declares_non_callable_value(member: "Symbol") -> bool:
     return bool(bases) and bases <= _NON_CALLABLE_VALUE_TYPES
 
 
+#: Languages whose calls take no class hint (step 3v). Dart: its adapter
+#: (ADR-0064) reports each receiver Dart's own evidence types; on dart-lang/pub
+#: the class hint then bound 57 calls, 13 of the 15 read wrongly
+#: (``Version.parse`` -> ``LockFile.parse``, a bare ``dir(..)`` -> a method of a
+#: constructed class). Owner ruling, 2026-12-01. The general fact that would
+#: refuse these in every language ("the receiver is a named value") has no
+#: field on the stub yet.
+_LANGUAGES_OUT_OF_RECOVERY = frozenset({"dart"})
+
+
 #: Languages whose member call ``o.m()`` never calls the value of a property
 #: named ``m``. PHP's ``$o->m()`` calls the method ``m`` (or ``__call``);
 #: calling a property's value needs ``($o->m)()``.
@@ -349,6 +364,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
             continue
         already_resolved = resolved_targets[caller_id]
         for name, ucall in unresolved_for_caller:
+            if ucall.dst.split(":", 1)[0] in _LANGUAGES_OUT_OF_RECOVERY:
+                continue
             # A DECLARED RECEIVER TYPE IS EVIDENCE AGAINST A HINT THAT
             # DISAGREES WITH IT, not a detail to ignore (WI-nakut).
             #
