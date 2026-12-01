@@ -584,3 +584,27 @@ end
         assert calls[(7, "common")] == "name"
         # No target, no mark.
         assert calls[(8, "missing")] is None
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, unresolved, never the one registered last (ADR-0064)."""
+        for name, n in (("a.luau", 1), ("b.luau", 2)):
+            make_luau_file(tmp_path, name, f"function helper()\n    return {n}\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    helper()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
+        assert edge.resolved_by is None
+
+    def test_a_tied_qualified_name_is_not_retried_by_its_short_name(
+        self, tmp_path: Path,
+    ) -> None:
+        """``M.make`` two modules declare is a refused tie; the search stops
+        there and does not bind the one plain ``make`` of the run instead."""
+        for name in ("a.luau", "b.luau"):
+            make_luau_file(tmp_path, name, "local M = {}\nfunction M.make()\nend\nreturn M\n")
+        make_luau_file(tmp_path, "c.luau", "function make()\nend\n")
+        make_luau_file(tmp_path, "main.luau", "local function main()\n    M.make()\nend\n")
+        result = analyze_luau(tmp_path)
+        (edge,) = [e for e in result.edges if e.edge_type == "calls"]
+        assert ":unresolved" in edge.dst
