@@ -47,6 +47,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -453,9 +454,10 @@ def test_nothing_is_recorded_when_the_switch_is_off_or_absent(tmp_path) -> None:
 
 
 def test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run(tmp_path) -> None:
-    """``cycle_log.py``: each recorded run brings the cycle log up to date. A
-    collector that fails (exit 3 here) leaves the run's outcome alone, and a
-    tree without the script skips it (every other test in this file)."""
+    """``cycle_log.py``: each recorded run brings the cycle log up to date, in
+    the background. A collector that fails (exit 3 here) leaves the run's
+    outcome alone, and a tree without the script skips it (every other test
+    in this file)."""
     cycles = tmp_path / "cycle.calls"
     stub = _STUB_HELPER.format(calls=cycles, root=tmp_path, rc=3).replace("'", "'\\''")
     (call,) = _record_run(tmp_path, setup=[
@@ -463,6 +465,10 @@ def test_the_cycle_log_collects_after_the_record_and_cannot_fail_the_run(tmp_pat
         f"printf '%s' '{stub}' > \"$TOOLS_ROOT/scripts/cycle-log\"",
         'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
     assert "|run-record|" in call
+    # It runs in the background: the run has ended before it writes.
+    deadline = time.monotonic() + 10
+    while not cycles.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert cycles.read_text().splitlines() == [f"--repo-root|{tmp_path}|collect|--quiet"]
 
 

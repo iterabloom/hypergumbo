@@ -38,6 +38,9 @@ one JSON object per line, appended and never rewritten. Two kinds of row:
 * ``"row": "run"``, one per local test run: when it ended, how its tests
   were chosen, how many ran, its exit, its seconds, its branch.
 
+* ``"row": "item"``, when a tracker item was mentioned in the session
+  transcripts after it was filed: ``cycle_mentions.py``.
+
 THE WINDOW IS TIME, NOT THE BRANCH. A merge's local runs are the runs that
 ended after the previous merge and by this one. The work is one thing at a
 time (AGENTS.md), so the window is the PR's; the auto-pr ledger does not
@@ -509,9 +512,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     log = Path(args.log or os.environ.get("HG_CYCLE_LOG", _NOTEBOOK / "cycle_log.jsonl"))
 
     if args.command == "collect":
+        # Imported here: cycle_mentions imports this module.
+        from hypergumbo_core.cycle_mentions import collect_mentions, items_from_tracker
+
         n = collect(repo=repo, ledger=ledger, runs=runs, log=log)
+        m = collect_mentions(repo=repo, log=log,
+                             load_items=items_from_tracker(_git_dir(repo).parent))
         if not args.quiet:
-            print(f"cycle-log: {n} row(s) appended to {log}")
+            print(f"cycle-log: {n} merge and run row(s), {m} item row(s) appended to {log}")
         return 0
     now = _parse(args.now) or datetime.now(timezone.utc)
     got = report(read_rows_since(log, now - timedelta(days=36)), now=now)

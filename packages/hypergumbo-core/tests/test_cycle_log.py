@@ -327,7 +327,7 @@ def test_the_command_collects_then_reports(world: dict, capsys) -> None:
     args = ["--repo-root", str(world["repo"]), "--ledger", str(world["ledger"]),
             "--runs", str(world["runs"]), "--log", str(world["log"])]
     assert main([*args, "collect"]) == 0
-    assert "7 row(s) appended" in capsys.readouterr().out
+    assert "7 merge and run row(s), 0 item row(s) appended" in capsys.readouterr().out
     assert main([*args, "collect", "--quiet"]) == 0
     assert capsys.readouterr().out == ""
     assert main([*args, "report", "--now", "2026-11-30T13:00:00Z"]) == 0
