@@ -1,0 +1,22 @@
+- op: create  # 9f48
+  at: '2026-12-01T04:46:54Z'  # 9f48
+  by: agent  # 9f48
+  actor: jgstern_agent  # 9f48
+  clock: 1  # 9f48
+  nonce: 9f48  # 9f48
+  data:  # 9f48
+    kind: work_item  # 9f48
+    title: "call-resolution fixture: extend from 17 languages to every call-emitting analyzer, a decoy for every callee, both file orders"  # 9f48
+    status: todo_hard  # 9f48
+    priority: 3  # 9f48
+    parent:  # 9f48
+    tags:  # 9f48
+    - shared_call_resolution  # 9f48
+    - call_matrix  # 9f48
+    - call_graph_plan1  # 9f48
+    isbefore: []  # 9f48
+    duplicate_of: []  # 9f48
+    not_duplicate_of: []  # 9f48
+    pr_ref:  # 9f48
+    description: "Plan step 2, a gate that moves no edge. The call-resolution fixture covers 17 languages. Extend it to every analyzer that emits `calls` edges (72 modules carry a `calls` literal): for every callee a decoy of the same name in another file, in both file layouts (callee read first, decoy read first), each case run through the whole pipeline with reach asserted first (the call edge exists).\n\nWhy: it is the acceptance test for the registry change where no real repository exists (Apex, Circom, Fennel, Gleam, Hack, Haxe, Janet, Luau, Odin, Pony, Solidity, Verilog, V, Matlab, Racket, Scheme, PureScript, Julia, F# have none locally), and it is what catches a wrong bind that an analyzer-only negative cannot (INV-jamul: test_java.py's negatives run the analyzer alone).\n\nAcceptance: every call-emitting analyzer has a row; a row that binds the decoy, or whose bind depends on file order, is red or carries a named item.\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 9f48
+    fields: {}  # 9f48

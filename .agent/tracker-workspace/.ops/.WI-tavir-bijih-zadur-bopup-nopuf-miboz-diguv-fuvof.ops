@@ -1,0 +1,22 @@
+- op: create  # 14de
+  at: '2026-12-01T04:47:00Z'  # 14de
+  by: agent  # 14de
+  actor: jgstern_agent  # 14de
+  clock: 1  # 14de
+  nonce: 14de  # 14de
+  data:  # 14de
+    kind: work_item  # 14de
+    title: "a shrink-only pin, per analyzer file, of sites that bind a call by repo-wide name (wired as a test)"  # 14de
+    status: todo_hard  # 14de
+    priority: 3  # 14de
+    parent:  # 14de
+    tags:  # 14de
+    - shared_call_resolution  # 14de
+    - dev_tooling  # 14de
+    - call_graph_plan1  # 14de
+    isbefore: []  # 14de
+    duplicate_of: []  # 14de
+    not_duplicate_of: []  # 14de
+    pr_ref:  # 14de
+    description: "Plan step 2, a gate that moves no edge. Add a shrink-only pin, per analyzer file, of the sites that bind a call by repo-wide name (a lookup with no file, import or type evidence), on the pattern of `.ci/resolved-by-old-spellings.json` and `tests/test_resolved_by_sites.py::test_live_tree_is_clean`: the count for a file may go down and never up.\n\nWhy: plan steps 3 and 4 remove these sites analyzer by analyzer; without a pin a new analyzer or a refactor can add one unseen.\n\nConstraint (owner, 2026-12-01): wire it as a test, not as a git hook. `.githooks/**` is a governance path and a change there needs its own approval.\n\nAcceptance: the pin exists with today's counts; a new by-name site in any analyzer file turns the test red; the run-time half is WI-pitok.\n\nPlan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md (owner ruled D1-D4 on 2026-12-01; this is PR A, \"stop the guessing\")."  # 14de
+    fields: {}  # 14de

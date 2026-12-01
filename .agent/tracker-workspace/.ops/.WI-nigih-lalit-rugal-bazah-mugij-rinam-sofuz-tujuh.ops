@@ -1,0 +1,21 @@
+- op: create  # 1a78
+  at: '2026-12-01T04:43:23Z'  # 1a78
+  by: agent  # 1a78
+  actor: jgstern_agent  # 1a78
+  clock: 1  # 1a78
+  nonce: 1a78  # 1a78
+  data:  # 1a78
+    kind: work_item  # 1a78
+    title: "dead definitions: MAX_ENTRYPOINT_COUNT alias and four _is_<lang>_tree_sitter_available_legacy stubs (lua, php, kotlin, objc)"  # 1a78
+    status: todo_hard  # 1a78
+    priority: 4  # 1a78
+    parent:  # 1a78
+    tags:  # 1a78
+    - dead_code  # 1a78
+    - archaeology_round3  # 1a78
+    isbefore: []  # 1a78
+    duplicate_of: []  # 1a78
+    not_duplicate_of: []  # 1a78
+    pr_ref:  # 1a78
+    description: "Found by archaeology round 3 (reviewer groups G15, G09, G08). Confirmed by search on dev 9f176cd29 (`grep -rn` over packages, scripts, tests).\n\nDead definitions, each with no importer or caller:\n- packages/hypergumbo-core/src/hypergumbo_core/entrypoints.py:277 `MAX_ENTRYPOINT_COUNT` (alias of BASE_ENTRYPOINT_CAP).\n- `_is_lua_tree_sitter_available_legacy` (lua.py:147), `_is_php_tree_sitter_available_legacy` (php.py:212), `_is_kotlin_tree_sitter_available_legacy` (kotlin.py:358), `_is_objc_tree_sitter_available_legacy` (objc.py:177), all in hypergumbo-lang-mainstream: each is annotated `-> bool`, has the body `pass` (returns None) and carries `# pragma: no cover`.\n\nNot checked: whether an external consumer imports `MAX_ENTRYPOINT_COUNT` (it is a public name of hypergumbo_core).\n\nAcceptance: the five are removed, or each has a reader."  # 1a78
+    fields: {}  # 1a78

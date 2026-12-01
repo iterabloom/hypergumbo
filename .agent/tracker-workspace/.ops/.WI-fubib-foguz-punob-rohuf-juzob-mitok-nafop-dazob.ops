@@ -1,0 +1,22 @@
+- op: create  # 4cad
+  at: '2026-12-01T04:46:13Z'  # 4cad
+  by: agent  # 4cad
+  actor: jgstern_agent  # 4cad
+  clock: 1  # 4cad
+  nonce: 4cad  # 4cad
+  data:  # 4cad
+    kind: work_item  # 4cad
+    title: "sql: no calls edge from a trigger to its function, or from a view, index or function body to a function it uses (gitlab 1,609 trigger sites)"  # 4cad
+    status: todo_hard  # 4cad
+    priority: 2  # 4cad
+    parent:  # 4cad
+    tags:  # 4cad
+    - analyzer_call_edges  # 4cad
+    - call_graph  # 4cad
+    - call_graph_plan1  # 4cad
+    isbefore: []  # 4cad
+    duplicate_of: []  # 4cad
+    not_duplicate_of: []  # 4cad
+    pr_ref:  # 4cad
+    description: "The SQL analyzer emits `function`, `trigger` and `view` symbols and never a `calls` edge: a trigger is not linked to the function it executes, and a function used in a view, an index or another function's body has no caller.\n\nRepro on dev 9f176cd29 (analyze_sql_files called directly): `CREATE FUNCTION audit() ...`, `CREATE TRIGGER t_audit ... EXECUTE FUNCTION audit()`, `CREATE FUNCTION twice(x int) ...`, `CREATE VIEW v AS SELECT twice(id) FROM t`. Observed: symbols function 2, table 1, trigger 1, view 1; edges none.\n\nMeasured on local repositories (trigger sites naming a function; counted, none judged): gitlab 1,609, postgresql 332, postgrest 55. Expression-call counts were a text match and overcount; they are not given here.\n\nExpected: trigger -> function as a `calls` edge; function -> function for a call in a view, index or function body, where the grammar exposes it. Known limits to state, not to solve here: `CREATE PROCEDURE` / `CALL` do not parse (WI-furid); gitlab's db/structure.sql (2.5 MB) parses as one ERROR node (6 triggers found where the text has 1,633), cause not investigated. Size: medium.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # 4cad
+    fields: {}  # 4cad

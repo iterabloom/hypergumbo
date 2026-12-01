@@ -1,0 +1,20 @@
+- op: create  # 781a
+  at: '2026-12-01T04:43:50Z'  # 781a
+  by: agent  # 781a
+  actor: jgstern_agent  # 781a
+  clock: 1  # 781a
+  nonce: 781a  # 781a
+  data:  # 781a
+    kind: work_item  # 781a
+    title: "four small test mismatches: a weak != on an old-scheme id (kotlin), a misnamed test (python), two fixtures that may not match production (entrypoints)"  # 781a
+    status: todo_hard  # 781a
+    priority: 4  # 781a
+    parent:  # 781a
+    tags:  # 781a
+    - archaeology_round3  # 781a
+    isbefore: []  # 781a
+    duplicate_of: []  # 781a
+    not_duplicate_of: []  # 781a
+    pr_ref:  # 781a
+    description: "Found by archaeology round 3 (reviewer groups G08, G04, G15). Confirmed by reading on dev 9f176cd29 unless marked.\n\nSmall test mismatches, none of which hides a known defect:\n1. packages/hypergumbo-lang-mainstream/tests/test_kotlin_type_holes.py:239: `assert by_name[\"plus\"].stable_id != <literal>`, where the literal is an id from an old scheme. It differs whether or not the extension receiver is hashed, so the assertion cannot fail on what its comment says; `test_extension_receiver_is_hashed` pins the property properly.\n2. packages/hypergumbo-lang-mainstream/tests/test_py_annotation_rendering.py:206 `test_holes_are_filled_for_the_hash_only`: the body checks that a call-shaped base class is left out of `base_classes`; the name describes something else. :201 `test_an_annotation_with_no_hole_hashes_as_before` carries history in its name.\n3. packages/hypergumbo-core/tests/test_entrypoints.py ~:4547 and ~:4569 (INV-hosuh): the fixtures put the `main_guard` concept on a `kind=\"module\"` symbol; the reviewer reports the production carrier is the file-kind pseudo-node (NOT verified by the filer). The tests pass because the dedup keys on path.\n4. packages/hypergumbo-core/tests/test_entrypoint_kinds.py:853: the ParsableCommand case is labelled `framework: \"swiftui\"`; the reviewer reports its rows now live in swift-argument-parser.yaml (NOT verified by the filer). Label only.\n\nAcceptance: 1 is removed or replaced by an assertion that can fail; 2 is renamed; 3 and 4 match what production emits, once verified."  # 781a
+    fields: {}  # 781a
