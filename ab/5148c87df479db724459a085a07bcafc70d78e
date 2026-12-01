@@ -1,0 +1,19 @@
+Original commit body from f5c647166442e2fe73236ff4139c85a2a20fa961:
+
+The two-timestamp bar for item rows proved weak: a tracker command and
+its output are two mentions, and 3,621 of 3,771 items passed it. The
+owner's rule (2026-12-01): a row whose first and tenth mention are
+under five minutes apart is left out. A row of fewer than ten uses the
+last mention it holds in place of the tenth, so a burst of two waits
+until a mention comes five minutes or more after the first. The first
+ten mentions are fixed, so an item whose ten fall in one burst never
+gets a row.
+
+Tests: ten mentions in ten seconds get no row, then or after an
+eleventh; a burst of two gets no row at 4 min 58 s after the first and
+one at 5 min 1 s. One older test's fixture had two mentions a minute
+apart; they are now ten minutes apart (that test is about when the
+tracker is asked, not about bursts).
+
+The item rows already in the log were written under the old rule; the
+log is rebuilt from its sources after this merges.
