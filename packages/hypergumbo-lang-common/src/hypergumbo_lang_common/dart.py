@@ -184,6 +184,7 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
 
 from hypergumbo_core.symbol_indexes import SymbolByName
@@ -1657,6 +1658,31 @@ def _dart_chain(
     return node, selectors[::-1]
 
 
+class _DartSpan(NamedTuple):
+    """A function's span, from its signature to the end of its body (the
+    grammar writes them as siblings, so no one node holds both)."""
+
+    start_byte: int
+    end_byte: int
+    parent: None = None
+
+
+def _dart_function_span(node: "tree_sitter.Node") -> Optional[_DartSpan]:
+    """The span of the function ``node`` begins (a signature, a closure),
+    or None when ``node`` begins none."""
+    if node.type == "function_expression":
+        return _DartSpan(node.start_byte, node.end_byte)
+    if node.type not in ("method_signature", "function_signature", "getter_signature",
+                         "setter_signature", *_DART_CONSTRUCTOR_NODES) or (
+            node.parent is not None and node.parent.type == "method_signature"):
+        return None
+    after = node.next_sibling
+    if after is not None and after.type == "function_body":
+        return _DartSpan(node.start_byte, after.end_byte)
+    holder = node.parent if node.parent is not None and node.parent.type == "declaration" else node
+    return _DartSpan(node.start_byte, holder.end_byte)
+
+
 @dataclass(frozen=True)
 class _DartMember:
     """A member a type declares: a ``method`` (``node``: where its symbol
@@ -1720,7 +1746,10 @@ class _DartCalls:
     :meth:`read`, which binds it (the rule above) or reports it.
 
     ``facts``: the run's first-pass record; ``symbols``: every symbol of the
-    file. ``var_types``: a local's or a parameter's written type, by name."""
+    file. ``var_types``: a local's or a parameter's written type, by name,
+    each closing with the function that binds it (``ScopedVarTypes``,
+    WI-donoz: one dict per file typed a function's untyped local with the
+    type another function had given a local or a parameter of that name)."""
 
     def __init__(
         self, source: bytes, rel: str, symbols: list[Symbol],
@@ -1736,7 +1765,7 @@ class _DartCalls:
         directives = facts.directives.get(facts.library_of(rel), [])
         self.uris = _dart_import_uris(directives)
         self.prefixes = {d.prefix for d in directives if d.kind == "import" and d.prefix}
-        self.var_types: dict[str, str] = {}
+        self.var_types = ScopedVarTypes()
         self.edges: list[Edge] = []
         self.stubs: list[_DartStub] = []
         self.types: dict[tuple[int, int], dict[str, _DartMember]] = {}
@@ -1970,7 +1999,12 @@ class _DartCalls:
 
     def read(self, node: "tree_sitter.Node") -> None:
         """One node of the walk: a call selector, a cascade call or a
-        construction is read; a declaration types its name."""
+        construction is read; a declaration types its name; a function
+        opens the scope its parameters and locals close with."""
+        self.var_types.close_scopes_before(node)
+        scope = _dart_function_span(node)
+        if scope is not None:
+            self.var_types.open_scope(scope)
         arguments = find_child_by_type(node, "argument_part") if node.type == "selector" else None
         if arguments is not None:
             head, selectors = _dart_chain(node)
@@ -1996,9 +2030,10 @@ class _DartCalls:
                 self.var_types[node_text(loop, self.source)] = written
 
     def declare(self, node: "tree_sitter.Node") -> None:
-        """``T x = ..`` types ``x`` as ``T``; ``var x = new T(..)`` as ``T``;
-        ``var x = f(..)`` as ``f``'s declared return type when ``f`` is a
-        function of the library."""
+        """``T x = ..`` types ``x`` as ``T``; ``var x = new T(..)`` or
+        ``T(..)`` as ``T``; ``var x = f(..)`` as ``f``'s declared return
+        type when ``f`` is a local function or a function of the library;
+        ``var x = r.m(..)`` as ``m``'s when the class of ``r`` declares it."""
         ident = find_child_by_type(node, "identifier")
         if ident is None:  # pragma: no cover - the grammar names every definition
             return
@@ -2008,7 +2043,9 @@ class _DartCalls:
             written = self.constructed_type(after[0])
         elif written is None and len(after) >= 2 and after[0].type == "identifier" and _dart_is_call(after[1]):
             _, written = self.receiver(after[0], after[1:2])
-            decls = self.library_decls(node_text(after[0], self.source))
+            callee = node_text(after[0], self.source)
+            local = self.local(callee, after[0])
+            decls = [local] if local is not None else self.library_decls(callee)
             if written is None and len(decls) == 1 and decls[0].kind == "function" and decls[0].symbol is not None:
                 written = _dart_returned_type(decls[0].symbol)
         elif written is None and len(after) >= 3 and after[0].type == "identifier" and _dart_is_call(after[2]):

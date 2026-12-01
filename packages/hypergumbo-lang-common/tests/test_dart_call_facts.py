@@ -241,6 +241,9 @@ def test_a_method_call_reports_the_receiver_s_written_type(tmp_path: Path) -> No
             "    built.save();\n"
             "    var made = factory();\n"
             "    made.save();\n"
+            "    Db localFactory() => Db();\n"
+            "    var byLocal = localFactory();\n"
+            "    byLocal.save();\n"
             "    var nav = param.make();\n"
             "    nav.save();\n"
             "    field.save();\n"
@@ -260,7 +263,7 @@ def test_a_method_call_reports_the_receiver_s_written_type(tmp_path: Path) -> No
         ),
     }, "Holder.run")
     hints = [s[2].get("receiver_type_hint") for s in _stubs(edges) if s[1] == "save"]
-    assert hints == ["Db", "p.Db", "Db", "Db", "Db", "Db", "Db", "Db", "Db", "Db", None,
+    assert hints == ["Db", "p.Db", "Db", "Db", "Db", "Db", "Db", "Db", "Db", "Db", "Db", None,
                      "Db", "Db", "Db", None, None, None]
     assert all(s[2]["call_construct"] == "method" for s in _stubs(edges))
 
@@ -413,6 +416,32 @@ def test_every_file_hands_over_a_table_and_a_part_has_its_library_s(tmp_path: Pa
         "lib/util.dart", "lib/p.dart", "lib/gone.dart")
     assert scopes["lib/p.dart"].wildcard_modules == ("lib/util.dart", "lib/gone.dart", "lib/main.dart")
     assert scopes["lib/util.dart"].wildcard_modules == ()
+
+
+# --- a variable's type closes with its function (WI-donoz) ------------------------------
+
+
+@pytest.mark.parametrize("first", ["typed", "untyped"])
+def test_a_local_s_or_a_parameter_s_type_is_its_function_s(tmp_path: Path, first: str) -> None:
+    functions = {
+        "typed": "void typed(Db db) {\n  var local = new Db();\n  db.save();\n  local.save();\n}\n",
+        "untyped": "void untyped() {\n  var db = make();\n  var local = make();\n  db.save();\n  local.save();\n}\n",
+    }
+    order = [first, *(f for f in functions if f != first)]
+    result = analyze_dart(_write(tmp_path, {"lib/main.dart": (
+        "class Db {\n  int save() => 1;\n}\ndynamic make() => null;\n"
+        "class Holder {\n  Db field = Db();\n  void m(Db held) {\n"
+        "    void inner() { held.save(); }\n    [1].forEach((x) { held.save(); });\n  }\n}\n"
+        + "".join(functions[f] for f in order)
+    )}))
+    hints: dict[str, list[Any]] = {}
+    by_id = {s.id: s.name for s in result.symbols}
+    for e in sorted(result.edges, key=lambda e: e.line):
+        if e.edge_type == "calls" and not e.is_resolved and e.meta["callee_name"] == "save":
+            hints.setdefault(by_id[e.src], []).append(e.meta.get("receiver_type_hint"))
+    # A closure and a local function see the parameters of the function around them.
+    assert hints == {"typed": ["Db", "Db"], "untyped": [None, None],
+                     "Holder.inner": ["Db"], "Holder.m": ["Db"]}
 
 
 # --- a construction written as a call (WI-sujon) ------------------------------------------
