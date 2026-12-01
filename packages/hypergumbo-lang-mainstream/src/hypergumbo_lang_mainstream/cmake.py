@@ -36,12 +36,26 @@ case-insensitive (cmake-commands(7), ``function`` and ``macro``, section
 "Invocation"), so they are looked up lower-cased and the symbol keeps the
 name as written. What a file sees, read from the forms the
 language writes: its own definitions; those of each file it ``include()``s,
-transitively (cmake-commands(7) ``include``: a path, read here from the
-file's directory and each one above it, or a module name, ``<name>.cmake`` in
-a directory of CMAKE_MODULE_PATH as ``set()`` / ``list(APPEND|PREPEND)``
-write it); and everything the files that include it, or
-``add_subdirectory()`` its directory, see (cmake-commands(7)
-``add_subdirectory``: the parent is processed up to that command first). The
+transitively (cmake-commands(7) ``include``: a file, or a module name,
+``<name>.cmake`` in a directory of CMAKE_MODULE_PATH as ``set()`` /
+``list(APPEND|PREPEND)`` write it); and everything the files that include
+it, or ``add_subdirectory()`` its directory, see (cmake-commands(7)
+``add_subdirectory``: the child's CMakeLists.txt "will be processed
+immediately ... before processing in the current input file continues").
+
+Where a written path leads. The ``include`` page gives NO rule for a
+relative file path; the narrowest reading is taken: the current source
+directory, the directory of the CMakeLists.txt being processed, which for an
+included ``.cmake`` file is that of each CMakeLists.txt that includes it
+(through includes). No directory above is tried. A file read under two such
+directories whose paths differ, or under none (included by no
+CMakeLists.txt), gives no target. ``add_subdirectory``'s relative
+``source_dir`` "will be evaluated with respect to the current directory",
+read the same way. ``${CMAKE_CURRENT_LIST_DIR}`` is the file's own
+directory, ``${CMAKE_CURRENT_SOURCE_DIR}`` the current source directory,
+``${CMAKE_SOURCE_DIR}`` / ``${PROJECT_SOURCE_DIR}`` the tree's top (these
+variables' own pages are not among the sources this was checked against);
+any other variable leaves the path unread. The
 order of commands within those files is not read: a call before the include
 that makes its target visible still binds.
 
@@ -130,7 +144,7 @@ from hypergumbo_core.analyze.base import (
     make_module_import_dst, make_symbol_id, make_unresolved_edge, node_text,
     FileAnalysis,
 )
-from hypergumbo_core.analyze.edge_target import external_target, search_path_candidates
+from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.symbol_resolution import MATCH_EXACT, HolderRegistry, NameResolver
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.cyclomatic import compute_cyclomatic_complexity
@@ -550,15 +564,17 @@ def _process_cmake_tree(
                     break
 
 
-#: Variables that name the directory of the file being read (the file's own
-#: directory is used for both; in an included module CMAKE_CURRENT_SOURCE_DIR
-#: is really the includer's directory, which a path joined onto the module's
-#: own directory and the ones above it still finds).
-_DIR_VARIABLES = ("${CMAKE_CURRENT_SOURCE_DIR}", "${CMAKE_CURRENT_LIST_DIR}")
+#: The variable naming the directory of the file being read itself.
+_LIST_DIR_VARIABLE = "${CMAKE_CURRENT_LIST_DIR}"
+#: The variable naming the current source directory: that of the
+#: CMakeLists.txt being processed (an included module's includer's).
+_SOURCE_DIR_VARIABLE = "${CMAKE_CURRENT_SOURCE_DIR}"
 #: Variables that name the top of the source tree.
 _ROOT_VARIABLES = ("${CMAKE_SOURCE_DIR}", "${PROJECT_SOURCE_DIR}")
 #: ``list()`` operations that add directories to a list variable.
 _LIST_ADDS = frozenset({"append", "prepend"})
+#: What a written path is read from (``_written_path``).
+_ROOT, _LIST_DIR, _SOURCE_DIR = "root", "list_dir", "source_dir"
 
 
 @dataclass
@@ -573,33 +589,50 @@ class _CMakeFile:
     includes: list[tuple[str, int]] = field(default_factory=list)
     #: ``add_subdirectory()`` source-directory arguments, with their lines.
     subdirs: list[tuple[str, int]] = field(default_factory=list)
-    #: Repository-relative directories this file adds to CMAKE_MODULE_PATH.
-    module_dirs: list[str] = field(default_factory=list)
+    #: The directories this file adds to CMAKE_MODULE_PATH, as written.
+    module_paths: list[str] = field(default_factory=list)
 
 
-def _written_path(arg: str) -> Optional[tuple[str, bool]]:
-    """``(path, rooted)`` an include / subdirectory / module-path argument names.
+def _written_path(arg: str) -> Optional[tuple[str, str]]:
+    """``(path, base)`` an include / subdirectory / module-path argument names.
 
-    ``rooted`` is True when the path starts at the source tree's top
-    (``${CMAKE_SOURCE_DIR}/x``). ``None`` when a variable or generator
-    expression this pass does not evaluate is left in it.
+    ``base`` says what the path is read from: the source tree's top
+    (``${CMAKE_SOURCE_DIR}/x``), the file's own directory
+    (``${CMAKE_CURRENT_LIST_DIR}/x``), or the current source directory
+    (``${CMAKE_CURRENT_SOURCE_DIR}/x`` and a relative path). ``None`` when a
+    variable or generator expression this pass does not evaluate is left in
+    it.
     """
     text = arg.strip('"')
-    for prefix in _ROOT_VARIABLES:
+    for prefix, base in (*((v, _ROOT) for v in _ROOT_VARIABLES),
+                         (_LIST_DIR_VARIABLE, _LIST_DIR), (_SOURCE_DIR_VARIABLE, _SOURCE_DIR)):
         if text.startswith(prefix):
-            return text[len(prefix):].lstrip("/") or ".", True
-    for prefix in _DIR_VARIABLES:
-        if text.startswith(prefix):
-            text = text[len(prefix):].lstrip("/") or "."
-            break
+            return text[len(prefix):].lstrip("/") or ".", base
     if "${" in text or "$<" in text or "$ENV{" in text:
         return None
-    return text, False
+    return text, _SOURCE_DIR
+
+
+def _resolved_paths(written: str, rel_path: str, source_dirs: set[str]) -> set[str]:
+    """Every repository-relative path ``written`` names in the file at
+    ``rel_path``: one per current source directory the file is read under
+    (``_source_dirs``), one for a rooted or own-directory path, none for a
+    path with a variable left in it."""
+    parsed = _written_path(written)
+    if parsed is None:
+        return set()
+    path, base = parsed
+    if base == _ROOT:
+        bases = {""}
+    elif base == _LIST_DIR:
+        bases = {posixpath.dirname(rel_path)}
+    else:
+        bases = source_dirs
+    return {posixpath.normpath(posixpath.join(b, path)) for b in bases}
 
 
 def _scan_cmake_scope(info: _CMakeFile) -> None:
     """Fill ``info``'s include / add_subdirectory / module-path facts."""
-    here = posixpath.dirname(info.rel_path)
     for node in iter_tree(info.root):
         if node.type != "normal_command":
             continue
@@ -612,55 +645,52 @@ def _scan_cmake_scope(info: _CMakeFile) -> None:
             info.subdirs.append((args[0], line))
         elif cmd in ("set", "list") and args:
             if cmd == "set" and args[0] == "CMAKE_MODULE_PATH":
-                dirs = args[1:]
+                info.module_paths.extend(args[1:])
             elif cmd == "list" and args[0].lower() in _LIST_ADDS and args[1:2] == ["CMAKE_MODULE_PATH"]:
-                dirs = args[2:]
-            else:
-                continue
-            for written in dirs:
-                parsed = _written_path(written)
-                if parsed is not None:
-                    path, rooted = parsed
-                    info.module_dirs.append(
-                        posixpath.normpath(path if rooted else posixpath.join(here, path))
-                    )
+                info.module_paths.extend(args[2:])
+
+
+def _unique_in(paths: set[str], files: set[str]) -> Optional[str]:
+    """The one path, when ``paths`` is one path and the run holds it."""
+    return next(iter(paths)) if len(paths) == 1 and paths <= files else None
 
 
 def _include_target(
     written: str, rel_path: str, files: set[str], module_dirs: set[str],
+    source_dirs: set[str],
 ) -> Optional[str]:
     """The file of the run an ``include(<file|module>)`` reads, else None.
 
     A module name (no ``/``, no ``.cmake``) is ``<name>.cmake`` in a directory
     of CMAKE_MODULE_PATH (cmake-commands(7), ``include``); the order of that
     list is not kept here, so a module two of its directories hold is None.
-    A file name is read relative to the file's directory, then the ones
-    above it, nearest first.
+    The ``include`` page gives no rule for a relative FILE path: it is read
+    from the current source directory (the narrowest reading; no directory
+    above it is tried), and a module read under two directories that give
+    two different paths is None.
     """
     parsed = _written_path(written)
     if parsed is None:
         return None
-    path, rooted = parsed
-    if not rooted and "/" not in path and not path.endswith(".cmake"):
+    path, base = parsed
+    if base == _SOURCE_DIR and "/" not in path and not path.endswith(".cmake"):
         found = {
             posixpath.normpath(posixpath.join(d, f"{path}.cmake")) for d in module_dirs
         } & files
         return found.pop() if len(found) == 1 else None
-    candidates = [path] if rooted else search_path_candidates(rel_path, path)
-    return next(
-        (posixpath.normpath(c) for c in candidates if posixpath.normpath(c) in files), None,
+    return _unique_in(_resolved_paths(written, rel_path, source_dirs), files)
+
+
+def _subdirectory_target(
+    written: str, rel_path: str, files: set[str], source_dirs: set[str],
+) -> Optional[str]:
+    """The ``CMakeLists.txt`` of the run an ``add_subdirectory(<dir>)`` enters,
+    else None. A relative ``source_dir`` "will be evaluated with respect to
+    the current directory" (cmake-commands(7), ``add_subdirectory``)."""
+    dirs = _resolved_paths(written, rel_path, source_dirs)
+    return _unique_in(
+        {posixpath.normpath(posixpath.join(d, "CMakeLists.txt")) for d in dirs}, files,
     )
-
-
-def _subdirectory_target(written: str, rel_path: str, files: set[str]) -> Optional[str]:
-    """The ``CMakeLists.txt`` of the run an ``add_subdirectory(<dir>)`` enters, else None."""
-    parsed = _written_path(written)
-    if parsed is None:
-        return None
-    path, rooted = parsed
-    base = path if rooted else posixpath.join(posixpath.dirname(rel_path), path)
-    target = posixpath.normpath(posixpath.join(base, "CMakeLists.txt"))
-    return target if target in files else None
 
 
 def _closure(start: str, links: dict[str, set[str]]) -> set[str]:
@@ -675,6 +705,23 @@ def _closure(start: str, links: dict[str, set[str]]) -> set[str]:
     return seen
 
 
+def _source_dirs(files: dict[str, _CMakeFile], downs: dict[str, set[str]]) -> dict[str, set[str]]:
+    """The current source directories each file is read under.
+
+    A ``CMakeLists.txt`` is read in its own directory. Any other file is read
+    in the directory of each ``CMakeLists.txt`` that includes it, through
+    includes; a file no ``CMakeLists.txt`` includes has none.
+    """
+    out: dict[str, set[str]] = {rel: set() for rel in files}
+    for rel in files:
+        if posixpath.basename(rel) == "CMakeLists.txt":
+            here = posixpath.dirname(rel)
+            for reached in _closure(rel, downs):
+                if reached == rel or posixpath.basename(reached) != "CMakeLists.txt":
+                    out[reached].add(here)
+    return out
+
+
 def _cmake_scopes(files: dict[str, _CMakeFile]) -> tuple[
     dict[str, set[str]], dict[str, list[tuple[str, int, Optional[str], str]]],
 ]:
@@ -683,38 +730,47 @@ def _cmake_scopes(files: dict[str, _CMakeFile]) -> tuple[
     A file sees (cmake-language(7), cmake-commands(7) ``include``,
     ``add_subdirectory``): its own definitions; those of every file it
     includes, transitively; and everything the files that include it or
-    ``add_subdirectory()`` it see. Module includes read CMAKE_MODULE_PATH,
-    which a file inherits the same way, so the resolution runs to a fixed
-    point. Returns ``(visible, forms)``; ``forms[file]`` lists
-    ``(written, line, target file or None, evidence_type)``.
+    ``add_subdirectory()`` it see. Where an include or a subdirectory
+    leads depends on the directory the file is read under (its includers')
+    and on CMAKE_MODULE_PATH, which a file inherits the same way, so the
+    resolution runs to a fixed point. Returns ``(visible, forms)``;
+    ``forms[file]`` lists ``(written, line, target file or None,
+    evidence_type)``.
     """
     names = set(files)
-    resolved: dict[tuple[str, int], Optional[str]] = {}
+    included: dict[tuple[str, int], Optional[str]] = {}
+    entered: dict[tuple[str, int], Optional[str]] = {}
     upper: dict[str, set[str]] = {}
     downs: dict[str, set[str]] = {}
-    # Each round can only add what a newly read module include brings; the
-    # bound stops a cycle of module includes that keeps changing its mind.
+    # Each round can only add what a newly read include brings; the bound
+    # stops a cycle of includes that keeps changing its mind.
     for _round in range(len(files) + 1):
         downs = {}
         ups: dict[str, set[str]] = {}
-        for rel, info in files.items():
-            for i in range(len(info.includes)):
-                target = resolved.get((rel, i))
-                if target is not None:
-                    downs.setdefault(rel, set()).add(target)
-                    ups.setdefault(target, set()).add(rel)
-            for written, _line in info.subdirs:
-                target = _subdirectory_target(written, rel, names)
-                if target is not None:
-                    ups.setdefault(target, set()).add(rel)
+        for (rel, _i), target in included.items():
+            if target is not None:
+                downs.setdefault(rel, set()).add(target)
+                ups.setdefault(target, set()).add(rel)
+        for (rel, _i), target in entered.items():
+            if target is not None:
+                ups.setdefault(target, set()).add(rel)
         upper = {rel: _closure(rel, ups) for rel in files}
+        source_dirs = _source_dirs(files, downs)
         changed = False
         for rel, info in files.items():
-            module_dirs = {d for u in upper[rel] for d in files[u].module_dirs}
+            module_dirs = {
+                d for u in upper[rel] for written in files[u].module_paths
+                for d in _resolved_paths(written, u, source_dirs[u])
+            }
             for i, (written, _line) in enumerate(info.includes):
-                target = _include_target(written, rel, names, module_dirs)
-                if resolved.get((rel, i)) != target:
-                    resolved[(rel, i)] = target
+                target = _include_target(written, rel, names, module_dirs, source_dirs[rel])
+                if (rel, i) not in included or included[(rel, i)] != target:
+                    included[(rel, i)] = target
+                    changed = True
+            for i, (written, _line) in enumerate(info.subdirs):
+                target = _subdirectory_target(written, rel, names, source_dirs[rel])
+                if (rel, i) not in entered or entered[(rel, i)] != target:
+                    entered[(rel, i)] = target
                     changed = True
         if not changed:
             break
@@ -725,12 +781,12 @@ def _cmake_scopes(files: dict[str, _CMakeFile]) -> tuple[
     for rel, info in files.items():
         out = forms.setdefault(rel, [])
         out.extend(
-            (written, line, resolved.get((rel, i)), "include")
+            (written, line, included.get((rel, i)), "include")
             for i, (written, line) in enumerate(info.includes)
         )
         out.extend(
-            (written, line, _subdirectory_target(written, rel, names), "subdir_include")
-            for written, line in info.subdirs
+            (written, line, entered.get((rel, i)), "subdir_include")
+            for i, (written, line) in enumerate(info.subdirs)
         )
     return visible, forms
 
