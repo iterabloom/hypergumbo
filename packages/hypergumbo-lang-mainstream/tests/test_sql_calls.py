@@ -4,8 +4,8 @@
 
 PostgreSQL resolves a function name in the database's schemas: an
 unqualified name through the search path, a qualified ``app.f`` in schema
-``app`` (PostgreSQL manual, 5.10 "Schemas"; 10.3 "Functions" for the choice
-among overloads by argument types). Every ``.sql`` file of a repository is
+``app`` (PostgreSQL manual, "Schemas", "The Schema Search Path"; "Function
+Type Resolution" for the choice among overloads by argument count and types). Every ``.sql`` file of a repository is
 applied to the one database, so a name the repository declares once is the
 function a call means (``same_module``; ``qualified`` when the call and the
 declaration name the same schema). A name several declarations hold

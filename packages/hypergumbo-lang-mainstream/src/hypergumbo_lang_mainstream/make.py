@@ -30,10 +30,14 @@ defines and variables are known (collect-then-resolve, WI-dijof).
 3. Pass 1, per file: targets, variables, defines and include edges; the
    prerequisites, ``include`` names and the parse are kept for pass 2
 4. Pass 2: each file's SCOPE is itself, what it includes (transitively) and
-   what the makefiles that include it see (GNU make manual, 3.3 "Including
-   Other Makefiles": an included file is read as part of the makefile).
-   A prerequisite is looked up, exact case (names are case-sensitive), among
-   the TARGETS of its scope (not its variables or defines): one is the
+   what the makefiles that include it see (GNU make manual, "Including
+   Other Makefiles": make suspends reading the current makefile and reads
+   the included ones before continuing). A prerequisite is looked up, exact
+   case, among the TARGETS of its scope (not its variables or defines).
+   Exact case for targets is this analyzer's choice: the manual states
+   case-sensitivity for VARIABLE names ("Names of Variables") and says
+   nothing of target-name case (a target is a file name, whose case the
+   file system decides). One target is the
    ``depends_on`` dst at 0.90; several (a target two rules declare, as in
    both branches of an ``ifeq``) are not chosen unless one is in the
    prerequisite's own file; otherwise the dst is a dangling
@@ -42,9 +46,10 @@ defines and variables are known (collect-then-resolve, WI-dijof).
    or a target no file of the scope declares). Another Makefile's target of
    the name is not in scope. ``$``-variable prerequisites are skipped, not
    resolved.
-5. ``$(call name,...)`` (manual, 8.8 "The call Function": it expands the
+5. ``$(call name,...)`` (manual, "The call Function": it expands the
    variable ``name``, a ``define`` or a ``name = ...``) is looked up, exact
-   case, among the defines and variables of the call's scope through a
+   case ("Names of Variables": "Variable names are case-sensitive"), among
+   the defines and variables of the call's scope through a
    ``NameResolver`` over a ``HolderRegistry``: one is a ``calls`` edge
    (``same_file`` for the call's own file's, ``import`` for one an include
    makes visible); several (a ``define`` and a ``name = ...`` of one name in
@@ -52,7 +57,8 @@ defines and variables are known (collect-then-resolve, WI-dijof).
    only files outside the scope declare; a name no file declares (the
    environment's, the command line's) makes no edge, nor does the name of
    a built-in function, which ``call`` always invokes "even if a make
-   variable by that name also exists" (8.8; ``MAKE_BUILTIN_FUNCTIONS``), and a computed name
+   variable by that name also exists" (same section;
+   ``MAKE_BUILTIN_FUNCTIONS``), and a computed name
    (``$(call $(F),x)``) is not read. The caller is each target of the
    enclosing rule (its recipe runs for each), the enclosing ``define``,
    else the file's node (a variable's value, a file-level ``$(eval ...)``).
@@ -437,7 +443,7 @@ def _make_scopes(files: dict[str, _MakeFile]) -> dict[str, set[str]]:
     """The files whose targets and variables each file's rules see.
 
     GNU make reads an included file as part of the makefile that includes it
-    (manual, 3.3 "Including Other Makefiles"), so a Makefile sees what it
+    (manual, "Including Other Makefiles"), so a Makefile sees what it
     includes, transitively, and an included fragment sees everything the
     makefiles that include it see. An include is the file of the run that
     the ``includes`` edge names (``search_path_candidates``); one this run
@@ -675,8 +681,10 @@ class MakeAnalyzer(TreeSitterAnalyzer):
 
         # Pass 2 (WI-dijof, collect-then-resolve): every target, define and
         # variable of the run is known before a prerequisite or a call is
-        # read. Names are exact case (GNU make manual, 6 "How to Use
-        # Variables"); each name keeps every holder (ADR-0064).
+        # read. Names are exact case (variables: GNU make manual, "Names of
+        # Variables"; targets: this analyzer's choice, the manual says
+        # nothing of target-name case); each name keeps every holder
+        # (ADR-0064).
         targets: dict[str, Symbol] = HolderRegistry()
         functions: dict[str, Symbol] = HolderRegistry()
         for sym in symbols:

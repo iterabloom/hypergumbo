@@ -31,9 +31,10 @@ Calls (ADR-0064)
 Every ``.sql`` file of a repository is applied to one database, whose
 schemas hold the functions; an unqualified name is looked up through the
 search path and a qualified ``app.f`` in schema ``app``, with no import
-(PostgreSQL manual, 5.10 "Schemas" and 5.10.4 "The Schema Search Path").
-Unquoted names fold to lower case and a quoted name keeps its case
-(4.1.1 "Identifiers and Key Words": ``FOO``, ``foo`` and ``"foo"`` are one
+(PostgreSQL manual, chapter "Data Definition", section "Schemas" and its
+subsection "The Schema Search Path"; cited by title, as the section numbers
+differ between releases). Unquoted names fold to lower case and a quoted
+name keeps its case ("Identifiers and Key Words": ``FOO``, ``foo`` and ``"foo"`` are one
 name, ``"Foo"`` and ``"FOO"`` two others), so every declaration, call and
 foreign key is keyed by ``_sql_key``. So the database is ONE
 namespace for a name: the name (``app.f`` or ``f``) is looked up
@@ -53,8 +54,12 @@ the caller's own file is bound (``same_file``), else the call is unresolved
 only under another schema (``f()`` against ``app.f``; ``app.g()`` against
 ``g``), or only with other argument counts, is unresolved. A name no file
 declares is a builtin (``count``, ``lower``) or an extension's, and makes
-no edge; a repository function named like a builtin is bound like any other
-(``pg_catalog``, searched first, is not modelled).
+no edge; a repository function named like a builtin is bound like any other.
+``pg_catalog``, which holds the built-in functions, "is implicitly searched
+before searching the path's schemas" unless the path names it ("Schemas",
+subsection "The System Catalog Schema"): this is NOT modelled, so a call a
+built-in of the same name and argument count would take can be bound to the
+repository's function.
 
 A call is an ``invocation`` node the grammar builds; the caller is the
 ``CREATE`` statement holding it (function, view, index, table, trigger),
