@@ -1,0 +1,21 @@
+- op: create  # 69e9
+  at: '2026-12-01T20:05:47Z'  # 69e9
+  by: agent  # 69e9
+  actor: jgstern_agent  # 69e9
+  clock: 1  # 69e9
+  nonce: '69e9'  # 69e9
+  data:  # 69e9
+    kind: work_item  # 69e9
+    title: "tracker clusters: show each unclustered open item's nearest resolved item and its closing note (365 of 553 unclustered open items sit nearest a closed one)"  # 69e9
+    status: todo_hard  # 69e9
+    priority: 3  # 69e9
+    parent:  # 69e9
+    tags:  # 69e9
+    - tracker  # 69e9
+    - triage  # 69e9
+    isbefore: []  # 69e9
+    duplicate_of: []  # 69e9
+    not_duplicate_of: []  # 69e9
+    pr_ref:  # 69e9
+    description: "PURPOSE\nShow, for each open item that joins no cluster, its nearest RESOLVED item and that item's closing note, so the open tail of a mostly-closed family is read next to its closed sibling. Owner agreed, 2026-12-01.\n\nMEASURED (dev 7a37bdae7, 2026-12-01; script and output: ~/hypergumbo_lab_notebook/tracker_singletons_12012026/singletons.py, singletons_output.txt; it wraps the tracker's own clusters.py)\n`tracker clusters --status todo_hard,todo_soft,violated`: 111 clusters over 447 of 1000 items; 553 join none.\n- 510 of the 553 have a mutual top-6 neighbour and fail only the shared>=3 rule; their nearest-neighbour cosine is lower (quartiles 0.21 / 0.25 / 0.31 vs 0.29 / 0.35 / 0.43 for clustered items).\n- Against EVERY non-deleted item (resolved included), the nearest item of 365 of the 553 is resolved: done 282, satisfied 65, wont_do 18 (open: todo_hard 125, todo_soft 47, violated 13, needs_human_review 3). That nearest cosine is higher than the nearest open one (quartiles 0.28 / 0.33 / 0.41).\nSo about two thirds of the unclustered open items are the open remainder of families whose other members are closed, and clustering the open items alone hides it.\n\nWHY IT MATTERS (LIVE.md rules 2 and 3)\nSuch an item is either already fixed by its sibling's fix (done and never closed) or the case the sibling's fix missed (the named instance was the tip of a family). Both are decided by reading it beside the closed sibling and its closing note; neither is decided by the similarity.\n\nEXPECTED\nA `clusters` option (e.g. `--nearest-resolved`) that lists, per open item outside every cluster, its nearest resolved item (id, status, cosine, title) and the last discussion entry of that item (the closing rationale), ranked by cosine; with --json. Same vectors as today (fit on every non-deleted item), so no new similarity. Default output unchanged.\n\nNOT DECIDED HERE\n- Whether the shared-neighbour default (3, tuned in September on 2,059 items) should change: at shared>=2 the open items give 144 clusters over 728 items, largest 18 (mean cosine 0.24); at >=1 a 578-item component forms. Not filed; scoring 2 against 3 needs the declared-link test the module docstring describes.\n- Whether any of the 365 is actually fixed. The view is a reading list, not evidence: closing still needs the item's own repro (closure-evidence discipline)."  # 69e9
+    fields: {}  # 69e9
