@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -99,6 +100,7 @@ class TestRubyFFIGem:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_attach_function_with_explicit_c_name(self, tmp_path: Path) -> None:
         """attach_function with different Ruby and C names uses the C name."""
@@ -373,6 +375,7 @@ class TestRubyCExtension:
         assert edge.edge_type == "calls"
         assert edge.evidence_type == "ast_call_direct" and (edge.meta or {}).get("framework_dispatch") == "ruby_c_extension"
         assert edge.dst == c_func.id
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_rb_define_module_function(self, tmp_path: Path) -> None:
         """rb_define_module_function also creates edges."""

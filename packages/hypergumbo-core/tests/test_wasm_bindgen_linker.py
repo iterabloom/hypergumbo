@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 
 
@@ -318,6 +319,7 @@ class TestLinkWasmBindgen:
         assert edge.confidence == 0.85
         assert edge.evidence_type == "ast_import"
         assert (edge.meta or {}).get("framework_dispatch") == "wasm_bindgen_import"
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_no_rust_exports(self, tmp_path: Path) -> None:
         """Returns empty when no wasm_bindgen exports found."""

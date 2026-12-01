@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol
 from hypergumbo_core.linkers.method_call_recovery import (
     _parse_unresolved_name,
@@ -96,6 +97,7 @@ class TestMethodCallRecovery:
         assert new_edge.evidence_type == "ast_call"
         assert new_edge.meta.get("call_construct") == "method"
         assert new_edge.meta.get("resolution_quality") == "recovery"
+        assert new_edge.resolved_by == resolved_by.CLASS_HINT
 
     def test_no_recovery_when_method_not_in_class(self) -> None:
         """If the unresolved name is not contained in the called class, skip."""

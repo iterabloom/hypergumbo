@@ -118,6 +118,7 @@ class TestLuaFFILinkerFfiC:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == "key_match"
 
     def test_ffi_c_with_multiple_functions(self, tmp_path: Path) -> None:
         """Multiple ffi.C calls should each create a bridge edge."""

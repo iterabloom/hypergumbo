@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.linkers.websocket import (
     find_js_ts_files,
     find_python_files,
@@ -1656,6 +1657,7 @@ class TestWiZolotCrossLanguageBridge:
         )
         assert py_endpoint is not None
         assert edge.dst == py_endpoint.id
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_no_bridge_when_paths_differ(self, tmp_path: Path) -> None:
         """TS at ``/foo`` + Python at ``/bar`` → no bridge edge."""

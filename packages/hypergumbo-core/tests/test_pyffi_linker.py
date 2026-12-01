@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 from hypergumbo_core.linkers.registry import LinkerContext
 
@@ -144,6 +145,7 @@ class TestPyFFILinkerCtypes:
         assert edge.meta is not None
         assert edge.meta.get("data_direction") == "src_to_dst"
         assert edge.meta.get("access_mode") is None
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_links_cdll_variant_names(self, tmp_path: Path) -> None:
         """Handles CDLL, cdll.LoadLibrary, WinDLL, OleDLL, PyDLL."""
@@ -355,6 +357,7 @@ class TestPyFFILinkerPyO3:
         assert edge.dst == rust_func.id
         assert edge.evidence_type == "ast_call_direct"
         assert (edge.meta or {}).get("framework_dispatch") == "pyo3_bridge"
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_pyo3_pyclass_method(self, tmp_path: Path) -> None:
         """Rust #[pymethods] with matching Python call creates edge."""
@@ -1330,6 +1333,7 @@ class TestPyFFIStdlibUnresolvedEdges:
         assert len(result.edges) == 1
         # Should resolve to the repo-local C symbol, not unresolved
         assert result.edges[0].dst == c_func.id
+        assert result.edges[0].resolved_by == resolved_by.KEY_MATCH
 
     def test_stdlib_multiple_calls(self, tmp_path: Path) -> None:
         """Multiple C stdlib calls from dlopen(None) each get an unresolved edge."""

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import AnalysisRun, Edge, Span, Symbol
 
 
@@ -221,6 +222,7 @@ class TestLinkSolidityAbi:
         assert edge.edge_type == "calls"
         assert (edge.meta or {}).get("call_kind") == "abi"
         assert edge.dst == sol_func.id
+        assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_viem_pattern_creates_edge(self, tmp_path: Path) -> None:
         """Creates abi_call edge from viem readContract to Solidity function."""
