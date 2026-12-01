@@ -791,8 +791,8 @@ class TestCircomIncludeTargets:
 
 
 class TestCircomResolutionFallbacks:
-    """A name no include makes visible: the only definition, else the
-    last registered at the ambiguity confidence, else nothing (WI-loviz)."""
+    """A name no include makes visible: the only definition, else a refused
+    tie, an unresolved edge (ADR-0064), else nothing (WI-loviz)."""
 
     def test_unique_ambiguous_and_unknown_names(self, tmp_path: Path) -> None:
         (tmp_path / "lib1").mkdir()
@@ -805,6 +805,7 @@ template U() {
     signal input x;
     component s = Solo();
     component d = Dup();
+    component m = Missing();
     var z = unknown(1);
 }
 """)
@@ -818,16 +819,17 @@ template U() {
             e for e in result.edges
             if e.edge_type == "calls" and e.src == u.id
         ]
-        assert {e.dst for e in calls} <= {solo.id} | dups
         solo_edges = [e for e in calls if e.dst == solo.id]
-        dup_edges = [e for e in calls if e.dst in dups]
-        assert solo_edges and dup_edges
-        # The ambiguous pick is marked as such on the component-declaration
-        # branch (the call_expression branch keeps its fixed 0.85; see
-        # WI-volat for that duplicate edge).
-        assert min(e.confidence for e in dup_edges) < min(
-            e.confidence for e in solo_edges
-        )
+        assert solo_edges
+        assert all(e.resolved_by == "name" for e in solo_edges)
+        # Two Dup, neither here nor included: no pick, an unresolved call
+        # (on both branches; see WI-volat for that duplicate edge).
+        assert not [e for e in calls if e.dst in dups]
+        dup_edges = [e for e in calls if ":Dup:" in e.dst]
+        assert dup_edges
+        assert all(not e.is_resolved and e.resolved_by is None for e in dup_edges)
+        # A name nothing defines: no call edge.
+        assert not [e for e in calls if "unknown" in e.dst or "Missing" in e.dst]
 
 
 class TestCircomResolvedBy:
@@ -888,7 +890,10 @@ component main = Verifier();
         assert marks[("Far", "far.circom")] == "name"
         assert marks[("twice", "far.circom")] == "name"
 
-    def test_pick_among_several_is_name(self, tmp_path: Path) -> None:
+    def test_several_none_visible_is_a_refused_tie(self, tmp_path: Path) -> None:
+        """Two definitions, neither here nor included: nothing chooses, so
+        the call is unresolved, never the one registered last (ADR-0064).
+        This test pinned that pick (marked ``name``) before."""
         for name in ("a.circom", "b.circom"):
             _make_circom_file(tmp_path, name, """\
 pragma circom 2.0.0;
@@ -906,4 +911,25 @@ template T() {
         result = analyze_circom(tmp_path)
         calls = [e for e in result.edges if e.edge_type == "calls"]
         assert len(calls) == 1
-        assert calls[0].resolved_by == "name"
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+        assert calls[0].resolved_by is None
+
+    def test_several_the_includes_reach_is_a_refused_tie(self, tmp_path: Path) -> None:
+        """The include closure is evidence only while it reaches one
+        definition: two included files that both define the name are a tie,
+        not the nearest-first pick."""
+        for name in ("a.circom", "b.circom"):
+            _make_circom_file(tmp_path, name, "pragma circom 2.0.0;\ntemplate Dup() {}\n")
+        _make_circom_file(tmp_path, "main.circom", """\
+pragma circom 2.0.0;
+include "a.circom";
+include "b.circom";
+template T() {
+    component d = Dup();
+}
+""")
+        result = analyze_circom(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert calls
+        assert all(not e.is_resolved and ":Dup:" in e.dst for e in calls)
