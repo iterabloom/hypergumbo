@@ -19,7 +19,10 @@ that name (``members_named``), already narrowed to what its language calls a
 member (Dart leaves out a local function, which it names like a method).
 What the member is (a method to bind, a field or getter whose value is
 called) is the caller's to read from the kinds; an inherited member is the
-inherited-calls linker's walk, not this.
+inherited-calls linker's walk, not this. Where the language dispatches such a
+call on the object at run time (Dart reads an instance member found by the
+lexical lookup as ``this.m()``), the member found here is the STATIC target,
+an approximation: a subclass's override may be what runs.
 """
 from __future__ import annotations
 

@@ -1257,16 +1257,21 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
 # Calls (ADR-0064: an analyzer binds on its language's evidence, reports the rest)
 # ---------------------------------------------------------------------------
 #
-# WHAT A NAME AT A CALL MEANS IN DART (the Dart Language Specification: the
-# chapter "Libraries and Scripts", sections "Imports", "Exports" and "Parts";
-# the sections on lexical lookup, unqualified invocation and instance
-# creation. Cited as known, not re-read: no network here):
+# WHAT A NAME AT A CALL MEANS IN DART (the Dart Language Specification,
+# dartLangSpec.tex: the section "Libraries and Scripts" and its subsections
+# "Imports", "Exports", "Parts"; the subsections "Lexical Lookup",
+# "Unqualified Invocation", "Function Expression Invocation" and "Postfix
+# Expressions"):
 #
 # 1. the innermost declaration around the use: a parameter, a local variable
 #    or a local function of an enclosing block or function (a closure sees the
 #    locals of the function around it);
 # 2. a member DECLARED by the enclosing class, mixin, enum or extension (an
-#    inherited member is not in the lexical scope);
+#    inherited member is not in the lexical scope). A static member is what
+#    the lookup yields; for an INSTANCE member of a class or mixin the lookup
+#    "yields nothing" and the call is ``this.m()``, dispatched on the object
+#    at run time ("Lexical Lookup"), so a subclass's override may be what
+#    runs;
 # 3. a top-level declaration of the caller's LIBRARY: its own file and the
 #    files ``part`` joins to it (``part of`` names the library back);
 # 4. the names the library's imports bring in: every public name of an
@@ -1277,13 +1282,18 @@ def _extract_import_path(node: "tree_sitter.Node", source: bytes) -> Optional[st
 #    ``this.name``: an inherited member.
 #
 # What the analyzer BINDS, on that evidence in hand: a local function (1,
-# ``lexical_scope``), a method the enclosing type declares (2, ``own_type``),
+# ``lexical_scope``), a method the enclosing type declares (2, ``own_type``:
+# for an instance method a STATIC-TARGET APPROXIMATION of the ``this.m()``
+# Dart dispatches, the declaration the enclosing type itself provides),
 # a top-level function of the library (3, ``same_module``), and a
 # construction whose class is the library's (``same_module``) or the one an
 # import names (``import``: the shared layer reads no ``instantiates`` stub of
 # a table of files, so the analyzer follows the import, as the JavaScript
-# analyzer does). Dart 2 writes a construction with or without ``new`` /
-# ``const``: ``C(..)`` is one when ``C`` names a class by the steps above,
+# analyzer does). A construction may be written without ``new`` / ``const``:
+# an invocation whose name denotes a class "is treated as ``new i``" (or
+# ``const i`` in a constant context: "Unqualified Invocation", "Function
+# Expression Invocation", "Postfix Expressions"). ``C(..)`` is one when ``C``
+# names a class by the steps above,
 # ``p.C(..)`` when ``p`` is an import prefix and ``C`` its class, and
 # ``C.named(..)`` when the class ``C`` declares the constructor ``named``
 # (else ``C.m(..)`` is a static method: reported). A name bound to a VALUE (a
@@ -1807,7 +1817,9 @@ class _DartCalls:
     def own(self, node: "tree_sitter.Node", name: str) -> tuple[bool, Optional[Symbol]]:
         """Whether the type around ``node`` declares a member ``name`` (the
         shared rule, ``own_member.own_members``), and its method if it is
-        one."""
+        one. Binding an instance method so is a static-target approximation:
+        Dart reads the call as ``this.m()``, dispatched at run time ("Lexical
+        Lookup")."""
         found = own_members(node, name, self.index, _DART_ANCHOR_TYPES, self.members_named)
         return bool(found), next((s for s in found if s.kind == "method"), None)
 
@@ -1960,7 +1972,8 @@ class _DartCalls:
     def constructs(self, name: str, decls: list[_TopLevel]) -> bool:
         """A bare ``name(..)`` is a construction: ``name`` is a type of the
         library, or, the library declaring nothing of the name, one its
-        imports name (Dart 2 writes a construction as a call)."""
+        imports name (such an invocation "is treated as ``new i``":
+        "Unqualified Invocation")."""
         return any(d.kind in _DART_TYPE_KINDS for d in decls) or (
             not decls and bool(self.imported_types(name)))
 
