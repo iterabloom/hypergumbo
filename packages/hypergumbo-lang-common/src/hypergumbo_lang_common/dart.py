@@ -2191,7 +2191,7 @@ class _DartCalls:
     ) -> None:
         """A resolved edge, marked with what scoped it."""
         self.edges.append(Edge.create(
-            src=caller, dst=target.id, edge_type="instantiates" if instantiates else "calls",
+            src=caller, dst=target.id, edge_type="calls" if not instantiates else "instantiates",
             line=at.start_point[0] + 1,
             origin=PASS_ID, origin_run_id=self.run_id, evidence_type="ast_call",
             resolution_score=1.0,
