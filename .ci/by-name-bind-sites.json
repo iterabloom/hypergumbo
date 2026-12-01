@@ -90,9 +90,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pony.py": {
       "name_mark": 1
     },
-    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py": {
-      "name_mark": 2
-    },
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/tlaplus.py": {
       "plain_lookup": 1
     },

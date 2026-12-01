@@ -70,7 +70,12 @@ member, each contract's ``is`` list and each state variable's declared type
   type used as a conversion, a file-level event) of this file or another.
   The global registry keys a member as ``Contract.member``, so the file-level
   step cannot reach another contract's member. The registry's suffix match is
-  not used: it would.
+  not used: it would. Another file's name is read through the shared lookup
+  (ADR-0064, ``_ScopeIndex.in_run``): one declaration in the run binds it
+  (``name``); several are chosen among by the file's imports of that name
+  (``import "./a.sol";``, ``import {f} from "./a.sol";``) when they reach
+  exactly one (``import``), else nothing chooses and the call is unresolved,
+  never the declaration registered last.
 - ``this.f()``: the enclosing contract's scope. ``super.f()``: the same scope
   searched from the first base on, so an override that calls ``super`` joins
   the function it overrides and not itself.
@@ -118,10 +123,13 @@ own member derives the mark's 0.95).
 
 Limits. Overloads are not told apart by argument (the last one declared in
 the contract found is bound). Visibility is not checked (a ``private`` base
-member is found). A contract name declared in two files resolves to this
-file's, else to whichever the global registry holds. A modifier invocation
+member is found). A modifier invocation
 and ``revert Error(...)`` emit no edge; ``new C(...)`` emits an unresolved
-one.
+one. A contract name declared in two files and not in this one is chosen by
+the same rule as a file-level name (this file's imports, else unresolved: a
+base contributes nothing, a typed receiver gets no scope); an override's
+parent is the contract its name denotes this way. Imports are read one level
+deep: a name an imported file itself imports is not evidence.
 
 IMPORTED TYPE NAMES (stable-id scheme v19, WI-rafis). A callable's hashed
 signature and a state variable's or struct member's hashed type are written
@@ -150,6 +158,7 @@ Why This Design
 """
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
@@ -319,7 +328,9 @@ class _FileScopes:
     which is what types a receiver such as ``token.transfer(...)``.
     ``first_parameter_types`` maps a function's symbol id to the type of its
     first parameter: for a library function attached with ``using``, that is
-    the receiver type it becomes a member of.
+    the receiver type it becomes a member of. ``imports`` is the file's
+    import directives that make names usable bare (:func:`_solidity_import_scope`):
+    the evidence that chooses among several files declaring one name.
     """
 
     containers: dict[str, Symbol] = field(default_factory=dict)
@@ -327,6 +338,7 @@ class _FileScopes:
     members: dict[str, dict[str, list[Symbol]]] = field(default_factory=dict)
     var_types: dict[str, dict[str, str]] = field(default_factory=dict)
     first_parameter_types: dict[str, str] = field(default_factory=dict)
+    imports: list[tuple[str, Optional[frozenset[str]]]] = field(default_factory=list)
 
 
 def _type_key(type_text: Optional[str]) -> Optional[str]:
@@ -363,18 +375,18 @@ class _ScopeIndex:
     """Contract scopes across files, as seen from one file.
 
     Answers the two questions Solidity name lookup needs: which contract a
-    name denotes here (this file first, then the global registry, exactly as
-    the ``inherits`` edge resolves a base), and in what order a contract and
-    its bases are searched.
+    name denotes here (this file first, then the run through the shared
+    lookup, exactly as the ``inherits`` edge resolves a base), and in what
+    order a contract and its bases are searched.
     """
 
     def __init__(
         self, files: dict[str, _FileScopes], path: str,
-        global_symbols: dict[str, Symbol],
+        resolver: NameResolver,
     ) -> None:
         self._files = files
         self._path = path
-        self._global = global_symbols
+        self._resolver = resolver
         self._linearized: dict[_ContractKey, list[_ContractKey]] = {}
         self.here = self.scopes(path)
 
@@ -382,15 +394,47 @@ class _ScopeIndex:
         """The scope tables of ``path``; empty for a file that was not read."""
         return self._files.get(path) or _FileScopes()
 
+    def in_run(
+        self, name: str, kinds: frozenset[str], from_path: str,
+    ) -> Optional[tuple[Symbol, str]]:
+        """A bare name of the given kinds, read across the run from ``from_path``.
+
+        The shared lookup (``NameResolver.lookup``, ADR-0064) over the run's
+        registry, which keys a contract member as ``Contract.member``, so a
+        bare key is a file-level name or a contract. One declaration binds
+        (``name``). Several are a tie: the file's imports of that name
+        (:func:`_solidity_import_scope`) choose when they reach exactly one
+        (``import``), else the one in ``from_path`` (``same_file``), else
+        nothing does and ``None`` is returned (a refused tie), never the one
+        registered last. The imports are passed only for a tie: they list
+        direct imports, and a name reached through an imported file's own
+        imports is visible too, so as a filter on a single declaration they
+        would refuse it.
+        """
+        def admit(symbol: Symbol) -> bool:
+            return symbol.kind in kinds
+
+        tied = sum(1 for symbol in self._resolver.holders(name) if admit(symbol)) > 1
+        hints = [
+            path for path, names in self.scopes(from_path).imports
+            if names is None or name in names
+        ] if tied else []
+        lookup = self._resolver.lookup(
+            name, allow_suffix=False, path_hints=hints or None,
+            caller_path=from_path, admit=admit,
+        )
+        if lookup.symbol is None:
+            return None
+        return lookup.symbol, lookup.resolved_by
+
     def container_symbol(self, name: str, from_path: Optional[str] = None) -> Optional[Symbol]:
         """The contract / interface / library ``name`` denotes in a file."""
-        local = self.scopes(from_path or self._path).containers.get(name)
+        path = from_path or self._path
+        local = self.scopes(path).containers.get(name)
         if local is not None:
             return local
-        found = self._global.get(name)
-        if found is not None and found.kind in _CONTAINER_KINDS:
-            return found
-        return None
+        found = self.in_run(name, _CONTAINER_KINDS, path)
+        return found[0] if found is not None else None
 
     def container(self, name: str, from_path: Optional[str] = None) -> Optional[_ContractKey]:
         """``container_symbol`` as a key into the scope tables."""
@@ -477,23 +521,22 @@ class _ScopeIndex:
                 return declared
         return None
 
-    def file_level(self, name: str, kinds: frozenset[str]) -> Optional[tuple[Symbol, bool]]:
+    def file_level(self, name: str, kinds: frozenset[str]) -> Optional[tuple[Symbol, str]]:
         """A file-level declaration: this file's, else another file's.
 
-        Returns it with whether it is in this file. The global registry keys
-        a member as ``Contract.member``, so a bare key is a file-level name:
-        a member of another contract cannot be reached from here.
+        Returns it with what scoped the choice (a ``resolved_by`` value):
+        ``same_file`` for this file's, else what :meth:`in_run` reports. The
+        run's registry keys a member as ``Contract.member``, so a bare key is
+        a file-level name: a member of another contract cannot be reached
+        from here.
         """
         for symbol in reversed(self.here.members.get("", {}).get(name, ())):
             if symbol.kind in kinds:
-                return symbol, True
+                return symbol, resolved_by.SAME_FILE
         local = self.here.containers.get(name)
         if local is not None and local.kind in kinds:
-            return local, True
-        found = self._global.get(name)
-        if found is not None and found.kind in kinds:
-            return found, False
-        return None
+            return local, resolved_by.SAME_FILE
+        return self.in_run(name, kinds, self._path)
 
 
 def find_solidity_files(repo_root: Path) -> Iterator[Path]:
@@ -630,7 +673,6 @@ def _get_enclosing_function_solidity(
     node: "tree_sitter.Node",
     source: bytes,
     local_symbols: dict[str, Symbol],
-    global_symbols: dict[str, Symbol],
     symbols_by_span: Optional[SymbolsAt] = None,
 ) -> Optional[Symbol]:
     """Walk up the tree to find the enclosing function/constructor/modifier.
@@ -638,7 +680,9 @@ def _get_enclosing_function_solidity(
     Uses position-based matching (symbols_by_span) when available to correctly
     handle Solidity function overloading. Without it, overloaded functions
     (same name, different parameters) would resolve to the last-registered
-    overload because symbol_by_name can only hold one entry per name.
+    overload because symbol_by_name can only hold one entry per name. The
+    name fallback reads this file's table only: the caller is in this file,
+    and another file's same-named function is not it.
     """
     current = node.parent
     while current is not None:
@@ -655,18 +699,18 @@ def _get_enclosing_function_solidity(
                 name_node = _find_child_by_field(current, "name")
                 if name_node:
                     func_name = node_text(name_node, source)
-                    sym = local_symbols.get(func_name) or global_symbols.get(func_name)
+                    sym = local_symbols.get(func_name)
                     if sym:
                         return sym
             elif current.type == "constructor_definition":  # pragma: no cover - constructor calls rare
-                sym = local_symbols.get("constructor") or global_symbols.get("constructor")
+                sym = local_symbols.get("constructor")
                 if sym:
                     return sym
             elif current.type == "modifier_definition":  # pragma: no cover - modifier calls rare
                 name_node = _find_child_by_field(current, "name")
                 if name_node:
                     mod_name = node_text(name_node, source)
-                    sym = local_symbols.get(mod_name) or global_symbols.get(mod_name)
+                    sym = local_symbols.get(mod_name)
                     if sym:
                         return sym
         current = current.parent
@@ -809,6 +853,45 @@ def _solidity_import_bindings(tree: "tree_sitter.Tree", source: bytes) -> Iterat
                 yield named, f"{module}.{named}"
             elif field_name == "alias":  # after its import_name, or alone (a namespace)
                 yield node_text(child, source), f"{module}.{named}" if named else module
+
+
+def _solidity_import_scope(
+    tree: "tree_sitter.Tree", source: bytes, file_path: str,
+) -> list[tuple[str, Optional[frozenset[str]]]]:
+    """The files a file's imports make names usable bare from, with which names.
+
+    ``import "p";`` brings every name of ``p`` in (``None``: all of them);
+    ``import {A, B as C} from "p";`` brings ``A`` in under its own name (``C``
+    is another name, so it is not listed); ``import "p" as L;`` and
+    ``import * as L from "p";`` bring no name in bare, so they are left out.
+    A relative specifier is resolved against the importing file (``./a.sol``
+    in ``src/x.sol`` is ``src/a.sol``); any other (``@scope/pkg/a.sol``) is
+    kept as written. Each path is matched as a substring of a declaration's
+    path (``NameResolver`` path hints).
+    """
+    scope: list[tuple[str, Optional[frozenset[str]]]] = []
+    for node in tree.root_node.children:
+        if node.type != "import_directive":
+            continue
+        source_node = node.child_by_field_name("source")
+        if source_node is None:  # pragma: no cover - every import names its file
+            continue
+        spec = node_text(source_node, source)[1:-1]
+        path = posixpath.normpath(
+            posixpath.join(posixpath.dirname(file_path), spec) if spec.startswith(".") else spec,
+        )
+        fields = [node.field_name_for_child(i) for i in range(node.child_count)]
+        names: list[str] = []
+        for index, field_name in enumerate(fields):
+            if field_name == "import_name":
+                names.append(node_text(node.children[index], source))
+            elif field_name == "alias" and names:
+                names.pop()  # ``B as C``: the alias follows its import_name
+        if "import_name" in fields:
+            scope.append((path, frozenset(names)))
+        elif "alias" not in fields:
+            scope.append((path, None))
+    return scope
 
 
 #: The nodes a Solidity file declares a type name with.
@@ -1215,6 +1298,7 @@ def _extract_symbols_from_tree(
                     vtype = _solidity_value_type(node, source)
                     add_value_symbol(node, name, "variable", name, vtype, [], True)
 
+    scopes.imports = _solidity_import_scope(tree, source, file_path)
     return scopes
 
 
@@ -1295,10 +1379,11 @@ class _MemberResolver:
                 return _scope_bound(symbol, inherited)
         loose = self._index.file_level(name, _FILE_LEVEL_CALL_KINDS)
         if loose is not None:
-            symbol, same_file = loose
+            symbol, mark = loose
             return _Bound(
-                symbol, "ast_call_direct" if same_file else "ast_call",
-                resolved_by=resolved_by.SAME_FILE if same_file else resolved_by.NAME,
+                symbol,
+                "ast_call_direct" if mark == resolved_by.SAME_FILE else "ast_call",
+                resolved_by=mark,
             )
         return None
 
@@ -1431,7 +1516,7 @@ class _MemberResolver:
             loose = self._index.file_level(member, _FUNCTION_DECLARATION_KINDS)
             if loose is not None:
                 candidates.append(loose[0])
-                _by = resolved_by.SAME_FILE if loose[1] else resolved_by.NAME
+                _by = loose[1]
         if len(candidates) == 1:
             return _Bound(
                 candidates[0], "ast_call", confidence=_RECEIVER_BLIND_CONFIDENCE,
@@ -1465,7 +1550,7 @@ class _MemberResolver:
 
 def _extract_edges_from_tree(
     tree: "tree_sitter.Tree", source: bytes, file_path: str,
-    local_symbols: dict[str, Symbol], global_symbols: dict[str, Symbol],
+    local_symbols: dict[str, Symbol],
     run_id: str, resolver: NameResolver,
     all_local_symbols: Optional[list[Symbol]] = None,
     scopes: Optional[dict[str, _FileScopes]] = None,
@@ -1483,13 +1568,14 @@ def _extract_edges_from_tree(
     emits and base contracts are resolved through it (``_MemberResolver``),
     not through ``local_symbols``: that table keeps one symbol per short name
     for the whole file, so two contracts declaring ``helper`` share one
-    entry. ``resolver`` is not consulted for the same reason one level up:
-    its suffix match answers a bare ``helper`` with any contract's member.
+    entry. ``resolver`` is read only for a bare name across the run
+    (``_ScopeIndex.in_run``), by exact key and never by suffix: its suffix
+    match would answer a bare ``helper`` with any contract's member.
     """
     edges: list[Edge] = []
     import_aliases: dict[str, str] = {}
     file_id = make_file_id("solidity", file_path)
-    index = _ScopeIndex(scopes or {}, file_path, global_symbols)
+    index = _ScopeIndex(scopes or {}, file_path, resolver)
 
     # Build position-based symbol index for overload-safe enclosing function lookup.
     # Maps (start_line, start_col) -> Symbol for functions/constructors/modifiers.
@@ -1579,7 +1665,7 @@ def _extract_edges_from_tree(
         elif node.type == "call_expression":
             func_node = _find_child_by_field(node, "function")
             current_function = _get_enclosing_function_solidity(
-                node, source, local_symbols, global_symbols,
+                node, source, local_symbols,
                 symbols_by_span=symbols_by_span,
             )
             if func_node and current_function:
@@ -1614,7 +1700,7 @@ def _extract_edges_from_tree(
             # emit_statement children: "emit", expression (event name), "(", args, ")"
             event_name_node = find_child_by_type(node, "expression")
             current_function = _get_enclosing_function_solidity(
-                node, source, local_symbols, global_symbols,
+                node, source, local_symbols,
                 symbols_by_span=symbols_by_span,
             )
             if event_name_node and current_function:
@@ -1662,15 +1748,19 @@ def _extract_edges_from_tree(
                 unqualified = sym.name[len(child_contract) + 1:]
                 child_functions[unqualified] = sym
 
-        # Create override edges for matching parent functions
+        # Create override edges for matching parent functions. The parent is
+        # the contract its name denotes from this file (``_ScopeIndex``:
+        # this file's, else the run's by the shared lookup); among its
+        # overloads the last declared, as a call binds.
         for func_name, child_sym in child_functions.items():
             for parent_name in parent_names:
-                parent_qualified = f"{parent_name}.{func_name}"
-                parent_sym = (
-                    local_symbols.get(parent_qualified)
-                    or global_symbols.get(parent_qualified)
+                parent = index.container(parent_name)
+                declared = (
+                    index.declared(parent, func_name, _FUNCTION_DECLARATION_KINDS)
+                    if parent is not None else []
                 )
-                if parent_sym and parent_sym.kind in _FUNCTION_DECLARATION_KINDS:
+                parent_sym = declared[-1] if declared else None
+                if parent_sym is not None:
                     edge = Edge.create(
                         src=child_sym.id,
                         dst=parent_sym.id,
@@ -1761,7 +1851,7 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
         all_local = self._file_symbols.get(rel_path)
         edges, _aliases = _extract_edges_from_tree(
             tree, source, rel_path,
-            local_symbols, global_symbols,
+            local_symbols,
             run.execution_id, resolver,
             all_local_symbols=all_local,
             scopes=self._file_scopes,
