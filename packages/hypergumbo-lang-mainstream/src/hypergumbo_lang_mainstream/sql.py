@@ -31,10 +31,12 @@ Calls (ADR-0064)
 Every ``.sql`` file of a repository is applied to one database, whose
 schemas hold the functions; an unqualified name is looked up through the
 search path and a qualified ``app.f`` in schema ``app``, with no import
-(PostgreSQL manual, 5.10 "Schemas" and 5.10.4 "The Schema Search Path";
-unquoted names fold to lower case, 4.1.1 "Identifiers and Key Words", so
-names are looked up lower-cased, quoted ones too). So the database is ONE
-namespace for a name: the name as written (``app.f`` or ``f``) is looked up
+(PostgreSQL manual, 5.10 "Schemas" and 5.10.4 "The Schema Search Path").
+Unquoted names fold to lower case and a quoted name keeps its case
+(4.1.1 "Identifiers and Key Words": ``FOO``, ``foo`` and ``"foo"`` are one
+name, ``"Foo"`` and ``"FOO"`` two others), so every declaration, call and
+foreign key is keyed by ``_sql_key``. So the database is ONE
+namespace for a name: the name (``app.f`` or ``f``) is looked up
 among the repository's functions (``admit``: functions only, not a table of
 the name) through the base class's ``NameResolver``. One declaration is
 bound (``same_module``; ``qualified`` for a schema-qualified call). Several
@@ -80,6 +82,7 @@ Why This Design
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
@@ -129,6 +132,27 @@ def _make_edge_id(src: str, dst: str, edge_type: str) -> str:
     """Generate deterministic edge ID."""
     content = f"{edge_type}:{src}:{dst}"
     return f"edge:sha256:{hashlib.sha256(content.encode()).hexdigest()[:16]}"
+
+
+#: One part of a dotted name: a quoted identifier (``""`` is a quote inside
+#: it), or an unquoted run.
+_NAME_PART = re.compile(r'"((?:[^"]|"")*)"|([^".]+)')
+
+
+def _sql_key(written: str) -> str:
+    """A name as PostgreSQL compares it: each dotted part folded to lower case
+    unless it is quoted, a quoted part kept exactly, its quotes off
+    (PostgreSQL manual, "Identifiers and Key Words": ``FOO``, ``foo`` and
+    ``"foo"`` are one name, ``"Foo"`` and ``"FOO"`` two others). Every
+    declaration is registered, and every call and foreign key looked up,
+    under this key. A dot inside a quoted part is not told from a schema
+    separator.
+    """
+    return ".".join(
+        m.group(2).strip().lower() if m.group(1) is None else m.group(1).replace('""', '"')
+        for m in _NAME_PART.finditer(written.strip())
+        if m.group(1) is not None or m.group(2).strip()
+    )
 
 
 def _extract_table_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -335,7 +359,7 @@ def _extract_sql_symbols(
                     origin=PASS_ID,
                 )
                 analysis.add_symbol(sym, node)
-                symbol_registry[name.lower()] = sym
+                symbol_registry[_sql_key(name)] = sym
 
         elif node.type == "create_view":
             name = _extract_view_name(node, source)
@@ -361,7 +385,7 @@ def _extract_sql_symbols(
                     origin=PASS_ID,
                 )
                 analysis.add_symbol(sym, node)
-                symbol_registry[name.lower()] = sym
+                symbol_registry[_sql_key(name)] = sym
 
         elif node.type == "create_function":
             name = _extract_function_name(node, source)
@@ -397,7 +421,7 @@ def _extract_sql_symbols(
                     line_span=end_line - start_line + 1,
                 )
                 analysis.add_symbol(sym, node)
-                symbol_registry[name.lower()] = sym
+                symbol_registry[_sql_key(name)] = sym
 
         elif node.type == "create_procedure":  # pragma: no cover
             name = _extract_procedure_name(node, source)  # pragma: no cover
@@ -425,7 +449,7 @@ def _extract_sql_symbols(
                     line_span=end_line - start_line + 1,  # pragma: no cover
                 )  # pragma: no cover
                 analysis.add_symbol(sym, node)  # pragma: no cover
-                symbol_registry[name.lower()] = sym  # pragma: no cover
+                symbol_registry[_sql_key(name)] = sym  # pragma: no cover
 
         elif node.type == "create_trigger":
             name = _extract_trigger_name(node, source)
@@ -451,7 +475,7 @@ def _extract_sql_symbols(
                     origin=PASS_ID,
                 )
                 analysis.add_symbol(sym, node)
-                symbol_registry[name.lower()] = sym
+                symbol_registry[_sql_key(name)] = sym
 
         elif node.type == "create_index":
             name = _extract_index_name(node, source)
@@ -477,7 +501,7 @@ def _extract_sql_symbols(
                     origin=PASS_ID,
                 )
                 analysis.add_symbol(sym, node)
-                symbol_registry[name.lower()] = sym
+                symbol_registry[_sql_key(name)] = sym
 
 
 def _extract_sql_edges(
@@ -508,7 +532,7 @@ def _extract_sql_edges(
                     if col_defs:
                         refs = _find_references_in_columns(col_defs, source)
                         for ref_table in refs:
-                            lookup_result = resolver.lookup(ref_table.lower(), caller_path=_caller_path)
+                            lookup_result = resolver.lookup(_sql_key(ref_table), caller_path=_caller_path)
                             if lookup_result.found and lookup_result.symbol:
                                 dst_id = lookup_result.symbol.id
                                 edge = Edge.create(
@@ -595,9 +619,8 @@ def _extract_sql_calls(
             (*owner.start_point, _CALLER_STATEMENTS[owner.type]),
         )
         src = caller.id if caller is not None else file_id
-        written = node_text(callee, source)
-        key = written.lower()
-        qualifier, _, short = written.rpartition(".")
+        key = _sql_key(node_text(callee, source))
+        qualifier, _, short = key.rpartition(".")
         line = callee.start_point[0] + 1
         found = resolver.lookup(key, allow_suffix=False, caller_path=rel_path, admit=_is_function)
         if found.symbol is not None:
@@ -623,7 +646,7 @@ def _extract_sql_calls(
             # of the repository the search path may or may not reach: an
             # unresolved call. Nowhere: a builtin or an extension's.
             elsewhere = resolver.lookup(
-                short.lower(), allow_suffix=True, caller_path=rel_path, admit=_is_function,
+                short, allow_suffix=True, caller_path=rel_path, admit=_is_function,
             )
             if elsewhere.symbol is None and not elsewhere.candidates:
                 continue
@@ -658,8 +681,8 @@ class SqlAnalyzer(TreeSitterAnalyzer):
     def register_symbol(
         self, symbol: Symbol, global_symbols: dict,
     ) -> None:
-        """Register symbol by lowercase name for case-insensitive SQL matching."""
-        global_symbols[symbol.name.lower()] = symbol
+        """Register symbol under its name as PostgreSQL compares it (``_sql_key``)."""
+        global_symbols[_sql_key(symbol.name)] = symbol
 
     def extract_edges_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
