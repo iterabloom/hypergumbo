@@ -85,7 +85,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "racket": ("unresolved", "right", "unresolved"),
     "robot": ("right", "right", "unresolved"),
     "scheme": ("unresolved", "right", "unresolved"),
-    "starlark": ("order:right/decoy", "order:right/decoy", "picked"),
+    "starlark": ("right", "right", "unresolved"),
     "wgsl": ("n/a", "right", "unresolved"),
 }
 
@@ -112,7 +112,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "racket": ("-", "same_file", "-"),
     "robot": ("import", "same_file", "-"),
     "scheme": ("-", "same_file", "-"),
-    "starlark": ("name", "name", "name"),
+    "starlark": ("import", "same_file", "-"),
     "wgsl": ("-", "same_file", "-"),
 }
 
@@ -122,9 +122,6 @@ THIRD: dict[tuple[str, str], str] = {
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {
-    ("starlark", "import"): "WI-bujih",
-    ("starlark", "own"): "WI-bujih",
-    ("starlark", "bare"): "WI-bujih",
 }
 
 #: Declarations the analyzer gives no symbol: language -> ``{"<name>:<right|decoy>"}``.
