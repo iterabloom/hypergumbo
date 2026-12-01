@@ -39,9 +39,13 @@ the registry's ``union`` names. Every stable id
 hashes the Symbol's kind; a procedure hashed the role word ``proc`` before
 v19 (struct and union already hashed ``struct`` / ``union``, so only their
 node ids moved).
-A plain call resolves its callee by name through the registry, else it gets
-an unresolved edge; a qualified ``module.func(...)`` call always gets an
-unresolved edge named ``module.func``. Calls outside a procedure are dropped.
+A plain call resolves its callee through the shared lookup
+(``NameResolver.lookup``, ADR-0064): one declaration of the name in the run
+binds it (``resolved_by`` ``name``); several bind only the one in the
+caller's own file (``same_file``), else the call is a refused tie. A refused
+tie and a name nothing declares get an unresolved edge; a qualified
+``module.func(...)`` call always gets an unresolved edge named
+``module.func``. Calls outside a procedure are dropped.
 
 The grammar nests the ``call_expression`` of ``obj.method(args)`` inside the
 ``member_expression``; only the member branch emits an edge for it, so the
@@ -54,7 +58,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
-from hypergumbo_core import resolved_by
 from hypergumbo_core.ir import Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -304,7 +307,7 @@ def _find_enclosing_function(
 
 def _extract_edges_recursive(
     node: "tree_sitter.Node", rel_path: str,
-    symbol_registry: dict[str, str], run_id: str, edges: list[Edge],
+    resolver: "NameResolver", run_id: str, edges: list[Edge],
     functions_at: SymbolsAt,
 ) -> None:
     """Extract edges from a syntax tree node."""
@@ -349,19 +352,22 @@ def _extract_edges_recursive(
                     break
 
             if callee_name:
-                # Try to resolve the callee
-                callee_id = symbol_registry.get(callee_name)
-                if callee_id is not None:
+                # The shared lookup: a name several files declare binds
+                # only the caller's own (ADR-0064).
+                lookup = resolver.lookup(
+                    callee_name, allow_suffix=False, caller_path=rel_path,
+                )
+                if lookup.symbol is not None:
                     edge = Edge.create(
                         src=caller_id,
-                        dst=callee_id,
+                        dst=lookup.symbol.id,
                         edge_type="calls",
                         line=node.start_point[0] + 1,
                         origin=PASS_ID,
                         origin_run_id=run_id,
                         evidence_type="ast_call_direct",
                         evidence_lang="odin",
-                        resolved_by=resolved_by.NAME,
+                        resolved_by=lookup.resolved_by,
                     )
                 else:
                     edge = make_unresolved_edge(
@@ -410,7 +416,7 @@ def _extract_edges_recursive(
 
     # Recursively process children
     for child in node.children:
-        _extract_edges_recursive(child, rel_path, symbol_registry, run_id, edges, functions_at)
+        _extract_edges_recursive(child, rel_path, resolver, run_id, edges, functions_at)
 
 
 # ---------------------------------------------------------------------------
@@ -450,17 +456,12 @@ class OdinAnalyzer(TreeSitterAnalyzer):
         """Extract import and call edges from a single Odin file."""
         edges: list[Edge] = []
 
-        # Build symbol registry (name -> id) from global symbols
-        symbol_registry: dict[str, str] = {}
-        for sym_name, sym in global_symbols.items():
-            symbol_registry[sym_name] = sym.id
-
         # Callers by declaration POSITION (:func:`symbols_at`), not a rebuilt id.
         functions_at = symbols_at([
             s for s in self.file_symbols(local_symbols) if s.kind in ("function",)
         ])
         _extract_edges_recursive(
-            tree.root_node, rel_path, symbol_registry, run.execution_id, edges,
+            tree.root_node, rel_path, resolver, run.execution_id, edges,
             functions_at,
         )
         return edges

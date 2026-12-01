@@ -469,3 +469,31 @@ main :: proc() {
         assert len(calls) == 1
         assert "helper" in calls[0].dst
         assert calls[0].resolved_by == "name"
+
+    def test_a_name_two_files_declare_is_unresolved(self, tmp_path: Path) -> None:
+        """Nothing chooses between two declarations: the call is a refused
+        tie, an unresolved edge, never the one registered last (ADR-0064)."""
+        for pkg, n in (("a", 1), ("b", 2)):
+            (tmp_path / pkg).mkdir()
+            (tmp_path / pkg / f"{pkg}.odin").write_text(
+                f"package {pkg}\n\nhelper :: proc() -> int {{\n\treturn {n}\n}}\n",
+            )
+        (tmp_path / "main.odin").write_text("package main\n\nmain :: proc() {\n\thelper()\n}\n")
+        result = analyze_odin(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        assert not calls[0].is_resolved
+        assert ":unresolved" in calls[0].dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "a" / "a.odin").write_text("package a\n\nhelper :: proc() -> int {\n\treturn 1\n}\n")
+        (tmp_path / "main.odin").write_text(
+            "package main\n\nhelper :: proc() -> int {\n\treturn 2\n}\n\nmain :: proc() {\n\thelper()\n}\n",
+        )
+        result = analyze_odin(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        own = next(s for s in result.symbols if s.name == "helper" and s.path == "main.odin")
+        assert calls[0].dst == own.id
+        assert calls[0].resolved_by == "same_file"

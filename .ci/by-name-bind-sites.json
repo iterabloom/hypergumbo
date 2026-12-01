@@ -87,9 +87,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/luau.py": {
       "name_mark": 1
     },
-    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/odin.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/pascal.py": {
       "name_mark": 1
     },
