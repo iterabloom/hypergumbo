@@ -2,10 +2,10 @@
 """The name-resolution fixture: one small program per analyzer that the class fixture does not cover.
 
 This is NOT a test module (the leading underscore keeps pytest from collecting
-it); ``test_name_resolution_matrix.py`` imports it. Run it as a script to print
+it); ``test_name_resolution_matrix_mainstream.py`` imports it. Run it as a script to print
 the measured rows::
 
-    python packages/hypergumbo-lang-mainstream/tests/_name_matrix_fixture.py [language ...]
+    python packages/hypergumbo-lang-mainstream/tests/_name_matrix_fixture_mainstream.py [language ...]
 
 ``_call_matrix_fixture.py`` asks what a receiver's type is, in the 17
 languages that have classes. This one asks the question every call-emitting
@@ -152,8 +152,8 @@ def _side(directory: Path, node: dict[str, Any]) -> str:
     except OSError:
         return "?"
     text = "\n".join(lines[span.get("start_line", 1) - 1: span.get("end_line", 0)])
-    one = bool(re.search(r"(?<![\w.])1(?![\w.])", text))
-    two = bool(re.search(r"(?<![\w.])2(?![\w.])", text))
+    one = bool(re.search(r"(?<![\w.])1(?!\w|\.\d)", text))
+    two = bool(re.search(r"(?<![\w.])2(?!\w|\.\d)", text))
     if one != two:
         return "right" if one else "decoy"
     return "?"
@@ -164,9 +164,9 @@ def _declared(node: dict[str, Any]) -> bool:
 
 
 def callers(behavior_map: dict[str, Any], caller: str) -> set[str]:
-    """Ids of the declared symbols whose name ends in ``caller``."""
+    """Ids of the declared symbols whose name ends in ``caller`` (an arity suffix, ``name/0``, set aside)."""
     return {n["id"] for n in behavior_map["nodes"] if _declared(n) and n.get("kind") != "file"
-            and re.split(r"[.:/#\\]+", n["name"])[-1].lower() == caller}
+            and re.split(r"[.:/#\\]+", re.sub(r"/\d+$", "", n["name"]))[-1].lower() == caller}
 
 
 def arm_cell(behavior_map: dict[str, Any], directory: Path, lang: str, shape: str, caller: str,
@@ -252,7 +252,7 @@ def measure(root: Path, lang: str) -> Measured:
 
 
 def main() -> None:  # pragma: no cover - a printing aid, run by hand
-    """Print the measured rows. ``python _name_matrix_fixture.py [language ...]``."""
+    """Print the measured rows of the languages named on the command line (all of them when none is)."""
     import sys
     shapes = [shape for shape, _, _ in SHAPES]
     print("| language | " + " | ".join(shapes) + " | no symbol for | no caller |")
