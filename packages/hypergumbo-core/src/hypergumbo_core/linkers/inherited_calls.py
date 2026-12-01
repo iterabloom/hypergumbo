@@ -1125,7 +1125,7 @@ def _extract_method_short_name(callee_name: str) -> str:
         [
             "c", "clojure", "cpp", "csharp", "d", "dart", "elixir", "erlang", "go",
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
-            "perl", "php", "python", "r", "ruby", "rust",
+            "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
             "swift",

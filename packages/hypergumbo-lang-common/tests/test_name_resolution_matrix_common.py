@@ -45,6 +45,7 @@ this package's list that have no row here, each with its reason.
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/nix.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/ocaml.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/purescript.py
+# covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/qml.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/r_lang.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/racket.py
 # covers: packages/hypergumbo-lang-common/src/hypergumbo_lang_common/robot.py
@@ -81,6 +82,7 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "nix": ("unresolved", "right", "unresolved"),
     "ocaml": ("right", "right", "unresolved"),
     "purescript": ("unresolved", "right", "unresolved"),
+    "qml": ("unresolved", "right", "unresolved"),
     "r_lang": ("right", "right", "unresolved"),
     "racket": ("unresolved", "right", "unresolved"),
     "robot": ("right", "right", "unresolved"),
@@ -108,6 +110,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "nix": ("-", "same_file", "-"),
     "ocaml": ("import", "lexical_scope", "-"),
     "purescript": ("-", "same_module", "-"),
+    "qml": ("-", "lexical_scope", "-"),
     "r_lang": ("import", "same_file", "-"),
     "racket": ("-", "same_file", "-"),
     "robot": ("import", "same_file", "-"),
