@@ -69,9 +69,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gdscript.py": {
       "plain_lookup": 1
     },
-    "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/gleam.py": {
-      "name_mark": 1
-    },
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/hack.py": {
       "name_mark": 1
     },

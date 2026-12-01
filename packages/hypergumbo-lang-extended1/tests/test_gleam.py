@@ -477,3 +477,47 @@ fn helper() {
         assert len(calls) == 1
         assert "helper" in calls[0].dst
         assert calls[0].resolved_by == "name"
+
+
+class TestGleamNameTie:
+    """A name two modules declare: an unqualified import chooses, else the
+    caller's own module, else nothing does (ADR-0064)."""
+
+    @staticmethod
+    def _run(tmp_path: Path, main: str):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "util.gleam").write_text("pub fn helper() -> Int {\n  1\n}\n")
+        (src / "other.gleam").write_text("pub fn helper() -> Int {\n  2\n}\n")
+        (src / "main.gleam").write_text(main)
+        result = analyze_gleam(tmp_path)
+        calls = [e for e in result.edges if e.edge_type == "calls"]
+        assert len(calls) == 1
+        return result, calls[0]
+
+    def test_an_unqualified_import_names_the_module(self, tmp_path: Path) -> None:
+        result, call = self._run(
+            tmp_path, "import other.{helper}\n\npub fn main() -> Int {\n  helper()\n}\n",
+        )
+        target = next(s for s in result.symbols if s.id == call.dst)
+        assert target.path == "src/other.gleam"
+        assert call.resolved_by == "import"
+
+    def test_with_no_import_of_the_name_the_tie_is_unresolved(self, tmp_path: Path) -> None:
+        """``import util`` makes no name callable bare; a ``type`` import and a
+        renamed one give no hint either."""
+        _, call = self._run(
+            tmp_path,
+            "import util\nimport other.{type T, helper as h}\n\n"
+            "pub fn main() -> Int {\n  helper()\n}\n",
+        )
+        assert not call.is_resolved
+        assert ":unresolved" in call.dst
+
+    def test_the_callers_own_declaration_binds_as_same_file(self, tmp_path: Path) -> None:
+        result, call = self._run(
+            tmp_path, "fn helper() -> Int {\n  3\n}\n\npub fn main() -> Int {\n  helper()\n}\n",
+        )
+        target = next(s for s in result.symbols if s.id == call.dst)
+        assert target.path == "src/main.gleam"
+        assert call.resolved_by == "same_file"
