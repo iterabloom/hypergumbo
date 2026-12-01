@@ -486,3 +486,234 @@ def test_a_configuration_specification_for_all_instances(tmp_path):
 def result_lines(path) -> list[str]:
     """The first word of each line of ``path`` (an instance label where there is one)."""
     return [line.split(":")[0].strip() for line in path.read_text().splitlines()]
+
+
+# --- Functions, procedures and their calls (WI-vikor part 2) ----------------
+#
+# A subprogram BODY is a ``function`` / ``procedure`` symbol. A call binds to
+# what VHDL makes visible at the call (IEEE 1076-2008 §12): a subprogram of a
+# region around it (lexical_scope), one of a package of the design's library
+# a use clause names (import), or one of the package the call names
+# (``p.f`` / ``work.p.f``: qualified). Several, and the argument count not
+# choosing: unresolved.
+
+_P = ("package p is\n  function f(x : integer) return integer;\nend package;\n"
+      "package body p is\n"
+      "  function f(x : integer) return integer is begin return 1; end function;\n"
+      "  function g(x : integer) return integer is begin return f(x); end function;\n"
+      "  procedure pr(x : integer) is begin null; end procedure;\n"
+      "end package body;\n")
+
+
+def _calls(result: AnalysisResult) -> list:
+    return [e for e in result.edges if e.edge_type == "calls"]
+
+
+def _arch(result: AnalysisResult, path: str):
+    return next(s for s in result.symbols if s.kind == "architecture" and s.path == path)
+
+
+def _top(body: str, *, uses: str = "use work.p.all;\n", decls: str = "") -> str:
+    return (f"{uses}entity top is end;\narchitecture rtl of top is\n{decls}"
+            f"  signal s : integer;\nbegin\n{body}end;\n")
+
+
+def test_subprogram_bodies_are_symbols(tmp_path):
+    """The item's repro (``function f`` in top's architecture), a package
+    body's subprograms, nested ones; a specification without a body and an
+    operator are no symbol."""
+    result = _write(tmp_path, {"p.vhd": _P + (
+        "package body q is\n  function \"+\"(a, b : t) return t is begin return a; end function;\n"
+        "  procedure outer is\n    function inner return integer is begin return 0; end;\n"
+        "  begin null; end procedure;\nend package body;\n"),
+        "a.vhd": _CHILD + "entity top is end entity;\narchitecture rtl of top is\n"
+                 "  function f(x : integer) return integer is begin return x; end function;\n"
+                 "begin\n  u1 : entity work.child;\nend architecture;\n"})
+    got = sorted((s.kind, s.name, s.path) for s in result.symbols if s.kind in ("function", "procedure"))
+    assert got == [("function", "f", "a.vhd"), ("function", "f", "p.vhd"), ("function", "g", "p.vhd"),
+                   ("function", "inner", "p.vhd"), ("procedure", "outer", "p.vhd"),
+                   ("procedure", "pr", "p.vhd")]
+
+
+def test_overloads_have_distinct_stable_ids(tmp_path):
+    result = _write(tmp_path, {"p.vhd": (
+        "package body p is\n"
+        "  function f(x : integer) return integer is begin return 1; end function;\n"
+        "  function f(x : bit) return integer is begin return 2; end function;\n"
+        "end package body;\n")})
+    ids = {s.stable_id for s in result.symbols if s.kind == "function"}
+    assert len(ids) == 2
+
+
+def test_a_call_in_the_package_body_binds_lexically(tmp_path):
+    result = _write(tmp_path, {"p.vhd": _P})
+    (edge,) = _calls(result)
+    assert edge.src == _sym(result, "function", "g").id
+    assert edge.dst == _sym(result, "function", "f").id
+    assert edge.resolved_by == "lexical_scope"
+
+
+def test_calls_through_a_use_clause_bind_by_import(tmp_path):
+    """``use work.p.all`` in the context clause: a function call in an
+    expression, a procedure call statement, in a process and concurrent."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= f(1);\n  process begin pr(2); wait; end process;\n  pr(3);\n")})
+    got = sorted((e.dst, e.resolved_by, e.line) for e in _calls(result) if e.src == _arch(result, "top.vhd").id)
+    f, pr = _sym(result, "function", "f").id, _sym(result, "procedure", "pr").id
+    assert got == sorted([(f, "import", 6), (pr, "import", 7), (pr, "import", 8)])
+
+
+def test_an_architecture_sees_its_entitys_use_clauses(tmp_path):
+    """A secondary unit sees its primary unit's context clause (§13.4), in
+    another file too."""
+    result = _write(tmp_path, {
+        "p.vhd": _P,
+        "e.vhd": "use work.p.all;\nentity top is end;\n",
+        "a.vhd": "architecture rtl of top is\n  signal s : integer;\nbegin\n  s <= f(1);\nend;\n",
+    })
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "a.vhd").id]
+    assert edge.dst == _sym(result, "function", "f").id
+    assert edge.resolved_by == "import"
+
+
+def test_a_package_made_visible_then_used_by_its_simple_name(tmp_path):
+    """``use work.p; use p.all;`` (``use work.all`` alone makes no package's
+    items visible)."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= f(1);\n", uses="use work.all;\nuse work.p;\nuse p.all;\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert (edge.dst, edge.resolved_by) == (_sym(result, "function", "f").id, "import")
+
+
+def test_a_use_clause_in_a_declarative_part_and_one_item(tmp_path):
+    """``use work.p.g`` in the architecture makes g visible and f not."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= g(1) + f(2);\n", uses="", decls="  use work.p.g;\n")})
+    got = [(e.dst, e.resolved_by) for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert got == [(_sym(result, "function", "g").id, "import")]
+
+
+def test_a_call_naming_its_package_is_qualified(tmp_path):
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= work.p.f(1) + p.g(2);\n  process begin p.pr(3); wait; end process;\n", uses="")})
+    got = sorted((e.dst, e.resolved_by) for e in _calls(result) if e.src == _arch(result, "top.vhd").id)
+    assert got == sorted([(_sym(result, "function", "f").id, "qualified"),
+                          (_sym(result, "function", "g").id, "qualified"),
+                          (_sym(result, "procedure", "pr").id, "qualified")])
+
+
+@pytest.mark.parametrize("text, qualifier", [
+    ("library mylib;\nuse mylib.p.all;\n", None),
+    ("library mylib;\nuse mylib.p;\n", "p"),
+])
+def test_a_package_of_another_library_is_unresolved(tmp_path, text, qualifier):
+    """Another library's logical name is mapped by tool settings the source
+    does not state: the call stays unresolved, its facts kept."""
+    call = "f(1)" if qualifier is None else "p.f(1)"
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(f"  s <= {call};\n", uses=text)})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert not edge.is_resolved
+    assert edge.meta["callee_name"] == "f"
+    assert edge.meta.get("qualifier") == qualifier
+    assert edge.meta["argument_count"] == 1
+
+
+def test_a_selected_name_that_is_no_package_is_no_call(tmp_path):
+    """``r.f(1)`` is a record field or a protected type's method; ``p.c(1)`` a
+    constant of the package; ``ieee.x.f(1)`` a library's."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= r.f(1) + p.c(1) + ieee.x.f(1) + a.b.c.f(1);\n"
+        "  process begin obj.pr(1); wait; end process;\n", uses="")})
+    assert [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id] == []
+
+
+def test_an_expression_calls_a_function_and_a_statement_a_procedure(tmp_path):
+    """A procedure of the name declared around the call is no candidate for a
+    function call in an expression, and the reverse."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= f(1);\n  process begin g(1); wait; end process;\n",
+        decls="  procedure f(x : integer) is begin null; end procedure;\n"
+              "  function g(x : integer) return integer is begin return 0; end;\n")})
+    got = sorted((e.dst, e.is_resolved) for e in _calls(result) if e.src == _arch(result, "top.vhd").id)
+    assert got == [(_sym(result, "function", "f", "p.vhd").id, True)]
+
+
+@pytest.mark.parametrize("decoy", ["a_", "z_"])
+def test_two_used_packages_declaring_the_name_are_a_tie(tmp_path, decoy):
+    q = _P.replace("package p", "package q").replace("package body;", "package body q;")
+    result = _write(tmp_path, {"m_p.vhd": _P, f"{decoy}q.vhd": q, "top.vhd": _top(
+        "  s <= f(1);\n", uses="use work.p.all;\nuse work.q.all;\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert not edge.is_resolved
+    assert edge.resolved_by is None
+    assert edge.meta["argument_count"] == 1
+
+
+def test_the_argument_count_chooses_among_overloads(tmp_path):
+    two = _P.replace("  procedure pr", "  function f(x, y : integer; z : bit := '0') return integer is "
+                     "begin return 2; end function;\n  procedure pr")
+    result = _write(tmp_path, {"p.vhd": two, "top.vhd": _top("  s <= f(1, 2);\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert edge.dst == next(s.id for s in result.symbols if s.name == "f" and s.span.start_line == 7)
+
+
+def test_a_local_homograph_hides_the_used_one(tmp_path):
+    """Same profile: the directly visible declaration hides the potentially
+    visible one (§12.4); another profile is an overload, which the argument
+    types (not read) choose: unresolved."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= f(1);\n", decls="  function f(x : integer) return integer is begin return 3; end;\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert edge.dst == _sym(result, "function", "f", "top.vhd").id
+    assert edge.resolved_by == "lexical_scope"
+    other = _write(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, {
+        "p.vhd": _P, "top.vhd": _top(
+            "  s <= f(1);\n", decls="  function f(x : bit) return integer is begin return 3; end;\n")})
+    (edge,) = [e for e in _calls(other) if e.src == _arch(other, "top.vhd").id]
+    assert not edge.is_resolved
+
+
+def test_a_name_not_visible(tmp_path):
+    """Nothing visible: a procedure call statement is still a call
+    (unresolved); in an expression ``f(1)`` may be an array element: no edge."""
+    result = _write(tmp_path, {"p.vhd": _P, "top.vhd": _top(
+        "  s <= f(1);\n  process begin pr(1); wait; end process;\n", uses="")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert not edge.is_resolved
+    assert edge.meta["callee_name"] == "pr"
+
+
+def test_a_parameterless_function_called_without_parentheses(tmp_path):
+    """``h`` alone calls a function that takes no argument; a signal, variable
+    or port of the name in the file makes it that object instead."""
+    p = _P.replace("  procedure pr", "  function h return integer is begin return 1; end;\n  procedure pr")
+    result = _write(tmp_path, {"p.vhd": p, "top.vhd": _top("  s <= h + 1;\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert edge.dst == _sym(result, "function", "h").id
+    (tmp_path / "x").mkdir()
+    shadowed = _write(tmp_path / "x", {"p.vhd": p, "top.vhd": _top("  s <= h + f;\n", decls="  signal h : integer;\n")})
+    assert [e for e in _calls(shadowed) if e.src == _arch(shadowed, "top.vhd").id] == []
+
+
+def test_a_name_the_standard_library_defines_and_the_design_redeclares(tmp_path):
+    """The grammar spells ``to_integer`` as a library function; a design's own
+    visible ``to_integer`` is the call's target, and with none there is no edge."""
+    p = _P.replace("  procedure pr", "  function to_integer(x : bit) return integer is begin return 1; end;\n"
+                   "  procedure pr")
+    result = _write(tmp_path, {"p.vhd": p, "top.vhd": _top("  s <= to_integer(b) + rising_edge(c);\n")})
+    (edge,) = [e for e in _calls(result) if e.src == _arch(result, "top.vhd").id]
+    assert edge.dst == _sym(result, "function", "to_integer").id
+
+
+def test_calls_in_nested_regions(tmp_path):
+    """A process's and a subprogram's own subprograms, recursion, and a call
+    from a nested subprogram to its parent's sibling."""
+    result = _write(tmp_path, {"top.vhd": _top(
+        "  process\n    procedure lp is begin null; end procedure;\n  begin\n    lp;\n    wait;\n  end process;\n",
+        uses="", decls=("  function fact(n : integer) return integer is\n"
+                        "    function one return integer is begin return sib(1); end;\n"
+                        "  begin return fact(n - 1) * one; end;\n"
+                        "  function sib(n : integer) return integer is begin return n; end;\n"))})
+    got = sorted((e.src.split(":")[-2], e.dst.split(":")[-2], e.resolved_by) for e in _calls(result))
+    assert got == sorted([("rtl", "lp", "lexical_scope"), ("fact", "fact", "lexical_scope"),
+                          ("fact", "one", "lexical_scope"), ("one", "sib", "lexical_scope")])
