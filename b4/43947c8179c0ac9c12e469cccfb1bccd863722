@@ -1,0 +1,24 @@
+Original commit body from 840d6f153b6d30c39296147a860a0186afc7b677:
+
+Adds a playbook for finding comments and docstrings that tell the history of
+the code and rewriting them as present-tense rules, with no executable line
+changed.
+
+Three files, the three steps AGENTS.md asks of a new playbook:
+- .agent/agent_playbooks_protocols_sops_skills/archaeology-detect-and-distill-playbook.md
+- its entry in AGENTS.md
+- its tuple in PLAYBOOKS in .agent/hooks/_shared/on_transcript_change.py
+
+Plus one changelog line.
+
+Governance: AGENTS.md and the hook file are governance paths. The owner asked
+for this change in session and approved merging it without the governance
+hold.
+
+Checks run locally: the pre-PR script finished DONE (quick tests 236 passed,
+self-selected run 1,021 passed, claims coverage and I/O allowlist clean).
+The four helper listings in the playbook's appendix were each run on the
+tree, and the text in the playbook is byte-identical to the files that were
+run. They are not shipped scripts and have no tests; WI-mahif asks for that.
+
+Addresses WI-mahif (files it; does not close it).
