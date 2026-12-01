@@ -150,6 +150,7 @@ from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, Optional
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    refused_tie,
     LABEL_SEPARATOR,
     AnalysisResult,
     FileAnalysis,
@@ -1572,6 +1573,12 @@ def _extract_edges_from_file(
                                 resolved_by=resolved_by.RECEIVER_TYPE,
                             )
                             edges.append(edge)
+                        elif refused_tie(lookup_result):
+                            edges.append(make_unresolved_edge(
+                                "dart", caller.id, method_name,
+                                node.start_point[0] + 1, PASS_ID, run_id,
+                                receiver_type_hint=class_name,
+                            ))
                     elif not method_name:
                         # Simple function call: func()
                         # AMB-METHOD guard: when 3+ classes define the same
@@ -1625,14 +1632,16 @@ def _extract_edges_from_file(
                                     ),
                                 )
                                 edges.append(edge)
-                        elif defer_unresolved_tie(lookup_result):
-                            # A tie among methods (WI-jomik: no guess) is deferred
-                            # exactly as a weak pick was.
+                        elif refused_tie(lookup_result):
+                            # A tie (WI-jomik, WI-gizon: no guess) is an unresolved
+                            # call; one among methods is deferred to Site-1 as a
+                            # weak pick was, by its enclosing class.
                             edges.append(make_unresolved_edge(
                                 "dart", caller.id, first_ident,
                                 node.start_point[0] + 1, PASS_ID, run_id,
                                 module_hint=path_hint or "external",
-                                enclosing_class=_find_enclosing_class(node, source),
+                                enclosing_class=_find_enclosing_class(node, source)
+                                if defer_unresolved_tie(lookup_result) else None,
                             ))
 
         # Method call in selector (obj.method()) - complex AST pattern

@@ -4,7 +4,7 @@
 import pytest
 from hypergumbo_core.symbol_resolution import (
     SymbolResolver, LookupResult, lookup_symbol,
-    NameResolver, ListNameResolver, lookup_name,
+    NameResolver, ListNameResolver, lookup_name, MATCH_SUFFIX_AMBIGUOUS,
 )
 from hypergumbo_core.ir import Symbol, Span
 
@@ -550,7 +550,8 @@ class TestNameResolverSuffixMatch:
         assert result.match_type == "path_hint"
 
     def test_suffix_key_disambiguation_multiple_key_matches(self) -> None:
-        """When key matching produces multiple matches, return first."""
+        """When key matching leaves several, none is chosen (WI-rovol: the
+        first of several was a guess)."""
         sym1 = make_symbol("Init", "/src/core.cpp", "cpp")
         sym2 = make_symbol("Init", "/src/core.cpp", "cpp")
         sym3 = make_symbol("Init", "/src/core.cpp", "cpp")
@@ -563,9 +564,9 @@ class TestNameResolverSuffixMatch:
 
         # "Core" matches two keys (both Core::Parser and Core::Loader)
         result = resolver.lookup("Init", path_hint="Core")
-        assert result.found is True
-        assert result.symbol in [sym1, sym2]
-        assert result.confidence == NameResolver.CONFIDENCE_PATH_HINT
+        assert result.found is False
+        assert result.match_type == MATCH_SUFFIX_AMBIGUOUS
+        assert result.candidates == [sym1, sym2, sym3]
 
     def test_suffix_match_path_hint_disambiguates(self) -> None:
         """Path hint disambiguates among multiple suffix matches."""

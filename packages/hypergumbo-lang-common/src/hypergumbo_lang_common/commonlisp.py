@@ -76,6 +76,8 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -574,6 +576,11 @@ def _extract_edges_from_file(
                                 resolved_by=lookup_result.resolved_by,
                             )
                             edges.append(edge)
+                        elif refused_tie(lookup_result):
+                            edges.append(make_unresolved_edge(
+                                "commonlisp", caller.id, callee_name,
+                                node.start_point[0] + 1, PASS_ID, run_id,
+                            ))
 
     return edges
 

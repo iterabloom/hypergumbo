@@ -83,6 +83,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Collection, Iterator, Optional
 from hypergumbo_core.ir import Edge, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -1194,6 +1196,11 @@ def _extract_edges_from_tree(
                                 origin_run_id=run_id,
                                 meta={"call_construct": "function"},
                                 resolved_by=lookup_result.resolved_by,
+                            ))
+                        elif refused_tie(lookup_result):
+                            edges.append(make_unresolved_edge(
+                                "julia", current_function.id, callee_name,
+                                node.start_point[0] + 1, PASS_ID, run_id,
                             ))
 
     return edges

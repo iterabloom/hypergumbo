@@ -219,6 +219,8 @@ from typing import (
 )
 
 from hypergumbo_core.analyze.base import (
+    make_unresolved_edge,
+    refused_tie,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -1897,6 +1899,11 @@ def _extract_edges_from_file(
                         resolved_by=_by or lookup_result.resolved_by,
                     )
                     edges.append(edge)
+                elif lookup_result is not None and callee_name and refused_tie(lookup_result):
+                    edges.append(make_unresolved_edge(
+                        "fsharp", caller.id, callee_name,
+                        node.start_point[0] + 1, PASS_ID, run_id,
+                    ))
 
         elif node.type in ("long_identifier_or_op", "dot_expression"):
             # A read of a property (``this.Area``, ``x.Area`` on a typed

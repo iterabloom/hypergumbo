@@ -203,7 +203,7 @@ from ..identity_schemes import (
 from ..axis_meta_keys import write_meta_key
 from ..call_constructs import require_declared as _require_declared_construct
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
-from ..symbol_resolution import NameResolver
+from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
 # ---------------------------------------------------------------------------
@@ -1457,6 +1457,22 @@ def resolved_by_for_bare_call(
         return _OWN_TYPE
     return lookup_resolved_by
 
+
+
+def refused_tie(lookup_result: Any) -> bool:
+    """Did the lookup refuse to choose among declarations of the repository?
+
+    True when it found no symbol and kept two or more candidates: a name
+    several declarations hold, with no import or own-file evidence for one
+    (``symbol_resolution``; WI-gizon). The call is IN the repository, only its
+    target is undecided, so an analyzer emits it as an unresolved edge
+    (``make_unresolved_edge``) rather than dropping it as it drops a name
+    nothing declares: a dropped call reads as no call to every consumer (the
+    dead-code walk among them), an unresolved one does not.
+    """
+    if getattr(lookup_result, "found", True):
+        return False
+    return len(getattr(lookup_result, "candidates", None) or []) >= 2
 
 
 def defer_unresolved_tie(lookup_result: Any) -> bool:
@@ -5845,6 +5861,13 @@ class TreeSitterAnalyzer:
         short names — doing so causes false exact matches when multiple
         types share a method name.
 
+        The registry ``analyze()`` passes is a ``HolderRegistry``: a second
+        symbol written under a name replaces the dict's value but is kept
+        beside the first in ``holders``, and the shared lookup reads every
+        holder, so two declarations of one name are a tie rather than the one
+        registered last (WI-gizon). An override that writes into the dict
+        under any key gets the same.
+
         Override for language-specific indexing (e.g., Go stores lists).
 
         Args:
@@ -6421,8 +6444,11 @@ class TreeSitterAnalyzer:
             file_analyses[source_file] = (analysis, import_aliases, source)
             files_analyzed += 1
 
-        # 4. Build global symbol registry
-        global_symbols: dict[str, Symbol] = {}
+        # 4. Build global symbol registry. A HolderRegistry answers as a plain
+        # dict (the last symbol written under a name) and also keeps every
+        # holder, so the shared lookup sees a name two declarations hold as a
+        # tie rather than the survivor of an overwrite (WI-gizon).
+        global_symbols: dict[str, Symbol] = HolderRegistry()
         for analysis, _, _source in file_analyses.values():
             for symbol in analysis.symbols:
                 self.register_symbol(symbol, global_symbols)
@@ -6475,6 +6501,10 @@ class TreeSitterAnalyzer:
             rel_path = str(source_file.relative_to(repo_root))
 
             self._current_file_symbols = analysis.symbols
+            if isinstance(resolver, NameResolver):
+                # The own-file step of the shared lookup (WI-gizon): every
+                # form a symbol's path takes while analyzers run.
+                resolver.current_file = (str(source_file), rel_path)
             edges = self.extract_edges_from_file(
                 tree, source, source_file, rel_path,
                 analysis.symbol_by_name, global_symbols, run,

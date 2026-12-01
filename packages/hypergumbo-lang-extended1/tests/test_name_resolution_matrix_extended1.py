@@ -65,19 +65,19 @@ ORDER = "order:right/decoy"
 
 #: language -> cells, in the order of ``SHAPES``: import, own, bare.
 MATRIX: dict[str, tuple[str, ...]] = {
-    "ada": (ORDER, ORDER, "picked"),
+    "ada": ("unresolved", "right", "unresolved"),
     "apex": ("right", "right", "unresolved"),
     "asm": ("unresolved", "right", "unresolved"),
     "circom": ("right", "right", "picked"),
-    "d_lang": ("right", "unresolved", "picked"),
+    "d_lang": ("right", "right", "unresolved"),
     "fennel": (ORDER, ORDER, "picked"),
-    "fish": (ORDER, ORDER, "picked"),
-    "gdscript": ("no_edge", ORDER, "picked"),
+    "fish": ("unresolved", "right", "unresolved"),
+    "gdscript": ("no_edge", "right", "unresolved"),
     "gleam": (ORDER, ORDER, "picked"),
     "hack": ("unresolved", "right", "unresolved"),
     "haxe": ("unresolved", "right", "unresolved"),
     "janet": (ORDER, ORDER, "picked"),
-    "llvm_ir": (ORDER, "right", "picked"),
+    "llvm_ir": ("unresolved", "right", "unresolved"),
     "luau": (ORDER, "right", "picked"),
     "nim": ("right", "right", "unresolved"),
     "odin": ("unresolved", ORDER, "picked"),
@@ -87,24 +87,24 @@ MATRIX: dict[str, tuple[str, ...]] = {
     "tcl": ("unresolved", "right", "unresolved"),
     "v_lang": ("unresolved", ORDER, "picked"),
     "verilog": ("right", "right", "no_edge"),
-    "zig": (ORDER, ORDER, "picked"),
+    "zig": ("right", "right", "unresolved"),
 }
 
 #: language -> what scoped the choice behind each cell (``resolved_by``; ``-`` where no edge was resolved).
 MARKS: dict[str, tuple[str, ...]] = {
-    "ada": ("name", "name", "name"),
+    "ada": ("-", "same_file", "-"),
     "apex": ("qualified", "own_type", "-"),
     "asm": ("-", "same_file", "-"),
     "circom": ("import", "same_file", "name"),
-    "d_lang": ("import|name", "-", "name"),
+    "d_lang": ("import", "same_file", "-"),
     "fennel": ("name", "name", "name"),
-    "fish": ("name", "name", "name"),
-    "gdscript": ("-", "name", "name"),
+    "fish": ("-", "same_file", "-"),
+    "gdscript": ("-", "same_file", "-"),
     "gleam": ("name", "name", "name"),
     "hack": ("-", "same_module", "-"),
     "haxe": ("-", "own_type", "-"),
     "janet": ("name", "name", "name"),
-    "llvm_ir": ("name", "same_file", "name"),
+    "llvm_ir": ("-", "same_file", "-"),
     "luau": ("name", "same_file", "name"),
     "nim": ("import", "same_module", "-"),
     "odin": ("-", "name", "name"),
@@ -114,7 +114,7 @@ MARKS: dict[str, tuple[str, ...]] = {
     "tcl": ("-", "same_module", "-"),
     "v_lang": ("-", "name", "name"),
     "verilog": ("import", "lexical_scope", "-"),
-    "zig": ("name", "name", "name"),
+    "zig": ("import", "same_file", "-"),
 }
 
 #: (language, shape) -> the cell with a third holder of the name, where it differs from ``MATRIX``.
@@ -122,27 +122,16 @@ THIRD: dict[tuple[str, str], str] = {}
 
 #: Every guess of ``MATRIX`` and ``THIRD``, with the open item that owns it.
 GUESSES: dict[tuple[str, str], str] = {
-    ("ada", "import"): "WI-giroz",
-    ("ada", "own"): "WI-giroz",
-    ("ada", "bare"): "WI-giroz",
     ("circom", "bare"): "WI-giroz",
-    ("d_lang", "bare"): "WI-giroz",
     ("fennel", "import"): "WI-giroz",
     ("fennel", "own"): "WI-giroz",
     ("fennel", "bare"): "WI-giroz",
-    ("fish", "import"): "WI-giroz",
-    ("fish", "own"): "WI-giroz",
-    ("fish", "bare"): "WI-giroz",
-    ("gdscript", "own"): "WI-giroz",
-    ("gdscript", "bare"): "WI-giroz",
     ("gleam", "import"): "WI-giroz",
     ("gleam", "own"): "WI-giroz",
     ("gleam", "bare"): "WI-giroz",
     ("janet", "import"): "WI-giroz",
     ("janet", "own"): "WI-giroz",
     ("janet", "bare"): "WI-giroz",
-    ("llvm_ir", "import"): "WI-giroz",
-    ("llvm_ir", "bare"): "WI-giroz",
     ("luau", "import"): "WI-giroz",
     ("luau", "bare"): "WI-giroz",
     ("odin", "own"): "WI-giroz",
@@ -151,9 +140,6 @@ GUESSES: dict[tuple[str, str], str] = {
     ("solidity", "bare"): "WI-giroz",
     ("v_lang", "own"): "WI-giroz",
     ("v_lang", "bare"): "WI-giroz",
-    ("zig", "import"): "WI-giroz",
-    ("zig", "own"): "WI-giroz",
-    ("zig", "bare"): "WI-giroz",
 }
 
 #: Declarations the analyzer gives no symbol: language -> ``{"<name>:<right|decoy>"}``.

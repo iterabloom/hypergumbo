@@ -14,6 +14,11 @@ Registry Formats
 2. **NameResolver**: For `dict[str, Symbol]` (most analyzers, e.g. JS/TS, Java, Rust)
    - Keys are simple or qualified names ("foo" or "MyClass.foo")
    - Suffix matching on names: finds `MyClass.doWork` for `doWork`
+   - The analyzer base class hands it a :class:`HolderRegistry`, a dict
+     that also keeps every symbol written under a name (``holders``); a name
+     two declarations hold is then a tie the lookup can see, where a plain
+     dict kept the one written last and the lookup returned it at 1.0
+     (WI-gizon). A plain dict still works and is read as one holder per key.
 
 3. **ListNameResolver**: For `dict[str, list[Symbol]]` (e.g. Go, Java, C#, PHP)
    - Keys are names, values are lists (multiple symbols can share a name)
@@ -67,10 +72,14 @@ Design Rationale
 - **No guessing among candidates** (WI-jomik): a lookup that would have to
   PICK among two or more candidates (``ambiguous`` / ``suffix_ambiguous``) is
   unresolved -- symbol ``None``, candidates kept -- unless exactly one
-  candidate is defined in the caller's own file (``caller_path``), which is
-  returned as ``match_type="caller_file"``. A path hint that matches is still
-  evidence (``path_hint``); with ``soft_hint`` a LONE candidate outside the hint
-  is still returned (see ``ListNameResolver.lookup``). Without in-file or
+  candidate is defined in the caller's own file (``caller_path``, or the file
+  the base class set in ``NameResolver.current_file``), which is returned as
+  ``match_type="caller_file"``. A path hint that matches exactly one
+  candidate is evidence (``path_hint``); one that matches several narrows the
+  set and picks none (WI-rovol). With ``soft_hint`` a LONE candidate outside
+  the hint is still returned (see ``ListNameResolver.lookup``). An analyzer
+  that gets such a tie back emits the call as an unresolved edge
+  (``analyze.base.refused_tie``) rather than dropping it. Without in-file or
   import evidence such a pick binds the wrong target far more often than the
   right one, and sharing the caller's directory is not evidence enough. A
   guess among candidates reads, to every consumer, as a real in-repo call, so
@@ -87,7 +96,7 @@ import math
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Final
+from typing import TYPE_CHECKING, Any, Callable, Final
 
 from . import kept_work, resolved_by
 from .paths import is_test_node
@@ -95,6 +104,10 @@ from .selection.filters import is_test_path
 
 if TYPE_CHECKING:
     from .ir import Symbol
+
+    _SymbolDict = dict[str, Symbol]
+else:
+    _SymbolDict = dict
 
 
 #: ``LookupResult.match_type``: how a lookup found its symbol, or why it did
@@ -171,6 +184,32 @@ def _caller_file_pick(
         return None
     own = [c for c in candidates if c.path == caller_path]
     return own[0] if len(own) == 1 else None
+
+
+def _choose_among(
+    candidates: list[Symbol], hints: list[str] | None, own_paths: set[str],
+    unresolved_match: str, hint_confidence: float, *,
+    narrowed: list[Symbol] | None = None,
+) -> LookupResult:
+    """The one of several candidates the evidence names, else no symbol.
+
+    Evidence in a fixed order: an import hint (a path substring) that matches
+    exactly one candidate; then exactly one candidate in the caller's own file
+    (any of ``own_paths``), among those the hints left. Anything else is a
+    guess and is unresolved, with every candidate kept (ADR-0064).
+    """
+    pool = narrowed or candidates
+    if hints:
+        matched = [c for c in candidates if any(h in c.path for h in hints)]
+        if len(matched) == 1:
+            return LookupResult(symbol=matched[0], confidence=hint_confidence,
+                                match_type=MATCH_PATH_HINT, candidates=candidates)
+        pool = matched or pool
+    own = [c for c in pool if c.path in own_paths]
+    if len(own) == 1:
+        return LookupResult(symbol=own[0], confidence=hint_confidence,
+                            match_type=MATCH_CALLER_FILE, candidates=candidates)
+    return LookupResult(symbol=None, match_type=unresolved_match, candidates=candidates)
 
 
 #: How many registries keep a cached index. One registry per analysis run is
@@ -577,6 +616,58 @@ class SymbolResolver:
         _INDEX_CACHE.pop(id(self.registry), None)
 
 
+class HolderRegistry(_SymbolDict):
+    """A name -> symbol registry that remembers every holder of a name (WI-gizon).
+
+    As a ``dict`` it answers what a plain registry answers, the last symbol
+    written under a name, so code that reads it directly (and the analyzers
+    that override ``register_symbol`` and write into it) works unchanged.
+    Beside that it keeps ``holders``: every distinct symbol written under each
+    name, in order. :class:`NameResolver` reads ``holders`` so that a name two
+    declarations hold is a tie it can see, not the survivor of an overwrite
+    returned at confidence 1.0 (ADR-0064: unresolved beats a guess). Every
+    write path records: item assignment, ``update``, ``setdefault`` and the
+    constructor; deleting or popping a name forgets its holders.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__()
+        self.holders: dict[str, list[Symbol]] = {}
+        self.update(*args, **kwargs)
+
+    def __setitem__(self, name: str, symbol: Symbol) -> None:
+        super().__setitem__(name, symbol)
+        held = self.holders.setdefault(name, [])
+        if not any(h is symbol for h in held):
+            held.append(symbol)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        for name, symbol in dict(*args, **kwargs).items():
+            self[name] = symbol
+
+    def setdefault(self, name: str, default: Symbol) -> Symbol:
+        if name not in self:
+            self[name] = default
+        return self[name]
+
+    def __delitem__(self, name: str) -> None:
+        super().__delitem__(name)
+        self.holders.pop(name, None)
+
+    def pop(self, name: str, *default: Any) -> Any:
+        self.holders.pop(name, None)
+        return super().pop(name, *default)
+
+
+def _holders(registry: dict[str, Symbol], key: str) -> list[Symbol]:
+    """Every symbol a registry holds under ``key``: all of them for a
+    :class:`HolderRegistry`, the one value for a plain dict."""
+    held = getattr(registry, "holders", None)
+    if held is not None and key in held:
+        return list(held[key])
+    return [registry[key]]
+
+
 class NameResolver:
     """Symbol resolver for string-keyed registries (dict[str, Symbol]).
 
@@ -618,6 +709,17 @@ class NameResolver:
         """
         self.registry = registry
         self._suffix_index: dict[str, list[str]] | None = None
+        #: The file whose calls are being resolved, as every form a symbol's
+        #: path may take (absolute, repository-relative). Set by the analyzer
+        #: base class before each file's edge pass; the own-file step reads it
+        #: when a caller passes no ``caller_path``.
+        self.current_file: tuple[str, ...] = ()
+
+    def holders(self, name: str) -> list[Symbol]:
+        """Every symbol the registry holds under exactly ``name`` (empty when
+        none): all of them for a :class:`HolderRegistry`, the one value for a
+        plain dict."""
+        return _holders(self.registry, name) if name in self.registry else []
 
     def lookup(
         self,
@@ -627,6 +729,7 @@ class NameResolver:
         path_hint: str | None = None,
         path_hints: list[str] | None = None,
         caller_path: str | None = None,
+        admit: Callable[[Symbol], bool] | None = None,
     ) -> LookupResult:
         """Look up a symbol by name with optional suffix matching.
 
@@ -650,14 +753,30 @@ class NameResolver:
                 and production-file symbols, production candidates are
                 preferred.  This prevents false positives like
                 ``server.startup()`` resolving to ``LogCleanerTest.startup()``
-                instead of ``Server.startup()``.
+                instead of ``Server.startup()``. Without one, the file the
+                analyzer base class set in ``current_file`` is the caller's.
+            admit: A filter on what the call can reach, as
+                ``ListNameResolver.lookup`` takes: candidates it refuses are
+                not candidates at all, before any other rule (llvm_ir admits
+                a ``define`` before a ``declare``).
 
         Returns:
             LookupResult with the found symbol and match metadata.
         """
+        own_paths = {caller_path} if caller_path else set(self.current_file)
         # Strategy 1: Exact match (O(1))
-        if name in self.registry:
-            exact_sym = self.registry[name]
+        held = self.holders(name)
+        if admit is not None:
+            held = [h for h in held if admit(h)]
+        if held:
+            if len(held) > 1:
+                # Several declarations hold the name: a tie, never the one
+                # registered last (WI-gizon).
+                return _choose_among(
+                    held, path_hints or ([path_hint] if path_hint else None),
+                    own_paths, MATCH_AMBIGUOUS, self.CONFIDENCE_PATH_HINT,
+                )
+            exact_sym = held[0]
             # If caller provided import-scope hints, verify the exact match
             # is in an imported module.  If not, fall through to suffix
             # matching so that ALL candidates are checked.
@@ -682,7 +801,8 @@ class NameResolver:
                 effective_hints = [path_hint]
             result = self._lookup_suffix(
                 name, path_hint=None, path_hints=effective_hints,
-                caller_path=caller_path,
+                caller_path=caller_path or (self.current_file[-1] if self.current_file else None),
+                own_paths=own_paths, admit=admit,
             )
             if result.found or result.candidates:
                 return result
@@ -695,6 +815,8 @@ class NameResolver:
         path_hint: str | None,
         path_hints: list[str] | None = None,
         caller_path: str | None = None,
+        own_paths: set[str] | None = None,
+        admit: Callable[[Symbol], bool] | None = None,
     ) -> LookupResult:
         """Look up symbol using suffix matching.
 
@@ -726,7 +848,12 @@ class NameResolver:
         if not candidates_keys:
             return LookupResult(symbol=None)
 
-        candidates = [self.registry[key] for key in candidates_keys]
+        pairs = [(sym, key) for key in candidates_keys for sym in _holders(self.registry, key)
+                 if admit is None or admit(sym)]
+        if not pairs:
+            return LookupResult(symbol=None)
+        candidates = [sym for sym, _ in pairs]
+        candidates_keys = [key for _, key in pairs]
 
         # Test-path preference: when caller is non-test, prefer non-test candidates
         if (
@@ -748,6 +875,8 @@ class NameResolver:
         # path_hint="Parser" matches key "Parser::Initialize" but not
         # "Packager::Initialize" even when both are in parser.cpp.
         all_hints = path_hints or ([path_hint] if path_hint else None)
+        key_matched: list[Symbol] = []
+        path_matched: list[Symbol] = []
         if all_hints and len(candidates) > 1:
             # Stage 1: filter by file path
             path_matched = [
@@ -773,18 +902,6 @@ class NameResolver:
                     match_type=MATCH_PATH_HINT,
                     candidates=candidates,
                 )
-            # Return first match from either stage
-            first_match = key_matched[0] if key_matched else (
-                path_matched[0] if path_matched else None
-            )
-            if first_match is not None:
-                return LookupResult(
-                    symbol=first_match,
-                    confidence=self.CONFIDENCE_PATH_HINT,
-                    match_type=MATCH_PATH_HINT,
-                    candidates=candidates,
-                )
-
         if len(candidates) == 1:
             return LookupResult(
                 symbol=candidates[0],
@@ -793,20 +910,15 @@ class NameResolver:
                 candidates=candidates,
             )
 
-        # Multiple: no guess among candidates unless exactly one is in the
-        # caller's own file (module docstring).
-        own = _caller_file_pick(candidates, caller_path)
-        if own is not None:
-            return LookupResult(
-                symbol=own,
-                confidence=self.CONFIDENCE_PATH_HINT,
-                match_type=MATCH_CALLER_FILE,
-                candidates=candidates,
-            )
-        return LookupResult(
-            symbol=None,
-            match_type=MATCH_SUFFIX_AMBIGUOUS,
-            candidates=candidates,
+        # Multiple, and no hint named one: the hints narrow the set but pick
+        # nothing (WI-rovol: the first of several under a hint is a guess).
+        # Then no guess unless exactly one is in the caller's own file
+        # (module docstring).
+        return _choose_among(
+            candidates, None, own_paths if own_paths is not None else (
+                {caller_path} if caller_path else set()),
+            MATCH_SUFFIX_AMBIGUOUS, self.CONFIDENCE_PATH_HINT,
+            narrowed=key_matched or path_matched,
         )
 
     # Regex that splits qualified names on any language separator.
