@@ -48,3 +48,10 @@
   clock: 5  # bbc1
   nonce: bbc1  # bbc1
   message: "Dart, probed 2026-11-28 at dev b2a160f7e on every local Dart tree (sherpa-onnx flutter/, dart-api-examples/, flutter-examples/: 116 files, 365 functions and methods): 9 instantiates edges marked name, 3 unresolved calls, 0 resolved calls. The rollout does not move Dart: its guessing routes produce 9 edges and nothing local would measure a refusal; the defect is recall, filed as its own item with the list of dropped shapes (batch5e_11262026/dart.md, sections 5 and 5b). Dart keeps the mark name, as the six fixture-only analyzers do. Maps: ~/hypergumbo_lab_notebook/dart_11282026/probe/."  # bbc1
+- op: discuss  # a1ef
+  at: '2026-12-01T05:36:08Z'  # a1ef
+  by: agent  # a1ef
+  actor: jgstern_agent  # a1ef
+  clock: 6  # a1ef
+  nonce: a1ef  # a1ef
+  message: "Name fixture (plan 1 step 2a, 2026-12-01, code of dev f90f2b812; packages/hypergumbo-lang-common/tests/_name_matrix_fixture_common.py): 23 analyzers of this package have a pinned row; 38 cells are guesses (the bind follows file order, or a bare name is bound with nothing visible) and each names this item. Right in every cell: clojure, elixir, erlang, ocaml, r_lang, robot.\nOne face of mechanism A the two-order arms cannot show: file order is by extension before name in hlsl and scheme. A file's own function loses to a namesake in a file of a later-read extension in BOTH name orders (hlsl: main.hlsl's local_fn loses to other.hlsli's; scheme: main.scm's loses to other.ss / .sld / .sls). Same cause as mechanism A (one declaration per name, last writer wins); no separate item. Repro: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py hlsl scheme.\nPureScript: the import route is filed apart (a call to an imported function is never bound)."  # a1ef

@@ -1,0 +1,22 @@
+- op: create  # 17a9
+  at: '2026-12-01T05:35:11Z'  # 17a9
+  by: agent  # 17a9
+  actor: jgstern_agent  # 17a9
+  clock: 1  # 17a9
+  nonce: 17a9  # 17a9
+  data:  # 17a9
+    kind: work_item  # 17a9
+    title: "hack: use function and a leading-backslash qualified call end on a stand-in"  # 17a9
+    status: todo_hard  # 17a9
+    priority: 3  # 17a9
+    parent:  # 17a9
+    tags:  # 17a9
+    - call_resolution  # 17a9
+    - call_graph  # 17a9
+    - call_matrix  # 17a9
+    isbefore: []  # 17a9
+    duplicate_of: []  # 17a9
+    not_duplicate_of: []  # 17a9
+    pr_ref:  # 17a9
+    description: "WHAT\nTwo ways a Hack call names a function of another namespace end on a stand-in, with one declaration in the run:\n\n  namespace Main;\n  use function Util\\helper;\n  helper();                    // 1. -> stand-in\n  \\Util\\helper();              // 2. -> stand-in\n\nWhat works: use namespace Util; Util\\helper(); binds util.hack's helper (resolved_by qualified).\n\nEXPECTED: both bind Util\\helper.\n\nCAUSE (read in the code)\nhack.py _resolve_call looks up the name as written, then <current namespace>\\<name>. Use declarations are not read, and a leading backslash is not stripped before the lookup (the registry key is Util\\helper).\n\nSIBLING: the PHP item about use function (a function imported with use function binds the last file's namesake) is the same construct in PHP, with the opposite outcome (a guess there, unresolved here).\n\nNOT MEASURED on real code: no Hack tree is on this machine.\n\nCLOSE WHEN both shapes bind the declared function, pinned by tests, and the name fixture's hack import cell reads right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py hack"  # 17a9
+    fields: {}  # 17a9

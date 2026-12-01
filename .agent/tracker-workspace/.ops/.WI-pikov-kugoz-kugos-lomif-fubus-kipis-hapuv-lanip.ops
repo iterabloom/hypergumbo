@@ -1,0 +1,22 @@
+- op: create  # 4a53
+  at: '2026-12-01T05:34:57Z'  # 4a53
+  by: agent  # 4a53
+  actor: jgstern_agent  # 4a53
+  clock: 1  # 4a53
+  nonce: 4a53  # 4a53
+  data:  # 4a53
+    kind: work_item  # 4a53
+    title: "D: a file with any import cannot resolve a bare call to its own function (dub: 556 of 5,744 calls)"  # 4a53
+    status: todo_hard  # 4a53
+    priority: 2  # 4a53
+    parent:  # 4a53
+    tags:  # 4a53
+    - call_resolution  # 4a53
+    - call_graph  # 4a53
+    - call_matrix  # 4a53
+    isbefore: []  # 4a53
+    duplicate_of: []  # 4a53
+    not_duplicate_of: []  # 4a53
+    pr_ref:  # 4a53
+    description: "WHAT\nA D file that has any import line cannot resolve a bare call to a function it declares itself. The call ends on a stand-in.\n\n  module main;\n  import std.stdio;            // any import, in-tree or not\n  private int local_fn() { return 1; }\n  int via_own() { return local_fn(); }      // -> stand-in, is_resolved false\n\nDelete the import line and the same call binds main.d's local_fn (resolved_by name).\n\nEXPECTED: a bare call binds the caller's own file's function first (D's module scope), whatever the file imports.\n\nCAUSE (read in the code)\nd_lang.py _resolve_and_emit_call_edge passes the file's imported modules as path_hints for every bare call. NameResolver.lookup (symbol_resolution.py) returns the exact match only when its path matches one of the hints, and the suffix route applies the same hints. The caller's own file is not among the hints, so the caller's own function is refused.\n\nMEASURED on a real tree (dub/source, one survey, 2026-12-01): 5,744 D calls, 1,394 resolved, 4,350 unresolved. 556 of the unresolved are bare calls to a free function the caller's own file declares (first sites: dub/commandline.d lines 261, 421, 431, 475, 479). 1,755 unresolved calls name something the caller's file declares as any callable (that count includes method calls and is an upper bound, not a count of this defect).\nMap: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/dub_source.json\n\nCHECKED: d_lang.py:885 is the only call in packages/*/src that passes a list of path hints to NameResolver.lookup (grep path_hints=), so no other analyzer has this defect through this route. The fix may still belong in the shared lookup (it already takes caller_path).\n\nCLOSE WHEN a bare call in a D file with imports binds that file's own function, pinned by a test, and the name fixture's d_lang own cell reads right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py d_lang"  # 4a53
+    fields: {}  # 4a53

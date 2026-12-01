@@ -1,0 +1,22 @@
+- op: create  # 9aca
+  at: '2026-12-01T05:35:18Z'  # 9aca
+  by: agent  # 9aca
+  actor: jgstern_agent  # 9aca
+  clock: 1  # 9aca
+  nonce: 9aca  # 9aca
+  data:  # 9aca
+    kind: work_item  # 9aca
+    title: "haxe: a static call into another class (Type.f(), or f imported by import Type.f) ends on a stand-in"  # 9aca
+    status: todo_hard  # 9aca
+    priority: 3  # 9aca
+    parent:  # 9aca
+    tags:  # 9aca
+    - call_resolution  # 9aca
+    - call_graph  # 9aca
+    - call_matrix  # 9aca
+    isbefore: []  # 9aca
+    duplicate_of: []  # 9aca
+    not_duplicate_of: []  # 9aca
+    pr_ref:  # 9aca
+    description: "WHAT\nA Haxe call to a static function of another class ends on a stand-in, with one declaration in the run:\n\n  import Util.helper;\n  class Main {\n    static function a() { return helper(); }        // 1. -> stand-in\n    static function b() { return Util.helper(); }   // 2. -> stand-in\n  }\n\nUtil.hx declares class Util with static helper.\n\nEXPECTED: both bind Util.helper.\n\nCAUSE (read in the code)\nhaxe.py _extract_edges_recursive takes the last identifier of the callee (the receiver is not read), looks up <enclosing class>.<name>, then the bare name. Symbols are registered as Class.name, so a call into another class can hit only through the enclosing-class key. Import declarations are not read. The probe list for the extended1 package already records the other face of this: o.work() binds the enclosing class's work when one exists.\n\nNOT MEASURED on real code: no Haxe tree is on this machine.\n\nCLOSE WHEN Type.f() with Type declared in the run, and a function imported by import Type.f, bind Type.f, pinned by tests, and the name fixture's haxe import cell reads right.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py haxe"  # 9aca
+    fields: {}  # 9aca

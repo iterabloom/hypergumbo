@@ -1,0 +1,21 @@
+- op: create  # fba1
+  at: '2026-12-01T05:10:15Z'  # fba1
+  by: agent  # fba1
+  actor: jgstern_agent  # fba1
+  clock: 1  # fba1
+  nonce: fba1  # fba1
+  data:  # fba1
+    kind: work_item  # fba1
+    title: "dead-code-maybe: about nine of ten headline candidates on the 50-tree corpus are live functions (7 of 80 judged are dead or test-only)"  # fba1
+    status: todo_hard  # fba1
+    priority: 2  # fba1
+    parent:  # fba1
+    tags:  # fba1
+    - dead_code  # fba1
+    - call_graph_plan1  # fba1
+    isbefore: []  # fba1
+    duplicate_of: []  # fba1
+    not_duplicate_of: []  # fba1
+    pr_ref:  # fba1
+    description: "Found while measuring WI-foliz (2026-12-01; ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/README.md, foliz/score_output.txt, foliz/judge/, foliz/keyhold/key_dead.json).\n\n80 functions were drawn at random (seed 1201, at most 6 per tree) from the 63,287 functions that dead-code-maybe lists as dead candidates on BOTH the start and the end map of the 11-29 comparison (50 trees, default production seeds, consumer code dev f90f2b812), and judged blind from source by four judges with the 11-29 brief (downstream_11292026/judge/BRIEF_DEAD.md): is there anything in the tree, outside test code, that makes this function run. Result: 72 live, 1 used only outside the tree, 5 test-only, 2 dead. A candidate is right when the function is dead or test-only: 7 of 80 (9%); weighted by the two arms' share of the population (34% / 66%), about 10%.\n\nSo on this corpus about nine of ten headline candidates are live functions. The sample was stratified for another question (40 that the WI-foliz rule would move, 40 it would not), and is capped per tree, so the figure is an estimate for the pool, not a per-repository rate.\n\nWhat makes them live, from the judges' evidence (read, not counted): a method reached through a base type, interface, trait or type class; a public item of a library; a callback or handler passed as a value; a language rule that runs it with no call (a conversion, an operator, a Debug or Decodable implementation, an implicit); a macro that expands to a call; a behaviour callback invoked through a module variable; a call the analyzer left unresolved (WI-foliz's own case).\n\nNot done: a count per cause; whether the default seed set or the walk is the larger contributor; the same measurement on a tree with tests seeded. WI-foliz removes one cause (unresolved calls) and is being built; this item is the rest.\n\nAcceptance: a breakdown of the live candidates by cause on a judged sample, and for each cause either a fix item or a stated limit; the headline list's measured precision on the same sample design is reported before and after."  # fba1
+    fields: {}  # fba1

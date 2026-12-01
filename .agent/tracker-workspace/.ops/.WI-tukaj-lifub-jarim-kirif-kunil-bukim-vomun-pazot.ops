@@ -1,0 +1,22 @@
+- op: create  # 7588
+  at: '2026-12-01T05:35:31Z'  # 7588
+  by: agent  # 7588
+  actor: jgstern_agent  # 7588
+  clock: 1  # 7588
+  nonce: '7588'  # 7588
+  data:  # 7588
+    kind: work_item  # 7588
+    title: "ada: a parameterless call makes no calls edge; an expression function gets no symbol"  # 7588
+    status: todo_hard  # 7588
+    priority: 3  # 7588
+    parent:  # 7588
+    tags:  # 7588
+    - call_resolution  # 7588
+    - call_graph  # 7588
+    - call_matrix  # 7588
+    isbefore: []  # 7588
+    duplicate_of: []  # 7588
+    not_duplicate_of: []  # 7588
+    pr_ref:  # 7588
+    description: "WHAT\nTwo Ada shapes, one program (main.adb, package body Main):\n\n1. A call with no arguments makes no calls edge:\n     function No_Args return Integer is begin return 1; end No_Args;\n     function Via_Own return Integer is begin return No_Args; end Via_Own;     -- no edge\n   The same call with an argument, One_Arg (0), binds (resolved_by name).\n\n2. An expression function in a body gets no symbol:\n     function Expr_Fn (X : Integer) return Integer is (X + 1);                  -- no symbol\n   so a call Expr_Fn (0) ends on a stand-in.\n\nEXPECTED: 1. a name that is a declared parameterless subprogram, used as a statement or in an expression, makes a calls edge; 2. an expression function has a function symbol and its calls bind.\n\nCAUSE (read in the code)\nada.py makes call edges only from procedure_call_statement and function_call nodes; a parameterless call parses as a plain name. Symbols come from subprogram_body and subprogram_declaration; the expression-function node is not handled (no line of ada.py names it).\n\nNOT MEASURED on real code: no Ada tree was checked.\n\nCLOSE WHEN both shapes are pinned by tests: the parameterless call makes an edge to the declared subprogram (and a plain variable of that spelling makes none), and the expression function has a symbol its callers reach.\n\nFOUND BY the name fixture of plan 1 step 2a (packages/*/tests/_name_matrix_fixture_*.py), 2026-12-01, code of dev f90f2b812.\nREPRO: source .venv/bin/activate && python ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/step2/repros/builder_findings.py ada"  # 7588
+    fields: {}  # 7588
