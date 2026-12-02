@@ -25,3 +25,20 @@
   clock: 2  # b3ac
   nonce: b3ac  # b3ac
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc2/). VERDICT: CURRENT. 2026-11-01 review on dev 100b6fbb6e: CALL \"EXTPROG\" fixture gives meta {call_type, evidence_type, file} with no callee_name. Sites moved to cobol.py 403->408 (PERFORM) and 434->439 (CALL); META_BEARING_KWARGS (meta_write_discipline.py:78) is unchanged. A re-sweep also hits kotlin.py 1872->1877, but that site merges existing meta, so cobol is the only offender. MECHANISM: wholesale .meta replacement after a make_unresolved_edge construction drops callee_name; the rule-3 lint only recognises META_BEARING_KWARGS constructor kwargs."  # b3ac
+- op: update  # e2bd
+  at: '2026-12-02T09:54:47Z'  # e2bd
+  by: agent  # e2bd
+  actor: jgstern_agent  # e2bd
+  clock: 3  # e2bd
+  nonce: e2bd  # e2bd
+  set:  # e2bd
+    status: wont_do  # e2bd
+  add:  # e2bd
+    duplicate_of: [WI-dikum-fuvov-liput-kitug-soruj-jirot-togiz-bomof]  # e2bd
+- op: discuss  # be79
+  at: '2026-12-02T09:54:47Z'  # be79
+  by: agent  # be79
+  actor: jgstern_agent  # be79
+  clock: 4  # be79
+  nonce: be79  # be79
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-dikum-fuvov-liput-kitug-soruj-jirot-togiz-bomof: the cobol meta clobber is one of dikum's bullets; its repro and the rule-3 fix are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # be79

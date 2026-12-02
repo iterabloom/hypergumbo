@@ -19,3 +19,20 @@
     pr_ref:  # 2cdd
     description: "FOUND 2026-11-01 during the P4 review (batch langs1, while re-checking WI-fuzaj-...) at dev 9ae4abe13f. Fixtures: ~/hypergumbo_lab_notebook/p4_review_11012026/langs1/fx_fuzaj. For a one-letter struct name, the grammar's recovery differs by letter: for A/B/T the analyzer's single-letter recovery finds a type_placeholder and emits the struct; for C, E, F, G, S and X tree-sitter-v yields ERROR('struct S') followed by a block with no type_placeholder child, so no struct symbol is emitted. Sibling of WI-fuzaj (one-letter type alias). Same grammar mechanism: a lone capital is lexed as a type placeholder."  # 2cdd
     fields: {}  # 2cdd
+- op: update  # e0c9
+  at: '2026-12-02T09:54:48Z'  # e0c9
+  by: agent  # e0c9
+  actor: jgstern_agent  # e0c9
+  clock: 2  # e0c9
+  nonce: e0c9  # e0c9
+  set:  # e0c9
+    status: wont_do  # e0c9
+  add:  # e0c9
+    duplicate_of: [WI-fuzaj-dagab-ragoz-sanot-fomok-havad-bazug-darim]  # e0c9
+- op: discuss  # 4ff7
+  at: '2026-12-02T09:54:48Z'  # 4ff7
+  by: agent  # 4ff7
+  actor: jgstern_agent  # 4ff7
+  clock: 3  # 4ff7
+  nonce: 4ff7  # 4ff7
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-fuzaj-dagab-ragoz-sanot-fomok-havad-bazug-darim: the same one-letter placeholder lexing; the letters that fail are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 4ff7

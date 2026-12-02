@@ -21,3 +21,19 @@
     pr_ref:  # dade
     description: "Construct: a function whose parameter list is wrapped in a macro (`_Z_OF((..))`, zlib's OF) with two or more parameters. The single-parameter shape parses to an abstract function declarator, which 8f87b9b0f (v21 pull request) names; with two or more parameters the parse has no function_declarator and nothing is emitted. Repro (probe/vir/t.c): `ZEXTERN int ZEXPORT z_deflate _Z_OF((z_streamp strm, int flush)) { return 0; }` / `ZEXTERN const char * ZEXPORT z_zlibVersion _Z_OF((void)) { return 0; }`; `python -m hypergumbo_core run probe/vir --out x.json` at 576d876dd: z_zlibVersion only. Seen: zstd zlibWrapper/zstd_zlibwrapper.c, z_deflate, z_deflateInit_, z_deflateReset have no node (count of all such definitions not taken). Expected: one function per definition, named by the identifier before the macro. Fixing it adds symbols. Not checked: prototypes of the same shape."  # dade
     fields: {}  # dade
+- op: update  # cb04
+  at: '2026-12-02T09:54:45Z'  # cb04
+  by: agent  # cb04
+  actor: jgstern_agent  # cb04
+  clock: 2  # cb04
+  nonce: cb04  # cb04
+  set:  # cb04
+    title: "C: zlib `_Z_OF((..))` function definitions: two or more parameters give no symbol; the named ones print the macro argument as return type"  # cb04
+    description: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded in: WI-nurus-hahin-furin-rupun-vitof-rirub-nonil-jofov, the same construct. From it: the _Z_OF definitions that are named carry signature `((void)) z_zlibVersion` / `((z_streamp strm)) z_inflateMark`: the macro's argument list where the return type goes, the real return type missing; expected `const char * z_zlibVersion(void)`. Repro: python -m hypergumbo_core run ~/curriculum_repos/zstd/zlibWrapper (zstd_zlibwrapper.c:104); 4 symbols on zlibWrapper, other repos not counted. Related, not folded: WI-bofos (the C++ analyzer reads a _Z_OF header prototype as a variable named _Z_OF).\n\n---\nTHE TEXT BELOW IS THIS ITEM'S OWN, KEPT AS IT WAS BEFORE THIS FOLD (the header above supersedes any part it says is moved or done):\n\nConstruct: a function whose parameter list is wrapped in a macro (`_Z_OF((..))`, zlib's OF) with two or more parameters. The single-parameter shape parses to an abstract function declarator, which 8f87b9b0f (v21 pull request) names; with two or more parameters the parse has no function_declarator and nothing is emitted. Repro (probe/vir/t.c): `ZEXTERN int ZEXPORT z_deflate _Z_OF((z_streamp strm, int flush)) { return 0; }` / `ZEXTERN const char * ZEXPORT z_zlibVersion _Z_OF((void)) { return 0; }`; `python -m hypergumbo_core run probe/vir --out x.json` at 576d876dd: z_zlibVersion only. Seen: zstd zlibWrapper/zstd_zlibwrapper.c, z_deflate, z_deflateInit_, z_deflateReset have no node (count of all such definitions not taken). Expected: one function per definition, named by the identifier before the macro. Fixing it adds symbols. Not checked: prototypes of the same shape."  # cb04
+- op: discuss  # 4e03
+  at: '2026-12-02T09:54:45Z'  # 4e03
+  by: agent  # 4e03
+  actor: jgstern_agent  # 4e03
+  clock: 3  # 4e03
+  nonce: '4e03'  # 4e03
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Survivor; folded in: WI-nurus-hahin-furin-rupun-vitof-rirub-nonil-jofov. The description opens with a header saying what came from where; this item's own text follows unchanged. Title was: C: a zlib `_Z_OF((a, b))` definition with two or more parameters has no symbol (z_deflate)"  # 4e03
