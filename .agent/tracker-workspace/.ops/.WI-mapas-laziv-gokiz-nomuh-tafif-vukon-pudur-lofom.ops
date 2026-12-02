@@ -35,3 +35,18 @@
   clock: 3  # 9f21
   nonce: 9f21  # 9f21
   message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Survivor; folded in: WI-hatov-tijuj-vigup-tulul-hogin-hojon-jonak-bozif. The description opens with a header saying what came from where; this item's own text follows unchanged."  # 9f21
+- op: update  # aadb
+  at: '2026-12-02T14:15:54Z'  # aadb
+  by: agent  # aadb
+  actor: jgstern_agent  # aadb
+  clock: 4  # aadb
+  nonce: aadb  # aadb
+  set:  # aadb
+    status: done  # aadb
+- op: discuss  # b62c
+  at: '2026-12-02T14:15:55Z'  # b62c
+  by: agent  # b62c
+  actor: jgstern_agent  # b62c
+  clock: 5  # b62c
+  nonce: b62c  # b62c
+  message: "Already fixed by 206ea2225 (2026-11-25); PR #2518 adds the non-override regression test (test_java_call_facts.py). BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey of ~/hg_wt_scratch/java/mapas -> 'calls Kid.other -> src/p/Kid.java:7-7:Base.go:method', no Kid.other -> Kid.go, A.m -> B.m. Kotlin (kotlin.py ~2908), Scala (~3639), C# base.M() (~3131) read: already report against the parent; not run."  # b62c

@@ -34,3 +34,18 @@
   clock: 3  # 846c
   nonce: 846c  # 846c
   message: "Another instance, from PR #2500 (call-graph plan 1 part B, merged 2026-12-02), measured for its bar 6 with dead-code-maybe --input on the saved maps. sherpa-onnx/dart-api-examples: candidates 0 -> 30. The map's entrypoints list holds 50 entries (after: 30 main_function, 20 shell_script; before: 20 main_function, 30 shell_script); the tree has 60 Dart `main` functions, one per bin/ program. The 30 candidates are exactly the 30 mains outside the capped list (0 of the 30 candidates are in it); 15 sampled, all false (each the entry of a bin/ program). Before the PR the same mains were outside the list too but withheld for lack of Dart call evidence (56 withheld, 0 candidates); the new call edges lift the withholding and the cap shows. Which mains make the list is decided by the rank order among equals, so the 30 are an artefact of the cap, not of the code. Data: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/deadcode/ (summary.txt, sample15.json). The other two Dart trees fell (sherpa-onnx/flutter 210 -> 180, dart-lang/pub 1,017 -> 707); none of their candidates were judged."  # 846c
+- op: update  # 69d8
+  at: '2026-12-02T14:15:57Z'  # 69d8
+  by: agent  # 69d8
+  actor: jgstern_agent  # 69d8
+  clock: 4  # 69d8
+  nonce: 69d8  # 69d8
+  set:  # 69d8
+    status: done  # 69d8
+- op: discuss  # 1328
+  at: '2026-12-02T14:15:57Z'  # 1328
+  by: agent  # 1328
+  actor: jgstern_agent  # 1328
+  clock: 5  # 1328
+  nonce: '1328'  # 1328
+  message: "Fixed in PR #2518: dead-code-maybe seeds from every floored entry (no cap); the entry cap counts non-stand-in nodes. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. dead-code-maybe on sherpa-onnx dart-api-examples (the item's map) -> seed_count 122, dead_candidates 0, reachable 76/76 (base 50 seeds, 30 candidates). NOT CHANGED: io-boundary / verify-claims reverse traces still seed from the capped list (cli.py ~6292, ~7572); how much the stand-in exclusion shrinks entry lists on large repos not measured."  # 1328

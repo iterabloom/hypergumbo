@@ -21,3 +21,18 @@
     pr_ref:  # 7c6c
     description: "SPLIT 2026-11-01 from WI-lipis-jisiz-bokul-nusah-kuduk-nahav-mofuf-gimuk (closed: the wrapper-constructor half is done in go/c/haskell/java). This is the residual its 2026-09-13 and 2026-10-03 entries name. WHAT. io.ReadAll, io.Copy and io.ReadFull take an io.Reader whose origin is the argument's, exactly like bufio.NewReader, but io_primitives/go.yaml:68-69 declares each as ONE fixed fs_read row and no stream stamp is applied, so the machinery that fixed the wrappers cannot act: _target_kind_discriminated_keys narrows a row only when two or more read boundaries are declared for it. REPRO (dev 24d0b860ee; fixtures ~/hypergumbo_lab_notebook/p2_review_11012026/B1/fx_lipis_go, out_lipis_go.txt): untrusted-input-no-host-fs is violated only from fromStdin (bufio.NewReader(os.Stdin).ReadString); fromPipe - `out, _ := cmd.StdoutPipe(); b, _ := io.ReadAll(out)` written to a file - mints nothing, although a popen'd pipe in C (fgets over popen) and Java's Process.getInputStream() stamp ipc_recv today (WI-kanor, c6ba0f1ead). The same control is pinned in test_handle_launch_far_end.py per WI-kanor's residual. ACCEPTANCE: in the fixture, fromPipe reports an ipc_recv-origin flow and a net body (`io.ReadAll(resp.Body)`) a net_recv-origin flow, while fromFile (os.Open) and fromMem (strings.NewReader) stay silent; the three rows gain the dual declaration (or a stream stamp from the argument's origin) and the io-boundaries/taint parity test keeps agreeing."  # 7c6c
     fields: {}  # 7c6c
+- op: update  # 629a
+  at: '2026-12-02T14:16:01Z'  # 629a
+  by: agent  # 629a
+  actor: jgstern_agent  # 629a
+  clock: 2  # 629a
+  nonce: 629a  # 629a
+  set:  # 629a
+    status: done  # 629a
+- op: discuss  # f898
+  at: '2026-12-02T14:16:01Z'  # f898
+  by: agent  # f898
+  actor: jgstern_agent  # f898
+  clock: 3  # f898
+  nonce: f898  # f898
+  message: "Fixed in PR #2518: io.ReadAll/ReadFull/Copy and ioutil.ReadAll each have fs_read/ipc_recv/net_recv rows (call_site_undecidable, abstains_to fs_read); go.py stamps them from their reader argument as bufio.NewReader is; x.Body is a network stream only for *http.Request/*http.Response or a net/http client call result. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. verify-claims claims.yaml ~/hg_wt_scratch/goio/fx_mamar --format json -> fromPipe ipc_recv [io.ReadAll], fromNet net_recv [io.ReadAll], no fromFile/fromMem rows (base: stdin shapes only). cosign: network 4, pipe 3, stdin 6, file 5, in-memory 2, 24 unstamped; GitHub/GitLab SDK bodies unstamped. io.Copy's write side not rowed."  # f898

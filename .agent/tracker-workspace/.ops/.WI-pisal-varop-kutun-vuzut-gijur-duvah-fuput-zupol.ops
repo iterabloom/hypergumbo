@@ -26,3 +26,10 @@
   clock: 2  # 69c3
   nonce: 69c3  # 69c3
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C1/). VERDICT: CURRENT. scripts/release-check has no ci-debug / cron-status call (only the comment at :340-341 naming full-suite and nightly as siblings); scripts/prepare-release's only gate is ./scripts/release-check (:379); ci-debug cron-status exists (scripts/ci-debug:277, args ref/limit). Last changes: release-check e67891020a (10-14, pins), prepare-release 56f069874e (09-25) - neither added the check. ROOT-CAUSE GROUP: release/CI tooling reads only local or flattened evidence (with INV-libib, WI-totak). Status unchanged."  # 69c3
+- op: discuss  # 5007
+  at: '2026-12-02T14:16:02Z'  # 5007
+  by: agent  # 5007
+  actor: jgstern_agent  # 5007
+  clock: 3  # 5007
+  nonce: '5007'  # 5007
+  message: "PARTLY DONE in PR #2518; open for the nightly half. release-check section 1b runs 'scripts/scheduled-gate check --base origin/dev --head HEAD': exit 0 passes, 3 fails (prepare-release stops, it runs release-check), other/missing warns NOT KNOWN. EVIDENCE: test-only, tests/test_release_check_gates.py (12, stub helper); the real release scripts were not run. LEFT: nightly legs (scheduled-gate reads only the full suite)."  # 5007

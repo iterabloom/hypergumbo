@@ -27,3 +27,18 @@
   clock: 2  # 1c91
   nonce: 1c91  # 1c91
   message: "On openzeppelin (orchestrator's final2 arm, map arms/final2/sol_openzeppelin.json, both arms of PR #2473 (the v21 pull request)) 87 of its 88 validation violations are solidity-abi-linker calls edges from JavaScript call sites (`abi_call.push`, `.length`, `.sort`, ...) whose dst `solidity:external:0-0:<name>:unresolved` has no node (cross_field errors on Edge.dst, 13 distinct dsts, push 25, length 16, sort 12). Detail from a second reader of the same maps: Statement violated: every Edge.dst references a node in the output (validator check, WI-mujor endpoint-integrity guard). On openzeppelin-contracts the validation report holds 87 errors, identical in the merge base and the v21 tip (so not from PR #2473 (the v21 pull request); the builder recorded them without investigating). Read from the builder's maps (`~/.cache/hg_v21_small/maps/tufih_oz.{base,fixed}.json.gz`, not re-run): all 87 are `calls` edges of origin solidity-abi-linker, src a JavaScript call site (`abi_call:<name>`, language None), dst `solidity:external:0-0:<name>:unresolved` (push 25, length 16, sort 12, tstore 10, ...), meta `resolution_quality: ambiguous`. That shape is what `receiver_blind_magnets.demote_harmful_magnets` (finalize step 6c) writes; since ADR-0036 ruling 2 synthesis mints no node for the `:unresolved` kind slot (the Go case is WI-rijiv). Expected: the demoted dst is an `external_symbol` stand-in that exists (e.g. built through `make_unresolved_edge`'s id), or the edge dropped. Not checked: a run trace confirming the demotion path; other trees; WI-kabin (the linker's name-only binds) is the upstream cause of these binds."  # 1c91
+- op: update  # f12b
+  at: '2026-12-02T14:15:59Z'  # f12b
+  by: agent  # f12b
+  actor: jgstern_agent  # f12b
+  clock: 3  # f12b
+  nonce: f12b  # f12b
+  set:  # f12b
+    status: done  # f12b
+- op: discuss  # c4a3
+  at: '2026-12-02T14:15:59Z'  # c4a3
+  by: agent  # c4a3
+  actor: jgstern_agent  # c4a3
+  clock: 4  # c4a3
+  nonce: c4a3  # c4a3
+  message: "Fixed in PR #2518: solidity_abi binds a JS/TS call only when its receiver is bound (same file) to a named contract (ethers deployContract/getContractAt/getContract, getContractFactory().deploy, TypeChain X__factory, new ethers.Contract with a contract-named ABI, viem abi:), to the contract's own function or nearest declaring base; anything but exactly one target gets no edge. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. fixture ~/hg_wt_scratch/coresmall/kabin -> exactly 2 linker edges 'abi_call:transfer -> Token.transfer', 'abi_call:balanceOf -> Base.balanceOf'. openzeppelin-contracts v5.6 (worker): 6,690 -> 689; the item's 3 samples: 2 no edge, 1 GovernorTimelockCompoundMock.quorum (its own override, right); 10 random of 689 read: 10 right. LEFT: receivers bound in another file (shared fixture modules) get no edge; effect on dead-code/reachability not measured."  # c4a3

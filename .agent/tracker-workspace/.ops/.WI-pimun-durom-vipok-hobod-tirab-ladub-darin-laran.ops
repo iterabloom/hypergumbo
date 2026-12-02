@@ -53,3 +53,10 @@
   clock: 6  # 8b67
   nonce: 8b67  # 8b67
   message: "OWNER 2026-09-25 (P2 review follow-up): the decision surfaced in the review entry above is DEFERRED. No action until the owner revisits it."  # 8b67
+- op: discuss  # bde1
+  at: '2026-12-02T14:16:04Z'  # bde1
+  by: agent  # bde1
+  actor: jgstern_agent  # bde1
+  clock: 7  # bde1
+  nonce: bde1  # bde1
+  message: "PARTLY DONE in PR #2518; open, narrowed. io_boundary.py copies the edge's own src into io_edge_src, so a FILE anchor comes from the analyzer. Self-tree: 385 file-anchored chains (bash 264, python 117, rust 4), from 378 edges, none inside any function span: genuine top-level code (script commands, module-level scripts, const initializers), where the file IS the right anchor; the 118 imports chains of 2026-09-25 are 0 since INV-lagir. httpx 11, all top-level; cosign 9 Go: 8 package-level, 1 real misanchor (method index.SignedImageIndex shadowed function SignedImageIndex in a name-keyed owner map), FIXED by position. EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. io-boundaries ~/hg_wt_scratch/goio/fx_pimun_go -> net/http.StatusNotFound io_edge_src 'go:main.go:13-15:SignedImageIndex:function', time.Minute stays on the file. LEFT: Python 'from os import environ' read inside a function anchors on the file (py.py would need an edge from the using function); rust.py:5095 has the same name-keyed owner lookup. The 7949-chain corpus of the filing was not re-run."  # bde1

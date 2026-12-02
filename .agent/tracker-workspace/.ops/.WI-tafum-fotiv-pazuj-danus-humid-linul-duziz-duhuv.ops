@@ -29,3 +29,18 @@
   clock: 2  # d814
   nonce: d814  # d814
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/A1/). VERDICT: CURRENT. Fixture (java and kotlin): Svc.run -> java:external:0-0:findAll/save {receiver_type_hint UserRepo, external_owner_ancestors ['JpaRepository']}; no JpaRepository/CrudRepository/springframework.data row in io_primitives*; io-boundaries 0 io edges. Java also still emits the Site-2 fallback `calls Svc.run -> UserRepo:interface (ast_call_inherited_method, 0.7)`; kotlin does not. The unqualified parent (`extends UserRepo -> java:external:0-0:JpaRepository` though the import edge carries the FQN) is the core inheritance-linker mechanism named in WI-fivor, not WI-pivap. Stamp survives #1985 (495f9747f5) and 2e78e70d27. ROOT-CAUSE GROUPS: framework-inherited owner unrowed (with WI-fivor, WI-gokun); inheritance-linker last-segment placeholder (with WI-fivor, WI-ligin). Status unchanged."  # d814
+- op: update  # d66f
+  at: '2026-12-02T14:15:54Z'  # d66f
+  by: agent  # d66f
+  actor: jgstern_agent  # d66f
+  clock: 3  # d66f
+  nonce: d66f  # d66f
+  set:  # d66f
+    status: done  # d66f
+- op: discuss  # 3f79
+  at: '2026-12-02T14:15:54Z'  # 3f79
+  by: agent  # 3f79
+  actor: jgstern_agent  # 3f79
+  clock: 4  # 3f79
+  nonce: 3f79  # 3f79
+  message: "Fixed in PR #2518: community overlay io_primitives_overlays/java-spring-data.yaml rows db_read/db_write for CrudRepository, ListCrudRepository, PagingAndSortingRepository, ListPagingAndSortingRepository, QueryByExampleExecutor, JpaRepository (method lists from spring-data-commons cef550c53c / spring-data-jpa 8bfebec9b7, inherited methods listed per row); Kotlin/Scala read Java overlays. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. io-boundaries ~/hg_wt_scratch/java/tafum -> 'db_read: 2 call(s)' (JpaRepository.findAll, CrudRepository.count), 'db_write: 2 call(s)' (save, deleteById); Kotlin tafum_kt -> 1/1. spring-petclinic (worker run): 39 -> 44 boundary calls, db_write 5. NOT COVERED, and visible on petclinic: query methods the APP declares on its own repository interface (findById/findAll/findByLastNameStartingWith redeclared) bind to that declaration and no row applies, so petclinic shows writes but no reads; reactive/coroutine/Mongo repositories have no rows."  # 3f79

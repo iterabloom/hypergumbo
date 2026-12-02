@@ -35,3 +35,18 @@
   clock: 3  # 54f9
   nonce: 54f9  # 54f9
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/A1/). VERDICT: CURRENT, narrower than written. Fixture a.js: Conn.hello `this.write('hi')` emits only module_attr_ref -> net.Socket, no calls edge, no stub; `this.missing()` emits nothing; `this.ping()` with an in-repo Base.ping emits `calls Child.run -> external:ping {enclosing_class: Child}`. So the drop is specific to a this.m() whose name no in-repo method shares: Case 1 (js_ts.py ~6663) emits no stub on a miss, and the untyped-method placeholder arm (~7015) is gated `not is_this_call` (bf8e138dac, before filing). TypeScript identical. Title re-scoped. ROOT-CAUSE GROUP: receiver type not carried to the emission site (with WI-fihun, WI-mofil, WI-rupah, WI-vogip, INV-hovoj). Status unchanged."  # 54f9
+- op: update  # 35b0
+  at: '2026-12-02T14:16:00Z'  # 35b0
+  by: agent  # 35b0
+  actor: jgstern_agent  # 35b0
+  clock: 4  # 35b0
+  nonce: 35b0  # 35b0
+  set:  # 35b0
+    status: done  # 35b0
+- op: discuss  # 9592
+  at: '2026-12-02T14:16:00Z'  # 9592
+  by: agent  # 9592
+  actor: jgstern_agent  # 9592
+  clock: 5  # 9592
+  nonce: '9592'  # 9592
+  message: "Already fixed by b508a4b03 (js-ts calls handed to the shared pass; the not-is_this_call gate removed). BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. io-boundaries ~/hg_wt_scratch/jsfn/basij -> 'net.Socket.write (1)' '<- Conn.hello (a.js:2)'. Also checked on base by the worker: TS net.Socket and EventEmitter subclasses, this.on in an arrow function, this.setState on React.Component. NOT FIXED (seen): inside a class EXPRESSION (const E = class extends net.Socket {...}) this.write() gets a stub with no enclosing_class."  # 9592

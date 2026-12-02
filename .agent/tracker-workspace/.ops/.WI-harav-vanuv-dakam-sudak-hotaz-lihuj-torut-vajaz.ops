@@ -26,3 +26,18 @@
   clock: 2  # f65c
   nonce: f65c  # f65c
   message: "2026-11-07 docstring audit (dev 4f2feb451b): a second site breaks the same closure. Class expansion calls add_file_imports(member.path) with no kind check (slice.py:676-677). Go type Foo struct{} in a.go and func (f Foo) Bar() in b.go importing os: hypergumbo slice . --entry Foo includes b.go:file imports os, though b.go's file node is not in the slice. A fix that enforces 'every slice edge has both endpoints in the slice' closes both sites. r19, v07."  # f65c
+- op: update  # 57d7
+  at: '2026-12-02T14:15:56Z'  # 57d7
+  by: agent  # 57d7
+  actor: jgstern_agent  # 57d7
+  clock: 3  # 57d7
+  nonce: 57d7  # 57d7
+  set:  # 57d7
+    status: done  # 57d7
+- op: discuss  # 9ecb
+  at: '2026-12-02T14:15:56Z'  # 9ecb
+  by: agent  # 9ecb
+  actor: jgstern_agent  # 9ecb
+  clock: 4  # 9ecb
+  nonce: 9ecb  # 9ecb
+  message: "Fixed in PR #2518: neither a reached class nor a cross-file member adds its file's imports; a class entry keeps its own file's imports with the file node in the slice (depth 0, imports edges only). BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. slice --entry service_b on the item's fixture (~/hg_wt_scratch/coresmall/harav) -> 'nodes=8 edges=9 open=0' (base: 11 edges, 2 open); Go fixture -> 'nodes=6 edges=2 open=0'. Real-repo slice not measured."  # 9ecb
