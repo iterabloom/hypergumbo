@@ -53,3 +53,18 @@
   clock: 6  # 3690
   nonce: '3690'  # 3690
   message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-dokos labels -- yes queue them for the next bump\". CONDITIONAL ON THE NEXT STABLE-ID BUMP (build with it, do not bump for it alone): (a) a scope label for an object literal assigned to a member expression (`x.a = { m() {} }` and `x.b = { m() {} }`: the methods m and their locals tie today); (b) scope labels for string-keyed and computed-keyed object-literal functions (`{ 'p-1': function () { function r() {} } }`: the locals r tie; a computed key emits no key function). What I asked the owner: whether to queue these labels, which were ruled into v21 on 2026-11-29 (\"everything remaining\") and left out of the work package by my reading of the item. Measure on hocuspocus, nest and vite when built. NOT queued, and why: the locals of two anonymous `it(...)` callbacks (closures stay unlabelled, decision C1), and one name with one signature declared twice in one scope (no declared fact tells them apart)."  # 3690
+- op: update  # 73db
+  at: '2026-12-02T07:44:03Z'  # 73db
+  by: agent  # 73db
+  actor: jgstern_agent  # 73db
+  clock: 7  # 73db
+  nonce: 73db  # 73db
+  set:  # 73db
+    title: "ts/js: two identical static blocks tie; member-assigned and string- or computed-keyed object-literal function locals tie"  # 73db
+- op: discuss  # 39bc
+  at: '2026-12-02T07:44:03Z'  # 39bc
+  by: agent  # 39bc
+  actor: jgstern_agent  # 39bc
+  clock: 8  # 39bc
+  nonce: 39bc  # 39bc
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: ts/js: callbacks in getter+setter, field initializers and static blocks tie; computed-name methods emit nothing. Run at dev 4e6dfd869 by a blind verifier: python ties.py js dokos/src (analyze_javascript direct, pre-split stable ids; ties.py copied from v21_11292026/closure/pjs) on the item's residual_fixtures r1-r3.ts plus r4.ts (computed/string-key methods), r6.ts (two different static blocks), r5.js/r7.js (dokos_x residual forms); also hypergumbo run dokos/src Observed: r1.ts getter/setter _cb_f 63c3ee39.. vs 478f0451..; r2.ts field-init _cb_map e8802993.. vs 712bd144..; r4.ts 'method D.[Symbol.iterator]' and 'D.str' emitted, h locals 047ad257.. vs 9bb257e2..; tie group still: [('r3.ts', 2, 'function', '_cb_f'), ('r3.ts', 3, 'function', '_cb_f')]; also tied: x.a/x.b methods m and locals, 'p-1'/'p-2' locals r, computed-key locals s, two it(...) callback locals Parts: No longer hold: point 1 (getter/setter callbacks), point 2 (field-initializer callbacks), point 4 (computed-name methods now emitted, locals apart). Still holds: point 3 for the filed repro r3.ts (two identical static blocks tie pre-split; two different static blocks are apart). Also still tied: the queued residual forms (member-assigned object literals x.a/x.b, string- and computed-keyed object-literal function locals). Verifier's note: The remaining point-3 tie is declared unfixable by the item (no ordinals allowed); the member-assigned and string/computed-key object literal labels are queued for the next stable-id bump per the 2026-11-30 owner ruling. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b6/ (this item's row and work files)."  # 39bc

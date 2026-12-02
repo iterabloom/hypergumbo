@@ -35,3 +35,18 @@
   clock: 3  # 402f
   nonce: 402f  # 402f
   message: "The Python part is done by PR #2473 (the v21 pull request); the Kotlin and Scala parts are not, so the item stays open. Built: commit d15634038 labels a Python def, class or method by the branch arm that holds it (if, else, try, except, finally; keyword only, never the condition), and 5e95866c0 gives notebooks the same labels. Re-run on the branch tip 576d876dd with analyze_python on the fixture WI-vijov_python: the two f in try/except, the two g in if/else and the two C.h in a class-body if/else now have two ids each (one per pair before). The notebook fixture gives the same result. Kotlin and Scala, re-run the same day: the item's kt2/B.kt fixture still ties the locals of two `init {}` blocks; two `object : Runnable {}` expressions passed as arguments tie, as do two Scala `new Runnable {}` bodies; sbt/main has 6 tie groups (7 before; the seventh went with the Scala given fix), all anonymous-class members inside two `test(...) {}` closures. The ruling keeps closures unlabelled, which covers the lambda and test-closure cases; it names no rule for object expressions, anonymous classes or init blocks. Residual filed: Python match/case arms still tie. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8.\n\nResidual items filed: WI-kudan-rubus-hutor-kolor-matas-basuj-pipoz-zigaz (Python: defs in two arms of one match statement tie (match/case arms are not scope labels))."  # 402f
+- op: update  # 338c
+  at: '2026-12-02T07:44:05Z'  # 338c
+  by: agent  # 338c
+  actor: jgstern_agent  # 338c
+  clock: 4  # 338c
+  nonce: 338c  # 338c
+  set:  # 338c
+    title: "Kotlin and Scala: same-named locals of two unnamed holders (init blocks, object-expression and lambda arguments, anonymous classes) still tie"  # 338c
+- op: discuss  # 48df
+  at: '2026-12-02T07:44:06Z'  # 48df
+  by: agent  # 48df
+  actor: jgstern_agent  # 48df
+  clock: 5  # 48df
+  nonce: 48df  # 48df
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: Kotlin, Scala, Python: same-named locals of two unnamed holders (object expressions, lambdas, try/except arms) still tie. Run at dev 4e6dfd869 by a blind verifier: python -I vijov/tools/ties.py (copy of v19 locals ties.py: analyzer called directly, groups same-file symbols sharing a stable_id) on: kt/B.kt (the item's kt2 fixture), kt3/C.kt (two object:Runnable args, two forEach lambdas), sc/S.scala (two new Runnable{} in two test(..){} blocks), py/m.py (v21 WI-vijov_python fixture: try/except f, if/else g, class-body if/else C.h) Observed: Kotlin B.kt: tie [(8,'K.i'),(9,'K.i')] (two init blocks); C.kt: ties [(4,'C.run'),(5,'C.run')] and [(6,'C.l'),(7,'C.l')]; Scala: tie [(4,'Spec.run'),(7,'Spec.run')]; Python: 'symbols 7; tie groups 0' Parts: NO LONGER HOLDS: Python try/except, if/else and class-body if/else twins now get distinct ids. STILL HOLDS: Kotlin two init blocks, two object-expression arguments, two lambdas; Scala anonymous-class members in two unnamed test blocks. Verifier's note: In B.kt the property-assigned `val o1 = object ...`/`val a = { ... }` forms do not tie (the property name labels them); only argument-position object expressions/lambdas and init blocks do. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b8/ (this item's row and work files)."  # 48df

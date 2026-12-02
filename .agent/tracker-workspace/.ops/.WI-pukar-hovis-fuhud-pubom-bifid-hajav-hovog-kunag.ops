@@ -34,3 +34,18 @@
   clock: 3  # f536
   nonce: f536  # f536
   message: "OWNER RULING 2026-11-30 (in session), verbatim: \"ok let's do that\". It answers my recommendation on the four things still unruled after the stable-id v21 pull request (PR #2473) and its follow-up (PR #2476): (1) fold the C++ edge pairs that share an edge_key into one edge; (2) WI-lubap, (3) WI-bonof and (4) WI-pukar part 2 are queued for the next relevant scheme bump and not declined. FOR THIS ITEM: part 2 is NOT DECLINED. CONDITIONAL ON THE NEXT BUMP OF THE SCIP STABLE-ID SCHEME (`scip_stable_id_scheme`; build with it, do not bump that scheme for this alone): records under one moniker get a distinguishing hashed input, the enclosing method, so that reordering two methods does not swap the ids of their same-named nested functions. What I told the owner: a declared fact tells the records apart, so this is not the no-declared-fact case; a bump relabels every SCIP id; the backend is opt-in; the only measured instance is six nested `fake` functions in one test file of this repository."  # f536
+- op: update  # 47bc
+  at: '2026-12-02T07:43:58Z'  # 47bc
+  by: agent  # 47bc
+  actor: jgstern_agent  # 47bc
+  clock: 4  # 47bc
+  nonce: 47bc  # 47bc
+  set:  # 47bc
+    title: "SCIP: records under one moniker (scip-python nested defs) share one SCIP stable id; edges other than calls into such a moniker not re-checked"  # 47bc
+- op: discuss  # a7cd
+  at: '2026-12-02T07:43:58Z'  # a7cd
+  by: agent  # a7cd
+  actor: jgstern_agent  # a7cd
+  clock: 5  # a7cd
+  nonce: a7cd  # a7cd
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: SCIP: edges into a moniker several records share (scip-python nested defs) are dropped; the records share one stable id. Run at dev 4e6dfd869 by a blind verifier: PATH=~/.local/npm-scip/bin:$PATH hypergumbo run pukar/r_{ab,ba}/proj --backend scip-python --out pukar/r_{ab,ba}.json (class TestGate with test_a and test_b each defining a nested fake() and calling it; ba swaps method order); read calls edges and the scip_python stable_id alternative of each node Observed: calls: TestGate.test_a -> test_a.fake ['python','scip']; TestGate.test_b -> test_b.fake ['python','scip']; no dropped/ambiguous line in the log. Both fake records: scip_symbol 'scip-python python proj 0 test_gate/TestGate#fake().', SCIP stable_id hgscipid1:9ec6477570511154 for both, in both method orders Parts: NO LONGER HOLDS: part 1 for calls (calls into the shared moniker are kept, each to the lexically visible fake, with scip origin). STILL HOLDS: part 2, the records under one moniker share one SCIP stable id (hgscipid1:9ec6477570511154). NOT CHECKED: relationship destinations naming a shared moniker; a record with several Definitions / a record beyond the Definitions; hypergumbo's own tree. Verifier's note: Part 2 is owner-ruled to wait for the next scip_stable_id_scheme bump. The node's primary stable_id is the tree-sitter one (hgstableid21, distinct per fake); the SCIP id is under alternatives.stable_id. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1/ (this item's row and work files)."  # a7cd

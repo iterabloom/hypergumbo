@@ -33,3 +33,18 @@
   clock: 3  # 4d3f
   nonce: 4d3f  # 4d3f
   message: "Part 1 is done by PR #2473 (the v21 pull request), commit 7b4886ad5 (no stable-id change), as ruled on 2026-11-29: a fastify route registered with `{ websocket: true }` keeps http_method GET and records route_protocol websocket in the meta of its handler and of its route marker. Re-run on the branch tip 576d876dd, CLI run on the fixture WI-rikum_part1: _GET_ws_handler and the marker GET /ws keep their ids (f4f35c70480779b6, dd5f3c943876bc65) and carry route_protocol websocket; GET /plain has none. The same file's `fastify.route({ ..., websocket: true, handler })` form gives no route at all, which is WI-mopuj's fastify `.route` gap (a sentence is added there). Commit 7799d3777 (WI-tobuf) now emits object-literal function values as symbols, so the inline handlers of parts 2 and 6 have nodes; no detection was built for them, and `exports.handler = function` still emits no symbol. Parts 2 to 9 stay open: command modules, fastify.decorate, aliased receivers, error-handler arity, route-level middleware and client.on, option callbacks, restify positions, method-name rows. Not checked: a real tree with a websocket route (0 found on disk by the packet). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 4d3f
+- op: update  # 0009
+  at: '2026-12-02T07:44:02Z'  # 0009
+  by: agent  # 0009
+  actor: jgstern_agent  # 0009
+  clock: 4  # 0009
+  nonce: '0009'  # 0009
+  set:  # 0009
+    title: "JavaScript registrations left open: command modules by convention, fastify.decorate, aliased receivers, error-handler arity"  # 0009
+- op: discuss  # 9527
+  at: '2026-12-02T07:44:03Z'  # 9527
+  by: agent  # 9527
+  actor: jgstern_agent  # 9527
+  clock: 5  # 9527
+  nonce: '9527'  # 9527
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: JavaScript registrations left open: fastify websocket route kind, command modules by convention, fastify.decorate, aliased receivers, error-handler arity. Run at dev 4e6dfd869 by a blind verifier: hypergumbo survey <fx> --out out_<fx>/survey.json --no-sketch-fan-out --no-handler-slices on copies of the WI-movur audit fixtures (movur_dibin_11222026/movur/fixtures/{express,fastify,electron,cli-js}) and the v21 packet fixture g3/rikum/f (fastify websocket); read node meta.concepts, entrypoints and usage_contexts Observed: ws: GET /ws and _GET_ws_handler have http_method GET, route_protocol websocket (/plain none). express: handleErrors(err, req, res, next) concepts [middleware] entry middleware_handler (not error_handler). fastify: authenticate concepts None, no entry; formatDate call binds to javascript:external:0-0:formatDate. electron: onAliased (ipc alias 'const { ipcMain: ipc }') concepts None, while viaNamespace gets ipc_handler. cli-js: no node for expor... Parts: FIXED: part 1 (websocket route records route_protocol websocket, method stays GET per the 2026-11-29 ruling). STILL HOLD: part 2 (exports.handler emits no symbol), part 3 (fastify.decorate not bound), part 4 (aliased ipcMain receiver not canonicalised), part 5 (4-arg error middleware labelled middleware). NOT CHECKED: parts 6-9 (route-level middleware/client.on, option callbacks, restify positions, unmeasured method-name rows). Verifier's note: Part 9 is a 'not measured' statement, not a checkable defect. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b5/ (this item's row and work files)."  # 9527

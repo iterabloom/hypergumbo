@@ -27,3 +27,18 @@
   clock: 2  # a21d
   nonce: a21d  # a21d
   message: "The multi-name part is done in PR #2473 (the v21 pull request) (commit 1dd1b2b7e, carried by the v21 scheme bump): t f : B declares two functions t and f, and the same holds for data constructors (tt ff : B), postulates, record field lists (field x y : B now emits R.x and R.y) and variable lists. Each name gets the signature's references, so g = t now references t. A name list holding a reserved token or a -- comment is read as a misparse and keeps the old behaviour. Re-run on tip 576d876dd, fixture small/fixtures/WI-joful-ropar_multi-name: every name listed in EXPECT.txt is its own symbol and no symbol is named 't f'; R.x keeps its base id. The builder measured agda-stdlib (279 functions renamed into their names, validation unchanged); I did not re-run it. Not done, still open on this item, each probed on tip with a small fixture: no calls edge and no is_exported for Agda; variable entries still have kind field; pattern synonyms and module X = ... emit nothing; import X as L yields an external named 'module'; a module's span is its header line, so members sit under the file node. Not checked: the docs/example-output.md wheel line, the playbook example, anonymous-module scope chains. Residual: dash-line misparse name (see WI-vimof). Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # a21d
+- op: update  # e731
+  at: '2026-12-02T07:43:57Z'  # e731
+  by: agent  # e731
+  actor: jgstern_agent  # e731
+  clock: 3  # e731
+  nonce: e731  # e731
+  set:  # e731
+    title: "agda: no call edges and no is_exported; variable entries, pattern synonyms, module aliases and the top-level module span; docs still name the tree-sitter-agda wheel"  # e731
+- op: discuss  # 873a
+  at: '2026-12-02T07:43:58Z'  # 873a
+  by: agent  # 873a
+  actor: jgstern_agent  # 873a
+  clock: 4  # 873a
+  nonce: 873a  # 873a
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: agda: no call edges and no is_exported; multi-name signatures, field lists, variable entries, pattern synonyms and module aliases. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run joful/ --out joful.json (M.agda: open import ... as L, data with tt ff, signature t f : B, g = t, h x = g, record field x y, variable n m, pattern zz, module X = L, module Inner with inner = h t); grep tree-sitter-agda docs/example-output.md and the optional-dependency playbook Observed: functions t and f (separate), fields R.x and R.y; edges are only imports/references/contains: 0 calls (Inner.inner -> h is 'references'); is_exported None on every node; variable n, m are kind 'field'; no symbol for pattern zz or module X; 'imports M.agda -> external_symbol module'; module M span 1-1 and 'contains M.agda -> g/h/R/...' (members under the file); docs/example-output.md:19 still lists tree-sitter-agda-1.3.3; playbook line 5 names ... Parts: NO LONGER HOLD: multi-name signature as one function; field x y emitting only x. STILL HOLD: no calls edge, no is_exported; variable entries kind field; pattern synonyms and module X = ... not emitted; import X as L yields an external named 'module'; top-level module span is its header line so members sit under the file; docs/example-output.md and the playbook still name the tree-sitter-agda wheel. NOT JUDGED: anonymous-module parameters in no scope chain. Verifier's note: A named nested module (Inner) does span its body and contain its members; only the top-level module's span is the header line. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1/ (this item's row and work files)."  # 873a

@@ -34,3 +34,18 @@
   clock: 3  # 57a9
   nonce: 57a9  # 57a9
   message: "PR #2473 (the v21 pull request) builds parts 1 and 2 of this item. Part 1 (commit 588cc7bb5): a Prisma datasource and a generator of one name now hash their block type with the name, so the two no longer tie before the occurrence split. Part 2, decision C8 (commit 1c7cf4905): an Elm type alias has kind type_alias; an Elm custom type keeps kind type. Re-run on the branch tip 576d876dd with hypergumbo run on the closure fixtures: schema.prisma gives db:block hgstableid21:3285ae2692537365 and db:block hgstableid21:890a7c75ce78366d, with 0 Prisma tie groups (the base had 1); Main.elm gives elm:Main.elm:3-3:Model:type_alias, Msg stays kind type, and the file holds a contains edge to Model (WI-rirab's change in the same pull request). Builder's figures, not re-run by me: 24 of 24 blocks moved on 13 schema files (tie groups 5 to 0), 47 of 47 aliases moved on alertmanager ui. Part 3 is NOT built: no static guard compares the kind word a stable-id formula receives with Symbol.kind, and the 89 unattributed nodes of the v19 fleet sweep were not examined. The item stays open for part 3. Not checked: Elm trees other than alertmanager, Prisma schemas outside the 13 files. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 57a9
+- op: update  # 2ded
+  at: '2026-12-02T07:43:59Z'  # 2ded
+  by: agent  # 2ded
+  actor: jgstern_agent  # 2ded
+  clock: 4  # 2ded
+  nonce: 2ded  # 2ded
+  set:  # 2ded
+    title: "Kind follow-up to WI-lilab: no static guard compares a stable-id formula's kind word with Symbol.kind"  # 2ded
+- op: discuss  # 9486
+  at: '2026-12-02T07:44:00Z'  # 9486
+  by: agent  # 9486
+  actor: jgstern_agent  # 9486
+  clock: 5  # 9486
+  nonce: '9486'  # 9486
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: Kind follow-ups to WI-lilab: Prisma datasource/generator of one name hash alike, Elm alias is `type`, no kind-word guard. Run at dev 4e6dfd869 by a blind verifier: hypergumbo survey lorit/fx --include-docs (schema.prisma from v19 probes/mixed + Main.elm with type alias Model and type Msg); same survey on lorit/datasource and lorit/generator (one block each, same file name); grep scripts/ for a kind-word guard; grep CASES in packages/hypergumbo-lang-extended1/tests/test_stable_id_hashes_symbol_kind.py Observed: lone `datasource db` -> hgstableid21:3285ae2692537365, lone `generator db` -> hgstableid21:890a7c75ce78366d (differ with no occurrence split; same ids in the mixed file); elm:Main.elm:3-3:Model:type_alias, Msg kind type. scripts/: only check-symbol-kind-drift (kind-set subset lint) and check-id-construction (node-id shape); recorder test CASES still the 9 analyzers fennel..v Parts: Part 1 (Prisma datasource/generator tie) no longer holds; part 2 (Elm alias kind `type`) no longer holds; part 3 (no static guard comparing a stable-id formula's kind word with Symbol.kind) still holds, by search of scripts/ and the recorder test, not by a run of a guard Verifier's note: Part 3 is a missing-tool condition: established by grep, so its 'holds' is reading-based. The 89 unattributed nodes of the v19 fleet sweep were not examined. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b3/ (this item's row and work files)."  # 9486
