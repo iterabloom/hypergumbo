@@ -136,3 +136,10 @@
   clock: 17  # b54a
   nonce: b54a  # b54a
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: META-sigap's statement. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged."  # b54a
+- op: discuss  # d652
+  at: '2026-12-02T09:11:52Z'  # d652
+  by: agent  # d652
+  actor: jgstern_agent  # d652
+  clock: 18  # d652
+  nonce: d652  # d652
+  message: "Correction to the 2026-12-02 header: the owner deleted META-sigap-hafis-ruhur-ramog-bogap-jinol-vuzoj-pajoh the same day, so it does not stay open until this item is done. This item alone carries the family's statement (external-constructor instantiates outside Python) at P2."  # d652

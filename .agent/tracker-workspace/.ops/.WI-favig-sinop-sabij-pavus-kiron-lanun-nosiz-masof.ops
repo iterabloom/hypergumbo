@@ -20,3 +20,20 @@
     pr_ref:  # 8e7c
     description: "FOUND 2026-11-01 by the tracker-hygiene sweep (the investigator for WI-fovop; lab ~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z). Re-reproduced at dev e362b4ba4f.\n\nMECHANISM. apex.py:876 declares file_patterns [\"*.cls\", \"*.trigger\"]; latex.py:402 declares [\"*.tex\", \"*.sty\", \"*.cls\"] (taxonomy.py:454 lists *.cls for latex). discovery.py has content classifiers only for .m, .d and .php, and nothing forbids two analyzers claiming one glob without a classifier.\n\nREPRO (~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z/unfiled_repros/fixtures/cls: Foo.cls = an Apex class, mycls.cls = a LaTeX class with \\ProvidesClass). analyze_apex reports files_analyzed=2 and analyze_latex reports files_analyzed=2, so each analyzer parses the other's file. In this fixture neither emitted a symbol from the foreign file.\n\nNOT MEASURED: whether either analyzer mints symbols, edges or partial-parse records from a foreign .cls on a real corpus (Salesforce repos; LaTeX class files).\n\nSAME MECHANISM as WI-fovop (.v: V and Verilog) and WI-namaj (.pp: Pascal and Puppet); sweep family F-shared-extension. Fix: a content classifier for .cls (a LaTeX class opens with \\NeedsTeXFormat or \\ProvidesClass; Apex opens with an access-modified class, interface or enum). Structural cure for the family: a registry-time check that any glob claimed by more than one analyzer has a registered classifier, which would catch .v, .pp and .cls together."  # 8e7c
     fields: {}  # 8e7c
+- op: update  # addd
+  at: '2026-12-02T09:33:23Z'  # addd
+  by: agent  # addd
+  actor: jgstern_agent  # addd
+  clock: 2  # addd
+  nonce: addd  # addd
+  set:  # addd
+    status: wont_do  # addd
+  add:  # addd
+    duplicate_of: [WI-fovop-jiroj-zatum-nibuj-pokoz-kagog-rurud-fugus]  # addd
+- op: discuss  # 03f6
+  at: '2026-12-02T09:33:23Z'  # 03f6
+  by: agent  # 03f6
+  actor: jgstern_agent  # 03f6
+  clock: 3  # 03f6
+  nonce: 03f6  # 03f6
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-fovop-jiroj-zatum-nibuj-pokoz-kagog-rurud-fugus: .cls (Apex, LaTeX) is one of the shared extensions of the same mechanism. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 03f6

@@ -18,3 +18,20 @@
     pr_ref:  # e92c
     description: "hypergumbo sketch on a missing path exits 1, while symbols exits 2.\n\nREPRO: hypergumbo sketch /nonexistent/path; echo $?  -> 1. hypergumbo symbols /nonexistent/path; echo $?  -> 2. Owner ruling (WI-nidun, 2026-11-19): exit 1 means a violated claim only, so a bad path is a usage error (2). Sweep every command that takes a path. Found by PR 6 agent 1 (2026-11-20) during the broken-pipe sweep: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr6/lubig/RESULTS.md."  # e92c
     fields: {}  # e92c
+- op: update  # efdd
+  at: '2026-12-02T09:33:23Z'  # efdd
+  by: agent  # efdd
+  actor: jgstern_agent  # efdd
+  clock: 2  # efdd
+  nonce: efdd  # efdd
+  set:  # efdd
+    status: wont_do  # efdd
+  add:  # efdd
+    duplicate_of: [WI-jutut-pimib-gizif-gasud-zabav-josoz-mukoj-vukol]  # efdd
+- op: discuss  # 7839
+  at: '2026-12-02T09:33:23Z'  # 7839
+  by: agent  # 7839
+  actor: jgstern_agent  # 7839
+  clock: 3  # 7839
+  nonce: '7839'  # 7839
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-jutut-pimib-gizif-gasud-zabav-josoz-mukoj-vukol: sketch on a missing path is one of the commands jutut lists; its repro and the WI-nidun ruling are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 7839

@@ -29,3 +29,18 @@
   clock: 2  # be06
   nonce: be06  # be06
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/docs2/). VERDICT: CURRENT. 2026-11-01 review on dev 100b6fbb6e: router_routes.py:148 still depends_on [[python, javascript, ruby, java, go, csharp, elixir, php]]. A scan of frameworks/*.yaml for concept: router lists 16 YAMLs in python, javascript, java, elixir, php, scala, kotlin, haskell, fsharp, clojure, erlang, r, exactly as filed; there is no ruby/go/csharp router YAML. A behavioural repro on an http4s fixture emitted no router concept at all, so this is verified by reading only. MECHANISM: depends_on CNF hand-listed in the linker module instead of derived from the framework YAMLs that emit the consumed concept. SHARES MECHANISM WITH: INV-tukig."  # be06
+- op: update  # 804a
+  at: '2026-12-02T09:33:22Z'  # 804a
+  by: agent  # 804a
+  actor: jgstern_agent  # 804a
+  clock: 3  # 804a
+  nonce: 804a  # 804a
+  set:  # 804a
+    parent: INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij  # 804a
+- op: discuss  # f001
+  at: '2026-12-02T09:33:22Z'  # f001
+  by: agent  # f001
+  actor: jgstern_agent  # f001
+  clock: 4  # f001
+  nonce: f001  # f001
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Same issue as INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij (a linker's depends_on does not name the analyzers it reads), which now lists this item as an instance and carries the expectation. Reparented there instead of closed: an agent cannot close an invariant (no wont_do; deleted is human-only). The owner may delete this item."  # f001

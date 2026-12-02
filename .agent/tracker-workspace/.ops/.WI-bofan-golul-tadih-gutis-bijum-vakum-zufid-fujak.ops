@@ -26,3 +26,20 @@
   clock: 2  # 674c
   nonce: 674c  # 674c
   message: "One clause of the statement is out of date since PR #2473 (commit f4a9ea991, WI-kafum): Kotlin secondary constructors are now symbols named `C.constructor`, each with meta parameters (closure re-run at 576d876dd: two C.constructor with distinct ids on the WI-kafum fixture). A Kotlin construction is still a calls edge to the class and is not narrowed to a constructor (see WI-bajik); primary constructors have no symbol of their own. The rest of this item is untouched."  # 674c
+- op: update  # c76f
+  at: '2026-12-02T09:33:25Z'  # c76f
+  by: agent  # c76f
+  actor: jgstern_agent  # c76f
+  clock: 3  # c76f
+  nonce: c76f  # c76f
+  set:  # c76f
+    status: wont_do  # c76f
+  add:  # c76f
+    duplicate_of: [WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug]  # c76f
+- op: discuss  # b63b
+  at: '2026-12-02T09:33:25Z'  # b63b
+  by: agent  # b63b
+  actor: jgstern_agent  # b63b
+  clock: 4  # b63b
+  nonce: b63b  # b63b
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug: every entry of its list is overload selection; it is part (d) of tosut's header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # b63b
