@@ -1,0 +1,40 @@
+Original commit body from 306e574e4ae1b86a8062f7b5410af7cba69c5707:
+
+The pre-PR run moves into the repository as `scripts/prepr`.
+
+Every PR is expected to pass a pre-PR run before auto-pr, and that run lived in the lab notebook, outside the repository whose PRs depend on it. `scripts/prepr <log-dir> "<words>" [quick test files]` runs the same steps in the same order, with the same stops:
+1. line citations;
+2. quick tests;
+3. a self-selected smart-test run;
+4. `docs/ARCHITECTURE.md` when it is near its window;
+5. claims coverage;
+6. self-claims (off unless `PREPR_SELF_CLAIMS=1`);
+7. the I/O allowlist;
+8. the test manifest, committed.
+
+The quick tests add the call-anchor and allowlist-commands gates when a `packages/*/src` file changed since the merge-base with origin/dev. They also run when there is no merge-base. The last line of `<log-dir>/prepr.txt` is the verdict: DONE, STOP (a step later steps depend on went red, and the run ended there) or FAILED.
+
+New:
+- **`PREPR_FINAL=1`** runs the final checks for a large PR: `check-package-coverage --serial`, then `smart-test tests/ packages/hypergumbo/tests`, the test files no package owns. Together they run every test file `smart-test --full` runs. What they leave out is interference between different packages' test files in one process. So `--help` says `--full` is still needed when a change touches state shared across packages: a registry, a shared fixture, a conftest.
+- **The log directory is resolved against the caller's working directory.** The old script changed into the repository first, so a relative log path landed inside the repository. The new tests found this.
+- **The CI stand-ins** for numpy, torch and sentence_transformers (used by `PREPR_PER_PACKAGE=1`) are written into the log directory on each run. They are not kept in the tree, where a module named numpy would become part of the repository hypergumbo analyses.
+- **AGENTS.md** gets one line in the smart-test section that points to the script.
+
+Tests: `tests/test_prepr.py`, 12 cases, on a scratch repository whose `scripts/` holds stand-ins that record their calls. The cases cover:
+- a green run ends DONE and commits the manifest;
+- the source gates join the quick step on a src change, and stay out without one (the control);
+- with no merge-base, the gates run and the summary says so;
+- a red quick step stops the run before anything else runs;
+- a red I/O allowlist runs on and ends FAILED;
+- the final checks come in order, and a red package-coverage step stops before the unowned tests;
+- the per-package step runs under the stand-ins (`import numpy` fails with the stand-in's message), and nothing is left in the tree;
+- `--help` and the usage error.
+
+Mutation controls, each run with the change in place and then restored:
+- gates always on: the control test goes red;
+- no stop after the quick step: the stop test goes red;
+- stand-ins written into the repository: the out-of-tree test goes red.
+
+This PR's own pre-PR check was `scripts/prepr` itself.
+
+Not done here: the notebook copy is replaced by a pointer to `scripts/prepr` after the merge.
