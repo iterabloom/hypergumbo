@@ -85,3 +85,10 @@
   clock: 10  # 4f78
   nonce: 4f78  # 4f78
   message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Survivor; folded in: WI-bofan-golul-tadih-gutis-bijum-vakum-zufid-fujak. The description opens with a header saying what came from where; this item's own text follows unchanged."  # 4f78
+- op: discuss  # 7af4
+  at: '2026-12-02T19:07:09Z'  # 7af4
+  by: agent  # 7af4
+  actor: jgstern_agent  # 7af4
+  clock: 11  # 7af4
+  nonce: 7af4  # 7af4
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. PLAN (owner-approved): build with WI-hugir as one piece: argument types at a call site come from the same shared-pass machinery that types receivers. A type-checker backend fixes this outright (each call site names the overload the compiler chose): Java and Kotlin via WI-sopab (scip-java), whose go/no-go counts this item's residual after the shared pass. TypeScript overloads are signatures over one implementation, so WI-figag does little here."  # 7af4
