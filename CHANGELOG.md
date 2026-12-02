@@ -87,6 +87,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 #### Secret and input claims (`verify-claims`)
 
 - **Request data is followed in Flask views, Django function views and `http.server` handlers**: a request value that reaches a subprocess or a file write reads `violated` instead of `inconclusive`. Flask's `request` accessors are rows of the community web overlay; a Django view's `request` parameter and an `http.server` handler's `self` are seeded by the route's framework. Django class-based views, Flask URL variables, FastAPI, aiohttp, Tornado and Starlette are not seeded.
+- **Spring Data repository calls are database I/O**: `save`, `findAll`, `deleteById`, … on interfaces extending `CrudRepository`, `JpaRepository` and their siblings read as database reads and writes in Java and Kotlin, through a new community overlay. A query method the application declares on its own interface (`findByLastName`) is not covered.
+- **Go `io.ReadAll`, `io.ReadFull` and `io.Copy` take their boundary from the reader they drain**: an HTTP response body is network input and a child's stdout pipe is process input; a file or in-memory reader is not untrusted input.
+- **Rust `let child = Command::new(..).spawn().unwrap()` (or `?`) types `child` as `std::process::Child`**, so its output is a taint source without a type annotation.
 
 #### Template links
 
@@ -118,6 +121,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed.**
 - **A framework row's `symbol_kind` binds every match type.**
+- **`dead-code-maybe` walks from every entry point above the rank floor**, not from the capped list the overview shows; the entry cap counts the repository's code, not external stand-ins.
+- **The offer to place example overlay files is made only by `hypergumbo init-catalogs`**, never at the end of another command.
 
 ### Removed
 
@@ -230,6 +235,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Imports reach the imported file**: proto, Thrift, Cap'n Proto, Make, requirements, Terraform, Ruby `require_relative`. Phantom file nodes are gone.
 - **Component imports resolve on Svelte-only and Astro-only projects**; component and CSS imports skip ignored files.
 - **Template members are contained by their file**: Vue, Svelte, Astro, Solidity events, reStructuredText directives.
+- **Every edge in a slice has both endpoints in the slice**: a class the walk reaches, or a method in another file, no longer brings its file's import edges.
+- **Java method references (`Type::m`, `var::m`, `this::m`) and annotations bind only the declaration the file's imports and package make visible**, never a same-named type in another package; Spring's `@Service` no longer attaches to a project class named `Service`.
+- **The Solidity ABI linker binds a JavaScript or TypeScript call only through a receiver bound to the declaring or an inheriting contract** (6,690 → 689 edges on openzeppelin-contracts).
+- **Rust: a method called through a smart pointer or lock guard (`Arc<T>`, `Box<T>`, `MutexGuard<'_, T>`, `arc_swap::Guard<T>`) binds the inner type's method**, not a made-up method of the wrapper. A receiver typed by another file's function is read in that file's terms, so two crates' same-named types no longer share an answer.
+- **A call through a name bound to a function reaches the function**: a JavaScript or TypeScript `const h = target; h()` at module or function scope, and a Python function-local name bound once (`h = target; h()`).
+- **Go: an attribute read inside a function that shares its name with a method in the same file is attributed to the function**, not the file.
 
 #### Symbols and files read
 
@@ -294,6 +305,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The commit hook can match a pattern with case, and says when it rewrites a message.**
 - **`auto-pr` refuses to run from a linked worktree.**
 - **`scripts/prepr` runs the pre-PR checks** and ends on one verdict line; `PREPR_FINAL=1` adds per-package coverage.
+- **`release-check`, and so `prepare-release`, fails while the last scheduled full-suite run is red** (nightly runs are not consulted).
 
 ### Documentation
 
