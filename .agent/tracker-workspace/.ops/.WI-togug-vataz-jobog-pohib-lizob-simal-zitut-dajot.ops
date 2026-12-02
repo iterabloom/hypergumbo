@@ -27,3 +27,10 @@
   clock: 2  # 6498
   nonce: '6498'  # 6498
   message: "2026-11-29, counted while building WI-motop (C calls into headers the C++ analyzer owns): on zstd 7 C calls are bound by c.py's name step (step 3, mark name) to lib/legacy/zstd_v05.c's MEM_write64 / MEM_write32 while a header the caller's includes reach (lib/common/mem.h) defines the name. The legacy function is `MEM_STATIC void MEM_write64(...)`, and MEM_STATIC is `static inline` by a macro (zstd_v05.c:69-73): this item's \"a static spelled by a macro\". Callers: lib/common/fse_decompress.c:108, lib/compress/fse_compress.c:128, lib/decompress/huf_decompress.c:489, lib/decompress/zstd_decompress_block.c:545, tests/fullbench.c:545 and :587 (one more not listed here). The linker's new table step is not asked, because the edge is already resolved. Either the macro is read (this item), or step 3 is not taken when the file's table reaches a definition in a header another analyzer owns."  # 6498
+- op: discuss  # 92d1
+  at: '2026-12-02T08:05:17Z'  # 92d1
+  by: agent  # 92d1
+  actor: jgstern_agent  # 92d1
+  clock: 3  # 92d1
+  nonce: 92d1  # 92d1
+  message: "Fix-anchored sweep 2026-12-02 (WI-sagiv): part 6's 'since batch 5g no call edge targets such a prototype' does not hold. With the name defined only as static in other files and a header prototype included by the caller, the dedup remap binds the call (and a references edge) to another file's static by path: filed already as WI-suzot-logak-vajun-titaz-silah-vubub-bijaz-jujoj, re-run there today. Parts 1 to 5 reproduce on fixtures; part 7 has no runnable check (verifier). Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s5/ (togug rows)."  # 92d1

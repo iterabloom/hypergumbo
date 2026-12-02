@@ -20,3 +20,18 @@
     pr_ref:  # dea4
     description: "WHAT. Two sides of one gap (ADR-0064 batch 5e, PR #2438):\n\n1. A NAME BOUND TO A VALUE IN SCOPE. R: `writeObject <- function(con, object, writeType = TRUE) { .. writeType(con, x) .. }`: R skips a non-function binding in call position and calls the FUNCTION writeType; the R adapter cannot know the parameter is not a function, so it reports the call instead of binding it (1 right edge lost of 15 judged). OCaml and Clojure make no edge at all for a name bound to a parameter or local. There is no stub fact \"the callee's name is also a local value here\", so the linkers cannot tell such a stub from a plain unresolved call.\n2. AN IMPORTED VARIABLE THAT HOLDS A FUNCTION. Clojure `(def pred (complement nil?))` required and called: 67 calls on metabase's query processor + lib + util stay open. JavaScript `const writeFile = promisify(fs.writeFile)`: 12 on knex. Binding the call to the variable was built in batch 5e and withdrawn: the taint pass then matches the bound variable to a catalogue row by its file name while the I/O classification sees nothing (WI-riloj; test_io_taint_agreement pins the shape as unresolved).\n\nEXPECTED. (1) a stub fact for a callee that a local value shadows, and a rule per language for whether the function behind it is still the callee. (2) the passes that read call targets follow a variable to its initialiser first (WI-riloj); then `variable` can join `_INVOKED_BY_NAME_KINDS`."  # dea4
     fields: {}  # dea4
+- op: update  # 8f46
+  at: '2026-12-02T09:07:23Z'  # 8f46
+  by: agent  # 8f46
+  actor: jgstern_agent  # 8f46
+  clock: 2  # 8f46
+  nonce: 8f46  # 8f46
+  set:  # 8f46
+    title: "A callee that is a value in scope: no fact says a name is a local or parameter, so a call whose name a local value shadows cannot be told from a plain unresolved call (R, OCaml, Clojure)"  # 8f46
+- op: discuss  # a967
+  at: '2026-12-02T09:07:23Z'  # a967
+  by: agent  # a967
+  actor: jgstern_agent  # a967
+  clock: 3  # a967
+  nonce: a967  # a967
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Re-scoped to part 1. Part 2 (an imported variable holding a function: Clojure def, promisify, TypeScript consts) moved to WI-riloj-guvij-jihiz-duvul-holop-ruram-nimil-ritab, which now carries it with WI-dazit's same-file aliases. Title was: A callee that is a value: no fact says a name is a local or parameter, and a call through an imported variable holding a function stays open"  # a967

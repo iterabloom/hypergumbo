@@ -42,3 +42,20 @@
   nonce: c7b7  # c7b7
   set:  # c7b7
     description: "[REVIEW 2026-11-01, PARTLY-STALE] Reviewed 2026-11-01 at dev 100b6fbb6e. The item names no language. Fixture run: Python module-level `f = real_target; f()` now emits calls caller -> real_target (fixed by 1aff4e7d51, WI-gulot, 2026-07-03, after this item was filed). Still dead-ending: JS `const jf = jsTarget; jf()` -> calls to jf:variable only; Python class-body `alias = meth` -> calls to K.alias:field; local `h = real_target; h()` (Python) and `const loc = jsTarget; loc()` (JS) -> references only, no calls edge. Go package-level aliases were fixed by WI-labik (98a5b50e98). (Original text below; the review entry in the thread has the evidence.)\n\nSplit out of WI-togop-hikog-domub-gofor-puriv-fakov-bojus-jozus's discussion (it blocks WI-togop's closure). The tool processes function aliasing / name rebinding (f = g) statically but mis-resolves the alias, dead-ending the call graph: a call through the alias is not connected to the real target. A genuine call-graph correctness defect, distinct from WI-togop's limits.not_captured disclosure concern. Strategy Wave-0 B4."  # c7b7
+- op: update  # cccc
+  at: '2026-12-02T09:07:26Z'  # cccc
+  by: agent  # cccc
+  actor: jgstern_agent  # cccc
+  clock: 5  # cccc
+  nonce: cccc  # cccc
+  set:  # cccc
+    status: wont_do  # cccc
+  add:  # cccc
+    duplicate_of: [WI-riloj-guvij-jihiz-duvul-holop-ruram-nimil-ritab]  # cccc
+- op: discuss  # f639
+  at: '2026-12-02T09:07:27Z'  # f639
+  by: agent  # f639
+  actor: jgstern_agent  # f639
+  clock: 6  # f639
+  nonce: f639  # f639
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-riloj-guvij-jihiz-duvul-holop-ruram-nimil-ritab: the same-file aliases (JS module const, Python class-body and local) are its same-file part. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # f639

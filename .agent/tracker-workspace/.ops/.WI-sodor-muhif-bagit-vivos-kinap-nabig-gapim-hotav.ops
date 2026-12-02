@@ -47,3 +47,20 @@
   clock: 5  # 1361
   nonce: '1361'  # 1361
   message: "More instances from batch 5e (PR #2438), each reported by an adapter's author and not worked around: Elixir 74 merged stubs whose call sites write different argument counts (the stub carries the first site's); R 1 group mixing a bare call and `o$run()` of one name in one caller (call_construct of the first); Clojure 19 groups whose sites differ in qualifier, and two stubs of one name on ONE line share an edge id so that only one reaches the linkers (pinned by test_clojure_call_facts.py::test_end_to_end_two_qualifiers_of_one_name_in_one_caller_are_one_stub, written so that the fix shows). The Clojure adapter states NO argument count on a merged stub whose sites differ.\n"  # 1361
+- op: update  # fdfc
+  at: '2026-12-02T09:07:27Z'  # fdfc
+  by: agent  # fdfc
+  actor: jgstern_agent  # fdfc
+  clock: 6  # fdfc
+  nonce: fdfc  # fdfc
+  set:  # fdfc
+    status: wont_do  # fdfc
+  add:  # fdfc
+    duplicate_of: [WI-madom-jimag-misif-pabah-bubud-hasig-bomaz-zihos]  # fdfc
+- op: discuss  # e078
+  at: '2026-12-02T09:07:27Z'  # e078
+  by: agent  # e078
+  actor: jgstern_agent  # e078
+  clock: 7  # e078
+  nonce: e078  # e078
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-madom-jimag-misif-pabah-bubud-hasig-bomaz-zihos: the edge's first-line-only call_lines is part of madom's expectation; this item's stub-side instances (Swift, C++, Elixir, R, Clojure; the clojure.py and dart.py comments) moved to WI-dabav. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # e078

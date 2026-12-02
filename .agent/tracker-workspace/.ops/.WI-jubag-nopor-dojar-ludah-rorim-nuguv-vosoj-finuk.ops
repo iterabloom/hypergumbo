@@ -120,3 +120,19 @@
   clock: 15  # c5f5
   nonce: c5f5  # c5f5
   message: "Folds in WI-josik (owner-approved 2026-11-01, root-cause sweep 2026-11-01 (dev b27eb0e0d0; lab ~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z/); WI-josik closed wont_do with duplicate_of here). WI-jubag's own scope line 'Scala none (even in-repo)' is WI-josik: scala.py has no instance_expression arm and emits no instantiates anywhere. Fix site is the same per-analyzer construction arm WI-jubag already covers. Read WI-josik's thread for its repro and evidence."  # c5f5
+- op: update  # 17ac
+  at: '2026-12-02T09:07:22Z'  # 17ac
+  by: agent  # 17ac
+  actor: jgstern_agent  # 17ac
+  clock: 16  # 17ac
+  nonce: 17ac  # 17ac
+  set:  # 17ac
+    priority: 2  # 17ac
+    description: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Takes over META-sigap-hafis-ruhur-ramog-bogap-jinol-vuzoj-pajoh (2026-12-02): that family's only open member is this item (INV-jukok satisfied, WI-mujor and WI-ninuv done, WI-josik folded here 2026-11-01) and its live statement is this item's scope. Priority raised to 2, the family's. META-sigap cannot be closed by an agent (a meta_invariant has no wont_do; deleted is human-only); it stays open until this item is done. Cross-references kept on META-sigap: INV-kobad row 5 is this cell set; INV-saruf (owner ruling, PR #2033) on tier-filtered sources.\n\n---\nTHIS ITEM'S OWN TEXT, AS FILED (the header above supersedes any part it says is done or moved):\n\n- **Subject:** Relationship edges (extends / instantiates) resolve only to first-party targets; external bases and external constructors are dropped or demoted.\n- **Mechanic:** The relationship-edge producer emits a typed edge only when the target resolves to a first-party class symbol. For `extends`, an external/stdlib base yields `base_sym is None` and the loop `continue`s — no edge at all. For `instantiates`, an external constructor falls through to the generic call path and becomes a plain `calls` edge to an external_symbol placeholder. The whole relationship family lacks the external_symbol placeholder fallback that calls/imports/decorated_by already have.\n- **Expectation:** Every base-class and constructor relationship should be represented, with external targets routed to an external_symbol placeholder; the spec defines `extends` as \"class extends base class\" and `instantiates` as \"class instantiation (constructor call)\" with no first-party qualifier.\n- **Scope:** 49 of 209 Python classes with declared bases (23.4%) emit zero `extends` edges because all their bases are external (Exception×15, ModalScreen×12, Enum×6, App×3, Protocol×3, ABC, str, NamedTuple, …). `instantiates` records 0 external constructions out of 7939 edges; at least 2084 external constructor calls (Path×838, MagicMock×420, Console, etc.) are misfiled as plain `calls`.\n- **Exposure:** Any consumer doing type-hierarchy, reverse-slice, \"what is this a subclass of,\" or external-type-usage analysis; an LLM agent asked to find all Exception subclasses, all Enum classes, or all external types constructed gets the wrong answer.\n- **Consequence:** The map asserts by omission that error classes, enums, ABCs, and widgets have no base, and that external types are never constructed — substantively wrong structural facts that corrupt coupling and inheritance analysis.\n\n---\n\n(Filed from dogfooding.)"  # 17ac
+- op: discuss  # b54a
+  at: '2026-12-02T09:07:22Z'  # b54a
+  by: agent  # b54a
+  actor: jgstern_agent  # b54a
+  clock: 17  # b54a
+  nonce: b54a  # b54a
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: META-sigap's statement. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged."  # b54a

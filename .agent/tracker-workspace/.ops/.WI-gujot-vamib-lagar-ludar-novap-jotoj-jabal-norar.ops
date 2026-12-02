@@ -19,3 +19,20 @@
     pr_ref:  # 3471
     description: "FOUND 2026-11-01 by the tracker-hygiene sweep (the investigator for WI-tulol; lab ~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z). Re-checked at dev e362b4ba4f.\n\nWI-tulol covers lua_ffi._LIB_CALL_RE_TEMPLATE only. Three sibling regexes have the same missing left boundary and no item:\n1. pyffi.py:108 _ATTR_CALL_RE_TEMPLATE = r'{var}\\.(\\w+)\\s*\\(' (a verbatim copy of the lua template). With var=lib, re.findall on 'mylib.compress(1)' returns ['compress'].\n2. lua_ffi.py:70 _FFI_C_CALL_RE = r'ffi\\.C\\.(\\w+)\\s*\\('. On 'myffi.C.foo(1)' it returns ['foo'].\n3. ruby_ffi.py:73 _ATTACH_FUNCTION_RE opens with r\"attach_function\\s+\". On 'my_attach_function :foo, [], :int' it returns [('foo', '')].\n(Each result above is from a python3 run of the module's own compiled pattern.)\n\nFIX: add a left boundary, (?<![\\w.]) or \\b as fits each, to all four patterns in one PR with WI-tulol. Per the sweep-by-mechanism rule, grep the other linkers' call-regex templates for the same shape in the same PR. Corpus impact NOT MEASURED. Sweep family F-regex-boundary (WI-tulol, WI-sipok)."  # 3471
     fields: {}  # 3471
+- op: update  # eba6
+  at: '2026-12-02T09:07:29Z'  # eba6
+  by: agent  # eba6
+  actor: jgstern_agent  # eba6
+  clock: 2  # eba6
+  nonce: eba6  # eba6
+  set:  # eba6
+    status: wont_do  # eba6
+  add:  # eba6
+    duplicate_of: [WI-tulol-nodud-lijug-bihiz-titab-jiran-dudig-godig]  # eba6
+- op: discuss  # e349
+  at: '2026-12-02T09:07:29Z'  # e349
+  by: agent  # e349
+  actor: jgstern_agent  # e349
+  clock: 3  # e349
+  nonce: e349  # e349
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-tulol-nodud-lijug-bihiz-titab-jiran-dudig-godig: the three sibling regexes are in its title and header; one PR for all four. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # e349

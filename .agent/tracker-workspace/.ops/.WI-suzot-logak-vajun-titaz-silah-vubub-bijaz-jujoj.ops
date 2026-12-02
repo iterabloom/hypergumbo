@@ -21,3 +21,10 @@
     pr_ref:  # 0e5f
     description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. a.c `static int helper(int x)`, lib.h `int helper(int);`, c.c includes lib.h and calls helper(2): c.c use_c -> a.c helper, resolved_by=import. Without the header the same call stays unresolved. _CNames._ask falls back to the prototype key when only another file's static defines the name (c.py ~1008, 1019-1023; a static is recorded without its bare key), and declaration dedup then remaps the prototype to definition_by_name[name], here the static (c.py ~2311-2327). The module docstring (L41-42) says a static function of another file is not one a call can link to. Found by the blind re-review b01; re-run by the orchestrator (scratchpad audit/orch_c1)."  # 0e5f
     fields: {}  # 0e5f
+- op: discuss  # c063
+  at: '2026-12-02T08:05:17Z'  # c063
+  by: agent  # c063
+  actor: jgstern_agent  # c063
+  clock: 2  # c063
+  nonce: c063  # c063
+  message: "Re-run 2026-12-02 (fix-anchored sweep, WI-sagiv; found again by the WI-togug verifier, reproduced by the orchestrator) at dev 4e6dfd869 code: still holds, and the pick among several such statics goes by file path. Fixture: a.c and b.c each 'static int f(void)' with a caller in their own file; h.h 'int f(void);'; c.c includes h.h and has 'int caller(void) { return f(); }' and 'int (*gp)(void) = f;'. hypergumbo run: calls c.c caller -> c:b.c:1-1:f:function 0.85 resolved_by import, and references c.c file -> the same b.c static at 0.8. With the two files' contents swapped the edges still go to b.c's f: the choice is by path (the last definition in analysis order, the dedup step's rule in c.py's module docstring item 6), and neither candidate is visible to c.c. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s5/togug/p6b and the orchestrator's re-run in this session's scratchpad (c_static/repo, repo2)."  # c063

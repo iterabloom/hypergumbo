@@ -49,3 +49,20 @@
   clock: 5  # 47c4
   nonce: 47c4  # 47c4
   message: "ADR-0064 batch 5d (PR #2431) widened this linker's exposure, measured. A construction written as a call now lands on the TYPE in Swift (the analyzer had chosen an initialiser) and Scala (it had chosen the companion object), so more callers carry a class hint.\nSwift (swift-composable-architecture + Alamofire): class_hint binds 657 to 689; 182 are new against the base (135 at a site that held another resolved edge before, 126 of them `send` to TestStore.send; 47 at a site with none: 25 `send`, 13 `store`, 8 `init`, 1 `receive`). A blind judge read 10 new ones: 10 wrong ON THE LINE THE EDGE CARRIES. A Swift stub stands for every call of one name in its caller (call_lines) and the edge carries the first line; the judge read `return .send(.finished)` (an implicit member of Effect) where later lines call store.send(..) on the constructed TestStore. 15 of the stubs have no call_construct: a BARE call `send(..)` (a closure parameter), which has no receiver at all.\nScala (cats core + sbt main): 4 to 57. Of 13 judged that stand: 2 right, 11 wrong (Option.fold, Function1.compose / andThen, List.map, a type class's F.map bound to the constructed data type's own method).\nC++: 153 to 72 (61 became receiver_type binds); 1 judged, wrong (`label_keys.size()`).\nMEASURED AND RULED OUT: where the construction sits relative to the call does not separate right from wrong (Scala new binds: 34 on the same line, 21 before, 6 after).\nBUILT in the batch: a stub with super_receiver is refused (5 Swift binds of super.viewDidLoad() to a sibling controller).\nPROPOSED END STATE (not built, a decision): each analyzer reports the fact \"the receiver is a local bound to the result of the call named X\"; the shared pass types it once X resolves to a type; this linker is switched off per language as that lands. Detail: ~/hypergumbo_lab_notebook/batch5d_11262026/DESIGN.md (log) and judge/."  # 47c4
+- op: update  # 8351
+  at: '2026-12-02T09:07:25Z'  # 8351
+  by: agent  # 8351
+  actor: jgstern_agent  # 8351
+  clock: 6  # 8351
+  nonce: '8351'  # 8351
+  set:  # 8351
+    status: wont_do  # 8351
+  add:  # 8351
+    duplicate_of: [WI-fihun-pumik-pugit-kapoj-gijop-sonab-taluv-putuk]  # 8351
+- op: discuss  # 3e9b
+  at: '2026-12-02T09:07:25Z'  # 3e9b
+  by: agent  # 3e9b
+  actor: jgstern_agent  # 3e9b
+  clock: 7  # 3e9b
+  nonce: 3e9b  # 3e9b
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Folded into WI-fihun-pumik-pugit-kapoj-gijop-sonab-taluv-putuk: part (1) is WI-fihun's mechanism; parts (2) the 250 unread removals and (3) the cross-language measurements are in its header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 3e9b
