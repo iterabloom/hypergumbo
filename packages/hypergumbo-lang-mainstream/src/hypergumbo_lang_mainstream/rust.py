@@ -4422,7 +4422,18 @@ def _rust_unresolved_slots(
             or (_written if _written and "::" in _written
                 else None)
         )
-        if _cpath and "::" in _cpath:
+        # EXTERNAL types only, as the arm's purpose says. An in-tree type in
+        # the slot (``crate::search::SearchWorkerBuilder`` for ripgrep's
+        # ``builder.preprocessor(..)?.preprocessor_globs(..)``) names no
+        # library, carries no receiver type the shared pass reads, and kept
+        # the call from being bound at all.
+        if (
+            _cpath and "::" in _cpath
+            and _rust_type_is_external(
+                _cpath, use_aliases,
+                analyzer.in_tree_crates() if analyzer is not None else None,
+            )
+        ):
             module_hint = _cpath
             ext_ref = ExternalRef(
                 lang="rust",
