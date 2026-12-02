@@ -64,10 +64,12 @@ A request handler's request PARAMETER is a source with no call edge at all
 (WI-sosov). :func:`parameter_seeds` mints a :class:`ParameterSeed` for each
 ``request_ingress`` entry whose kind has a framework contract
 (:data:`REQUEST_PARAMETER_CONTRACTS`, or :data:`GENERIC_ROUTE_CONTRACTS` by
-language for the generic ``http_route``). The contract picks the parameter
-from the names ``ddg_build`` recorded in ``RepoDdg.params``: Express's first
-(second for four-argument error middleware), Go's ``*http.Request``-typed
-one. A seed is minted only when the DDG walked the handler and a use is
+language for the generic ``http_route``, or for python
+:data:`FRAMEWORK_ROUTE_CONTRACTS` by the framework of the handler's route
+concept). The contract picks the parameter from the names ``ddg_build``
+recorded in ``RepoDdg.params``: Express's first (second for four-argument
+error middleware), Go's ``*http.Request``-typed one, a Django view's
+``request``, an ``http.server`` handler's ``self`` (WI-ritog). A seed is minted only when the DDG walked the handler and a use is
 reached from the parameter's entry definition at the handler's own line; a
 route marker (Go's ``http.HandleFunc``) seeds the function it
 ``dispatches_to`` in its own file. Only :func:`propagate_taint_ddg` takes the
@@ -4637,8 +4639,9 @@ def _io_primitive_names(language: str, include_community: bool) -> frozenset[str
 #: ``("typed", T)`` names the parameter whose recorded ``meta.parameters``
 #: type is ``T`` (a Go ``http.Handler`` takes ``r *http.Request`` in either
 #: position). An Express route is an ``http_route``, contracted by language
-#: below. A kind absent here has NO parameter seed: Flask's ``request`` is a
-#: framework global, not a parameter, and a servlet's accessors are
+#: below (python's by framework, :data:`FRAMEWORK_ROUTE_CONTRACTS`). A kind
+#: absent here has NO parameter seed: Flask's ``request`` is a framework
+#: global, not a parameter, and it and a servlet's accessors are
 #: call-seeded by rows (WI-ritog). SHIPPED, so a seed from it has the
 #: standing of a builtin
 #: row: it may represent an arrival (ADR-0049 ruling 3). Re-evaluation
@@ -4654,12 +4657,32 @@ REQUEST_PARAMETER_CONTRACTS: Mapping[str, tuple[str, Any]] = {
 #: "HTTP GET /save" / "HTTP ANY /save"), so the generic kind carries the
 #: language's framework contract: every Express-style framework (Express,
 #: Koa, Fastify, Hapi) hands the request carrier first; a Go handler takes
-#: ``r *http.Request`` in either position; a python ``http_route`` is a Flask
-#: view whose request is a global, so python is absent and seeds nothing.
+#: ``r *http.Request`` in either position. Python is absent: its frameworks
+#: disagree on where the request is, so a python ``http_route`` is contracted
+#: by framework instead (:data:`FRAMEWORK_ROUTE_CONTRACTS`).
 GENERIC_ROUTE_CONTRACTS: Mapping[str, tuple[str, Any]] = {
     "javascript": ("positional", 0),
     "typescript": ("positional", 0),
     "go": ("typed", "*http.Request"),
+}
+
+#: WI-ritog. The generic ``http_route`` contract of a language that has none,
+#: keyed by the FRAMEWORK the handler's route concept names
+#: (``meta.concepts[].framework``, stamped by the framework YAML that detected
+#: it). Python's three common request shapes differ: a Django view takes the
+#: request first (``def view(request)``); an ``http.server`` handler method's
+#: own instance IS the request (``self.path``, ``self.headers``,
+#: ``self.rfile``), its positional 0; a Flask view's request is the
+#: ``flask.request`` global, so ``flask`` is absent here and its accessors are
+#: caller-seeded by the python-web-and-orm overlay's rows. Seeding ``self``
+#: is as coarse as the DDG is: ``self.path`` is a use of ``self``, so every
+#: sink an instance use reaches is reported, the same rule Express's ``req``
+#: follows. Re-evaluation trigger: a python framework YAML whose route
+#: handlers take the request in another seat (a class-based view's
+#: ``get(self, request)``) stamping a route concept on the method.
+FRAMEWORK_ROUTE_CONTRACTS: Mapping[str, tuple[str, Any]] = {
+    "django": ("positional", 0),
+    "python-http-server": ("positional", 0),
 }
 
 #: The module slot a parameter seed's source names: what the finding reports
@@ -4669,7 +4692,24 @@ _PARAMETER_SEED_MODULE: Mapping[str, str] = {
     "javascript": "express",
     "typescript": "express",
     "go": "net/http",
+    "django": "django.http",
+    "python-http-server": "http.server",
 }
+
+
+def _contracted_framework(meta: Mapping[str, Any]) -> str:
+    """The first framework a handler's concepts name that has a route contract.
+
+    ``""`` when none does: no concepts (a route marker, an older map), a
+    concept with no framework stamp, or a framework whose request is not a
+    parameter (Flask).
+    """
+    for concept in meta.get("concepts") or ():
+        if isinstance(concept, Mapping):
+            framework = str(concept.get("framework") or "")
+            if framework in FRAMEWORK_ROUTE_CONTRACTS:
+                return framework
+    return ""
 
 
 @dataclass(frozen=True)
@@ -4723,7 +4763,9 @@ def parameter_seeds(
 
     One per ``request_ingress`` entry whose kind has a contract
     (:data:`REQUEST_PARAMETER_CONTRACTS`, or :data:`GENERIC_ROUTE_CONTRACTS`
-    by language for the generic ``http_route``), whose handler the DDG walked
+    by language for the generic ``http_route``, or for a language with none
+    :data:`FRAMEWORK_ROUTE_CONTRACTS` by the framework of the entry's route
+    concept in *node_meta*), whose handler the DDG walked
     (``ddg_params``, recorded for every walked function), whose contract picks
     a parameter the handler has, and whose parameter has a USE reached from
     its entry definition -- a ``DdgEdge`` for ``(handler, parameter)`` whose
@@ -4760,6 +4802,10 @@ def parameter_seeds(
         if kind == "http_route":
             contract = GENERIC_ROUTE_CONTRACTS.get(language)
             module_slot = _PARAMETER_SEED_MODULE.get(language, "")
+            if contract is None:
+                framework = _contracted_framework(node_meta.get(entry_sym) or {})
+                contract = FRAMEWORK_ROUTE_CONTRACTS.get(framework)
+                module_slot = _PARAMETER_SEED_MODULE.get(framework, "")
         else:
             contract = REQUEST_PARAMETER_CONTRACTS.get(kind)
             module_slot = _PARAMETER_SEED_MODULE.get(kind, "")
