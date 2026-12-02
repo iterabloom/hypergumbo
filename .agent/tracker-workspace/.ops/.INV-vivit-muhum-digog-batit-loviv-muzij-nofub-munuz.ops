@@ -44,3 +44,11 @@
   clock: 4  # f001
   nonce: f001  # f001
   message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Same issue as INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij (a linker's depends_on does not name the analyzers it reads), which now lists this item as an instance and carries the expectation. Reparented there instead of closed: an agent cannot close an invariant (no wont_do; deleted is human-only). The owner may delete this item."  # f001
+- op: update  # 0609
+  at: '2026-12-02T09:42:11Z'  # 0609
+  by: human  # 0609
+  actor: jgstern  # 0609
+  clock: 5  # 0609
+  nonce: '0609'  # 0609
+  set:  # 0609
+    status: deleted  # 0609

@@ -30,3 +30,20 @@
   set: {}  # 88a8
   add:  # 88a8
     tags: [outside_review_10_0_0]  # 88a8
+- op: update  # bc5e
+  at: '2026-12-02T09:54:47Z'  # bc5e
+  by: agent  # bc5e
+  actor: jgstern_agent  # bc5e
+  clock: 3  # bc5e
+  nonce: bc5e  # bc5e
+  set:  # bc5e
+    status: wont_do  # bc5e
+  add:  # bc5e
+    duplicate_of: [WI-sanum-mohit-motos-livar-sipum-timop-gokun-nagit]  # bc5e
+- op: discuss  # e0a9
+  at: '2026-12-02T09:54:47Z'  # e0a9
+  by: agent  # e0a9
+  actor: jgstern_agent  # e0a9
+  clock: 4  # e0a9
+  nonce: e0a9  # e0a9
+  message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Folded into WI-sanum-mohit-motos-livar-sipum-timop-gokun-nagit: both are the methods argument read wrong; its repro and not-checked list are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # e0a9

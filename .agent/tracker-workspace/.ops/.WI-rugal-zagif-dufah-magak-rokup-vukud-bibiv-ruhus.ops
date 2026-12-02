@@ -19,3 +19,18 @@
     pr_ref:  # ed0e
     description: "Found by the 2026-11-24 docstring staleness audit (dev 7e204b35b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11242026/review and verify). Corpus impact not measured. ruby.py:3450-3476: when the typed receiver's class does not declare the method, callee is None and the branch falls through silently. `k = Kid.new; k.hello` with hello inherited from Base emits nothing end to end; `k.missing` also emits nothing, where an untyped receiver gets the external placeholder. The common real shape is `user = User.new; user.save`. The external-class half is WI-fanad. r15, v05."  # ed0e
     fields: {}  # ed0e
+- op: update  # 2f9f
+  at: '2026-12-02T09:54:45Z'  # 2f9f
+  by: agent  # 2f9f
+  actor: jgstern_agent  # 2f9f
+  clock: 2  # 2f9f
+  nonce: 2f9f  # 2f9f
+  set:  # 2f9f
+    status: done  # 2f9f
+- op: discuss  # 41b8
+  at: '2026-12-02T09:54:46Z'  # 41b8
+  by: agent  # 41b8
+  actor: jgstern_agent  # 41b8
+  clock: 3  # 41b8
+  nonce: 41b8  # 41b8
+  message: "Re-ran this item's own repro on dev d4c63e7c9 (2026-12-02), production CLI `hypergumbo run <fixture>`: `http = Net::HTTP.new(\"x\"); http.get(\"/\")` -> calls ruby:Net::HTTP:0-0:get:external_symbol, receiver_type_hint Net::HTTP; `k = Kid.new; k.hello` (hello inherited from Base) -> calls ruby:Kid:0-0:hello:external_symbol (hint Kid) AND calls src/a.rb Base#hello (inherited_calls); `k.missing` -> ruby:Kid:0-0:missing:external_symbol (hint Kid); control `c = Client.new; c.get` -> Client#get. Fixed by 651253eb6 (2026-11-25, ADR-0064 batch 5b: ruby _typed_send reports the call with its type when the class does not declare the method). Still open nearby: WI-gaduf (Client.new still goes to an external initialize). Fixture: session scratchpad rbfx/."  # 41b8

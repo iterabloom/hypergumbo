@@ -52,3 +52,11 @@
   clock: 5  # beb7
   nonce: beb7  # beb7
   message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Same issue as INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij (a linker's depends_on does not name the analyzers it reads), which now lists this item as an instance and carries the expectation. Reparented there instead of closed: an agent cannot close an invariant (no wont_do; deleted is human-only). The owner may delete this item."  # beb7
+- op: update  # 2260
+  at: '2026-12-02T09:41:57Z'  # 2260
+  by: human  # 2260
+  actor: jgstern  # 2260
+  clock: 6  # 2260
+  nonce: '2260'  # 2260
+  set:  # 2260
+    status: deleted  # 2260
