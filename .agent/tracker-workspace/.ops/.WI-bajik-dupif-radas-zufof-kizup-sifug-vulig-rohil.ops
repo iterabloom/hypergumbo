@@ -41,3 +41,10 @@
   clock: 4  # 8ac9
   nonce: 8ac9  # 8ac9
   message: "Measured cost of this item on C++ after PR #2476, which draws the constructions a constructor makes of its bases and object members: because a construction reaches every constructor of its class, constructors no code calls stop being dead-code candidates. Read by the builder from 30 changed answers per tree: sherpa-onnx csrc 12 of 30 wrong for this reason (member-wise config constructors such as `OfflineCanaryModelConfig` with 5 arguments and `TensorrtConfig` with 10; at least 42 of the 157 changed answers take no argument count any construction passes), libzmq src 3 of 30 (`ws_address_t(sa, len)` reached through a copy), binaryen src 4 of 30 not decided (copy and move constructors). Repro: `struct C { C() {} C(int a, int b) {} int get() { return 0; } }; struct D { C c; }; int main() { D d; return d.c.get(); }` -> `C::C(int, int)` is not listed. The stubs carry `argument_count`, so the count is there to choose by."  # 8ac9
+- op: discuss  # 9c0d
+  at: '2026-12-02T19:07:10Z'  # 9c0d
+  by: agent  # 9c0d
+  actor: jgstern_agent  # 9c0d
+  clock: 5  # 9c0d
+  nonce: 9c0d  # 9c0d
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. NOTE (owner discussion 2026-12-02): for Kotlin and Scala, scip-java (WI-sopab) would record a reference to the constructor itself (from how semanticdb records constructors; not checked on a Kotlin repo), so its go/no-go counts this item's residual. C++ and Swift get nothing from it. Without a backend this is a choice of what the analyzer emits and needs no type inference, so it can be fixed on its own."  # 9c0d

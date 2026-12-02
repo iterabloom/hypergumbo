@@ -1,0 +1,92 @@
+- op: create  # f06c
+  at: '2026-12-02T18:41:30Z'  # f06c
+  by: agent  # f06c
+  actor: jgstern_agent  # f06c
+  clock: 1  # f06c
+  nonce: f06c  # f06c
+  data:  # f06c
+    kind: work_item  # f06c
+    title: "rust: with both backends on, a tree-sitter stub naming an in-crate path stays unmarked at full rank next to the rust-analyzer edge for the same call (116 on ripgrep); tree-sitter alone marks it"  # f06c
+    status: todo_hard  # f06c
+    priority: 3  # f06c
+    parent:  # f06c
+    tags:  # f06c
+    - rust  # f06c
+    - rust_analyzer  # f06c
+    - call_graph  # f06c
+    isbefore: []  # f06c
+    duplicate_of: []  # f06c
+    not_duplicate_of: []  # f06c
+    pr_ref:  # f06c
+    description: "WHAT\nWith both Rust backends on (`--backend rust-analyzer`), a tree-sitter stub that names an in-crate path stays at full rank, NOT marked superseded, next to the rust-analyzer edge for the same call. In a tree-sitter-only run the same stub IS marked.\n\nMECHANISM (observed, dev 2f2315215)\n- rust.py never binds a method call on a receiver typed by an in-crate path itself: it emits an unresolved stub whose dst states the path (`rust:crate::flags::lowargs::ContextMode:0-0:set_both:external_symbol`).\n- Tree-sitter-only run: the inherited-calls-linker resolves it to `ContextMode::set_both` and names the stub in derived_from, so finalize 7a (§14.1) marks it.\n- Two-backend run: the SCIP edge for the call has origin ['scip'], derived_from None; the inherited-calls-linker produces no edge for it (it contributes 1322 resolved edges to ripgrep's tree-sitter arm, 63 to the two-backend arm; why, not checked). The same-site rule then skips the stub because it states a module (ADR-0057 §15.1).\n\nREPRO\n- ripgrep (~/whole_bunch_of_repos/ripgrep 0a88ccc), `hypergumbo run <tree> --backend rust-analyzer`: crates/core/flags/defs.rs:1091 `mode.set_both(5)` in test_context: resolved SCIP edge + unmarked stub. Same tree with `--backend tree-sitter`: stub marked, superseded_by the inherited-calls-linker edge.\n- Size on ripgrep: 116 same-callee-name stubs unmarked at sites only SCIP resolves (maps and compare.py: ~/hg_wt_scratch/hugir_ra/).\n- Tree-sitter-only fixtures showing the linker path: ~/hg_wt_scratch/cratepath/{fx,dirmod,manualdefault,both}.\n\nWHY IT MATTERS\nAny output that does not sort by rank shows a wrong-looking \"unresolved external\" call next to the right one. Some of these stubs are wrong paths, not just unbound ones (defs.rs:1179 names FieldMatchSeparator::disabled because of a separate use-alias scoping bug; SCIP: ContextSeparator::disabled).\n\nOPEN\nWhether to change the §15.1 rule, the linker's behavior in a two-backend run, or what rust.py emits: an owner-requested review of the alternatives is at ~/hypergumbo_lab_notebook/demo_prep_12022026/ADR57_STUB_MARKING_REVIEW.md (in progress at filing)."  # f06c
+    fields: {}  # f06c
+- op: update  # 18ae
+  at: '2026-12-02T19:06:52Z'  # 18ae
+  by: agent  # 18ae
+  actor: jgstern_agent  # 18ae
+  clock: 2  # 18ae
+  nonce: 18ae  # 18ae
+  set: {}  # 18ae
+  add:  # 18ae
+    isbefore: [WI-hugir-fumih-lusiv-jizit-nojam-miban-bafaz-dasit]  # 18ae
+- op: update  # ecee
+  at: '2026-12-02T19:06:52Z'  # ecee
+  by: agent  # ecee
+  actor: jgstern_agent  # ecee
+  clock: 3  # ecee
+  nonce: ecee  # ecee
+  set: {}  # ecee
+  add:  # ecee
+    isbefore: [WI-tosut-puvag-povov-virot-hazum-likag-tomag-rizug]  # ecee
+- op: update  # 764b
+  at: '2026-12-02T19:06:52Z'  # 764b
+  by: agent  # 764b
+  actor: jgstern_agent  # 764b
+  clock: 4  # 764b
+  nonce: 764b  # 764b
+  set: {}  # 764b
+  add:  # 764b
+    isbefore: [INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar]  # 764b
+- op: update  # fbdd
+  at: '2026-12-02T19:06:53Z'  # fbdd
+  by: agent  # fbdd
+  actor: jgstern_agent  # fbdd
+  clock: 5  # fbdd
+  nonce: fbdd  # fbdd
+  set: {}  # fbdd
+  add:  # fbdd
+    isbefore: [WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil]  # fbdd
+- op: update  # 58e9
+  at: '2026-12-02T19:06:53Z'  # 58e9
+  by: agent  # 58e9
+  actor: jgstern_agent  # 58e9
+  clock: 6  # 58e9
+  nonce: '58e9'  # 58e9
+  set: {}  # 58e9
+  add:  # 58e9
+    isbefore: [WI-jubag-nopor-dojar-ludah-rorim-nuguv-vosoj-finuk]  # 58e9
+- op: update  # 697c
+  at: '2026-12-02T19:06:53Z'  # 697c
+  by: agent  # 697c
+  actor: jgstern_agent  # 697c
+  clock: 7  # 697c
+  nonce: 697c  # 697c
+  set: {}  # 697c
+  add:  # 697c
+    isbefore: [WI-figag-jovis-johul-vihom-kohut-tisut-somil-zijim]  # 697c
+- op: update  # 5015
+  at: '2026-12-02T19:06:53Z'  # 5015
+  by: agent  # 5015
+  actor: jgstern_agent  # 5015
+  clock: 8  # 5015
+  nonce: '5015'  # 5015
+  set: {}  # 5015
+  add:  # 5015
+    isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 5015
+- op: discuss  # d7cb
+  at: '2026-12-02T19:07:20Z'  # d7cb
+  by: agent  # d7cb
+  actor: jgstern_agent  # d7cb
+  clock: 9  # d7cb
+  nonce: d7cb  # d7cb
+  message: "REVIEW DONE (owner-requested, ~/hypergumbo_lab_notebook/demo_prep_12022026/ADR57_STUB_MARKING_REVIEW.md). CAUSE: not ADR-0057 §15.1. The inherited-calls-linker drops its own resolution when the (src, target) pair already exists: linkers/inherited_calls.py:2385 'if (edge.src, resolved_target.id) in existing_call_pairs: return None' (verified; 18 existing_call_pairs references in the file). With rust-analyzer on, SCIP already has that edge, so the linker emits nothing, its derived_from (the §14.1 'this stub resolves to that' record) never exists, and the stub stays unmarked: 422 module-stating stubs the tree-sitter-only run marks lose the mark, plus 152 with no module (142 on another line than SCIP's edge, out of the same-line rule's reach). FIX CHOSEN (owner 2026-12-02: 'go for it'): when the pair already exists, the linker still records which stub it consumed and §14.1 marks the stub against the surviving edge; §15.1 unchanged, no new ruling; any language. REJECTED: the crate::/self::/super:: prefix rule (Rust-only, loosens a withholding gate, misses 227, would mark the wrong FieldMatchSeparator stub as superseded). Review did not patch or re-run anything; recovery counts are from the existing maps. The FieldMatchSeparator stub itself is fixed by PR #2521 (block-scoped Rust use)."  # d7cb

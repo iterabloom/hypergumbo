@@ -20,3 +20,19 @@
     pr_ref:  # c08f
     description: "WHAT\nScoping variable types to their function (INV-zabud) removed 570 resolved call edges on 28 repositories (kotlin 330 of 11,982; rust 107; typescript 75; scala 23; java 10; lua 4; ruby 1). Of 80 read in the caller's source, about 70 pointed at the RIGHT method. They had been typed by a same-named variable of another function. This item is the list of what the analyzers do not derive inside the function, by shape, with one real instance each. It is the measured target for the shared pass's receiver origins \"result of calling F\" and \"annotated T\".\n\nSHAPES (files: ~/hypergumbo_lab_notebook/var_scope_11242026/sample_*.txt, STATUS.md)\n1. A local bound to a call result.\n   - kotlin: val call = client.newCall(request) (okhttp CallTest.kt; client is a property with an inferred type); val connection = connect(peer), connect being a method of the same class with a declared return type (Http2ConnectionTest.kt).\n   - typescript: const applicationContext = await testHelper(..), testHelper declared Promise<NestApplicationContext> (nest core/test/nest-application-context.spec.ts).\n   - rust: let mut printer = StandardBuilder::new().build(w) (ripgrep crates/printer/src/standard.rs): a chained constructor in a let.\n2. An untyped lambda, closure or loop variable over a typed collection: kotlin { chain -> .. } and for (webSocket in webSockets); typescript this.getConnections().forEach((connection) => ..); java reducers.forEach((r) -> r.addArgs(args)).\n3. A field reached by a bare name: java commandObjects in jedis Pipeline.java (an inherited field; a constructor parameter of the same name used to type it); typescript const { message } = this.\n\nHOW TO MEASURE A FIX\n~/hypergumbo_lab_notebook/var_scope_11242026: trees.txt (28 trees), run_arm.sh, compare_all.py, sample.py; the base/ maps are dev 5db33d7f6 and the final/ maps are the INV-zabud branch. A fix shows as gained-new edges on the same callers.\n\nNOT DONE\nThe dropped edges were sampled, not classified one by one: the share of each shape is not known."  # c08f
     fields: {}  # c08f
+- op: update  # a4a1
+  at: '2026-12-02T19:06:53Z'  # a4a1
+  by: agent  # a4a1
+  actor: jgstern_agent  # a4a1
+  clock: 2  # a4a1
+  nonce: a4a1  # a4a1
+  set: {}  # a4a1
+  add:  # a4a1
+    isbefore: [WI-figag-jovis-johul-vihom-kohut-tisut-somil-zijim]  # a4a1
+- op: discuss  # 338b
+  at: '2026-12-02T19:07:09Z'  # 338b
+  by: agent  # 338b
+  actor: jgstern_agent  # 338b
+  clock: 3  # 338b
+  nonce: 338b  # 338b
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. PLAN (owner-approved order): 1. the shared-pass receiver origins 'result of calling F' and 'annotated T' (this item), planned as ONE piece with WI-tosut (argument types at the call site: same machinery) and INV-jutog (an unresolved call lists its candidates: the shared pass is the one place that knows them); 2. TypeScript backend WI-figag; 3. Java/Kotlin/Scala backend WI-sopab, measured first. RUST IS COVERED BY THE OPT-IN rust-analyzer BACKEND, measured 2026-12-02 on ripgrep (dev 2f2315215): of this item's 106 ripgrep lost-dropped edges, 82 come back as the same pair; the other 24 base edges were WRONG (e.g. builder.build() in types -> HaystackBuilder::build; line.len() on &[u8] -> Match::len) and the backend gives the right in-repo target (19) or none (5, external). ~4,000 more call sites resolved; no target disagreement with tree-sitter (all 210 differences are which line a chained call is filed under); 715 macro-generated functions only it sees; 12x slower (29 s -> 358 s). Not measured: any other Rust tree. Record: ~/hypergumbo_lab_notebook/demo_prep_12022026/RUST_ANALYZER_RIPGREP.md. Left for Rust: default-on vs opt-in (it executes build.rs: trust grant) and WI-jimis."  # 338b

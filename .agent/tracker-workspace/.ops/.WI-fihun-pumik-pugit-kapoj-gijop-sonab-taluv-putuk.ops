@@ -147,3 +147,10 @@
   clock: 18  # b314
   nonce: b314  # b314
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-sudum-jomug-mavod-zuhar-lumip-hozab-budof-rilon. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: method-call-recovery-linker mis-binds 7 of 49 self-analysis edges (5 loop/comprehension targets, 2 builtin-constructor locals): the stub abstains, no receiver_type_hint is stamped, and line proximity picks the wrong class"  # b314
+- op: discuss  # 4b40
+  at: '2026-12-02T16:13:26Z'  # 4b40
+  by: agent  # 4b40
+  actor: jgstern_agent  # 4b40
+  clock: 19  # 4b40
+  nonce: 4b40  # 4b40
+  message: "PARTLY DONE in PR #2519 (merged, dev f8685555e); open. The Python builtin-receiver shapes are gone through WI-sisam's receiver facts: tracker cli.py:3855 handler_map.get and stop_hook.py:294 set().add no longer bind. test_py_class_hint_line_proximity.py runs analyzer + both linkers on real source for the dict and set shapes (with controls) and pins the loop-target shape as still bound, so its fix shows as a change. LEFT: loop and comprehension targets (9 Python binds on the self tree, e.g. compact.py:1750 sym.to_dict() -> CompactResult.to_dict; needs element types from the iterable), Swift .store(in:) (17 binds), _hint_agrees_with_declared short-name equality with no subclass carve-out; jenkins and Java measurements not re-run."  # 4b40

@@ -1,0 +1,31 @@
+- op: create  # e506
+  at: '2026-12-02T19:06:26Z'  # e506
+  by: agent  # e506
+  actor: jgstern_agent  # e506
+  clock: 1  # e506
+  nonce: e506  # e506
+  data:  # e506
+    kind: work_item  # e506
+    title: "TypeScript/JavaScript type-checker backend through scip-typescript (read-only, no trust grant), on the shared SCIP ingest layer"  # e506
+    status: todo_hard  # e506
+    priority: 3  # e506
+    parent:  # e506
+    tags:  # e506
+    - call_graph  # e506
+    - scip  # e506
+    - typescript  # e506
+    isbefore: []  # e506
+    duplicate_of: []  # e506
+    not_duplicate_of: []  # e506
+    pr_ref:  # e506
+    description: "WHAT\nAdd an opt-in-or-default TypeScript/JavaScript type-checker backend through scip-typescript, on the shared SCIP ingest layer (WI-nokoh, done; rust-analyzer and scip-python already use it).\n\nWHY\nReceivers typed only by a call result, `await`, generics or a lambda parameter (WI-hugir: TypeScript 75 of the 570 lost edges) are resolved by the TypeScript compiler. scip-typescript only reads the code (no build, no code execution), so it needs no trust grant, like scip-python; needs Node and a tsconfig.json. Covers JS too.\n\nEVIDENCE THAT THE ROUTE WORKS (Rust analogue, 2026-12-02)\nripgrep with --backend rust-analyzer: 82 of WI-hugir's 106 lost ripgrep edges back exactly; the other 24 old edges were wrong and the backend gave the right target or none; no target disagreement with tree-sitter; 12x slower. ~/hypergumbo_lab_notebook/demo_prep_12022026/RUST_ANALYZER_RIPGREP.md.\n\nPLAN NOTES\ndocs/future/scip-generalization-vision.md (TypeScript section; ~3-5 days, mostly id parity). Decide default-on vs opt-in with the owner. Measure on WI-hugir's TS trees (var_scope_11242026) against the shared-pass result.\n\nORDER (owner 2026-12-02): after the shared-pass receiver work (WI-hugir), which is after the two current follow-ups."  # e506
+    fields: {}  # e506
+- op: update  # 1a83
+  at: '2026-12-02T19:06:54Z'  # 1a83
+  by: agent  # 1a83
+  actor: jgstern_agent  # 1a83
+  clock: 2  # 1a83
+  nonce: 1a83  # 1a83
+  set: {}  # 1a83
+  add:  # 1a83
+    isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 1a83

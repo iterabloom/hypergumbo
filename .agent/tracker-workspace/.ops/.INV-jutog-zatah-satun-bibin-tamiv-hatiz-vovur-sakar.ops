@@ -71,3 +71,10 @@
   clock: 8  # 0512
   nonce: '0512'  # 0512
   message: "Correction to the entry above: the function is _choose_among (symbol_resolution.py:189), not _settle_tie; its unresolved return is line 212."  # 0512
+- op: discuss  # c675
+  at: '2026-12-02T19:07:09Z'  # c675
+  by: agent  # c675
+  actor: jgstern_agent  # c675
+  clock: 9  # c675
+  nonce: c675  # c675
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. PLAN (owner-approved): the missing half (an unresolved tie does not list its candidates) belongs to the shared call-resolution pass, the one place that knows the candidates; plan it with WI-hugir and WI-tosut as one piece. Type-checker backends (WI-figag, WI-sopab) leave fewer calls unresolved but do not change the output contract."  # c675

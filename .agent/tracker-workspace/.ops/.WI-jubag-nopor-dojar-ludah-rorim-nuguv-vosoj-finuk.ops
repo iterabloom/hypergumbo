@@ -143,3 +143,10 @@
   clock: 18  # d652
   nonce: d652  # d652
   message: "Correction to the 2026-12-02 header: the owner deleted META-sigap-hafis-ruhur-ramog-bogap-jinol-vuzoj-pajoh the same day, so it does not stay open until this item is done. This item alone carries the family's statement (external-constructor instantiates outside Python) at P2."  # d652
+- op: discuss  # 9e7e
+  at: '2026-12-02T19:07:10Z'  # 9e7e
+  by: agent  # 9e7e
+  actor: jgstern_agent  # 9e7e
+  clock: 19  # 9e7e
+  nonce: 9e7e  # 9e7e
+  message: "QUEUED (owner 2026-12-02): after WI-fitup (import aliases scoped to their function: Python, Scala, Elixir) and WI-jimis (linker keeps the stub-to-resolution record when the edge already exists); isbefore links set. NOTE (owner discussion 2026-12-02): the constructed type's name is written at the site, so this is a choice of what the analyzers emit, not type inference; fixable in the analyzers or the shared pass without a backend. Not checked: whether the SCIP ingest keeps references to symbols outside the repo (which would let WI-figag/WI-sopab supply the exact library symbol)."  # 9e7e
