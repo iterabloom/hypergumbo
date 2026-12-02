@@ -45,6 +45,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/forgejo-api.sh"
 
 load_env
+
+# NOT FROM A LINKED WORKTREE (WI-lazak). Every file this script keeps is
+# "$REPO_ROOT/.git/<name>" (PR_PENDING, the watcher handle and log, the result
+# sentinel, the history ledger, the vPR queue), and REPO_ROOT is the worktree's
+# top level, where .git is a FILE: every one of those writes fails, and the
+# PR_PENDING gate other runs wait on is never set. Refused here, before the
+# mode gate and before any write -- the sentinel cannot be written either, so
+# the message and exit 1 are the whole record.
+if [[ -f "$REPO_ROOT/.git" ]]; then
+	_main_checkout="$(dirname "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")"
+	echo "❌ auto-pr: $REPO_ROOT is a linked worktree; its state files live in the main checkout's .git." >&2
+	echo "   Run it from the main checkout: cd $_main_checkout (check the branch out there first)." >&2
+	exit 1
+fi
+
 QUEUE_FILE="$REPO_ROOT/.git/PR_QUEUE"
 
 # ------------------------------------------------------------------
