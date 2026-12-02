@@ -32,8 +32,10 @@ from hypergumbo_core.entrypoints import (
     all_known_entrypoint_kinds,
 )
 from hypergumbo_core.sketch import _ENTRYPOINT_GROUPS
+from hypergumbo_core.framework_patterns import load_framework_patterns
 from hypergumbo_core.taint import (
     _PARAMETER_SEED_MODULE,
+    FRAMEWORK_ROUTE_CONTRACTS,
     GENERIC_ROUTE_CONTRACTS,
     REQUEST_PARAMETER_CONTRACTS,
 )
@@ -94,11 +96,15 @@ def test_every_kind_a_reader_names_is_a_known_kind() -> None:
     for _heading, kinds in _ENTRYPOINT_GROUPS:
         assert kinds <= known
     # A request-parameter contract keyed by kind names a request-ingress
-    # kind; the module slot is keyed by such a kind or by a language of the
-    # generic route contract.
+    # kind; the module slot is keyed by such a kind, by a language of the
+    # generic route contract, or by a framework of the per-framework route
+    # contract, and that framework is a shipped framework pattern file.
     assert set(REQUEST_PARAMETER_CONTRACTS) <= REQUEST_INGRESS_KINDS
     assert set(_PARAMETER_SEED_MODULE) <= (
-        set(REQUEST_PARAMETER_CONTRACTS) | set(GENERIC_ROUTE_CONTRACTS))
+        set(REQUEST_PARAMETER_CONTRACTS) | set(GENERIC_ROUTE_CONTRACTS)
+        | set(FRAMEWORK_ROUTE_CONTRACTS))
+    for framework in FRAMEWORK_ROUTE_CONTRACTS:
+        assert load_framework_patterns(framework) is not None, framework
 
 
 def test_the_published_schema_lists_no_removed_kind() -> None:
