@@ -19,3 +19,19 @@
     pr_ref:  # 5be2
     description: "WHAT. scripts/agent-notes `_cmd_set` writes whatever text it is given (read 2026-12-02). `agent-notes --set \"$(cat F)\"` with F missing passes an empty string and the recovery notes are gone; LIVE.md keeps a rule to chain it after a length check.\n\nDO. Refuse empty or whitespace-only text with exit 2 and a message (an explicit --clear for the rare intended wipe). Test both.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 5be2
     fields: {}  # 5be2
+- op: update  # 34e6
+  at: '2026-12-02T02:15:03Z'  # 34e6
+  by: agent  # 34e6
+  actor: jgstern_agent  # 34e6
+  clock: 2  # 34e6
+  nonce: '34e6'  # 34e6
+  set:  # 34e6
+    status: done  # 34e6
+    pr_ref: '2503'  # 34e6
+- op: discuss  # 51ca
+  at: '2026-12-02T02:15:03Z'  # 51ca
+  by: agent  # 51ca
+  actor: jgstern_agent  # 51ca
+  clock: 3  # 51ca
+  nonce: 51ca  # 51ca
+  message: "FIXED in PR #2503. Repro on dev 6845e47ec (PR #2503 merged 2026-12-02): `AGENT_NOTES_FILE=n.json agent-notes --set keep`, then `agent-notes --set \"$(cat missing)\"` -> exit 2, stderr 'agent-notes: --set got empty text; the notes are unchanged (use --clear to remove them)', `--show` still prints 'keep'. --append is refused the same way; --clear still removes (tests/test_agent_notes_cli.py, 8 cases)."  # 51ca

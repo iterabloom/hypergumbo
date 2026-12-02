@@ -19,3 +19,19 @@
     pr_ref:  # abba
     description: "WHAT. scripts/check-io-allowlist write_allowlist (line ~907, 2026-12-02) re-serializes the whole parsed document with yaml.dump(..., width=88). Any formatting the file had (hand wrapping, comments inside the body) is replaced, so --update produces a diff over the whole file; LIVE.md says to insert entries by hand instead.\n\nDO. Update in place: change only the entries whose counts or sites changed (a textual insert/replace keyed by entry, or a round-trip YAML writer), so --update's diff is the changed entries. Test: a file with a comment and a hand-wrapped entry survives an update of another entry byte for byte.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # abba
     fields: {}  # abba
+- op: update  # 9fc6
+  at: '2026-12-02T02:15:03Z'  # 9fc6
+  by: agent  # 9fc6
+  actor: jgstern_agent  # 9fc6
+  clock: 2  # 9fc6
+  nonce: 9fc6  # 9fc6
+  set:  # 9fc6
+    status: done  # 9fc6
+    pr_ref: '2503'  # 9fc6
+- op: discuss  # c7d0
+  at: '2026-12-02T02:15:04Z'  # c7d0
+  by: agent  # c7d0
+  actor: jgstern_agent  # c7d0
+  clock: 3  # c7d0
+  nonce: c7d0  # c7d0
+  message: "FIXED in PR #2503. Repro on dev 6845e47ec (PR #2503 merged 2026-12-02): copy docs/hypergumbo.io-allowlist.yaml, `scripts/check-io-allowlist --update --allowlist copy` -> 'OK — 321 site(s) in 268 reviewed entr(y/ies)', and `cmp` reports the copy byte-identical to the committed file (before: 212 changed lines). A changed block is re-dumped, an unchanged one keeps its text and comments, site order alone is not a change (tests in tests/test_check_io_allowlist.py, one a live no-op test; the order test was seen to fail with the sort removed)."  # c7d0

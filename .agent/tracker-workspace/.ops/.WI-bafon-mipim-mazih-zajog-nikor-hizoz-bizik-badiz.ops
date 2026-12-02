@@ -19,3 +19,19 @@
     pr_ref:  # 88e1
     description: "WHAT. scripts/tracker execs `hypergumbo-tracker` from PATH, else `python3 -m hypergumbo_tracker.cli` (read 2026-12-02). In a shell without the repo venv that is whatever else is installed (a pipx copy, the human's PyPI copy), possibly another version; LIVE.md notes `tracker --json` printing nothing in a fresh shell. Not checked: which binary that was.\n\nDO. Prefer the repo's own .venv/bin/hypergumbo-tracker when it exists, then PATH, and say which one ran when it is not the repo's (stderr, one line). Mind two-user mode (INV-hivog, WI-buzis): the human's entry point is their own install, and this wrapper must not route the human into the agent's venv.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 88e1
     fields: {}  # 88e1
+- op: update  # 572c
+  at: '2026-12-02T02:15:04Z'  # 572c
+  by: agent  # 572c
+  actor: jgstern_agent  # 572c
+  clock: 2  # 572c
+  nonce: 572c  # 572c
+  set:  # 572c
+    status: done  # 572c
+    pr_ref: '2503'  # 572c
+- op: discuss  # dd5b
+  at: '2026-12-02T02:15:04Z'  # dd5b
+  by: agent  # dd5b
+  actor: jgstern_agent  # dd5b
+  clock: 3  # dd5b
+  nonce: dd5b  # dd5b
+  message: "FIXED in PR #2503. Repro on dev 6845e47ec (PR #2503 merged 2026-12-02): `env -i HOME=$HOME PATH=/usr/bin:/bin bash scripts/tracker --json show WI-bafon` prints the item's JSON through the repo's .venv/bin/hypergumbo-tracker (stderr only the tracker's own auto-sync line). A repo venv owned by another user is not run (two-user mode) and the wrapper says so; with no repo venv PATH runs as before (tests/test_tracker_wrapper.py; the another-owner case skips when the suite runs as root). Not checked: which binary answered with nothing in a fresh shell before."  # dd5b

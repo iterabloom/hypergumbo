@@ -20,3 +20,12 @@
     pr_ref:  # 11b2
     description: "WHAT. The pre-PR run every PR is expected to pass before auto-pr (line citations, quick tests, a self-selected smart-test run, architecture doc, claims coverage, optional self-claims, I/O allowlist, manifest commit, optional per-package stage) is ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/prepr.sh, and its CI stand-ins are in another notebook directory (post_release_11162026/tools/ci_stubs). The repo does not contain the procedure its PRs depend on.\n\nDO. Move it into scripts/ (name it; keep the verdict line DONE / STOP / FAILED in a summary file), with the stubs, and tests. Carry over the rules it has gathered, each with its reason (its comments): stop at the first red step; the per-package and self-claims stages off by default (owner 11-19, 11-24); since 2026-12-02 the quick stage adds every packages/*/tests/test_call_anchor_gate*.py and tests/test_check_allowlist_commands.py::test_live_tree_passes when a packages/*/src file changed since the merge-base with origin/dev (83 tests, ~8 s; plan 1 B lost three 5-13 min runs to them).\n\nALSO, the final checks before auto-pr for a large PR (owner question 2026-12-02): check-package-coverage --serial runs every package's tests, each package alone; with `smart-test tests/ packages/hypergumbo/tests` (the 182 files it does not run) that covers everything smart-test --full runs except cross-package interference in one process. So: --full only when the change touches shared state (registries, shared fixtures, conftest). Write the rule into the script's help or a playbook.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 11b2
     fields: {}  # 11b2
+- op: update  # b0a2
+  at: '2026-12-02T01:55:28Z'  # b0a2
+  by: agent  # b0a2
+  actor: jgstern_agent  # b0a2
+  clock: 2  # b0a2
+  nonce: b0a2  # b0a2
+  set: {}  # b0a2
+  add:  # b0a2
+    not_duplicate_of: [WI-vopub-nopuh-hufub-fimif-mulim-paham-molub-ruzup]  # b0a2
