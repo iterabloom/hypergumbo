@@ -357,13 +357,13 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
     const = scores["constant-read-elsewhere"]
     readers = {f"{core}test_reads_attr.py", f"{core}test_reads_name.py",
                f"{core}test_reads_at_import.py", f"{core}test_imports_late.py"}
-    # THE KNOWN MISS. reads_lazily.py is a SOURCE module that imports limits
-    # inside a function, and an import there is not an edge (counting those
-    # would put cli's whole closure under every test file of the real tree). Its
-    # test fails when the constant changes and the manifest does not hold it.
-    # The static stage is not pinned for it: a slicing build that scopes a
+    # NOT PINNED: reads_lazily.py is a SOURCE module that imports limits inside
+    # a function, and an import there is not an edge (counting those would put
+    # cli's whole closure under every test file of the real tree). Whether its
+    # test is selected depends on the build that slices: one that scopes a
     # function's imports to the function reads ``limits.CAP`` in ``late()`` as
-    # a reference and reaches the test; an older stable build does not.
+    # a reference and reaches the test; an older stable build misses it, and
+    # the test fails when the constant changes. It is a must, selected or not.
     lazy_source = f"{core}test_reads_lazily.py"
     assert readers | {lazy_source} <= set(const["must"])
     assert readers - set(const["selected"]["static"]), "the slice selects every reader"
@@ -371,7 +371,6 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
         assert readers <= set(const["selected"][stage]), stage
         assert set(const["must"]) - {lazy_source} <= set(const["selected"][stage]), stage
         assert not set(const["should_not"]) & set(const["selected"][stage]), stage
-    assert lazy_source not in set(const["selected"]["manifest"])
     # NOT A MISS WHEN THE FUNCTION RUNS AT IMPORT. derives_at_import.py imports
     # limits inside _derive() too, and calls _derive() as it loads: loading it
     # loads limits, with no module-level import to say so. The bed's full run
