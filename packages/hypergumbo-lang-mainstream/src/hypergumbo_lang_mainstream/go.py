@@ -307,6 +307,7 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    claim_declaration_silence,
     constructed_from_callee,
     distinguish_same_line_ids,
     AnalysisResult,
@@ -6967,6 +6968,9 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
                         meta={"ref_construct": "build_tag_alternative"},
                     ))
 
+    # A file read with nothing declared or called is a stated silence,
+    # not ``unreported`` (WI-lisan; reachable since INV-zopiz).
+    claim_declaration_silence(run, all_symbols, all_symbols, all_edges)
     return AnalysisResult(
         symbols=all_symbols,
         edges=all_edges,

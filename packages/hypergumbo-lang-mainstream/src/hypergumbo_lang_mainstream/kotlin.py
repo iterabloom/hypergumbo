@@ -273,6 +273,7 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, NameResolver
 from hypergumbo_core.analyze.base import (
+    claim_declaration_silence,
     normalize_with_type_parameters,
     AnalysisResult,
     SymbolsAt,
@@ -3632,6 +3633,9 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         from hypergumbo_lang_mainstream.jvm_deps import parse_jvm_dependencies
         jvm_manifest = parse_jvm_dependencies(repo_root)
 
+        # A file read with nothing declared or called is a stated silence,
+        # not ``unreported`` (WI-lisan; reachable since INV-zopiz).
+        claim_declaration_silence(run, all_symbols, all_symbols, all_edges)
         return AnalysisResult(
             symbols=all_symbols,
             edges=all_edges,

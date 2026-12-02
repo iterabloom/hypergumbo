@@ -22,6 +22,7 @@ from typing import Callable
 import pytest
 
 from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.pass_silence import NO_CANDIDATE_CONSTRUCT
 from hypergumbo_lang_mainstream.csharp import analyze_csharp
 from hypergumbo_lang_mainstream.go import analyze_go
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
@@ -133,3 +134,37 @@ def test_symbolless_file_emits_its_top_level_edges(
     # Accounting: a parsed file is analysed, not skipped.
     assert bare.run.files_analyzed == 1, (lang, bare.run.files_analyzed)
     assert bare.run.files_skipped == 0, (lang, bare.run.files_skipped)
+
+
+# A file that is read but holds nothing to emit: no declaration, no call, no
+# import. Before INV-zopiz such a file was skipped, so the run read nothing and
+# the orchestrator stamped ``no_candidate_files``; now it is read, and the
+# analyzer must state its own silence rather than leave it ``unreported``.
+_EMPTY_CASES = [
+    ("ruby", analyze_ruby, "a.rb", "x = 1\n"),
+    ("go", analyze_go, "a.go", "package main\n"),
+    ("kotlin", analyze_kotlin, "a.kt", "package app\n"),
+    ("csharp", analyze_csharp, "A.cs", "// nothing here\n"),
+]
+
+
+@pytest.mark.parametrize(
+    "lang, analyze, name, text", _EMPTY_CASES, ids=[c[0] for c in _EMPTY_CASES],
+)
+def test_a_read_file_with_nothing_to_emit_states_its_silence(
+    tmp_path: Path, lang: str, analyze: Callable[[Path], AnalysisResult],
+    name: str, text: str,
+) -> None:
+    result = _analyse(tmp_path, "empty", name, text, analyze)
+    # Reach: the file was read and nothing came out of it.
+    assert result.run is not None and result.run.files_analyzed == 1, lang
+    assert not result.symbols and not result.edges, (lang, result.symbols, result.edges)
+    assert result.run.silence_reason == NO_CANDIDATE_CONSTRUCT, (
+        lang, result.run.silence_reason)
+
+
+def test_a_file_that_emits_has_no_silence_to_explain(tmp_path: Path) -> None:
+    """Control: a run that emitted an edge states no silence reason."""
+    result = _analyse(tmp_path, "ctl", "a.rb", 'require "json"\n', analyze_ruby)
+    assert result.edges, result.edges
+    assert result.run is not None and result.run.silence_reason == ""
