@@ -8488,26 +8488,35 @@ def _extract_edges(
 
             # Track variable assignments for type inference
             # e.g., stub = EmailServiceStub(channel) -> var_types['stub'] = EmailServiceStub
-            if isinstance(node, ast.Assign):
+            # An annotated assignment whose annotation is a typing special form
+            # (``R: Final = Registry()``, ``x: Any = f()``) is typed from its VALUE,
+            # exactly as the same assignment without the annotation: the special
+            # form names no type (WI-pizan-botiz). Every other annotated assignment
+            # is typed by its annotation below.
+            assign = (
+                node if isinstance(node, ast.Assign)
+                else _special_form_assign_view(node, imports, module_imports)
+            )
+            if assign is not None:
                 # WI-himim: a rebinding drops the medium the old value carried
                 # (and its members'), whatever the new value is.
-                for _bound_name in _assigned_simple_names(node.targets):
+                for _bound_name in _assigned_simple_names(assign.targets):
                     for _stale in [
                         k for k in external_var_types
                         if (k == _bound_name or k.startswith(_bound_name + "."))
                         and k.endswith(_MEDIUM_SEGMENT)
                     ]:
                         del external_var_types[_stale]
-                if isinstance(node.value, ast.Await) and isinstance(node.value.value, ast.Call):
-                    _bind_awaited_producer(node.targets, node.value.value)
+                if isinstance(assign.value, ast.Await) and isinstance(assign.value.value, ast.Call):
+                    _bind_awaited_producer(assign.targets, assign.value.value)
                 # WI-gulaz: a MODEL INSTANCE returned by a manager --
                 # ``o = Order.objects.get(...)``, ``p = order.payments.create(...)``,
                 # ``obj, made = ....get_or_create(...)`` -- binds the target to the
                 # project class the way a constructor does, so its accessors are
                 # manager roots below. Before the generic Call branch, which
                 # cannot resolve a chained callee and would leave the name untyped.
-                if _oracle is not None and isinstance(node.value, ast.Call):
-                    for target in node.targets:
+                if _oracle is not None and isinstance(assign.value, ast.Call):
+                    for target in assign.targets:
                         _bound = (
                             target if isinstance(target, ast.Name)
                             else target.elts[0]
@@ -8518,7 +8527,7 @@ def _extract_edges(
                         if _bound is None:
                             continue
                         _model = _oracle.instance_from_call(
-                            node.value, unpacked=isinstance(target, ast.Tuple),
+                            assign.value, unpacked=isinstance(target, ast.Tuple),
                         )
                         if _model is not None:
                             var_types[_bound.id] = _model
@@ -8526,9 +8535,9 @@ def _extract_edges(
                             _bind_project_class_fields(
                                 _bound.id, _model, external_var_types,
                             )
-                for target in node.targets:
+                for target in assign.targets:
                     if isinstance(target, ast.Name) and not isinstance(
-                        node.value, ast.Call,
+                        assign.value, ast.Call,
                     ):
                         # A derivation whose RHS is not a call at all — ``p = d / "f"``.
                         # The Call branch below runs in-repo class resolution first and
@@ -8536,15 +8545,15 @@ def _extract_edges(
                         # target to resolve, so it needs its own entry point rather than
                         # loosening that branch's guard.
                         derived = _derived_receiver_module(
-                            node.value, external_var_types,
+                            assign.value, external_var_types,
                             _external_constructor_module, _manager_root,
                         )
                         if derived is not None:
                             _bind_project_class_fields(target.id, None, external_var_types)
                             external_var_types[target.id] = derived
-                    if isinstance(target, ast.Name) and isinstance(node.value, ast.Call):
+                    if isinstance(target, ast.Name) and isinstance(assign.value, ast.Call):
                         assigned_class = _resolve_call_target(
-                            node.value, local_symbols,
+                            assign.value, local_symbols,
                             _scope_live(imports, _value_shadow), global_symbols,
                             _scope_live(module_imports, _value_shadow), call_resolver,
                             inner_scope=_frame_defs(stack),
@@ -8581,14 +8590,14 @@ def _extract_edges(
                             # socket.socket()), record the inferred receiver
                             # type so method calls on this variable emit a
                             # module-qualified unresolved dst.
-                            ext_module = _external_constructor_module(node.value)
+                            ext_module = _external_constructor_module(assign.value)
                             if ext_module is None:
                                 # A derivation from an already-typed receiver is itself
                                 # typed (``p = d / "f"``). Constructor first: that answers
                                 # "does this BUILD a catalogued object", which is a
                                 # different question from "does this PRESERVE a type".
                                 ext_module = _derived_receiver_module(
-                                    node.value, external_var_types,
+                                    assign.value, external_var_types,
                                     _external_constructor_module, _manager_root,
                                 )
                             if ext_module is not None:
@@ -10610,6 +10619,55 @@ def _member_return_type(owner: str, member: str) -> str | None:
     return _library_producer_type(f"{owner}.{member}")
 
 
+#: Special forms of ``typing`` that name no type a value has: ``Any`` says
+#: "unknown", a bare ``Final`` "not rebound", a bare ``ClassVar`` "a class
+#: attribute", ``TypeAlias`` "an alias". Resolved like a class, each typed its
+#: receiver as itself (``x: Any`` made ``x.get()`` a ``type_inferred`` call into
+#: ``typing.Any.get``). Abstract types (``typing.Mapping``, ``typing.IO``) are
+#: types and are not here. (WI-pizan-botiz)
+_TYPING_SPECIAL_FORMS = frozenset(
+    f"{module}.{form}"
+    for module in ("typing", "typing_extensions")
+    for form in ("Any", "Final", "ClassVar", "TypeAlias")
+)
+
+
+def _special_form_assign_view(
+    node: ast.AST,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+) -> ast.Assign | None:
+    """``x: <special form> = value`` seen as ``x = value``, or ``None``.
+
+    An annotation that is a typing special form says nothing about the value's
+    type, so the assignment is typed the way the plain assignment is: from its
+    value (an in-repo constructor, a catalogued external constructor, a
+    derivation). Any other annotated assignment, and one without a value,
+    returns ``None``."""
+    if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+            and node.value is not None):
+        return None
+    if _annotation_dotted_name(node.annotation, imports, module_imports) not in _TYPING_SPECIAL_FORMS:
+        return None
+    return ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
+
+
+def _annotation_dotted_name(
+    node: ast.expr,
+    imports: dict[str, tuple[str, str]],
+    module_imports: dict[str, str],
+) -> str | None:
+    """The dotted name an annotation expression resolves to through this file's
+    import bindings, special forms included (see :func:`_binding_checked_type_hint`)."""
+    if isinstance(node, ast.Name):
+        return _import_binding_for(node.id, imports, module_imports)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        root = module_imports.get(node.value.id)
+        if root:
+            return f"{root}.{node.attr}"
+    return None
+
+
 def _binding_checked_type_hint(
     node: ast.expr,
     imports: dict[str, tuple[str, str]],
@@ -10634,19 +10692,17 @@ def _binding_checked_type_hint(
     * Everything else — ``Optional[X]``, ``X | None``, forward-reference
       strings, generics, subscripts — returns ``None``. They cannot be pinned
       to one module.
+    * A typing special form (``Any``, a bare ``Final`` / ``ClassVar``,
+      ``TypeAlias``; :data:`_TYPING_SPECIAL_FORMS`) returns ``None``: it
+      names no type the value has (WI-pizan-botiz).
 
     NOT CATALOGUE-GATED, and that is deliberate rather than an oversight:
     ``requests.Session`` has zero rows in python.yaml (INV-fotav), and
     refusing to name it would keep such an uncatalogued external receiver
     invisible to the uncovered-module disclosure (INV-fibis).
     """
-    if isinstance(node, ast.Name):
-        return _import_binding_for(node.id, imports, module_imports)
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        root = module_imports.get(node.value.id)
-        if root:
-            return f"{root}.{node.attr}"
-    return None
+    resolved = _annotation_dotted_name(node, imports, module_imports)
+    return None if resolved in _TYPING_SPECIAL_FORMS else resolved
 
 
 def _call_site_argument_type(
