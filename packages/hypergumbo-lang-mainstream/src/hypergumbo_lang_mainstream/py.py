@@ -8214,6 +8214,14 @@ def _extract_edges(
                     f"{prefix}.{_fld}", _fsym, external_var_types, hop=False,
                 )
 
+    # WI-sisam: each function's :func:`_receiver_value_bindings`, by caller id,
+    # filled as the function loop below reaches the function and read by
+    # ``_process_call`` for the calls of its body.
+    _receiver_bindings_by_caller: dict[str, dict[str, list[ast.expr] | None]] = {}
+    _module_receiver_bindings = (
+        _receiver_value_bindings(tree) if isinstance(tree, ast.Module) else None
+    )
+
     def process_code_block(
         block_nodes: list[ast.AST],
         caller_symbol: Symbol,
@@ -8672,6 +8680,10 @@ def _extract_edges(
                     self_methods=_self_methods,
                     class_name_counts=class_name_counts,
                     django_oracle=_oracle,
+                    receiver_bindings=_receiver_bindings_by_caller.get(
+                        caller_symbol.id,
+                    ),
+                    module_receiver_bindings=_module_receiver_bindings,
                 )
                 _stamp_io_mode(edges, _edges_before_call, node)
                 # WI-fasap: ``list(qs)`` and its peers evaluate the QuerySet.
@@ -9219,6 +9231,9 @@ def _extract_edges(
                 # that class's typed fields under the parameter's name.
                 for _pname, _pcls in _declared_params.items():
                     _bind_project_class_fields(_pname, _pcls, _ext_var_types)
+                _receiver_bindings_by_caller[caller_symbol.id] = (
+                    _receiver_value_bindings(node)
+                )
                 process_code_block(
                     node.body, caller_symbol, param_types, stack=stack,
                     external_var_types=_ext_var_types,
@@ -9260,6 +9275,9 @@ def _extract_edges(
             bindings={},
             local_names=_collect_module_local_names(tree),
         )])
+        # Module-level code's own scope is the module (WI-sisam).
+        if _module_receiver_bindings is not None:
+            _receiver_bindings_by_caller[module_symbol.id] = _module_receiver_bindings
         process_code_block(module_level_nodes, module_symbol, stack=module_stack)
         # WI-luhah (references sibling): a module-level import that rebinds
         # a same-named module VARIABLE shadows the bare-name read, so it must not
@@ -11377,6 +11395,175 @@ def _stamp_call_arg_shape(
         edge.meta = meta
 
 
+#: Builtins whose call builds a value of the builtin type they name. A receiver
+#: holding one is never an instance of a class the repository declares.
+_BUILTIN_VALUE_CONSTRUCTORS = frozenset({
+    "bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset",
+    "int", "list", "set", "str", "tuple",
+})
+
+#: Expressions whose value is a builtin one by their syntax alone: a literal,
+#: an f-string, a display, a comprehension, a generator expression.
+_BUILTIN_VALUE_SYNTAX = (
+    ast.Constant, ast.JoinedStr, ast.List, ast.Tuple, ast.Dict, ast.Set,
+    ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp,
+)
+
+
+def _receiver_value_bindings(
+    scope: ast.FunctionDef | ast.AsyncFunctionDef | ast.Module,
+) -> dict[str, list[ast.expr] | None]:
+    """Every value each name of *scope*'s own namespace is assigned, or ``None``.
+
+    *scope* is a function, or a module for its global names: there a
+    ``global`` statement in any function of the module also makes the name
+    ``None``, since that function may rebind it.
+
+    A name maps to the right-hand sides of its plain assignments (``x = v``,
+    ``x: T = v``, ``x := v``) when those are ALL of its bindings in the
+    scope. Any other binding -- a parameter, a loop or comprehension
+    target, a ``with`` / ``except`` target, an augmented assignment, an
+    unpacking, an import, a ``global`` / ``nonlocal``, a nested ``def`` or
+    ``class``, a lambda parameter, a ``match`` capture -- makes it ``None``:
+    the value then comes from somewhere this table cannot read. A name the
+    scope never binds is absent (for a function: a module global or a
+    closure variable, see :func:`_receiver_values`).
+
+    FLOW-INSENSITIVE ON PURPOSE. Every assignment anywhere in the body counts,
+    whatever branch it sits in, so a receiver is described by every value it
+    can hold rather than by the one written last. Nested ``def`` / ``class``
+    bodies are other scopes and are not entered; their calls are their own.
+    """
+    table: dict[str, list[ast.expr] | None] = {}
+
+    def unknown(name: str) -> None:
+        table[name] = None
+
+    def assigned(name: str, value: ast.expr) -> None:
+        values = table.setdefault(name, [])
+        if values is not None:
+            values.append(value)
+
+    def target_names(target: ast.AST) -> list[str]:
+        return [n.id for n in ast.walk(target) if isinstance(n, ast.Name)]
+
+    if isinstance(scope, ast.Module):
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Global):
+                for name in node.names:
+                    unknown(name)
+    else:
+        args = scope.args
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs,
+                    args.vararg, args.kwarg):
+            if arg is not None:
+                unknown(arg.arg)
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            unknown(node.name)
+            return
+        if isinstance(node, ast.Lambda):
+            for name in (a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg)):
+                unknown(name)
+            return
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assigned(target.id, node.value)
+                else:
+                    for name in target_names(target):
+                        unknown(name)
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.value is not None:
+                assigned(node.target.id, node.value)
+        elif isinstance(node, ast.NamedExpr):
+            assigned(node.target.id, node.value)
+        elif isinstance(node, (ast.AugAssign, ast.For, ast.AsyncFor, ast.comprehension)):
+            for name in target_names(node.target):
+                unknown(name)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            for name in target_names(node.optional_vars):
+                unknown(name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            unknown(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                unknown((alias.asname or alias.name).split(".")[0])
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                unknown(name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            unknown(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            unknown(node.rest)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    for stmt in scope.body:
+        visit(stmt)
+    return table
+
+
+def _receiver_values(
+    name: str,
+    own: Mapping[str, list[ast.expr] | None] | None,
+    module: Mapping[str, list[ast.expr] | None] | None,
+    enclosing_bound: frozenset[str],
+) -> list[ast.expr] | None:
+    """The values a receiver ``name`` can hold at a call, or ``None``.
+
+    Read from the caller function's own table (*own*); for a name the
+    function does not bind and no enclosing function binds either
+    (*enclosing_bound*), from the module's (*module*): Python resolves such a
+    name to the module global. Module-level code's *own* table is the
+    module's.
+    """
+    if own is not None and name in own:
+        return own[name]
+    if name in enclosing_bound or module is None:
+        return None
+    return module.get(name)
+
+
+def _receiver_value_facts(
+    values: Sequence[ast.expr], shadowed: Callable[[str], bool],
+) -> dict[str, object]:
+    """What the code states about where a receiver's value comes from.
+
+    *values* is every expression the receiver can hold. Returns
+    ``{"receiver_builtin_value": True}`` when each is a builtin value (by
+    syntax, or a call of a builtin value constructor whose name *shadowed*
+    says no binding in scope rebinds), ``{"receiver_produced_by": name}`` when each
+    that is not a builtin value is the result of a call of callables of that
+    one short name (``F.col(c)`` -> ``col``, ``Cls.make()`` -> ``make``),
+    and ``{}`` otherwise -- any value of another shape (a name, an attribute,
+    a subscript, an ``await``), or calls of two different names. ``{}`` says
+    nothing; the two facts are statements the method-call-recovery linker
+    may refuse a guess on (WI-sisam).
+    """
+    callees: set[str] = set()
+    for value in values:
+        if isinstance(value, _BUILTIN_VALUE_SYNTAX):
+            continue
+        if not isinstance(value, ast.Call):
+            return {}
+        func = value.func
+        if isinstance(func, ast.Name):
+            if func.id in _BUILTIN_VALUE_CONSTRUCTORS and not shadowed(func.id):
+                continue
+            callees.add(func.id)
+        elif isinstance(func, ast.Attribute):
+            callees.add(func.attr)
+        else:
+            return {}
+    if not values or len(callees) > 1:
+        return {}
+    if not callees:
+        return {"receiver_builtin_value": True}
+    return {"receiver_produced_by": callees.pop()}
+
+
 def _call_stub(
     caller: Symbol,
     callee: str,
@@ -11392,7 +11579,7 @@ def _call_stub(
     inherited_field_receiver: str | None = None,
     qualifier: str | None = None,
     super_receiver: bool = False,
-    meta: Mapping[str, str] | None = None,
+    meta: Mapping[str, object] | None = None,
 ) -> Edge:
     """A call (or construction) of a Python caller that the analyzer does not
     bind, reported as every analyzer reports one: ``make_unresolved_edge``,
@@ -11406,8 +11593,10 @@ def _call_stub(
 
     ``meta``: the keys that are this analyzer's own and no fact of the shared
     pass: ``framework_dispatch``, ``resolution_quality``, ``io_target_kind``,
-    and the class ids ``receiver_type_id`` / ``enclosing_class_id`` beside a
-    hint (WI-supat)."""
+    the class ids ``receiver_type_id`` / ``enclosing_class_id`` beside a
+    hint (WI-supat), and where an untyped receiver's value comes from
+    (``receiver_builtin_value`` / ``receiver_produced_by``,
+    :func:`_receiver_value_facts`)."""
     edge = make_unresolved_edge(
         "python", caller.id, callee, line, PASS_ID, run_id,
         module_hint=module, dst_ref=dst_ref, call_construct=call_construct,
@@ -11444,6 +11633,8 @@ def _process_call(
     class_name_counts: dict[str, int] | None = None,
     django_oracle: "_DjangoReceiverOracle | None" = None,
     imports_by_path: dict[str, dict[str, tuple[str, str]]] | None = None,
+    receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
+    module_receiver_bindings: Mapping[str, list[ast.expr] | None] | None = None,
 ) -> None:
     """Process a single call expression and emit appropriate edges.
 
@@ -11468,6 +11659,13 @@ def _process_call(
     ``self_methods`` (WI-kutal) is the OWN-body method table of the class the
     caller's ``self`` denotes (:func:`_self_receiver_class_id`), ``{}`` when
     ``self`` denotes no class. ``self.m()`` resolves only through it.
+
+    ``receiver_bindings`` is the caller function's
+    :func:`_receiver_value_bindings` table (the module's for module-level
+    code, ``None`` for a class body) and ``module_receiver_bindings`` the
+    module's. An untyped
+    ``name.m()`` reads them (:func:`_receiver_values`) to say where
+    ``name``'s value comes from (:func:`_receiver_value_facts`).
     """
     _edges_before_this_call = len(edges)
     if external_var_types is None:  # pragma: no cover - defensive default
@@ -11844,6 +12042,12 @@ def _process_call(
             if stack is not None and stack.frames
             else frozenset()
         )
+
+        def _builtin_rebound(name: str) -> bool:
+            """Is the builtin ``name`` rebound here (a local of any enclosing
+            frame, an import, a module-level definition)?"""
+            return name in _caller_shadow or name in imports or name in local_symbols
+
         _caller_decos = {
             d.get("name")
             for d in (caller_symbol.meta or {}).get("decorators", [])
@@ -12100,7 +12304,7 @@ def _process_call(
                 # ``receiver_type_hint``) go to ``make_unresolved_edge``; the
                 # analyzer's own keys ride beside them.
                 _site_facts: dict[str, str] = {}
-                unresolved_meta: dict[str, str] = {}
+                unresolved_meta: dict[str, object] = {}
                 # When the receiver's type is GENUINELY
                 # inferred, stamp a receiver_type_hint so the inherited_calls
                 # linker's strict INV-fahub Site-2 mode can resolve the method
@@ -12205,6 +12409,16 @@ def _process_call(
                 # pathway (spec §903 / MetaKeySpec), and here there was none.
                 if _site_facts:
                     unresolved_meta["resolution_quality"] = "type_inferred"
+                elif _bound := _receiver_values(
+                    receiver_name, receiver_bindings, module_receiver_bindings,
+                    _caller_shadow,
+                ):
+                    # WI-sisam: no type, but the caller's own code may say
+                    # where the value comes from (``out = []``,
+                    # ``x = other_lib.make()``). Every binding is read, or none.
+                    unresolved_meta.update(
+                        _receiver_value_facts(_bound, _builtin_rebound),
+                    )
                 # WI-sozoj: a ``self.save()``/``self.delete()`` on a django
                 # model instance is an ORM instance write — re-key the dst to
                 # ``django.db.models`` so io-boundary classifies it db_write.
@@ -12385,7 +12599,7 @@ def _process_call(
                 # is a call on the enclosing class's PARENTS: it goes out with
                 # the enclosing class and ``super_receiver``, and the
                 # inherited-calls linker starts its walk above that class.
-                _rooted_meta: dict[str, str] = {}
+                _rooted_meta: dict[str, object] = {}
                 _rooted_hint: str | None = None
                 _super_class = _super_call_class(
                     func.value, caller_symbol, _caller_locals, _caller_decos,
@@ -12407,6 +12621,13 @@ def _process_call(
                     _encl_id = method_to_enclosing_class_id.get(caller_symbol.id)
                     if _encl_id is not None:
                         _rooted_meta["enclosing_class_id"] = _encl_id
+                else:
+                    # WI-sisam: an untyped receiver written as a literal
+                    # (``f"{v:,}".replace``) or as a call's result
+                    # (``F.col(c).max()``) says where its value comes from.
+                    _rooted_meta.update(
+                        _receiver_value_facts([func.value], _builtin_rebound),
+                    )
                 edges.append(_call_stub(
                     caller_symbol, func.attr, call_node.lineno, run_id,
                     call_construct="method", receiver_type_hint=_rooted_hint,

@@ -60,6 +60,17 @@ A single post-analysis pass, language-agnostic. For each caller N:
      receiver has already refuted that, and ``audio.getSampleRate()`` in a
      method that separately instantiates ``OfflineTts`` is the measured case
      (WI-nakut). No stamp means no second opinion and nothing changes.
+  3u. Refuse when the producer stamped ``meta.receiver_builtin_value``: the
+     receiver is a literal or a local holding only builtin values
+     (``f"{v:,}".replace(..)``, ``seen = set(); seen.add(x)``), an instance
+     of no project class (WI-sisam).
+  3t. Drop any hint that cannot be the result of the call the producer named
+     in ``meta.receiver_produced_by`` (``F.col(c).max()``: ``col``): the hint
+     stays only when that name is the hinted class's own, a member the
+     class declares, or a callable whose declared return type
+     (``meta["return_type"]``) names the class (``_hint_can_produce``;
+     WI-sisam). Python is the one
+     producer of both facts; a stub without them is unchanged.
   3b. Drop any candidate member the repository declares as a builtin
      non-callable value (``int``, ``str``, ``list`` ...; see
      ``_declares_non_callable_value`` / ``_NON_CALLABLE_VALUE_TYPES``),
@@ -280,6 +291,68 @@ def _is_a_property_no_call_reaches(member: "Symbol") -> bool:
     return member.kind == "field" and member.language in _MEMBER_CALL_NEVER_READS_A_PROPERTY
 
 
+def _states_a_builtin_receiver(edge: Edge) -> bool:
+    """Did the producer state that every value the receiver holds is builtin?
+
+    ``receiver_builtin_value`` (python): the receiver is a literal, an
+    f-string, a display or comprehension, or a local every one of whose
+    assignments is one of those or a builtin constructor's call (``seen =
+    set()``). A builtin value is an instance of no class the repository
+    declares, so no class hint is its type (WI-sisam).
+    """
+    return (edge.meta or {}).get("receiver_builtin_value") is True
+
+
+def _stated_receiver_producer(edge: Edge) -> str | None:
+    """The short name of the callable whose result the receiver is, if stated.
+
+    ``receiver_produced_by`` (python): every value the receiver can hold that
+    is not builtin is the result of a call of a callable of this short name
+    (``F.col(c).max()`` -> ``col``; ``t = constraint_of(m)`` -> ``constraint_of``).
+    """
+    value = (edge.meta or {}).get("receiver_produced_by")
+    return value if isinstance(value, str) and value else None
+
+
+def _declared_returns_by_name(symbols: "list[Symbol]") -> dict[str, set[str]]:
+    """Callable short name -> the type names its declarations say it returns.
+
+    Read from ``Symbol.meta["return_type"]``, the declared return type's home
+    (WI-ribak), reduced to the head of each arm (``Optional[Declaration]`` ->
+    ``Declaration``). A name several callables share gets all their answers.
+    """
+    returns: dict[str, set[str]] = defaultdict(set)
+    for sym in symbols:
+        declared = (sym.meta or {}).get("return_type")
+        if isinstance(declared, str) and declared:
+            returns[member_short_name(sym.name)] |= _annotation_bases(
+                declared.replace('"', "").replace("'", ""),
+            )
+    return returns
+
+
+def _hint_can_produce(
+    hint_class: "Symbol", members: "dict[str, list[Symbol]]", producer: str,
+    declared_returns: set[str],
+) -> bool:
+    """Can a call of ``producer`` return an instance of the hinted class?
+
+    When ``producer`` names the class itself (a construction,
+    ``pkg.Box(..)``), a member the class declares (a factory or a fluent
+    method, ``Box.make()``, ``Box(..).indent(..)``), or a callable of the
+    repository whose declared return type names the class
+    (``d = declaration_from_map(m)``, ``-> Optional[Declaration]``;
+    *declared_returns*). A call of anything else returns what that callee
+    returns, which the class hint says nothing about: ``F.col(c).max()`` in a
+    function that constructs a ``Series`` is ``Expr.max``, not
+    ``Series.max``. Members are read on the class's own body; a factory it
+    inherits is not followed, so such a receiver is refused (the missed bind
+    is the safe direction).
+    """
+    hint_name = member_short_name(hint_class.name)
+    return producer == hint_name or producer in members or hint_name in declared_returns
+
+
 def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
     """Does this class hint name the type the producer declared for the receiver?
 
@@ -356,6 +429,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         if target is None:
             continue
         class_methods[e.src].setdefault(short_name(target.name), []).append(target)
+
+    declared_returns = _declared_returns_by_name(ctx.symbols)
 
     new_edges: list[Edge] = []
     for caller_id, hints in class_hints.items():
@@ -449,12 +524,26 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # ``super.viewDidLoad()``, each to the ``viewDidLoad`` of a
                 # sibling controller the caller constructs.
                 continue
+            if _states_a_builtin_receiver(ucall):
+                # THE PRODUCER SAID THE RECEIVER IS A BUILTIN VALUE
+                # (WI-sisam): ``f"{v:,}".replace(..)``, ``out = []; ..
+                # out.append(..)``. Measured on polars: the f-string's
+                # ``.replace`` was bound to ``Series.replace``.
+                continue
             declared = _declared_receiver_type(ucall)
+            producer = _stated_receiver_producer(ucall)
             # Find candidate (class_hint_edge, method_symbol) pairs.
             candidates: list[tuple[Edge, Symbol]] = []
             for hint in hints:
                 if declared is not None and not _hint_agrees_with_declared(
                     sym_by_id[hint.dst], declared,
+                ):
+                    continue
+                # A receiver the producer says is some call's result is the
+                # hinted class only if that call can make one (WI-sisam).
+                if producer is not None and not _hint_can_produce(
+                    sym_by_id[hint.dst], class_methods.get(hint.dst, {}), producer,
+                    declared_returns.get(producer, set()),
                 ):
                     continue
                 # Of several overloads, the ones that can take the arguments
