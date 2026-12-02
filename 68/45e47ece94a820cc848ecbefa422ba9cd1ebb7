@@ -1,0 +1,10 @@
+Original commit body from 8325388586bb1d646ed0cf19985dade6d49df5fe:
+
+Four small tooling guards, each replacing a rule an agent had to remember. One commit each, tested together.
+
+- **agent-notes refuses empty text** for `--set` and `--append` (exit 2, notes unchanged). `agent-notes --set "$(cat F)"` with F missing used to blank the notes a fresh session recovers from; `--clear` stays the way to remove them. Addresses WI-difad.
+- **check-io-allowlist --update keeps the text of every module block it does not change.** It re-dumped the whole file at width 88, so a no-op update changed 212 lines (rewrapped strings, dropped comments). Now only a changed or new block takes the dumper's text; the order of a block's sites is not data. A no-op update of the committed allowlist is byte-identical, pinned by a live test. Addresses WI-rasik.
+- **scripts/tracker runs the repository's own venv copy when the invoker owns it.** A shell without the venv activated ran whatever hypergumbo-tracker came first on PATH. A repo venv owned by another user is never run (two-user mode: the human's tracker is their own install), said on stderr, with PATH as before. Addresses WI-bafon.
+- **A gate: no two test directories hold a module of the same basename.** The test directories are not packages, so pytest imports modules by basename and two `test_x.py` collide in a whole-suite run. None collide today; the gate keeps it so. Checked by planting a real clash. Addresses WI-tosin.
+
+Pre-PR run: quick tests 295 passed, self-selected run 3,109 passed, claims coverage, I/O allowlist, manifest.
