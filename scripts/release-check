@@ -115,6 +115,36 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────
+section "1b. Scheduled Full Suite"
+# ─────────────────────────────────────────────────────────────
+
+# The scheduled full suite runs gates this script does not (self-claims,
+# test-only reachability, the root tests), so a release on a dev whose last
+# full run is red ships what that run caught (WI-pisal: 9.0.0 was prepared on
+# a red full suite). scripts/scheduled-gate holds the rule merges follow, and
+# a release obeys it too: RED fails unless commits on origin/dev since the red
+# commit (or on this branch) name every red step in a `Fixes-scheduled-run:`
+# trailer; GREEN passes; NOT KNOWN (no verdict, no network, a broken or
+# missing helper) warns and does not block. A red nightly leg is not read: the
+# helper reads the full suite only, and says so in its docstring.
+# >>> scheduled gate
+GATE_RC=0
+if [[ -x "$SCRIPT_DIR/scheduled-gate" ]]; then
+    GATE_OUT=$("$SCRIPT_DIR/scheduled-gate" check --base origin/dev --head HEAD 2>&1) || GATE_RC=$?
+    [[ -n "$GATE_OUT" ]] && echo "$GATE_OUT"
+    if [[ $GATE_RC -eq 0 ]]; then
+        pass "Scheduled full suite does not block the release"
+    elif [[ $GATE_RC -eq 3 ]]; then
+        fail "Scheduled full suite is RED: a release waits for it (see above)"
+    else
+        warn "Scheduled full suite NOT KNOWN (scheduled-gate exited $GATE_RC)"
+    fi
+else
+    warn "Scheduled full suite NOT KNOWN ($SCRIPT_DIR/scheduled-gate is missing)"
+fi
+# <<< scheduled gate
+
+# ─────────────────────────────────────────────────────────────
 section "2. Version Sync Across Packages"
 # ─────────────────────────────────────────────────────────────
 

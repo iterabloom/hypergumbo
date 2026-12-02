@@ -17,6 +17,8 @@ real failure. What is pinned, and what each would catch:
     the I/O check runs the installed set with the manifest's        before the
     arguments, fails on a difference, says so without strace          tag
     the handoff dispatches a dry run before tag-release             the order
+    a red scheduled full suite fails the check, through the         a red run
+    scripts/scheduled-gate rule merges follow (WI-pisal)              shipped
 
 Each executed test runs the block extracted from the real script, between
 its ``# >>>`` / ``# <<<`` markers, under the script's ``set -euo pipefail``,
@@ -258,3 +260,48 @@ def test_the_handoff_dispatches_a_dry_run_before_tag_release() -> None:
     assert handoff.index("dry_run=true") < handoff.index("./scripts/tag-release")
     header = text[:text.index("set -euo pipefail")]
     assert header.index("dry_run=true on main") < header.index("tag-release VERSION")
+
+
+# ── the scheduled full suite (WI-pisal) ─────────────────────────────────────
+
+GATE_BLOCK = ("# >>> scheduled gate", "# <<< scheduled gate")
+
+
+def _gate(tmp_path: Path, body: str | None) -> subprocess.CompletedProcess[str]:
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    if body is not None:
+        _stub(scripts / "scheduled-gate", f'echo "ARGS: $*"\n{body}')
+    return _run(STUBS + f'SCRIPT_DIR={scripts}\n' + _between(*GATE_BLOCK)
+                + '\necho "FAILED=$FAILED"\n', tmp_path)
+
+
+def test_a_red_full_suite_fails_the_release(tmp_path: Path) -> None:
+    run = _gate(tmp_path, 'echo "scheduled gate: the full suite is RED"; exit 3\n')
+    assert run.returncode == 0, run.stderr
+    assert "ARGS: check --base origin/dev --head HEAD" in run.stdout  # reach
+    assert "the full suite is RED" in run.stdout
+    assert "FAIL: Scheduled full suite is RED" in run.stdout
+    assert "FAILED=1" in run.stdout
+
+
+def test_a_passing_or_unblocked_full_suite_passes(tmp_path: Path) -> None:
+    run = _gate(tmp_path, 'echo "scheduled gate: the full suite passed"; exit 0\n')
+    assert "PASS: Scheduled full suite does not block the release" in run.stdout
+    assert "FAILED=0" in run.stdout
+
+
+def test_a_broken_or_missing_helper_warns_and_never_blocks(tmp_path: Path) -> None:
+    broken = _gate(tmp_path, "exit 2\n")
+    assert "WARN: Scheduled full suite NOT KNOWN (scheduled-gate exited 2)" in broken.stdout
+    assert "FAILED=0" in broken.stdout
+    (tmp_path / "m").mkdir()
+    missing = _gate(tmp_path / "m", None)
+    assert "WARN: Scheduled full suite NOT KNOWN" in missing.stdout
+    assert "is missing" in missing.stdout and "FAILED=0" in missing.stdout
+
+
+def test_the_gate_runs_before_the_suite_and_prepare_release_runs_release_check() -> None:
+    text = RELEASE_CHECK.read_text()
+    assert text.index(GATE_BLOCK[0]) < text.index('section "5. Test Suite"')
+    assert "./scripts/release-check" in (REPO_ROOT / "scripts" / "prepare-release").read_text()
