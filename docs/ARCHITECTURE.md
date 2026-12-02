@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **405** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 145 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **71307** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16445, of which 9433 are functions, methods or classes
-- **288636** edges, test code included, by type:
-  - calls: 161935
-  - contains: 66412
-  - imports: 25701
-  - references: 15337
-  - instantiates: 14276
-  - module_attr_ref: 2911
-  - other: 2064
+- **406** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 146 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **71428** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16470, of which 9450 are functions, methods or classes
+- **289125** edges, test code included, by type:
+  - calls: 162179
+  - contains: 66525
+  - imports: 25755
+  - references: 15359
+  - instantiates: 14285
+  - module_attr_ref: 2957
+  - other: 2065
 
 ## Package Architecture
 
@@ -717,6 +717,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
+- **`hypergumbo_core.reproducible`**: ``survey --reproducible``: the fixed values a byte-reproducible sur...
 - **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.resolved_by``: what scoped the ch...
 - **`hypergumbo_core.resolved_by_sites`**: Static check of the resolution mark's two promises (audit-findings ...
 - **`hypergumbo_core.routes`**: Canonical route accessor: decides route-ness and extracts path, met...
@@ -1041,8 +1042,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: f0bafc3c38a1
-  commit_count: 10563
+  commit: f8ebbf84fb72
+  commit_count: 10575
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
