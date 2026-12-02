@@ -940,7 +940,6 @@ class TestListNameResolverAmbiguityThreshold:
         with no in-file evidence is still not a binding (WI-jomik)."""
         syms = [make_symbol("Run", f"/pkg{i}/x.go", "go") for i in range(2)]
         resolver = ListNameResolver({"Run": syms}, ambiguity_threshold=3)
-        assert resolver.too_ambiguous("Run") is False
         result = resolver.lookup("Run")
         assert result.found is False
         assert result.symbol is None
@@ -962,7 +961,6 @@ class TestListNameResolverAmbiguityThreshold:
         syms = [make_symbol("Close", f"/pkg{i}/x.go", "go") for i in range(10)]
         resolver = ListNameResolver({"Close": syms})
         assert resolver.ambiguity_threshold is None
-        assert resolver.too_ambiguous("Close") is False
         result = resolver.lookup("Close")
         assert result.found is False
         assert result.symbol is None
@@ -996,8 +994,6 @@ class TestListNameResolverAmbiguityThreshold:
         ]
         # Store all under short name "Err" (as Go analyzer does)
         resolver = ListNameResolver({"Err": syms}, ambiguity_threshold=3)
-        assert resolver.too_ambiguous("Err") is True
-        assert resolver.too_ambiguous("Err", path_hint="pkg/log") is False
         result = resolver.lookup(
             "Err", path_hint="pkg/log", caller_path="/repo/pkg/log/handler.go",
         )
@@ -1394,14 +1390,6 @@ class TestNonUniquePickNeedsCallerFile:
         assert result.found is False
         assert result.match_type == "ambiguous"
         assert len(result.candidates) == 2
-
-    def test_too_ambiguous_single_candidate_and_selecting_hint(self) -> None:
-        one = make_symbol("Run", "/pkg0/x.go", "go")
-        assert ListNameResolver({"Run": [one]}, ambiguity_threshold=1).too_ambiguous("Run") is False
-        syms = [make_symbol("Run", f"/pkg{i}/x.go", "go") for i in range(3)]
-        resolver = ListNameResolver({"Run": syms}, ambiguity_threshold=3)
-        assert resolver.too_ambiguous("Run") is True
-        assert resolver.too_ambiguous("Run", path_hint="pkg1") is False
 
     def test_admit_filters_candidates_by_call_shape(self) -> None:
         fn = make_symbol("Err", "/repo/pkg/log/handler.go", "go")

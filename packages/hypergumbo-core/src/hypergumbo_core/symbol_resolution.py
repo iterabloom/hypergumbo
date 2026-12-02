@@ -1095,8 +1095,7 @@ class ListNameResolver:
         # Multiple candidates - try to disambiguate with path hint.
         # Track the best (smallest) narrowed candidate set: narrowing from
         # 10 -> 2 candidates means only 2 symbols are in the matching package,
-        # which is what the ambiguity guard in ``lookup`` / ``too_ambiguous``
-        # counts.
+        # which is what the ambiguity guard in ``lookup`` counts.
         #
         # Path matching is COMPONENT-ANCHORED: the hint must match a
         # path-component suffix of the candidate's containing directory,
@@ -1128,22 +1127,6 @@ class ListNameResolver:
                     narrowed = matching
 
         return None, narrowed
-
-    def too_ambiguous(self, name: str, *, path_hint: str | None = None) -> bool:
-        """Whether the ambiguity guard alone refuses ``name``.
-
-        True when ``ambiguity_threshold`` is set and the candidates a path
-        hint leaves number at least the threshold. For callers that ask "is
-        this name defined on too many types to bind by spelling?" before
-        trying other binds (a local symbol, an exact key): ``lookup``'s own
-        unresolved result also covers a two-way tie with no in-file evidence,
-        which is not that question.
-        """
-        candidates = self.registry.get(name, [])
-        if self.ambiguity_threshold is None or len(candidates) < 2:
-            return False
-        unique, narrowed = self._narrow(candidates, path_hint)
-        return unique is None and len(narrowed) >= self.ambiguity_threshold
 
     def lookup(
         self,
