@@ -1,0 +1,23 @@
+Original commit body from 8c70681c8273f1bacf5334cf43b5269cbecaf887:
+
+A typing special form names no receiver type (Python analyzer).
+
+`Any`, a bare `Final` or `ClassVar`, and `TypeAlias` (typing and typing_extensions) say "unknown type", "not rebound", "a class attribute", "an alias", never what the value is. Resolved like a class, they typed the receiver as themselves: `def h(x: Any): x.get()` was a `type_inferred` call into `typing.Any.get`, and `R: Final = Registry()` lost the `Registry.lookup` edge that `R = Registry()` makes. Now the annotation resolver gives no hint for these forms, and an annotated assignment whose annotation is one is typed from its value through the same code as the plain assignment. Real types (`pathlib.Path`, the abstract `typing.Mapping`) are unchanged.
+
+## Measured (7 Python trees: flask-restful, fastapi, httpx, poetry, polars' Python source, meson, hypergumbo; before = dev in a separate worktree, after = this branch)
+
+- Calls landing on a special-form stand-in: hypergumbo 191 -> 0, polars 35 -> 0, meson 8 -> 0, httpx 6 -> 0 (the other three had none). Those stubs stay unresolved, now without the false type.
+- No declared symbol's stable id changed; only stand-in nodes were removed.
+- Newly resolved: 2 call sites, both in polars `functions/lit.py` (143 `value.replace(tzinfo=...)`, 202 `value.item()`), both bound by the recovery linker's class hint, and **both wrong** (a datetime and a numpy scalar, bound to `Series.replace` / `Series.item`). An `Any` parameter is now as unknown as an unannotated one, and the class hint guesses on it as it already does on unannotated receivers.
+
+## The class hint in Python, judged blind (bars written before sampling)
+
+251 Python class_hint binds on these trees; 15 sampled: **11 right, 4 wrong**; 4 controls (a namesake the caller cannot see) all judged wrong, so the packet is valid. In each wrong case the receiver's type is readable from the code (a chained call result, another class's factory, another library's return value, an f-string) and the class hint ignores it. Per the bars (9-11 right): this PR ships stating its 2 wrong binds, and the cause is filed (WI-sisam-bozos-kunis-gusus-nudif-nukab-homoz-padig) for the owner, with the Dart base rate for comparison (2 of 15).
+
+## Not done here
+
+`Final[X]` is not unwrapped to `X` (the receiver stays untyped): a separate recall gap.
+
+Tests: 13 cases (10 failed before; the plain-assignment, Path and Mapping controls passed throughout); emptying the special-form set turns the 10 red again.
+
+Addresses WI-pizan-botiz-hinuf-forot-savat-hoput-pitil-vuhaj.
