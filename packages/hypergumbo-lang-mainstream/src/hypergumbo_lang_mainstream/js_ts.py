@@ -172,10 +172,16 @@ it sits in, or by a file's table of short names: those are guesses.
   enclosing the identifier (parameters, ``catch`` and loop bindings, each
   block's declarations with ``var`` hoisted, then the file's module scope and
   imports) and binds a declaration found by POSITION (``lexical_scope``); a
-  parameter or local value is a callee nothing can name and emits nothing. A
-  name an import of a repository file binds goes out unresolved under its
-  LOCAL name, which the table is keyed by (the shared pass binds it,
-  ``import``). A name imported from elsewhere keeps the named-import
+  parameter or local value is a callee nothing can name and emits nothing,
+  except a ``const`` whose initializer is a bare identifier the same walk
+  binds, from the initializer's position, to a function of this file
+  (``const h = target; h()``, at any scope, through a chain of such
+  constants): the call binds that function, since a ``const`` is never
+  rebound (``_ScopeBinder.const_function``). A module-level ``const`` holding
+  anything else binds its variable node; a ``let`` / ``var`` alias is not
+  followed. A name an import of a repository file binds goes out unresolved
+  under its LOCAL name, which the table is keyed by (the shared pass binds
+  it, ``import``). A name imported from elsewhere keeps the named-import
   unresolved edge (the original name, the module as hint, for the
   io-boundary catalogue); a called library module binding emits the
   module's ``default``; a name nothing binds emits the ``external``
@@ -7280,6 +7286,54 @@ class _ScopeBinder:
         self, ref: "tree_sitter.Node", name: str,
     ) -> "tuple[str, Symbol | None] | None":
         """``(kind, symbol)`` for the binding *ref* sees, or None when unbound."""
+        hit = self._find(ref, name)
+        return None if hit is None else self._resolve(hit, name)
+
+    def const_function(self, ref: "tree_sitter.Node", name: str) -> Symbol | None:
+        """The function a ``const`` *name* holds, when its value names one (WI-riloj).
+
+        ``const jf = target; jf()`` calls ``target``: a ``const`` cannot be
+        rebound, so the name holds exactly what its initializer names. The
+        initializer's bare identifier is bound by this same walk FROM ITS OWN
+        POSITION (so a parameter it names is a value, not a same-named
+        function further out), and a ``const`` naming another ``const`` is
+        followed. None for a ``let`` / ``var`` (rebindable), a destructuring
+        pattern, a value that is not a bare identifier, a chain that loops,
+        or one that ends at anything but a function declared in this file.
+        """
+        seen: set[int] = set()
+        hit = self._find(ref, name)
+        while hit is not None and not isinstance(hit, str) and hit.id not in seen:
+            seen.add(hit.id)
+            name_node = hit.child_by_field_name("name")
+            value = hit.child_by_field_name("value")
+            declaration = hit.parent
+            kind = (
+                declaration.child_by_field_name("kind")
+                if declaration is not None and declaration.type == "lexical_declaration"
+                else None
+            )
+            if (
+                kind is None or _node_text(kind, self._source) != "const"
+                or name_node is None or name_node.type != "identifier"
+                or value is None or value.type != "identifier"
+            ):
+                return None
+            name = _node_text(value, self._source)
+            hit = self._find(value, name)
+            if hit is None or isinstance(hit, str):
+                return None
+            symbol = self._resolve(hit, name)[1]
+            if symbol is not None and symbol.kind == "function":
+                return symbol
+        return None
+
+    def _find(
+        self, ref: "tree_sitter.Node", name: str,
+    ) -> "tree_sitter.Node | str | None":
+        """The declaring node *ref* sees for *name*, ``_BOUND_LOCAL`` /
+        ``_BOUND_IMPORT`` for a binding with no declaring node to read, or None
+        when no scope in the file binds it."""
         current = ref.parent
         while current is not None:
             t = current.type
@@ -7291,25 +7345,25 @@ class _ScopeBinder:
                 if params is not None and name in _pattern_binding_names(
                     params, self._source,
                 ):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
                 if t in ("function_expression", "generator_function"):
                     # A named function expression binds its own name inside.
                     own = current.child_by_field_name("name")
                     if own is not None and _node_text(own, self._source) == name:
-                        return _BOUND_LOCAL, None
+                        return _BOUND_LOCAL
             elif t == "catch_clause":
                 param = current.child_by_field_name("parameter")
                 if param is not None and name in _pattern_binding_names(
                     param, self._source,
                 ):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
             elif t in ("for_statement", "for_in_statement"):
                 if name in self._loop_names(current):
-                    return _BOUND_LOCAL, None
+                    return _BOUND_LOCAL
             if t in _JS_STATEMENT_SCOPES:
                 hit = self._table(current).get(name)
                 if hit is not None:
-                    return self._resolve(hit, name)
+                    return hit
             current = current.parent
         return None
 
@@ -8388,6 +8442,17 @@ def _extract_edges(
                     # read ``function f(exec) { exec(c) }`` as
                     # ``child_process.exec``.
                     _binding = binder.bind(func_node, func_name)
+                    # WI-riloj: a ``const`` holding a function of this file
+                    # (``const h = target; h()``) is a call of that function;
+                    # a local such ``const`` binds as a value otherwise, a
+                    # module one as its variable node, which leads nowhere.
+                    if _binding is not None and (
+                        _binding[0] == _BOUND_LOCAL
+                        or (_binding[1] is not None and _binding[1].kind == "variable")
+                    ):
+                        _held = binder.const_function(func_node, func_name)
+                        if _held is not None:
+                            _binding = (_BOUND_SYMBOL, _held)
                     _bound_kind = _binding[0] if _binding is not None else None
                     # A module object bound by ``import m from 'x'`` /
                     # ``import * as m`` / ``const m = require('x')`` and then
