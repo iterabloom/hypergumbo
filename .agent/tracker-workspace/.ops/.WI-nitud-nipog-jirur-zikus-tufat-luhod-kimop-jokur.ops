@@ -26,3 +26,18 @@
   clock: 2  # 145c
   nonce: 145c  # 145c
   message: "Part 1 is done by PR #2473 (the v21 pull request), commit 98dda6059 (a stable-id bump): a [project].dependencies entry is named through the same PEP 508 reader as every other table, so `zope.interface` is no longer `zope`, and the dependency linker tries the dotted prefixes of an import before its root so the renamed node keeps its manifest edges. Re-run on the branch tip 576d876dd, CLI run on the packet fixtures n1 and n2: n1 names zope.interface (957721190534886f) and ruamel.yaml (2dfbc030301ff417), the Poetry and build-system rows keep their ids; n2 has two nodes, zope.interface and zope.schema (ee19e46974e2d8ba), where the base code had two nodes named zope. The builder's mitmproxy measure (1 of 49 TOML dependency ids moved, 263 manifest edges before and after) was not re-run. Parts 2 to 7 are untouched by this pull request and stay open: profile.py's own pyproject reader, `optional = true` in a Poetry constraint list, the group or extra name in meta, the unread tables, the config-conventions.yaml comment, and the owner questions. Not checked: other manifests on a corpus. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # 145c
+- op: update  # 2db1
+  at: '2026-12-02T07:44:01Z'  # 2db1
+  by: agent  # 2db1
+  actor: jgstern_agent  # 2db1
+  clock: 3  # 2db1
+  nonce: 2db1  # 2db1
+  set:  # 2db1
+    title: "Python manifests: profile.py's reader misses build-system, PDM, uv and Hatch; Poetry optional reads as runtime; no group or extra in meta; several manifests unread"  # 2db1
+- op: discuss  # ca3a
+  at: '2026-12-02T07:44:01Z'  # ca3a
+  by: agent  # ca3a
+  actor: jgstern_agent  # ca3a
+  clock: 4  # ca3a
+  nonce: ca3a  # ca3a
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: pyproject: a [project].dependencies name is cut at its first dot; a third reader has the old gap. Run at dev 4e6dfd869 by a blind verifier: own fixture nitud/fx/pyproject.toml ([build-system], [project] deps zope.interface + requests, optional extra1, tool.pdm.dev-dependencies, tool.uv dev-dependencies, tool.hatch.envs.default, Poetry list-of-constraints with optional=true, poetry group lint); python -c '_parse_pyproject_deps(...)'; hypergumbo survey nitud/fx --include-docs; second fixture nitud/fx5 (tool.flit.metadata, tool.pixi.dependencies, hatch build hook, hatch.toml, Pipfile... Observed: survey node toml:pyproject.toml:8-8:zope.interface:dependency (full name). profile _parse_pyproject_deps -> ['extrapkga','grouppkga','poetrylist','poetryplain','requests','zope.interface'] (no hatchling/buildpkga/pdmpkga/uvpkga/hatchpkga). poetrylist meta has no dependency_scope while poetryplain has 'optional'; grouppkgA / extrapkgA meta carry no group or extra name. fx5: only table nodes, no dependency node from flit/pixi/hatch hook/hatch.to... Parts: No longer holds: part 1 (zope.interface cut to zope). Still hold: part 2 (profile.py reader misses build-system, PDM, uv, Hatch), part 3 (optional=true in a Poetry constraint list reads as runtime), part 4 (no group/extra name in meta), part 5 (flit.metadata, pixi, hatch build hook, hatch.toml, Pipfile unread), part 6 (false comment in config-conventions.yaml). Part 7 is owner questions (judgment, not run) Verifier's note: Title's first clause is fixed; its second clause (a third reader, profile.py, has the old gap) still holds. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b3/ (this item's row and work files)."  # ca3a

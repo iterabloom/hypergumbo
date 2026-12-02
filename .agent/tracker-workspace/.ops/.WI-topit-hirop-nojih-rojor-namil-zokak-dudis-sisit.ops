@@ -34,3 +34,18 @@
   clock: 3  # e854
   nonce: e854  # e854
   message: "2026-11-29, after PR #2464 (WI-bakiv).\n\nCOMPLAINT 1, the remaining threshold point: settled. The magnet check's default threshold is 0.70 (DEFAULT_MIN_CONFIDENCE), the confidence a name-only bind now carries, so the default run examines them. The filed repro's edge f -> Store.persist (ast_call, resolved_by name, 0.70) is listed by the default run; a test pins it (test_receiver_blind_magnets.py, the default-threshold test). The evidence type ast_method_inferred no longer exists: its three sites emit an unresolved ast_call with a stated 0.70.\n\nCOMPLAINT 2 (resolution_quality \"recovery\" read as a known receiver type): untouched. The item stays open for it."  # e854
+- op: update  # 2880
+  at: '2026-12-02T07:44:07Z'  # 2880
+  by: agent  # 2880
+  actor: jgstern_agent  # 2880
+  clock: 4  # 2880
+  nonce: '2880'  # 2880
+  set:  # 2880
+    title: "The magnet detector reads resolution_quality 'recovery' as a known receiver type, so method_call_recovery class_hint binds are hidden from it"  # 2880
+- op: discuss  # 3ef2
+  at: '2026-12-02T07:44:08Z'  # 3ef2
+  by: agent  # 3ef2
+  actor: jgstern_agent  # 3ef2
+  clock: 5  # 3ef2
+  nonce: 3ef2  # 3ef2
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: The magnet detector cannot see name-only method binds stamped ast_method_inferred, and reads 'recovery' as a known receiver type. Run at dev 4e6dfd869 by a blind verifier: cd verify/b9/topit; .venv/bin/hypergumbo run js|py|java --out *.json --no-sketch-fan-out --no-handler-slices (js: filed repro class Store{persist(){}} function f(x){x.persist();}; py/java: f constructs Store and calls x.persist() on an untyped param / cast); python: find_receiver_blind_magnets(nodes, edges) at default and at min_confidence=0.0, then again with meta.resolution_quality removed from the recovery edge (topit.out) Observed: js: f -> Store.persist ast_call conf 0.7, 'js magnets: [(f, javascript:a.js:1-1:Store.persist:method)]' at default 0.7. py: f -> Store.persist meta {evidence_type ast_call, resolution_quality recovery, resolved_by class_hint}; 'magnets at 0.0 as emitted: []' vs 'magnets at 0.0 with resolution_quality removed: [(f, python:m.py:2-3:Store.persist:method)]'; java same ([] vs [(F.f, Store.persist)]) Parts: NO LONGER HOLDS: complaint 1 (name-only binds invisible) -- the filed js repro edge is ast_call 0.70 and is listed at the default threshold 0.70; ast_method_inferred no longer emitted. STILL HOLDS: complaint 2 -- _receiver_was_identified (receiver_blind_magnets.py:273-275) treats resolution_quality 'recovery' as identified, so a method_call_recovery edge whose mark is class_hint (not identifying) is hidden from the detector. Verifier's note: In the py fixture the recovery edge binds x.persist() on an untyped parameter to Store.persist only because f constructs a Store, the exact case complaint 2 describes; its confidence is 0.5, so it is also under the default threshold. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/ (this item's row and work files)."  # 3ef2

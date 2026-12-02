@@ -21,3 +21,18 @@
     pr_ref:  # e186
     description: "WHAT (as reported)\nFirst-run noise in the sketch of a Python repository (Flask):\n- Flask is listed as a \"(dev)\" dependency of itself.\n- The example applications' create_app functions appear under Library API.\n- Dependencies declared in requirements.txt are not recognized as dependencies.\n- Every run warns that an optional component is not installed.\nRust (ripgrep): Flag::doc_category is starred as a key symbol because about 100 flag types implement it (common, not important).\n\nREPORTED, NOT RE-RUN. Source: an outside reviewer who tried hypergumbo 10.0.0 from PyPI on 2026-11-24 (transcript pasted by the owner in session). Nothing in this item was run on dev by the filing agent unless a line says so; the reviewer's fixtures are not on this machine. FIRST STEP: reproduce on current dev with a fixture, and check the unreleased changelog, before building anything. Filed at the owner's request (\"file them all now\")."  # e186
     fields: {}  # e186
+- op: update  # 595a
+  at: '2026-12-02T07:44:07Z'  # 595a
+  by: agent  # 595a
+  actor: jgstern_agent  # 595a
+  clock: 2  # 595a
+  nonce: 595a  # 595a
+  set:  # 595a
+    title: "Sketch first-run noise: project listed as its own dev dependency, example create_app under Library API, a per-run optional-component warning, a common method starred as key"  # 595a
+- op: discuss  # 25e8
+  at: '2026-12-02T07:44:07Z'  # 25e8
+  by: agent  # 25e8
+  actor: jgstern_agent  # 25e8
+  clock: 3  # 25e8
+  nonce: '25e8'  # 25e8
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: Sketch first-run noise: project listed as its own dev dependency, example create_app under Library API, requirements.txt unread, a per-run optional-component warning, a common method starred as key. Run at dev 4e6dfd869 by a blind verifier: cd verify/b9/nilas; XDG_CACHE_HOME=./cache .venv/bin/hypergumbo sketch flaskfx (Flask-shaped fixture: pyproject name=Flask, src/flask, tests importing flask, examples/tutorial/flaskr and examples/javascript/js_example with create_app); hypergumbo sketch req_with / req_only (requirements.txt only); python -c _collect_python_deps; hypergumbo sketch rg (copy of ~/whole_bunch_of_repos/ripgrep crates/ + Cargo.toml + build.rs) Observed: flaskfx Frameworks: '- flask (dev)'; Library API: '`create_app` (Library export) — `examples/tutorial/flaskr/__init__.py`' and '`create_app` ... `examples/javascript/js_example/__init__.py`' (and create_app.hello); stderr: 'UserWarning: Embedding model unavailable ... run hypergumbo install-embeddings' on each uncached run (absent on a cache-hit re-run). req_only (requirements.txt 'django==5.0, celery', no imports) Frameworks: '- celery', '- d... Parts: STILL HOLDS: own project listed as '(dev)' framework (flask (dev)); example create_app functions under Library API; embedding-model-unavailable warning on every uncached run; ripgrep Flag::doc_category starred (plus doc_long, doc_short, is_switch). NO LONGER HOLDS (on my fixture): requirements.txt unread -- deps declared only in requirements.txt are detected. Verifier's note: The Flask repository is not on this machine; the Flask parts were run on a constructed Flask-shaped fixture, so the reviewer's exact requirements.txt layout was not reproduced. The warning is the embeddings model (not a package), and a cached re-run does not print it. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/ (this item's row and work files)."  # 25e8

@@ -41,3 +41,18 @@
   clock: 4  # fd8b
   nonce: fd8b  # fd8b
   message: "Two of the item's asks are fixed in PR #2473 (the v21 pull request) (owner ruling in this thread). d7b229aad (v21): a method on a generic receiver (`func (s *Stack[T]) Push`) is named Stack.Push, qualified p.Stack.Push, and the receiver's type parameters are not hashed. e6afbf88c (v21): grouped parameter names and named result names leave the hashed text, for functions, methods and interface methods. Re-run at 576d876dd: fixture WI-ruduh_B1 shows Stack.Push, Pair.Push and Queue.Push with distinct ids and calls Stack.Twice -> Stack.Push resolved by receiver_type; WI-ruduh_B2 shows g and r with one id across the renamed trees; an interface probe keeps I.R and I.G stable under result and parameter renames. From the builder's arm, not re-run: workqueue 48 of 241 moved (tie groups 8 -> 0), caddy 131 of 4,463, alertmanager 91. The pointer strip is kept, as the item says. Left open on this item: bullet 4, Symbol.signature still shows no type parameters (`func Map[T any, U any](x T, f func(T) U) U` has signature `(x T, f func(T) U) U`). Residual: a variable or parameter of an instantiated generic type is not typed, filed on WI-jojam. Evidence commit 576d876dd is the pull request's branch one test-only commit before its tip; dev after the merge is eb63adae8."  # fd8b
+- op: update  # 1438
+  at: '2026-12-02T07:44:03Z'  # 1438
+  by: agent  # 1438
+  actor: jgstern_agent  # 1438
+  clock: 5  # 1438
+  nonce: '1438'  # 1438
+  set:  # 1438
+    title: "go: Symbol.signature omits a generic function's type parameters"  # 1438
+- op: discuss  # 7ead
+  at: '2026-12-02T07:44:03Z'  # 7ead
+  by: agent  # 7ead
+  actor: jgstern_agent  # 7ead
+  clock: 6  # 7ead
+  nonce: 7ead  # 7ead
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: go: a generic receiver loses its type in the method name; grouped parameters and tuple results hash names. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run ruduh/a --out a.json; hypergumbo run ruduh/b --out b.json (b renames grouped params a,b->c,d and result names q,err->z,e); read nodes name/stable_id/signature Observed: both trees: 'Stack.Push method hgstableid21:6264c69ad69fb360'; g bacfb0cf549f545c in both (sig '(a, b int) int' vs '(c, d int) int'); r 6756b3921338e253 in both; 'Map function ... signature (x T, f func(T) U) U' (no [T any, U any]) Parts: No longer hold: generic receiver now named Stack.Push; grouped param names and tuple-result names no longer hashed (same id across renames). Still holds: Symbol.signature omits type parameters (bullet 4). Bullet 3 (pointer strip) is a kept design note, not a defect. Verifier's note: Matches the item's own 2026-11-30 note that only bullet 4 is left. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b6/ (this item's row and work files)."  # 7ead

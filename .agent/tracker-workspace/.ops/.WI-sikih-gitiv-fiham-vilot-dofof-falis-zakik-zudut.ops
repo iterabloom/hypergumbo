@@ -34,3 +34,18 @@
   clock: 3  # cda5
   nonce: cda5  # cda5
   message: "OWNER RULING 2026-11-30 (in session, after PR #2473 merged), verbatim: \"re WI-fohuj, WI-zahub, WI-sikih, WI-tobuf, WI-zagon, WI-nivap and WI-sikab -- I accept the declines\". The declines are the rows of table D of the stable-id packet (~/hypergumbo_lab_notebook/bump_packet_11292026/PACKET.md). FOR THIS ITEM: the property-types part (PHP property and class-constant types are not hashed) is declined: no tie is possible. It is a stated limit. THE ITEM STAYS OPEN for two parts of its filed row that are neither built nor declined: closures and arrow functions are not symbols; members of an anonymous class take the enclosing type's name and tie with its members (anon.php: K.b twice). Not inspected: the parse tree of `readonly array $d` (the field K.d is emitted). My report to the owner said this item stays open only for a declined part; that was wrong for this item."  # cda5
+- op: update  # 999c
+  at: '2026-12-02T07:44:00Z'  # 999c
+  by: agent  # 999c
+  actor: jgstern_agent  # 999c
+  clock: 4  # 999c
+  nonce: 999c  # 999c
+  set:  # 999c
+    title: "php: closures and arrow functions are not symbols; anonymous-class members take the enclosing type's name; a promoted readonly parameter without visibility misparses"  # 999c
+- op: discuss  # f91b
+  at: '2026-12-02T07:44:00Z'  # f91b
+  by: agent  # f91b
+  actor: jgstern_agent  # f91b
+  clock: 5  # f91b
+  nonce: f91b  # f91b
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: php: an untyped parameter hashes its name; property and constant types are not hashed; enum cases and promoted parameters are not symbols. Run at dev 4e6dfd869 by a blind verifier: cp bump_packet_11292026/fixtures/g3/sikih -> sikih/pk, v21_11292026/gpdr/fixtures/WI-sikih_N1 -> sikih/N1, + own fixtures sikih/ro (readonly array $d property), sikih/ro2 (__construct(readonly array $d)), sikih/clo (closure + arrow fn); hypergumbo survey <each> --no-sketch-fan-out --no-handler-slices; tree-sitter-php 0.24.1 parse of ro and ro2 Observed: u1=u2 K.f 857f21cb443d8f48; n1=n2=n3 b400012d5a43dfbf; v1=v2 451d9b191826edd8; vp1=vp2 89340e511fe6299a; p1 (int $p) = p2 (string $p) 329d9f5b7ebcdfb9; c1 (const int) = c2 (const string) 5e29a71d0dd9a63c; N1: fields E.A E.B F.X K.a K.b K.r, no K.plain; anon.php: K.b at 3-3 and 5-5, K.__construct at 3-3 (anon class member named K.*); clo: only outer and helper symbols, no closure/arrow-fn symbol; ro2: parse has_error True (ERROR (name) inside s... Parts: No longer hold: untyped $x hashes its name; ?T vs T|null two texts; explicit public vs none hash apart; enum cases and promoted ctor params not symbols. Still hold: property and class-constant types not hashed (declined by owner 2026-11-30, a stated limit); closures and arrow functions not symbols; anonymous-class members take the enclosing type's name (K.b twice); `readonly array $d` misparses when it is a promoted constructor parameter without visibility (no field emitted), though the property-declaration form parses Property and class-constant types are still not hashed: a stated limit by the owner's ruling of 2026-11-30, so not in the title. Verifier's note: The discussion said the readonly form was not inspected; the property-form parses fine on 0.24.1, the promoted-parameter form does not. Intersection/DNF/by-ref-return types not re-checked. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b3/ (this item's row and work files)."  # f91b

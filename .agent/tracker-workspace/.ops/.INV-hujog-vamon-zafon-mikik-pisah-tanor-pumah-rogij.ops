@@ -134,3 +134,10 @@
   clock: 16  # 32e7
   nonce: '32e7'  # 32e7
   message: "Correction to the cross-link note above: the validator deletion is WI-rihob-fufiz (the short id WI-rihob is ambiguous with WI-rihob-rupar). Done in PR #1864 (dev f0b360e93c)."  # 32e7
+- op: discuss  # 9955
+  at: '2026-12-02T07:44:05Z'  # 9955
+  by: agent  # 9955
+  actor: jgstern_agent  # 9955
+  clock: 17  # 9955
+  nonce: '9955'  # 9955
+  message: "Pilot re-run 2026-12-02 (WI-sagiv; owner: re-scope the partly-fixed items); title kept. Run at dev 4e6dfd869 by a blind verifier: (a) .venv/bin/hypergumbo survey hujog/kt (Kotlin-only class with @JsonIgnoreProperties + getName/setName/isActive); (b) hujog/probe.py: in-process cli.main survey of a gql fixture (schema SDL in a gql template + client gql query + package.json with @apollo/server), normal vs graphql-sdl-linker's RegisteredLinker.func patched to raise; (c) validate_pass_name_resolution(get_default_catalog().passes) after importing every linker module Observed: (a) stderr: '1 pass(es) emitted output with an unsatisfied depends_on conjunct -- the DECLARATION is wrong ...: jackson-dispatch-linker needs [['java']]'; 3 dispatches_to edges User -> getters from jackson-dispatch-linker with java skipped 'no files matched'. (b) normal: graphql-linker nodes 2 edges 2 (query -> Query.users); crash: graphql-linker nodes 2 edges 0, silence_reason absent (not prerequisite_absent), skipped_passes shows only graphq... Parts: Holds now: every depends_on literal resolves to a registered pass. Still violated: declarations wrong (jackson-dispatch-linker [[java]] falsified by Kotlin output; controller_routes/router_routes/message_dispatch clauses unchanged in source, not run), and a crashed prerequisite linker leaves the dependent's lost edges undisclosed (no prerequisite_absent). Verifier's note: Matches the two residuals named on 2026-10-25 (WI-nijil open todo_hard; WI-ziguf, INV-tukig, INV-vivit, WI-pagil all open). The toolchain-skip disclosure half (prerequisite_absent for a missing grammar) was not re-run here. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b7/ (this item's row and work files)."  # 9955
