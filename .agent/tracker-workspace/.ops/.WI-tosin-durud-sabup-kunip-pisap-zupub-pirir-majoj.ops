@@ -19,3 +19,19 @@
     pr_ref:  # e81c
     description: "WHAT. Test modules (test_*.py, _helper / _fixture modules) of two packages with one basename collide when one pytest run collects both (the full suite, smart-test --full). LIVE.md keeps it as a rule to remember. Checked 2026-12-02: no test module basename is shared today (the only duplicates are fixture files: app.py, a.py, models.py), so this is preventive.\n\nDO. A test that lists the .py basenames under packages/*/tests and tests/ (fixtures directories excluded) and fails on a duplicate, naming both paths.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # e81c
     fields: {}  # e81c
+- op: update  # 0a9b
+  at: '2026-12-02T02:15:05Z'  # 0a9b
+  by: agent  # 0a9b
+  actor: jgstern_agent  # 0a9b
+  clock: 2  # 0a9b
+  nonce: 0a9b  # 0a9b
+  set:  # 0a9b
+    status: done  # 0a9b
+    pr_ref: '2503'  # 0a9b
+- op: discuss  # 08ef
+  at: '2026-12-02T02:15:05Z'  # 08ef
+  by: agent  # 08ef
+  actor: jgstern_agent  # 08ef
+  clock: 3  # 08ef
+  nonce: 08ef  # 08ef
+  message: "FIXED in PR #2503: tests/test_test_module_basenames.py passes on dev 6845e47ec (PR #2503 merged 2026-12-02) (no shared basename across tests/ and packages/*/tests, fixtures excluded) and was seen to fail, naming both paths, with a real clash planted (a copy of tests/test_agent_notes_cli.py into packages/hypergumbo-core/tests/, removed after)."  # 08ef
