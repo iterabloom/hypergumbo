@@ -1,0 +1,52 @@
+Original commit body from 2a2fb993c6c5d3de75822cde7309af9482a2e049:
+
+Call-graph plan 1, part B: the missing call edges. Seven analyzers made almost no call edges; each now binds a call only on its language's own evidence, cited to the language's manual, and reports the rest as unresolved edges carrying the call's facts (ADR-0064's shared resolution: unresolved beats a guess).
+
+## What changes
+
+- **Dart**: a call-reader adapter like batch 5e's. One reader takes every call position. It binds a local function, a member the enclosing type declares, a function of the caller's library and its parts, and a construction of a class the library or an import makes visible; the rest goes out unresolved with receiver type, qualifier and argument count. Each file hands over its import table (`show`, `as` prefixes merged as the specification merges them, `export`, `part`, `package:` URIs read through `pubspec.yaml`). Inherited calls walk mixins right to left, then the superclass, never `implements`; a variable's type closes with the function that binds it. Not read: `hide`, a `show` behind a prefix, conditional imports.
+- **The recovery linker's class hint takes no Dart call** (owner ruling 2026-12-01): 13 of 15 such Dart binds read on dart-lang/pub were wrong.
+- **CMake**: calls of repository `function()` / `macro()` (case-insensitive) through `include()` and the CMakeLists.txt files that process the caller; `include()` and `add_subdirectory()` become `includes` edges.
+- **SQL**: triggers, views, indexes, defaults and function bodies call the functions they use; one namespace per database, quoted names keep case, overloads narrowed by argument count; ties and cross-migration redefinitions stay unresolved.
+- **QML**: calls read with the `qmljs` grammar, bound inside the file in the Qt documentation's order (ids before property names; a delegate sees its outer component); signal emits and handlers; JavaScript/QML global names make no edge. No symbol id moved.
+- **VHDL**: instances become `instantiates` edges to the design's own entities; functions and procedures become symbols (new nodes) and their calls bind by visibility, narrowed by argument count.
+- **Twig**: calls of the template's own macros through `_self` bind within the template; an `embed` body sees only its own imports.
+- **Make**: `$(call name,...)` calls the `define` or variable it names (built-in function names make no edge); prerequisites resolve after the whole makefile is read, within it and what it includes, exact case.
+- Shared: one own-member helper in core; import-scope namespace groups; the inherited-calls linker reads QML.
+
+## Measured (55 trees: the 51 of plan 1, dart-lang/pub, postgrest, plasma-desktop, fluent-bit's build files)
+
+- No declared symbol's id or stable id changed; every node added or removed is a stand-in.
+- Resolved calls gained: Dart 5,146, CMake 810, QML 647, SQL 81, Make 23. Make prerequisites newly bound to a target: 804. CMake `includes` edges: 872.
+- Languages outside this part: no call edge moved.
+
+## Judged blind, bars written before sampling
+
+| Population | Result | Bar |
+|---|---|---|
+| New resolved calls: Dart, QML, CMake, SQL, Make (15 each) | 15/15 right in each | >= 14/15: PASS |
+| New Make prerequisite binds (15) | 15/15 right | >= 14/15: PASS |
+| New CMake includes (10) | 10/10 right | - |
+| Controls aimed at a namesake (20) | 20/20 judged wrong | all wrong: VALID |
+| Make prerequisite binds dropped (15) | all 15 were wrong before (another makefile's target, never included) | - |
+| Dart retargets (13) | after 13/13 right, before 3/13; right->wrong 0 | <= 1: PASS |
+| Dart lost resolved sites (15 sites, 6 caller-target pairs, dart-lang/pub) | 8 right before, all one site right only through a variable type that leaked between functions | >= 8 -> fix or restore: **FIRED**; owner ruled 2026-12-01: accept and state |
+
+**Bar 6, dead-code-maybe on the three Dart trees** (candidates before -> after): sherpa-onnx/flutter 210 -> 180; dart-lang/pub 1,017 -> 707; sherpa-onnx/dart-api-examples **0 -> 30**. The rise was read: 15 of 15 sampled are `main` of a `bin/` program, so they are false. The cause predates this PR and is filed as WI-mitoj: dead-code-maybe seeds from the map's capped entry-point list (50 entries here: 30 of the tree's 60 `main` functions and 20 shell scripts), and exactly the 30 mains outside the cap are the 30 candidates. Before this PR the same mains were withheld for lack of Dart call evidence; the new call edges remove that withholding, which shows the cap.
+
+## Found and not fixed here
+
+- The shared linker's resolved edge keeps only the first line of a stub that merged several call sites; a merged stub keeps the first site's facts.
+- QML and Twig symbols span their declaration line only (WI-ritug); the call-anchor gates assert their callers by name.
+- The python analyzer types a variable annotated with a bare `Final` as `typing.Final`, so a method called on it is a call into `typing.Final` (check-claims-coverage caught one in the new Dart module; that annotation now names its type). The analyzer fix moves Python call edges everywhere and is left for its own change.
+
+## Late fixes on this branch, each found by a gate
+
+- The Dart reader's entry method is `read_node`: the allowlist-commands gate binds a method on an unknown receiver to every class defining the name when few do, so a `read` put the analyzer registry inside the install commands' reach.
+- `ListNameResolver.too_ambiguous` retired: the old Dart analyzer was its only production caller.
+
+## Checks run locally
+
+Pre-PR run (line citations, quick tests, self-selected run 31,248 passed, architecture doc, claims coverage, self-claims 23 unchanged, I/O allowlist, manifest); `smart-test --full` 47,030 passed; `check-package-coverage --serial` all packages 100% in isolation; typed self-map (scip_python contributed): self-tree validation within baselines, test-only reachability: no new test-only-reachable callables (after retiring `too_ambiguous`, which it flagged).
+
+Addresses WI-honoh, WI-sujon, WI-riroz-masam, WI-donoz (Dart part), WI-bujit (Dart half), WI-hiluv, WI-fubib, WI-vikor, WI-pinaj, WI-zobos, WI-logod, WI-dijof, WI-zutof.
