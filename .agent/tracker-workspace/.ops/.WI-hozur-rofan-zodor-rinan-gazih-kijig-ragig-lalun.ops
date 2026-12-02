@@ -19,3 +19,20 @@
     pr_ref:  # bb7a
     description: "Observed once, 2026-11-08, ./scripts/check-package-coverage core on branch jgstern-agent/fix/inherited-calls-site2-provenance (dev 77cca016e9 + one inherited_calls.py change): [core] FAILED with analyze/c_family.py:256, sketch.py:6657 and verify_claims.py:7319 uncovered. None of these files changed in that branch or in PRs #2089-#2094; I did not run the check on dev itself, so whether the gap predates them or is order-dependent is not established. Consequence: CI checks only changed files, so the gap stays invisible until someone edits one of these files, and that unrelated PR then fails coverage. Next step: rerun on clean dev, then add core-local tests (or find which other-package test covers each line)."  # bb7a
     fields: {}  # bb7a
+- op: update  # 7b34
+  at: '2026-12-02T09:33:22Z'  # 7b34
+  by: agent  # 7b34
+  actor: jgstern_agent  # 7b34
+  clock: 2  # 7b34
+  nonce: 7b34  # 7b34
+  set:  # 7b34
+    status: wont_do  # 7b34
+  add:  # 7b34
+    duplicate_of: [WI-hijog-vugan-guvup-tudum-manal-lafah-hirod-sapal]  # 7b34
+- op: discuss  # 77c2
+  at: '2026-12-02T09:33:22Z'  # 77c2
+  by: agent  # 77c2
+  actor: jgstern_agent  # 77c2
+  clock: 3  # 77c2
+  nonce: 77c2  # 77c2
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-hijog-vugan-guvup-tudum-manal-lafah-hirod-sapal: the same three uncovered lines; its point about CI checking only changed files is in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 77c2

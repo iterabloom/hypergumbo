@@ -27,3 +27,20 @@
   clock: 2  # 77c8
   nonce: 77c8  # 77c8
   message: "The Haskell implements edge has the same defect: `_extract_edges` looks the class up with `resolver.lookup(<bare class name>)` over the whole run, with no kind filter and no preference for the class the instance's own module declares (the same-file lookup is an unreachable fallback); on the v21 fixture `small/fixtures/WI-kovoj-lurit_applied-instance-names` run as one root, the instances of a/Foo.hs and c/Foo.hs, each of which declares its own `class Yesod`, all implement d/Cls.hs's Yesod (seen on tip 576d876dd; on the merge base they implemented an instance of d/Foo.hs)."  # 77c8
+- op: update  # c8c6
+  at: '2026-12-02T09:33:24Z'  # c8c6
+  by: agent  # c8c6
+  actor: jgstern_agent  # c8c6
+  clock: 3  # c8c6
+  nonce: c8c6  # c8c6
+  set:  # c8c6
+    status: wont_do  # c8c6
+  add:  # c8c6
+    duplicate_of: [WI-gumip-buvap-tulir-sozif-sapat-tibun-vufad-fudot]  # c8c6
+- op: discuss  # 0ab3
+  at: '2026-12-02T09:33:24Z'  # 0ab3
+  by: agent  # 0ab3
+  actor: jgstern_agent  # 0ab3
+  clock: 4  # 0ab3
+  nonce: 0ab3  # 0ab3
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-gumip-buvap-tulir-sozif-sapat-tibun-vufad-fudot: Haskell, Elm and Bash are analyzers of gumip's rule; its counts and what it takes per language (file scope; Bash's launch rule) are in the header. NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 0ab3

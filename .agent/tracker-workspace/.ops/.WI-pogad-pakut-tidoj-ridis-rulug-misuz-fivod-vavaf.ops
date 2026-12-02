@@ -22,3 +22,20 @@
     pr_ref:  # c79f
     description: "FOUND 2026-10-25 (premise check of INV-zopiz). taxonomy.LANGUAGES is documented as the single source of truth for which extensions belong to a language, but several analyzers' own file_patterns are narrower, so those files are never discovered by the analyzer at all.\n\nVERIFIED on fixtures: KotlinAnalyzer.file_patterns = ['*.kt'] (kotlin.py:2806, find_kotlin_files kotlin.py:224) while taxonomy declares *.kt, *.kts -- a .kts containing `fun f()` gives analyzed 0, skipped 0. RubyAnalyzer.file_patterns = ['*.rb'] (ruby.py:3477, find_ruby_files ruby.py:236) while taxonomy declares *.rb, *.rake -- and filename-only Ruby files (Rakefile, Gemfile, extensionless shebang bin/ scripts) are covered by neither.\n\nCANDIDATES, enumerated by comparing each analyzer class's file_patterns with taxonomy.LANGUAGES[lang].extensions, NOT verified per member (LIVE rule 3: each is its own question whether the file can carry what the analyzer reads, and some omissions may be deliberate): haskell *.lhs, ocaml *.mli, hcl *.tfvars, cpp *.hh, scala *.sc, bash *.zsh, groovy *.gvy, css *.less/*.sass/*.scss. Excluded as instrument artefacts: '**/*.x' vs '*.x' spellings (purescript, r, proto, rst) and *.d.ts (covered by *.ts). 15 registered analyzers expose no file_patterns class and were not compared (python, html, yaml, jupyter, ...).\n\nRELATED: WI-midik is the same mechanism for linker and DDG private extension lists (.rake, .kts among them); this item is the analyzer-discovery side. INV-zopiz's symbol gate is a different defect -- these files never reach it.\n\nFIX SHAPE. Derive each analyzer's patterns from taxonomy (taxonomy.extension_globs) or declare the narrowing explicitly with a reason, plus a gate comparing the two."  # c79f
     fields: {}  # c79f
+- op: update  # 7f22
+  at: '2026-12-02T09:33:24Z'  # 7f22
+  by: agent  # 7f22
+  actor: jgstern_agent  # 7f22
+  clock: 2  # 7f22
+  nonce: 7f22  # 7f22
+  set:  # 7f22
+    status: wont_do  # 7f22
+  add:  # 7f22
+    duplicate_of: [WI-midik-gihag-lasiz-vubur-kavam-tigoh-gosam-zifis]  # 7f22
+- op: discuss  # 15fc
+  at: '2026-12-02T09:33:25Z'  # 15fc
+  by: agent  # 15fc
+  actor: jgstern_agent  # 15fc
+  clock: 3  # 15fc
+  nonce: 15fc  # 15fc
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded into WI-midik-gihag-lasiz-vubur-kavam-tigoh-gosam-zifis: the analyzers' file_patterns break the same rule as the linkers' lists (taxonomy.LANGUAGES is the source). NOT FIXED: closed as a duplicate, not on evidence that the defect is gone; this item's text and thread stay here as the record."  # 15fc

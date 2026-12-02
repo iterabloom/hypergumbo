@@ -37,3 +37,18 @@
   nonce: 5a27  # 5a27
   set:  # 5a27
     description: "[REVIEW 2026-11-01, CURRENT] 2026-11-01 review on dev 100b6fbb6e: controller_routes.py:124 CNF unchanged. The filed ASP.NET repro (App.csproj + [ApiController] UsersController) on hypergumbo survey still prints '[passes] 1 pass(es) emitted output with an unsatisfied depends_on conjunct ... controller-routes-linker needs [[python, javascript, ruby, java, go, elixir, php]]'. A YAML scan finds concept: controller in csharp, kotlin, swift, fsharp, scala (as filed). It also shows NO go YAML emits controller (go-web.yaml has none), so 'go' is a spurious member too, the INV-vivit shape. (Original text below; the review entry in the thread has the evidence.)\n\nFound by the 2026-10-14 docstring-staleness audit (linkers/controller_routes.py review, verifier v5, reproduced).\n\n`controller-routes-linker` declares `depends_on=[[\"python\", \"javascript\", \"ruby\", \"java\", \"go\", \"elixir\", \"php\"]]` (~controller_routes.py:124). Framework YAMLs in other languages also produce the `controller` / `route` concepts it consumes: aspnet.yaml (csharp), ktor.yaml (kotlin), vapor.yaml / swiftui.yaml (swift), giraffe.yaml (fsharp) and play.yaml (scala). TypeScript is covered (js_ts registers the pass as \"javascript\"). The comment above the declaration (~120-123) also names Express and Echo/Gin, which are not controller-concept producers.\n\nRepro: App.csproj with a Microsoft.AspNetCore.Mvc reference, plus Controllers/UsersController.cs holding `[ApiController][Route(\"api/users\")] class UsersController : ControllerBase` with `[HttpGet(\"{id}\")] Get` and `[HttpPost] Create`; then `hypergumbo run .`. Expected: no depends_on advisory, since the linker's real prerequisite (csharp) ran. Observed on stderr: \"[passes] 1 pass(es) emitted output with an unsatisfied depends_on conjunct — the DECLARATION is wrong, not the run: controller-routes-linker needs [['python', 'javascript', 'ruby', 'java', 'go', 'elixir', 'php']]\".\n\nSame family as WI-rasal (six depends_on declarations falsified by their own passes' output). Fix: derive or widen the CNF clause to every language whose framework YAML emits a controller/route concept (csharp, kotlin, swift, fsharp, scala), and fix the comment."  # 5a27
+- op: update  # 6291
+  at: '2026-12-02T09:33:22Z'  # 6291
+  by: agent  # 6291
+  actor: jgstern_agent  # 6291
+  clock: 4  # 6291
+  nonce: '6291'  # 6291
+  set:  # 6291
+    parent: INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij  # 6291
+- op: discuss  # beb7
+  at: '2026-12-02T09:33:22Z'  # beb7
+  by: agent  # beb7
+  actor: jgstern_agent  # beb7
+  clock: 5  # beb7
+  nonce: beb7  # beb7
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Same issue as INV-hujog-vamon-zafon-mikik-pisah-tanor-pumah-rogij (a linker's depends_on does not name the analyzers it reads), which now lists this item as an instance and carries the expectation. Reparented there instead of closed: an agent cannot close an invariant (no wont_do; deleted is human-only). The owner may delete this item."  # beb7

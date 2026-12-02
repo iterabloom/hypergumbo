@@ -25,3 +25,19 @@
   clock: 2  # 2c07
   nonce: 2c07  # 2c07
   message: "2026-11-07 docstring audit (dev 4f2feb451b): the json_config sites are still at json_config.py:359, 415, 482, 600, 661. r15, v05."  # 2c07
+- op: update  # 33eb
+  at: '2026-12-02T09:33:19Z'  # 33eb
+  by: agent  # 33eb
+  actor: jgstern_agent  # 33eb
+  clock: 3  # 33eb
+  nonce: 33eb  # 33eb
+  set:  # 33eb
+    title: "str.lstrip('./') used as a prefix strip at 7 sites (build_target.py, base.py make_manifest_target_dst, json_config.py x5): './.bin/x' becomes 'bin/x', '../x' becomes 'x'"  # 33eb
+    description: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Folded in: WI-hohul-dufuj-muzun-koral-guhaj-hikiz-fodaf-nifap, the seventh site: linkers/build_target.py:93 `target_path.lstrip('./')` (normpath on the next line already handles './'); under crates/app/Cargo.toml, ./.bin/main.rs becomes crates/app/bin/main.rs and ./../shared/main.rs becomes crates/app/shared/main.rs (re-reproduced by a default-REJECT verifier, staleness audit 2026-10-31). Fix all seven in one PR, with a guard against the idiom.\n\n---\nTHE TEXT BELOW IS THIS ITEM'S OWN, KEPT AS IT WAS BEFORE THIS FOLD (the header above supersedes any part it says is moved or done):\n\nFOUND 2026-11-01 by the tracker-hygiene sweep (the investigator for WI-hohul; lab ~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z). Re-reproduced at dev e362b4ba4f.\n\nstr.lstrip(\"./\") strips a CHARACTER SET, not the \"./\" prefix: './.bin/cli' becomes 'bin/cli' and '../dist/x.js' becomes 'dist/x.js'. WI-hohul files this idiom at build_target.py:94 (the build-target linker). The same idiom sits at six PRODUCER sites with no item:\n- packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py:689 (make_manifest_target_dst)\n- packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/json_config.py:359, 415 (npm bin), 482 (main), 600, 661 (exports)\n\nREPRO (~/hypergumbo_lab_notebook/tracker_hygiene_sweep_2026-11-01T223538Z/unfiled_repros/fixtures/npm/package.json: \"bin\": {\"cli\": \"./.bin/cli.js\"}, \"main\": \"../dist/index.js\"). analyze_json emits json:package.json:1-1:cli:bin -> javascript:bin/cli.js:1-1:file:file (the real file is .bin/cli.js) and json:package.json:1-1:x:file -> javascript:dist/index.js:1-1:file:file (the spec points outside the package, at ../dist).\n\nFIX: str.removeprefix(\"./\"), or drop the strip and let posixpath.normpath handle a leading \"./\". Do all seven sites in one PR with WI-hohul, with a test in each package (core and lang-mainstream). NOT MEASURED: how often corpus manifests use paths starting with './.' or '../'."  # 33eb
+- op: discuss  # 0f0d
+  at: '2026-12-02T09:33:19Z'  # 0f0d
+  by: agent  # 0f0d
+  actor: jgstern_agent  # 0f0d
+  clock: 4  # 0f0d
+  nonce: 0f0d  # 0f0d
+  message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Survivor; folded in: WI-hohul-dufuj-muzun-koral-guhaj-hikiz-fodaf-nifap. The description opens with a header saying what came from where; this item's own text follows unchanged. Title was: lstrip('./') used as a prefix strip at 6 producer sites (base.py make_manifest_target_dst, json_config.py x5): './.bin/x' and '../x' manifest targets get wrong dsts"  # 0f0d

@@ -86,3 +86,11 @@
   clock: 10  # 768e
   nonce: 768e  # 768e
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). This family's only open member is WI-jubag-nopor-dojar-ludah-rorim-nuguv-vosoj-finuk (INV-jukok satisfied, WI-mujor and WI-ninuv done, WI-josik folded into WI-jubag 2026-11-01), and the live statement above is that item's scope. WI-jubag now carries priority 2 and a header saying so. An agent cannot close this item (a meta_invariant has no wont_do; deleted is human-only): it stays violated until WI-jubag is done, or the owner deletes it."  # 768e
+- op: update  # 0663
+  at: '2026-12-02T09:10:59Z'  # 0663
+  by: human  # 0663
+  actor: jgstern  # 0663
+  clock: 11  # 0663
+  nonce: '0663'  # 0663
+  set:  # 0663
+    status: deleted  # 0663
