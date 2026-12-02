@@ -1,0 +1,10 @@
+Original commit body from 55a2d971d411d1ee206779673c6e7a6b7a58c7c4:
+
+Four governance follow-ups the owner approved on 2026-12-01/02, each replacing a rule kept in one agent's notes with something in the repository. One commit each, tested together.
+
+- **The commit hook can match a pattern with case, and says when it rewrites** (`.githooks/`). Every brand pattern matched case-insensitively, so two short lowercase model names in the list also matched two of this project's uppercase labels and a subject naming either label was replaced. A line `cs:<pattern>` now matches with case (a second regex; every matcher goes through `bs_matches`, which tests both sets and restores the caller's nocasematch); every other line is unchanged. The hook prints one line when it rewrites a subject or trailers, and the body report says the scrub is deliberate. `.githooks/test_hooks.sh`: 70 passed (59 before; the new cases failed first). Addresses WI-jugag.
+- **`auto-pr` refuses to run from a linked worktree, before writing anything.** Every state file is `$REPO_ROOT/.git/<name>`, and in a worktree `.git` is a file, so PR_PENDING, the watcher handle, the sentinel and the ledger all failed to write. Tests: refused with nothing written, `wait` refused too, the main checkout passes (control); all 255 auto-pr tests pass. Addresses WI-lazak.
+- **Playbook: the multi-package pull request method** (one worktree per worker, integration by cherry-pick, the gates on the integrated tip, blind judging), registered in AGENTS.md and the transcript hook. Addresses WI-zajol.
+- **Three rules into AGENTS.md / the changelog playbook:** changelog lines are reader-first, name no tracker IDs and never touch a released section; `tracker --json` stderr goes to its own file; PR_PENDING is never removed by hand. Not moved: the schema 0.x rule (the spec states it), the never-narrowed child-Python rule (smart-test enforces it). Addresses WI-motif.
+
+Pre-PR run: quick tests 294, self-selected run 6,623 passed, claims coverage, I/O allowlist, manifest; hook suite 70 passed.
