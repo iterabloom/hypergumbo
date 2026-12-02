@@ -65,3 +65,25 @@
   clock: 7  # 799e
   nonce: 799e  # 799e
   message: "Owner, 2026-12-01: a human-owned copy is necessary but not enough; it should be seamless (the human works from their own home and need not think about the records living in the agent's checkout). Filed as WI-buzis-mipur-tamof-pokig-dunoh-sumag-kubah-nolad (copy on PATH, per-user default tracker root in the human's own config, drift notice, human-account writes). This item's closure condition is unchanged."  # 799e
+- op: update  # ffbf
+  at: '2026-12-01T21:33:07Z'  # ffbf
+  by: agent  # ffbf
+  actor: jgstern_agent  # ffbf
+  clock: 8  # ffbf
+  nonce: ffbf  # ffbf
+  set:  # ffbf
+    status: satisfied  # ffbf
+- op: discuss  # 7358
+  at: '2026-12-01T21:33:07Z'  # 7358
+  by: agent  # 7358
+  actor: jgstern_agent  # 7358
+  clock: 9  # 7358
+  nonce: '7358'  # 7358
+  message: "SATISFIED 2026-12-01 on the owner's evidence from the human account (jgstern), the item's own stated check, pasted in session:\n- `readlink -f ~/.local/share/hypergumbo-tracker/bin/htrac` -> /home/jgstern/.local/share/hypergumbo-tracker/bin/htrac: under the human account, outside /home/jgstern_agent/hypergumbo.\n- `~/.local/share/hypergumbo-tracker/bin/python -m pip show hypergumbo-tracker` -> Name hypergumbo-tracker, Version 0.12.0, Location /home/jgstern/.local/share/hypergumbo-tracker/lib/python3.12/site-packages, and NO \"Editable project location\" line (the agent's copy shows one pointing at packages/hypergumbo-tracker): a non-editable install the agent cannot modify (the human's home is 0750, owner jgstern).\n- Pinned as a PyPI release (hypergumbo-tracker==0.12.0) rather than a commit SHA: PyPI refuses to re-upload a version, so the artifact is fixed by version, which meets the statement (\"must not execute code the agent can modify without review\") as a pinned commit would. Earlier the same day the owner verified a throwaway copy of the same release reads this repo with the /etc protected config in force (count-todos, show, list; recorded above).\nThe human-authority commands (setup, init, lock, unlock, stealth, reconcile-reset, fork-setup) are to be run from this copy; the editable agent install may still serve ordinary commands, which the statement does not cover.\nResiduals, not part of this statement: the copy is a snapshot with no drift notice, and using it is not yet seamless from the human's home (both in WI-buzis-mipur-tamof-pokig-dunoh-sumag-kubah-nolad). Not checked: whether the /etc protected config path that setup reports from this copy matches the one created 2026-09-13 from the agent's copy (optional owner check)."  # 7358
+- op: discuss  # 1ea4
+  at: '2026-12-01T21:38:39Z'  # 1ea4
+  by: agent  # 1ea4
+  actor: jgstern_agent  # 1ea4
+  clock: 10  # 1ea4
+  nonce: 1ea4  # 1ea4
+  message: "CHECKED (was NOT CHECKED in the closing note), owner-run 2026-12-01, read-only: (1) the human's own copy (PyPI 0.12.0, ~/.local/share/hypergumbo-tracker) calling protected_config.legible_repo_id / find_protected_config for /home/jgstern_agent/hypergumbo printed expected directory 8b85be80f37d_home_jgstern_agent_hypergumbo and config found /etc/hypergumbo-tracker/8b85be80f37d_home_jgstern_agent_hypergumbo/config.yaml, the same as the agent's copy; (2) with no tracker code at all, printf %s /home/jgstern_agent/hypergumbo | sha256sum | cut -c1-12 -> 8b85be80f37d, and ls -la /etc/hypergumbo-tracker/ shows exactly one entry, 8b85be80f37d_home_jgstern_agent_hypergumbo, root:root 0755, Sep 13 00:14. So the protected config created 2026-09-13 (from the agent's copy, before this item's fix was adopted) is at the location an independent copy and a plain hash both compute: the agent's copy did not redirect it. Not checked: the CONTENT of that config.yaml against what a clean setup would write."  # 1ea4

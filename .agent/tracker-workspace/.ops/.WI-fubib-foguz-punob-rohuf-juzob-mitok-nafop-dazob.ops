@@ -20,3 +20,19 @@
     pr_ref:  # 4cad
     description: "The SQL analyzer emits `function`, `trigger` and `view` symbols and never a `calls` edge: a trigger is not linked to the function it executes, and a function used in a view, an index or another function's body has no caller.\n\nRepro on dev 9f176cd29 (analyze_sql_files called directly): `CREATE FUNCTION audit() ...`, `CREATE TRIGGER t_audit ... EXECUTE FUNCTION audit()`, `CREATE FUNCTION twice(x int) ...`, `CREATE VIEW v AS SELECT twice(id) FROM t`. Observed: symbols function 2, table 1, trigger 1, view 1; edges none.\n\nMeasured on local repositories (trigger sites naming a function; counted, none judged): gitlab 1,609, postgresql 332, postgrest 55. Expression-call counts were a text match and overcount; they are not given here.\n\nExpected: trigger -> function as a `calls` edge; function -> function for a call in a view, index or function body, where the grammar exposes it. Known limits to state, not to solve here: `CREATE PROCEDURE` / `CALL` do not parse (WI-furid); gitlab's db/structure.sql (2.5 MB) parses as one ERROR node (6 triggers found where the text has 1,633), cause not investigated. Size: medium.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # 4cad
     fields: {}  # 4cad
+- op: update  # 2533
+  at: '2026-12-02T01:46:48Z'  # 2533
+  by: agent  # 2533
+  actor: jgstern_agent  # 2533
+  clock: 2  # 2533
+  nonce: '2533'  # 2533
+  set:  # 2533
+    status: done  # 2533
+    pr_ref: '2500'  # 2533
+- op: discuss  # 91ae
+  at: '2026-12-02T01:46:49Z'  # 91ae
+  by: agent  # 91ae
+  actor: jgstern_agent  # 91ae
+  clock: 3  # 91ae
+  nonce: 91ae  # 91ae
+  message: "FIXED in PR #2500. Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on the filed repro: calls t_audit (trigger) -> audit (line 3) and v (view) -> twice (line 5), same_module. Corpus measure (55 trees, before plan1 after3 / after PR B tip df2f8ddac, blind judge 15/15 per language, ADR-0064 section 'The missing call edges'): SQL resolved calls +81 (postgrest added as a tree), 15/15 judged right. Not modelled: pg_catalog first in the search path; procedures and CALL do not parse."  # 91ae

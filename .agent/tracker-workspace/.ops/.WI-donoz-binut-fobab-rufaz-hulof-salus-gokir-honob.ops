@@ -20,3 +20,18 @@
     pr_ref:  # ad48
     description: "WHAT\nINV-zabud (a variable's type belongs to the function that binds it) was fixed and probed for the 17 mainstream languages. Three analyzers outside that package keep a variable-type table and were NOT probed: dart (lang-common; dart.py writes parameters with var_types.update), d, solidity. Objective-C and PHP were probed and cannot be read: Objective-C binds every call by selector whatever the receiver's type (WI-mokul), PHP's typed receivers resolve by another path and the probe row is the same in both function orders.\n\nHOW TO CHECK\n~/hypergumbo_lab_notebook/var_scope_11242026/probe.py and probe_param.py: three functions each binding a local db (a decoy class, an external value, the right class), written in both orders. A leak shows as a row that changes with the order, or the external-value function reaching a class. Add a row per language.\n\nFIX, IF IT LEAKS\nhypergumbo_core/analyze/var_scope.py::ScopedVarTypes is the one mechanism; ten analyzers use it (one commit each in the PR that fixed INV-zabud). Do not write a second one.\n\nNOT KNOWN\nWhether any of the three leaks."  # ad48
     fields: {}  # ad48
+- op: update  # effe
+  at: '2026-12-02T01:47:23Z'  # effe
+  by: agent  # effe
+  actor: jgstern_agent  # effe
+  clock: 2  # effe
+  nonce: effe  # effe
+  set:  # effe
+    title: "Variable types per function: d and solidity are not probed; objc and php cannot be read from the fixture"  # effe
+- op: discuss  # cc41
+  at: '2026-12-02T01:47:23Z'  # cc41
+  by: agent  # cc41
+  actor: jgstern_agent  # cc41
+  clock: 3  # cc41
+  nonce: cc41  # cc41
+  message: "RE-SCOPED 2026-12-02: the Dart row is done, the rest of the item stands. PR #2500 (commit 'ScopedVarTypes: a variable's type closes with its function') moved Dart onto hypergumbo_core/analyze/var_scope.py::ScopedVarTypes, the one mechanism. Probe re-run on dev 4b0af5b22: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/dart/donoz/probe_dart.py (the Dart row of var_scope_11242026/probe.py and probe_param.py): local and param variants, both function orders: D / unres / R, each function's own type. Before the fix both variants leaked (D/D/R and D/R/R). Cost on the trees: 16 receiver_type binds made through a leaked type are now open; 8 of the 15 lost Dart sites of PR #2500 were right only through this leak (owner ruled: accept and state). STILL OPEN: d and solidity are not probed; objc and php cannot be read from the fixture. Title changed to drop dart."  # cc41

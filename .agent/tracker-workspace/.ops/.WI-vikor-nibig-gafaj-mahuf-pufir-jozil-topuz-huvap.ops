@@ -20,3 +20,19 @@
     pr_ref:  # a4ac
     description: "The VHDL analyzer emits `entity` and `architecture` symbols with `implements` edges, and nothing for an instantiation; functions and procedures are not symbols at all.\n\nRepro on dev 9f176cd29 (analyze_vhdl_files called directly): entity `child`, entity `top` whose architecture declares `function f` and instantiates `u1 : entity work.child;`. Observed: symbols entity 2, architecture 2; edges implements 2; no edge from top's architecture to child, no symbol for f.\n\nNo local repository holds VHDL: fixture only, said so in the PR.\n\nExpected, in two parts: (small) an `instantiates` edge for a component or entity instantiation, the Verilog analyzer being the template; (medium) function and procedure symbols and their calls. The second part adds symbols.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # a4ac
     fields: {}  # a4ac
+- op: update  # 08f9
+  at: '2026-12-02T01:46:49Z'  # 08f9
+  by: agent  # 08f9
+  actor: jgstern_agent  # 08f9
+  clock: 2  # 08f9
+  nonce: 08f9  # 08f9
+  set:  # 08f9
+    status: done  # 08f9
+    pr_ref: '2500'  # 08f9
+- op: discuss  # 3d2e
+  at: '2026-12-02T01:46:49Z'  # 3d2e
+  by: agent  # 3d2e
+  actor: jgstern_agent  # 3d2e
+  clock: 3  # 3d2e
+  nonce: 3d2e  # 3d2e
+  message: "FIXED in PR #2500. Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on the filed repro: instantiates top's architecture rtl -> entity child (line 17); function f is a symbol and `signal s : integer := f(1)` gives calls rtl -> f (lexical_scope). Fixture only: no local repository holds VHDL. Other libraries are not bound."  # 3d2e
