@@ -35,3 +35,18 @@
   clock: 3  # 787f
   nonce: 787f  # 787f
   message: "Fixture, PR #2394, second layout (one class per file): the inherited, amb_ext and scope_ext guesses of this item are unresolved across files; only the import guess remains in both layouts. With a third same-named candidate the one-file guesses also go to unresolved. The guesses are real and a one-class-per-file tree mostly does not reach them."  # 787f
+- op: update  # 1665
+  at: '2026-12-02T07:38:14Z'  # 1665
+  by: agent  # 1665
+  actor: jgstern_agent  # 1665
+  clock: 4  # 1665
+  nonce: '1665'  # 1665
+  set:  # 1665
+    status: done  # 1665
+- op: discuss  # eaec
+  at: '2026-12-02T07:38:14Z'  # eaec
+  by: agent  # eaec
+  actor: jgstern_agent  # eaec
+  clock: 5  # eaec
+  nonce: eaec  # eaec
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the item's gen.py, then hypergumbo survey on csharp arms dl1_sw0 dl1_sw1 dl0_sw0 dl0_sw1, then its classify.py --raw csharp. Observed in all 4 arms: var, chain and ctor RIGHT 0.9; inherited RIGHT 0.7 (Base.ping, or Stray.ping when Stray is the base, resolved_by receiver_type); amb_ext unresolved 0.5 (csharp:external:0-0:execute); import RIGHT 0.85 (UtilNs/Util.cs Util.helper, resolved_by qualified). Reach: both the right and the decoy declarations are symbols in every map. Not re-run: the one-class-per-file layout and a third same-named candidate. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/dovoz."  # eaec

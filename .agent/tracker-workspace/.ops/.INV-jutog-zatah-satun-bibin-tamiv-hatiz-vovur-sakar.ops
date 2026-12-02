@@ -57,3 +57,17 @@
   clock: 6  # ed97
   nonce: ed97  # ed97
   message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): name with several same-named candidates in the repository: 57 wrong of 120 (37 of them another declaration of the same repository); name with one candidate: 10 wrong of 96 (9 of the 10 are calls to something outside the repository). receiver_type whose owner name several types share: 17 wrong of 36; with one owner: 2 of 35, both another overload of the right type. same_file: 14 wrong of 41. class_hint 6 of 15, qualified 4 of 17. No wrong edge in own_type (24), import (20), lexical_scope (9), same_module (5). This is the first measurement of this invariant on real code outside Rust."  # ed97
+- op: discuss  # 8c0c
+  at: '2026-12-02T07:36:46Z'  # 8c0c
+  by: agent  # 8c0c
+  actor: jgstern_agent  # 8c0c
+  clock: 7  # 8c0c
+  nonce: 8c0c  # 8c0c
+  message: "WI-sagiv pilot 2026-12-02 (dev 4e6dfd869): the ORDER half of the statement holds on the filed repro. Its own generator and classifier (68 surveys, 17 languages x 4 arms) and the live fixture measure() in both layouts give no order-dependent, mixed or picked cell; GUESSES is empty (verify/b3 of ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/). NOT CLOSED, owner 2026-12-02: the CANDIDATES-KEPT half does not hold in the output. Checked in the code: the candidates live only on the in-memory LookupResult (symbol_resolution.py, _settle_tie returns LookupResult(symbol=None, candidates=...)); analyze/base.py refused_tie reads them only to decide to emit an unresolved edge; make_unresolved_edge takes no candidates argument and no meta key or schema field carries them. Observed: the csharp via_amb_ext call is the unresolved edge to csharp:external:0-0:execute with no candidate list in meta. Gaps: ObjC import cell vacuous (its decoy C function has no symbol); the 2026-11-25 real-code sample was not re-run."  # 8c0c
+- op: discuss  # 0512
+  at: '2026-12-02T07:36:53Z'  # 0512
+  by: agent  # 0512
+  actor: jgstern_agent  # 0512
+  clock: 8  # 0512
+  nonce: '0512'  # 0512
+  message: "Correction to the entry above: the function is _choose_among (symbol_resolution.py:189), not _settle_tie; its unresolved return is line 212."  # 0512
