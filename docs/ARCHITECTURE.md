@@ -16,14 +16,14 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **405** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 145 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **71027** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16391, of which 9405 are functions, methods or classes
-- **287543** edges, test code included, by type:
-  - calls: 161383
-  - contains: 66140
-  - imports: 25591
-  - references: 15233
+- **71019** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16393, of which 9406 are functions, methods or classes
+- **287582** edges, test code included, by type:
+  - calls: 161399
+  - contains: 66153
+  - imports: 25595
+  - references: 15237
   - instantiates: 14247
-  - module_attr_ref: 2894
+  - module_attr_ref: 2896
   - other: 2055
 
 ## Package Architecture
@@ -287,8 +287,8 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `AnalysisRun` | class | 846.3 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 711.4 | hypergumbo_core/analyze/base.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
+| `find_files` | function | 589.1 | hypergumbo_core/discovery.py |
 | `AnalysisResult` | class | 584.4 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 582.4 | hypergumbo_core/discovery.py |
 | `register_analyzer` | function | 570.3 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 522.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
@@ -554,6 +554,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `measure-taint-precision.py` | Of the taint flows hypergumbo reports as violations, how many are real? |
 | `measure_code_tree.py` | Which tree's hypergumbo does a measurement script measure? Chosen, never inherited. |
 | `per_package_fallback.py` | Per-package fallback for ``scripts/smart-test``'s test selection. |
+| `prepr` | the pre-PR run. Every PR is expected to pass it before auto-pr. |
 | `prose-only-files` | Print the ``.py`` files that differ from a commit in comments or docstrings only. |
 | `publish-scheduled-verdict` | Publish a scheduled CI run's verdict to the ``badges`` branch. |
 | `refresh-stdlib-modules` | Refresh the ``stdlib_modules`` section of an IO-primitive YAML catalog. |
@@ -1040,8 +1041,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: e78894efb849
-  commit_count: 10498
+  commit: b71df03f85d6
+  commit_count: 10527
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
