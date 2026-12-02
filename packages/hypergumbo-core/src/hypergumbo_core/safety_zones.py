@@ -433,7 +433,9 @@ def user_out_open_json_dump(path: Path, obj: Any) -> None:
             json.dump(obj, f, indent=2, sort_keys=True)
 
 
-def user_out_open_json_dump_gzip(path: Path, obj: Any) -> None:
+def user_out_open_json_dump_gzip(
+    path: Path, obj: Any, *, reproducible: bool = False,
+) -> None:
     """``gzip.open + json.dump`` in one call. Same semantics as
     :func:`user_out_open_json_dump` but writes a gzipped JSON payload.
 
@@ -443,12 +445,24 @@ def user_out_open_json_dump_gzip(path: Path, obj: Any) -> None:
     (``indent=2, sort_keys=True``) so ``gunzip <out>.json.gz`` produces
     byte-identical content to the uncompressed path's output. Published whole,
     as :func:`user_out_open_json_dump` is.
+
+    The gzip header records a modification time and the name of the file
+    written, here a scratch sibling; ``reproducible`` (``survey
+    --reproducible``) writes a zero time and no name, so two runs give the
+    same compressed bytes and not only the same JSON.
     """
     _safety_zone_barrier()
     import gzip
+    import io
     with _publish_when_complete(path, keep_mode=True) as scratch:
-        with gzip.open(scratch, "xt") as f:
-            json.dump(obj, f, indent=2, sort_keys=True)
+        if reproducible:
+            with open(scratch, "xb") as raw, gzip.GzipFile(
+                filename="", mode="wb", fileobj=raw, mtime=0,
+            ) as packed, io.TextIOWrapper(packed, encoding="utf-8") as f:
+                json.dump(obj, f, indent=2, sort_keys=True)
+        else:
+            with gzip.open(scratch, "xt") as f:
+                json.dump(obj, f, indent=2, sort_keys=True)
 
 
 def user_out_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:

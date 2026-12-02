@@ -144,6 +144,7 @@ from .identity_schemes import (
     value_label as value_label,
 )
 from .installed_env import kept_per_environment
+from .reproducible import reproducible_timestamp
 
 SCHEMA_VERSION = "0.24.1"
 # Breaking output changes bump MINOR and additions bump PATCH (spec "Breaking
@@ -189,9 +190,13 @@ def _now_iso_utc() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def new_behavior_map() -> Dict[str, Any]:
+def new_behavior_map(reproducible: bool = False) -> Dict[str, Any]:
     """
     Construct an empty behavior_map view with all required top-level fields.
+
+    ``reproducible`` (``survey --reproducible``) fixes ``generated_at`` to
+    ``reproducible.reproducible_timestamp()`` and marks
+    ``reproducibility_context.byte_reproducible``; see ``reproducible``.
     """
     return {
         "schema_version": SCHEMA_VERSION,
@@ -203,7 +208,9 @@ def new_behavior_map() -> Dict[str, Any]:
         "scip_stable_id_scheme": SCIP_STABLE_ID_SCHEME,
         "stand_in_fingerprint_scheme": STAND_IN_FINGERPRINT_SCHEME,
         "view": "behavior_map",
-        "generated_at": _now_iso_utc(),
+        "generated_at": (
+            reproducible_timestamp() if reproducible else _now_iso_utc()
+        ),
         "analysis_incomplete": False,
         "analysis_runs": [],
         "profile": {},
@@ -216,7 +223,9 @@ def new_behavior_map() -> Dict[str, Any]:
         "limits": {},
         "entrypoints": [],
         "request_ingress": [],
-        "reproducibility_context": build_reproducibility_context(),
+        "reproducibility_context": build_reproducibility_context(
+            byte_reproducible=reproducible,
+        ),
     }
 
 
@@ -295,7 +304,7 @@ def _read_tree_sitter_versions() -> tuple[str | None, tuple[tuple[str, str], ...
     return tree_sitter_version, tuple(grammars.items())
 
 
-def build_reproducibility_context() -> Dict[str, Any]:
+def build_reproducibility_context(byte_reproducible: bool = False) -> Dict[str, Any]:
     """Build the top-level ``reproducibility_context`` block (INV-morag).
 
     Captures the L2 reproducibility level (hypergumbo version, Python
@@ -314,6 +323,11 @@ def build_reproducibility_context() -> Dict[str, Any]:
     ``_detect_tree_sitter_versions`` itself stays unscoped — its other caller,
     ``analyzer_identity``, needs the full install list for cache correctness.
 
+    ``byte_reproducible`` adds ``"byte_reproducible": true`` (present only
+    then): the survey ran under ``--reproducible``, so its run ids are
+    content-derived and its timestamps and durations are fixed values, not
+    measurements (see ``reproducible``). A default survey carries no such key.
+
     See the module-level commentary and INV-morag's tracker description for
     the design rationale.
     """
@@ -331,10 +345,13 @@ def build_reproducibility_context() -> Dict[str, Any]:
     if grammars:
         captured["grammars"] = dict(sorted(grammars.items()))
 
-    return {
+    context: Dict[str, Any] = {
         "level": "L2",
         "captured": captured,
         "not_captured": list(_REPRO_NOT_CAPTURED),
         "implications": _REPRO_IMPLICATIONS,
     }
+    if byte_reproducible:
+        context["byte_reproducible"] = True
+    return context
 

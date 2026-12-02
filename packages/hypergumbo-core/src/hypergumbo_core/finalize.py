@@ -38,7 +38,9 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
 * 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
   ``derived_from``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
   pruning; 7d inherited-owner stamp (``owner_ancestry`` — a call on an in-repo type that
-  does not define the member names the type's external ancestors).
+  does not define the member names the type's external ancestors); 7e, under
+  ``survey --reproducible`` only, content-derived run ids rewritten into every
+  ``origin_run_id`` and fixed wall-clock fields (``reproducible``).
 * 8 commit-dicts; 10 referential integrity — the ``validate_ir`` aggregator, including the
   ADR-0037 ruling-5 ``is_resolved ⇒ first-party`` FK predicate. Violations are sorted before
   the validation report is built, so the serialized order is stable.
@@ -73,6 +75,7 @@ honor a no-mutation contract.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
@@ -84,6 +87,7 @@ from .ir import (
     ExternalRef,
     _compute_run_signature,
     _parse_dangling_id,
+    deterministic_execution_id,
     relativize_node_id,
 )
 from .module_sets import module_sets_for
@@ -92,6 +96,7 @@ from .owner_ancestry import stamp_external_owner_ancestors
 from .receiver_blind_magnets import demote_harmful_magnets
 from .resolved_by import RESOLVED_BY_VALUES_KEY
 from .repo_fingerprint import compute_repo_fingerprint_field
+from .reproducible import REPRODUCIBLE_DURATION_MS, reproducible_timestamp
 from .visibility import (
     VISIBILITY_MODIFIER_TERMS,
     VISIBILITY_PUBLIC,
@@ -104,6 +109,9 @@ from .spec_validator import (
     compute_stable_id_stats,
     validate_ir,
 )
+
+#: AnalysisRun keys whose values differ between two runs of one tree.
+_VOLATILE_RUN_KEYS = frozenset({"execution_id", "started_at", "duration_ms", "cpu_ms"})
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .ir import Edge, RepoFingerprint, Symbol, UsageContext
@@ -245,6 +253,9 @@ class FinalizeContext:
     #: ADR-0057 §5 (WI-hukuf): the resolved arbitration policy; sub-step 7a
     #: reads its supersession factor and producer order.
     arbitration_policy: "ArbitrationPolicy" = field(default_factory=lambda: BUILTIN_POLICY)
+    #: ``survey --reproducible``: sub-step 7e replaces each run's uuid id and
+    #: wall-clock fields with content-derived and fixed values.
+    reproducible: bool = False
 
 
 @dataclass(frozen=True)
@@ -792,6 +803,58 @@ def _finalize_compute_visibility(ctx: FinalizeContext) -> None:
             ]
 
 
+def _reproducible_run_key(run: dict[str, Any]) -> tuple[str, str]:
+    """Pass id, then the run's other content: an order no clock or uuid enters."""
+    return run["pass"], json.dumps(
+        {k: v for k, v in run.items() if k not in _VOLATILE_RUN_KEYS},
+        sort_keys=True, default=str,
+    )
+
+
+def _finalize_reproducible_runs(ctx: FinalizeContext) -> None:
+    """Sub-step 7e — ``survey --reproducible``: content-derived run ids, fixed clocks.
+
+    A no-op without the flag. With it, every run's ``uuid:`` ``execution_id``
+    becomes ``ir.deterministic_execution_id(pass, run_signature,
+    repo_fingerprint)``, rewritten into every Symbol's and Edge's
+    ``origin_run_id`` so the referential-integrity FK (sub-step 10) still
+    resolves; ``started_at`` takes the fixed ``reproducible_timestamp()``,
+    ``duration_ms`` is ``REPRODUCIBLE_DURATION_MS`` and ``cpu_ms`` is null
+    (see ``reproducible``). Runs are then ordered by ``pass`` and the rest of
+    their content, so sub-step 8's stable sort on the now-equal ``started_at``
+    keeps a run order that no thread scheduling decides.
+
+    Two runs whose pass, signature and repo fingerprint agree would share an
+    id, and the FK would no longer say which made a node; the later ones in
+    that order take ``-2``, ``-3`` suffixes. After sub-step 3 (the signature
+    is final) and 4 (the fingerprint is stamped), and before 8 (commit) and
+    10 (the FK check), which read the new ids.
+    """
+    if not ctx.reproducible:
+        return
+    fixed_time = reproducible_timestamp()
+    ctx.analysis_runs.sort(key=_reproducible_run_key)
+    renamed: dict[str, str] = {}
+    seen: dict[str, int] = {}
+    for run in ctx.analysis_runs:
+        new_id = deterministic_execution_id(
+            run["pass"], run["run_signature"],
+            run.get("repo_fingerprint") or ctx.repo_fingerprint or None,
+        )
+        seen[new_id] = seen.get(new_id, 0) + 1
+        if seen[new_id] > 1:
+            new_id = f"{new_id}-{seen[new_id]}"
+        renamed[run["execution_id"]] = new_id
+        run["execution_id"] = new_id
+        run["started_at"] = fixed_time
+        run["duration_ms"] = REPRODUCIBLE_DURATION_MS
+        run["cpu_ms"] = None
+    for sym in ctx.symbols:
+        sym.origin_run_id = renamed.get(sym.origin_run_id, sym.origin_run_id)
+    for edge in ctx.edges:
+        edge.origin_run_id = renamed.get(edge.origin_run_id, edge.origin_run_id)
+
+
 def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
     """Sub-step 8 — commit the reconciled IR into behavior_map as one view."""
     # Serialize analysis_runs in a documented, deterministic order — ascending
@@ -925,6 +988,7 @@ def finalize(ctx: FinalizeContext) -> FinalizedMap:
     _finalize_compute_visibility(ctx)       # 7b visibility fold (INV-jusot; before 8)
     _finalize_prune_repro_grammars(ctx)     # 7c repro grammars → used-only (WI-fonod/WI-givad; before 8)
     _finalize_stamp_external_owner_ancestors(ctx)  # 7d inherited-owner stamp (WI-gabuv; after 7, before 8)
+    _finalize_reproducible_runs(ctx)        # 7e --reproducible run ids + fixed clocks (after 3/4, before 8)
     _finalize_commit_dicts(ctx)             # 8  commit reconciled view
     _finalize_referential_integrity(ctx)    # 10 validate_ir — LAST (R3)
     ctx.violations.sort(key=_violation_sort_key)  # §6 determinism: stable serialized order

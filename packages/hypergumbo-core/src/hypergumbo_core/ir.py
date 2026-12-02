@@ -92,8 +92,9 @@ Helpers
   edges onto the canonical boundary ids, collapsing edges that now coincide
   while unioning their ``referring_paths`` and ``call_lines`` and applying
   the same per-call-site fold.
-- **Other helpers**: ``new_execution_id`` (the one place a run id is
-  minted), ``callee_name_of``, ``stated_module_of``,
+- **Other helpers**: ``new_execution_id`` (where a run's uuid id is
+  minted) and ``deterministic_execution_id`` (the ``sha256:`` id that
+  ``survey --reproducible`` writes in its place), ``callee_name_of``, ``stated_module_of``,
   ``is_external_boundary``, ``sanitize_id_name_segment``,
   ``format_legacy_dst``, ``make_pass_id`` / ``compute_pass_version`` /
   ``compute_config_fingerprint``, and the ``VALID_ACCESS_MODES`` /
@@ -101,7 +102,9 @@ Helpers
 
 Provenance Fields
 -----------------
-- execution_id: Unique per run (uuid)
+- execution_id: Unique per run (``uuid:``); under ``survey --reproducible``
+  a ``sha256:`` digest of pass, run_signature and repo_fingerprint, so the
+  same tree gives the same id (``deterministic_execution_id``).
 - run_signature: Deterministic hash of (pass_id, version, config_fingerprint,
   toolchain). Serialized as provenance only; not read back to key a cache.
 - repo_fingerprint: Content hash of the analyzed tree (plus HEAD when .git
@@ -471,8 +474,10 @@ def compute_config_fingerprint(config: Dict[str, Any]) -> str:
 def new_execution_id() -> str:
     """A fresh ``AnalysisRun.execution_id``: ``uuid:`` and a UUID v4.
 
-    The one place a run id is minted (the spec's form for it: ``uuid:`` for a
-    UUID v4, ``sha256:`` for a deterministic hash). ``AnalysisRun.create``
+    The one place a producer's run id is minted (the spec's form for it:
+    ``uuid:`` for a UUID v4, ``sha256:`` for a deterministic hash, which only
+    finalize writes, from :func:`deterministic_execution_id`, under
+    ``survey --reproducible``). ``AnalysisRun.create``
     calls it, and so must every producer that builds its run by hand: a
     producer that spells the f-string itself drifts from the form (a bare
     UUID, or a constant string for a skipped run).
@@ -480,6 +485,24 @@ def new_execution_id() -> str:
     ``execution_id=`` anywhere else.
     """
     return f"uuid:{uuid.uuid4()}"
+
+
+def deterministic_execution_id(
+    pass_id: str, run_signature: str, repo_fingerprint: Optional[str],
+) -> str:
+    """A content-derived ``AnalysisRun.execution_id``: ``sha256:`` and 16 hex.
+
+    The run id a ``survey --reproducible`` writes in place of
+    :func:`new_execution_id`'s uuid (``finalize._finalize_reproducible_runs``;
+    see ``reproducible``). It digests what the run IS (its pass, its final
+    ``run_signature`` and the ``repo_fingerprint`` of the tree it read) and
+    never when it ran, so the same tree gives the same id on every run. The
+    spec's form for a deterministic run id is ``sha256:``.
+    """
+    payload = json.dumps(
+        [pass_id, run_signature, repo_fingerprint], separators=(",", ":"),
+    )
+    return f"sha256:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
 
 
 @dataclass

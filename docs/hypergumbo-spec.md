@@ -600,7 +600,7 @@ class Symbol:
     # fields display_label / qualified_name above.
 @dataclass
 class AnalysisRun:
-    execution_id: str          # unique per run (uuid or hash of run_signature + started_at + repo_fingerprint)
+    execution_id: str          # unique per run: uuid:<v4>, or under `survey --reproducible` sha256:<16 hex> of (pass_id, run_signature, repo_fingerprint)
     run_signature: str         # deterministic: hash of (pass_id, version, config_fingerprint, toolchain)
     repo_fingerprint: Optional[RepoFingerprint]  # hash of (git_head + dirty_files) or hash of (file_list + content_hashes)
     pass_id: str               # e.g., "python" (serialized as "pass" in JSON output).
@@ -641,7 +641,7 @@ class AnalysisIR:
 ```
 🟪 `AnalysisIR`, `Reference`, `Relationship` are spec names; code uses `AnalysisResult`, `Symbol`, `Edge`.
 
-🟩 The serialized `analysis_runs[]` array is sorted by ascending `started_at`, ties broken by `pass` id (WI-haguz), so within a run consumers see passes in chronological completion order. It is **not** byte-stable across runs: every entry stamps a fresh `execution_id` (a per-run `uuid:` value) plus wall-clock `started_at`/`duration_ms`, and because the sort key is wall-clock, even the pass *ordering* is not reproducible run-to-run (WI-haguz removed the old random dict-order; it did not make the order reproducible). Only the L2 semantic content (nodes, edges, `stable_id`s, `run_signature`) is reproducible — see the `reproducibility_context` block (§ below).
+🟩 The serialized `analysis_runs[]` array is sorted by ascending `started_at`, ties broken by `pass` id (WI-haguz), so within a run consumers see passes in chronological completion order. It is **not** byte-stable across runs: every entry stamps a fresh `execution_id` (a per-run `uuid:` value) plus wall-clock `started_at`/`duration_ms`, and because the sort key is wall-clock, even the pass *ordering* is not reproducible run-to-run (WI-haguz removed the old random dict-order; it did not make the order reproducible). Only the L2 semantic content (nodes, edges, `stable_id`s, `run_signature`) is reproducible — see the `reproducibility_context` block (§ below). 🟩 Under `survey --reproducible` the array is byte-stable: ids are `sha256:` digests, every `started_at` is one fixed time, so the order is by `pass` id (§13 "Byte-reproducible output").
 
 🟩 **Pass timing is two fields, and only one is a cost** (WI-nuvam). Analyzers run in one `ThreadPoolExecutor` and linkers in one pool per priority cohort, so `duration_ms` (wall time measured in the pass's worker) OVERLAPS across passes — card sums exceed the survey's wall time — and INFLATES WITH CONTENTION: a worker waiting on the GIL while a sibling runs Python stays on the wall clock (one measurement: the same 43 bash files billed 2.3 s beside a one-file python analysis and 49.9 s beside a 1121-file one). `cpu_ms` is the CPU time of the thread that ran the pass (`time.thread_time_ns`, read on that thread by `pass_clock.PassClock`), so `duration_ms - cpu_ms` is how long the pass waited. It is stamped at the analyzer pool's worker wrapper, the linker chokepoint `_run_linker_with_cache`, and each serial synthesis pass, and at each of those sites `duration_ms` is taken from the SAME clock over the same call, replacing any figure the pass body timed itself (a body timer covers only part of the pass: the python analyzer stops its clock before dependency parsing, and measured `duration_ms=663` beside `cpu_ms=1086` before this rule); it excludes CPU in child processes (the scip-python / rust-analyzer indexers) and in threads a pass starts itself, so for those passes it is a lower bound. It rounds up (a measured pass is ≥ 1); `null` means not measured. Neither field attributes the survey's non-pass phases: `scripts/measure-survey-phase-split.py` remains the instrument for phase cost.
 
@@ -777,7 +777,7 @@ Any change that would alter computed values MUST bump the corresponding scheme i
 ### Provenance field semantics
 
 * `execution_id`: Unique identifier for this specific analysis run
-  - Format: `uuid:` prefix for UUID v4, or `sha256:` for deterministic hash
+  - Format: `uuid:` prefix for UUID v4 (the default), or `sha256:` and 16 hex for the deterministic id `survey --reproducible` writes: a digest of `pass`, the final `run_signature` and `repo_fingerprint`, with no start time in it, so the same tree gives the same id. Two runs in one map that would share it take `-2`, `-3` suffixes, so `origin_run_id` still names one run
   - Purpose: Track which specific run produced which nodes/edges
   - Enables: Correlation to repo snapshots, multi-run comparison
 * `run_signature`: Deterministic fingerprint of analyzer configuration
@@ -1228,6 +1228,8 @@ Top-level block introduced in INV-morag (option B) that documents the level of r
 ```
 
 **Grammars captured are those actually used.** `captured.grammars` lists only the tree-sitter grammars whose analyzer pass produced ≥1 node (WI-fonod), pruned at the finalize chokepoint — grammars for detected-but-empty languages, and every installed-but-unexercised grammar, are dropped, and a repo analyzed only by ast-based analyzers (python) carries no `grammars` key at all. Pack-backed grammars appear as distinct `tree-sitter-language-pack:<lang>` entries at the shared pack version (WI-givad; the pack exposes no per-grammar version). (`analyzer_identity`'s cache key still folds in every installed grammar — that surface is deliberately install-scoped, not run-scoped.)
+
+**`byte_reproducible`** is present (and `true`) only on a survey made with `--reproducible` (§13 "Byte-reproducible output"): its run ids are content-derived and its timestamps and durations are fixed values, not measurements.
 
 **Levels:** L0 (source content), L1 (pass logic via `AnalysisRun.pass_version`), L2 (direct deps — captured here), L3 (transitive deps), L4 (OS / libc), L5 (hardware). Hypergumbo commits to L2 and disclaims L3-L5.
 
@@ -1968,6 +1970,17 @@ Output ordering is deterministic (same input → same output) and optimized for 
 * 🟩 **`compact` default: connected core (connectivity-aware)** — `compact` is the exception, and deliberately so. Its output is consumed as a **graph** (induced subgraph edges are emitted alongside the nodes), and a centrality-ranked prefix of a graph is frequently not connected: measured across eight real behavior maps, centrality-ranked crops carried **42% isolated nodes at a 25-symbol budget** and grew *more* fragmented as the budget rose (12.6 → 42.1 components from K=25 to K=400), where the connected core stays flat at 3–4 components and ≤8.5% isolated. `sketch` remains centrality-ranked because it is a **reading** surface, not a graph — so the two surfaces disagree on their top symbols **by design**, and that disagreement is the correct behavior rather than a defect. Pass `--no-connectivity` for a centrality-ranked `compact` selection matching the sketch. The connected core narrows its **seeds**, not its bridges (WI-fadab): only key symbols (the `--no-connectivity` / sketch population) are admitted as seeds or as the no-seed bootstrap, external-boundary placeholders (`external_symbol` at `<external>`) are not in its population at all (as in the tiered view), and a non-key node — a `file` or Makefile `target` hub — is still admitted when it is picked as a bridge. A seed that lands outside every selected component takes its own best neighbour as the next pick, so it is not stranded once no shared stdlib placeholder glues it to the core.
   * **Emitted order under the connected core** is the selection stream, not a centrality sort: a fixed budget-independent seed order (entrypoints in the entry list's own order, then cross-cutting endpoints by edge count) interleaved 1:2 with greedy bridge picks. This is what makes `--max-symbols` **containment-monotone** — the node list at a smaller budget is an ordered prefix of the list at a larger one, so growing the budget never drops a symbol it previously showed you.
 * 🟩 **JSON key-level reproducibility** — all `json.dump`/`json.dumps` output calls use `sort_keys=True` for reproducible diffs at the key level.
+
+### Byte-reproducible output (`survey --reproducible`)
+
+🟩 By default two surveys of an unchanged tree differ on every node and edge: each analysis run stamps a fresh `uuid:` `execution_id`, copied into the `origin_run_id` of everything it produced, plus wall-clock `generated_at`, `started_at`, `duration_ms` and `cpu_ms`. `survey --reproducible` replaces exactly those values, so two runs on the same tree with the same hypergumbo, Python and grammars write byte-identical files (the main map, the `<stem>.{4k,16k,64k}.json` tiers and the handler slices; with `--gzip` the gzip header carries no time and no file name, so the compressed bytes match too):
+
+* `execution_id` is `sha256:` and 16 hex of (`pass`, final `run_signature`, `repo_fingerprint`), rewritten into every `origin_run_id` at finalize, so the `origin_run_id → analysis_runs` FK still resolves.
+* `generated_at` and every `started_at` are `SOURCE_DATE_EPOCH` (integer seconds; a malformed value is refused with exit 2) or `1970-01-01T00:00:00Z` when it is unset; `duration_ms` is `0` and `cpu_ms` is `null` (not measured).
+* `analysis_runs[]` is ordered by `pass` id.
+* `reproducibility_context.byte_reproducible` is `true`; a default survey has no such key.
+
+The default stays the uuid form, so every ordinary run keeps a distinct id. Because `repo_fingerprint` is part of every run id, any change to the tree moves every `origin_run_id`: the flag makes two surveys of one tree identical, and a diff of two surveys of different trees still shows the id change on every node and edge.
 * 🟪 **`--sort-order` option** — Future flag to allow alternative orderings (e.g., `--sort-order alphabetical` with sort keys: nodes by `(language, path, start_line, name)`, edges by `(src, dst, type)`) for users who prefer diffability over importance ranking.
 
 ## 14) Supply chain classification
@@ -2337,7 +2350,7 @@ Tier and Role compose for analysis decisions:
 - 🟩 Every symbol has a non-empty name
 - 🟩 Output matches the JSON schema
 - 🟩 Analysis completes without errors
-- 🟩 Determinism: same input → same **semantic** output (nodes/edges/`stable_id`s/`run_signature` reproduce at L2; per-run `execution_id`/timestamps and `analysis_runs[]` order are not byte-identical)
+- 🟩 Determinism: same input → same **semantic** output (nodes/edges/`stable_id`s/`run_signature` reproduce at L2; per-run `execution_id`/timestamps and `analysis_runs[]` order are not byte-identical by default, and are under `survey --reproducible`)
 
 **Benefits:**
 - No need to know "correct" answer upfront

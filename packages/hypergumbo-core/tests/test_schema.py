@@ -963,7 +963,9 @@ class TestTopLevelBlockTyping:
         schema = load_schema()
         rc_props = schema["properties"]["reproducibility_context"]["properties"]
         rc = build_reproducibility_context()
-        assert set(rc) == set(rc_props)
+        assert set(rc) | {"byte_reproducible"} == set(rc_props)
+        flagged = build_reproducibility_context(byte_reproducible=True)
+        assert set(flagged) == set(rc_props)
         captured_props = rc_props["captured"]["properties"]
         assert set(rc["captured"]) <= set(captured_props)
 
