@@ -1517,6 +1517,43 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
                     "argument_count= argument."
                 )),
+    MetaKeySpec("receiver_builtin_value", AXIS_EDGE_META,
+                "On an unresolved method-call edge whose receiver has no "
+                "inferred type: ``True`` when every value the receiver can "
+                "hold is a builtin one, as the caller's code writes it -- a "
+                "literal, an f-string, a display or comprehension, or a local "
+                "each of whose assignments is one of those or a call of an "
+                "unshadowed builtin value constructor (``seen = set()``). "
+                "Present only when true. The method-call-recovery linker "
+                "refuses its class hint on it: a builtin value is an instance "
+                "of no class the repository declares (WI-sisam). PER CALL "
+                "SITE: two receivers of one name collapse to one edge.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: the python analyzer (py.py "
+                    "_receiver_value_facts, through _call_stub's meta)."
+                )),
+    MetaKeySpec("receiver_produced_by", AXIS_EDGE_META,
+                "On an unresolved method-call edge whose receiver has no "
+                "inferred type: the short name of the callable whose result "
+                "is every non-builtin value the receiver can hold, as the "
+                "caller's code writes it (``F.col(c).max()`` -> ``col``; "
+                "``t = constraint_of(m); t.difference(..)`` -> "
+                "``constraint_of``). Absent when a value has another source "
+                "(a parameter, a loop target, an attribute) or calls of two "
+                "names produce it. The method-call-recovery linker keeps a "
+                "class hint only when this names the class, a member it "
+                "declares, or a callable whose declared ``return_type`` "
+                "names it (WI-sisam). PER CALL SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: the python analyzer (py.py "
+                    "_receiver_value_facts, through _call_stub's meta)."
+                )),
     MetaKeySpec("overload_candidates", AXIS_EDGE_META,
                 "On a call edge whose overload choice is an ambiguous record "
                 "(``resolution_quality='ambiguous'``): the node ids of every "

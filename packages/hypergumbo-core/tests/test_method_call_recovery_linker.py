@@ -1019,3 +1019,107 @@ class TestLanguagesOutOfRecovery:
             _LANGUAGES_OUT_OF_RECOVERY,
         )
         assert _LANGUAGES_OUT_OF_RECOVERY == frozenset({"dart"})
+
+
+class TestAReceiverTheProducerDescribedIsNotGuessed:
+    """WI-sisam. The python analyzer states where an untyped receiver's value
+    comes from: ``receiver_builtin_value`` (a literal, or a local holding only
+    builtin values) and ``receiver_produced_by`` (the callable whose result it
+    is). The class hint is refused on the first and kept on the second only
+    when the named callable is the hinted class or one of its members.
+    Measured on polars: ``f"{int(v):,}".replace(..)`` and ``F.col(c).max()``
+    in ``LazyFrame.describe`` were bound to ``Series.replace`` / ``Series.max``.
+    """
+
+    @staticmethod
+    def _fixture(**facts: object) -> tuple[list[Symbol], list[Edge]]:
+        main = _sym("py:app.py:5-9:describe:function", "describe", "function",
+                    language="python", path="app.py", start=5, end=9)
+        series = _sym("py:s.py:1-30:Series:class", "Series", "class",
+                      language="python", path="s.py", start=1, end=30)
+        series_max = _sym("py:s.py:10-12:Series.max:method", "Series.max",
+                          "method", language="python", path="s.py", start=10, end=12)
+        factory = _sym("py:s.py:14-16:Series.from_list:method", "Series.from_list",
+                       "method", language="python", path="s.py", start=14, end=16)
+        call = Edge.create(
+            src=main.id, dst="python:external:0-0:max:unresolved",
+            edge_type="calls", line=7, origin="test",
+            evidence_type="ast_call_direct", origin_run_id="test",
+            meta={"call_construct": "method", **facts},
+        )
+        edges = [
+            _edge(main.id, series.id, "instantiates", line=6),
+            _edge(series.id, series_max.id, "contains", line=10),
+            _edge(series.id, factory.id, "contains", line=14),
+            call,
+        ]
+        return [main, series, series_max, factory], edges
+
+    def _recovered(self, **facts: object) -> list[str]:
+        symbols, edges = self._fixture(**facts)
+        return [e.dst for e in link_method_call_recovery(_ctx(symbols, edges)).edges]
+
+    def test_control_an_undescribed_receiver_is_recovered(self) -> None:
+        assert self._recovered() == ["py:s.py:10-12:Series.max:method"]
+
+    def test_a_builtin_receiver_recovers_nothing(self) -> None:
+        assert self._recovered(receiver_builtin_value=True) == []
+
+    def test_only_a_true_builtin_flag_refuses(self) -> None:
+        assert self._recovered(receiver_builtin_value="yes") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_another_callables_result_recovers_nothing(self) -> None:
+        assert self._recovered(receiver_produced_by="col") == []
+
+    def test_the_hinted_classs_construction_is_recovered(self) -> None:
+        assert self._recovered(receiver_produced_by="Series") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_a_member_of_the_hinted_class_is_recovered(self) -> None:
+        assert self._recovered(receiver_produced_by="from_list") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_an_empty_producer_states_nothing(self) -> None:
+        assert self._recovered(receiver_produced_by="") == [
+            "py:s.py:10-12:Series.max:method",
+        ]
+
+    def test_refusing_one_hint_lets_one_that_can_produce_win(self) -> None:
+        """The refusal drops a candidate, not the site: ``e = Expr.col(..)``
+        beside a nearer ``Series`` keeps ``Expr.max``."""
+        symbols, edges = self._fixture(receiver_produced_by="col")
+        expr = _sym("py:e.py:1-30:Expr:class", "Expr", "class",
+                    language="python", path="e.py", start=1, end=30)
+        expr_max = _sym("py:e.py:10-12:Expr.max:method", "Expr.max", "method",
+                        language="python", path="e.py", start=10, end=12)
+        expr_col = _sym("py:e.py:14-16:Expr.col:method", "Expr.col", "method",
+                        language="python", path="e.py", start=14, end=16)
+        edges += [
+            _edge(symbols[0].id, expr.id, "instantiates", line=2),
+            _edge(expr.id, expr_max.id, "contains", line=10),
+            _edge(expr.id, expr_col.id, "contains", line=14),
+        ]
+        result = link_method_call_recovery(
+            _ctx([*symbols, expr, expr_max, expr_col], edges),
+        )
+        assert [e.dst for e in result.edges] == [expr_max.id]
+
+    def test_a_producer_declared_to_return_the_class_is_recovered(self) -> None:
+        """``d = declaration_from_map(m)`` with ``-> Optional[Declaration]``:
+        the declared return type names the hinted class, so the hint stands.
+        Control: the same producer declared to return another type refuses."""
+        def recovered(return_type: str) -> list[str]:
+            symbols, edges = self._fixture(receiver_produced_by="series_from_map")
+            producer = _sym("py:m.py:1-3:series_from_map:function",
+                            "series_from_map", "function", language="python",
+                            path="m.py", start=1, end=3)
+            producer.meta = {"return_type": return_type}
+            result = link_method_call_recovery(_ctx([*symbols, producer], edges))
+            return [e.dst for e in result.edges]
+
+        assert recovered("Optional['Series']") == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Frame") == []
