@@ -1,0 +1,9 @@
+Original commit body from 1c32636e9c335e3ada2412c2a4216c4f58f9d754:
+
+Demo prep, part 1 (two of the four P2 items judged to matter for the demo).
+
+1. Ruby, Go, Kotlin and C# files that declare nothing (RSpec specs, Rails scripts, Go var _ = register() files, import-only Kotlin, C# top-level Program.cs) keep their top-level calls and imports, anchored on the file node, and count as analysed. A read file with nothing to emit states no_candidate_construct. Fixtures 0 -> 11/4/2/9 edges; postal +5060 edges, 0 lost (mostly unresolved RSpec/Rails DSL calls). Addresses INV-zopiz.
+
+2. verify-claims follows request data in Flask views (flask.request rows in the community web overlay), Django function views and http.server handlers (parameter seeds chosen by the route concept framework). Request-to-subprocess reads violated instead of inconclusive; controls stay inconclusive. Caveat: an http.server handler that reads its request and runs a fixed command also reads violated (approximate), as Express already does. Not seeded: Django CBVs, Flask URL variables, FastAPI/aiohttp/Tornado/Starlette. Addresses WI-ritog.
+
+prepr DONE with PREPR_FINAL=1: 26212 passed; check-package-coverage --serial 100%; tests/ 3100 passed.
