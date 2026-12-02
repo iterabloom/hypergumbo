@@ -21,6 +21,7 @@ import pytest
 
 from hypergumbo_core.cli import build_parser, cmd_run, run_survey
 from hypergumbo_core.finalize import _finalize_reproducible_runs
+from hypergumbo_core.identity_schemes import REPO_FINGERPRINT_PREFIX
 from hypergumbo_core.ir import (
     Edge,
     Span,
@@ -136,12 +137,12 @@ class TestReproducibleTimestamp:
 
 class TestDeterministicExecutionId:
     def test_same_inputs_same_id_and_each_input_moves_it(self) -> None:
-        base = deterministic_execution_id("python", "sha256:aa", "hgrepofp1:00")
+        base = deterministic_execution_id("python", "sha256:aa", f"{REPO_FINGERPRINT_PREFIX}00")
         assert _SHA_ID.fullmatch(base)
-        assert base == deterministic_execution_id("python", "sha256:aa", "hgrepofp1:00")
-        assert base != deterministic_execution_id("go", "sha256:aa", "hgrepofp1:00")
-        assert base != deterministic_execution_id("python", "sha256:bb", "hgrepofp1:00")
-        assert base != deterministic_execution_id("python", "sha256:aa", "hgrepofp1:11")
+        assert base == deterministic_execution_id("python", "sha256:aa", f"{REPO_FINGERPRINT_PREFIX}00")
+        assert base != deterministic_execution_id("go", "sha256:aa", f"{REPO_FINGERPRINT_PREFIX}00")
+        assert base != deterministic_execution_id("python", "sha256:bb", f"{REPO_FINGERPRINT_PREFIX}00")
+        assert base != deterministic_execution_id("python", "sha256:aa", f"{REPO_FINGERPRINT_PREFIX}11")
         assert base != deterministic_execution_id("python", "sha256:aa", None)
 
 
@@ -156,7 +157,7 @@ def _sym(name: str, run_id: str) -> Symbol:
 def _run(pass_id: str, run_id: str, started: str) -> dict:
     return {
         "execution_id": run_id, "pass": pass_id, "version": "1",
-        "run_signature": f"sha256:{pass_id}", "repo_fingerprint": "hgrepofp1:ab",
+        "run_signature": f"sha256:{pass_id}", "repo_fingerprint": f"{REPO_FINGERPRINT_PREFIX}ab",
         "started_at": started, "duration_ms": 12, "cpu_ms": 7,
         "toolchain": {}, "config_fingerprint": "sha256:cfg",
     }
