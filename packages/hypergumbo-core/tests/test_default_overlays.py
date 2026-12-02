@@ -105,7 +105,8 @@ class TestTheyShipAndLoad:
 
 class TestTheyAreDisclosable:
     @pytest.mark.parametrize(
-        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml"],
+        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml",
+                 "java-spring-data.yaml"],
     )
     def test_each_declares_community_provenance_and_a_date(self, name: str):
         overlays = [o for o in _all_defaults() if o.path.name == name]
@@ -129,7 +130,8 @@ class TestTheGuardThatMattersMost:
     """
 
     @pytest.mark.parametrize(
-        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml"],
+        "name", ["go-web-frameworks.yaml", "python-http-clients.yaml", "java-servlet.yaml",
+                 "java-spring-data.yaml"],
     )
     def test_no_shipped_default_grants_completeness(self, name: str):
         import yaml

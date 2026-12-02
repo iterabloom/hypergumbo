@@ -370,6 +370,8 @@ db_read:
   # Plan C, PR A: Spring Data, Spring JdbcTemplate, and Hibernate
   # removed under strict-stdlib rule. JDBC + JPA / Jakarta EE persistence
   # interfaces stay (java.sql.* / javax.persistence.* / jakarta.persistence.*).
+  # Spring Data's repository interfaces (CrudRepository, JpaRepository, ...)
+  # are rowed in the community overlay io_primitives_overlays/java-spring-data.yaml.
 
 db_write:
   - module: java.sql.Statement
@@ -386,7 +388,8 @@ db_write:
   - module: jakarta.persistence.EntityManager
     methods: [persist, merge, remove, flush, refresh]
   # Plan C, PR A: Spring Data, Spring JdbcTemplate, and Hibernate
-  # removed under strict-stdlib rule.
+  # removed under strict-stdlib rule. Spring Data repository writes: see the
+  # community overlay io_primitives_overlays/java-spring-data.yaml.
 
 # Plan C, PR A: only java.util.logging stays (JDK built-in). SLF4J,
 # Log4j 1.x / 2.x, and Logback are third-party façades / implementations
