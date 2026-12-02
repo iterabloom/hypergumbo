@@ -72,7 +72,11 @@ Analysis proceeds in two passes for cross-file resolution:
   same-named methods and let a nested ``Outer.LoginView`` answer for a
   module-level ``LoginView`` (WI-barip, WI-hahud). Inside a function, the
   function's own nested defs and local classes are its frame's bindings
-  (``_lexical_def``); a member is reached from its class (``_class_member``)
+  (``_lexical_def``); a member is reached from its class (``_class_member``).
+  A name holding a function is a call of that function: a module-level
+  ``f = g`` (``function_aliases``), and a local the body binds exactly once,
+  by ``h = g`` (``_function_local_aliases``; any other binding of the name
+  in the body, a parameter included, refuses it)
 - Detect ``self.method()`` calls from the OWN body of the class ``self``
   denotes, found by POSITION per code block -- the innermost frame binding
   ``self`` must be a non-static method (``_self_receiver_class_id`` over
@@ -340,6 +344,7 @@ binds, or the file declares, is hashed as written.
 """
 import ast
 import builtins
+import functools
 import os
 import warnings
 from collections import Counter
@@ -8661,6 +8666,7 @@ def _extract_edges(
                     stack=stack,
                     external_var_types=external_var_types,
                     function_aliases=function_aliases,
+                    local_aliases=local_aliases_by_caller.get(caller_symbol.id),
                     own_field_names=_own_field_names,
                     method_to_enclosing_class_id=method_to_enclosing_class_id,
                     self_methods=_self_methods,
@@ -9029,6 +9035,23 @@ def _extract_edges(
         for _al_tgt in _al_node.targets:
             if isinstance(_al_tgt, ast.Name):
                 function_aliases[_al_tgt.id] = _alias_target
+    # WI-riloj: the function-local twin, per caller id (``h = g; h()`` inside
+    # a body, ``_function_local_aliases``); filled as each function is walked.
+    local_aliases_by_caller: dict[str, dict[str, Symbol]] = {}
+
+    def _local_alias_target(rhs: str, stack: ScopeStack) -> Symbol | None:
+        """What a bare *rhs* read in the caller's body names, for an alias:
+        a def in its function scopes, else (unless a local value hides it)
+        the module's function, its module alias, or the imported function."""
+        found = _frame_defs(stack).get(rhs)
+        if found is not None or rhs in stack.value_shadowed():
+            return found
+        found = function_aliases.get(rhs) or local_symbols.get(rhs)
+        if found is None and rhs in imports:
+            found = _lookup_symbol_by_module(
+                global_symbols, *imports[rhs], resolver=call_resolver,
+            )
+        return found
 
     # WI-gubar: whole-tree set of Attribute-node ids that are a call
     # callee, so the @property-read producer inside process_code_block skips
@@ -9154,6 +9177,9 @@ def _extract_edges(
                     local_names_by_func_id, _value_names_by_func_id,
                 )
                 _emit_closure_factory_dispatch(node, caller_symbol, inner_scope)
+                local_aliases_by_caller[caller_symbol.id] = _function_local_aliases(
+                    node, functools.partial(_local_alias_target, stack=stack),
+                )
                 # WI-luhah: add the enclosing-scope binding union so a
                 # closure-captured enclosing param/local shadowing a module alias
                 # suppresses the (otherwise confidently-wrong) retarget.
@@ -9387,6 +9413,60 @@ def _collect_bound_names(child_nodes: list[ast.AST]) -> _BoundNames:
 
     _walk(child_nodes)
     return _BoundNames(names, nonlocals, stored, imported)
+
+
+def _function_local_aliases(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    resolve: Callable[[str], Symbol | None],
+) -> dict[str, Symbol]:
+    """``{name: function}`` for each local bound exactly once, by ``name = g``
+    with *resolve* naming a function for ``g`` (WI-riloj).
+
+    Python makes a name assigned anywhere in a body local to the WHOLE body,
+    so a name with one binding in it holds that value at every call the body
+    makes through it (``h = real_target; h()``). Every other binding form
+    counts against the name: a parameter, a second assignment, a loop or
+    ``with`` target, a lambda or comprehension parameter (a call inside the
+    lambda would otherwise see the outer ``h``), an import, a nested ``def``
+    or ``class``, an ``except`` or ``match`` capture, and a ``global`` /
+    ``nonlocal`` declaration (the name is then not this body's own).
+    """
+    counts: Counter[str] = Counter()
+    args = fn_node.args
+    for a in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+        if a is not None:
+            counts[a.arg] += 1
+    candidates: dict[str, str] = {}
+    pending: list[ast.AST] = list(fn_node.body)
+    while pending:
+        n = pending.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            counts[n.name] += 1
+            continue
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            counts[n.id] += 1
+        elif isinstance(n, ast.arg):
+            counts[n.arg] += 1
+        elif isinstance(n, ast.alias):
+            counts[(n.asname or n.name).split(".")[0]] += 1
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            counts.update(dict.fromkeys(n.names, 2))
+        elif isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name:
+            counts[n.name] += 1
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            counts[n.rest] += 1
+        if (
+            isinstance(n, ast.Assign) and len(n.targets) == 1
+            and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Name)
+        ):
+            candidates[n.targets[0].id] = n.value.id
+        pending.extend(ast.iter_child_nodes(n))
+    out: dict[str, Symbol] = {}
+    for name, rhs in candidates.items():
+        target = resolve(rhs) if counts[name] == 1 else None
+        if target is not None and target.kind in ("function", "method"):
+            out[name] = target
+    return out
 
 
 def _class_enclosing_functions(
@@ -11357,6 +11437,7 @@ def _process_call(
     stack: ScopeStack | None = None,
     external_var_types: dict[str, str] | None = None,
     function_aliases: dict[str, Symbol] | None = None,
+    local_aliases: dict[str, Symbol] | None = None,
     own_field_names: frozenset[str] = frozenset(),
     method_to_enclosing_class_id: dict[str, str] | None = None,
     self_methods: dict[str, Symbol] | None = None,
@@ -11517,16 +11598,23 @@ def _process_call(
         # WI-gulot: a module-level `f = g` function alias resolves as a variable;
         # chase it to the aliased function so the call reaches the real body
         # (else it dead-ends at the 0-out-degree variable node).
-        if (
-            callee_symbol is not None
+        _aliased = (
+            function_aliases.get(callee_name)
+            if callee_symbol is not None
             and callee_symbol.kind == "variable"
             and function_aliases
-            and callee_name in function_aliases
-        ):
-            callee_symbol = function_aliases[callee_name]
+            else None
+        )
+        # WI-riloj: a name the caller's body binds once, to a function
+        # (``h = g; h()``), holds that function; being local to the whole
+        # body, nothing further out answers for it.
+        if local_aliases and callee_name in local_aliases:
+            _aliased = local_aliases[callee_name]
+        if _aliased is not None:
+            callee_symbol = _aliased
             # The alias target came from this file's table or, for an
-            # imported ``g``, through the import (only those two fill
-            # ``function_aliases``).
+            # imported ``g``, through the import (only those two fill the
+            # alias maps).
             _by = (
                 resolved_by.SAME_FILE
                 if callee_symbol.path == caller_symbol.path
