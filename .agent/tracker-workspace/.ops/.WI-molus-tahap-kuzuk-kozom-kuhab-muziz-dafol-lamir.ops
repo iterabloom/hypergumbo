@@ -21,3 +21,18 @@
     pr_ref:  # 06b4
     description: "Construct: a C or C++ unresolved call whose file includes several headers carries a `module-set-<16 hex>` handle in dst_ref.module_path (INV-jahuf). io-boundaries lists that handle, not the headers it names, under `untraced_modules.unknown`. Repro: `python -m hypergumbo_core run ~/curriculum_repos/libzmq/src --out m.json`, then `python -m hypergumbo_core io-boundaries ~/curriculum_repos/libzmq/src --input m.json --format json` at 576d876dd (v21 pull request): 193 unknown untraced modules, 192 of them `module-set-...` handles (builder: 212 on the whole libzmq tree, same on v20 and v21, so not caused by f9acecdb9). Expected: the handle expanded through the map's `module_sets` table (module_sets.expand_module_slot), each header listed once. The builder reports the verify-claims coverage gate shows the same handles; not re-run by me. Changes no stable-id input. Not checked: whether the expanded list is the set a reader wants (every header of the file, or only the ones no catalogue traces)."  # 06b4
     fields: {}  # 06b4
+- op: update  # 90a6
+  at: '2026-12-02T08:03:23Z'  # 90a6
+  by: agent  # 90a6
+  actor: jgstern_agent  # 90a6
+  clock: 2  # 90a6
+  nonce: 90a6  # 90a6
+  set:  # 90a6
+    title: "io-boundaries untraced_modules lists a C/C++ module-set handle as a module name"  # 90a6
+- op: discuss  # 6b4c
+  at: '2026-12-02T08:03:23Z'  # 6b4c
+  by: agent  # 6b4c
+  actor: jgstern_agent  # 6b4c
+  clock: 3  # 6b4c
+  nonce: 6b4c  # 6b4c
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: io-boundaries `untraced_modules` and the coverage gate list a C/C++ module-set handle as a module name. Swept as a nearest open item of INV-mujov-soloj-tiraj-davig-tohis-gikir-tisiz-kipif (cosine 0.392). Run at dev 4e6dfd869 code by a blind verifier: cp -r ~/curriculum_repos/libzmq/src molus/src; python -m hypergumbo_core run src --out m.json; python -m hypergumbo_core io-boundaries src --input m.json --format json > io.json; hypergumbo verify-claims src --input m.json --claims claims_command_launch.yaml (boundary: command_launch, must_not_exist) --format json; direct call verify_claims._adjudicate_external_modules(load_behavior_map('m.json')['edges'], {c,cpp catalogs}) Observed: io-boundaries untraced_modules.unknown: 193 entries, 192 of them 'module-set-...' (e.g. module-set-01359f26fe0fd818). verify-claims: verdict inconclusive, 'calls into 250 module(s) that the I/O catalog could not classify (../external/sha1/sha1, ../external/wepoll/wepoll, ../include/zmq, ...)'; the coverage gate's unknown set: 250 entries, 0 starting with module-set- Parts: HOLDS: io-boundaries untraced_modules lists module-set handles (192 of 193, same count as filed). NO LONGER HOLDS: the verify-claims coverage gate expands them (250 header names, no handle). Verifier's note: The filer had not re-run the coverage-gate half; io_boundary.py already calls expand_module_slot elsewhere (lines ~4952, ~4993) but not on the untraced_modules path. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s1/ (this item's row and work files)."  # 6b4c

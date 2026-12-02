@@ -34,3 +34,18 @@
   clock: 3  # 84a5
   nonce: 84a5  # 84a5
   message: "The arg_labels part handed over from WI-biduj on 2026-11-29 is done by PR #2473 (the v21 pull request), commit 97713bea0 (Swift names read through one unescaping reader): re-run 2026-11-30 on the branch tip 576d876dd, analyze_swift on `struct S { func f(\\`default\\` x: Int) {}; init(\\`default\\` y: Int) {}; subscript(\\`default\\` k: Int) -> Int { k } }`: S.f and S.init carry meta.arg_labels ['default'] (the base code 1f7bc8914 gave ['`default`'] for both), and the subscript is named S.subscript(default:) (was S.subscript(\\`default\\`:)). A resolver that picks an overload by labels can now compare them as written at call sites; the overload-binding statement of this item is untouched."  # 84a5
+- op: update  # 102f
+  at: '2026-12-02T08:03:22Z'  # 102f
+  by: agent  # 102f
+  actor: jgstern_agent  # 102f
+  clock: 4  # 102f
+  nonce: 102f  # 102f
+  set:  # 102f
+    title: "swift: a call is bound to one overload without reading argument labels or async context (the last-declared wins, no candidates kept)"  # 102f
+- op: discuss  # 0db4
+  at: '2026-12-02T08:03:22Z'  # 0db4
+  by: agent  # 0db4
+  actor: jgstern_agent  # 0db4
+  clock: 5  # 0db4
+  nonce: 0db4  # 0db4
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: swift: a call is bound to one overload by position; labels, arity and async context are not read. Swept as a nearest open item of WI-biduj-sonuv-loloh-foziv-sibom-jodok-nivoj-visav (cosine 0.398). Run at dev 4e6dfd869 code by a blind verifier: python -m hypergumbo_core run hinos/fx and hinos/fx2 --no-sketch-fan-out --no-handler-slices; struct S with make(logger:)/make(name:), run(_:)/run(_:_:), load()/load() async, six callers s.make(name:), s.make(logger:), s.run(1,2), s.run(1), sync s.load(), async await s.load(); fx2 = same with each overload pair's declaration order reversed Observed: fx: make(name:) and make(logger:) both -> S.make L3 (make(name:)); run(1,2) -> L5 (2-arg), run(1) -> L4 (1-arg); sync and async load() both -> L7 (async). fx2: both make calls -> L3 (now make(logger:)); run(1,2) -> L4 (2-arg), run(1) -> L5 (1-arg); both load() -> L7 (now sync). Parts: NO LONGER HOLDS: arity -- the 1-arg and 2-arg run overloads are chosen correctly in both declaration orders. STILL HOLDS: argument labels (both make calls bind to the last-declared make, whichever it is) and sync/async context (both load calls bind to the last-declared load). Verifier's note: Wrong-overload edges are emitted at 0.85 with no candidate set kept, so the item's fallback (bind to the type with candidates kept) is also not in place for the label and async cases. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s1/ (this item's row and work files)."  # 0db4

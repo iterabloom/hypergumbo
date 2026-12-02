@@ -35,3 +35,18 @@
   clock: 3  # cc41
   nonce: cc41  # cc41
   message: "RE-SCOPED 2026-12-02: the Dart row is done, the rest of the item stands. PR #2500 (commit 'ScopedVarTypes: a variable's type closes with its function') moved Dart onto hypergumbo_core/analyze/var_scope.py::ScopedVarTypes, the one mechanism. Probe re-run on dev 4b0af5b22: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/dart/donoz/probe_dart.py (the Dart row of var_scope_11242026/probe.py and probe_param.py): local and param variants, both function orders: D / unres / R, each function's own type. Before the fix both variants leaked (D/D/R and D/R/R). Cost on the trees: 16 receiver_type binds made through a leaked type are now open; 8 of the 15 lost Dart sites of PR #2500 were right only through this leak (owner ruled: accept and state). STILL OPEN: d and solidity are not probed; objc and php cannot be read from the fixture. Title changed to drop dart."  # cc41
+- op: update  # 0fd4
+  at: '2026-12-02T08:03:24Z'  # 0fd4
+  by: agent  # 0fd4
+  actor: jgstern_agent  # 0fd4
+  clock: 4  # 0fd4
+  nonce: 0fd4  # 0fd4
+  set:  # 0fd4
+    status: done  # 0fd4
+- op: discuss  # 3292
+  at: '2026-12-02T08:03:24Z'  # 3292
+  by: agent  # 3292
+  actor: jgstern_agent  # 3292
+  clock: 5  # 3292
+  nonce: '3292'  # 3292
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro (fix-anchored sweep, WI-sagiv; swept as a nearest open item of INV-zabud-rosoj-ninus-horof-zikov-joriz-kirur-popob). Run at dev 4e6dfd869 code by a blind verifier: python donoz/probe_d_sol.py donoz/fx (D and Solidity rows shaped like call_graph_plan1_12012026/prb/dart/donoz/probe_dart.py: local and param variants, both function orders, via _call_matrix_fixture.survey); and var_scope_11242026/probe.py + probe_param.py filtered to objc and php (donoz/probe_objc_php.py, donoz/probe_param_objc_php.py) Observed: d local: unres/unres/unres both orders; d param: D/unres/unres both orders; solidity local and param: D/unres/R both orders ('each function's own type'); objc and php, local and param: D/unres/R both orders ('each function's own type') -- the filed after-runs had objc D/D/D and php D+unres/unres/R+unres Reach: Each fixture map has 12-15 nodes; resolved edges to the right class's execute (D param fa->Other.execute; solidity fa->Other.execute, fc->Conn.execute; objc/php likewise) show the receiver-type path was entered. Caveats: D types no `auto` local at all, so D's local row is vacuous; D's parameter row (D/unres/unres) shows the type staying in its function, while the right-class function binds nothing (a missing bind, not a leak); the probes live in the notebook (sweep_verify/s1/donoz/), not in a repository test. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s1/ (this item's row and work files)."  # 3292

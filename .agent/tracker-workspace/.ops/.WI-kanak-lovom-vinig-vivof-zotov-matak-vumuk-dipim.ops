@@ -27,3 +27,18 @@
   clock: 2  # 57be
   nonce: 57be  # 57be
   message: "Points 1 and 3 fixed in PR #2493 (2026-12-01): (1) the registry keeps every holder of a name (symbol_resolution.HolderRegistry), so an exact hit on a name two declarations hold is a tie the lookup sees, settled by an import hint, then the caller's own file, else unresolved; (3) several path matches no longer return the first (WI-rovol, NameResolver half). Point 2 is NOT fixed: when a name has ONE holder, the exact route still answers before a single path_hint is read, so a qualified call to an external module (Elm List.map, Haskell M.f) binds a lone repository namesake. Left because changing it moves many edges and was not measured. Mark-depends-on-order example of this item: with every holder kept, the D fixture's error() now reaches errors.d in both orders through the import hint (not re-run as a census)."  # 57be
+- op: update  # de9f
+  at: '2026-12-02T08:03:22Z'  # de9f
+  by: agent  # de9f
+  actor: jgstern_agent  # de9f
+  clock: 3  # de9f
+  nonce: de9f  # de9f
+  set:  # de9f
+    title: "Shared name lookup answers a single holder on an exact key before it reads the import hint; stage-1 and stage-2 path matches report the same mark"  # de9f
+- op: discuss  # 4a52
+  at: '2026-12-02T08:03:22Z'  # 4a52
+  by: agent  # 4a52
+  actor: jgstern_agent  # 4a52
+  clock: 4  # 4a52
+  nonce: 4a52  # 4a52
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: Shared name lookup answers on an exact key before it reads the import hint, and returns the first of several path matches. Swept as a nearest open item of WI-gizon-roril-bozol-gakov-dagiv-jujaf-hapol-dukot (cosine 0.36). Run at dev 4e6dfd869 code by a blind verifier: python kanak_probe.py (NameResolver over HolderRegistry: two holders; one holder + path_hint/path_hints naming elsewhere; three suffix candidates with a hint matching two); hypergumbo run fx/elm2 (Mine.elm defines map, Main.elm calls List.map, no import of Mine); python dord.py asc|desc fx/dord (test_d TestDResolvedBy fixture, rglob forced sorted asc/desc, analyze_d) Observed: P1 two holders no hint: None ambiguous 2 cands; P2 one holder path_hint='List': src/Mine.elm exact 1.0 name; path_hints=['List']: src/Mine.elm suffix; P3 two path matches: None suffix_ambiguous; stage1 and stage2 single matches both match_type path_hint. Elm: main -> Mine.elm map conf 0.7 resolved_by name. D: error -> errors.d resolved_by import in both asc and desc Parts: Fixed: point 1 (two holders now a tie -> ambiguous, not last-registered), point 3 first-of-several (now suffix_ambiguous), and the D mark-depends-on-file-order example (import in both orders). Holds: point 2 (single holder answered by exact key before a path_hint is read; Elm List.map binds repo Mine.map), and point 3's stage-1/stage-2 matches still both report path_hint so a caller cannot tell them apart. Verifier's note: Matches the 2026-12-01 discussion entry, which says point 2 was left unfixed. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s6/ (this item's row and work files)."  # 4a52
