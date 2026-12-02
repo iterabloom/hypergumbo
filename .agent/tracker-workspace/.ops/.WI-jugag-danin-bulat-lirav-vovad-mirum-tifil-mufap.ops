@@ -19,3 +19,19 @@
     pr_ref:  # 009f
     description: "WHAT. .githooks/brand-scrub.sh matches every line of .githooks/brand-patterns.txt case-insensitively, on purpose (its header: CASE SENSITIVITY IS LOAD-BEARING). The list holds `o1` and `o3`. Measured 2026-12-02 by sourcing brand-scrub.sh with nocasematch on, as the hook runs: \"use o1\" hit, \"fix O1 gate\" hit, \"fix O3 gate\" hit, \"fix O4 gate\" miss, \"the o4-mini model\" miss. A subject that names one of our own labels (O1, O3) is rewritten into a replacement phrase.\n\nDO. (1) A per-line prefix, e.g. `cs:o1`, marks one pattern case-sensitive; the scrub runs those in a second pass with nocasematch off; every other line stays case-insensitive (the default the header calls load-bearing is unchanged). Mark o1 and o3 cs:. (2) When the hook rewrites a subject or deletes a body line, print one line saying so and that it is the deliberate scrub, so an agent does not read the replacement as damage. (3) Tests in .githooks/test_hooks.sh: the five cases above. Then the notebook's rasok_11222026/scrub_check.py (a preview kept to avoid surprises) is not needed.\n\nNOT DECIDED: whether `o4` belongs in the list. Owner's call; do not add it unasked. Governance files: auto-pr under the standing approval.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 009f
     fields: {}  # 009f
+- op: update  # 20ae
+  at: '2026-12-02T03:39:55Z'  # 20ae
+  by: agent  # 20ae
+  actor: jgstern_agent  # 20ae
+  clock: 2  # 20ae
+  nonce: 20ae  # 20ae
+  set:  # 20ae
+    status: done  # 20ae
+    pr_ref: '2506'  # 20ae
+- op: discuss  # 372b
+  at: '2026-12-02T03:39:55Z'  # 372b
+  by: agent  # 372b
+  actor: jgstern_agent  # 372b
+  clock: 3  # 372b
+  nonce: 372b  # 372b
+  message: "FIXED in PR #2506. Repro on dev 3a2e36b58 (PR #2506 merged 2026-12-02) with the live hook and the live pattern list: subject 'fix O1 gate' -> unchanged, no stderr; 'fix O3 gate' -> unchanged, no stderr; 'use o1 now' -> rewritten, stderr '🧽 brand scrub (deliberate): replaced a vendor name in the commit subject'. .githooks/test_hooks.sh 70 passed (cs: matching both ways, nocasematch not leaked and kept, body sweep and replacement touch only the lowercase name, hook keeps a label subject silently and announces a rewrite). `o4` NOT added (owner's call)."  # 372b

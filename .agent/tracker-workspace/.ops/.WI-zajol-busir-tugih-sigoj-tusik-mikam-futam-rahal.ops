@@ -19,3 +19,19 @@
     pr_ref:  # 5785
     description: "WHAT. The method used for v21 (PR #2473) and call-graph plan 1 B (PR #2500), ~/hypergumbo_lab_notebook/v21_11292026/: file-disjoint packages; a git worktree per worker sub-agent (model named, no stronger than Opus); PYTHONPATH pinned to the worktree because the editable install points at the main checkout; integration in its own worktree, picking only a worker's own commits; the whole suite on the integrated tip (finds stale pins); a new meta key is a schema patch; moved edges go to a blind judge with bars written before sampling; no source edit while an arm reads the checkout; repin-line-citations after cherry-picks (they run no hooks); every call-emitting module classified in its package's call-anchor gate.\n\nDO. Write .agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md, a 1-3 sentence AGENTS.md essentialization, and the PLAYBOOKS entry in .agent/hooks/_shared/on_transcript_change.py (the three-step procedure in AGENTS.md). Governance: auto-pr under the standing approval.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 5785
     fields: {}  # 5785
+- op: update  # 598f
+  at: '2026-12-02T03:39:56Z'  # 598f
+  by: agent  # 598f
+  actor: jgstern_agent  # 598f
+  clock: 2  # 598f
+  nonce: 598f  # 598f
+  set:  # 598f
+    status: done  # 598f
+    pr_ref: '2506'  # 598f
+- op: discuss  # f01c
+  at: '2026-12-02T03:39:56Z'  # f01c
+  by: agent  # f01c
+  actor: jgstern_agent  # f01c
+  clock: 3  # f01c
+  nonce: f01c  # f01c
+  message: "DONE in PR #2506: .agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md, its AGENTS.md summary and its PLAYBOOKS entry in on_transcript_change.py, all three present on dev 3a2e36b58 (PR #2506 merged 2026-12-02) (grep). test_transcript_pipeline_properties / test_on_transcript_change pass."  # f01c

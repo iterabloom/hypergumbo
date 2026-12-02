@@ -18,3 +18,19 @@
     pr_ref:  # 59e1
     description: "WHAT. Rules the owner gave, kept in ~/hypergumbo_lab_notebook/LIVE.md, which another agent or vendor never reads:\n- CHANGELOG: reader-first; no tracker ids; never edit a released section (diff it against the last tag). NOT a word cap (owner removed it 2026-12-02).\n- Schema 0.x: a breaking change bumps the minor version, an addition the patch (owner 11-16).\n- `tracker --json`: redirect stderr separately; 2>&1 puts the auto-sync line inside the JSON.\n- auto-pr: a PR with no CI runner is re-pushed by the watcher; `auto-pr wait` hourly; never clear PR_PENDING by hand.\nNOT moved: every stable-id bump is owner-ruled (owner: not needed in AGENTS.md); a test that starts a child able to run Python is never narrowed (a mechanism already enforces it, WI-sopig).\n\nDO. Grep the ADRs and playbooks first (some may be written down already); add the rest to AGENTS.md or the playbook each belongs to (the changelog rules to the changelog-audit playbook with a pointer). Governance: auto-pr under the standing approval.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 59e1
     fields: {}  # 59e1
+- op: update  # 47b8
+  at: '2026-12-02T03:39:56Z'  # 47b8
+  by: agent  # 47b8
+  actor: jgstern_agent  # 47b8
+  clock: 2  # 47b8
+  nonce: 47b8  # 47b8
+  set:  # 47b8
+    status: done  # 47b8
+    pr_ref: '2506'  # 47b8
+- op: discuss  # b344
+  at: '2026-12-02T03:39:56Z'  # b344
+  by: agent  # b344
+  actor: jgstern_agent  # b344
+  clock: 3  # b344
+  nonce: b344  # b344
+  message: "DONE in PR #2506 on dev 3a2e36b58 (PR #2506 merged 2026-12-02): AGENTS.md now states (a) a changelog line is reader-first, names no tracker IDs, never touches a released section (with two new guard rails in the changelog-audit playbook), (b) tracker --json stderr goes to its own file, never 2>&1, (c) never remove PR_PENDING by hand; with no CI runner call auto-pr wait again. NOT moved, each with its reason: the schema 0.x version rule (spec Appendix A already states it), the never-narrowed child-Python rule (smart-test enforces it, WI-sopig), the stable-id bump rule (owner: not needed)."  # b344
