@@ -224,3 +224,41 @@ def test_every_source_pattern_matches_the_same_files_with_and_without_an_index(
 
     mismatched = {p: (indexed[p], walked[p]) for p in patterns if indexed[p] != walked[p]}
     assert not mismatched, mismatched
+
+
+def _walk_list(root: Path, patterns: list[str]) -> list[str]:
+    set_file_index(None)
+    return [p.relative_to(root).as_posix() for p in find_files(root, patterns)]
+
+
+def _indexed_list(root: Path, patterns: list[str]) -> list[str]:
+    set_file_index(FileIndex.build(root))
+    try:
+        return [p.relative_to(root).as_posix() for p in find_files(root, patterns)]
+    finally:
+        set_file_index(None)
+
+
+_ORDER_TREE = [f"{d}/{n}" for d in ("zeta", "alpha", "mid/inner", "beta")
+               for n in ("z.py", "a.py", "m.py", "q.py", "b.py", "Makefile",
+                         "y.txt", "c.txt", "Dockerfile.dev", "Dockerfile")]
+
+
+@pytest.mark.parametrize("patterns", [
+    ["*.py"], ["Makefile"], ["inner/*.py"], ["Dockerfile*"], ["*.txt", "*.py"],
+])
+def test_files_come_in_the_same_order_with_and_without_an_index(
+    tmp_path: Path, patterns: list[str],
+) -> None:
+    """Without an index (an analyzer called directly, as tests do) find_files
+    yields each pattern's files in sorted path order, as the index does: a
+    result that keeps the first of two files must not depend on the order a
+    filesystem lists a directory, which differs between machines."""
+    for rel in reversed(_ORDER_TREE):  # created against sorted order
+        _touch(tmp_path, rel)
+    walked = _walk_list(tmp_path, patterns)
+    assert walked  # reach first: an empty match agrees with anything
+    assert walked == _indexed_list(tmp_path, patterns)
+    for pattern in patterns:
+        mine = [p for p in walked if p in _walk_list(tmp_path, [pattern])]
+        assert mine == sorted(mine, key=lambda rel: tmp_path / rel)
