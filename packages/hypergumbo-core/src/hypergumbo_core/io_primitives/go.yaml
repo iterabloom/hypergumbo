@@ -67,9 +67,40 @@ fs_read:
       an unstamped open() does in python.
   - module: io
     functions: [ReadAll, ReadFull, Copy]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: >-
+      WI-mamar. These DRAIN an arbitrary io.Reader, so the crossing is the
+      reader's origin -- the bufio wrappers' shape (INV-bagok, WI-lipis), and
+      INV-zumin class (b). Declared under fs_read, ipc_recv and net_recv; go.py
+      stamps `io_target_kind` from the reader argument
+      (`_GO_TARGET_ARGUMENT_INDEX`: argument 0, and argument 1 -- `src` -- for
+      io.Copy): `cmd.StdoutPipe()` -> pipe -> ipc_recv, os.Stdin ->
+      std_stream -> ipc_recv, an HTTP body (`resp.Body` of a net/http client
+      call, `r.Body` of a declared *http.Request) or a connection ->
+      net_stream -> net_recv, an os.Open handle -> host_path -> fs_read, a
+      strings/bytes reader -> in_memory, refused at the mint gate.
+
+      `abstains_to: fs_read` IS TODAY'S ANSWER, unlike the bufio
+      constructors' ipc_recv: an unstamped drain (an io.Reader parameter, a
+      struct field, an in-repo constructor's result) classifies exactly as it
+      did when this was one fixed row, and mints nothing. A drain is not a
+      wrapper whose read happens one scope away, so there is no second site
+      that would carry the unresolved case's source; the price is that an
+      unprovable network or pipe reader stays silent, as it was.
+
+      io.Copy's WRITE side (`dst`) is not rowed: an fs_write row would make
+      it a mode-seam pair (the deferral on the io.WriteString row), and twin
+      write rows would gate it in both directions, which one stamp cannot
+      settle and the loader refuses. Its read side is what is rowed here.
   - module: io/ioutil
-    functions: [ReadFile, ReadDir, ReadAll]
+    functions: [ReadFile, ReadDir]
     notes: "Deprecated in Go 1.16 but still widely used"
+  - module: io/ioutil
+    functions: [ReadAll]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: "WI-mamar: io.ReadAll's deprecated spelling, the same rows (see io above)."
   - module: path/filepath
     functions: [Walk, WalkDir, Glob]
     notes: >-
@@ -224,9 +255,10 @@ fs_write:
       `strings.Builder.WriteString` 435 / `bytes.Buffer.WriteString` 62 /
       `bufio.Writer.WriteString` 10 / `os.File.WriteString` 7 are different
       primitives; the first two are in-memory and correctly unrowed, the last
-      two are NOT rowed and are disclosed here, not claimed). io.Copy is
-      DEFERRED: fs_read + fs_write is a mode-discriminated pair and would enter
-      the mode seam; its row's note says so.
+      two are NOT rowed and are disclosed here, not claimed). io.Copy's write
+      side is DEFERRED (its read side is rowed, WI-mamar): fs_read +
+      fs_write is a mode-discriminated pair and would enter the mode seam;
+      its row's note says so.
   - module: fmt
     functions: [Fprint, Fprintln, Fprintf]
     boundary_ruling: call_site_undecidable
@@ -372,6 +404,16 @@ net_recv:
     boundary_ruling: call_site_undecidable
     abstains_to: fs_read
     notes: "WI-suhug: `bufio.Reader`'s sibling, same mechanism, same fallback."
+  - module: io
+    functions: [ReadAll, ReadFull, Copy]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: "WI-mamar: the net_recv twin of the fs_read row (see it); selected by a `net_stream` stamp -- `io.ReadAll(resp.Body)`, a handler's `r.Body`, a connection."
+  - module: io/ioutil
+    functions: [ReadAll]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: "WI-mamar: the net_recv twin of the fs_read row (see it)."
   - module: syscall
     functions: [Accept, Accept4, Recvfrom, Recvmsg]
     notes: >-
@@ -626,6 +668,16 @@ ipc_recv:
     boundary_ruling: call_site_undecidable
     abstains_to: net_recv
     notes: "WI-kalol: the ipc_recv twin of the net_recv row (see the net_send Write row); selected by a `pipe` stamp."
+  - module: io
+    functions: [ReadAll, ReadFull, Copy]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: "WI-mamar: the ipc_recv twin of the fs_read row (see it); selected by a `pipe` stamp (a child's `cmd.StdoutPipe()`, `os.Pipe()`) or a `std_stream` one (os.Stdin)."
+  - module: io/ioutil
+    functions: [ReadAll]
+    boundary_ruling: call_site_undecidable
+    abstains_to: fs_read
+    notes: "WI-mamar: the ipc_recv twin of the fs_read row (see it)."
   - module: net.UnixConn
     methods: [Read, ReadFrom, ReadFromUnix, ReadMsgUnix]
     notes: "WI-kalol: the read twin of the net.UnixConn ipc_send row (see it)."

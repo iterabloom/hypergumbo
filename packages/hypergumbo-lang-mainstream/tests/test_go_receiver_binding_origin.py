@@ -152,10 +152,11 @@ func wrap(f *os.File) {
 """)
         assert _stamps(edges, "ReadString") == []
 
-    def test_a_wrapper_over_an_unprovable_argument_stamps_nothing(
+    def test_a_wrapper_over_an_http_client_body_reads_the_network(
         self, tmp_path, go_available,
     ) -> None:
-        """``resp.Body`` is a field access, not a bare identifier: no hop, no claim."""
+        """``resp.Body`` is a field access; its OWNER is proven by its binding
+        to ``http.Get`` (WI-mamar), so the read selects the network twin."""
         edges = _edges(tmp_path, """
 func fromHTTP(u string) {
 \tresp, _ := http.Get(u)
@@ -164,6 +165,22 @@ func fromHTTP(u string) {
 \t_ = line
 }
 """)
+        assert _stamps(edges, "ReadString") == ["net_stream"]
+
+    def test_a_wrapper_over_an_unprovable_argument_stamps_nothing(
+        self, tmp_path, go_available,
+    ) -> None:
+        """A field of a parameter of an in-repo type: no binding, no claim."""
+        edges = _edges(tmp_path, """
+type src struct{ R *os.File }
+
+func fromField(s src) {
+\tr := bufio.NewReader(s.R)
+\tline, _ := r.ReadString('\\n')
+\t_ = line
+}
+""")
+        assert _read_edges(edges, "ReadString")
         assert _stamps(edges, "ReadString") == []
 
     def test_a_receiver_bound_to_a_non_wrapper_is_not_claimed(

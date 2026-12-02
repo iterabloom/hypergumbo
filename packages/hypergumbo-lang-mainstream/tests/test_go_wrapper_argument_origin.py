@@ -162,10 +162,11 @@ func later(p string, s string) {
 """)
         assert _target_kinds(edges, "NewScanner") == ["in_memory"]
 
-    def test_an_http_body_is_left_to_the_catalogue(self, tmp_path) -> None:
-        """`resp.Body` is a `net_recv` crossing. Nothing is stamped, so the
-        unstamped `ipc_recv` fallback decides -- the right answer (it mints)
-        for the wrong reason; either way it must keep minting."""
+    def test_an_http_client_body_is_a_network_stream(self, tmp_path) -> None:
+        """`resp.Body` of a `net/http` client call is a `net_recv` crossing.
+        It once stamped nothing and the unstamped `ipc_recv` fallback minted
+        -- the right answer for the wrong reason. The owner is now proven by
+        its binding (WI-mamar), so the network row is selected by name."""
         edges = _edges(tmp_path, """
 func fromBody(u string) {
 \tresp, _ := http.Get(u)
@@ -173,7 +174,7 @@ func fromBody(u string) {
 \t_ = sc
 }
 """)
-        assert _target_kinds(edges, "NewScanner") == []
+        assert _target_kinds(edges, "NewScanner") == ["net_stream"]
 
     def test_a_declaration_without_an_initialiser_is_not_a_binding(
         self, tmp_path,
