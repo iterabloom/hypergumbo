@@ -340,11 +340,19 @@ def _extract_import_hints(
         import package.{A => Alias} -> Alias maps to package.A
 
     Returns a dict mapping short names to full qualified paths.
+
+    An import inside a block holds in that block (:func:`_block_scoped_imports`):
+    it is in this file-wide map only when every block that imports the name
+    imports the same path.
     """
     hints: dict[str, str] = {}
     for node in iter_tree(tree.root_node):
-        if node.type == "import_declaration":
+        if node.type == "import_declaration" and _is_top_level_import(node):
             hints.update(_import_declaration_hints(node, source))
+    for name, spans in _block_scoped_imports(tree.root_node, source).items():
+        paths = {span[2] for span in spans}
+        if len(paths) == 1:
+            hints[name] = paths.pop()
     return hints
 
 
@@ -469,35 +477,60 @@ _SCALA_ROOT: Final = "_root_."
 _TOP_LEVEL_IMPORT_PARENTS = ("compilation_unit",)
 
 
+def _is_top_level_import(node: "tree_sitter.Node") -> bool:
+    """Whether an ``import_declaration`` is in force for the whole file: at the
+    top of the compilation unit, or in a package clause's body."""
+    parent = node.parent
+    if parent is None:  # pragma: no cover - an import always has a parent
+        return True
+    return parent.type in _TOP_LEVEL_IMPORT_PARENTS or (
+        parent.type == "template_body" and parent.parent is not None
+        and parent.parent.type == "package_clause")
+
+
 def _block_scoped_imports(
     root: "tree_sitter.Node", source: bytes,
-) -> "dict[str, list[tuple[int, int]]]":
-    """Names imported ONLY inside a block, class or object body, mapped to the
-    byte ranges where each such import applies: from the end of the import to
-    the end of its enclosing body.
+) -> "dict[str, list[tuple[int, int, str]]]":
+    """Names imported ONLY inside a block, class or object body, mapped to
+    where each such import applies -- from the end of the import to the end of
+    its enclosing body -- and the path it names there.
 
-    ``_extract_import_hints`` reads every import as file-wide. That is harmless
-    for a module-slot hint, but an import used to REFUSE a binding (WI-tipoh)
-    must apply only where it is in force: a ``scala.concurrent.Promise``
-    imported inside one test must not refuse ``zio.Promise`` calls elsewhere in
-    the file. A name
-    also imported at top level is left out: the file-wide reading stands for it.
+    An import inside a block is in force in that block only: one used to
+    REFUSE a binding (WI-tipoh) must not refuse ``zio.Promise`` calls elsewhere
+    in the file, and two blocks that import one name from two packages mean two
+    things by it (``import scala.util.Random.{nextInt => pick}`` in one
+    method, ``import scala.math.{abs => pick}`` in another). A name also
+    imported at top level is left out: the file-wide reading stands for it.
     """
     top: set[str] = set()
-    scoped: dict[str, list[tuple[int, int]]] = {}
+    scoped: dict[str, list[tuple[int, int, str]]] = {}
     for node in iter_tree(root):
         if node.type != "import_declaration" or node.parent is None:
             continue
-        parent = node.parent
-        is_top = parent.type in _TOP_LEVEL_IMPORT_PARENTS or (
-            parent.type == "template_body" and parent.parent is not None
-            and parent.parent.type == "package_clause")
-        for name in _import_declaration_hints(node, source):
+        is_top = _is_top_level_import(node)
+        for name, path in _import_declaration_hints(node, source).items():
             if is_top:
                 top.add(name)
             else:
-                scoped.setdefault(name, []).append((node.end_byte, parent.end_byte))
+                scoped.setdefault(name, []).append(
+                    (node.end_byte, node.parent.end_byte, path))
     return {name: spans for name, spans in scoped.items() if name not in top}
+
+
+def _imports_in_force(
+    file_aliases: "dict[str, str]",
+    scoped: "dict[str, list[tuple[int, int, str]]]",
+    at: "tree_sitter.Node",
+) -> "dict[str, str]":
+    """The import table a node reads: the file's, without the names imported
+    only in blocks, plus those whose import is in force at ``at`` (the
+    innermost one, when blocks nest)."""
+    view = {name: path for name, path in file_aliases.items() if name not in scoped}
+    for name, spans in scoped.items():
+        in_force = [span for span in spans if span[0] <= at.start_byte < span[1]]
+        if in_force:
+            view[name] = min(in_force, key=lambda span: span[1] - span[0])[2]
+    return view
 
 
 def _extract_annotation_info(
@@ -3344,6 +3377,11 @@ def _extract_edges_from_file(
     # the file.
     var_types = ScopedVarTypes()
     _scoped_imports = _block_scoped_imports(tree.root_node, source)
+    # This pass's own copy of the import table, whose CONTENTS each call swaps
+    # to the imports in force where the call is (``_imports_in_force``); the
+    # name is never rebound, so every helper below reads the current view.
+    _file_aliases = dict(import_aliases)
+    import_aliases = dict(import_aliases)
     typer = _ScalaReceiverTyper(
         source, method_return_type_registry or {}, element_registry or {}, var_types,
         global_symbols, import_aliases, file_packages, project_packages,
@@ -3361,7 +3399,7 @@ def _extract_edges_from_file(
         for a top-level import; for a block-scoped one, only inside its block
         and after it."""
         spans = _scoped_imports.get(name)
-        return spans is None or any(lo <= at.start_byte < hi for lo, hi in spans)
+        return spans is None or any(lo <= at.start_byte < hi for lo, hi, _ in spans)
 
     def _bare_system_at(at: "tree_sitter.Node", *, is_local: bool) -> bool:
         """Whether a bare ``System`` at ``at`` is java.lang's (WI-rabum)."""
@@ -3703,8 +3741,18 @@ def _extract_edges_from_file(
             stub.meta = {**(stub.meta or {}), "io_target_kind": STD_STREAM_TARGET_KIND}
         edges.append(stub)
 
+    _in_force_key: "tuple[tuple[int, int], ...] | None" = None
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
+        if _scoped_imports:
+            key = tuple(
+                (lo, hi) for spans in _scoped_imports.values()
+                for lo, hi, _ in spans if lo <= node.start_byte < hi
+            )
+            if key != _in_force_key:
+                _in_force_key = key
+                import_aliases.clear()
+                import_aliases.update(_imports_in_force(_file_aliases, _scoped_imports, node))
         if node.type == "import_declaration":
             identifiers = [child for child in node.children if child.type == "identifier"]
             if identifiers:

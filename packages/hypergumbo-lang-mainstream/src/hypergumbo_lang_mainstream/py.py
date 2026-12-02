@@ -3320,6 +3320,13 @@ class FileAnalysis:
     # binds locally (params/assignments/imports/global, minus nonlocal) — the
     # LEGB "L" shadow set consulted by ScopeStack.lookup_enclosing.
     local_names_by_func_id: dict[str, frozenset[str]] = field(default_factory=dict)
+    # A function/method Symbol.id -> the imports written in that function's own
+    # body, ``(symbol_imports, module_imports)``: locals of the function and of
+    # the functions nested in it (:func:`_extract_scoped_imports`). ``imports``
+    # and ``module_imports`` above are the file's tables.
+    own_imports_by_func_id: dict[
+        str, tuple[dict[str, tuple[str, str]], dict[str, str]]
+    ] = field(default_factory=dict)
     # WI-supat: AUTHORITATIVE method Symbol.id -> enclosing class Symbol.id.
     # Built where both symbols are lexically in hand, so it is immune to the
     # bare-name last-write-wins clobber a symbol_by_name lookup would suffer on
@@ -3569,36 +3576,139 @@ def _extract_imports(
         - module_imports: dict mapping local alias -> module_name
           For 'import demo_pb2_grpc', returns {'demo_pb2_grpc': 'demo_pb2_grpc'}.
           For 'import numpy as np', returns {'np': 'numpy'}.
+
+    These are the FILE's tables (:func:`_extract_scoped_imports`): an import
+    inside a function is in them only when its name means the same thing
+    everywhere in the file.
     """
+    symbol_imports, module_imports, _ = _extract_scoped_imports(tree, importing_module)
+    return symbol_imports, module_imports
+
+
+def _add_import_bindings(
+    node: "ast.Import | ast.ImportFrom", importing_module: str,
+    symbol_imports: dict[str, tuple[str, str]], module_imports: dict[str, str],
+) -> None:
+    """Add the names one ``import`` / ``from ... import`` statement binds."""
+    if isinstance(node, ast.ImportFrom):
+        resolved_module = _resolve_relative_import(
+            node.module, node.level, importing_module
+        )
+        if resolved_module:  # Skip if we couldn't resolve
+            for alias in node.names:
+                local_name = alias.asname if alias.asname else alias.name
+                symbol_imports[local_name] = (resolved_module, alias.name)
+        return
+    # Handle 'import X' and 'import X as Y'
+    for alias in node.names:
+        module_name = alias.name
+        local_name = alias.asname if alias.asname else alias.name
+        module_imports[local_name] = module_name
+        # WI-zigah: for `import pkg.subpkg` with no alias, Python binds
+        # only the top-level `pkg` name. Call sites see
+        # `pkg.subpkg.func(...)` where `pkg` is the AST root — so the
+        # full dotted `local_name` is dead data no downstream lookup
+        # reaches. Record the top-level binding so the chain walker
+        # in _process_call can canonicalize the qualified path.
+        if alias.asname is None and "." in module_name:
+            top_level = module_name.split(".", 1)[0]
+            module_imports.setdefault(top_level, top_level)
+
+
+#: One scope's import bindings: ``(symbol_imports, module_imports)``.
+_ImportTables = tuple[dict[str, tuple[str, str]], dict[str, str]]
+
+
+def _extract_scoped_imports(
+    tree: ast.AST, importing_module: str,
+) -> tuple[dict[str, tuple[str, str]], dict[str, str], dict[int, _ImportTables]]:
+    """The file's import tables, and each function's own imports.
+
+    An import statement inside a ``def`` binds a local of that function, seen
+    by the functions nested in it and by nothing else. One table per file,
+    filled in walk order, made two functions that bind one name to different
+    modules share whichever came last: a ``json.dumps`` call was named
+    ``pickle.dumps``.
+
+    Returns ``(symbol_imports, module_imports, own)``:
+
+    - the FILE tables: every import outside a function (a class body's
+      included, as before), plus each function-local binding whose name has
+      exactly one meaning in the file. A name bound to two different things
+      is left to the module-level binding, or out: an unresolved name beats a
+      guess. Readers that see no function (cross-file lookups, class-field
+      typing) keep reading these;
+    - ``own``: ``id(FunctionDef node) -> (symbol_imports, module_imports)``
+      for each function with imports of its own (not its nested functions');
+      the edge pass layers them over the file tables for the function and the
+      functions nested in it.
+    """
+    parent: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[id(child)] = node
+
+    def _owner(node: ast.AST) -> "ast.AST | None":
+        cur = parent.get(id(node))
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur
+            if isinstance(cur, ast.ClassDef):
+                return None  # a class body binds class attributes, as before
+            cur = parent.get(id(cur))
+        return None
+
     symbol_imports: dict[str, tuple[str, str]] = {}
     module_imports: dict[str, str] = {}
-
+    own: dict[int, _ImportTables] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            resolved_module = _resolve_relative_import(
-                node.module, node.level, importing_module
-            )
-            if resolved_module:  # Skip if we couldn't resolve
-                for alias in node.names:
-                    local_name = alias.asname if alias.asname else alias.name
-                    symbol_imports[local_name] = (resolved_module, alias.name)
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        owner = _owner(node)
+        if owner is None:
+            _add_import_bindings(node, importing_module, symbol_imports, module_imports)
+        else:
+            tables = own.setdefault(id(owner), ({}, {}))
+            _add_import_bindings(node, importing_module, tables[0], tables[1])
 
-        elif isinstance(node, ast.Import):
-            # Handle 'import X' and 'import X as Y'
-            for alias in node.names:
-                module_name = alias.name
-                local_name = alias.asname if alias.asname else alias.name
-                module_imports[local_name] = module_name
-                # WI-zigah: for `import pkg.subpkg` with no alias, Python binds
-                # only the top-level `pkg` name. Call sites see
-                # `pkg.subpkg.func(...)` where `pkg` is the AST root — so the
-                # full dotted `local_name` is dead data no downstream lookup
-                # reaches. Record the top-level binding so the chain walker
-                # in _process_call can canonicalize the qualified path.
-                if alias.asname is None and "." in module_name:
-                    top_level = module_name.split(".", 1)[0]
-                    module_imports.setdefault(top_level, top_level)
+    # A function-local name whose every binding in the file agrees is the
+    # same import wherever it is read: keep it in the file tables, as before.
+    # The two tables are one namespace (``from x import y as n`` in one
+    # function, ``import z as n`` in another is a disagreement).
+    seen_symbols: dict[str, set[tuple[str, str]]] = {}
+    seen_modules: dict[str, set[str]] = {}
+    for own_symbols, own_modules in own.values():
+        for name, symbol_value in own_symbols.items():
+            seen_symbols.setdefault(name, set()).add(symbol_value)
+        for name, module_value in own_modules.items():
+            seen_modules.setdefault(name, set()).add(module_value)
+    for name in (*seen_symbols, *seen_modules):
+        if name in symbol_imports or name in module_imports:
+            continue
+        symbol_values = seen_symbols.get(name, set())
+        module_values = seen_modules.get(name, set())
+        if len(symbol_values) + len(module_values) != 1:
+            continue
+        if symbol_values:
+            symbol_imports[name] = next(iter(symbol_values))
+        else:
+            module_imports[name] = next(iter(module_values))
+    return symbol_imports, module_imports, own
 
+
+def _function_import_tables(
+    file_tables: _ImportTables, chain: "list[_ImportTables]",
+) -> _ImportTables:
+    """The import tables a function reads: the file's, then each enclosing
+    function's own imports outermost first, then its own. A name a scope
+    binds replaces the name in BOTH tables, since one name has one meaning."""
+    symbol_imports, module_imports = dict(file_tables[0]), dict(file_tables[1])
+    for own_symbols, own_modules in chain:
+        for name in (*own_symbols, *own_modules):
+            symbol_imports.pop(name, None)
+            module_imports.pop(name, None)
+        symbol_imports.update(own_symbols)
+        module_imports.update(own_modules)
     return symbol_imports, module_imports
 
 
@@ -4159,11 +4269,11 @@ def _import_scope(
       is a literal list, else ``add_open_wildcard``.
     - Relative imports are resolved against the file's own module name
       (``_resolve_relative_import``), as the analyzer's own maps are.
-    - The named and namespace bindings are read from the analyzer's own maps
-      (``_extract_imports``): every import at any depth (``ast.walk``), so a
-      function-local or conditional import is a binding of the file, and of
-      two bindings of one name the later in walk order is kept, a library's
-      included (it then binds nothing in the table).
+    - The named and namespace bindings are read from the analyzer's own
+      file-wide maps (``_extract_scoped_imports``): the imports outside
+      functions, and a function-local import whose name means one thing in the
+      whole file. A name some function imports with another meaning binds
+      nothing in the table, as a library's import does.
 
     ``counts``, when given (a measurement), is told per module looked up:
     ``recorded``, ``library`` (names no file), ``tie`` (several files),
@@ -4184,19 +4294,31 @@ def _import_scope(
             counts["tie"] += 1
         return found[0][0] if found and len(found[0]) == 1 else None
 
-    # The names: the analyzer's own maps (``_extract_imports``), which hold the
-    # binding of each local name that the file's LAST import of it in walk
-    # order makes, a library's included. Built from them, the table never
-    # says in-tree where the analyzer's maps say library (a function-local
-    # ``from tree_sitter_language_pack import get_language`` after a
-    # module-level ``from ..taxonomy import get_language``).
+    # The names: the analyzer's own file-wide maps, less every name a function
+    # imports for itself with another meaning. The table is one per file, so
+    # it never says in-tree where the analyzer says library in some function
+    # (a function-local ``from tree_sitter_language_pack import get_language``
+    # under a module-level ``from ..taxonomy import get_language``): such a
+    # name binds nothing in it, as a library's does.
+    rebound: set[str] = set()
+    for own_symbols, own_modules in analysis.own_imports_by_func_id.values():
+        rebound.update(
+            name for name, symbol_value in own_symbols.items()
+            if analysis.imports.get(name) != symbol_value
+        )
+        rebound.update(
+            name for name, module_value in own_modules.items()
+            if analysis.module_imports.get(name) != module_value
+        )
     for alias, module in analysis.module_imports.items():
+        if alias in rebound:
+            continue
         target = file_of(module)
         counts["recorded" if target else "library"] += 1
         if target is not None:
             scope.add_namespace(modules.rel(target), alias)
     for local, (module, original) in analysis.imports.items():
-        if original == "*":
+        if original == "*" or local in rebound:
             continue
         target = file_of(module)
         # ``from a import f`` is the attribute ``f`` of ``a`` when ``a`` has
@@ -5602,7 +5724,9 @@ def _analyze_parsed_file(
         importing_module = _module_name_from_path(py_file, repo_root, source_roots)
     else:
         importing_module = py_file.stem  # Fallback to just filename
-    symbol_imports, module_imports = _extract_imports(tree, importing_module)
+    symbol_imports, module_imports, _own_imports = _extract_scoped_imports(
+        tree, importing_module,
+    )
 
     # INV-mofav: build the per-parent inner scope map. For each emitted
     # function Symbol whose AST node has an enclosing FunctionDef ancestor,
@@ -5670,6 +5794,11 @@ def _analyze_parsed_file(
         class_symbol_by_node_id=class_symbol_by_node_id,
         enclosing_func_id=enclosing_func_id,
         local_names_by_func_id=local_names_by_func_id,
+        own_imports_by_func_id={
+            func_symbol_by_node_id[node_id].id: tables
+            for node_id, tables in _own_imports.items()
+            if node_id in func_symbol_by_node_id
+        },
         method_to_enclosing_class_id=method_to_enclosing_class_id,
         methods_by_class_id=methods_by_class_id,
         local_classes_by_func_id=local_classes_by_func_id,
@@ -7581,6 +7710,7 @@ def _extract_edges(
     django_index: DjangoRelationIndex | None = None,
     imports_by_path: dict[str, dict[str, tuple[str, str]]] | None = None,
     call_resolver: "SymbolResolver | None" = None,
+    own_imports_by_func_id: dict[str, _ImportTables] | None = None,
 ) -> list[Edge]:
     """Extract call and instantiation edges from an AST.
 
@@ -7619,6 +7749,12 @@ def _extract_edges(
         call_resolver: the module lookup of this file's CALLS and of the
             typing that feeds them (``_ImportedFileResolver``: the exact file
             an import names, ADR-0064); ``resolver`` when not given
+        own_imports_by_func_id: each function's own imports
+            (:func:`_extract_scoped_imports`). While a function's body is
+            walked, ``imports`` and ``module_imports`` are rebound to what that
+            function reads (:func:`_function_import_tables`), so every helper
+            below that reads them sees the function's view, and the file's
+            tables are restored after it.
     """
     if call_resolver is None:
         call_resolver = resolver
@@ -7629,6 +7765,13 @@ def _extract_edges(
     assert isinstance(tree, ast.Module)
     if module_imports is None:  # pragma: no cover
         module_imports = {}
+    # The file's tables, kept apart: ``imports`` and ``module_imports`` are
+    # this pass's own copies, whose CONTENTS the walk below swaps to a
+    # function's view and back (the names are never rebound, so every helper
+    # defined below reads the current view).
+    _file_import_tables: _ImportTables = (dict(imports), dict(module_imports))
+    imports = dict(imports)
+    module_imports = dict(module_imports)
     if nested_by_parent_id is None:  # pragma: no cover
         nested_by_parent_id = {}
     if func_symbol_by_node_id is None:  # pragma: no cover
@@ -7763,12 +7906,11 @@ def _extract_edges(
         alias we want to resolve, not a shadow of it. ``from``-import value
         rebinds and param/assignment shadows are still collected either way —
         EXCEPT that on the retarget path (``include_import_aliases=False``) a
-        ``from``-import that is a *co-referent module alias* (its absolute target
-        equals the same name's ``module_imports`` binding) is excluded, since it
-        names the very in-tree module the read resolves against, not a value
-        shadowing it: a sibling method plain-imports a module and this one
-        from-imports it under the same name, and treating the from-import as a
-        shadow leaves the read a phantom (INV-nuzas).
+        ``from``-import that is the binding in force (the function's import
+        tables hold it for the name) is excluded, since it is what the read
+        resolves through, not a value shadowing it: treating
+        ``from pkg import sub as m; m.CONST`` as a shadow of itself leaves the
+        read a phantom (INV-nuzas).
         """
         names: set[str] = set()
         for arg in func_node.args.args:
@@ -7795,16 +7937,14 @@ def _extract_edges(
                 elif isinstance(node, ast.ImportFrom):
                     for alias in node.names:
                         bound = alias.asname or alias.name
-                        # INV-nuzas / INV-fahub (co-referent module alias): on
-                        # the module_attr_ref retarget path
+                        # INV-nuzas / INV-fahub (the binding in force): on the
+                        # module_attr_ref retarget path
                         # (include_import_aliases=False), a ``from pkg import sub
-                        # as m`` that binds the SAME in-tree module already
-                        # recorded as a module alias in the FILE-scoped
-                        # ``module_imports`` (via a sibling scope's plain
-                        # ``import pkg.sub as m`` — module_imports is built by an
-                        # ast.walk over the whole tree, so a sibling method's
-                        # plain import is visible here) is a co-referent alias,
-                        # NOT a value shadow. Excluding it lets the read
+                        # as m`` that IS the binding the read resolves through
+                        # -- the import tables in force in this function hold it,
+                        # as ``imports[m]``, or as ``module_imports[m]`` when a
+                        # plain ``import pkg.sub as m`` names the same module --
+                        # is the alias being read, NOT a value shadow. Excluding it lets the read
                         # ``m.attr`` retarget to the real in-tree symbol instead
                         # of a workspace-prefixed phantom external. A genuine
                         # value rebind (``from pkg import CONST as m``) does not
@@ -7817,8 +7957,12 @@ def _extract_edges(
                         if (
                             not include_import_aliases
                             and node.level == 0
-                            and module_imports.get(bound)
-                            == f"{node.module}.{alias.name}"
+                            and node.module is not None
+                            and (
+                                module_imports.get(bound)
+                                == f"{node.module}.{alias.name}"
+                                or imports.get(bound) == (node.module, alias.name)
+                            )
                         ):
                             continue
                         names.add(bound)
@@ -9144,7 +9288,35 @@ def _extract_edges(
         _emit_variable_refs(body, class_symbol, local_bindings=shadow)
 
     # Process functions (including async functions)
+    _own_imports = own_imports_by_func_id or {}
+
+    def _read_imports_as(tables: _ImportTables) -> None:
+        """Make ``imports`` / ``module_imports`` hold ``tables``."""
+        imports.clear()
+        imports.update(tables[0])
+        module_imports.clear()
+        module_imports.update(tables[1])
+
+    _in_function_view = False
+
+    def _import_chain(caller_id: str) -> list[_ImportTables]:
+        """The own imports of ``caller_id`` and the functions around it,
+        outermost first."""
+        chain: list[_ImportTables] = []
+        cur: str | None = caller_id
+        while cur is not None:
+            if cur in _own_imports:
+                chain.append(_own_imports[cur])
+            cur = enclosing_func_id.get(cur)
+        chain.reverse()
+        return chain
+
     for node in ast.walk(tree):
+        # The file's tables, unless the branch below enters a function that
+        # (or whose enclosing function) imports for itself.
+        if _in_function_view:
+            _read_imports_as(_file_import_tables)
+            _in_function_view = False
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # Every FunctionDef / AsyncFunctionDef walked here is registered in
             # func_symbol_by_node_id — plain functions (top-level and nested)
@@ -9159,6 +9331,10 @@ def _extract_edges(
             if caller_symbol:
                 # Process decorators on the function
                 _process_decorators(caller_symbol, node.decorator_list)
+                _chain = _import_chain(caller_symbol.id)
+                if _chain:
+                    _read_imports_as(_function_import_tables(_file_import_tables, _chain))
+                    _in_function_view = True
                 # Extract types from parameter annotations
                 param_types = _extract_param_types(node)
                 # INV-mumov: the DECLARED parameters, captured before the
@@ -9250,6 +9426,11 @@ def _extract_edges(
                 _process_decorators(class_symbol, node.decorator_list)
                 _process_class_body(node, class_symbol)
 
+    # ``ast.walk`` visits a function's ``arguments`` after the function, and
+    # the walk's next node restores the file's view, so the walk never ends in
+    # a function's view.
+    if _in_function_view:  # pragma: no cover - defensive
+        _read_imports_as(_file_import_tables)
     # Process module-level code for <module> pseudo-nodes
     module_symbol = local_symbols.get("<module>")
     if module_symbol:
@@ -13264,6 +13445,7 @@ def analyze_python(
             class_symbol_by_node_id=analysis.class_symbol_by_node_id,
             enclosing_func_id=analysis.enclosing_func_id,
             local_names_by_func_id=analysis.local_names_by_func_id,
+            own_imports_by_func_id=analysis.own_imports_by_func_id,
             method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
             methods_by_class_id=analysis.methods_by_class_id,
             local_classes_by_func_id=analysis.local_classes_by_func_id,
