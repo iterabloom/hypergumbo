@@ -159,3 +159,40 @@ class TestCallThroughAWrapperBindsTheInnerType:
         ))
         result = analyze_rust(tmp_path)
         assert len(_bound_to(result, "DNSBackend::lookup")) == 1
+
+
+class TestChainedReceiverOfATreeType:
+    def test_result_written_with_a_path_names_no_module(self, tmp_path: Path) -> None:
+        """``builder.a()?.b()`` where ``a`` returns ``anyhow::Result<&mut
+        Builder>`` (ripgrep's ``SearchWorkerBuilder``). Once a path-written
+        ``Result`` unwraps, the chained receiver is typed ``Builder``, a type
+        of the tree: the stub's module slot must not name it as if it were a
+        library (``crate::Builder``), which no pass binds. Control: a std
+        type through the same chain keeps its module."""
+        _write(tmp_path, (
+            "use std::fs::File;\n"
+            "use std::io::Write;\n"
+            "use crate::model::Builder;\n"
+            "mod model {\n"
+            "    pub struct Builder;\n"
+            "    impl Builder {\n"
+            "        pub fn new() -> Builder { Builder }\n"
+            "        pub fn a(&mut self) -> anyhow::Result<&mut Builder> { Ok(self) }\n"
+            "        pub fn b(&mut self) -> &mut Builder { self }\n"
+            "    }\n"
+            "}\n"
+            "fn build(p: &str) -> anyhow::Result<()> {\n"
+            "    let mut builder = Builder::new();\n"
+            "    builder.a()?.b();\n"
+            "    File::create(p)?.write_all(b\"x\")?;\n"
+            "    Ok(())\n"
+            "}\n"
+        ))
+        result = analyze_rust(tmp_path)
+        slots = {
+            (e.meta or {}).get("callee_name"): (e.dst_ref.module_path if e.dst_ref else None)
+            for e in result.edges if e.edge_type == "calls" and not e.is_resolved
+        }
+        assert "b" in slots, "reach: the chained call is reported"
+        assert slots["b"] is None or "Builder" not in slots["b"]
+        assert slots.get("write_all") == "std::fs::File"
