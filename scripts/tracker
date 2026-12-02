@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Thin wrapper for hypergumbo-tracker CLI.
-# Delegates to the Python entry point if installed.
+#
+# Which copy runs, in order:
+# 1. This repository's own .venv/bin/hypergumbo-tracker, when it exists and
+#    the invoking user owns it. A shell without the venv activated otherwise
+#    ran whatever else was first on PATH (a pipx copy, another version).
+# 2. hypergumbo-tracker from PATH, then `python3 -m hypergumbo_tracker.cli`.
+#
+# A repo venv owned by ANOTHER user is never run (two-user mode, INV-hivog):
+# the human's tracker is their own install, and this wrapper must not route
+# them into code the agent account can modify. It says so on stderr and
+# falls back to step 2, which is what it did before it knew about the venv.
 
 set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+venv_bin="$repo_root/.venv/bin/hypergumbo-tracker"
+if [[ -x "$venv_bin" ]]; then
+    if [[ -O "$venv_bin" ]]; then
+        exec "$venv_bin" "$@"
+    fi
+    echo "scripts/tracker: not running $venv_bin (owned by another user); using hypergumbo-tracker from PATH" >&2
+fi
 
 if command -v hypergumbo-tracker &>/dev/null; then
     exec hypergumbo-tracker "$@"
