@@ -285,6 +285,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The network allowlist adds language reference sites**, among them the Elixir and Laravel documentation.
 - **`check-io-allowlist --update` rewrites only the entries that changed.**
 - **`agent-notes` refuses empty text; `scripts/tracker` runs the repository's own venv copy when you own it.**
+- **The commit hook can match a pattern with case, and says when it rewrites a message.**
+- **`auto-pr` refuses to run from a linked worktree.**
 
 ### Documentation
 
