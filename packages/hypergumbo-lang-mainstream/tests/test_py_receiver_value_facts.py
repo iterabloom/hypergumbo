@@ -213,6 +213,17 @@ class TestEveryOtherBindingMakesTheNameUnknown:
         assert "inner" not in table  # a nested def is another scope
         assert table["q"] is not None  # control: a plain assignment is read
 
+    def test_a_store_into_an_item_or_attribute_rebinds_nothing(self) -> None:
+        """``out[-1] = v`` and ``out.x = v`` read ``out``; measured on polars,
+        reading them as bindings let ``out_rows.append(row)`` (``out_rows:
+        list[Series] = []``) keep a wrong class-hint bind."""
+        table = _bindings(
+            "def f(v):\n    out = []\n    out[-1] = v\n    out.x = v\n"
+            "    out[0] += 1\n    first, *rest = v\n    for out[1] in v:\n        pass\n"
+        )
+        assert [type(x).__name__ for x in table["out"]] == ["List"]
+        assert table["first"] is None and table["rest"] is None
+
 
 class TestTheFactsFromValues:
     @staticmethod

@@ -11445,7 +11445,16 @@ def _receiver_value_bindings(
             values.append(value)
 
     def target_names(target: ast.AST) -> list[str]:
-        return [n.id for n in ast.walk(target) if isinstance(n, ast.Name)]
+        """The names a target BINDS: through tuples, lists and starred
+        elements, never into a subscript or attribute (``x[i] = v`` and
+        ``x.a = v`` read ``x``, they do not rebind it)."""
+        if isinstance(target, ast.Name):
+            return [target.id]
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return [name for elt in target.elts for name in target_names(elt)]
+        if isinstance(target, ast.Starred):
+            return target_names(target.value)
+        return []
 
     if isinstance(scope, ast.Module):
         for node in ast.walk(scope):
