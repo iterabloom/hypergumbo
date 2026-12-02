@@ -57,6 +57,7 @@ Claude
 Gemini
 GPT
 Stable
+cs:o1
 EOF
 
 FERRET_PHRASE="a ferret riding a surface of holographic panels in a mossy Shoney's atrium with a dynasty of pigeons made of pumpernickel crumbs"
@@ -1309,6 +1310,44 @@ if [[ -x "$EGRESS_LINTER" ]]; then
 else
   echo "  ⏭️  SKIP (linter missing; covered by the test above)"
 fi
+
+# 8b. Case-sensitive patterns (`cs:` prefix) and the rewrite notice
+# ------------------------------------------------------------------------------
+# A `cs:` line matches with case: `o1` (a model name) is scrubbed while `O1`
+# (one of our own labels) passes. Every other line stays case-insensitive.
+echo ""
+echo "========================================================"
+echo "CASE-SENSITIVE PATTERNS AND THE REWRITE NOTICE"
+echo "========================================================"
+BRAND_SCRUB_SECRET_FILE="$TEST_DIR/brand-scrub.key" source "$SCRIPT_DIR/brand-scrub.sh"
+bs_init "$HOOKS_DIR/brand-patterns.txt" "$HOOKS_DIR/absurd-phrases.txt"
+cs_check() {
+  local name="$1" got="$2" want="$3"
+  echo "--------------------------------------------------------"
+  echo "TEST: $name"
+  if [[ "$got" == "$want" ]]; then echo "  ✅ PASS"; ((PASS_COUNT++))
+  else echo "  ❌ FAIL: want [$want] got [$got]"; ((FAIL_COUNT++)); fi
+}
+cs_match() { if bs_matches "$1"; then echo hit; else echo miss; fi; }
+cs_check "cs: lowercase model name matches" "$(cs_match "use o1 here")" hit
+cs_check "cs: capitalised label passes" "$(cs_match "fix O1 gate")" miss
+cs_check "case-insensitive lines still ignore case" "$(cs_match "a gpt reply")" hit
+cs_check "cs: matching does not leak nocasematch" "$(shopt -u nocasematch; bs_matches "x o1" >/dev/null; shopt -q nocasematch && echo on || echo off)" off
+cs_check "cs: matching keeps a caller's nocasematch" "$(shopt -s nocasematch; bs_matches "x O1" >/dev/null; shopt -q nocasematch && echo on || echo off)" on
+cs_check "cs: body sweep removes only the model-name line" \
+  "$(bs_scrub_body "$(printf 'keep O1 here\nuse o1 here\nlast')")" "$(printf 'keep O1 here\nlast')"
+cs_check "cs: replacement touches only the lowercase name" \
+  "$(bs_replace_ci "X" "o1 and O1")" "X and O1"
+CS_FILE="$TEST_DIR/COMMIT_EDITMSG_CS"
+printf 'fix O1 gate\n\nbody\n\nSigned-off-by: a <a@b.c>\n' > "$CS_FILE"
+"$COMMIT_MSG_HOOK" "$CS_FILE" 2>"$TEST_DIR/cs.err"
+cs_check "hook: a subject naming our label is kept" "$(head -1 "$CS_FILE")" "fix O1 gate"
+cs_check "hook: no notice when nothing was rewritten" "$(cat "$TEST_DIR/cs.err")" ""
+printf 'use o1 now\n\nbody\n\nSigned-off-by: a <a@b.c>\n' > "$CS_FILE"
+"$COMMIT_MSG_HOOK" "$CS_FILE" 2>"$TEST_DIR/cs.err"
+cs_check "hook: a subject naming the model is rewritten" "$(head -1 "$CS_FILE" | grep -c 'o1')" 0
+cs_check "hook: a rewritten subject is announced as the deliberate scrub" \
+  "$(grep -c 'brand scrub' "$TEST_DIR/cs.err")" 1
 
 # 9. Summary
 # ------------------------------------------------------------------------------
