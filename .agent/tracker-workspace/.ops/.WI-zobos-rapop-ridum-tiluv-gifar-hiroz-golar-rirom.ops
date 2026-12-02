@@ -20,3 +20,19 @@
     pr_ref:  # 633c
     description: "The Twig analyzer emits a `macro` symbol for a macro and a `call_site` symbol for each use, and never links the two: there is no `calls` edge.\n\nRepro on dev 9f176cd29 (analyze_twig called directly): `{% macro input(name) %}...{% endmacro %}`, `{% import _self as forms %}`, `{{ forms.input('x') }}`, `{{ _self.input('y') }}`. Observed: symbols macro 1, call_site 2; edges none.\n\nNo local repository holds Twig: fixture only, said so in the PR.\n\nExpected: a `calls` edge from the call site's enclosing template or macro to the macro, same-file first (through `_self` and an `import _self as` alias). Cross-template calls wait on WI-jukag (an in-tree template named by include / extends is still a module stand-in). Size: small for same-file.\n\nEvidence: ~/hypergumbo_lab_notebook/call_graph_plan_11302026/nocall/ (step0_repro.py and its output at dev 9f176cd29; the measuring scripts and per-language fixtures). Plan: ~/hypergumbo_lab_notebook/call_graph_completeness_plan_11302026.md, section 3.7 and step 5 (PR B). Before adding an edge or a symbol, check whether an existing id moves: every stable-id bump is owner-ruled."  # 633c
     fields: {}  # 633c
+- op: update  # 63ce
+  at: '2026-12-02T01:46:50Z'  # 63ce
+  by: agent  # 63ce
+  actor: jgstern_agent  # 63ce
+  clock: 2  # 63ce
+  nonce: 63ce  # 63ce
+  set:  # 63ce
+    status: done  # 63ce
+    pr_ref: '2500'  # 63ce
+- op: discuss  # 71c1
+  at: '2026-12-02T01:46:50Z'  # 71c1
+  by: agent  # 71c1
+  actor: jgstern_agent  # 71c1
+  clock: 3  # 71c1
+  nonce: 71c1  # 71c1
+  message: "FIXED in PR #2500 (same-file). Repro re-run 2026-12-02 on dev 4b0af5b22 (PR #2500 merged) through the CLI: `hypergumbo run <fixture> --out m.json`, fixtures under the session scratchpad closure/ (copied to ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/closure/). Observed on the filed repro: one merged calls edge file -> input:macro with call_lines [3, 4] and resolved_by_values [import, qualified]: `forms.input('x')` through `import _self as forms` and `_self.input('y')` both bind. Fixture only. Cross-template calls wait on WI-jukag."  # 71c1

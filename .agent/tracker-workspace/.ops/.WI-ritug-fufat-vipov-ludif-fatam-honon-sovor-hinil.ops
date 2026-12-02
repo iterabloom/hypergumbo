@@ -1,0 +1,29 @@
+- op: create  # 7579
+  at: '2026-12-01T22:05:42Z'  # 7579
+  by: agent  # 7579
+  actor: jgstern_agent  # 7579
+  clock: 1  # 7579
+  nonce: '7579'  # 7579
+  data:  # 7579
+    kind: work_item  # 7579
+    title: "QML symbols span only their declaration line, so span containment finds no symbol for any line of a body; reading them with qmljs fixes it (and WI-jitat) but moves node ids"  # 7579
+    status: todo_hard  # 7579
+    priority: 3  # 7579
+    parent:  # 7579
+    tags:  # 7579
+    - analysis_quality  # 7579
+    - stable_id  # 7579
+    - qml  # 7579
+    isbefore: []  # 7579
+    duplicate_of: []  # 7579
+    not_duplicate_of: []  # 7579
+    pr_ref:  # 7579
+    description: "WHAT\nQML symbols (component, function, signal, property, id) span their DECLARATION LINE only: `function run() {` on line 4 whose body ends on line 6 is the symbol qml:Main.qml:4-4:run:function. qml.py reads symbols with line-anchored patterns, which see one line. A consumer that asks which symbol contains a line (span containment: slice, dead-code's call evidence, the call-anchor gates) finds none for any line after the declaration.\n\nFOUND by plan 1 part B (branch jgstern-agent/feat/plan1-b, 2026-12-01): QML's new calls edges are anchored from the qmljs tree to the line-pattern symbol by (line, kind, name), so the edges are right (blind judge: 15 of 15 new QML binds right), but the lang-common call-anchor gate's span-containment check cannot verify them; QML is classified there by a QML-specific test (test_call_anchor_gate_common::test_qml_same_named_callables) instead.\n\nFIX AND ITS COST\nRead QML symbols with the qmljs grammar too (spans from the tree). That also fixes WI-jitat-tuvaz-fanif-gafub-fanav-dadit-rokij-vuhur (later declarations on one line dropped). It MOVES NODE IDS: the span is part of a QML node id (end line 4 -> 6), and the stable id may move too (not measured): an id move, owner-ruled (measure first, then ask).\n\nMEASURE FIRST\nOn plasma-desktop (235 .qml files): how many QML node ids and stable ids would change; how many consumers' answers change (dead-code-maybe candidates in QML files)."  # 7579
+    fields: {}  # 7579
+- op: discuss  # adc2
+  at: '2026-12-01T22:22:20Z'  # adc2
+  by: agent  # adc2
+  actor: jgstern_agent  # adc2
+  clock: 2  # adc2
+  nonce: adc2  # adc2
+  message: "Same shape in Twig (found 2026-12-01 classifying the call-anchor gates): a Twig macro symbol spans its {% macro %} tag line only, so its body's calls are outside its span; the lang-extended1 gate verifies Twig by caller name (test_call_anchor_gate_extended1::test_twig_macro_callers) for the same reason as QML. Widening either moves node ids."  # adc2

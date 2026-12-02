@@ -27,3 +27,10 @@
   clock: 2  # 2d13
   nonce: 2d13  # 2d13
   message: "An instance from PR #2476: adding 678 nodes to vault `ui` (454 component stand-ins, 224 file nodes) raised the entry cap node_count // 100 from 254 to 260, which admitted 6 more script-module seeds and removed one dead-code candidate (`keyForAttribute` in app/serializers/ssh.js, an Ember Data hook: the new answer is right, for a reason unrelated to the change). A dead-code answer that depends on how many stand-ins the map holds."  # 2d13
+- op: discuss  # 846c
+  at: '2026-12-02T01:47:35Z'  # 846c
+  by: agent  # 846c
+  actor: jgstern_agent  # 846c
+  clock: 3  # 846c
+  nonce: 846c  # 846c
+  message: "Another instance, from PR #2500 (call-graph plan 1 part B, merged 2026-12-02), measured for its bar 6 with dead-code-maybe --input on the saved maps. sherpa-onnx/dart-api-examples: candidates 0 -> 30. The map's entrypoints list holds 50 entries (after: 30 main_function, 20 shell_script; before: 20 main_function, 30 shell_script); the tree has 60 Dart `main` functions, one per bin/ program. The 30 candidates are exactly the 30 mains outside the capped list (0 of the 30 candidates are in it); 15 sampled, all false (each the entry of a bin/ program). Before the PR the same mains were outside the list too but withheld for lack of Dart call evidence (56 withheld, 0 candidates); the new call edges lift the withholding and the cap shows. Which mains make the list is decided by the rank order among equals, so the 30 are an artefact of the cap, not of the code. Data: ~/hypergumbo_lab_notebook/call_graph_plan1_12012026/prb/deadcode/ (summary.txt, sample15.json). The other two Dart trees fell (sherpa-onnx/flutter 210 -> 180, dart-lang/pub 1,017 -> 707); none of their candidates were judged."  # 846c
