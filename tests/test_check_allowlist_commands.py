@@ -16,6 +16,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -390,16 +391,35 @@ def test_every_tool_the_core_probes_for_has_a_stand_in():
 
 
 def test_verify_claims_counts_as_run_on_its_verdict_codes_not_on_bad_input():
-    """A verify-claims variant that exits 4 (an inconclusive claim) reached an
-    answer; one that exits 2 stopped on bad input before checking anything.
-    Caveated (3) and violated (1) runs were never counted here and still are
-    not. The table is read as strings because the runner reports
+    """A verify-claims variant that exits 1 (a violated claim) or 4 (an
+    inconclusive one) reached an answer; one that exits 2 stopped on bad input
+    before checking anything. The trace's fixture is a Flask view that hands a
+    request argument to a shell: once Flask requests are taint sources the run
+    exits 1, and a gate that did not count it reported the variant NOT CHECKED
+    and failed the scheduled run. A caveated (3) run was never counted here
+    and still is not. The table is read as strings because the runner reports
     ``HG_TRACE_RC`` as text."""
     from hypergumbo_core.verify_claims import (
         EXIT_BAD_INPUT, EXIT_CONFIRMED, EXIT_CONFIRMED_WITH_CAVEATS,
-        EXIT_INCONCLUSIVE,
+        EXIT_INCONCLUSIVE, EXIT_VIOLATED,
     )
     assert gate.EXPECTED_RC["verify-claims"] == (
-        str(EXIT_CONFIRMED), str(EXIT_INCONCLUSIVE))
+        str(EXIT_CONFIRMED), str(EXIT_VIOLATED), str(EXIT_INCONCLUSIVE))
     assert str(EXIT_BAD_INPUT) not in gate.EXPECTED_RC["verify-claims"]
     assert str(EXIT_CONFIRMED_WITH_CAVEATS) not in gate.EXPECTED_RC["verify-claims"]
+
+
+def test_verify_claims_on_the_traces_own_fixture_exits_with_a_counted_code(tmp_path):
+    """The trace runs only in the scheduled pipeline, so a change to what
+    verify-claims concludes about the trace's fixture is first seen there, as
+    a variant NOT CHECKED. This runs the variant's own command on the same
+    fixture and holds its exit code to the table the trace reads."""
+    fixture, _ = gate._make_fixtures(tmp_path)
+    claims = REPO_ROOT / "docs" / "example-claims" / "generic-taint-claims.yaml"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HYPERGUMBO_")}
+    env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
+    done = subprocess.run(
+        [sys.executable, "-m", "hypergumbo_core", "verify-claims", "--claims", str(claims), "."],
+        cwd=fixture, env=env, capture_output=True, text=True)
+    assert str(done.returncode) in gate.EXPECTED_RC["verify-claims"], (
+        done.returncode, done.stdout[-2000:], done.stderr[-2000:])
