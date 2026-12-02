@@ -22,7 +22,9 @@ respecting exclude patterns. Also provides:
   a map-scoped ``FileIndex.from_paths`` for the ``--input`` / warm-map case
   (INV-jumim), so ``find_files`` then yields only the map's files. With no
   index installed, ``find_files`` falls back to ``rglob`` per pattern. The two
-  paths return the same files for any pattern: the index matches a pattern
+  paths return the same files for any pattern, in the same (sorted) order --
+  the fallback sorts, so a direct analyzer call reads files in one order on
+  every machine (WI-kavod): the index matches a pattern
   with a directory segment (``requirements/*.txt``) against the path, not the
   bare name, and both match a pure ``*.ext`` pattern case-insensitively
   (INV-kalaj).
@@ -3126,7 +3128,13 @@ def find_files(
     walked: set[Path] = set()
     for pattern in patterns:
         ext = _pure_extension(pattern)
-        candidates = (
+        # SORTED, as the index yields each pattern's files (WI-kavod): rglob
+        # lists a directory in the filesystem's own order, which differs
+        # between machines, so a result that keeps the first of two files
+        # (a tie, a registry filled in read order) passed here and failed in
+        # CI. Sorting walks the whole tree before the first yield; this path
+        # runs only when no index is installed (a direct analyzer call).
+        candidates = sorted(
             repo_root.rglob(pattern)
             if ext is None
             # Same case-insensitive suffix rule as the index (INV-kalaj).
