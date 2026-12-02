@@ -198,15 +198,34 @@ def shell_text(data: bytes) -> bytes:
     return data[:start] + data[start:].translate(_BLANK_BUT_NEWLINES)
 
 
+#: The shell's reserved words (POSIX 2.4, plus bash's ``select``/``function``
+#: and the ``[[``-free compound openers). In command position the shell reads
+#: them as syntax, so no program of these names runs there unquoted. A
+#: ``command_name`` holding one is tree-sitter-bash's recovery of a compound
+#: command it did not parse: ``for arg do ... done`` (the POSIX loop over
+#: ``"$@"`` with no ``in`` list, in every Gradle wrapper) and a ``while``
+#: whose condition spans lines gave spring-petclinic's ``mvnw``/``gradlew``
+#: ``do``, ``done`` and ``while`` as launched programs.
+SHELL_RESERVED_WORDS: frozenset[str] = frozenset({
+    "if", "then", "else", "elif", "fi", "do", "done", "case", "esac",
+    "while", "until", "for", "in", "select", "function", "!", "{", "}",
+})
+
+
 def _plausible_command_name(name: str) -> bool:
-    """A launched program's name is non-empty and printable (WI-fisoh).
+    """A launched program's name is printable and not shell syntax (WI-fisoh).
 
     The second line of defence behind :func:`shell_text`: whatever the parse
     hands over, a primitive named ``''`` or ``'\\x1e\\x0ez4'`` is not a program
     anyone can act on, and an empty name matches anything on short-name
-    lookup.
+    lookup. Nor is a reserved word (:data:`SHELL_RESERVED_WORDS`), which a
+    parse recovers as a ``command_name`` only when it misread the compound
+    command around it.
     """
-    return bool(name) and name.isprintable() and not any(c.isspace() for c in name)
+    return (
+        bool(name) and name.isprintable() and not any(c.isspace() for c in name)
+        and name not in SHELL_RESERVED_WORDS
+    )
 
 
 def find_bash_files(root: Path) -> list[Path]:
