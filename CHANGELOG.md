@@ -84,6 +84,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **PHP**: Slim error-handler subclasses, Laravel queued jobs, PHPUnit tests.
 - **Also**: Yesod, Lapis, Shiny, Plumber and Saturn applications are hosted-application entries; C# and Rust tests and WGSL shaders are detected.
 
+#### Secret and input claims (`verify-claims`)
+
+- **Request data is followed in Flask views, Django function views and `http.server` handlers**: a request value that reaches a subprocess or a file write reads `violated` instead of `inconclusive`. Flask's `request` accessors are rows of the community web overlay; a Django view's `request` parameter and an `http.server` handler's `self` are seeded by the route's framework. Django class-based views, Flask URL variables, FastAPI, aiohttp, Tornado and Starlette are not seeded.
+
 #### Template links
 
 - **Blade `@include` directives link templates, and `<x-component>` tags link their components.**
