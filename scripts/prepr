@@ -1,0 +1,209 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# prepr: the pre-PR run. Every PR is expected to pass it before auto-pr.
+#
+# Usage: scripts/prepr <log-dir> "<words>" [quick test files...]
+#
+#   <log-dir>   where each step's log goes; the summary is <log-dir>/prepr.txt
+#   <words>     names the branch in the commit subjects it makes
+#               ("docs: regenerate ARCHITECTURE.md for the <words> branch",
+#                "ci: test manifest for the <words> PR")
+#   quick files the tests you changed or wrote, run first, in seconds
+#
+# THE VERDICT is the last line of prepr.txt: DONE (every step passed, exit 0),
+# STOP: <step> (a step that later steps depend on went red; the run ended
+# there, exit 1), or FAILED: <n> step(s) (a step went red that nothing after
+# it depends on; the run went on, exit 1). Read prepr.txt before stopping a run
+# by hand: its finished steps need not be repeated.
+#
+# Steps, in order:
+#   1. line citations (scripts/repin-line-citations --check)          STOP
+#   2. quick tests: the files given, the docs prose gates and, when a
+#      packages/*/src file changed since the merge-base with origin/dev,
+#      every call-anchor gate and the allowlist-commands live tree     STOP
+#   3. a self-selected smart-test run                                  STOP
+#   4. docs/ARCHITECTURE.md, regenerated and committed when needed
+#   5. check-claims-coverage                                           STOP
+#   6. check-self-claims                     (PREPR_SELF_CLAIMS=1)     STOP
+#   7. check-io-allowlist
+#   8. the test manifest, generated and committed                      STOP
+#   9. the final checks                      (PREPR_FINAL=1)           STOP
+#  10. each package alone, CI's conditions   (PREPR_PER_PACKAGE=1)
+# A red test step stops 15 s after its first failure (smart-test's grace),
+# not at once.
+#
+# THE FINAL CHECKS (step 9) replace `smart-test --full` before a large PR:
+# `check-package-coverage --serial` runs every package's tests, each package
+# alone and with its coverage, and `smart-test tests/ packages/hypergumbo/tests`
+# runs the test files that check does not. Together they run every test file
+# --full runs. What they do not test is interference between test files of
+# different packages in one process: run `smart-test --full` as well only
+# when the change touches state shared across packages (a registry, a shared
+# fixture, a conftest). Turn step 9 on for a PR that removes or moves src
+# code or changes an analyzer: a line covered only through another package's
+# analyzer loses its coverage with no diff, and only a per-package run sees it.
+#
+# Environment:
+#   PREPR_SMART_FLAGS    extra flags for steps 3 and 8 (e.g. --no-narrow)
+#   PREPR_SELF_CLAIMS=1  step 6, for a change aimed at the claims machinery
+#   PREPR_FINAL=1        step 9
+#   PREPR_PER_PACKAGE=1  step 10, for a change to an optional dependency or
+#                        the coverage machinery
+set -u
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  sed -n '3,/^set -u$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+if [ $# -lt 2 ]; then
+  echo "usage: scripts/prepr <log-dir> \"<words>\" [quick test files...]  (--help for more)" >&2
+  exit 2
+fi
+
+# The log directory is the caller's path, resolved before the move to the repository root.
+mkdir -p "$1" && T="$(cd "$1" && pwd)" || exit 1
+WORDS=$2; shift 2; QUICK="$*"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 1
+# A fresh shell lacks the venv, and the `hypergumbo` on PATH may be another copy.
+[ -f .venv/bin/activate ] && source .venv/bin/activate
+FLAGS=${PREPR_SMART_FLAGS:-}
+S=$T/prepr.txt; : > "$S"
+say() { echo "$*" >> "$S"; }
+stop() { say "STOP: $*"; exit 1; }
+restore_manifest() { git checkout -- .ci/affected-tests.txt 2>/dev/null; }
+verdict_of() { grep -aE '✅|❌' "$1" | tail -1 | cut -c1-110; }
+
+say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)"
+
+# 1. Line citations (module_key_axis / signature_axis registries) go stale whenever a cited
+# file moves; that stopped two PRs ten minutes into the self-selected run. The check takes 1 s.
+scripts/repin-line-citations --check > "$T/citations.log" 2>&1; rc=$?
+say "line citations rc=$rc $(grep -c '^off' "$T/citations.log") off"
+[ $rc = 0 ] || stop "stale line citations; run scripts/repin-line-citations and commit (see $T/citations.log)"
+
+# 2. Quick tests. The gates any source change can trip run here when a packages/*/src file
+# changed since the branch left origin/dev: the call-anchor gates (a new `calls` emitter must
+# be classified in its package's gate) and the allowlist-commands live tree (a new method name
+# can widen a command's static reach). About 80 tests, ~8 s here; a red found in step 3 costs a
+# whole self-selected run. With no merge-base to compare against, they run.
+DOCS=$(ls tests/test_readme_prose.py packages/hypergumbo-core/tests/test_readme_prose.py \
+  tests/test_cli_docs_prose_gate.py tests/test_spec*.py packages/hypergumbo-core/tests/test_spec*.py \
+  tests/test_adr*.py 2>/dev/null | tr '\n' ' ')
+GATES=""
+if BASE=$(git merge-base HEAD origin/dev 2>/dev/null); then
+  git diff --name-only "$BASE" HEAD | grep -q '^packages/[^/]*/src/' && WANT_GATES=1 || WANT_GATES=0
+else
+  WANT_GATES=1; say "no merge-base with origin/dev: the source gates run"
+fi
+if [ $WANT_GATES = 1 ]; then
+  GATES="$(ls packages/*/tests/test_call_anchor_gate*.py 2>/dev/null | tr '\n' ' ')"
+  GATES="$GATES tests/test_check_allowlist_commands.py::test_live_tree_passes"
+fi
+scripts/smart-test $QUICK $DOCS $GATES -n 3 --no-cov > "$T/quick.log" 2>&1; rc=$?
+say "quick tests rc=$rc $(verdict_of "$T/quick.log")"
+restore_manifest
+# A red test step stops the run: every later step is redone after the fix anyway, and a red
+# found here would otherwise surface an hour later, at the verdict.
+[ $rc = 0 ] || stop "quick tests; see $T/quick.log"
+
+# 3. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
+# index, so without it the by-statement selector has no record of this branch's functions.
+scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
+say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
+restore_manifest
+[ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
+
+# 4. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
+# within 5 commits of the 30-commit window: auto-pr may rebase the branch onto a newer dev.
+# The regeneration takes 6-9 min.
+scripts/generate-architecture --check > "$T/arch_check.log" 2>&1; rc=$?
+AGE=$(grep -oE 'generated [0-9]+ commit' "$T/arch_check.log" | grep -oE '[0-9]+')
+if [ $rc != 0 ] || [ -z "$AGE" ] || [ "$AGE" -ge 25 ]; then
+  scripts/generate-architecture > "$T/arch.log" 2>&1
+  say "generate-architecture rc=$? (its --check exited $rc; doc age ${AGE:-?}) $(date -u +%H:%M:%SZ)"
+else
+  say "generate-architecture skipped: check passes, doc ${AGE} commit(s) old (regenerates at 25)"
+fi
+if ! git diff --quiet -- docs/ARCHITECTURE.md; then
+  git add docs/ARCHITECTURE.md && git commit -s -q -m "docs: regenerate ARCHITECTURE.md for the $WORDS branch" > "$T/arch_commit.log" 2>&1
+  say "architecture commit rc=$? ($(git diff HEAD~1 --stat -- docs/ARCHITECTURE.md | tail -1))"
+else
+  say "ARCHITECTURE.md unchanged"
+fi
+
+# 5. A red claims gate changes the catalogue, and that changes the manifest: stop here.
+scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
+say "check-claims-coverage rc=$rc"
+[ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
+
+# 6. check-self-claims (8-12 min) is off by default (owner, 2026-11-19): PR CI has no
+# self-claims arm; the full-suite cron runs it three times a day, and a drift there stops
+# merges until a fix names it (scheduled-gate). Step 5 is the cheap guard for the commonest
+# drift, an uncatalogued import, and PR CI runs it too.
+if [ "${PREPR_SELF_CLAIMS:-0}" = 1 ]; then
+  scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
+  say "check-self-claims rc=$rc $(tail -1 "$T/selfclaims.log" | cut -c1-110)"
+  [ $rc = 0 ] || stop "self-claims; see $T/selfclaims.log"
+else
+  say "check-self-claims skipped (off by default; the full-suite cron runs it; PREPR_SELF_CLAIMS=1 runs it here)"
+fi
+
+# 7. The I/O allowlist.
+scripts/check-io-allowlist > "$T/ioallow.log" 2>&1
+say "check-io-allowlist rc=$? $(tail -1 "$T/ioallow.log" | cut -c1-110)"
+
+# 8. The manifest CI selects its tests from, committed.
+scripts/smart-test --manifest $FLAGS > "$T/manifest.log" 2>&1; rc=$?
+say "manifest rc=$rc $(date -u +%H:%M:%SZ) $(grep '^# Mode\|^# Selected\|^# Reason' .ci/affected-tests.txt | tr '\n' ' ' | cut -c1-300)"
+[ $rc = 0 ] || stop "manifest; see $T/manifest.log"
+git add .ci/affected-tests.txt && git commit -s -q -m "ci: test manifest for the $WORDS PR" > "$T/manifest_commit.log" 2>&1; rc=$?
+say "manifest commit rc=$rc $(git log --oneline -1)"
+[ $rc = 0 ] || stop "manifest commit; see $T/manifest_commit.log"
+
+# 9. The final checks (see the header): every package alone, then the test files no package owns.
+if [ "${PREPR_FINAL:-0}" = 1 ]; then
+  scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
+  say "check-package-coverage --serial rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
+  restore_manifest
+  [ $rc = 0 ] || stop "package coverage; see $T/pkgcov.log"
+  scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
+  say "tests/ and packages/hypergumbo/tests rc=$rc $(verdict_of "$T/unowned.log")"
+  restore_manifest
+  [ $rc = 0 ] || stop "tests/ and packages/hypergumbo/tests; see $T/unowned.log"
+else
+  say "final checks skipped (PREPR_FINAL=1 runs them: for a PR that removes or moves src code or changes an analyzer)"
+fi
+
+# 10. EACH PACKAGE ALONE, with only its manifest tests, under CI's conditions: the Python 3.11
+# tracer, and import failures for the optional libraries CI lacks. Off by default (owner,
+# 2026-11-24): in 58 recorded runs it caught nothing the steps above had missed, and took
+# 10-20 minutes. The stand-ins are written per run, never kept in the tree, where a module
+# named numpy would be part of the repository hypergumbo analyses.
+if [ "${PREPR_PER_PACKAGE:-0}" = 1 ]; then
+  STUBS=$T/ci_stubs
+  for lib in numpy torch sentence_transformers; do
+    mkdir -p "$STUBS/$lib"
+    echo "raise ImportError(\"$lib is not installed in CI (stub)\")" > "$STUBS/$lib/__init__.py"
+  done
+  for d in packages/*/tests tests; do
+    files=$(git show HEAD:.ci/affected-tests.txt | grep "^$d/" | tr '\n' ' ')
+    [ -z "$files" ] && { say "$d: no manifest tests"; continue; }
+    log=$T/stub_$(echo "$d" | tr '/' '_').log
+    # COVERAGE_CORE=ctrace: CI is Python 3.11, where coverage measures through sys.settrace;
+    # 3.12 measures another way and hides a test that leaves the tracer changed.
+    COVERAGE_CORE=ctrace PYTHONPATH=$STUBS scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
+    say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
+    restore_manifest
+  done
+else
+  say "each-package-alone stage skipped (off by default; PREPR_PER_PACKAGE=1 runs it)"
+fi
+
+git status --short | grep -v "\.ops" >> "$S"
+# A step that failed must not hide behind an exit 0.
+if grep -q 'rc=[1-9]' "$S"; then
+  say "FAILED: $(grep -c 'rc=[1-9]' "$S") step(s) above did not pass  $(date -u +%H:%M:%SZ)"
+  exit 1
+fi
+say "DONE $(date -u +%H:%M:%SZ)"
