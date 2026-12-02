@@ -100,8 +100,16 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``let x = recv.method()`` chained through the return-type registry, and
      ``let x = function()`` (also ``function().method()``) through the
      declared return type of the one function the name reaches from this
-     file. A binding belongs to the ``fn`` that makes it, first writer in
-     the function wins (INV-zabud).
+     file, put in this file's terms when that function is another file's
+     and the tree declares two types of the name (the declaring file's
+     ``use`` path, or no type when this file means another type of the
+     name: ``_rust_return_type_seen_from``, WI-zosik); and ``let x =
+     Command::new(..).spawn()?`` through the std library-signature rows
+     (``_rust_library_type``, WI-rupah). A binding belongs to the ``fn``
+     that makes it, first writer in the function wins (INV-zabud). A
+     receiver declared as a smart pointer or guard (``Arc<T>``,
+     ``MutexGuard<'_, T>``, ``arc_swap::Guard<T>``) is typed as ``T``
+     (``_RUST_DEREF_SEE_THROUGH``, WI-nutot).
    - Generic trait methods (``into``, ``clone``, ``new``, ``parse``, ...;
      the shared ``SUPPRESSED_METHOD_NAMES`` set) emit no stub when the call
      gives the linker nothing to bind on: an untyped receiver, a library's
@@ -999,7 +1007,8 @@ def _infer_type_from_rust_rhs(
             method_name = node_text(field_recv, source)
             recv_type = var_types.get(recv_name)
             if recv_type:
-                key = f"{recv_type}::{method_name}"
+                # The registry is keyed by bare type name.
+                key = f"{recv_type.rsplit('::', 1)[-1]}::{method_name}"
                 return method_return_type_registry.get(key)
     return None
 
@@ -3908,6 +3917,112 @@ def _rust_use_path_function(
     return hit[0] if hit is not None else None
 
 
+#: ``_rust_type_meaning``'s answer when a file's ``use`` declarations do not
+#: settle what a name means (two bindings, or a ``crate`` / ``self`` /
+#: ``super`` path the layout cannot follow).
+_RUST_MEANING_UNKNOWN = ("?", "")
+
+def _rust_top_level_use_paths(name: str, bindings: "list[tuple[str, str, str, tuple[str, ...]]]") -> set[str]:
+    """The paths the file's top-level ``use`` declarations bind ``name`` to."""
+    return {
+        path for kind, local, path, mods in bindings
+        if kind == _USE_NAME and local == name and not mods
+    }
+
+
+def _rust_type_meaning(
+    file: str,
+    name: str,
+    bindings: "list[tuple[str, str, str, tuple[str, ...]]]",
+    candidates_by_name: "dict[str, list[Symbol]]",
+    crates: "_InTreeCrates | None",
+) -> "tuple[str, str] | None":
+    """What the bare type name ``name`` means at the top level of ``file``.
+
+    ``(module file, item path)`` for a top-level ``use`` whose path the crate
+    layout follows into the tree (``use b::Doc;`` -> ``("b/src/lib.rs",
+    "Doc")``) or a type the file declares (``(file, name)``); ``("", path)``
+    for a ``use`` path that leaves the tree (a library);
+    ``_RUST_MEANING_UNKNOWN`` when the ``use`` declarations do not settle it;
+    ``None`` when the file binds nothing of the name (the prelude, a glob,
+    or no such type)."""
+    paths = _rust_top_level_use_paths(name, bindings)
+    if len(paths) > 1:
+        return _RUST_MEANING_UNKNOWN
+    if paths:
+        path = paths.pop()
+        located = crates.locate(file, path) if crates is not None else None
+        if located is not None:
+            return (located[0], "::".join(located[1]))
+        if path.split("::", 1)[0] in ("crate", "self", "super"):
+            return _RUST_MEANING_UNKNOWN
+        return ("", path)
+    if any(
+        s.path == file and s.kind in _RUST_TYPE_KINDS
+        for s in candidates_by_name.get(name, ())
+    ):
+        return (file, name)
+    return None
+
+
+def _rust_return_type_seen_from(
+    type_name: str,
+    declaring_file: str,
+    caller_file: str,
+    bindings_of: "Callable[[str], list[tuple[str, str, str, tuple[str, ...]]]]",
+    candidates_by_name: "dict[str, list[Symbol]]",
+    crates: "_InTreeCrates | None",
+) -> "str | None":
+    """A declared return type, as the CALLER of the function must read it (WI-zosik).
+
+    ``-> Doc`` is written in the declaring file and means what that file's
+    ``use`` makes ``Doc`` mean; a receiver typed by it is read in the
+    caller's file, by the caller's imports. Two crates that each declare a
+    ``Doc`` then share the answer, and the caller's ``Doc`` wins. So:
+
+    * the bare name is passed on when the tree declares fewer than two
+      types of the name, or the two files mean the same type
+      (``_rust_type_meaning``);
+    * otherwise the declaring file's ``use`` path is passed on when the
+      caller reads that path to the same place (``b::Doc``: an in-tree crate
+      or a library whose head the caller does not rebind, a ``crate::`` path
+      inside one crate); a path the edge pass follows as a written type;
+    * otherwise the bare name when the caller binds no type of that name
+      (nothing for it to be misread as), and ``None`` when it does: two
+      same-named types with nothing to choose between them leave the call
+      without a receiver type.
+    """
+    if declaring_file == caller_file or sum(
+        1 for s in candidates_by_name.get(type_name, ()) if s.kind in _RUST_TYPE_KINDS
+    ) < 2:
+        # One file, or one type of the name in the tree: nothing to misread
+        # it as among the tree's types, and the caller's import table follows
+        # a re-export (``pub use frontiers::Frontiers;``) that the layout
+        # comparison below would count as a different place.
+        return type_name
+    declaring = bindings_of(declaring_file)
+    calling = bindings_of(caller_file)
+    meant = _rust_type_meaning(declaring_file, type_name, declaring, candidates_by_name, crates)
+    here = _rust_type_meaning(caller_file, type_name, calling, candidates_by_name, crates)
+    if meant == _RUST_MEANING_UNKNOWN:
+        return None
+    if meant == here:
+        return type_name
+    paths = _rust_top_level_use_paths(type_name, declaring)
+    if meant is not None and len(paths) == 1:
+        path = paths.pop()
+        head = path.split("::", 1)[0]
+        rebound = any(local == head for _, local, _, mods in calling if not mods)
+        located = crates.locate(caller_file, path) if crates is not None else None
+        reads_alike = (
+            (located[0], "::".join(located[1])) == meant if located is not None
+            else meant[0] == "" and head not in ("crate", "self", "super")
+        )
+        if reads_alike and not rebound:
+            return path
+    return type_name if here is None else None
+
+
 def _rust_free_fn_return_types(
     file_path: str,
     file_functions: "list[Symbol]",
@@ -3915,6 +4030,7 @@ def _rust_free_fn_return_types(
     candidates_by_name: "dict[str, list[Symbol]]",
     crates: "_InTreeCrates | None",
     declared_return_type: "dict[str, str]",
+    bindings_of: "Callable[[str], list[tuple[str, str, str, tuple[str, ...]]]] | None" = None,
 ) -> "Callable[[str], str | None]":
     """What a plain call ``name(..)`` in ``file_path`` returns, by declared type (INV-hupis).
 
@@ -3927,6 +4043,10 @@ def _rust_free_fn_return_types(
     them answer ``None``: an untyped receiver is unresolved, a wrongly typed
     one is a false edge. A tuple-struct constructor, a closure variable or an
     external function has no function symbol and answers ``None`` too.
+
+    A function declared in ANOTHER file returns a type named in that file's
+    scope; ``bindings_of`` (every file's ``use`` bindings) lets the answer be
+    put in the caller's terms (``_rust_return_type_seen_from``, WI-zosik).
 
     ``declared_return_type`` maps a function's symbol id to its return type.
     The analyzer fills it in pass 1 from the return type's home,
@@ -3953,7 +4073,12 @@ def _rust_free_fn_return_types(
             target = everywhere[0] if len(everywhere) == 1 else None
         if target is None:
             return None
-        return declared_return_type.get(target.id)
+        declared = declared_return_type.get(target.id)
+        if declared is None or bindings_of is None:
+            return declared
+        return _rust_return_type_seen_from(
+            declared, target.path, file_path, bindings_of, candidates_by_name, crates,
+        )
 
     return return_type
 
@@ -4091,7 +4216,7 @@ def _rust_unresolved_slots(
                 # because nothing was imported.
                 # Fall back to the path the
                 # source actually wrote.
-                _full = _var_type_paths.get(_rn)
+                _full = _var_type_paths.get(_rn) or _rt
             if _full and "::" in _full:
                 module_hint = _full
                 ext_ref = ExternalRef(
@@ -4758,7 +4883,12 @@ def _extract_edges_from_file(
                                 if value_node.type == "identifier":
                                     recv_name = node_text(value_node, source)
                                     recv_type = _var_types.get(recv_name)
-                                    written = _var_type_paths.get(recv_name)
+                                    # A type carried as a path (another file's return
+                                    # type, ``_rust_return_type_seen_from``) is read
+                                    # like one the source writes.
+                                    written = _var_type_paths.get(recv_name) or (
+                                        recv_type if recv_type and "::" in recv_type else None
+                                    )
                                     look_here = not (written and "::" in written)
                                     receiver_hint = written or recv_type
                                     if not look_here:
@@ -4773,6 +4903,9 @@ def _extract_edges_from_file(
                                         free_fn_return_type,
                                     )
                                     receiver_hint = recv_type
+                                    if recv_type and "::" in recv_type:
+                                        look_here = False
+                                        _follow(recv_type, 1, node)
                             elif recv_type is not None:
                                 receiver_hint = recv_type
                             target = (
@@ -5509,9 +5642,11 @@ class RustAnalyzer(TreeSitterAnalyzer):
         method_return_type_registry = getattr(
             self, "_method_return_type_registry", {},
         )
+        seen_bindings = self._use_bindings or {}
         free_fn_return_type = _rust_free_fn_return_types(
             rel_path, file_syms, import_aliases, kind_index, self.in_tree_crates(),
             self._free_fn_return or {},
+            lambda file: seen_bindings.get(file, []),
         )
         var_types = _extract_var_types_rust(
             tree.root_node, source, method_return_type_registry,
@@ -5523,7 +5658,6 @@ class RustAnalyzer(TreeSitterAnalyzer):
 
         # This file's import table, kept for the run's result (``analyze``),
         # and the wildcards that open a module of this same file.
-        seen_bindings = self._use_bindings or {}
         use_bindings = seen_bindings.get(rel_path) or list(
             _rust_use_bindings(tree.root_node, source),
         )
