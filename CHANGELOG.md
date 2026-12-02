@@ -241,6 +241,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Markdown links sit on their own line.**
 - **SCIP: same-named local functions of one class get separate nodes.**
 - **An analyzer called directly reads files in sorted order**, as a run does, not in the order the filesystem lists them.
+- **Ruby, Go, Kotlin and C# files that declare nothing keep their calls and imports**: an RSpec spec, a Rails script or initializer, a Go file of imports and `var _ = register()`, an import-only Kotlin file, a C# top-level-statements `Program.cs`. Their top-level calls and imports start at the file node, and they count as analysed, not skipped.
 
 ### Development tools and CI
 
