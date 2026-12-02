@@ -262,7 +262,10 @@ class TestLoadCatalog:
         # Hibernate, SLF4J / Log4j / Logback. First-party Java code that
         # calls into Spring or Netty surfaces in the external_potential
         # bucket instead.
-        catalog = load_catalog("java")
+        # Community overlays (Spring Data, servlet) ship ALONGSIDE as disclosed
+        # rows hypergumbo does not vouch for; the rule is on the catalogue
+        # itself, as for python (ADR-0047 ruling 1).
+        catalog = load_catalog("java", include_defaults=False)
         for p in catalog.primitives:
             assert (
                 p.module.startswith("java.")
@@ -328,7 +331,7 @@ class TestLoadCatalog:
         # parent catalog). Excluded: ktor (`io.ktor.*`), kotlin-logging
         # (`mu.KLogger`, `io.github.oshai.kotlinlogging.*`), Android SDK
         # (`android.*`), Exposed ORM (`org.jetbrains.exposed.*`).
-        catalog = load_catalog("kotlin")
+        catalog = load_catalog("kotlin", include_defaults=False)
         for p in catalog.primitives:
             assert (
                 p.module.startswith("kotlin")
@@ -346,7 +349,7 @@ class TestLoadCatalog:
         # `javax.*` / `jakarta.*` from the Java catalog). Everything else
         # is third-party and out: akka.*, org.apache.pekko.*, org.http4s.*,
         # play.api.*, sttp.*, fs2.*, cats.*, zio.*.
-        catalog = load_catalog("scala")
+        catalog = load_catalog("scala", include_defaults=False)
         for p in catalog.primitives:
             assert (
                 p.module.startswith("scala")
