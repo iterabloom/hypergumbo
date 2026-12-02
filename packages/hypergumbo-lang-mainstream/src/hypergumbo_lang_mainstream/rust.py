@@ -962,7 +962,9 @@ def _extract_qualified_var_type_paths(
                 not paths.bound_here(var_name)
                 and _rust_strip_projections(value_node, source).type == "call_expression"
             ):
-                library = _rust_library_type(value_node, source, use_aliases or {}, paths)
+                library = _rust_library_type(
+                    value_node, source, _aliases_at(use_aliases or {}, node), paths,
+                )
                 if library:
                     paths[var_name] = library
     return paths
@@ -3412,15 +3414,75 @@ def _extract_use_aliases(
     ``io_primitives`` row -- silently, because the file still parses and the
     call edge is still emitted (INV-zuvib).
 
+    Only a ``use`` at module scope is read: one in a block binds its names in
+    that block alone (:func:`_rust_scoped_use_aliases`).
+
     Returns a dict mapping local alias -> full import path.
     """
     aliases: dict[str, str] = {}
     for node in iter_tree(tree.root_node):
-        if node.type != "use_declaration":
+        if node.type != "use_declaration" or _rust_in_block(node):
             continue
         for child in node.named_children:
             _use_tree_bindings(child, "", source, aliases)
     return aliases
+
+
+def _rust_in_block(node: "tree_sitter.Node") -> bool:
+    """Whether ``node`` sits in a block (a function body, a nested block)
+    rather than at the scope of a module."""
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "block":
+            return True
+        if parent.type == "mod_item":
+            return False
+        parent = parent.parent
+    return False
+
+
+def _rust_scoped_use_aliases(
+    tree: "tree_sitter.Tree", source: bytes, module_aliases: dict[str, str],
+) -> ScopedVarTypes:
+    """The ``use`` aliases each node sees: the module's, and those of every
+    block around it, the innermost winning.
+
+    A ``use`` declared in a block is an item of that block: its names are bound
+    in the block and nowhere else, so two functions that each write ``use
+    a::X as S;`` and ``use b::Y as S;`` mean two different things by ``S``. One
+    table per file made the later declaration in the file name both (ripgrep's
+    ``flags/defs.rs``). The table is a :class:`ScopedVarTypes`, whose bindings
+    close with their scope: a block that declares a ``use`` opens one, and
+    :meth:`ScopedVarTypes.at` answers for a node after the walk. The module's
+    aliases are bound outside every scope, so their order in the file does not
+    matter, as it does not in Rust. A block sees the ``use`` items its
+    enclosing blocks declare before it in the file; one declared after a
+    nested block is not seen inside that nested block.
+    """
+    aliases = ScopedVarTypes(remember=True)
+    for name, path in module_aliases.items():
+        aliases.bind_outer(name, path)
+    for node in iter_tree(tree.root_node):
+        aliases.close_scopes_before(node)
+        if node.type == "block" and any(
+            child.type == "use_declaration" for child in node.named_children
+        ):
+            aliases.open_scope(node)
+        elif node.type == "use_declaration" and _rust_in_block(node):
+            names: dict[str, str] = {}
+            for child in node.named_children:
+                _use_tree_bindings(child, "", source, names)
+            for name, path in names.items():
+                aliases[name] = path
+    return aliases
+
+
+def _aliases_at(
+    aliases: "dict[str, str]", node: "tree_sitter.Node",
+) -> "dict[str, str]":
+    """The aliases ``node`` sees: a :class:`ScopedVarTypes` answers per node,
+    a plain dict is one table for the whole file."""
+    return aliases.at(node) if isinstance(aliases, ScopedVarTypes) else aliases
 
 
 #: What a binding of ``_rust_use_bindings`` is: a name a ``use`` binds, a
@@ -3440,9 +3502,12 @@ def _rust_use_bindings(
     x { }`` blocks around the declaration, outermost first: ``super`` leaves
     them first (``_InTreeCrates.locate``). ``mod m;`` binds ``m`` to the
     child module's file, written ``self::m``. ``extern crate`` is not read.
+    A ``use`` in a block is not a binding of the file: it holds in its block
+    only (:func:`_rust_scoped_use_aliases`), and this table has one meaning
+    per name.
     """
     for node in iter_tree(root):
-        if node.type == "use_declaration":
+        if node.type == "use_declaration" and not _rust_in_block(node):
             names: dict[str, str] = {}
             wildcards: list[str] = []
             for child in node.named_children:
@@ -4820,6 +4885,7 @@ def _extract_edges_from_file(
 
         # Detect function calls
         elif node.type == "call_expression":
+            _use_aliases = _aliases_at(use_aliases, node)
             if var_types is not None:
                 _var_types = var_types.at(node)
             if var_type_paths is not None:
@@ -5137,7 +5203,7 @@ def _extract_edges_from_file(
                             module_hint, unresolved_name, ext_ref, has_explicit_binding = (
                                 _rust_unresolved_slots(
                                     inner, source, full_scoped_name, callee_name, is_method_call,
-                                    use_aliases, _var_types, _var_type_paths, field_receiver_type,
+                                    _use_aliases, _var_types, _var_type_paths, field_receiver_type,
                                     analyzer, free_fn_return_type,
                                 )
                             )
@@ -5184,12 +5250,12 @@ def _extract_edges_from_file(
                                     # to a file of the tree, whatever the path spells.
                                     qualifier is not None and (
                                         _bound_in_tree
-                                        or not _rust_type_is_external(qualifier, use_aliases, crates)
+                                        or not _rust_type_is_external(qualifier, _use_aliases, crates)
                                     )
                                 )
                                 or (
                                     receiver_hint is not None
-                                    and not _rust_type_is_external(receiver_hint, use_aliases, crates)
+                                    and not _rust_type_is_external(receiver_hint, _use_aliases, crates)
                                 )
                             ):
                                 edges.append(make_unresolved_edge(
@@ -5224,7 +5290,7 @@ def _extract_edges_from_file(
             )
             value_target = _rust_value_target(
                 node, source, _caller_path, local_symbols, _free_fns_by_qname,
-                use_aliases, kind_index or {},
+                _aliases_at(use_aliases, node), kind_index or {},
                 analyzer.in_tree_crates() if analyzer is not None else None,
             )
             if value_target is not None and value_target[0].id != current_function.id:
@@ -5791,8 +5857,11 @@ class RustAnalyzer(TreeSitterAnalyzer):
             tree.root_node, source, method_return_type_registry,
             free_fn_return_type,
         )
+        # A ``use`` in a block holds in that block only: the edge walk reads
+        # the aliases a node sees, not one table for the file.
+        scoped_aliases = _rust_scoped_use_aliases(tree, source, import_aliases)
         var_type_paths = _extract_qualified_var_type_paths(
-            tree.root_node, source, import_aliases,
+            tree.root_node, source, scoped_aliases,
         )
 
         # This file's import table, kept for the run's result (``analyze``),
@@ -5810,7 +5879,7 @@ class RustAnalyzer(TreeSitterAnalyzer):
         return _extract_edges_from_file(
             tree, source, rel_path,
             local_symbols, global_symbols,
-            run.execution_id, resolver, import_aliases,
+            run.execution_id, resolver, scoped_aliases,
             methods_by_short_name=global_methods,
             span_index=span_idx,
             field_type_registry=self._field_type_registry,

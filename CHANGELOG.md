@@ -244,6 +244,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A call through a name bound to a function reaches the function**: a JavaScript or TypeScript `const h = target; h()` at module or function scope, and a Python function-local name bound once (`h = target; h()`).
 - **Go: an attribute read inside a function that shares its name with a method in the same file is attributed to the function**, not the file.
 - **Python method-call recovery no longer guesses a class the caller constructs when the code says what the receiver holds**: a builtin value (a literal, an f-string, a list, dict or set local, a module constant) or the result of a call that cannot return that class. On polars 27 wrong binds go and none are added; on hypergumbo's own tree 6.
+- **A Rust `use` inside a function holds in that function only**: two functions that each write `use ... as Separator` for different types no longer share whichever the file declares last, so each call names the type its own function imported (ripgrep's `flags/defs.rs`). The per-file import table the linkers read keeps the module-level `use` items only.
 - **A shell reserved word is never a launched program**: `for arg do … done` and a `while` whose condition spans lines no longer list `do`, `done` or `while` as `command_launch` in `io-boundaries` (spring-petclinic's `mvnw` and `gradlew`).
 
 #### Symbols and files read
