@@ -117,7 +117,7 @@ from ..type_visibility import without_type_arguments
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, stated_module_of,
 )
-from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
+from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed, stated_as_consumed
 
 if TYPE_CHECKING:
     from ..ir import Symbol
@@ -433,7 +433,10 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     for e in ctx.edges:
         if e.edge_type in _CLASS_HINT_EDGE_TYPES and e.dst in class_ids:
             class_hints[e.src].append(e)
-        if e.edge_type == "calls" and e.dst.endswith(":unresolved") and e.id not in answered:
+        if (
+            e.edge_type == "calls" and e.dst.endswith(":unresolved")
+            and e.id not in answered and not stated_as_consumed(e)
+        ):
             name = parse_unresolved_name(e.dst)
             if name is not None:
                 unresolved[e.src].append((name, e))

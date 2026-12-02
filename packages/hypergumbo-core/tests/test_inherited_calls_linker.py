@@ -723,6 +723,8 @@ class TestEndToEndInheritedCalls:
             if e.src == caller.id and e.dst == a_init.id
         ]
         assert len(new_to_init) == 0
+        # ...and it states that the stub is answered (ADR-0057 §14.1).
+        assert result.consumed == [(unresolved.id, a_init.id)]
 
     def test_skips_unresolved_edge_when_enclosing_class_not_in_tree(
         self,
@@ -1982,8 +1984,10 @@ class TestPythonSite3InheritedField:
             symbols=[logger, info, base, sub, caller], edges=edges,
         )
         result = link_inherited_calls(ctx)
-        # No NEW edge minted (the resolved target is already covered).
+        # No NEW edge minted (the resolved target is already covered), and the
+        # stub is stated as answered by it (ADR-0057 §14.1).
         assert result.edges == []
+        assert result.consumed == [(edges[2].id, info.id)]
 
     def test_site3_java_ambiguous_still_permissive(self) -> None:
         # Java is NOT in _SITE1_STRICT_LANGS: two same-name enclosing classes

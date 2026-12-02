@@ -1083,6 +1083,30 @@ def _extract_method_short_name(callee_name: str) -> str:
 # Linker entry point.
 # ---------------------------------------------------------------------------
 
+class _AnsweredPairs(set[tuple[str, str]]):
+    """The (caller, target) pairs a resolved call edge already holds, and the
+    stubs found answered by one.
+
+    A stub this linker resolves to a target its caller already reaches gets
+    no second edge. ADR-0057 §14.1 marks a stub through the edge that names it
+    in ``derived_from``, so the linker states the consumption instead:
+    :meth:`answered` records ``(stub id, target id)`` in ``consumed``, which
+    the linker returns as ``LinkerResult.consumed`` (WI-jimis).
+    """
+
+    def __init__(self, pairs: Iterable[tuple[str, str]] = ()) -> None:
+        super().__init__(pairs)
+        self.consumed: list[tuple[str, str]] = []
+
+    def answered(self, stub: Edge, target_id: str) -> bool:
+        """Whether ``stub``'s caller already reaches ``target_id``; if so, the
+        stub is recorded as consumed."""
+        if (stub.src, target_id) not in self:
+            return False
+        self.consumed.append((stub.id, target_id))
+        return True
+
+
 @register_linker(
     "inherited-calls-linker",
     priority=18,  # Between inheritance (15) and type_hierarchy (60).
@@ -1194,11 +1218,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # Pre-compute existing (src, dst) resolved-calls edges so we don't
     # emit a duplicate when the analyzer already covered the same target
     # directly.
-    existing_call_pairs: set[tuple[str, str]] = {
+    existing_call_pairs = _AnsweredPairs(
         (e.src, e.dst)
         for e in ctx.edges
         if e.edge_type == "calls" and e.is_resolved
-    }
+    )
 
     symbol_by_id: dict[str, Symbol] = {s.id: s for s in ctx.symbols}
 
@@ -1224,17 +1248,17 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # Built only when some file's table names namespaces.
     functions_by_name: dict[str, list[Symbol]] = {}
     members_by_name: dict[str, list[Symbol]] = {}
-    existing_constructions: set[tuple[str, str]] = set()
+    existing_constructions = _AnsweredPairs()
     if any(s.module_kind != MODULES_ARE_FILES for s in ctx.import_scopes.values()):
         for s in ctx.symbols:
             if _is_a_callable_function(s):
                 functions_by_name.setdefault(short_name(s.name), []).append(s)
             elif s.kind == "method" or s.kind in _INVOKED_MEMBER_KINDS:
                 members_by_name.setdefault(short_name(s.name), []).append(s)
-        existing_constructions = {
+        existing_constructions = _AnsweredPairs(
             (e.src, e.dst) for e in ctx.edges
             if e.edge_type == "instantiates" and e.is_resolved
-        }
+        )
 
     def named_declaration_edge(stub: Edge, caller: Symbol, table: ImportScope) -> Edge | None:
         """The stub bound to the declaration its bare name means from the
@@ -1253,7 +1277,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             return None
         target, scoped = answer
         pairs = existing_constructions if constructs else existing_call_pairs
-        if (stub.src, target.id) in pairs:
+        if pairs.answered(stub, target.id):
             return None
         pairs.add((stub.src, target.id))
         return Edge.create(
@@ -1326,7 +1350,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 (functions_in_file, others_in_file), src_lang, ctx.import_scopes,
             )
             for imported in callees:
-                if (edge.src, imported.id) not in existing_call_pairs:
+                if not existing_call_pairs.answered(edge, imported.id):
                     new_edges.append(Edge.create(
                         src=edge.src, dst=imported.id, edge_type="calls",
                         line=edge.line, origin=PASS_ID, origin_run_id=run.execution_id,
@@ -1422,7 +1446,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             existing_call_pairs.add((emitted.src, emitted.dst))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
-    return LinkerResult(symbols=[], edges=new_edges, run=run)
+    return LinkerResult(
+        symbols=[], edges=new_edges, run=run,
+        consumed=existing_call_pairs.consumed + existing_constructions.consumed,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1865,7 +1892,7 @@ def _try_resolve(
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
     inheritance_index: dict[str, list[tuple[str, str]]],
-    existing_call_pairs: set[tuple[str, str]],
+    existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
     scoped_by: str = resolved_by.RECEIVER_TYPE,
     settled_type_ids: list[str] | None = None,
@@ -1995,7 +2022,7 @@ def _resolve_site1(
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
     inheritance_index: dict[str, list[tuple[str, str]]],
-    existing_call_pairs: set[tuple[str, str]],
+    existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
@@ -2079,7 +2106,7 @@ def _resolve_site1(
         )
     ):
         return None
-    if (edge.src, resolved_target.id) in existing_call_pairs:
+    if existing_call_pairs.answered(edge, resolved_target.id):
         return None
     return Edge.create(
         src=edge.src, dst=resolved_target.id, edge_type="calls",
@@ -2103,7 +2130,7 @@ def _resolve_site2(
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
     inheritance_index: dict[str, list[tuple[str, str]]],
-    existing_call_pairs: set[tuple[str, str]],
+    existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
     scoped_by: str = resolved_by.RECEIVER_TYPE,
     settled_type_ids: list[str] | None = None,
@@ -2192,7 +2219,7 @@ def _resolve_site2(
         direct = methods_by_class.get(type_class_id)
         if direct is None:
             continue
-        if (edge.src, direct.id) in existing_call_pairs:  # pragma: no cover
+        if existing_call_pairs.answered(edge, direct.id):
             return None
         return declared_on_the_type(direct, type_class_id)
 
@@ -2210,7 +2237,7 @@ def _resolve_site2(
                     class_symbols, method_index,
                 ):
                     continue
-                if (edge.src, via_mro.id) in existing_call_pairs:  # pragma: no cover
+                if existing_call_pairs.answered(edge, via_mro.id):
                     return None
                 return Edge.create(
                     src=edge.src, dst=via_mro.id, edge_type="calls",
@@ -2231,7 +2258,7 @@ def _resolve_site2(
         members = dict(member_index.methods_by_short_name.get(method_short, []))
         for type_class_id in type_class_ids:
             member = members.get(type_class_id)
-            if member is not None and (edge.src, member.id) not in existing_call_pairs:
+            if member is not None and not existing_call_pairs.answered(edge, member.id):
                 return declared_on_the_type(member, type_class_id)
 
     # Step 3: the method is nowhere on the type's chain (an external base's,
@@ -2269,7 +2296,7 @@ def _resolve_site3(
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
     inheritance_index: dict[str, list[tuple[str, str]]],
-    existing_call_pairs: set[tuple[str, str]],
+    existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
 ) -> Edge | None:
     """Site 3: ``field.method()`` where ``field`` is declared on an
@@ -2382,7 +2409,7 @@ def _resolve_site3(
         return None
     # Dedup: the analyzer may already have a resolved calls edge to this target
     # (the Python producer can emit one).
-    if (edge.src, resolved_target.id) in existing_call_pairs:
+    if existing_call_pairs.answered(edge, resolved_target.id):
         return None
     return Edge.create(
         src=edge.src, dst=resolved_target.id, edge_type="calls",
