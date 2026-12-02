@@ -259,12 +259,33 @@ if TYPE_CHECKING:
 
 PASS_ID = make_pass_id("rust")
 
-# Standard library wrapper types that implement Deref to their inner type.
-# When resolving struct field types, these are unwrapped to expose the
-# effective dispatch type (e.g. Box<App> → App, Arc<Client> → Client).
-_RUST_DEREF_WRAPPERS: frozenset[str] = frozenset({
-    "Box", "Arc", "Rc", "Mutex", "RwLock", "RefCell", "Cell",
-    "Pin", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard",
+# Smart pointers and guards whose ``Deref`` target is their one type argument
+# (WI-nutot). A method called on one (``backend: &Guard<Arc<DNSBackend>>``,
+# then ``backend.lookup()``) reaches the inner type by auto-deref: Rust looks
+# for the method on the wrapper first, and these wrappers declare none to find
+# (their API is associated functions, ``Arc::clone(&a)``, ``MutexGuard::map``,
+# precisely so they shadow nothing of the target's). So the receiver's type is
+# the inner one, and the wrapper is never reported as the method's owner.
+# Seen through by bare name, std's and the common crates' alike (parking_lot's
+# and tokio's guards, ``arc_swap::Guard``), and only when the written type has
+# exactly one type argument: ``dashmap``'s ``Ref<'a, K, V>`` derefs to ``V``,
+# not to its first argument, so a wrapper of several type arguments is not
+# read through at all. ``Pin`` and ``Cow`` are not here: they declare methods
+# of their own (``as_mut``, ``to_mut``).
+_RUST_DEREF_SEE_THROUGH: frozenset[str] = frozenset({
+    "Box", "Arc", "Rc", "ManuallyDrop",
+    "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard",
+    "MappedMutexGuard", "MappedRwLockReadGuard", "MappedRwLockWriteGuard",
+    "OwnedMutexGuard", "OwnedRwLockReadGuard", "OwnedRwLockWriteGuard",
+    "Ref", "RefMut", "Guard",
+})
+
+# The wrappers a STRUCT FIELD's type is unwrapped through, for the field-type
+# registry (``_unwrap_deref_type``): the deref wrappers above, plus the
+# interior-mutability cells and ``Pin`` the registry has always read through
+# (e.g. Box<App> → App, Arc<Mutex<Client>> → Client).
+_RUST_DEREF_WRAPPERS: frozenset[str] = _RUST_DEREF_SEE_THROUGH | frozenset({
+    "Mutex", "RwLock", "RefCell", "Cell", "Pin",
 })
 
 # Async spawn functions that schedule a task on an executor.
@@ -495,23 +516,29 @@ _RUST_BUILTIN_RETURN_TYPES = frozenset({
     "()", "Self", "self",
 })
 
-_RUST_UNWRAP_WRAPPERS = ("Result", "Option", "Box", "Rc", "Arc")
+#: Wrappers that project to their FIRST type argument (``Result<T, E>``,
+#: ``Option<T>``), however their path is written (``io::Result<T>``).
+_RUST_UNWRAP_WRAPPERS = ("Result", "Option")
 
 
-def _rust_split_first_top_level_arg(s: str) -> str:
-    """Return the first comma-separated argument of a generic arg list,
-    respecting nested ``<...>`` so ``HashMap<K, V>, E`` yields
-    ``HashMap<K, V>`` and not ``HashMap<K``.
+def _rust_top_level_args(s: str) -> list[str]:
+    """The comma-separated arguments of a generic arg list, respecting nested
+    ``<...>`` so ``HashMap<K, V>, E`` yields ``HashMap<K, V>`` and ``E``, not
+    ``HashMap<K``.
     """
+    args: list[str] = []
     depth = 0
+    start = 0
     for i, c in enumerate(s):
         if c == "<":
             depth += 1
         elif c == ">":
             depth -= 1
         elif c == "," and depth == 0:
-            return s[:i].strip()
-    return s.strip()
+            args.append(s[start:i].strip())
+            start = i + 1
+    args.append(s[start:].strip())
+    return [a for a in args if a]
 
 
 def _extract_rust_return_type_name(signature: str | None) -> str | None:
@@ -524,10 +551,14 @@ def _extract_rust_return_type_name(signature: str | None) -> str | None:
     * leaves opaque returns unregistered — ``impl Trait`` and
       ``dyn Trait`` (no concrete name for ``var_types`` to consume);
     * strips references and lifetimes — ``&'a T`` / ``&mut T`` / ``&T`` → ``T``;
-    * unwraps the ``_RUST_UNWRAP_WRAPPERS`` set
-      (``Result<T,E>`` /``Option<T>`` / ``Box<T>`` / ``Rc<T>`` / ``Arc<T>``)
-      to the first generic argument, recursing once so nested wrappers
-      like ``Box<Result<Client,Error>>`` reduce to ``Client``;
+    * unwraps ``Result<T,E>`` / ``Option<T>`` (``_RUST_UNWRAP_WRAPPERS``)
+      to the first type argument, and a deref wrapper
+      (``_RUST_DEREF_SEE_THROUGH``: ``Box<T>``, ``Arc<T>``,
+      ``MutexGuard<'_, T>``, ``arc_swap::Guard<T>``, ...) of exactly one
+      type argument to that argument, by the wrapper's last path segment
+      (``io::Result<T>``, ``std::sync::Arc<T>``) and lifetimes left out,
+      recursing so nested wrappers like ``Guard<Arc<Client>>`` reduce to
+      ``Client`` (WI-nutot);
     * strips other generics (``Vec<User>`` → ``Vec``, consistent with
       ADR-0006 §Limitations / ``generic_strip_pattern``);
     * strips module paths (``std::sync::Mutex`` → ``Mutex``) because
@@ -564,14 +595,16 @@ def _extract_rust_return_type_name(signature: str | None) -> str | None:
         if not ret_part:
             return None  # pragma: no cover
 
-    for wrapper in _RUST_UNWRAP_WRAPPERS:
-        prefix = wrapper + "<"
-        if ret_part.startswith(prefix) and ret_part.endswith(">"):
-            inner = ret_part[len(prefix):-1].strip()
-            first_arg = _rust_split_first_top_level_arg(inner)
-            return _extract_rust_return_type_name(f"-> {first_arg}")
-
     angle_idx = ret_part.find("<")
+    if angle_idx > 0 and ret_part.endswith(">"):
+        wrapper = ret_part[:angle_idx].strip().rsplit("::", 1)[-1]
+        args = _rust_top_level_args(ret_part[angle_idx + 1:-1])
+        types = [a for a in args if not a.startswith("'")]
+        if wrapper in _RUST_UNWRAP_WRAPPERS and types:
+            return _extract_rust_return_type_name(f"-> {types[0]}")
+        if wrapper in _RUST_DEREF_SEE_THROUGH and len(types) == 1:
+            return _extract_rust_return_type_name(f"-> {types[0]}")
+
     if angle_idx >= 0:
         ret_part = ret_part[:angle_idx]
 
@@ -592,8 +625,9 @@ def _normalize_rust_type_to_bare_name(type_text: str) -> str | None:
     let-binding var_types walker. Mirrors the residue path of
     ``_extract_rust_return_type_name`` (after the arrow-strip and
     wrapper-unwrap steps): strip references and lifetimes, unwrap
-    Result/Option/Box/Rc/Arc, strip non-unwrap generics, strip module
-    paths, filter builtins / opaque types / non-identifiers.
+    Result/Option and the deref wrappers (``Arc``, ``MutexGuard``, ...),
+    strip other generics, strip module paths, filter builtins / opaque
+    types / non-identifiers.
 
     Returns ``None`` when no useful concrete name remains — fail-open per
     ADR-0006's "extra edges are preferable to missing edges, but never
@@ -1831,8 +1865,9 @@ def _unwrap_deref_type(type_node: "tree_sitter.Node", source: bytes) -> str:
                 # Find the type_arguments child and extract the first argument
                 args_node = find_child_by_type(type_node, "type_arguments")
                 if args_node:
+                    # ``MutexGuard<'a, T>``: a lifetime is no type.
                     for child in args_node.children:
-                        if child.is_named:
+                        if child.is_named and child.type != "lifetime":
                             return _unwrap_deref_type(child, source)
             return base_name
         return node_text(type_node, source)  # pragma: no cover — defensive
