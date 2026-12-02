@@ -42,3 +42,18 @@
   clock: 4  # 52fc
   nonce: 52fc  # 52fc
   message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): one more instance of this item's title case: diesel_cli/src/print_schema.rs:597 String::new() bound to PadAdapter::new of the same file (mark same_file, confidence 0.85). Also Some(..) bound to a private enum variant OptionalAggregator::Some, twice."  # 52fc
+- op: update  # e165
+  at: '2026-12-02T08:03:22Z'  # e165
+  by: agent  # e165
+  actor: jgstern_agent  # e165
+  clock: 5  # e165
+  nonce: e165  # e165
+  set:  # e165
+    title: "rust: <X as T>::m() and T::m() with T bounded by an in-tree trait do not reach the trait's T::m"  # e165
+- op: discuss  # 2597
+  at: '2026-12-02T08:03:22Z'  # 2597
+  by: agent  # 2597
+  actor: jgstern_agent  # 2597
+  clock: 6  # 2597
+  nonce: '2597'  # 2597
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: rust: a path call binds by short name against its own text: String::new() reaches a local type's new, <X as T>::m() does not reach T::m. Swept as a nearest open item of INV-hupis-kodap-sitoh-vomon-tukiv-hikik-jufuv-datid (cosine 0.372). Run at dev 4e6dfd869 code by a blind verifier: hypergumbo run on copy of ~/hypergumbo_lab_notebook/hupis_11242026/probe/scoped_new (<W>/rust1); <W>/rust2 (trait Walk with impls for A and B, calls `<Self as Walk>::walk_ast(self)`, `T::walk_ast(t)` with T: Walk, `Walk::walk_ast(a)`); <W>/rust3 (SystemTime::now() with a local fn now, util::helper()); print calls edges Observed: rust1: f -> std::process::Command::new external 0.5, f -> std::path::Path::new external 0.5, no edge to A..new (String::new emits no edge). rust2: A..go -> 'rust:external:0-0:<Self as Walk>..walk_ast:external_symbol' 0.5; gen -> 'rust:external:0-0:T..walk_ast:external_symbol' 0.5; qual -> Walk..walk_ast 0.85 qualified. rust3: SystemTime::now -> std external, not local now Parts: No longer holds: Type::method binding a local type's same-named method by short name (String/Command/Path::new no longer reach A::new; SystemTime::now no longer reaches local now). Still holds: `<X as T>::m(..)` and `T::m(..)` (T a type param bounded by in-tree trait) do not reach the trait's T::m (unresolved stubs); only the bare `Trait::m(..)` form binds. Verifier's note: Ripgrep/diesel instances not re-run (real repos); judged on fixtures only. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s4/ (this item's row and work files)."  # 2597

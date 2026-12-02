@@ -186,3 +186,18 @@
   clock: 20  # ef67
   nonce: ef67  # ef67
   message: "Owner 2026-12-02: run the pilot (6 + 49 + 30 items, repros re-run); tolerance approved: at most 5% of unflagged items done-never-closed at 95% confidence. RUN on dev 4e6dfd869, pre-registered before signals or verdicts (PREREG.md), 9 blind Opus verifiers, each item decided by a run with reach shown. VERDICTS: S1 cluster #2 (6): 6 FIXED. S2 named in a later commit (49): 0 FIXED, 32 PARTLY, 15 NOT_FIXED, 2 CANNOT_TELL. S3 random (30): 0 FIXED, 2 PARTLY, 27 NOT_FIXED, 1 CANNOT_TELL. BAR NOT MET (stated in advance): 0 FIXED in 11 decided unflagged random items, upper bound 23.8%; 59 needed (about 245 random draws). Whole population from S3: 0 of 29, upper bound 9.8%. SIGNALS: none separates fixed from open; every FIXED item came from the cluster of a known broad fix (PR #2493); a_strong (Addresses/Fixes line) gave 0 FIXED of 33, 25 PARTLY. (b) and (c) flag 547 and 384 of 996. READING: the method the data supports is a fix-anchored sweep (after a mechanism-changing PR, verify its cluster), not whole-tracker scoring; the larger cleanup is re-scoping the 34 PARTLY items. Nothing closed or re-scoped: proposals await the owner. Files: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/ (RESULT.md, TABLES.md, ORCHESTRATOR_NOTES.md, verify/b1..b9/verdicts.jsonl)."  # ef67
+- op: update  # e80d
+  at: '2026-12-02T07:45:17Z'  # e80d
+  by: agent  # e80d
+  actor: jgstern_agent  # e80d
+  clock: 21  # e80d
+  nonce: e80d  # e80d
+  set:  # e80d
+    title: "Fix-anchored sweep: after a PR that changes how a mechanism works, verify by repro the open items around it (its cluster and nearest relatives)"  # e80d
+- op: discuss  # c610
+  at: '2026-12-02T07:45:17Z'  # c610
+  by: agent  # c610
+  actor: jgstern_agent  # c610
+  clock: 22  # c610
+  nonce: c610  # c610
+  message: "OWNER RULING 2026-12-02, on 'Method: use the fix-anchored sweep (after a PR that changes how something works, verify the items around it) instead of scoring the whole tracker?': 'yes'. Title was: Triage for open items probably already fixed (done and never closed): score five cheap signals, verify by repro, calibrate precision and a miss bound. Whole-tracker scoring is dropped: in the pilot no signal separated fixed from open (every FIXED item came from the cluster of a known fix, PR #2493), and the miss bar could not be reached without about 245 random draws (signals.py and the tables are kept as the record). Pilot outcome, also ruled by the owner on 2026-12-02: closed WI-dovoz, WI-jafiz, WI-lizis, WI-madab, WI-mugon, WI-rosog; INV-jutog kept open (candidates not carried on unresolved edges, noted there); 33 partly-fixed items re-scoped (new titles on 26, notes on all; tracker sync PR #2512). OPEN, the owner's call: how the sweep is triggered (a step after a mechanism-changing PR merges, or a playbook entry); either touches AGENTS.md or a hook, which are governance files. Related: WI-jumum (nearest resolved relative view) serves the 'nearest relatives' half."  # c610

@@ -20,3 +20,18 @@
     pr_ref:  # 7107
     description: "STATEMENT\nA call that names its callee through a qualifier the caller's file imports or can see (a package path, a namespace, a module) reaches that declaration.\n\nOBSERVED (2026-11-25, the call-resolution fixture, column `qual`, same in both layouts)\nThe qualified call to the imported helper is `unresolved` in four languages although the repository declares exactly the function the qualifier names:\n- csharp   `UtilNs.Util.helper();`\n- groovy   `util.Util.helper()`\n- kotlin   `util.helper()`\n- swift    `Util.helper()`\nNothing false is said (a gap, not a guess). For comparison the same call is right in perl, scala (mark `qualified`), python and typescript (mark `import`), and a guess by file order in cpp, java, javascript and rust (those four are owned by WI-joniz, WI-mugon, WI-lizis, WI-bihug).\nThe four programs were NOT compiled (no toolchain on the machine); the kotlin and groovy call forms are written from knowledge of the languages.\nReproduce: python packages/hypergumbo-lang-mainstream/tests/_call_matrix_fixture.py csharp groovy kotlin swift\nFor the shared resolution pass (step 4): the qualifier is evidence the pass should read before any name lookup (see also WI-kanak)."  # 7107
     fields: {}  # 7107
+- op: update  # 255e
+  at: '2026-12-02T08:03:23Z'  # 255e
+  by: agent  # 255e
+  actor: jgstern_agent  # 255e
+  clock: 2  # 255e
+  nonce: 255e  # 255e
+  set:  # 255e
+    title: "A qualified call to an imported function is unresolved in kotlin and swift"  # 255e
+- op: discuss  # bb59
+  at: '2026-12-02T08:03:23Z'  # bb59
+  by: agent  # bb59
+  actor: jgstern_agent  # bb59
+  clock: 3  # bb59
+  nonce: bb59  # bb59
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: A qualified call to an imported function is unresolved in csharp, groovy, kotlin and swift. Swept as a nearest open item of WI-bobik-ligim-huhoj-bavap-sokiv-vuzim-gazos-dutan (cosine 0.388). Run at dev 4e6dfd869 code by a blind verifier: TMPDIR=s5/tamik/tmp python packages/hypergumbo-lang-mainstream/tests/_call_matrix_fixture.py csharp groovy kotlin swift (output in s5/tamik/matrix.txt) Observed: qual column, both layouts: csharp 'right (0.85) [qualified]', groovy 'right (0.85) [qualified]', kotlin 'unresolved (0.5)', swift 'unresolved (0.5)' Parts: No longer holds: csharp (UtilNs.Util.helper()) and groovy (util.Util.helper()) now bind right via [qualified]. Still holds: kotlin (util.helper()) and swift (Util.helper()) unresolved at 0.5, in both layouts. Verifier's note: The fixture's program text may have changed since filing; the kotlin/swift qual forms were not re-read here. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s5/ (this item's row and work files)."  # bb59

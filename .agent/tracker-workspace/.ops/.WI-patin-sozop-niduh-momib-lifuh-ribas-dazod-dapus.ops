@@ -27,3 +27,18 @@
   clock: 2  # 9d2f
   nonce: 9d2f  # 9d2f
   message: "Batch 5g (ADR-0064): the second phase now reads the unresolved calls of LUA callers only (test_lua_ffi_linker.py::test_another_languages_unresolved_call_is_not_rebound, four caller languages and a Lua control). Re-run on zstd (map ~/hypergumbo_lab_notebook/batch5g_11282026/after3/c_make_zstd.json): 0 edges of origin lua-ffi-linker, where the baseline of the same day had 448 from C, 187 from C++, 30 from Python and 1 from Bash. A blind judge read 10 of the C ones (9 right) and 15 of the C++ ones (4 right): the right C ones are a header-resolution gap, filed as its own item. STILL OPEN under this item's statement: a Lua call is bound with no ffi.cdef / ffi.load evidence, and a name several functions hold goes to the lowest id. The grpc linker's analogous rebinding (NOT CHECKED above) was not looked at."  # 9d2f
+- op: update  # aee9
+  at: '2026-12-02T08:03:23Z'  # aee9
+  by: agent  # aee9
+  actor: jgstern_agent  # aee9
+  clock: 3  # aee9
+  nonce: aee9  # aee9
+  set:  # aee9
+    title: "lua_ffi linker binds a Lua call with no FFI evidence to a same-named C function, and picks one of two such functions"  # aee9
+- op: discuss  # f1be
+  at: '2026-12-02T08:03:23Z'  # f1be
+  by: agent  # f1be
+  actor: jgstern_agent  # f1be
+  clock: 4  # f1be
+  nonce: f1be  # f1be
+  message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the fix-anchored sweep, WI-sagiv). Title was: lua_ffi linker rebinds any language's unresolved call to a same-named C function: 565 edges labelled ffi on a tree with no Lua. Swept as a nearest open item of WI-motop-pitos-kubih-gafam-vifot-ribut-vujot-kadit (cosine 0.399). Run at dev 4e6dfd869 code by a blind verifier: hypergumbo run patin/fx --out patin/out.json (fixture: lib.c defines compute_thing+other_thing; app.py calls compute_thing(); app.lua calls other_thing() with no ffi.cdef/ffi.load/ffi.C); second run with a_lib2.c also defining other_thing Observed: python main -> python:external compute_thing (no lua-ffi-linker edge); 'lua:app.lua:1-3:run:function -> c:lib.c:2-2:other_thing:function calls luajit_ffi_lookup [lua-ffi-linker]'; with two C other_thing: bound to 'c:a_lib2.c:1-1:other_thing' (one candidate, conf 0.5) Parts: FIXED: another language's (Python) unresolved call is no longer rebound by the linker. HOLDS: a Lua call with no ffi.cdef/ffi.load/ffi.C evidence is still bound to a same-named C function (evidence luajit_ffi_lookup), and with two same-named C functions one is picked. Verifier's note: The item's own 2026-11-28 discussion lists the Lua-without-FFI-evidence part as still open; the run confirms it. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/sweep_verify/s3/ (this item's row and work files)."  # f1be
