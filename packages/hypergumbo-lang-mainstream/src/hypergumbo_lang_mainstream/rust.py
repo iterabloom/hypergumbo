@@ -251,6 +251,7 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
 )
 
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
+from hypergumbo_core.library_signatures import load_library_signatures
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -862,6 +863,7 @@ def _qualified_rust_type_path(type_text: str, bare: str) -> str | None:
 
 def _extract_qualified_var_type_paths(
     root_node: "tree_sitter.Node", source: bytes,
+    use_aliases: "dict[str, str] | None" = None,
 ) -> ScopedVarTypes:
     """``var_name -> WRITTEN qualified type path``, per function (INV-linub L3).
 
@@ -876,6 +878,11 @@ def _extract_qualified_var_type_paths(
       1. ``fn dump(f: &mut std::fs::File)``      — parameter annotation
       2. ``let f: std::fs::File = ...``           — binding annotation
       3. ``let s = std::time::Instant::now();``   — scoped construction
+
+    and one where the source writes only the producer: 4. ``let child =
+    Command::new(..).spawn().unwrap();`` -- a library call the
+    library-signature rows type, through the file's ``use_aliases``
+    (``_rust_library_type``, WI-rupah).
 
     Shapes this does NOT cover — a struct-field receiver and a chained
     receiver — lose the type further upstream, in the receiver walk rather
@@ -938,15 +945,26 @@ def _extract_qualified_var_type_paths(
             # is known with no annotation and no `use`. Mirrors the
             # scoped_identifier branch of ``_infer_type_from_rust_rhs`` so the
             # two agree about which node carries the type.
-            if value_node.type != "call_expression":
-                continue
-            func_node = _find_child_by_field(value_node, "function")
-            if func_node is None or func_node.type != "scoped_identifier":
-                continue
-            path_node = _find_child_by_field(func_node, "path")
-            if path_node is None:  # pragma: no cover - grammar invariant
-                continue
-            _record(var_name, node_text(path_node, source))
+            func_node = (
+                _find_child_by_field(value_node, "function")
+                if value_node.type == "call_expression" else None
+            )
+            if func_node is not None and func_node.type == "scoped_identifier":
+                path_node = _find_child_by_field(func_node, "path")
+                if path_node is None:  # pragma: no cover - grammar invariant
+                    continue
+                _record(var_name, node_text(path_node, source))
+            # Shape 4: a library producer's result (WI-rupah). A CALL only:
+            # ``let b = a;`` copies no type here, so a path shape 3 read off a
+            # free function's module (``crate::flags::config::args()``) is not
+            # passed on as if it were a type.
+            if (
+                not paths.bound_here(var_name)
+                and _rust_strip_projections(value_node, source).type == "call_expression"
+            ):
+                library = _rust_library_type(value_node, source, use_aliases or {}, paths)
+                if library:
+                    paths[var_name] = library
     return paths
 
 
@@ -957,6 +975,95 @@ def _extract_qualified_var_type_paths(
 _RUST_RESULT_PROJECTORS = frozenset({
     "unwrap", "expect", "unwrap_or", "unwrap_or_else", "unwrap_or_default",
 })
+
+
+def _rust_strip_projections(
+    value_node: "tree_sitter.Node", source: bytes,
+) -> "tree_sitter.Node":
+    """The expression a ``?``, a ``.unwrap()``-family call or parentheses
+    project (``_RUST_RESULT_PROJECTORS``): ``File::create(p)?`` and
+    ``File::create(p).unwrap()`` are both ``File::create(p)``, as far as which
+    type the value is goes (WI-papar). At most six layers are stepped through."""
+    for _ in range(6):
+        if value_node.type == "parenthesized_expression" or value_node.type == "try_expression":
+            inner = next((c for c in value_node.children if c.is_named), None)
+            if inner is None:
+                return value_node  # pragma: no cover - a try/paren always wraps an expression
+            value_node = inner
+            continue
+        if value_node.type == "call_expression":
+            _fn = _find_child_by_field(value_node, "function")
+            if (
+                _fn is not None
+                and _fn.type == "field_expression"
+                and (_fld := _find_child_by_field(_fn, "field")) is not None
+                and node_text(_fld, source) in _RUST_RESULT_PROJECTORS
+                and (_recv := _find_child_by_field(_fn, "value")) is not None
+            ):
+                value_node = _recv
+                continue
+        break
+    return value_node
+
+
+def _rust_full_type_path(path: str, use_aliases: dict[str, str]) -> str | None:
+    """The full path a type written ``path`` in this file names, on the
+    file's own evidence: a head a ``use`` binds (``Command`` after ``use
+    std::process::Command;``, ``process::Command`` after ``use
+    std::process;``), or a path rooted at ``std`` / ``core`` / ``alloc``.
+    ``None`` for anything else: a bare name no ``use`` binds may be the
+    repository's own type."""
+    head, _, tail = path.lstrip(":").partition("::")
+    if head in use_aliases:
+        return f"{use_aliases[head]}::{tail}" if tail else use_aliases[head]
+    if head in _RUST_ABSOLUTE_PATH_ROOTS and tail:
+        return path.lstrip(":")
+    return None
+
+
+def _rust_library_type(
+    node: "tree_sitter.Node",
+    source: bytes,
+    use_aliases: dict[str, str],
+    var_type_paths: dict[str, str],
+) -> str | None:
+    """The full path of the library type an expression yields, read from the
+    library-signature rows (``library_signatures/rust.yaml``, WI-rupah).
+
+    The rows are keyed by the receiver's FULL path and the method or
+    associated function (``std::process::Command::spawn`` ->
+    ``std::process::Child``), so a call is typed only when its owner is known
+    to be the library's: an associated call whose type the file's ``use``
+    names (``_rust_full_type_path``), a method on a local already typed this
+    way (``var_type_paths``), or a method on such a call, followed down a
+    builder chain (``Command::new(..).stdout(..).spawn()``). ``?`` and the
+    ``.unwrap()`` family are stepped through. ``None`` when any link is not a
+    row: a repository's own ``Command`` matches nothing.
+    """
+    node = _rust_strip_projections(node, source)
+    if node.type == "identifier":
+        return var_type_paths.get(node_text(node, source))
+    if node.type != "call_expression":
+        return None
+    func = _find_child_by_field(node, "function")
+    if func is None:
+        return None  # pragma: no cover - call_expression always has a function field
+    rows = load_library_signatures("rust")
+    if func.type == "scoped_identifier":
+        path_node = _find_child_by_field(func, "path")
+        name_node = _find_child_by_field(func, "name")
+        if path_node is None or name_node is None:
+            return None  # pragma: no cover - `crate::f` / `<T>::f` forms
+        owner = _rust_full_type_path(node_text(path_node, source), use_aliases)
+        return rows.get(f"{owner}::{node_text(name_node, source)}") if owner else None
+    if func.type == "field_expression":
+        recv = _find_child_by_field(func, "value")
+        field = _find_child_by_field(func, "field")
+        if recv is None or field is None:
+            return None  # pragma: no cover - field_expression always has both fields
+        owner = _rust_library_type(recv, source, use_aliases, var_type_paths)
+        return rows.get(f"{owner}::{node_text(field, source)}") if owner else None
+    return None
 
 
 def _infer_type_from_rust_rhs(
@@ -991,25 +1098,7 @@ def _infer_type_from_rust_rhs(
     # helper, because the shape-3 walker in
     # ``_extract_qualified_var_type_paths`` mirrors this function and the two
     # must not disagree about which node carries the type.
-    for _ in range(6):
-        if value_node.type == "parenthesized_expression" or value_node.type == "try_expression":
-            inner = next((c for c in value_node.children if c.is_named), None)
-            if inner is None:
-                return None  # pragma: no cover - a try/paren always wraps an expression
-            value_node = inner
-            continue
-        if value_node.type == "call_expression":
-            _fn = _find_child_by_field(value_node, "function")
-            if (
-                _fn is not None
-                and _fn.type == "field_expression"
-                and (_fld := _find_child_by_field(_fn, "field")) is not None
-                and node_text(_fld, source) in _RUST_RESULT_PROJECTORS
-                and (_recv := _find_child_by_field(_fn, "value")) is not None
-            ):
-                value_node = _recv
-                continue
-        break
+    value_node = _rust_strip_projections(value_node, source)
     if value_node.type == "struct_expression":
         name_node = _find_child_by_field(value_node, "name")
         if name_node is not None:
@@ -4421,6 +4510,10 @@ def _rust_unresolved_slots(
             else (use_aliases.get(_ct) if _ct else None)
             or (_written if _written and "::" in _written
                 else None)
+            # A library producer's result, typed by the library-signature
+            # rows: ``Command::new(..).spawn()?.wait_with_output()`` (WI-rupah).
+            or (_rust_library_type(_cr, source, use_aliases, _var_type_paths)
+                if _cr is not None else None)
         )
         # EXTERNAL types only, as the arm's purpose says. An in-tree type in
         # the slot (``crate::search::SearchWorkerBuilder`` for ripgrep's
@@ -5699,7 +5792,7 @@ class RustAnalyzer(TreeSitterAnalyzer):
             free_fn_return_type,
         )
         var_type_paths = _extract_qualified_var_type_paths(
-            tree.root_node, source,
+            tree.root_node, source, import_aliases,
         )
 
         # This file's import table, kept for the run's result (``analyze``),
