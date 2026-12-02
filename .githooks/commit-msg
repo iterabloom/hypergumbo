@@ -93,8 +93,10 @@ replacement_out="$(bs_pick_phrase "$subject_line")"
 replacement_in="$(bs_slugify "$replacement_out")"
 
 # 0) Scrub the SUBJECT line if it contains a brand (do NOT remove the subject)
-if [[ "$subject_line" =~ $brand_re ]]; then
+subject_rewritten=0
+if bs_matches "$subject_line"; then
   subject_line="$(bs_replace_ci "$replacement_out" "$subject_line")"
+  subject_rewritten=1
 fi
 
 # 1) Remove ONLY body lines containing the brands, and ONLY inside the scan
@@ -119,6 +121,9 @@ fi
 #    silent deletion costs more here than a missed mid-body brand.
 filtered_body=()
 if (( ${#body_lines[@]} > 0 )); then
+  # The report re-sweeps in THIS shell (a substitution is a subshell and
+  # loses the count); it prints one line only when something was removed.
+  bs_report_scrub "$(printf '%s\n' "${body_lines[@]}")" "the commit body"
   swept="$(bs_scrub_body "$(printf '%s\n' "${body_lines[@]}")")"
   if [[ -n "$swept" ]]; then
     while IFS= read -r l; do
@@ -167,7 +172,9 @@ rewrite_trailer_value_smartass() {
 }
 
 out_trailers=()
+trailers_rewritten=0
 for t in "${trailers[@]}"; do
+  t_before="$t"
   if [[ "$t" =~ ^([A-Za-z0-9][A-Za-z0-9-]*:)([[:space:]]*)(.*)$ ]]; then
     key="${BASH_REMATCH[1]}"
     ws="${BASH_REMATCH[2]}"
@@ -188,7 +195,7 @@ for t in "${trailers[@]}"; do
       # key is clean, `case` returns its arm's status, and under `set -e` that
       # is an exit 1 if this block is ever the last command in a function or
       # script. Inert where it sits today; a landmine if it is ever moved.
-      *) if [[ "$key" =~ $brand_re ]]; then key_branded=1; fi ;;
+      *) if bs_matches "$key"; then key_branded=1; fi ;;
     esac
 
     if (( key_branded )); then
@@ -200,13 +207,24 @@ for t in "${trailers[@]}"; do
       # original either way (identity shape is rebuilt; anything else is
       # replaced wholesale), so no separate branch is needed.
       val="$(rewrite_trailer_value_smartass "$val")"
-    elif [[ "$val" =~ $brand_re ]]; then
+    elif bs_matches "$val"; then
       val="$(rewrite_trailer_value_smartass "$val")"
     fi
     t="${key}${ws}${val}"
   fi
+  if [[ "$t" != "$t_before" ]]; then trailers_rewritten=$(( trailers_rewritten + 1 )); fi
   out_trailers+=( "$t" )
 done
+
+# One line per kind of rewrite, so an agent reading the result knows a vendor
+# name was replaced ON PURPOSE (.githooks/brand-scrub.sh) and does not take
+# the replacement phrase for damage or try to "fix" it back.
+if (( subject_rewritten )); then
+  echo "🧽 brand scrub (deliberate): replaced a vendor name in the commit subject" >&2
+fi
+if (( trailers_rewritten > 0 )); then
+  echo "🧽 brand scrub (deliberate): rewrote $trailers_rewritten trailer(s)" >&2
+fi
 
 if (( nocase_was_enabled == 0 )); then
   shopt -u nocasematch

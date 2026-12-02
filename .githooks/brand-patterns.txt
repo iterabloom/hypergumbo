@@ -1,10 +1,12 @@
 # One pattern per line.
 # Blank lines and lines starting with # are ignored.
+# A line starting cs: matches with case (cs:o1 scrubs the model name, not our
+# label O1); every other line matches case-insensitively.
 
 GPT
 o-series
-o1
-o3
+cs:o1
+cs:o3
 Claude
 Gemini
 Gemma

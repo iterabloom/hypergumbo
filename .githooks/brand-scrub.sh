@@ -45,6 +45,12 @@
 # shell state -- `commit-msg` turns it on globally for its own `case` statement,
 # but a forge script has no reason to, and a matcher whose correctness depends
 # on an option someone else set is a matcher that fails silently.
+#
+# ONE EXCEPTION, opt-in per line: a pattern written `cs:<pattern>` matches
+# WITH case. It exists for a short lowercase model name that is also one of
+# this project's uppercase labels: case-insensitive, every commit naming the
+# label lost its subject. `cs:` patterns compile into BS_BRAND_RE_CS and every
+# matcher here tests both sets (bs_matches), so no caller handles two regexes.
 
 # --- internals -------------------------------------------------------------
 # Prefixed `bs_` throughout: this file is SOURCED into scripts that have their
@@ -108,7 +114,7 @@ bs_init() {
 	local phrases="${2:-${HOOK_PHRASES_FILE:-$here/absurd-phrases.txt}}"
 
 	# --- patterns ---
-	local pats=() line p
+	local pats=() pats_cs=() line p cs
 	if [[ -f "$patterns" ]]; then
 		while IFS= read -r line || [[ -n "$line" ]]; do
 			[[ -z "$line" ]] && continue
@@ -116,6 +122,11 @@ bs_init() {
 			line="${line#"${line%%[![:space:]]*}"}"
 			line="${line%"${line##*[![:space:]]}"}"
 			[[ -z "$line" ]] && continue
+			# `cs:` marks ONE pattern case-sensitive (a lowercase model name
+			# that is also an uppercase label of ours); every other line keeps
+			# the case-insensitive default the header calls load-bearing.
+			cs=0
+			if [[ "$line" == cs:* ]]; then cs=1; line="${line#cs:}"; fi
 			if [[ "$line" == re:* ]]; then
 				# Raw regex: the author owns its boundaries.
 				p="${line#re:}"
@@ -126,7 +137,7 @@ bs_init() {
 				p="\\b$(bs_escape_regex_basic "$line")\\b"
 			fi
 			[[ -z "$p" ]] && continue
-			pats+=( "$p" )
+			if (( cs )); then pats_cs+=( "$p" ); else pats+=( "$p" ); fi
 		done < "$patterns"
 	fi
 	if (( ${#pats[@]} == 0 )); then
@@ -139,6 +150,14 @@ bs_init() {
 		if (( first )); then joined="$s"; first=0; else joined="${joined}|${s}"; fi
 	done
 	BS_BRAND_RE="($joined)"
+	BS_BRAND_RE_CS=""
+	if (( ${#pats_cs[@]} > 0 )); then
+		joined="" first=1
+		for s in "${pats_cs[@]}"; do
+			if (( first )); then joined="$s"; first=0; else joined="${joined}|${s}"; fi
+		done
+		BS_BRAND_RE_CS="($joined)"
+	fi
 
 	# --- phrases ---
 	BS_PHRASES=()
@@ -227,11 +246,15 @@ bs_pick_phrase() {
 bs_replace_ci() {
 	local repl="$1" in="$2"
 	if bs_have perl; then
-		REPL="$repl" BRAND_RE="$BS_BRAND_RE" perl -pe 's{$ENV{BRAND_RE}}{$ENV{REPL}}ig' <<<"$in"
+		REPL="$repl" BRAND_RE="$BS_BRAND_RE" BRAND_RE_CS="${BS_BRAND_RE_CS:-}" \
+			perl -pe 's{$ENV{BRAND_RE}}{$ENV{REPL}}ig; s{$ENV{BRAND_RE_CS}}{$ENV{REPL}}g if length $ENV{BRAND_RE_CS}' <<<"$in"
 	elif bs_have python3; then
-		REPL="$repl" BRAND_RE="$BS_BRAND_RE" python3 -c '
+		REPL="$repl" BRAND_RE="$BS_BRAND_RE" BRAND_RE_CS="${BS_BRAND_RE_CS:-}" python3 -c '
 import os, re, sys
-sys.stdout.write(re.sub(os.environ["BRAND_RE"], os.environ["REPL"], sys.stdin.read(), flags=re.I))' <<<"$in"
+out = re.sub(os.environ["BRAND_RE"], os.environ["REPL"], sys.stdin.read(), flags=re.I)
+if os.environ["BRAND_RE_CS"]:
+    out = re.sub(os.environ["BRAND_RE_CS"], os.environ["REPL"], out)
+sys.stdout.write(out)' <<<"$in"
 	else
 		echo "brand-scrub: need perl or python3 for replacement" >&2
 		return 1
@@ -239,13 +262,19 @@ sys.stdout.write(re.sub(os.environ["BRAND_RE"], os.environ["REPL"], sys.stdin.re
 }
 
 # bs_matches <text> — does this text carry a brand? Exit status only.
+# The case-insensitive set is tested with nocasematch on, the `cs:` set with
+# it off; the caller's nocasematch is restored either way (commit-msg keeps it
+# on for its own `case` statement).
 bs_matches() {
-	local restore=0
-	shopt -q nocasematch || restore=1
+	local was=0 rc=1
+	shopt -q nocasematch && was=1
 	shopt -s nocasematch
-	local rc=1
 	[[ "$1" =~ $BS_BRAND_RE ]] && rc=0
-	(( restore )) && shopt -u nocasematch
+	if (( rc != 0 )) && [[ -n "${BS_BRAND_RE_CS:-}" ]]; then
+		shopt -u nocasematch
+		[[ "$1" =~ $BS_BRAND_RE_CS ]] && rc=0
+	fi
+	if (( was )); then shopt -s nocasematch; else shopt -u nocasematch; fi
 	return $rc
 }
 
@@ -267,7 +296,7 @@ bs_scrub_body() {
 	local kept=() n=${#lines[@]} i
 	BS_SCRUBBED_COUNT=0
 	for (( i = 0; i < n; i++ )); do
-		if (( i < window || i >= n - window )) && [[ "${lines[$i]}" =~ $BS_BRAND_RE ]]; then
+		if (( i < window || i >= n - window )) && bs_matches "${lines[$i]}"; then
 			BS_SCRUBBED_COUNT=$(( BS_SCRUBBED_COUNT + 1 ))
 			continue
 		fi
@@ -320,7 +349,7 @@ bs_report_scrub() {
 	local before="$1" what="${2:-text}"
 	bs_scrub_body "$before" >/dev/null
 	if (( ${BS_SCRUBBED_COUNT:-0} > 0 )); then
-		echo "🧽 brand scrub: removed $BS_SCRUBBED_COUNT line(s) from $what" >&2
+		echo "🧽 brand scrub (deliberate): removed $BS_SCRUBBED_COUNT line(s) from $what" >&2
 	fi
 	return 0
 }
