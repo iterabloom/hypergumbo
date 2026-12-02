@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "15ef70af28331caadde35db8c79f2134fb47bdaa",
-  "pipeline": 7272,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7272",
-  "finished_at": "2026-12-02T09:40:50Z",
-  "status": "passed",
+  "commit": "3a8921849396ceaed21f291b5171eea69d5880b7",
+  "pipeline": 7297,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/7297",
+  "finished_at": "2026-12-02T21:21:32Z",
+  "status": "failed",
   "steps": [
     {
       "name": "prepare-git",
@@ -18,7 +18,7 @@
     },
     {
       "name": "test-all-packages",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "self-tree-validation",
@@ -26,7 +26,7 @@
     },
     {
       "name": "self-claims-gate",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "io-allowlist",
@@ -34,18 +34,12 @@
     },
     {
       "name": "allowlist-commands-trace",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "test-agent-infra",
-      "result": "passed"
+      "result": "not_passed"
     }
   ],
-  "coverage": {
-    "percent": 100.0,
-    "statements": 115568,
-    "missing": 0,
-    "uncovered": {},
-    "uncovered_truncated": false
-  }
+  "coverage": null
 }
