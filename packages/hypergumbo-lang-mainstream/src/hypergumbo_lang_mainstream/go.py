@@ -5452,7 +5452,11 @@ def _extract_edges_from_file(
             # INV-fafol: anchor each read to the callable that performs it --
             # or (WI-labik) to the package-level variable whose initializer
             # performs it, as INV-nopoh anchors that initializer's calls.
-            enclosing_symbols=list(local_symbols.values()),
+            # Every declaration BY POSITION (INV-midag), not the name-keyed
+            # table: a method also registers under its short name, so a
+            # same-named function vanished from it and its reads fell back
+            # to the file (WI-pimun).
+            enclosing_symbols=own_decls,
             owner_kinds=_GO_ATTR_OWNER_KINDS,
             # INV-hopib: record the call a stream is handed to.
             carrier_call_kinds=("call_expression",),
