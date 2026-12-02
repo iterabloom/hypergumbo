@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# COMMUNITY I/O primitive overlay — Spring Data repository interfaces
+# (spring-data-commons CrudRepository family, QueryByExampleExecutor, and
+# spring-data-jpa JpaRepository).
+#
+# THIS FILE SHIPS IN THE WHEEL AND IS LOADED BY DEFAULT for Java, and so for
+# Kotlin and Scala, whose catalogues read Java's overlays
+# (io_boundary.overlay_languages_for). Every run that loads it says so on
+# stderr (ADR-0047 rulings 1, 5 and 6).
+#
+# HYPERGUMBO DOES NOT VOUCH FOR THESE ROWS: `provenance: community` below.
+# java.yaml is strict JDK stdlib and Spring Data is not the JDK (java.yaml's
+# own "Plan C, PR A" note says Spring Data was removed from it on that
+# ground), so these rows live here. By ADR-0061 ruling 2 a community row may
+# ADD a finding and never make a verdict cleaner. Copy this file into
+# $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ and delete the provenance line
+# to vouch for it yourself.
+#
+# HOW A CALL REACHES THESE ROWS (WI-tafum). The application declares
+# `interface UserRepo extends JpaRepository<User, Long>` and calls
+# `userRepo.save(u)`. `save` is not a member of UserRepo, so the call stays
+# unresolved, and finalize's owner_ancestry step stamps the edge with the
+# repository's EXTERNAL parents as the analyzer wrote them (unqualified:
+# `JpaRepository`). The io-boundary matcher retries the call with each such
+# ancestor as its module, and the component-suffix rule of _module_matches
+# lets `JpaRepository` reach the qualified row below. The matcher does NOT
+# walk the library's own hierarchy, so a row names EVERY method callable
+# through its interface, inherited ones included: JpaRepository's row repeats
+# CrudRepository's and QueryByExampleExecutor's methods.
+#
+# WHAT THESE ROWS DO NOT COVER.
+# - Derived and @Query methods the application declares on its own
+#   interface (`findByLastName`, `findPetTypes`). They are the interface's
+#   OWN members, so the call binds to them and no ancestor is stamped; no
+#   fixed-name row can describe them.
+# - Reactive and coroutine repositories (ReactiveCrudRepository,
+#   CoroutineCrudRepository, org.springframework.data.repository.kotlin):
+#   their methods return a Mono / Flux / Flow that runs nothing until it is
+#   subscribed, a deferred crossing (ADR-0049 ruling 1) not decided here.
+# - Store-specific repositories other than JPA (MongoRepository, ...).
+#
+# Method lists read from the interface sources on 2026-12-02:
+# spring-projects/spring-data-commons main cef550c53c,
+#   src/main/java/org/springframework/data/repository/{CrudRepository,
+#   ListCrudRepository,PagingAndSortingRepository,
+#   ListPagingAndSortingRepository}.java and .../query/QueryByExampleExecutor.java;
+# spring-projects/spring-data-jpa main 8bfebec9b7,
+#   spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/JpaRepository.java
+#   (JpaRepository extends ListCrudRepository, ListPagingAndSortingRepository,
+#   QueryByExampleExecutor).
+provenance: community
+language: java
+retrieved: "2026-12-02"
+
+db_read:
+  - module: org.springframework.data.repository.CrudRepository
+    methods: [findById, existsById, findAll, findAllById, count]
+  - module: org.springframework.data.repository.ListCrudRepository
+    methods: [findById, existsById, findAll, findAllById, count]
+  - module: org.springframework.data.repository.PagingAndSortingRepository
+    methods: [findAll, findById, existsById, findAllById, count]
+    notes: >-
+      findAll(Sort) / findAll(Pageable) are its own methods. Through Spring
+      Data 2.x it also EXTENDED CrudRepository (3.0 split them), so a 2.x
+      `extends PagingAndSortingRepository` reaches the CrudRepository
+      methods through this row. On 3.x a call to one of them compiles only
+      when the interface also extends a CrudRepository, whose row says the
+      same thing.
+  - module: org.springframework.data.repository.ListPagingAndSortingRepository
+    methods: [findAll]
+  - module: org.springframework.data.repository.query.QueryByExampleExecutor
+    methods: [findOne, findAll, count, exists, findBy]
+    notes: >-
+      findBy(Example, queryFunction) runs its fluent query inside the call
+      (its javadoc: "query is executed inside the findBy(…) method").
+  - module: org.springframework.data.jpa.repository.JpaRepository
+    methods: [findById, existsById, findAll, findAllById, count,
+              findOne, exists, findBy,
+              getReferenceById, getById, getOne]
+    notes: >-
+      The CrudRepository and QueryByExampleExecutor reads it inherits, plus
+      its own reference getters. getReferenceById (and the deprecated getById
+      / getOne it replaced) delegates to EntityManager.getReference, a
+      deferred crossing: the javadoc says a provider may "throw an
+      EntityNotFoundException on first access". It is db_read for the same
+      reason java.yaml's EntityManager.getReference row is (ADR-0049 ruling
+      3, WI-tunog): the read happens later through the application's own
+      entity accessors, which no catalogue can row.
+
+db_write:
+  - module: org.springframework.data.repository.CrudRepository
+    methods: [save, saveAll, deleteById, delete, deleteAllById, deleteAll]
+  - module: org.springframework.data.repository.ListCrudRepository
+    methods: [save, saveAll, deleteById, delete, deleteAllById, deleteAll]
+  - module: org.springframework.data.repository.PagingAndSortingRepository
+    methods: [save, saveAll, deleteById, delete, deleteAllById, deleteAll]
+    notes: "Spring Data 2.x only, where it extended CrudRepository; see its db_read row."
+  - module: org.springframework.data.jpa.repository.JpaRepository
+    methods: [save, saveAll, deleteById, delete, deleteAllById, deleteAll,
+              flush, saveAndFlush, saveAllAndFlush,
+              deleteInBatch, deleteAllInBatch, deleteAllByIdInBatch]
+    notes: >-
+      save on a new entity can be deferred to the transaction's flush by
+      the JPA provider; it is the call that requests the write, and
+      saveAndFlush / flush force it.
