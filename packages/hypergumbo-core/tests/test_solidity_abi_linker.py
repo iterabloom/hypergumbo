@@ -117,28 +117,53 @@ class TestCollectSolidityFunctions:
         assert len(result["transfer"]) == 1
 
 
+def _token(*functions: str, contract: str = "Token",
+           path: str = "contracts/Token.sol") -> list[Symbol]:
+    """A Solidity contract and its ``Contract.f`` members."""
+    syms = [_make_sol_sym(contract, path=path, kind="contract", start_line=1)]
+    syms += [
+        _make_sol_sym(f"{contract}.{name}", path=path, kind="method", start_line=10 + i)
+        for i, name in enumerate(functions)
+    ]
+    return syms
+
+
+def _inherits(child: Symbol, base: Symbol) -> Edge:
+    return Edge.create(
+        src=child.id, dst=base.id, edge_type="inherits", line=1,
+        origin="test", origin_run_id="test",
+    )
+
+
+#: A file's binding of ``token`` to the Token contract, appended LAST so the
+#: call lines keep their numbers (bindings are read from the whole file).
+_DEPLOY = "const token = await ethers.deployContract('Token');\n"
+
+
+def _index(syms: list[Symbol], edges: "list[Edge] | None" = None):
+    from hypergumbo_core.linkers.solidity_abi import _SolidityIndex
+    return _SolidityIndex(syms, edges or [])
+
+
 class TestScanContractCalls:
-    """Tests for _scan_contract_calls internal function."""
+    """Tests for _scan_contract_calls: calls on a receiver bound to a contract."""
 
     def test_ethers_method_call(self, tmp_path: Path) -> None:
-        """Detects contract.method() ethers.js pattern."""
+        """Detects contract.method() on a deployed receiver."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        ts_file = tmp_path / "deploy.ts"
-        ts_file.write_text(
+        (tmp_path / "deploy.ts").write_text(
+            "const dao = await ethers.deployContract('DAO');\n"
             "const tx = await dao.execute(callId, actions, allowFailureMap);\n"
         )
-        result = _scan_contract_calls(tmp_path, {"execute"})
-        assert ("deploy.ts", "execute") in {
-            (r[0], r[1]) for r in result
-        }
+        result = _scan_contract_calls(tmp_path, _index(_token("execute", contract="DAO")))
+        assert ("deploy.ts", "execute", 2, frozenset({"DAO"})) in result
 
     def test_viem_read_contract(self, tmp_path: Path) -> None:
-        """Detects viem readContract({ functionName: 'foo' }) pattern."""
+        """Detects viem readContract({ abi: <Contract>_ABI, functionName })."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        ts_file = tmp_path / "client.ts"
-        ts_file.write_text(
+        (tmp_path / "client.ts").write_text(
             "const balance = await readContract({\n"
             "  address: tokenAddr,\n"
             "  abi: ERC20_ABI,\n"
@@ -146,23 +171,23 @@ class TestScanContractCalls:
             "  args: [userAddr],\n"
             "});\n"
         )
-        result = _scan_contract_calls(tmp_path, {"balanceOf"})
-        assert ("client.ts", "balanceOf") in {
-            (r[0], r[1]) for r in result
-        }
+        result = _scan_contract_calls(tmp_path, _index(_token("balanceOf", contract="ERC20")))
+        assert [(r[0], r[1], r[3]) for r in result] == [
+            ("client.ts", "balanceOf", frozenset({"ERC20"})),
+        ]
 
-    def test_viem_write_contract(self, tmp_path: Path) -> None:
-        """Detects viem writeContract({ functionName: 'foo' }) pattern."""
+    def test_viem_without_a_named_abi_is_left_alone(self, tmp_path: Path) -> None:
+        """No ``abi:`` naming a contract: the function name alone binds nothing."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        ts_file = tmp_path / "client.ts"
-        ts_file.write_text(
+        (tmp_path / "client.ts").write_text(
             'await writeContract({ functionName: "transfer", args: [to, amt] });\n'
+            "await readContract({ abi: someAbi, functionName: 'transfer' });\n"
         )
-        result = _scan_contract_calls(tmp_path, {"transfer"})
-        assert ("client.ts", "transfer") in {
-            (r[0], r[1]) for r in result
-        }
+        assert _scan_contract_calls(tmp_path, _index(_token("transfer"))) == []
+        # A functionName with no abi anywhere near it binds nothing either.
+        (tmp_path / "client.ts").write_text("x({ functionName: 'transfer' });\n")
+        assert _scan_contract_calls(tmp_path, _index(_token("transfer"))) == []
 
     def test_no_false_positive_for_non_contract_methods(
         self, tmp_path: Path
@@ -170,106 +195,77 @@ class TestScanContractCalls:
         """Does not match method calls when the name is not a Solidity function."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        ts_file = tmp_path / "util.ts"
-        ts_file.write_text("console.log('hello');\narray.push(1);\n")
-        # Only "transfer" is a known Solidity function name
-        result = _scan_contract_calls(tmp_path, {"transfer"})
-        assert len(result) == 0
+        (tmp_path / "util.ts").write_text(
+            "console.log('hello');\narray.push(1);\ntoken.push(2);\n" + _DEPLOY
+        )
+        assert _scan_contract_calls(tmp_path, _index(_token("transfer"))) == []
 
     def test_skips_sol_files(self, tmp_path: Path) -> None:
         """Does not scan .sol files for contract calls."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        sol_file = tmp_path / "Token.sol"
-        sol_file.write_text("token.transfer(to, amount);\n")
-        result = _scan_contract_calls(tmp_path, {"transfer"})
-        assert len(result) == 0
+        (tmp_path / "Token.sol").write_text("token.transfer(to, amount);\n" + _DEPLOY)
+        assert _scan_contract_calls(tmp_path, _index(_token("transfer"))) == []
 
     def test_multiple_calls_in_one_file(self, tmp_path: Path) -> None:
         """Detects multiple contract calls in the same file."""
         from hypergumbo_core.linkers.solidity_abi import _scan_contract_calls
 
-        ts_file = tmp_path / "deploy.ts"
-        ts_file.write_text(
-            "await contract.approve(spender, amount);\n"
-            "await contract.transfer(to, amount);\n"
+        (tmp_path / "deploy.ts").write_text(
+            "await token.approve(spender, amount);\n"
+            "await token.transfer(to, amount);\n" + _DEPLOY
         )
-        result = _scan_contract_calls(tmp_path, {"approve", "transfer"})
-        names = {r[1] for r in result}
-        assert "approve" in names
-        assert "transfer" in names
+        result = _scan_contract_calls(tmp_path, _index(_token("approve", "transfer")))
+        assert {r[1] for r in result} == {"approve", "transfer"}
 
 
 class TestLinkSolidityAbi:
     """Integration tests for link_solidity_abi."""
 
-    def test_basic_link(self, tmp_path: Path) -> None:
-        """Creates abi_call edge from TS call to Solidity function."""
+    def _link(self, tmp_path: Path, text: str, syms: list[Symbol],
+              edges: "list[Edge] | None" = None, name: str = "scripts/deploy.ts"):
         from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
 
-        sol_func = _make_sol_sym("transfer")
-        ts_func = _make_ts_sym("deploy")
-
-        ts_file = tmp_path / "scripts" / "deploy.ts"
+        ts_file = tmp_path / name
         ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text("await token.transfer(to, amount);\n")
+        ts_file.write_text(text)
+        return link_solidity_abi(tmp_path, [], syms, sol_edges=edges)
 
-        result = link_solidity_abi(
-            tmp_path, [ts_func], [sol_func],
-        )
+    def test_basic_link(self, tmp_path: Path) -> None:
+        """Creates a calls edge from a bound receiver's call to the function."""
+        syms = _token("transfer")
+        result = self._link(tmp_path, "await token.transfer(to, amount);\n" + _DEPLOY, syms)
         assert len(result.edges) == 1
         edge = result.edges[0]
         assert edge.edge_type == "calls"
         assert (edge.meta or {}).get("call_kind") == "abi"
-        assert edge.dst == sol_func.id
+        assert edge.dst == syms[1].id
         assert edge.resolved_by == resolved_by.KEY_MATCH
 
     def test_viem_pattern_creates_edge(self, tmp_path: Path) -> None:
-        """Creates abi_call edge from viem readContract to Solidity function."""
-        from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
-
-        sol_func = _make_sol_sym("balanceOf")
-        ts_func = _make_ts_sym("getBalance")
-
-        ts_file = tmp_path / "scripts" / "getBalance.ts"
-        ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text(
+        """Creates an edge from viem readContract to the named ABI's function."""
+        syms = _token("balanceOf")
+        result = self._link(tmp_path, (
             "const bal = await readContract({\n"
+            "  abi: Token.abi,\n"
             "  functionName: 'balanceOf',\n"
             "  args: [addr],\n"
             "});\n"
-        )
-
-        result = link_solidity_abi(tmp_path, [ts_func], [sol_func])
-        assert len(result.edges) == 1
-        assert result.edges[0].dst == sol_func.id
+        ), syms)
+        assert [e.dst for e in result.edges] == [syms[1].id]
 
     def test_no_edges_without_matching_names(self, tmp_path: Path) -> None:
         """No edges when TS methods don't match Solidity functions."""
-        from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
-
-        sol_func = _make_sol_sym("transfer")
-        ts_func = _make_ts_sym("deploy")
-
-        ts_file = tmp_path / "scripts" / "deploy.ts"
-        ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text("await token.approve(spender, amount);\n")
-
-        result = link_solidity_abi(tmp_path, [ts_func], [sol_func])
+        result = self._link(
+            tmp_path, "await token.approve(spender, amount);\n" + _DEPLOY, _token("transfer"),
+        )
         assert len(result.edges) == 0
 
     def test_synthetic_node_created(self, tmp_path: Path) -> None:
         """Creates synthetic abi_call node for the call site."""
-        from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
-
-        sol_func = _make_sol_sym("transfer")
-        ts_func = _make_ts_sym("deploy")
-
-        ts_file = tmp_path / "scripts" / "deploy.ts"
-        ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text("await token.transfer(to, amount);\n")
-
-        result = link_solidity_abi(tmp_path, [ts_func], [sol_func])
+        result = self._link(
+            tmp_path, "await token.transfer(to, amount);\n" + _DEPLOY, _token("transfer"),
+        )
         assert len(result.symbols) == 1
         syn = result.symbols[0]
         assert syn.kind == "call_site"
@@ -277,17 +273,10 @@ class TestLinkSolidityAbi:
         assert "transfer" in syn.name
 
     def test_edge_confidence(self, tmp_path: Path) -> None:
-        """Edge confidence is 0.75 (name-based matching is heuristic)."""
-        from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
-
-        sol_func = _make_sol_sym("transfer")
-        ts_func = _make_ts_sym("deploy")
-
-        ts_file = tmp_path / "scripts" / "deploy.ts"
-        ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text("await token.transfer(to, amount);\n")
-
-        result = link_solidity_abi(tmp_path, [ts_func], [sol_func])
+        """Edge confidence is 0.75."""
+        result = self._link(
+            tmp_path, "await token.transfer(to, amount);\n" + _DEPLOY, _token("transfer"),
+        )
         assert result.edges[0].confidence == 0.75
 
     def test_no_solidity_functions_early_return(self, tmp_path: Path) -> None:
@@ -297,7 +286,6 @@ class TestLinkSolidityAbi:
         ts_func = _make_ts_sym("deploy")
         ts_file = tmp_path / "deploy.ts"
         ts_file.write_text("await token.transfer(to, amount);\n")
-
         result = link_solidity_abi(tmp_path, [ts_func], [])
         assert len(result.edges) == 0
         assert len(result.symbols) == 0
@@ -353,15 +341,15 @@ class TestRegistryIntegration:
         from unittest.mock import MagicMock
         from hypergumbo_core.linkers.solidity_abi import solidity_abi_linker
 
-        sol_func = _make_sol_sym("transfer")
         ts_func = _make_ts_sym("deploy", path="scripts/deploy.ts")
 
         ts_file = tmp_path / "scripts" / "deploy.ts"
         ts_file.parent.mkdir(parents=True, exist_ok=True)
-        ts_file.write_text("await token.transfer(to, amount);\n")
+        ts_file.write_text("await token.transfer(to, amount);\n" + _DEPLOY)
 
         ctx = MagicMock()
-        ctx.symbols = [sol_func, ts_func]
+        ctx.symbols = _token("transfer") + [ts_func]
+        ctx.edges = []
         ctx.repo_root = tmp_path
 
         result = solidity_abi_linker(ctx)
@@ -402,13 +390,12 @@ class TestTheSyntheticNodeCarriesTheHostFileLanguage:
     ) -> None:
         from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
 
-        sol_func = _make_sol_sym("transfer")
         ts_func = _make_ts_sym("deploy")
         src = tmp_path / filename
         src.parent.mkdir(parents=True, exist_ok=True)
-        src.write_text("await token.transfer(to, amount);\n")
+        src.write_text("await token.transfer(to, amount);\n" + _DEPLOY)
 
-        result = link_solidity_abi(tmp_path, [ts_func], [sol_func])
+        result = link_solidity_abi(tmp_path, [ts_func], _token("transfer"))
         assert len(result.symbols) == 1 and len(result.edges) == 1
         syn = result.symbols[0]
         assert syn.id.split(":", 1)[0] == expected, syn.id
@@ -428,9 +415,9 @@ class TestCallSiteIdsNameTheirOwnKind:
 
         (tmp_path / "client.ts").write_text(
             "const tx = await token.transfer(to, 5);\n"
-            "const bal = await token.balanceOf(to);\n"
+            "const bal = await token.balanceOf(to);\n" + _DEPLOY
         )
-        sols = [_make_sol_sym("transfer"), _make_sol_sym("balanceOf", start_line=5)]
+        sols = _token("transfer", "balanceOf")
         return link_solidity_abi(tmp_path, [_make_ts_sym("pay", path="client.ts")], sols), sols
 
     def test_the_fixture_emits_two_call_sites(self, tmp_path: Path) -> None:
@@ -445,7 +432,7 @@ class TestCallSiteIdsNameTheirOwnKind:
     def test_every_edge_joins_a_call_site_to_a_function(self, tmp_path: Path) -> None:
         result, sols = self._result(tmp_path)
         ids = {s.id for s in result.symbols}
-        targets = {s.id for s in sols}
+        targets = {s.id for s in sols if s.kind == "method"}
         assert len(result.edges) == 2
         assert [(e.src, e.dst) for e in result.edges
                 if e.src not in ids or e.dst not in targets] == []
@@ -464,9 +451,9 @@ class TestCallSiteIdsNameTheirOwnName:
 
         (tmp_path / "client.js").write_text(
             "await token.transfer(a, 1); const b = await token.balanceOf(a);\n"
-            "await token.transfer(c, 2);\n"
+            "await token.transfer(c, 2);\n" + _DEPLOY
         )
-        sols = [_make_sol_sym("transfer"), _make_sol_sym("balanceOf", start_line=5)]
+        sols = _token("transfer", "balanceOf")
         return link_solidity_abi(tmp_path, [], sols)
 
     def test_the_fixture_emits_two_call_sites_on_one_line(self, tmp_path: Path) -> None:
@@ -497,3 +484,129 @@ class TestCallSiteIdsNameTheirOwnName:
         ids = {s.id for s in result.symbols}
         assert len(result.edges) == 2
         assert {e.src for e in result.edges} == ids
+
+
+class TestTheReceiverMustBeAContractOfTheDeclaringContract:
+    """WI-kabin. A JavaScript call binds to a Solidity function only when its
+    receiver is bound to a named contract that declares or inherits it. Name
+    alone bound 6,690 calls on openzeppelin-contracts, three of three sampled
+    wrong (``str.slice`` -> ``Arrays.slice``, ``Report.load`` ->
+    ``Memory.load``, ``this.mock.quorum`` -> a contract it was not)."""
+
+    def _link(self, tmp_path: Path, text: str, syms: list[Symbol],
+              edges: "list[Edge] | None" = None):
+        from hypergumbo_core.linkers.solidity_abi import link_solidity_abi
+
+        (tmp_path / "t.js").write_text(text)
+        return link_solidity_abi(tmp_path, [], syms, sol_edges=edges)
+
+    def test_an_unbound_receiver_binds_nothing(self, tmp_path: Path) -> None:
+        arrays = _token("slice", contract="Arrays")
+        memory = _token("load", contract="Memory", path="contracts/Memory.sol")
+        text = (
+            "const head = str.slice(1);\n"
+            "class Report { static load(p) {} }\n"
+            "const r = Report.load(argv[0]);\n"
+        )
+        assert self._link(tmp_path, text, arrays + memory).edges == []
+        # Control: the same call on a deployed Arrays binds.
+        bound = self._link(
+            tmp_path, text + "const str = await ethers.deployContract('$Arrays');\n",
+            arrays + memory,
+        )
+        assert [e.dst for e in bound.edges] == [arrays[1].id]
+
+    def test_an_own_override_wins_over_the_bases(self, tmp_path: Path) -> None:
+        governor = _token("quorum", contract="Governor", path="contracts/Governor.sol")
+        fraction = _token("quorum", contract="GovernorVotesQuorumFraction",
+                          path="contracts/Fraction.sol")
+        mock = _token("quorum", contract="GovernorTimelockCompoundMock",
+                      path="contracts/mocks/Mock.sol")
+        edges = [_inherits(mock[0], governor[0]), _inherits(mock[0], fraction[0])]
+        text = (
+            "const mock = await ethers.deployContract('$GovernorTimelockCompoundMock');\n"
+            "expect(await this.mock.quorum(0n)).to.equal(0n);\n"
+        )
+        result = self._link(tmp_path, text, governor + fraction + mock, edges)
+        assert [e.dst for e in result.edges] == [mock[1].id]
+        assert result.symbols[0].span.start_line == 2
+
+    def test_an_inherited_function_resolves_to_its_nearest_base(
+        self, tmp_path: Path,
+    ) -> None:
+        erc721 = _token("approve", contract="ERC721", path="contracts/ERC721.sol")
+        wrapper = _token("depositFor", contract="ERC721Wrapper",
+                         path="contracts/ERC721Wrapper.sol")
+        text = (
+            "const token = await ethers.deployContract('$ERC721Wrapper', [u]);\n"
+            "await this.token.connect(this.owner).approve(this.approved, id);\n"
+        )
+        result = self._link(tmp_path, text, erc721 + wrapper,
+                            [_inherits(wrapper[0], erc721[0])])
+        assert [e.dst for e in result.edges] == [erc721[1].id]
+        # Control: without the inherits edge the wrapper declares no approve.
+        assert self._link(tmp_path, text, erc721 + wrapper).edges == []
+
+    def test_two_declarations_at_one_depth_are_left_alone(self, tmp_path: Path) -> None:
+        a = _token("f", contract="A", path="contracts/A.sol")
+        b = _token("f", contract="B", path="contracts/B.sol")
+        c = _token("g", contract="C", path="contracts/C.sol")
+        edges = [_inherits(c[0], a[0]), _inherits(c[0], b[0])]
+        text = "const c = await ethers.deployContract('C');\nawait c.f();\nawait c.g();\n"
+        result = self._link(tmp_path, text, a + b + c, edges)
+        assert [e.dst for e in result.edges] == [c[1].id]
+
+    def test_a_receiver_bound_to_two_contracts_binds_only_a_unique_target(
+        self, tmp_path: Path,
+    ) -> None:
+        erc721 = _token("balanceOf", "ownerOf", contract="ERC721",
+                        path="contracts/ERC721.sol")
+        erc1155 = _token("balanceOf", contract="ERC1155", path="contracts/ERC1155.sol")
+        text = (
+            "this.token = await ethers.deployContract('$ERC721', ['n', 's']);\n"
+            "this.token = await ethers.deployContract('$ERC1155', ['uri']);\n"
+            "await this.token.balanceOf(a);\n"
+            "await this.token.ownerOf(1);\n"
+        )
+        result = self._link(tmp_path, text, erc721 + erc1155)
+        assert [e.dst for e in result.edges] == [erc721[2].id]
+
+    def test_exposed_dollar_methods_are_the_internal_function(
+        self, tmp_path: Path,
+    ) -> None:
+        pausable = _token("_pause", contract="Pausable", path="contracts/Pausable.sol")
+        text = "const token = await ethers.deployContract('$Pausable');\nawait this.token.$_pause();\n"
+        result = self._link(tmp_path, text, pausable)
+        assert [e.dst for e in result.edges] == [pausable[1].id]
+        assert result.symbols[0].name == "abi_call:_pause"
+
+    @pytest.mark.parametrize("binding", [
+        "const F = await ethers.getContractFactory('Token');\n"
+        "const token = await F.deploy();\n",
+        "const token = Token__factory.connect(addr, signer);\n",
+        "const token = await new Token__factory(signer).deploy();\n",
+        "const token = new ethers.Contract(addr, TokenAbi, signer);\n",
+        "const token = await ethers.getContractAt('Token', addr);\n",
+    ])
+    def test_each_binding_shape_names_the_contract(
+        self, tmp_path: Path, binding: str,
+    ) -> None:
+        syms = _token("transfer")
+        result = self._link(tmp_path, binding + "await token.transfer(to, 1);\n", syms)
+        assert [e.dst for e in result.edges] == [syms[1].id]
+
+    def test_an_abi_naming_no_contract_binds_nothing(self, tmp_path: Path) -> None:
+        syms = _token("transfer")
+        text = (
+            "const token = new ethers.Contract(addr, someAbi, signer);\n"
+            "const F = await ethers.getContractFactory('Token');\n"
+            "const other = await G.deploy();\n"
+            "await token.transfer(to, 1);\nawait other.transfer(to, 1);\n"
+        )
+        assert self._link(tmp_path, text, syms).edges == []
+
+    def test_a_free_function_is_never_a_contract_call(self, tmp_path: Path) -> None:
+        free = _make_sol_sym("transfer", path="contracts/free.sol")
+        lib = _token("other")
+        text = "await token.transfer(to, 1);\n" + _DEPLOY
+        assert self._link(tmp_path, text, [free] + lib).edges == []
