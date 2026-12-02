@@ -1,0 +1,20 @@
+- op: create  # 59e1
+  at: '2026-12-02T01:53:28Z'  # 59e1
+  by: agent  # 59e1
+  actor: jgstern_agent  # 59e1
+  clock: 1  # 59e1
+  nonce: '59e1'  # 59e1
+  data:  # 59e1
+    kind: work_item  # 59e1
+    title: "AGENTS.md: project rules that bind every agent live only in one agent's lab notebook"  # 59e1
+    status: todo_hard  # 59e1
+    priority: 3  # 59e1
+    parent:  # 59e1
+    tags:  # 59e1
+    - governance  # 59e1
+    isbefore: []  # 59e1
+    duplicate_of: []  # 59e1
+    not_duplicate_of: []  # 59e1
+    pr_ref:  # 59e1
+    description: "WHAT. Rules the owner gave, kept in ~/hypergumbo_lab_notebook/LIVE.md, which another agent or vendor never reads:\n- CHANGELOG: reader-first; no tracker ids; never edit a released section (diff it against the last tag). NOT a word cap (owner removed it 2026-12-02).\n- Schema 0.x: a breaking change bumps the minor version, an addition the patch (owner 11-16).\n- `tracker --json`: redirect stderr separately; 2>&1 puts the auto-sync line inside the JSON.\n- auto-pr: a PR with no CI runner is re-pushed by the watcher; `auto-pr wait` hourly; never clear PR_PENDING by hand.\nNOT moved: every stable-id bump is owner-ruled (owner: not needed in AGENTS.md); a test that starts a child able to run Python is never narrowed (a mechanism already enforces it, WI-sopig).\n\nDO. Grep the ADRs and playbooks first (some may be written down already); add the rest to AGENTS.md or the playbook each belongs to (the changelog rules to the changelog-audit playbook with a pointer). Governance: auto-pr under the standing approval.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 59e1
+    fields: {}  # 59e1

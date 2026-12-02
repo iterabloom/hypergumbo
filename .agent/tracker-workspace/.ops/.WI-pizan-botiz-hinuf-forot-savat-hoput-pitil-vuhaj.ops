@@ -1,0 +1,23 @@
+- op: create  # 3e33
+  at: '2026-12-02T01:54:16Z'  # 3e33
+  by: agent  # 3e33
+  actor: jgstern_agent  # 3e33
+  clock: 1  # 3e33
+  nonce: '3e33'  # 3e33
+  data:  # 3e33
+    kind: work_item  # 3e33
+    title: "python: a variable annotated with a bare `Final` is typed `typing.Final`, so a method called on it is a call into typing.Final"  # 3e33
+    status: todo_hard  # 3e33
+    priority: 2  # 3e33
+    parent:  # 3e33
+    tags:  # 3e33
+    - python  # 3e33
+    - analyzer  # 3e33
+    - call_graph  # 3e33
+    - analysis_quality  # 3e33
+    isbefore: []  # 3e33
+    duplicate_of: []  # 3e33
+    not_duplicate_of: []  # 3e33
+    pr_ref:  # 3e33
+    description: "WHAT. Found 2026-12-01 by check-claims-coverage on PR #2500: `_DART_TOP_LEVEL_TYPES: Final = {...}` then `_DART_TOP_LEVEL_TYPES.values()` gave calls dart.py file -> python:typing.Final:0-0:values:external_symbol (type_inferred). The python analyzer's annotated-assignment rule (py.py, WI-zilag: `ann_hint = _annotation_module_hint(node.annotation)`, which is `_binding_checked_type_hint`) resolves a bare ast.Name through its import binding, and `from typing import Final` binds Final to typing.Final. `Final[X]` is a subscript and returns None, so it never fires; a bare `Final` (and by the same rule `ClassVar`) does. typing.Final is a module the I/O catalogue cannot classify, so the self-claims verdicts would be withheld; in any repository it is a false external call.\n\nDONE IN #2500: the one instance (annotation subscripted, Final[dict[str, str]]). NOT DONE: the rule.\n\nDO. A bare type QUALIFIER (typing.Final, typing.ClassVar, and their typing_extensions spellings) gives no type hint; ideally the value's type. Test with `from typing import Final` and `import typing` spellings. MEASURE FIRST: the change moves Python call edges in every repository (count `typing.Final.*` and `typing.ClassVar.*` call dsts on the corpus maps before and after).\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 3e33
+    fields: {}  # 3e33

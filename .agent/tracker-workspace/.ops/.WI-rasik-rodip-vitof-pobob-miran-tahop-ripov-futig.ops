@@ -1,0 +1,21 @@
+- op: create  # abba
+  at: '2026-12-02T01:53:49Z'  # abba
+  by: agent  # abba
+  actor: jgstern_agent  # abba
+  clock: 1  # abba
+  nonce: abba  # abba
+  data:  # abba
+    kind: work_item  # abba
+    title: "check-io-allowlist --update rewrites the whole allowlist, so a one-entry update rewraps every entry"  # abba
+    status: todo_hard  # abba
+    priority: 3  # abba
+    parent:  # abba
+    tags:  # abba
+    - developer_experience  # abba
+    - tooling  # abba
+    isbefore: []  # abba
+    duplicate_of: []  # abba
+    not_duplicate_of: []  # abba
+    pr_ref:  # abba
+    description: "WHAT. scripts/check-io-allowlist write_allowlist (line ~907, 2026-12-02) re-serializes the whole parsed document with yaml.dump(..., width=88). Any formatting the file had (hand wrapping, comments inside the body) is replaced, so --update produces a diff over the whole file; LIVE.md says to insert entries by hand instead.\n\nDO. Update in place: change only the entries whose counts or sites changed (a textual insert/replace keyed by entry, or a round-trip YAML writer), so --update's diff is the changed entries. Test: a file with a comment and a hand-wrapped entry survives an update of another entry byte for byte.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # abba
+    fields: {}  # abba
