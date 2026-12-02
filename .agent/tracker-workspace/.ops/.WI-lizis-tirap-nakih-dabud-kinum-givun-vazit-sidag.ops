@@ -35,3 +35,18 @@
   clock: 3  # 6e5f
   nonce: 6e5f  # 6e5f
   message: "Sample 2026-11-25 (424 resolved call edges of the 51-tree baseline, drawn at random per mark, judged blind from source by eight judges; ~/hypergumbo_lab_notebook/sample_11252026/results.md): the TypeScript analogue: hocuspocus tests import { sleep } from \"../utils/index.ts\" (with the extension) and sleep(...) binds a file-local sleep of another test file, in two of two sampled calls (mark name). Filed with the TypeScript same-file item of the same day."  # 6e5f
+- op: update  # a19e
+  at: '2026-12-02T07:38:15Z'  # a19e
+  by: agent  # a19e
+  actor: jgstern_agent  # a19e
+  clock: 4  # a19e
+  nonce: a19e  # a19e
+  set:  # a19e
+    status: done  # a19e
+- op: discuss  # 207f
+  at: '2026-12-02T07:38:15Z'  # 207f
+  by: agent  # 207f
+  actor: jgstern_agent  # 207f
+  clock: 5  # 207f
+  nonce: 207f  # 207f
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the call-matrix gen.py, then hypergumbo survey on javascript arms dl1/dl0 x sw0/sw1, plus minimal fixtures (import { helper } and import * as util from './util.js', decoy helper in z_decoy.js or a_decoy.js). Observed: every arm binds javascript:util.js helper at 0.85 (resolved_by import); no calls edge to the decoy in any run. The 0.5 edge to javascript:util.js:0-0:helper:external_symbol beside it is the analyzer's stub, marked superseded_by the resolved edge (edge:sha256:019934d419081185): the shared pass's design. Not checked: the TypeScript analogue in the 11-25 note. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b4/lizis."  # 207f

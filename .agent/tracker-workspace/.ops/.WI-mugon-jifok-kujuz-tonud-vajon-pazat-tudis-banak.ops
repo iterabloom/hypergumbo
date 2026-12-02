@@ -28,3 +28,18 @@
   clock: 2  # 5da6
   nonce: 5da6  # 5da6
   message: "Fixture, PR #2394: a new cell of this item. The fully qualified util.Util.helper() (column qual) is order:unresolved/right, mark qualified, in both layouts, like the import cell: resolved or unresolved by where a same-named class of another package sorts. GUESSES maps (java, qual) to this item."  # 5da6
+- op: update  # b85c
+  at: '2026-12-02T07:38:15Z'  # b85c
+  by: agent  # b85c
+  actor: jgstern_agent  # b85c
+  clock: 3  # b85c
+  nonce: b85c  # b85c
+  set:  # b85c
+    status: done  # b85c
+- op: discuss  # 44a0
+  at: '2026-12-02T07:38:15Z'  # 44a0
+  by: agent  # 44a0
+  actor: jgstern_agent  # 44a0
+  clock: 4  # 44a0
+  nonce: 44a0  # 44a0
+  message: "Closed by the owner 2026-12-02 on a re-run of the item's own repro at dev 4e6dfd869 (WI-sagiv pilot, blind verifier). Command: the call-matrix gen.py, then hypergumbo survey on java arms dl1/dl0 x sw0/sw1, then classify.py --raw java; plus a fixture with Util.helper() and util.Util.helper(), decoy package sorting before and after. Observed in all 4 arms and both decoy orders: the call binds java:util/Util.java:4-4:Util.helper:method at 0.85 (resolved_by qualified); the analyzer's unresolved 0.5 stub carries superseded_by. Reach: both helper methods are nodes. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1 (mugon rows)."  # 44a0
