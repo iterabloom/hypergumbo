@@ -52,11 +52,17 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   reaches neither, so it has no edge.
 - Instantiation: new ClassName() and ``ClassName::new``, reported as
   unresolved ``instantiates`` stubs naming the type as written
-- Method references: ``Type::method`` / ``this::method`` (``references`` edges)
+- Method references: ``Type::method`` / ``var::method`` / ``this::method``
+  (``references`` edges) to the method that the ONE type the file means
+  declares: ``Type`` (``var``'s declared type) read through the file's import
+  table by the shared rule (``_visible_java_type``), ``this`` the enclosing
+  type. A library type, a tie, an inherited member and ``super::m`` bind
+  nothing (WI-sokuh)
 - Annotations: ``decorated_by`` edges to the annotation type, resolved when
-  the analyzed code declares a type of that bare name (an ``@interface`` is
-  emitted as an ``interface``) and unresolved otherwise; a standard
-  annotation such as ``@Override`` gets no unresolved edge
+  the type the annotation's name means from the file (the same rule) is a
+  project type (an ``@interface`` is emitted as an ``interface``) and
+  unresolved otherwise; a standard annotation such as ``@Override`` gets no
+  unresolved edge
 - Static field reads on imported classes and ``System`` (``System.out``):
   ``module_attr_ref`` edges, so I/O catalog ``attributes:`` entries match
 - Import relationships: file → external ref, one per import declaration (edges)
@@ -137,8 +143,9 @@ How It Works
      declarations win) so a receiver assigned from a call
      (``var w = f.make(); w.write()``) or a chain followed link by link
      (``s.getOutputStream().write(b)``) gets typed
-   - Pass 2: Detect calls/inheritance. Resolve base classes, method
-     references and annotations against the run-wide symbol registries;
+   - Pass 2: Detect calls/inheritance. Resolve base classes against the
+     run-wide symbol registries, and method references and annotations
+     through the file's import table (``_visible_java_type``);
      bind a call only to the enclosing class's own member and report the
      rest for the shared pass (step 4), with canonical ``dst_ref`` for
      cross-translation-unit edges
@@ -235,8 +242,8 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.import_scope import ImportScope
-from hypergumbo_core.type_visibility import without_type_arguments
-from hypergumbo_core.symbol_resolution import LookupResult, NameResolver
+from hypergumbo_core.type_visibility import visible_declarations, without_type_arguments
+from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
     AnalysisResult,
@@ -2769,6 +2776,80 @@ def _is_import_class_mismatch(
     return True
 
 
+class _JavaReferenceIndex(NamedTuple):
+    """The run's declarations a method reference or an annotation can name.
+
+    ``types_by_short``: every type by the LAST segment of its name (a nested
+    ``Outer.Inner`` under ``Inner`` too), the candidates
+    ``type_visibility.visible_declarations`` walks the file's scopes over.
+    ``methods_by_qualified``: every method by its package-qualified name
+    (``b.Foo.m``), so the member of the ONE type the file means is found by
+    that type's identity, never by the package-less ``Foo.m`` a namesake in
+    another package also has (WI-sokuh).
+    """
+
+    types_by_short: dict[str, list[Symbol]]
+    methods_by_qualified: dict[str, list[Symbol]]
+
+
+def _java_reference_index(symbols: Iterable[Symbol]) -> _JavaReferenceIndex:
+    """Index ``symbols`` for :func:`_visible_java_type` and :func:`_java_declared_method`."""
+    types: dict[str, list[Symbol]] = {}
+    methods: dict[str, list[Symbol]] = {}
+    for sym in symbols:
+        if sym.kind in _JAVA_TYPE_SYMBOL_KINDS:
+            types.setdefault(sym.name.rpartition(".")[2], []).append(sym)
+        elif sym.kind == "method" and sym.qualified_name:
+            methods.setdefault(sym.qualified_name, []).append(sym)
+    return _JavaReferenceIndex(types, methods)
+
+
+def _visible_java_type(
+    written: str,
+    caller: Symbol,
+    scope: ImportScope,
+    index: _JavaReferenceIndex,
+) -> Symbol | None:
+    """The ONE project type ``written`` means from ``caller``'s place in its
+    file, or ``None``.
+
+    The rule is the shared pass's (``type_visibility.visible_declarations``
+    over the file's import table): the caller's enclosing types and its
+    package, the file's imports, a qualified path as written. It is the rule
+    a ``Foo.m()`` call is bound by in the ``inherited_calls`` linker, so a
+    method reference and an annotation in the same file cannot mean a
+    different ``Foo``. ``None`` when no project type of the name is visible
+    (a library's type: ``import org.springframework...Service``), when two
+    are (a tie), or when the rule cannot judge: unresolved beats a guess
+    (ADR-0064 ruling 3).
+    """
+    seen, _ = visible_declarations(
+        without_type_arguments("".join(written.split())),
+        caller.qualified_name, scope,
+        lambda short: index.types_by_short.get(short, ()),
+        caller_path=caller.path,
+    )
+    return seen[0] if seen and len(seen) == 1 else None
+
+
+def _java_declared_method(
+    owner: Symbol, member: str, index: _JavaReferenceIndex,
+) -> Symbol | None:
+    """The method ``member`` that the type ``owner`` itself declares, or
+    ``None`` (it declares none: an inherited member is not looked for here).
+
+    Java declares a type's members in the type's own file, so the candidates
+    are the methods with the type's qualified name plus ``member`` in that
+    file. Of overloads, the last declared: a method reference writes no
+    arguments, and ``this::m`` takes the last declaration too.
+    """
+    declared = [
+        m for m in index.methods_by_qualified.get(f"{owner.qualified_name}.{member}", ())
+        if m.path == owner.path
+    ]
+    return declared[-1] if declared else None
+
+
 def _java_external_base(
     base_name: str,
     src_sym: Symbol,
@@ -2934,6 +3015,8 @@ def _extract_edges(
     method_return_type_registry: dict[str, str] | None = None,
     project_class_names: frozenset[str] | None = None,
     file_symbols: list[Symbol] | None = None,
+    reference_index: _JavaReferenceIndex | None = None,
+    import_scope: ImportScope | None = None,
 ) -> list[Edge]:
     """Extract edges from a parsed Java tree (pass 2).
 
@@ -2968,7 +3051,14 @@ def _extract_edges(
     ``extends`` / ``implements`` edges, the start of its inherited-field walk,
     the member a ``this.m()`` binds) come from these, by position and file,
     never from ``class_symbols`` by its package-less name (WI-gikuk).
+
+    ``reference_index`` (every type and method of the run,
+    :func:`_java_reference_index`) and ``import_scope`` (this file's table,
+    :func:`_java_import_scope`) are what a method reference is bound through
+    (:func:`_visible_java_type`); both are derived when absent.
     """
+    if import_scope is None:
+        import_scope = _java_import_scope(tree, source)
     if imports is None:
         imports = {}
     if resolver is None:
@@ -2987,6 +3077,8 @@ def _extract_edges(
             symbol_by_position = _java_position_index(held)
         if file_symbols is None:
             file_symbols = [s for s in held if s.path == str(file_path)]
+    if reference_index is None:
+        reference_index = _java_reference_index(symbol_by_position.values())
     # This file's members by name, for a method reference ``this::m`` (last
     # declaration wins for an overload; WI-gikuk).
     own_members: dict[str, Symbol] = {
@@ -4148,39 +4240,39 @@ def _extract_edges(
                     ))
 
             elif class_name and method_name:
-                # Method reference: resolve ClassName.methodName
-                # Try this::method → look up method in current class
+                # ``this::m`` is THIS type's own ``m``, found by the call's
+                # position as a ``this.m()`` is (``own_members``); a type
+                # that declares no ``m`` binds nothing here. ``Type::m`` and
+                # ``var::m`` are the ``m`` that the ONE type the file means
+                # declares (``_visible_java_type``: the shared pass's rule,
+                # the one a ``Type.m()`` call is bound by), a variable read
+                # as its declared type first (JLS 6.4.2). A type the file
+                # does not see (a library's), a tie, or a member the type
+                # only inherits binds nothing: unresolved beats a guess
+                # (ADR-0064 ruling 3; WI-sokuh). ``super::m`` is not bound.
+                target: Symbol | None = None
                 if class_name == "this":
-                    # ``this::m`` is THIS class's ``m``: qualify it by the
-                    # enclosing type first, since the bare name alone can
-                    # bind another class's same-named private method. An
-                    # inherited ``m`` misses the qualified name and falls
-                    # back to the bare one. The qualified name is looked up
-                    # among THIS file's members, since ``Foo.m`` run-wide is
-                    # any package's ``Foo`` (WI-gikuk).
                     owner = (
                         current_method.name
                         if current_method.kind in _JAVA_TYPE_SYMBOL_KINDS
                         else current_method.name.rpartition(".")[0]
                     )
-                    own_ref = own_members.get(f"{owner}.{method_name}") if owner else None
-                    lookup_result = (
-                        LookupResult(symbol=own_ref, confidence=NameResolver.CONFIDENCE_EXACT)
-                        if own_ref is not None
-                        else resolver.lookup(method_name, caller_path=_caller_path)
+                    target = own_members.get(f"{owner}.{method_name}") if owner else None
+                elif class_name != "super":
+                    meant = _visible_java_type(
+                        var_types.get(class_name) or class_name,
+                        current_method, import_scope, reference_index,
                     )
-                else:
-                    lookup_result = resolver.lookup(
-                        f"{class_name}.{method_name}", caller_path=_caller_path,
-                    )
+                    if meant is not None:
+                        target = _java_declared_method(meant, method_name, reference_index)
 
-                if lookup_result.found and lookup_result.symbol is not None:
+                if target is not None:
                     edge = Edge.create(
                         src=current_method.id,
-                        dst=lookup_result.symbol.id,
+                        dst=target.id,
                         edge_type="references",
                         line=node.start_point[0] + 1,
-                        resolution_score=lookup_result.confidence,
+                        resolution_score=NameResolver.CONFIDENCE_EXACT,
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                         evidence_type="method_reference",
@@ -4219,7 +4311,8 @@ _STANDARD_JAVA_ANNOTATIONS = frozenset({
 
 def _extract_annotation_edges(
     symbols: list[Symbol],
-    global_symbols: dict[str, Symbol],
+    import_scopes: dict[str, ImportScope],
+    index: _JavaReferenceIndex,
     run: AnalysisRun,
 ) -> list[Edge]:
     """Extract decorated_by edges from annotation metadata.
@@ -4229,9 +4322,17 @@ def _extract_annotation_edges(
     analyzed codebase. This enables visibility of annotation patterns
     like Spring's @Service, @Controller, @GetMapping, etc.
 
+    The annotation's name is the type the symbol's FILE means by it
+    (:func:`_visible_java_type`: its enclosing types and package, its
+    imports, a qualified path), never the run-wide namesake: an imported
+    ``org.springframework.stereotype.Service`` is not a project class
+    ``p.Service``, and ``import p.Ann`` is not ``q.Ann`` (WI-sokuh). A name
+    no project type answers is emitted unresolved, as before.
+
     Args:
         symbols: All extracted symbols
-        global_symbols: Map of name -> Symbol for annotation lookup
+        import_scopes: Each file's import table, by the path symbols carry
+        index: The run's types, for :func:`_visible_java_type`
         run: Current analysis run for provenance
 
     Returns:
@@ -4255,8 +4356,10 @@ def _extract_annotation_edges(
             if not dec_name or not isinstance(dec_name, str):  # pragma: no cover
                 continue
 
-            # Try to resolve the annotation to a symbol
-            annotation_sym = global_symbols.get(dec_name)
+            scope = import_scopes.get(sym.path or "")
+            annotation_sym = (
+                _visible_java_type(dec_name, sym, scope, index) if scope is not None else None
+            )
 
             line = sym.span.start_line if sym.span else 0
 
@@ -4569,6 +4672,13 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     # Build resolvers ONCE and share across all files — the registry is frozen
     # after Pass 1, so the suffix index only needs to be built once.
     resolver = NameResolver(global_symbols)
+    # Each file's import table, read by the shared call resolution
+    # (``import_scopes`` on the result) and by the method references and
+    # annotations bound here (``_visible_java_type``).
+    import_scopes = {
+        str(pf.path): _java_import_scope(pf.tree, pf.source) for pf in parsed_files
+    }
+    reference_index = _java_reference_index(all_symbols)
     all_edges: list[Edge] = []
     for pf in parsed_files:
         edges = _extract_edges(
@@ -4585,6 +4695,8 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
             method_return_type_registry=method_return_type_registry,
             project_class_names=project_class_names,
             file_symbols=file_symbols_by_path.get(str(pf.path), []),
+            reference_index=reference_index,
+            import_scope=import_scopes[str(pf.path)],
         )
         # Emit module_attr_ref edges for field_access nodes whose base
         # resolves to an imported class or to ``System`` (an implicit
@@ -4657,7 +4769,9 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         )
 
     # Extract annotation edges (INV-012: decorators metadata -> decorated_by edges)
-    annotation_edges = _extract_annotation_edges(all_symbols, global_symbols, run)
+    annotation_edges = _extract_annotation_edges(
+        all_symbols, import_scopes, reference_index, run,
+    )
     all_edges.extend(annotation_edges)
 
     run.files_analyzed = files_analyzed
@@ -4676,7 +4790,5 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         # Every file's imports, for the shared call resolution (ADR-0064): a
         # file with no import still hands over an empty table, which says
         # that its calls are reported for that pass to resolve.
-        import_scopes={
-            str(pf.path): _java_import_scope(pf.tree, pf.source) for pf in parsed_files
-        },
+        import_scopes=import_scopes,
     )
