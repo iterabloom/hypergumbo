@@ -1,0 +1,3 @@
+Original commit body from b54c898969631741a7b10051c2770ef5cd4f0a87:
+
+Python, Scala and Elixir kept one import table per file, so two functions that bound one name to two modules shared the binding written last (a json.dumps call named pickle.dumps). Each analyzer now reads the imports in force at the call; the per-file tables the linkers read keep a name only when the file gives it one meaning. The smart-test bed no longer pins a miss of a function-local module read, which a slice from this build now reaches. Tests: per-language red-before/green-after fixtures with controls; the affected suite (7931 tests) passes; the bed passes with the working-tree build slicing.
