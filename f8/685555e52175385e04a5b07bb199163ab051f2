@@ -1,0 +1,11 @@
+Original commit body from dfe9d11004199030e2f37e6a5a113bffbf45aa29:
+
+Demo prep, part 3.
+
+- Python method-call recovery no longer guesses a class the caller constructs when the code states the receiver: py.py records receiver_builtin_value / receiver_produced_by on untyped method-call stubs; the linker refuses the bind on a builtin value and keeps a hint for a producer only when it is the class, its member, or declares a return type naming the class or a base. hypergumbo 41 -> 35, polars 105 -> 78, poetry 16 -> 14 class_hint binds; every removed bind read at source and wrong; 0 added. Left: isinstance-narrowed params, loop/comprehension targets, Swift. (WI-sisam, WI-fihun)
+- survey --reproducible: byte-identical output for one tree at one path (content-derived run ids, SOURCE_DATE_EPOCH timestamps, zero durations, runs by pass, gzip header without time/name). Default unchanged. express: two runs byte-identical incl. tiers and slices. Edge ids still depend on the checkout path. (WI-sazap)
+- SCHEMA_VERSION 0.24.1 -> 0.24.2 (additions): reproducibility_context.byte_reproducible, receiver_builtin_value / receiver_produced_by.
+- bash: a reserved word (do, done, while) is never a launched program; spring-petclinic mvnw/gradlew listed them as command_launch. (WI-sugig)
+- Integration: CLI flag matrix, io-allowlist entries for the reproducible gzip writer, label values from REPO_FINGERPRINT_PREFIX.
+
+prepr DONE (PREPR_FINAL=1): 47346 passed; check-package-coverage --serial 100%; tests/ 3104 passed.
