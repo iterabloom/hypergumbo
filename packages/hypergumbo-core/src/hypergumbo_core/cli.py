@@ -9931,10 +9931,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # disclosure buckets can re-BFS from alternate cohorts cheaply.
     entrypoint_seed_ids: set[str] = set()
     if seeds_mode in ("production", "entrypoints", "all"):
-        from .entrypoints import detect_entrypoints
+        from .entrypoints import apply_rank_floor, detect_entrypoint_candidates
         from .ir import Edge, Span, Symbol
 
-        # Convert dict nodes/edges to IR objects for detect_entrypoints
+        # Convert dict nodes/edges to IR objects for entrypoint detection
         ir_nodes = []
         for n in nodes:
             span_data = n.get("span") or {}
@@ -9944,9 +9944,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 kind=n.get("kind", ""),
                 language=n.get("language", ""),
                 # ADR-0031 Class B: a route marker's host language is here
-                # (WI-mupal). detect_entrypoints ranks by Symbol.host_language,
-                # and the entrypoint cap keeps the top of that ranking, so
-                # dropping it would change which seeds survive.
+                # (WI-mupal). Entrypoint detection ranks by
+                # Symbol.host_language, and the rank floor keys on that
+                # ranking, so dropping it would change which seeds survive.
                 discovery_language=n.get("discovery_language"),
                 protocol_origin=n.get("protocol_origin"),
                 path=n.get("path", ""),
@@ -9969,8 +9969,14 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # ``ast_call_direct`` inference pathway it was never told (INV-nudoj).
         ir_edges = [Edge.from_dict(e) for e in edges]
 
+        # WI-mitoj: every entry above the rank floor seeds, not the capped
+        # overview -- the cap sizes a display list, and an entry it leaves
+        # out would turn its whole call tree into dead-code candidates
+        # decided by the rank order among equals.
         min_conf = getattr(args, "min_confidence", 0.0)
-        for ep in detect_entrypoints(ir_nodes, ir_edges, repo_root=repo_root):
+        for ep in apply_rank_floor(detect_entrypoint_candidates(
+            ir_nodes, ir_edges, repo_root=repo_root,
+        )):
             # ADR-0039 ruling 3: --min-confidence on entrypoint seeds is a
             # prominence filter, so it keys on rank_score, matching the entrypoint list's own ordering.
             if ep.rank_score >= min_conf:
