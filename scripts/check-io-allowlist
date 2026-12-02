@@ -146,7 +146,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import re
 import sys
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
@@ -905,9 +907,59 @@ class _NoAliasDumper(yaml.SafeDumper):
         return True
 
 
+_MODULE_KEY = re.compile(r"^  [^\s#-][^:]*:")
+
+
+def _module_blocks(text: str) -> tuple[str, dict[str, str]]:
+    """Split a written allowlist into the text up to ``modules:`` and one text
+    block per module (its key line through the line before the next key).
+    A module key is the only line at two spaces' indent that is not a list
+    item or a comment; a comment there stays with the block above it."""
+    head, sep, rest = text.partition("\nmodules:\n")
+    blocks: dict[str, str] = {}
+    name: str | None = None
+    for line in rest.splitlines(keepends=True):
+        if _MODULE_KEY.match(line):
+            name = line.strip().split(":", 1)[0]
+            blocks[name] = ""
+        if name is not None:
+            blocks[name] += line
+    return head + sep, blocks
+
+
+def _same_data(a: str, b: str) -> bool:
+    """Whether two module blocks hold the same data. The order of a block's
+    sites is not data (the dump sorts them; a hand insert need not), so the
+    sites compare as a sorted list."""
+    def norm(text: str) -> Any:
+        doc = yaml.safe_load(textwrap.dedent(text))
+        for block in doc.values():
+            if isinstance(block, dict) and isinstance(block.get("sites"), list):
+                block["sites"] = sorted(block["sites"], key=lambda s: (
+                    str(s.get("function")), str(s.get("primitive"))))
+        return doc
+    try:
+        return bool(norm(a) == norm(b))
+    except yaml.YAMLError:  # pragma: no cover - a hand edit that no longer parses
+        return False
+
+
 def write_allowlist(path: Path, doc: dict[str, Any]) -> None:
+    """Write ``doc``, keeping the text of every module block whose data did not
+    change. A whole-file dump rewraps every long string at the dumper's width
+    and drops comments, so an update that touched one entry used to rewrite
+    the file (212 changed lines on a no-op update, 2026-12-02); now the diff
+    is the blocks that changed. A changed or new block is the dumper's text."""
     body = yaml.dump(doc, Dumper=_NoAliasDumper, sort_keys=False, width=88,
                      allow_unicode=True)
+    if path.exists():
+        old_head, old_blocks = _module_blocks(path.read_text(encoding="utf-8"))
+        new_head, new_blocks = _module_blocks(body)
+        if new_blocks:
+            body = new_head + "".join(
+                old_blocks[name] if name in old_blocks
+                and _same_data(old_blocks[name], block) else block
+                for name, block in new_blocks.items())
     path.write_text(HEADER + body, encoding="utf-8")
 
 

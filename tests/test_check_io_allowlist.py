@@ -522,6 +522,100 @@ def test_update_drops_stale():
     assert doc["modules"] == {}
 
 
+HAND_WRITTEN = gate.HEADER + """\
+version: 1
+modules:
+  pkg.a:
+    commands:
+    - sketch
+    sites:
+    - function: go
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git
+      # a reviewer's note the dumper would drop
+      purpose: a purpose wrapped by hand
+        at a place the dumper would not choose
+  pkg.b:
+    commands:
+    - sketch
+    sites:
+    - function: go
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git
+      purpose: fingerprint the repo
+"""
+
+
+def test_update_rewrites_only_the_blocks_that_changed(tmp_path):
+    """--update keeps an unchanged module block's text (comments, wrapping)
+    and re-dumps only a block whose data changed."""
+    out = tmp_path / "a.yaml"
+    out.write_text(HAND_WRITTEN)
+    allow = gate.load_allowlist(out)
+    sites = [_site(module="pkg.a"), _site(module="pkg.b"), _site(module="pkg.b")]
+    gate.write_allowlist(out, gate.updated_document(sites, allow))
+    text = out.read_text()
+    a_block = HAND_WRITTEN[HAND_WRITTEN.index("  pkg.a:"):HAND_WRITTEN.index("  pkg.b:")]
+    assert a_block in text
+    assert "count: 2" in text[text.index("  pkg.b:"):]
+    assert gate.compare(sites, gate.load_allowlist(out)).ok
+
+
+def test_update_of_unchanged_data_is_byte_identical(tmp_path):
+    out = tmp_path / "a.yaml"
+    out.write_text(HAND_WRITTEN)
+    sites = [_site(module="pkg.a"), _site(module="pkg.b")]
+    gate.write_allowlist(out, gate.updated_document(sites, gate.load_allowlist(out)))
+    assert out.read_text() == HAND_WRITTEN
+
+
+def test_site_order_alone_is_not_a_change(tmp_path):
+    """Sites written out of the dump's order (a hand insert) keep their text."""
+    out = tmp_path / "a.yaml"
+    text = gate.HEADER + """\
+version: 1
+modules:
+  pkg.a:
+    commands:
+    - sketch
+    sites:
+    - function: zz
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git
+      purpose: second in sorted order, written first
+    - function: aa
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: repo_inspection
+      target: git
+      purpose: first in sorted order
+"""
+    out.write_text(text)
+    sites = [_site(module="pkg.a", function="zz"), _site(module="pkg.a", function="aa")]
+    gate.write_allowlist(out, gate.updated_document(sites, gate.load_allowlist(out)))
+    assert out.read_text() == text
+
+
+def test_live_allowlist_survives_a_no_op_update(tmp_path):
+    """On the committed allowlist, an --update with nothing to change changes
+    nothing: a hand-wrapped entry is not rewrapped by the next update."""
+    copy = tmp_path / "allow.yaml"
+    shutil.copy(gate.DEFAULT_ALLOWLIST, copy)
+    allow = gate.load_allowlist(copy)
+    gate.write_allowlist(copy, gate.updated_document(gate.scan_tree(REPO_ROOT), allow))
+    assert copy.read_text() == gate.DEFAULT_ALLOWLIST.read_text()
+
+
 # --- main / exit codes -------------------------------------------------------
 
 
