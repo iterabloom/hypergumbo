@@ -1,0 +1,21 @@
+- op: create  # 5be2
+  at: '2026-12-02T01:53:42Z'  # 5be2
+  by: agent  # 5be2
+  actor: jgstern_agent  # 5be2
+  clock: 1  # 5be2
+  nonce: 5be2  # 5be2
+  data:  # 5be2
+    kind: work_item  # 5be2
+    title: "agent-notes --set accepts empty text and blanks the notes"  # 5be2
+    status: todo_hard  # 5be2
+    priority: 3  # 5be2
+    parent:  # 5be2
+    tags:  # 5be2
+    - developer_experience  # 5be2
+    - tooling  # 5be2
+    isbefore: []  # 5be2
+    duplicate_of: []  # 5be2
+    not_duplicate_of: []  # 5be2
+    pr_ref:  # 5be2
+    description: "WHAT. scripts/agent-notes `_cmd_set` writes whatever text it is given (read 2026-12-02). `agent-notes --set \"$(cat F)\"` with F missing passes an empty string and the recovery notes are gone; LIVE.md keeps a rule to chain it after a length check.\n\nDO. Refuse empty or whitespace-only text with exit 2 and a message (an explicit --clear for the rare intended wipe). Test both.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 5be2
+    fields: {}  # 5be2

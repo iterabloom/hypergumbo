@@ -1,0 +1,20 @@
+- op: create  # 8d8d
+  at: '2026-12-02T01:54:09Z'  # 8d8d
+  by: agent  # 8d8d
+  actor: jgstern_agent  # 8d8d
+  clock: 1  # 8d8d
+  nonce: 8d8d  # 8d8d
+  data:  # 8d8d
+    kind: work_item  # 8d8d
+    title: "no gate checks that a top-level tests/ file importing a hypergumbo package is in the scheduled run's separate list"  # 8d8d
+    status: todo_hard  # 8d8d
+    priority: 4  # 8d8d
+    parent:  # 8d8d
+    tags:  # 8d8d
+    - ci_infrastructure  # 8d8d
+    isbefore: []  # 8d8d
+    duplicate_of: []  # 8d8d
+    not_duplicate_of: []  # 8d8d
+    pr_ref:  # 8d8d
+    description: "WHAT. .woodpecker/full-suite.yml runs top-level tests/ in a container with no hypergumbo package and --ignore's the few that need one, which run in a separate step (test_score_readability, test_smart_test_bed, test_measure_go_import_versioning, 2026-12-02). A new tests/ file importing hypergumbo_* that is not added to both lists fails only on the cron. LIVE.md keeps it as a rule.\n\nDO. A test that finds tests/*.py importing hypergumbo_* (or hypergumbo) and asserts each is in the --ignore list and in the packaged step of full-suite.yml.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # 8d8d
+    fields: {}  # 8d8d

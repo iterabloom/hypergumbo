@@ -1,0 +1,21 @@
+- op: create  # e81c
+  at: '2026-12-02T01:54:02Z'  # e81c
+  by: agent  # e81c
+  actor: jgstern_agent  # e81c
+  clock: 1  # e81c
+  nonce: e81c  # e81c
+  data:  # e81c
+    kind: work_item  # e81c
+    title: "no gate stops two packages' test or helper modules from sharing a basename"  # e81c
+    status: todo_hard  # e81c
+    priority: 4  # e81c
+    parent:  # e81c
+    tags:  # e81c
+    - ci_infrastructure  # e81c
+    - smart_test  # e81c
+    isbefore: []  # e81c
+    duplicate_of: []  # e81c
+    not_duplicate_of: []  # e81c
+    pr_ref:  # e81c
+    description: "WHAT. Test modules (test_*.py, _helper / _fixture modules) of two packages with one basename collide when one pytest run collects both (the full suite, smart-test --full). LIVE.md keeps it as a rule to remember. Checked 2026-12-02: no test module basename is shared today (the only duplicates are fixture files: app.py, a.py, models.py), so this is preventive.\n\nDO. A test that lists the .py basenames under packages/*/tests and tests/ (fixtures directories excluded) and fails on a duplicate, naming both paths.\n\nOWNER-APPROVED 2026-12-01/02 (\"apply all that once this current PR gets merged\"); plan: ~/hypergumbo_lab_notebook/after_prb_12012026/PLAN.md."  # e81c
+    fields: {}  # e81c
