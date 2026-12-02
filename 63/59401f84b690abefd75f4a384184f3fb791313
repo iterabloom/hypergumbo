@@ -1,0 +1,3 @@
+Original commit body from cb9302316cb053fcbbda3fa192054e16fc10b863:
+
+Rust scopes a use declared in a block to that block; the analyzer kept one alias table per file, so two functions that each aliased the same local name to different types shared whichever came last (ripgrep flags/defs.rs:1179 named FieldMatchSeparator::disabled for a ContextSeparator call). Module-level tables now hold module-scope use items only; a scoped table adds each block's use items in that block. Tests: new test_rust_block_scoped_use.py (red before, red under mutation); every test importing the Rust analyzer, 2497 passed, rust.py 100%.
