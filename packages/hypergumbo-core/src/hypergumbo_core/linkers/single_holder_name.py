@@ -130,6 +130,7 @@ from .registry import (
     LinkerContext,
     LinkerResult,
     register_linker,
+    stated_as_consumed,
 )
 
 PASS_ID = make_pass_id("single-holder-name-linker")
@@ -238,7 +239,10 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             resolved_stubs.update(edge.derived_from or ())
 
     for edge in ctx.edges:
-        if edge.edge_type != "calls" or edge.is_resolved or edge.id in resolved_stubs:
+        if (
+            edge.edge_type != "calls" or edge.is_resolved or edge.id in resolved_stubs
+            or stated_as_consumed(edge)
+        ):
             continue
         caller = symbol_by_id.get(edge.src)
         scope = ctx.import_scopes.get(caller.path) if caller is not None else None

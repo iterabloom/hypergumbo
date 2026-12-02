@@ -885,6 +885,22 @@ def test_a_stub_an_earlier_linker_resolved_gets_no_second_answer() -> None:
     assert link_method_call_recovery(_ctx(symbols, [stub, built, contains, answered])).edges == []
 
 
+
+def test_a_stub_stated_as_consumed_gets_no_second_answer() -> None:
+    """An earlier linker found the stub answered by an edge another producer
+    already held, and said so on the stub (``consumed_by``): it is answered
+    as a stub named in a ``derived_from`` is."""
+    main = _sym("j:T.java:5-9:T.run:method", "T.run", "method", language="java", start=5, end=9)
+    stream = _sym("j:S.java:1-30:Stream:class", "Stream", "class", language="java", path="S.java", end=30)
+    stream_read = _sym("j:S.java:10-20:Stream.read:method", "Stream.read", "method",
+                       language="java", path="S.java", start=10, end=20)
+    stub = _edge(main.id, "java:external:0-0:read:unresolved", "calls", line=7,
+                 evidence_type="ast_method_unresolved")
+    built = _edge(main.id, stream.id, "instantiates", line=7)
+    contains = _edge(stream.id, stream_read.id, "contains", line=10)
+    stub.meta = {**(stub.meta or {}), "consumed_by": {"earlier-linker": "j:P.java:10-20:Protocol.read:method"}}
+    assert link_method_call_recovery(_ctx([main, stream, stream_read], [stub, built, contains])).edges == []
+
 def test_of_a_classs_overloads_the_one_that_takes_the_arguments_is_recovered() -> None:
     """``Builder().addHeader("a: b")``: the class declares ``addHeader(line)``
     and, after it, ``addHeader(name, value)``. The call writes one argument."""

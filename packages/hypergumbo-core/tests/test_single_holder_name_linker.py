@@ -157,6 +157,14 @@ def test_a_stub_another_linker_resolved_is_not_bound_again() -> None:
     assert _link([holder, other, caller], [stub, earlier], _files()) == []
 
 
+
+def test_a_stub_stated_as_consumed_is_not_bound_again() -> None:
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    caller = _caller()
+    stub = _member_call(caller, "drain")
+    stub.meta = {**(stub.meta or {}), "consumed_by": {"earlier-linker": "some:other:target"}}
+    assert _link([holder, caller], [stub], _files()) == []
+
 def test_one_edge_per_caller_and_target() -> None:
     holder = _sym("method", "Queue.drain", "src/queue.ts")
     caller = _caller()

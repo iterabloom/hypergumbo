@@ -566,6 +566,57 @@ def _demote_stubs_named_as_consumed(
     return demoted
 
 
+def _demote_stubs_stated_as_consumed(
+    edges: "list[Edge]", policy: ArbitrationPolicy,
+) -> int:
+    """ADR-0057 §14.1, the stated channel: a stub a pass STATED it consumed.
+
+    A linker that resolves a stub to a target its caller already reaches by a
+    resolved edge (another backend's, the analyzer's, its own for an earlier
+    stub) mints no second edge, so no edge names the stub in
+    ``derived_from``. The linker returns the pair instead and the registry
+    stamps the stub's ``meta["consumed_by"]`` (pass id -> target id,
+    ``linkers.registry.stamp_consumed``). A stub stamped by a pass that may
+    supersede is marked against the resolved edge with its ``src``, that
+    target and its ``edge_type``: the first in list order, so the one the
+    dedup fold kept. The mark is not gated on that edge's origin -- the
+    statement is the granted pass's, the edge is only the one that survived
+    -- and no edge, no mark (removed, remapped or demoted since). Passes are
+    read in sorted order; the first that finds an edge marks. Runs after the
+    ``derived_from`` read and skips a stub it marked, so a stub is halved
+    once.
+    """
+    allowed = _passes_that_may_supersede()
+    held: dict[tuple[str, str, str], Edge] = {}
+    for edge in edges:
+        if edge.is_resolved:
+            held.setdefault((edge.src, edge.dst, edge.edge_type), edge)
+    demoted = 0
+    for stub in edges:
+        if stub.is_resolved:
+            continue
+        meta = stub.meta or {}
+        stated = meta.get("consumed_by")
+        if not isinstance(stated, dict) or "superseded_by" in meta:
+            continue
+        for pass_id in sorted(stated):
+            if pass_id not in allowed:
+                continue
+            resolved = held.get((stub.src, stated[pass_id], stub.edge_type))
+            if resolved is None:
+                continue
+            base = stub.rank_score if stub.rank_score is not None else stub.confidence
+            stub.rank_score = base * policy.superseded_stub_rank_factor
+            stub.meta = {
+                **meta,
+                "superseded_by": resolved.id,
+                "superseded_by_origin": list(resolved.origin),
+            }
+            demoted += 1
+            break
+    return demoted
+
+
 def demote_superseded_stubs(
     symbols: "list[Symbol]", edges: "list[Edge]", *, policy: ArbitrationPolicy = BUILTIN_POLICY,
 ) -> int:
@@ -610,6 +661,7 @@ def demote_superseded_stubs(
     from .ir import _edge_call_lines, stated_module_of
 
     demoted = _demote_stubs_named_as_consumed(edges, policy)
+    demoted += _demote_stubs_stated_as_consumed(edges, policy)
 
     by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     languages = {s.language for s in symbols if s.language}

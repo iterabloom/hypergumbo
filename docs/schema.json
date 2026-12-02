@@ -1771,6 +1771,9 @@
             "component_name": {
               "description": "Component ``imports`` edge (astro / blade / handlebars / svelte / vue): the tag name used at the reference site."
             },
+            "consumed_by": {
+              "description": "ADR-0057 \u00a714.1 (WI-jimis): on an UNRESOLVED stub, pass id -> the in-repo target id that linker pass resolved the stub to where a resolved edge of the same caller already reached that target, so the pass minted no edge of its own. Stated by the linker registry from ``LinkerResult.consumed`` (``linkers.registry.stamp_consumed``); finalize sub-step 7a marks the stub against that edge when the pass may supersede. Absent when no pass stated it."
+            },
             "controller": {
               "description": "Route->handler edge (Phoenix): the controller module the route named."
             },
