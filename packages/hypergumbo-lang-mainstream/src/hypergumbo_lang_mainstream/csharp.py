@@ -3601,13 +3601,17 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             if usings is not None:
                 file_usings[cs_file] = usings
             file_absorbed[cs_file] = absorbed
-            if analysis.symbols:
+            # Only an unreadable file (no usings table) is skipped. A parsed
+            # file that declares nothing, a top-level-statements Program.cs,
+            # still reaches the edge pass, which anchors its calls on the
+            # file (INV-zopiz).
+            if usings is None:
+                files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+            else:
                 # WI-lutob: this override bypasses the base analyze()'s shape_id
                 # auto-stamp loop; stamp it here from node_for_symbol.
                 _stamp_shape_ids(self, analysis)
                 file_analyses[cs_file] = analysis
-            else:
-                files_skipped += 1
 
         # The usings in scope in each file, by the path ``Symbol.path``
         # spells; every file read gets a table, an empty one too: its presence

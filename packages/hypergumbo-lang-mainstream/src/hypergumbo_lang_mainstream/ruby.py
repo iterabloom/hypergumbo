@@ -4132,10 +4132,10 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree, source, rel_path, run.execution_id,
             )
             populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-            if analysis.symbols:
-                file_analyses[rb_file] = analysis
-            else:
-                files_skipped += 1
+            # Every parsed file reaches the edge pass, a file that declares
+            # nothing too: an RSpec spec or a script holds only top-level
+            # calls and requires, anchored on the file (INV-zopiz).
+            file_analyses[rb_file] = analysis
 
         # Build the global symbol registry, and the method keys two files
         # declare (``_declared_once``).
@@ -4160,7 +4160,7 @@ class RubyAnalyzer(TreeSitterAnalyzer):
             global_symbols,
         )
 
-        # Pass 2: Extract edges from files with symbols
+        # Pass 2: Extract edges from every parsed file
         resolver = NameResolver(global_symbols)
         all_symbols: list[Symbol] = []
         all_edges: list[Edge] = []

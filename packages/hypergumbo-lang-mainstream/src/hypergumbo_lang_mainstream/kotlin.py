@@ -1823,8 +1823,8 @@ def _extract_symbols_from_file(
     file_stable_id: str = "",
     *,
     rel_path: str,
-) -> FileAnalysis:
-    """Extract symbols from a single Kotlin file.
+) -> Optional[FileAnalysis]:
+    """Extract symbols from a single Kotlin file; ``None`` when it cannot be read.
 
     ``file_stable_id`` is the file-identity anchor for this file's symbols
     (WI-bokab). ``KotlinAnalyzer.analyze`` computes it once per file from
@@ -1845,7 +1845,7 @@ def _extract_symbols_from_file(
         tree = _parse_kotlin(parser, source)
     except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
         run.record_failed_file(str(file_path), f"{type(e).__name__}: {e}")
-        return FileAnalysis()
+        return None
     # WI-bulaz: a parse that needed error recovery is recorded, not silent.
     record_partial_parse(run, str(file_path), tree)
     # WI-palus: every type a stable id hashes is written through the imports.
@@ -3499,10 +3499,13 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
             analysis = _extract_symbols_from_file(
                 kt_file, parser, run, file_stable_id, rel_path=rel_path,
             )
-            if analysis.symbols:
-                file_analyses[kt_file] = analysis
+            # Only an unreadable file is skipped. A parsed file that declares
+            # nothing (an import-only file) still reaches the edge pass, which
+            # anchors its imports on the file (INV-zopiz).
+            if analysis is None:
+                files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
             else:
-                files_skipped += 1
+                file_analyses[kt_file] = analysis
 
         # Build global symbol registry: callable references (``::f``,
         # ``X::m``) and annotation targets still look a name up in it; no call
