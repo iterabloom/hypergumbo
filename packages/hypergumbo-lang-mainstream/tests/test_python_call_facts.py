@@ -539,6 +539,23 @@ def test_a_later_library_import_of_a_name_leaves_it_out_of_the_table(tmp_path: P
     assert _resolved(nodes, edges, 4) == set()
 
 
+
+def test_a_module_alias_a_function_rebinds_leaves_the_table(tmp_path: Path) -> None:
+    """A plain ``import ... as t`` that one function rebinds to a library is a
+    name of two meanings in the file: the file-wide table holds neither, so
+    the call in that function is not bound to the in-tree module's function."""
+    nodes, edges = _map(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/taxonomy.py": "def get_language(p): pass\n",
+        "main.py": (
+            "import pkg.taxonomy as t\n"
+            "def parser(name):\n"
+            "    import tree_sitter_language_pack as t\n"
+            "    return t.get_language(name)\n"
+        ),
+    })
+    assert _resolved(nodes, edges, 4) == set()
+
 def test_pytests_configured_pythonpath_is_on_a_test_files_path(tmp_path: Path) -> None:
     modules = _modules(tmp_path, {
         "pkg/tests/__init__.py": "",

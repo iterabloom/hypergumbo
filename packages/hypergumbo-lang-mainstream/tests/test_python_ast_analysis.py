@@ -8428,20 +8428,17 @@ def test_run_module_attr_ref_function_local_import_resolves(
 def test_run_module_attr_ref_coreferent_from_import_alias_resolves(
     tmp_path: Path,
 ) -> None:
-    """INV-nuzas / INV-fahub: a function-local ``from pkg import sub as m`` that
-    binds the SAME in-tree submodule already recorded as a module alias in the
-    FILE-scoped ``module_imports`` (via a SIBLING scope's plain ``import pkg.sub
-    as m``) is a CO-REFERENT module alias, not a value shadow. The read
-    ``m.CONST`` must retarget to the real in-tree variable via a ``references``
-    edge, not mint a workspace-prefixed phantom ``external_symbol``.
+    """INV-nuzas / INV-fahub: a function-local ``from pkg import sub as m`` of an
+    in-tree submodule is a module alias in its function. The read ``m.CONST``
+    must retarget to the real in-tree variable via a ``references`` edge, not
+    mint a workspace-prefixed phantom ``external_symbol``.
 
-    ``module_imports`` is FILE-scoped (built by an ``ast.walk`` over the whole
-    tree), so a plain ``import authpkg.config as cfg`` in ``pollute()`` makes
-    ``cfg`` a resolvable module alias in ``read()`` too. ``_collect_local_bindings``
-    therefore excludes ``read()``'s own co-referent ``from authpkg import config
-    as cfg`` from the INV-fahub shadow set; adding it unconditionally would make
-    the retarget guard suppress the correct resolution and emit
-    ``python:authpkg.config:0-0:authpkg.config.CONFIG:attribute`` (remapped to a
+    A sibling function's plain ``import authpkg.config as cfg`` binds ``cfg``
+    in that function only; in ``read()`` the binding in force is ``read()``'s
+    own from-import, which ``_collect_local_bindings`` must not count as a
+    shadow of itself (counted, the retarget guard would suppress the correct
+    resolution and emit
+    ``python:authpkg.config:0-0:authpkg.config.CONFIG:attribute``, remapped to a
     workspace-prefixed ``external_symbol``). The shape arises when a test method
     plain-imports an analyzer module while a sibling method from-imports it."""
     _build_nuzas_monorepo(tmp_path)

@@ -520,92 +520,170 @@ def _alias_hints_under(
     does not make ``N`` mean ``M.N`` in Elixir (it imports functions, it
     aliases nothing), so the qualifier of a call is expanded without those
     entries (``_ElixirCalls``); the framework readers keep the table as it is.
+
+    A directive inside a function body holds in that function only
+    (:func:`_function_scoped_aliases`): it is in this file-wide table only when
+    the file gives its name no other meaning.
     """
     hints: dict[str, str] = {}
+    for node in iter_tree(root):
+        if node.type == "call" and _def_body_of(node, source) is None:
+            hints.update(_directive_hints(node, source, with_imports=with_imports))
+    for name, spans in _function_scoped_aliases(root, source, with_imports=with_imports).items():
+        paths = {span[2] for span in spans}
+        if name not in hints and len(paths) == 1:
+            hints[name] = paths.pop()
+    return hints
 
+
+#: The definition macros whose ``do`` block is a function body: an ``alias``
+#: or ``import`` written in one holds in that function only.
+_FUNCTION_DEFINITIONS = frozenset({"def", "defp", "defmacro", "defmacrop"})
+
+
+def _def_body_of(node: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node | None":
+    """The ``do`` block of the function whose body holds ``node``, if any (a
+    ``defmodule`` met first: none)."""
+    cur = node.parent
+    while cur is not None:
+        if cur.type == "do_block" and cur.parent is not None:
+            ident = find_child_by_type(cur.parent, "identifier")
+            name = node_text(ident, source) if ident is not None else ""
+            if name in _FUNCTION_DEFINITIONS:
+                return cur
+            if name == "defmodule":
+                return None
+        cur = cur.parent
+    return None
+
+
+def _function_scoped_aliases(
+    root: "tree_sitter.Node", source: bytes, *, with_imports: bool = True,
+) -> "dict[str, list[tuple[int, int, str]]]":
+    """Names a directive inside a function body binds, each mapped to where the
+    directive applies (from its end to the end of the body) and the module it
+    names there. Elixir scopes ``alias`` lexically: two functions that each
+    write ``alias Jason, as: Enc`` / ``alias Poison, as: Enc`` mean two things
+    by ``Enc``. A name a directive outside every function also binds is left
+    out: the file-wide reading stands for it."""
+    top: set[str] = set()
+    scoped: dict[str, list[tuple[int, int, str]]] = {}
     for node in iter_tree(root):
         if node.type != "call":
             continue
-
-        target = find_child_by_type(node, "identifier")
-        if not target:  # pragma: no cover - call nodes always have identifier
+        made = _directive_hints(node, source, with_imports=with_imports)
+        if not made:
             continue
+        body = _def_body_of(node, source)
+        for name, path in made.items():
+            if body is None:
+                top.add(name)
+            else:
+                scoped.setdefault(name, []).append((node.end_byte, body.end_byte, path))
+    return {name: spans for name, spans in scoped.items() if name not in top}
 
-        target_name = node_text(target, source)
 
-        if target_name == "alias":
-            args = find_child_by_type(node, "arguments")
-            if not args:  # pragma: no cover - alias always has arguments
-                continue
+def _aliases_in_force(
+    file_aliases: "dict[str, str]",
+    scoped: "dict[str, list[tuple[int, int, str]]]",
+    at: "tree_sitter.Node",
+) -> "dict[str, str]":
+    """The alias table a node reads: the file's, without the names bound only
+    in functions, plus those whose directive is in force at ``at``."""
+    view = {name: path for name, path in file_aliases.items() if name not in scoped}
+    for name, spans in scoped.items():
+        in_force = [span for span in spans if span[0] <= at.start_byte < span[1]]
+        if in_force:
+            view[name] = max(in_force, key=lambda span: span[0])[2]
+    return view
 
-            # Find the module being aliased
-            module_node = None
+
+def _directive_hints(
+    node: "tree_sitter.Node", source: bytes, *, with_imports: bool = True,
+) -> dict[str, str]:
+    """The short-name -> module hints ONE ``alias`` (or, ``with_imports``,
+    ``import``) call makes; empty for any other call."""
+    hints: dict[str, str] = {}
+
+    target = find_child_by_type(node, "identifier")
+    if not target:  # pragma: no cover - call nodes always have identifier
+        return hints
+
+    target_name = node_text(target, source)
+
+    if target_name == "alias":
+        args = find_child_by_type(node, "arguments")
+        if not args:  # pragma: no cover - alias always has arguments
+            return hints
+
+        # Find the module being aliased
+        module_node = None
+        for child in args.children:
+            if child.type == "alias":
+                module_node = child
+                break
+
+        if module_node is None:
+            # The MULTI-ALIAS BRACE FORM, `alias Phx.New.{Project,
+            # Generator}`, is ordinary Elixir and produces a different tree:
+            # `arguments -> dot -> [alias "Phx.New", ".", tuple]`, so there
+            # is no `alias` child of `arguments` to find and each member is
+            # read from the tuple here.
+            #
+            # Qualified-call resolution is exact: it asks whether the
+            # project defines `Project`, which it does not -- it defines
+            # `Phx.New.Project` -- so without these hints calls such as
+            # `Project.ecto?` would go unresolved (WI-kafor).
             for child in args.children:
-                if child.type == "alias":
-                    module_node = child
-                    break
-
-            if module_node is None:
-                # The MULTI-ALIAS BRACE FORM, `alias Phx.New.{Project,
-                # Generator}`, is ordinary Elixir and produces a different tree:
-                # `arguments -> dot -> [alias "Phx.New", ".", tuple]`, so there
-                # is no `alias` child of `arguments` to find and each member is
-                # read from the tuple here.
-                #
-                # Qualified-call resolution is exact: it asks whether the
-                # project defines `Project`, which it does not -- it defines
-                # `Phx.New.Project` -- so without these hints calls such as
-                # `Project.ecto?` would go unresolved (WI-kafor).
-                for child in args.children:
-                    if child.type != "dot":
+                if child.type != "dot":
+                    continue
+                prefix_node = find_child_by_type(child, "alias")
+                tuple_node = find_child_by_type(child, "tuple")
+                if prefix_node is None or tuple_node is None:
+                    continue
+                prefix = node_text(prefix_node, source)
+                for member in tuple_node.children:
+                    if member.type != "alias":
                         continue
-                    prefix_node = find_child_by_type(child, "alias")
-                    tuple_node = find_child_by_type(child, "tuple")
-                    if prefix_node is None or tuple_node is None:
-                        continue
-                    prefix = node_text(prefix_node, source)
-                    for member in tuple_node.children:
-                        if member.type != "alias":
-                            continue
-                        member_name = node_text(member, source)
-                        hints[member_name.rsplit(".", 1)[-1]] = (
-                            f"{prefix}.{member_name}"
-                        )
+                    member_name = node_text(member, source)
+                    hints[member_name.rsplit(".", 1)[-1]] = (
+                        f"{prefix}.{member_name}"
+                    )
 
-            if module_node:
-                full_path = node_text(module_node, source)
-                # Check for 'as:' option in keywords
-                kw_node = find_child_by_type(args, "keywords")
-                if kw_node:
-                    # Look for as: Alias pattern
-                    for pair in kw_node.children:
-                        if pair.type == "pair":
-                            key_node = find_child_by_type(pair, "keyword")
-                            if key_node and node_text(key_node, source).strip().rstrip(":") == "as":
-                                value_node = find_child_by_type(pair, "alias")
-                                if value_node:
-                                    alias_name = node_text(value_node, source)
-                                    hints[alias_name] = full_path
-                                    break
-                    else:
-                        # No as: found, use last component of module path
-                        short_name = full_path.rsplit(".", 1)[-1]
-                        hints[short_name] = full_path
+        if module_node:
+            full_path = node_text(module_node, source)
+            # Check for 'as:' option in keywords
+            kw_node = find_child_by_type(args, "keywords")
+            if kw_node:
+                # Look for as: Alias pattern
+                for pair in kw_node.children:
+                    if pair.type == "pair":
+                        key_node = find_child_by_type(pair, "keyword")
+                        if key_node and node_text(key_node, source).strip().rstrip(":") == "as":
+                            value_node = find_child_by_type(pair, "alias")
+                            if value_node:
+                                alias_name = node_text(value_node, source)
+                                hints[alias_name] = full_path
+                                break
                 else:
-                    # No keywords, use last component of module path
+                    # No as: found, use last component of module path
                     short_name = full_path.rsplit(".", 1)[-1]
                     hints[short_name] = full_path
+            else:
+                # No keywords, use last component of module path
+                short_name = full_path.rsplit(".", 1)[-1]
+                hints[short_name] = full_path
 
-        elif target_name == "import" and with_imports:
-            args = find_child_by_type(node, "arguments")
-            if args:
-                for child in args.children:
-                    if child.type == "alias":
-                        full_path = node_text(child, source)
-                        # For imports, use the full module name as hint
-                        short_name = full_path.rsplit(".", 1)[-1]
-                        hints[short_name] = full_path
-                        break
+    elif target_name == "import" and with_imports:
+        args = find_child_by_type(node, "arguments")
+        if args:
+            for child in args.children:
+                if child.type == "alias":
+                    full_path = node_text(child, source)
+                    # For imports, use the full module name as hint
+                    short_name = full_path.rsplit(".", 1)[-1]
+                    hints[short_name] = full_path
+                    break
 
     return hints
 
@@ -3294,6 +3372,9 @@ class _ElixirCalls:
     declared: dict[str, list[Symbol]]
     #: The file's ``alias`` directives (imports left out).
     aliases: dict[str, str]
+    #: The names an ``alias`` inside a function binds there only
+    #: (:func:`_function_scoped_aliases`).
+    scoped_aliases: "dict[str, list[tuple[int, int, str]]]"
     imported_modules: set[str]
     only_bindings: dict[str, str]
 
@@ -3382,7 +3463,10 @@ class _ElixirCalls:
                 "elixir", caller.id, func_name, node.start_point[0] + 1, PASS_ID,
                 self.run_id, call_construct="method", argument_count=arity,
             )
-        module = _expand_alias(written, {**self.aliases, **_nested_aliases(node, self.source)})
+        module = _expand_alias(written, {
+            **_aliases_in_force(self.aliases, self.scoped_aliases, node),
+            **_nested_aliases(node, self.source),
+        })
         return self._qualified(
             caller, node, func_name, arity, module,
             # The ``alias`` directive bound the written qualifier.
@@ -3471,6 +3555,7 @@ def _extract_edges_from_tree(
         source=source, run_id=run_id, symbols_at=symbols_at, file_anchor=file_anchor,
         path=file_path, own=own, declared=declared,
         aliases=_alias_hints_under(tree.root_node, source, with_imports=False),
+        scoped_aliases=_function_scoped_aliases(tree.root_node, source, with_imports=False),
         imported_modules=imported_modules, only_bindings=import_only_bindings,
     )
 
