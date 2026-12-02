@@ -1,0 +1,18 @@
+Original commit body from 371c43930ebdc9de8b176bdae1fcb9a2bba83e09:
+
+Demo prep, part 2: worker fixes for P2 items the demo panel judged to matter or possibly matter. Each commit says what was wrong, what changed and how it was verified.
+
+- Spring Data repository calls are database I/O (community overlay java-spring-data.yaml, Java + Kotlin). petclinic: 5 db_write; reads on app-declared query methods not covered. (WI-tafum)
+- Java super.m() outside an override pinned to the parent (already fixed by 206ea2225; test only). (WI-mapas)
+- Java method references and annotations bind through the file imports; jedis: 0 lost, 30 gained. (WI-sokuh)
+- Slices are closed over their nodes: no file-import edges from a reached class. (WI-harav)
+- dead-code-maybe seeds from every floored entry; the entry cap counts code, not stand-ins. (WI-mitoj)
+- The overlay-examples offer only from init-catalogs; io-allowlist commands updated. (WI-kipid)
+- solidity_abi binds JS calls only through a contract-bound receiver: openzeppelin 6,690 -> 689, 10/10 sampled right. (WI-kabin)
+- release-check fails while the scheduled full suite is red (nightly not consulted). (WI-pisal)
+- Rust: deref wrappers seen through; cross-file return types read in the caller terms; unannotated spawn().unwrap() typed as Child. (WI-nutot, WI-zosik, WI-rupah)
+- JS/TS const and Python local bound to a function reach it. (WI-riloj)
+- Go io.ReadAll/ReadFull/Copy take their reader origin; same-name attribute read anchoring. (WI-mamar, WI-pimun)
+- Integration fixes: CATALOGUES.md regenerated; JVM strict-stdlib tests assert on the catalogue alone (include_defaults=False, as python).
+
+prepr DONE (PREPR_FINAL=1): 40474 passed; check-package-coverage --serial 100%; tests/ 3104 passed.
