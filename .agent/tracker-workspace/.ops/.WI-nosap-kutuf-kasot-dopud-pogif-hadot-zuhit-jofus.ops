@@ -29,3 +29,18 @@
   set: {}  # b0a2
   add:  # b0a2
     not_duplicate_of: [WI-vopub-nopuh-hufub-fimif-mulim-paham-molub-ruzup]  # b0a2
+- op: update  # d937
+  at: '2026-12-02T06:18:23Z'  # d937
+  by: agent  # d937
+  actor: jgstern_agent  # d937
+  clock: 3  # d937
+  nonce: d937  # d937
+  set:  # d937
+    status: done  # d937
+- op: discuss  # 0897
+  at: '2026-12-02T06:18:24Z'  # 0897
+  by: agent  # 0897
+  actor: jgstern_agent  # 0897
+  clock: 4  # 0897
+  nonce: '0897'  # 0897
+  message: "Done in PR #2509 (merged to dev 4e6dfd869). The pre-PR run is scripts/prepr, with tests/test_prepr.py (12 cases). Repro on merged dev: `scripts/prepr --help` prints the verdict rule (DONE / STOP / FAILED as the last line of <log-dir>/prepr.txt) and the final-check rule; `scripts/prepr onlyone` prints the usage line and exits 2; `smart-test tests/test_prepr.py` 12 passed. Production run: scripts/prepr was PR #2509's own pre-PR check: every step rc=0, architecture and manifest committed, verdict DONE (log ~/hypergumbo_lab_notebook/after_prb_12012026/nosap/checks/prepr.txt). Carried over with reasons in comments: stop at the first red step that later steps depend on; self-claims and per-package off by default (owner 11-19, 11-24); the call-anchor and allowlist-commands gates in the quick step on a packages/*/src change (now also when there is no merge-base). The final-check rule (PLAN item 10) is in --help and PREPR_FINAL=1 runs it: check-package-coverage --serial, then smart-test tests/ packages/hypergumbo/tests; --full only for state shared across packages. Changed: the log dir resolves against the caller's cwd (the old one landed inside the repo for a relative path); the CI stand-ins are written per run into the log dir, not kept in the tree. AGENTS.md points to it. NOT exercised on a real run yet: PREPR_FINAL=1 and PREPR_PER_PACKAGE=1 (tested only with stand-ins)."  # 0897

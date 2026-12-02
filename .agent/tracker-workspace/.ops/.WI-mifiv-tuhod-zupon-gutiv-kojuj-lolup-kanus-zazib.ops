@@ -1,0 +1,21 @@
+- op: create  # bf93
+  at: '2026-12-02T05:03:42Z'  # bf93
+  by: agent  # bf93
+  actor: jgstern_agent  # bf93
+  clock: 1  # bf93
+  nonce: bf93  # bf93
+  data:  # bf93
+    kind: work_item  # bf93
+    title: "selection index: four threads converting one format-1 index at once raised 'unable to open database file' under a full suite run (race or flake, not known)"  # bf93
+    status: todo_hard  # bf93
+    priority: 3  # bf93
+    parent:  # bf93
+    tags:  # bf93
+    - smart_test  # bf93
+    - ci_infrastructure  # bf93
+    isbefore: []  # bf93
+    duplicate_of: []  # bf93
+    not_duplicate_of: []  # bf93
+    pr_ref:  # bf93
+    description: "WHAT. packages/hypergumbo-core/tests/test_selection_index_format.py::TestTwoOpenersAtOnce::test_they_convert_once (four threads call open_index on one format-1 index at once; exactly one conversion, no error) failed once under a full suite run: errors == [OperationalError('unable to open database file')].\n\nEVIDENCE (2026-12-02): smart-test --full on branch jgstern-agent/fix/typing-special-form-hints at dee43de0a (a Python-analyzer change; nothing in core): 1 failed, 47,066 passed; log ~/hypergumbo_lab_notebook/after_prb_12012026/pizan/checks/full.log. The same test passed in the two other full runs that day (47,051 and 47,030 passed) and 5 of 5 times run alone. Not reproduced on demand.\n\nNOT KNOWN: whether this is the test (load: /tmp, file descriptors) or a real race in selection_index.open_index -- an opener that replaces or renames the file during conversion while another thread opens it would raise exactly this. smart-test runs can open one index concurrently, so a race would be a product defect, not only a flaky test. Next step: read open_index's conversion path for the window between backup/rename and the other opener's connect; try to reproduce with many threads and a slowed copy."  # bf93
+    fields: {}  # bf93
