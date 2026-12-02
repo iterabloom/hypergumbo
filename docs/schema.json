@@ -591,6 +591,11 @@
         "implications": {
           "type": "string",
           "description": "What diff-attribution level a consumer can expect from the captured fields alone"
+        },
+        "byte_reproducible": {
+          "type": "boolean",
+          "const": true,
+          "description": "Present only when the survey ran with --reproducible: execution_id / origin_run_id are sha256: digests of pass, run_signature and repo_fingerprint; generated_at and started_at are SOURCE_DATE_EPOCH (else 1970-01-01T00:00:00Z); duration_ms is 0 and cpu_ms null (not measured). Two such surveys of one tree with one toolchain are byte-identical"
         }
       }
     },
@@ -2269,7 +2274,7 @@
       "properties": {
         "execution_id": {
           "type": "string",
-          "description": "Unique run identifier (uuid)"
+          "description": "Unique run identifier: uuid:<UUID v4>, or under survey --reproducible a sha256: digest of pass, run_signature and repo_fingerprint"
         },
         "pass": {
           "type": "string",

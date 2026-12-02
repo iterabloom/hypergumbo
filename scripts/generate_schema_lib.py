@@ -883,7 +883,7 @@ def _analysis_run_spec() -> ClassSpec:
         description="Provenance tracking for an analysis pass",
         renames={"pass_id": "pass"},
         decorations={
-            "execution_id": {"description": "Unique run identifier (uuid)"},
+            "execution_id": {"description": "Unique run identifier: uuid:<UUID v4>, or under survey --reproducible a sha256: digest of pass, run_signature and repo_fingerprint"},
             "run_signature": {"description": "Deterministic config hash"},
             "repo_fingerprint": {"description": (
                 "Content hash of the analyzed tree, serialized "

@@ -1533,6 +1533,15 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     no_sketch_fan_out = getattr(args, "no_sketch_fan_out", False)
+    reproducible = getattr(args, "reproducible", False)
+    if reproducible:
+        # Refuse a malformed SOURCE_DATE_EPOCH before any analysis runs.
+        from .reproducible import reproducible_timestamp
+        try:
+            reproducible_timestamp()
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
     # Detect and filter locale documentation directories
     _setup_locale_filtering(repo_root, locale)
@@ -1555,6 +1564,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         max_handler_slices=max_handler_slices,
         gzip_output=gzip_output,
         no_sketch_fan_out=no_sketch_fan_out,
+        reproducible=reproducible,
     )
 
     # Output summary (always at the end) — label with the actually-typed verb
@@ -11266,6 +11276,16 @@ Cache location:
              "`--budgets none`; wins over an explicit `--budgets ...` "
              "value.",
     )
+    p_run.add_argument(
+        "--reproducible",
+        action="store_true",
+        default=False,
+        help="Byte-reproducible output: two runs on the same tree with the "
+             "same hypergumbo write identical JSON. Run ids become "
+             "content-derived (sha256:) and timestamps and durations fixed "
+             "values (SOURCE_DATE_EPOCH if set, else 1970-01-01T00:00:00Z); "
+             "marked by reproducibility_context.byte_reproducible.",
+    )
     p_run.set_defaults(func=cmd_run)
 
     # hypergumbo slice
@@ -13503,6 +13523,7 @@ def run_survey(
     max_handler_slices: int = _DEFAULT_MAX_HANDLER_SLICES,
     gzip_output: bool = False,
     no_sketch_fan_out: bool = False,
+    reproducible: bool = False,
 ) -> list[Path]:
     """
     Run the behavior_map analysis for a repo and write JSON to out_path.
@@ -13550,6 +13571,9 @@ def run_survey(
             and readme_description for fast sketch generation.
             Set False to skip this (avoids loading embedding model).
         progress: If True, show progress indicator with ETA to stderr.
+        reproducible: ``--reproducible``: content-derived run ids and fixed
+            wall-clock fields, so two runs on one tree write the same bytes
+            (``hypergumbo_core.reproducible``; finalize sub-step 7e).
 
     Returns:
         List of file paths for all generated artifacts (main output + tier files).
@@ -13565,7 +13589,7 @@ def run_survey(
         out_path = cache_dir / CANONICAL_SURVEY_FILENAME
 
     generated_files: list[Path] = []
-    behavior_map = new_behavior_map()
+    behavior_map = new_behavior_map(reproducible=reproducible)
 
     # Build a shared file index from a single os.walk() pass, read by the
     # analyzers, profile detection and linkers instead of each running its
@@ -14043,6 +14067,7 @@ def run_survey(
         limits=limits,
         repo_root=repo_root,
         pass_metadata=build_pass_metadata(),
+        reproducible=reproducible,
     )
     finalize(_fin_ctx)
     all_nodes = behavior_map["nodes"]
@@ -14264,7 +14289,9 @@ def run_survey(
                 # compression mode.
                 if gzip_output:
                     from .safety_zones import user_out_open_json_dump_gzip
-                    user_out_open_json_dump_gzip(budget_path, tiered_map)
+                    user_out_open_json_dump_gzip(
+                        budget_path, tiered_map, reproducible=reproducible,
+                    )
                 else:
                     user_out_open_json_dump(budget_path, tiered_map)
                 generated_files.append(budget_path)
@@ -14359,7 +14386,9 @@ def run_survey(
     run_status.phase("Writing output")
     if gzip_output:
         from .safety_zones import user_out_open_json_dump_gzip
-        user_out_open_json_dump_gzip(out_path, behavior_map)
+        user_out_open_json_dump_gzip(
+            out_path, behavior_map, reproducible=reproducible,
+        )
     else:
         user_out_open_json_dump(out_path, behavior_map)
     generated_files.append(out_path)
