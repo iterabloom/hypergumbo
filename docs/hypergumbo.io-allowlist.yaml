@@ -681,6 +681,15 @@ modules:
       purpose: 'user_out wrapper: json.dump into a new hidden sibling of a user-named path,
         published by _publish_when_complete'
     - function: user_out_open_json_dump_gzip
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - survey --gzip --reproducible
+      purpose: 'user_out wrapper: the raw file under a GzipFile with no mtime and no name, for byte-identical output; json.dump into a new hidden sibling of a
+        user-named path, published by _publish_when_complete'
+    - function: user_out_open_json_dump_gzip
       primitive: gzip.open[w]
       family: fs_write
       count: 1
@@ -688,6 +697,15 @@ modules:
       commands:
       - survey --gzip
       purpose: 'user_out wrapper: gzip.open + json.dump into a new hidden sibling of a
+        user-named path, published by _publish_when_complete'
+    - function: user_out_open_json_dump_gzip
+      primitive: gzip.GzipFile[w]
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - survey --gzip --reproducible
+      purpose: 'user_out wrapper: GzipFile(mtime=0, filename='') + json.dump into a new hidden sibling of a
         user-named path, published by _publish_when_complete'
     - function: user_out_write
       primitive: '*.write_text'
