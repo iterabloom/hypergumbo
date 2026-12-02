@@ -670,7 +670,7 @@ class TestGoFileReadErrors:
         with patch.object(Path, "read_bytes", side_effect=OSError("Read failed")):
             result = _extract_symbols_from_file(go_file, parser, run)
 
-        assert result.symbols == []
+        assert result is None
 
     def test_edge_extraction_handles_read_error(self, tmp_path: Path) -> None:
         """Edge extraction handles file read errors gracefully."""

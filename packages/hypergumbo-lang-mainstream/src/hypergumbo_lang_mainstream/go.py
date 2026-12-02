@@ -2003,8 +2003,8 @@ def _extract_symbols_from_file(
     parser: "tree_sitter.Parser",
     run: AnalysisRun,
     file_stable_id: str = "",
-) -> _GoFileAnalysis:
-    """Extract symbols from a single Go file.
+) -> Optional[_GoFileAnalysis]:
+    """Extract symbols from a single Go file; ``None`` when it cannot be read.
 
     Uses iterative tree traversal to avoid RecursionError on deeply nested code.
 
@@ -2022,7 +2022,7 @@ def _extract_symbols_from_file(
         tree = parser.parse(source)
     except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
         run.record_failed_file(str(file_path), f"{type(e).__name__}: {e}")
-        return _GoFileAnalysis()
+        return None
     # WI-bulaz: a parse that needed error recovery is recorded, not silent.
     record_partial_parse(run, str(file_path), tree)
     # WI-juzom: every type a stable id hashes is written by its alias name.
@@ -6731,11 +6731,14 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
         rel_path = str(go_file.relative_to(repo_root))
         file_stable_id = make_file_stable_id("go", normalize_path(rel_path))
         analysis = _extract_symbols_from_file(go_file, parser, run, file_stable_id)
-        if analysis.symbols:
+        # Only an unreadable file is skipped. A parsed file that declares
+        # nothing (imports plus ``var _ = register()``) still reaches the edge
+        # pass, which anchors its calls and imports on the file (INV-zopiz).
+        if analysis is None:
+            files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+        else:
             file_analyses[go_file] = analysis
             files_processed += 1
-        else:
-            files_skipped += 1
 
     # WI-bivin: the declarations grouped by PACKAGE, the scope a bare
     # identifier resolves in; and the packages by directory, for what an

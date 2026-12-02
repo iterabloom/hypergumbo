@@ -914,7 +914,7 @@ class TestKotlinFileReadErrors:
         with patch.object(Path, "read_bytes", side_effect=OSError("Read failed")):
             result = _extract_symbols_from_file(kt_file, parser, run, rel_path="test.kt")
 
-        assert result.symbols == []
+        assert result is None
 
     def test_edge_extraction_handles_read_error(self, tmp_path: Path) -> None:
         """Edge extraction handles file read errors gracefully."""
