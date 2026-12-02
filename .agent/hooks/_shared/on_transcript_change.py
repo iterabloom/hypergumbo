@@ -634,6 +634,29 @@ PLAYBOOKS = [
      "first and write the test manifest second. Re-scan and report before and after at the "
      "same thresholds; no file may be newly flagged."),
 
+    ("multi-package-worktree-playbook",
+     ".agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md",
+     "How one pull request that changes many analyzers or packages is built by several worker "
+     "sub-agents without corrupting each other's work. The orchestrator splits the work into "
+     "file-disjoint packages (shared core files belong to none; a worker that touches one lists "
+     "the hunk), fixes a base commit with a read-only base worktree for measurement, checks every "
+     "claim in the shared brief before sending it, names the model on every worker call (never "
+     "stronger than the project allows), and writes judging bars before any sample. Each worker "
+     "works only in its own git worktree, with PYTHONPATH pinned to that worktree's packages/*/src "
+     "(the editable install points at the main checkout, so without it tests run the wrong code), "
+     "its own XDG_CACHE_HOME (and HF_HOME), tests only through smart-test with paths and -n 2, one "
+     "commit per sub-point staged by name, no stash/clean/add -A/push/rebase/auto-pr/tracker/.ops, "
+     "changelog lines proposed in its report, every new src function called from production, and "
+     "a call-anchor gate row for a new calls emitter; it verifies each premise, sweeps by "
+     "mechanism, writes red-green tests with reach and controls, runs a mutation control, measures "
+     "both arms, keeps a closure fixture and writes RESULTS.md as it goes. Integration cherry-picks "
+     "only the workers' own commits onto a branch from dev's head, repins line citations (picks "
+     "run no hooks), rebuilds by cherry-pick when a pending .ops blocks a checkout, runs the whole "
+     "suite, check-package-coverage --serial and the typed self-map gates on the integrated tip, "
+     "measures arms keyed on every call site (call_lines), sends moved edges to a blind judge with "
+     "controls, opens one PR from the main checkout, closes items on their closure fixtures, and "
+     "deletes worktrees only after git cherry shows every worker commit on dev."),
+
     ("tracker-hygiene-dedup-meta-analysis-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/tracker-hygiene-dedup-meta-analysis-playbook.md",
      "On-demand (human-triggered, never cadence-driven) sweep over the COMMITTED tracker "
