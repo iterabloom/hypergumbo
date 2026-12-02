@@ -349,7 +349,9 @@ def _verdicts(
 def test_without_a_row_the_disclosure_still_names_the_handler(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    v = _verdicts(tmp_path, monkeypatch)["untrusted-input-no-host-fs"]
+    # The shipped community overlay carries flask.request rows (WI-ritog):
+    # without overlays, no row matches.
+    v = _verdicts(tmp_path, monkeypatch, "--no-default-overlays")["untrusted-input-no-host-fs"]
     assert v["verdict"] == "inconclusive", v["details"]
     assert "no taint source represents" in v["details"] and "save" in v["details"], v["details"]
 

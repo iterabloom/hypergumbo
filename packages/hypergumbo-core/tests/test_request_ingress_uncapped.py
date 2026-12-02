@@ -123,12 +123,17 @@ _CLAIMS = (
 
 
 def _handlers_module() -> str:
-    """One module holding _N http.server handlers: more than the small-repo cap."""
+    """One module holding _N http.server handlers: more than the small-repo cap.
+
+    No handler touches ``self``, its request (WI-ritog seeds the instance
+    where it is used), so every one stays unseeded and the disclosure counts
+    them all.
+    """
     return "from http.server import BaseHTTPRequestHandler\n" + "".join(
         f"\n\nclass H{i}(BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
-        "        with open(self.path) as f:\n"
-        "            self.wfile.write(f.read().encode())\n"
+        "        with open(\"index.html\") as f:\n"
+        "            print(f.read())\n"
         for i in range(_N)
     )
 

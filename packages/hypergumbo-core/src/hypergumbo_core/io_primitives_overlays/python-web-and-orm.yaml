@@ -137,6 +137,34 @@ net_listen:
     functions: [run_app]
     notes: "aiohttp web server"
 
+# WI-ritog: Flask's request ARRIVAL. A Flask view receives its request as the
+# `flask.request` global, not as a parameter, so it is seeded the way a
+# servlet's accessors are (io_primitives_overlays/java-servlet.yaml): by
+# ordinary caller-seeded rows. The python analyzer keeps the global's module
+# slot on a chain rooted at a from-imported name (WI-gabak):
+# `request.args.get("c")` reads `flask.request.args` (a module_attr_ref on
+# `flask.request`, which the attribute row matches) and then calls `get` under
+# that slot; `request.data` is the bare attribute read; `request.get_json()`
+# is a call on the global itself, so a `functions:` row (ADR-0059: valid as
+# written on the named owner). The attribute row alone covers every
+# `request.<attr>.<method>(...)` chain, because the read of the attribute
+# defines what the line assigns. Rows list werkzeug Request DATA the client
+# chose only. Not listed: method (a verb from a fixed set), remote_addr /
+# remote_user / access_route (peer identity, the servlet file's
+# getRemoteAddr question), environ (the WSGI environ mixes the server's
+# configuration with request data), and every setter. Being community rows,
+# they add a finding and never clean a verdict: the Flask view stays named in
+# verify-claims' unseeded-ingress disclosure (ADR-0061 ruling 2) until a user
+# vouches for this file.
+net_recv:
+  - module: flask.request
+    attributes: [args, form, values, json, data, files, cookies, headers,
+                 stream, query_string, path, full_path, url, view_args]
+    notes: "Werkzeug Request data attributes read on Flask's request global"
+  - module: flask.request
+    functions: [get_json, get_data]
+    notes: "The request body, parsed or raw, read by a call on the global"
+
 # WI-fasap (ADR-0049 ruling 4's Lazy row, licensed by measurement 0013). A
 # QuerySet combinator COMPOSES a query and reads nothing: ``filter``, ``all``,
 # ``order_by`` return another lazy QuerySet, and the read happens when the
