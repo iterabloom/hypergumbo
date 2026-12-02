@@ -27,3 +27,19 @@
   clock: 2  # 868a
   nonce: 868a  # 868a
   message: "Companion item filed the same day: WI-vumil-golan-duluz-vitum-vifos-mogub-molig-modak (census of why calls stay unresolved). Same mechanism as WI-kodag-tipig-jovor-nozif-gisub-kidam-vukiz-sotip (meta.overload_candidates, calls with a pick); this one covers calls with no pick. A fold into WI-kodag-tipig-jovor-nozif-gisub-kidam-vukiz-sotip is the owner's call: surfaced, not performed."  # 868a
+- op: update  # 69b8
+  at: '2026-12-02T09:07:24Z'  # 69b8
+  by: agent  # 69b8
+  actor: jgstern_agent  # 69b8
+  clock: 3  # 69b8
+  nonce: 69b8  # 69b8
+  set: {}  # 69b8
+  add:  # 69b8
+    isbefore: [INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar]  # 69b8
+- op: discuss  # b013
+  at: '2026-12-02T09:07:24Z'  # b013
+  by: agent  # b013
+  actor: jgstern_agent  # b013
+  clock: 4  # b013
+  nonce: b013  # b013
+  message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Linked isbefore INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar: the owner kept INV-jutog open on 2026-12-02 because its candidates-kept half does not hold in the output, and this item is that half. Whether this item folds into WI-kodag stays the owner's open call."  # b013
