@@ -1,0 +1,14 @@
+Original commit body from caa9b1141caaf12c7aeaae3fd05df089ab1810e3:
+
+`find_files` without a file index yields each pattern's files in sorted path order, as the index already does.
+
+Every CLI run installs a `FileIndex`, whose buckets are sorted, so a run reads files in one order. An analyzer called directly (most tests) fell back to `rglob` and read files in the order the filesystem lists a directory, which differs between machines: a result that keeps the first of two files could pass locally and fail in CI, and new multi-file tests were run under a plugin that forced both orders to find that. The fallback now sorts each pattern's candidates.
+
+- CLI output does not change: the index path was already sorted.
+- A test that creates files against sorted order failed for all five pattern shapes (extension, exact name, directory segment, glob, two patterns) before the change, and passes after; the index and fallback now agree on the sequence, not only the set.
+- The whole suite, 47,051 tests, passes with the sorted fallback, so no test relied on the old order.
+- Cost: the fallback walks the tree before its first yield; it runs only when no index is installed.
+
+Also changelog lines for this and for the tooling guards of #2503.
+
+Addresses WI-kavod. Not done here: finding analyzer results that depend on read order (a tie that keeps the first); with both paths sorted they are now deterministic, not gone.
