@@ -1,0 +1,3 @@
+Original commit body from 831b2a6d81e36f7c023f6a8c8901d23a568f007c:
+
+The scheduled full suite went red at allowlist-commands-trace: both verify-claims variants were NOT CHECKED. The trace's fixture is a Flask view that hands a request argument to a shell; since Flask requests became taint sources, verify-claims reads it as violated and exits 1, which the trace did not count as a completed run (only 0 and 4). Exit 1 is an answer and is now counted; 2 (bad input) and 3 (caveated) are not, as before. A new test runs verify-claims on the trace's own fixture and holds its exit code to the trace's table, so the next such change fails the pull request, not the scheduled run. Checked: the trace exits 0 with stand-ins; both tests fail with the old table.
