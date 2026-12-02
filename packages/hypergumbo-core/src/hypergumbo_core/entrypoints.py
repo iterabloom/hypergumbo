@@ -52,15 +52,20 @@ concepts to entrypoint types.
 Two public shapes come out of one detection (WI-vumig).
 ``detect_entrypoint_candidates`` is every candidate, deduplicated and ranked;
 ``apply_rank_floor_and_cap`` drops entries under ``MIN_ENTRYPOINT_CONFIDENCE``
-and caps the rest by repo size (``compute_entrypoint_cap``; each kind first
-gets up to 40% of the cap, and the overflow fills any slots left empty);
+(``apply_rank_floor``) and caps the rest by repo size
+(``compute_entrypoint_cap`` of ``entrypoint_cap_basis``, the nodes that are not
+external stand-ins; each kind first gets up to 40% of the cap, and the
+overflow fills any slots left empty);
 ``detect_entrypoints`` is the two composed, the ranked overview every
 reader uses. The survey writer calls the halves so it can also write
 ``request_ingress_entries(candidates)``: every request handler
 (``REQUEST_INGRESS_KINDS``) before the floor and the cap, the completeness
 list verify-claims' unseeded-ingress disclosure reads. It cannot come from
 the capped list, because the per-kind cap drops route handlers in large
-repos.
+repos. For the same reason ``dead-code-maybe`` seeds its reachability walk
+from ``apply_rank_floor(candidates)``, floored but never capped: the cap is a
+display cap, and seeding from it made an entry past it, and its whole call
+tree, a dead-code candidate (WI-mitoj).
 
 Confidence Scores
 -----------------
@@ -215,7 +220,7 @@ from .entrypoint_kinds import (
     kind_tie_rank,
     kinds_with_role,
 )
-from .ir import Symbol, Edge
+from .ir import Symbol, Edge, is_external_boundary
 from .routes import method_token, route_of
 from .js_package_entry import declares_exports_map, nearest_package_root
 from .paths import is_infrastructure_path, is_test_node, is_utility_file
@@ -299,6 +304,21 @@ def compute_entrypoint_cap(node_count: int) -> int:
     """
     scaled = max(BASE_ENTRYPOINT_CAP, node_count // 100)
     return min(scaled, MAX_ENTRYPOINT_CAP)
+
+
+def entrypoint_cap_basis(nodes: Sequence[Symbol | Mapping[str, object]]) -> int:
+    """The node count :func:`compute_entrypoint_cap` sizes the cap by.
+
+    Every node except the external-boundary stand-ins
+    (:func:`~hypergumbo_core.ir.is_external_boundary`): the cap scales with
+    the repository's code, and a stand-in is one node per external name the
+    code reaches, minted, merged or split by the boundary pass. Counting
+    them let a change that only minted stand-ins move the cap and with it
+    which entries the overview kept (WI-mitoj: one stand-in per C/C++
+    external took sherpa's cap from 95 to 126). Accepts live symbols or
+    the dicts of a saved map.
+    """
+    return sum(1 for node in nodes if not is_external_boundary(node))
 
 
 #: The entrypoint kinds whose handler RECEIVES AN EXTERNAL REQUEST: the
@@ -2325,6 +2345,23 @@ def _detection_confidence(ep: Entrypoint) -> float:
     return float(conf)
 
 
+def apply_rank_floor(candidates: List[Entrypoint]) -> List[Entrypoint]:
+    """``candidates`` without those under the ``MIN_ENTRYPOINT_CONFIDENCE`` floor.
+
+    A rank floor (ADR-0039 ruling 3: keyed on rank_score, not confidence).
+    After all adjustments (test penalty, vendor penalty, library demotion),
+    an entry this low is ranked as not really an entry -- e.g. a
+    library_export demoted from 0.75 to 0.075 when semantic entries exist,
+    or a test-code handler at x0.1. Order is kept. A reachability consumer
+    (dead-code-maybe's seeds) reads this list, not the capped overview: the
+    cap is for display, and an entry past it is no less an entry (WI-mitoj).
+    """
+    return [
+        ep for ep in candidates
+        if ep.rank_score >= MIN_ENTRYPOINT_CONFIDENCE
+    ]
+
+
 def apply_rank_floor_and_cap(
     candidates: List[Entrypoint],
     nodes: Sequence[Symbol],
@@ -2332,26 +2369,20 @@ def apply_rank_floor_and_cap(
     """The ranked overview: ``candidates`` floored, then capped.
 
     Takes :func:`detect_entrypoint_candidates`'s list (sorted best first) and
-    the nodes of the same graph: their number sizes the cap, and their paths
+    the nodes of the same graph: their number (stand-ins excluded,
+    :func:`entrypoint_cap_basis`) sizes the cap, and their paths
     are the source files the cap deals tied slots across
     (:func:`_diversity_cap`). Builds new lists and mutates nothing, so the
     caller can derive ``request_ingress`` from the same candidates afterwards.
     """
-    # Filter out entries below the minimum RANKING threshold (ADR-0039 ruling 3:
-    # keyed on rank_score, not confidence). After all adjustments (test
-    # penalty, vendor penalty, library demotion), entries with very low
-    # prominence are noise — e.g. library_export demoted from 0.75 to 0.075 when
-    # semantic entries exist. MIN_ENTRYPOINT_CONFIDENCE is a rank floor.
-    kept = [
-        ep for ep in candidates
-        if ep.rank_score >= MIN_ENTRYPOINT_CONFIDENCE
-    ]
+    kept = apply_rank_floor(candidates)
 
     # Cap the number of returned entrypoints.
     # The cap scales with repo size: small repos get 50, large repos up to 500.
     # This ensures large codebases with hundreds of controllers don't lose
-    # most of their entrypoints to a fixed cap.
-    cap = compute_entrypoint_cap(len(nodes))
+    # most of their entrypoints to a fixed cap. The size is the code's, not
+    # the stand-ins' (entrypoint_cap_basis, WI-mitoj).
+    cap = compute_entrypoint_cap(entrypoint_cap_basis(nodes))
     if len(kept) > cap:
         kept_ids = {ep.symbol_id for ep in kept}
         files: dict[str, str] = {
