@@ -367,10 +367,14 @@ def test_end_to_end_super_reaches_the_parent_not_the_override(tmp_path: Path) ->
         "legacy/Base.java": "package legacy;\npublic class Base { public void save() {} }\n",
         "app/Child.java": (
             "package app;\n"
-            "public class Child extends Base { public void save() { super.save(); } }\n"
+            "public class Child extends Base { public void save() { super.save(); } "
+            "public void other() { super.save(); } }\n"
         ),
     })
     assert _resolved(data, "Child.save", "save") == [("app.Base.save", "own_type")]
+    # Outside the override too: the type declares ``save``, and ``super.save()``
+    # still means the parent's (WI-mapas: it once bound Child.save).
+    assert _resolved(data, "Child.other", "save") == [("app.Base.save", "own_type")]
 
 
 def test_end_to_end_an_untyped_receiver_stays_unresolved(tmp_path: Path) -> None:
