@@ -361,6 +361,9 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
     # inside a function, and an import there is not an edge (counting those
     # would put cli's whole closure under every test file of the real tree). Its
     # test fails when the constant changes and the manifest does not hold it.
+    # The static stage is not pinned for it: a slicing build that scopes a
+    # function's imports to the function reads ``limits.CAP`` in ``late()`` as
+    # a reference and reaches the test; an older stable build does not.
     lazy_source = f"{core}test_reads_lazily.py"
     assert readers | {lazy_source} <= set(const["must"])
     assert readers - set(const["selected"]["static"]), "the slice selects every reader"
@@ -368,7 +371,6 @@ def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
         assert readers <= set(const["selected"][stage]), stage
         assert set(const["must"]) - {lazy_source} <= set(const["selected"][stage]), stage
         assert not set(const["should_not"]) & set(const["selected"][stage]), stage
-    assert lazy_source not in set(const["selected"]["static"])
     assert lazy_source not in set(const["selected"]["manifest"])
     # NOT A MISS WHEN THE FUNCTION RUNS AT IMPORT. derives_at_import.py imports
     # limits inside _derive() too, and calls _derive() as it loads: loading it

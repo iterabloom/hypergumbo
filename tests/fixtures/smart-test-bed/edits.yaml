@@ -255,7 +255,9 @@
 # import limits at module level, and test_imports_late, which imports one of
 # them inside its test function. reads_lazily imports limits inside a
 # function of a SOURCE module: the closure does not follow that, so
-# test_reads_lazily is a MUST the manifest does not hold (the known miss).
+# test_reads_lazily is a MUST the manifest does not hold (the known miss). A
+# slice that scopes a function's imports to it reaches the test through the
+# read of limits.CAP in late().
 - name: constant-read-elsewhere
   oracle: mutate
   ops:
