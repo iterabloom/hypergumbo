@@ -65,3 +65,10 @@
   clock: 7  # 2317
   nonce: '2317'  # 2317
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-dazit-nakaz-muzih-nufoh-gahaz-nijuz-gunoh-zamaj. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: io-boundaries misses a write through an in-tree alias of a catalogued function (const writeFile = promisify(fs.writeFile)); taint finds it only by name coincidence"  # 2317
+- op: discuss  # a217
+  at: '2026-12-02T14:16:03Z'  # a217
+  by: agent  # a217
+  actor: jgstern_agent  # a217
+  clock: 8  # a217
+  nonce: a217  # a217
+  message: "PARTLY DONE in PR #2518; open. Fixed same-file shapes: JS/TS const at module or function scope (and chains of consts), Python function-local name bound once to a function. EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey ~/hg_wt_scratch/jsfn/riloj_js -> 'calls viaModule -> a.js:1-1:jsTarget:function', 'calls viaLocal -> a.js:1-1:jsTarget:function'; riloj_py -> 'calls via_local -> a.py:1-2:real_target:function'. express/httpx/meson: 0 change (the shape is absent outside tests; meson's 9 sites bind in two branches, refused on purpose). LEFT: Python class-body alias (still 'via_class -> K.alias:field'), JS let/var, a function passed as a value (xs.map(jf)), the whole imported-variable part (WI-mohog part 2: Clojure def, promisify, TS imported consts), the io/taint acceptance clause."  # a217

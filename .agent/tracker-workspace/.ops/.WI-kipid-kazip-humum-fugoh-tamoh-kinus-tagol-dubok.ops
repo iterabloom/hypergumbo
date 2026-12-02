@@ -34,3 +34,18 @@
   clock: 3  # 2b38
   nonce: 2b38  # 2b38
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C1/). VERDICT: PARTLY-STALE. repo_tier_offer.py:168-170 `interactive = sys.stdin.isatty(); if not interactive: return False` has been there since the feature's first commit (4b5478145d), so question (2) is answered: a non-TTY run never asks (verified: XDG_STATE_HOME=<empty> hypergumbo survey fx </dev/null -> rc 0, no prompt, no offers.json); under a PTY the prompt fires and 'n' records {repo_tier_examples: {accepted: false}}. 53ae8f9e01 (10-25, INV-kuroj) added the overlap guard: should_offer(analysed=~/hypergumbo) -> False, so the filed repro (`hypergumbo hypergumbo`) no longer fires; analysed=<other repo> or None -> True. Call site cli.py:13926 in main()'s generic post-command hook. Residual: the first interactive analysis of any OTHER repo on a box with ~/hypergumbo and no recorded decision still prompts once, at the end of a possibly long run. Title re-scoped. ROOT CAUSE: an offer wired into main()'s post-command hook, gated on environment rather than on the command or a flag (singleton). Status unchanged."  # 2b38
+- op: update  # b33b
+  at: '2026-12-02T14:15:58Z'  # b33b
+  by: agent  # b33b
+  actor: jgstern_agent  # b33b
+  clock: 4  # b33b
+  nonce: b33b  # b33b
+  set:  # b33b
+    status: done  # b33b
+- op: discuss  # 01e0
+  at: '2026-12-02T14:15:58Z'  # 01e0
+  by: agent  # 01e0
+  actor: jgstern_agent  # 01e0
+  clock: 5  # 01e0
+  nonce: '01e0'  # 01e0
+  message: "Fixed in PR #2518: the overlay-examples offer is made only by init-catalogs (text output, after its own output), never after another subcommand; should_offer's no-TTY guard unchanged; io-allowlist commands updated. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. under a pty, 'hypergumbo symbols <repo>' prints the offer 0 times and writes no state (base: prompted); 'init-catalogs' under a pty offers once and records offers.json; init-catalogs with </dev/null and no pty asks nothing, records nothing. Notebook (Colab) non-TTY: covered by the no-pty case."  # 01e0
