@@ -239,6 +239,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Vue 3.4 shorthand directives (`:album`) are read one by one.**
 - **Markdown links sit on their own line.**
 - **SCIP: same-named local functions of one class get separate nodes.**
+- **An analyzer called directly reads files in sorted order**, as a run does, not in the order the filesystem lists them.
 
 ### Development tools and CI
 
@@ -262,6 +263,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **One call-resolution program is pinned cell by cell in 17 languages**, in two file layouts.
 - **Tests no longer leak environment variables to later tests**, nor put the clock in a test id.
 - **Test processes remove the PATH directory they build**; left behind, 839 of them held most of `/tmp`'s inodes.
+- **Two test directories can no longer hold modules of one name.**
 
 #### Scheduled runs
 
@@ -281,6 +283,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Session hooks no longer time out on large transcripts**; checkouts no longer reopen transcripts to the group.
 - **Regenerating `docs/ARCHITECTURE.md` skips vendored grammars and side files.**
 - **The network allowlist adds language reference sites**, among them the Elixir and Laravel documentation.
+- **`check-io-allowlist --update` rewrites only the entries that changed.**
+- **`agent-notes` refuses empty text; `scripts/tracker` runs the repository's own venv copy when you own it.**
 
 ### Documentation
 
