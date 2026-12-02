@@ -173,6 +173,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Edges and resolution
 
+- **A Python receiver annotated `Any`, or a bare `Final` or `ClassVar`, is no longer typed as that form**: its calls no longer land on `typing.Any`.
 - **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
 - **An imported function is bound through its import**, barrel files and `pub use` followed.
 - **A name several declarations hold no longer binds a call** in those three languages.
