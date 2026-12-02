@@ -123,10 +123,11 @@ variable.
 neither a subcommand nor path-like (no separator, no leading ``.``/``~``, not
 on disk) exits 2 with a did-you-mean suggestion instead of falling through to
 sketch. The positional path and ``--path`` collapse into ``args.path``, and
-giving both exits 2. After the command, ``_maybe_offer_repo_tier_examples``
-runs (ADR-0047). ``CatalogueError`` and ``SubstrateError`` exit 2 with the
-loader's message, a broken pipe on stdout or stderr exits 141 quietly
-(``EXIT_BROKEN_PIPE``) wherever it happens, argparse's ``--help`` and usage
+giving both exits 2. ``main`` asks nothing after a command: ADR-0047 ruling
+9's one-time offer of repo-tier overlay examples is made by ``init-catalogs``
+alone (``_maybe_offer_repo_tier_examples``). ``CatalogueError`` and
+``SubstrateError`` exit 2 with the loader's message, a broken pipe on stdout
+or stderr exits 141 quietly (``EXIT_BROKEN_PIPE``) wherever it happens, argparse's ``--help`` and usage
 errors included: both streams are flushed before ``main`` returns and a dead
 one is pointed at /dev/null, so the interpreter's shutdown flush cannot turn
 it into 120. Any other exception prints "internal error" and
@@ -8426,7 +8427,9 @@ def _registered_subcommands(parser: argparse.ArgumentParser) -> "set[str]":
 def _maybe_offer_repo_tier_examples(args: argparse.Namespace) -> None:
     """ADR-0047 ruling 9's offer, wrapped so it can never break a run.
 
-    An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
+    Made by ``init-catalogs`` (text output), and by no other command
+    (WI-kipid): a prompt raised after any subcommand ended a long analysis
+    with a question unrelated to it. An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
     successful analysis into a traceback is strictly worse than no offer, so
     every failure here is swallowed — the user simply is not asked, which is
     never wrong. The command's ``path``, when
@@ -8556,6 +8559,11 @@ def cmd_init_catalogs(args: argparse.Namespace) -> int:
     print("and keep updating with it. Community rows remain rows hypergumbo "
           "does not")
     print(f"vouch for. See {result.readme.name} in that directory.")
+    # ADR-0047 ruling 9: the developer-audience offer of repo-tier overlay
+    # EXAMPLES belongs to the one command about overlay files, after its own
+    # output. Text output only: input() writes its prompt to stdout, which
+    # would corrupt --format json (WI-kipid).
+    _maybe_offer_repo_tier_examples(args)
     return 0
 
 
@@ -12465,7 +12473,12 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
             "\n"
             "You do NOT need this to get the community overlays: they already "
             "load from the wheel by default, and every run that uses them says "
-            "so on stderr. This exists so you can override or extend them."
+            "so on stderr. This exists so you can override or extend them.\n"
+            "\n"
+            "On a machine with a ~/hypergumbo checkout, an interactive run "
+            "(text output, stdin a terminal) also offers once to place EXAMPLE "
+            "repo-tier overlay files in ~/hypergumbo/.hypergumbo-examples; the "
+            "answer is recorded and the offer is not made again."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -14623,13 +14636,10 @@ def _main(argv: Optional[List[str]]) -> int:
     set_trace_deps_override(getattr(args, "trace_deps", None))
     try:
         result = args.func(args)
-        # ADR-0047 ruling 9 (WI-putat). Asked AFTER the command has produced
-        # its output, so an offer never interleaves with the thing the user
-        # actually ran, and never before it in case they piped it. Every guard
-        # lives in should_offer(); the reason it is called here rather than
-        # inside the analysis pipeline is that the pipeline is reached from
-        # many entry points and is the wrong place to read stdin.
-        _maybe_offer_repo_tier_examples(args)
+        # ADR-0047 ruling 9's offer is NOT made here (WI-kipid): a prompt
+        # after every subcommand blocked the end of a long analysis the user
+        # may have walked away from, and asked about something unrelated to
+        # the command. init-catalogs, the catalogue command, makes it.
         # ``main`` flushes both streams after this returns, while a closed
         # downstream pipe can still be answered with 141 (INV-vopuh).
         return result

@@ -293,13 +293,63 @@ def test_a_failing_offer_never_breaks_the_run(monkeypatch) -> None:
     cli_mod._maybe_offer_repo_tier_examples(argparse.Namespace())  # must not raise
 
 
-def test_main_calls_the_offer_exactly_once(monkeypatch, tmp_path) -> None:
-    """Wired at the dispatch return, AFTER the command's own output, so an
-    offer can never interleave with the thing the user actually ran."""
+def _count_offers(monkeypatch) -> "list[int]":
     import hypergumbo_core.cli as cli_mod
     calls: "list[int]" = []
     monkeypatch.setattr(cli_mod, "maybe_offer_repo_tier_examples",
                         lambda **_k: calls.append(1))
+    return calls
+
+
+def test_another_command_never_makes_the_offer(monkeypatch, tmp_path) -> None:
+    """WI-kipid: the offer used to follow EVERY subcommand, so the first
+    interactive analysis ended with a question unrelated to it. ``main`` no
+    longer asks anything after a command."""
+    import hypergumbo_core.cli as cli_mod
+    calls = _count_offers(monkeypatch)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     assert cli_mod.main(["catalog-inventory", "--format", "json"]) == 0
-    assert len(calls) == 1
+    assert calls == []
+
+
+def test_init_catalogs_makes_the_offer_after_its_output(
+    monkeypatch, tmp_path, capsys,
+) -> None:
+    """The catalogue command, the one about overlay files, makes it once,
+    after its own output (control for the test above: same counter)."""
+    import hypergumbo_core.cli as cli_mod
+    calls = _count_offers(monkeypatch)
+    assert cli_mod.main(["init-catalogs", "--home", str(tmp_path / "cfg")]) == 0
+    assert calls == [1]
+    assert "Catalogue home:" in capsys.readouterr().out
+
+
+def test_init_catalogs_json_never_makes_the_offer(monkeypatch, tmp_path) -> None:
+    """input() writes its prompt to stdout, which would corrupt the JSON."""
+    import hypergumbo_core.cli as cli_mod
+    calls = _count_offers(monkeypatch)
+    assert cli_mod.main(["init-catalogs", "--home", str(tmp_path / "cfg"),
+                         "--format", "json"]) == 0
+    assert calls == []
+
+
+def test_init_catalogs_without_a_tty_asks_nothing(monkeypatch, tmp_path) -> None:
+    """The production path with a real checkout and no recorded decision:
+    with stdin not a terminal it returns at once, reads nothing from stdin
+    and records nothing."""
+    import hypergumbo_core.cli as cli_mod
+    (tmp_path / "home" / "hypergumbo").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    class _NoTty:
+        def isatty(self) -> bool:
+            return False
+
+        def readline(self, *_a: object) -> str:  # pragma: no cover - must not run
+            raise AssertionError("stdin was read")
+
+    monkeypatch.setattr("sys.stdin", _NoTty())
+    assert cli_mod.main(["init-catalogs", "--home", str(tmp_path / "cfg")]) == 0
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "home" / "hypergumbo" / ".hypergumbo-examples").exists()
