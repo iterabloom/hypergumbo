@@ -479,7 +479,7 @@ modules:
       count: 1
       zone: developer_checkout
       commands:
-      - '<any> (the repo-tier offer, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
+      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
       purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
     - function: developer_checkout_write
       primitive: '*.write_text'
@@ -487,7 +487,7 @@ modules:
       count: 1
       zone: developer_checkout
       commands:
-      - '<any> (the repo-tier offer, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
+      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
       purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
     - function: install_artifact_chmod
       primitive: '*.chmod'
@@ -706,7 +706,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.mkdir'
@@ -716,7 +716,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.touch'
@@ -726,7 +726,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
     - function: user_state_write
       primitive: '*.write_text'
@@ -736,7 +736,7 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - '<any> (the repo-tier offer answer)'
+      - 'init-catalogs (the repo-tier offer answer)'
       purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
   hypergumbo_core.selection_index:
     zone: dev_zone
