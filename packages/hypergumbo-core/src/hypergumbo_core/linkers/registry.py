@@ -149,7 +149,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Collection, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
 
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
@@ -484,11 +484,59 @@ class LinkerResult:
         symbols: New symbols created by the linker
         edges: New edges created by the linker
         run: AnalysisRun metadata (optional)
+        consumed: (stub edge id, target symbol id) for each unresolved stub
+            the linker resolved to a target that a resolved edge of the same
+            caller already reaches, so it minted no edge of its own. The
+            registry states it on the stub (:func:`stamp_consumed`), where
+            ADR-0057 §14.1 reads it as it reads a ``derived_from``.
     """
 
     symbols: list[Symbol] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
     run: AnalysisRun | None = None
+    consumed: list[tuple[str, str]] = field(default_factory=list)
+
+
+#: The ``Edge.meta`` key the registry stamps on a stub from
+#: ``LinkerResult.consumed``: pass id -> the target that pass resolved it to.
+CONSUMED_BY_KEY = "consumed_by"
+
+
+def stamp_consumed(result: LinkerResult, pass_id: str, edges: Iterable[Edge]) -> None:
+    """State on each stub ``result.consumed`` names that ``pass_id`` resolved
+    it to its target, where a resolved edge already reached that target.
+
+    Applied by the registry after the linker returned, so a linker that raises
+    states nothing, and a linker never writes an input edge itself. The write
+    is copy-on-write (a meta dict shared with another record is not changed);
+    the first target a pass names for a stub stands; an id that names no
+    unresolved edge of the run is ignored.
+    """
+    if not result.consumed:
+        return
+    by_id = {edge.id: edge for edge in edges}
+    for stub_id, target_id in result.consumed:
+        stub = by_id.get(stub_id)
+        if stub is None or stub.is_resolved:
+            continue
+        stated = dict((stub.meta or {}).get(CONSUMED_BY_KEY) or {})
+        if pass_id in stated:
+            continue
+        stated[pass_id] = target_id
+        stub.meta = {**(stub.meta or {}), CONSUMED_BY_KEY: stated}
+
+
+def _pass_id_of(linker: "RegisteredLinker") -> str:
+    """The pass id a linker emits under, as ``_passes_that_may_supersede``
+    reads it (imported here: ``pass_metadata`` imports this module)."""
+    from ..pass_metadata import _resolve_linker_pass_id
+
+    return _resolve_linker_pass_id(linker)
+
+
+def stated_as_consumed(edge: Edge) -> bool:
+    """Whether a linker stated this stub answered (:func:`stamp_consumed`)."""
+    return bool((edge.meta or {}).get(CONSUMED_BY_KEY))
 
 
 # Type alias for linker functions
@@ -1092,6 +1140,7 @@ def run_all_linkers(
             _stamp_pass_version(result, linker)
             _stamp_config_fingerprint(result, linker)
             results.append((linker.name, result))
+            stamp_consumed(result, _pass_id_of(linker), accum_edges)
             all_linker_symbols.extend(result.symbols)
             if result.edges:
                 accum_edges.extend(result.edges)
@@ -1137,6 +1186,7 @@ def run_all_linkers(
                     _stamp_pass_version(result, linker)
                     _stamp_config_fingerprint(result, linker)
                     results.append((linker.name, result))
+                    stamp_consumed(result, _pass_id_of(linker), accum_edges)
                     all_linker_symbols.extend(result.symbols)
                     if result.edges:
                         accum_edges.extend(result.edges)

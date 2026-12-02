@@ -1605,6 +1605,22 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(``owner_ancestry``); read by the io-boundary and taint "
                 "catalogue matchers, which retry the lookup with each ancestor "
                 "as the module. Absent when nothing qualifies."),
+    MetaKeySpec("consumed_by", AXIS_EDGE_META,
+                "ADR-0057 §14.1 (WI-jimis): on an UNRESOLVED stub, pass id -> "
+                "the in-repo target id that linker pass resolved the stub to "
+                "where a resolved edge of the same caller already reached "
+                "that target, so the pass minted no edge of its own. Stated "
+                "by the linker registry from ``LinkerResult.consumed`` "
+                "(``linkers.registry.stamp_consumed``); finalize sub-step 7a "
+                "marks the stub against that edge when the pass may "
+                "supersede. Absent when no pass stated it.",
+                write_discipline=DISCIPLINE_MERGE_UNION,
+                discipline_note=(
+                    "Several linker passes may each state a consumption of "
+                    "one stub: each writes its own pass-id key of the dict "
+                    "and the dict keeps every one (the first target a pass "
+                    "names stands). The only writer is the registry's "
+                    "stamp_consumed.")),
     MetaKeySpec("superseded_by_origin", AXIS_EDGE_META,
                 "ADR-0057 §14: the origin (pass ids) of the superseding edge "
                 "named in ``superseded_by`` — which producer saw the site as "
