@@ -165,9 +165,14 @@ How It Works
      (``std_stream``, ``host_path``, ``pipe``, ``net_stream``,
      ``in_memory``, ``null_device``) when the handle's origin is provable.
      The target argument comes from ``_GO_TARGET_ARGUMENT_INDEX``
-     (``bufio.NewReader(r)``, ``fmt.Fprintf(w, ...)``) and is followed
+     (``bufio.NewReader(r)``, ``fmt.Fprintf(w, ...)``, and the drains
+     ``io.ReadAll(r)`` / ``io.ReadFull(r, b)`` / ``io.Copy(dst, src)``,
+     WI-mamar) and is followed
      through its last binding in the function (``_go_wrapped_handle_kind``,
-     ``_go_receiver_handle_kind``). A name with no usable binding falls back
+     ``_go_receiver_handle_kind``). A ``x.Body`` argument is a network
+     stream when ``x`` is provably a ``net/http`` message: declared
+     ``*http.Request`` / ``*http.Response``, or bound to a ``net/http`` client
+     call (``_go_http_body_kind``). A name with no usable binding falls back
      to its DECLARED type in ``_GO_TYPED_TARGET_KINDS`` (``bytes.Buffer`` ->
      ``in_memory``, ``http.ResponseWriter`` -> ``net_stream``; ``io.Writer``
      and ``*os.File`` deliberately absent; WI-suhug). Anything unproven
@@ -3333,7 +3338,24 @@ _GO_TARGET_ARGUMENT_INDEX: Final[Mapping[tuple[str, str], int]] = {
     ("io", "LimitReader"): 0,
     ("io", "WriteString"): 0,
     ("fmt", "Fprint"): 0, ("fmt", "Fprintln"): 0, ("fmt", "Fprintf"): 0,
+    # WI-mamar: the drains. They read the reader they are given, so they cross
+    # its origin as the bufio wrappers do; ``io.Copy(dst, src)`` reads ``src``.
+    ("io", "ReadAll"): 0, ("io", "ReadFull"): 0, ("io", "Copy"): 1,
+    ("ioutil", "ReadAll"): 0,
 }
+
+#: ``net/http`` calls whose result is a RESPONSE, keyed by name: the package
+#: functions, and the same names on a receiver declared ``http.Client`` (or
+#: ``http.DefaultClient``). Its ``Body`` is bytes the far side chose (WI-mamar).
+_GO_HTTP_RESPONSE_CALLS: Final[frozenset[str]] = frozenset({
+    "Get", "Post", "PostForm", "Head", "Do",
+})
+
+#: Declared ``net/http`` types whose ``Body`` field is a network stream: a
+#: client's response and a server handler's request.
+_GO_HTTP_BODY_OWNER_TYPES: Final[frozenset[str]] = frozenset({
+    "Request", "Response",
+})
 
 #: How many binding / wrapper hops the classifier follows before abstaining.
 #: Three covers a two-hop shape (``w = f`` <- ``f, _ :=
@@ -3754,6 +3776,12 @@ def _go_target_kind_from_expression(
             var_types=var_types, use_line=use_line, hops=hops - 1,
         )
     bare = expr[1:] if expr.startswith("&") else expr
+    owner, dot, field = bare.rpartition(".")
+    if dot and field == "Body" and owner.isidentifier():
+        return _go_http_body_kind(
+            node, source, owner, import_aliases=import_aliases,
+            var_types=var_types, use_line=use_line,
+        )
     if not bare.isidentifier():
         return None
     found = _go_last_binding(node, source, bare, use_line=use_line)
@@ -3769,6 +3797,53 @@ def _go_target_kind_from_expression(
     return None if declared is None else _go_typed_target_kind(
         declared, import_aliases,
     )
+
+
+def _go_http_body_kind(
+    node: "tree_sitter.Node", source: bytes, owner: str,
+    *,
+    import_aliases: Mapping[str, str],
+    var_types: Optional[Mapping[str, str]],
+    use_line: Optional[int],
+) -> Optional[str]:
+    """``net_stream`` when ``owner.Body`` is provably an HTTP message body, else None.
+
+    WI-mamar. ``io.ReadAll(resp.Body)`` is THE Go idiom for reading a
+    response, and ``io.ReadAll(r.Body)`` for reading a request in a handler;
+    both bodies are bytes the far side chose. A selector is not an identifier,
+    so the identifier hop cannot follow it: the OWNER is proven instead, by
+    its declared type (``*http.Request`` / ``*http.Response``, a handler
+    parameter) or by its last binding being a ``net/http`` client call
+    (``http.Get(u)``, ``client.Do(req)`` on a receiver declared
+    ``http.Client``, ``http.DefaultClient.Do(req)``). Every package alias is
+    resolved through the file's imports, so an in-repo type or package that
+    merely spells ``http`` proves nothing, and neither does any other owner
+    with a ``Body`` field: None, the unstamped fallback (INV-zumin).
+    """
+    def _is_net_http(alias: str) -> bool:
+        return import_aliases.get(alias) == "net/http"
+
+    declared = (var_types or {}).get(owner, "")
+    alias, _dot, type_name = declared.rpartition(".")
+    if type_name in _GO_HTTP_BODY_OWNER_TYPES and _is_net_http(alias):
+        return "net_stream"
+    found = _go_last_binding(node, source, owner, use_line=use_line)
+    if found is None:
+        return None
+    head = found[0].partition("(")[0].strip()
+    receiver, _dot, callee = head.rpartition(".")
+    if callee not in _GO_HTTP_RESPONSE_CALLS:
+        return None
+    client_type = (var_types or {}).get(receiver, "")
+    client_alias, _dot, client_name = client_type.rpartition(".")
+    pkg, _dot, member = receiver.partition(".")
+    if (
+        _is_net_http(receiver)
+        or (client_name == "Client" and _is_net_http(client_alias))
+        or (member == "DefaultClient" and _is_net_http(pkg))
+    ):
+        return "net_stream"
+    return None
 
 
 def _go_wrapped_handle_kind(
