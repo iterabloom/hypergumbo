@@ -27,12 +27,13 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.1**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.2**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
   - 0.24.0: a call's confidence follows its resolution mark.
   - 0.24.1 (addition): an ambiguous C++ call lists its candidates in `overload_candidates`.
+  - 0.24.2 (additions): `reproducibility_context.byte_reproducible` on a `--reproducible` survey; Python call facts `receiver_builtin_value` and `receiver_produced_by` on unresolved method calls.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -103,6 +104,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`analysis_runs[].non_id_edge_endpoints`** counts edge endpoints that are not node ids.
 - **Haskell symbols carry module-qualified names**; an instance records its class. Scala records dotted parent types.
 - **R and F# calls are recorded as usage contexts.**
+- **`survey --reproducible` writes byte-identical output for one tree at one path**: run ids derive from each run's content, timestamps are `SOURCE_DATE_EPOCH` (else the epoch), durations are fixed, runs are listed by pass, and `--gzip` output carries no timestamp. Marked by `reproducibility_context.byte_reproducible`. The default output is unchanged.
 
 #### Framework pattern files
 
@@ -241,6 +243,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Rust: a method called through a smart pointer or lock guard (`Arc<T>`, `Box<T>`, `MutexGuard<'_, T>`, `arc_swap::Guard<T>`) binds the inner type's method**, not a made-up method of the wrapper. A receiver typed by another file's function is read in that file's terms, so two crates' same-named types no longer share an answer.
 - **A call through a name bound to a function reaches the function**: a JavaScript or TypeScript `const h = target; h()` at module or function scope, and a Python function-local name bound once (`h = target; h()`).
 - **Go: an attribute read inside a function that shares its name with a method in the same file is attributed to the function**, not the file.
+- **Python method-call recovery no longer guesses a class the caller constructs when the code says what the receiver holds**: a builtin value (a literal, an f-string, a list, dict or set local, a module constant) or the result of a call that cannot return that class. On polars 27 wrong binds go and none are added; on hypergumbo's own tree 6.
 
 #### Symbols and files read
 
