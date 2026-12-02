@@ -383,7 +383,7 @@ One `<family>.d/` exists for each family whose registry entry (`yaml_catalogs.YA
 
 #### In-repo examples (developer audience)
 
-When a literal `~/hypergumbo` checkout exists, hypergumbo offers **once** to place example in-repo overlay files in `~/hypergumbo/.hypergumbo-examples/` (ADR-0047 ruling 9). It writes nothing into an analysed repository, records the answer either way in `$XDG_STATE_HOME/hypergumbo/offers.json` so the offer goes quiet, and never asks without a TTY on stdin.
+When a literal `~/hypergumbo` checkout exists, `hypergumbo init-catalogs` (text output; no other command) offers **once** to place example in-repo overlay files in `~/hypergumbo/.hypergumbo-examples/` (ADR-0047 ruling 9). It writes nothing into an analysed repository, records the answer either way in `$XDG_STATE_HOME/hypergumbo/offers.json` so the offer goes quiet, and never asks without a TTY on stdin.
 
 #### Catalogue inventory
 
