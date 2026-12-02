@@ -68,8 +68,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      in ``meta.receiver_produced_by`` (``F.col(c).max()``: ``col``): the hint
      stays only when that name is the hinted class's own, a member the
      class declares, or a callable whose declared return type
-     (``meta["return_type"]``) names the class (``_hint_can_produce``;
-     WI-sisam). Python is the one
+     (``meta["return_type"]``) names the class or a class it extends
+     (``_hint_can_produce``; WI-sisam). Python is the one
      producer of both facts; a stub without them is unchanged.
   3b. Drop any candidate member the repository declares as a builtin
      non-callable value (``int``, ``str``, ``list`` ...; see
@@ -331,9 +331,28 @@ def _declared_returns_by_name(symbols: "list[Symbol]") -> dict[str, set[str]]:
     return returns
 
 
+def _ancestor_names(
+    class_id: str, bases: dict[str, list[str]], sym_by_id: "dict[str, Symbol]",
+) -> set[str]:
+    """Short names of every class ``class_id`` extends, transitively, through
+    the repository's ``extends`` edges (a base outside the repository ends
+    the walk)."""
+    names: set[str] = set()
+    seen = {class_id}
+    todo = list(bases.get(class_id, ()))
+    while todo:
+        base_id = todo.pop()
+        if base_id in seen:
+            continue
+        seen.add(base_id)
+        names.add(member_short_name(sym_by_id[base_id].name))
+        todo.extend(bases.get(base_id, ()))
+    return names
+
+
 def _hint_can_produce(
     hint_class: "Symbol", members: "dict[str, list[Symbol]]", producer: str,
-    declared_returns: set[str],
+    declared_returns: set[str], ancestors: set[str],
 ) -> bool:
     """Can a call of ``producer`` return an instance of the hinted class?
 
@@ -342,7 +361,9 @@ def _hint_can_produce(
     method, ``Box.make()``, ``Box(..).indent(..)``), or a callable of the
     repository whose declared return type names the class
     (``d = declaration_from_map(m)``, ``-> Optional[Declaration]``;
-    *declared_returns*). A call of anything else returns what that callee
+    *declared_returns*) or one of the classes it extends (*ancestors*:
+    ``env = self.get()``, ``-> Env``, may be the ``VirtualEnv`` the caller
+    constructs). A call of anything else returns what that callee
     returns, which the class hint says nothing about: ``F.col(c).max()`` in a
     function that constructs a ``Series`` is ``Expr.max``, not
     ``Series.max``. Members are read on the class's own body; a factory it
@@ -350,7 +371,10 @@ def _hint_can_produce(
     is the safe direction).
     """
     hint_name = member_short_name(hint_class.name)
-    return producer == hint_name or producer in members or hint_name in declared_returns
+    return (
+        producer == hint_name or producer in members
+        or not declared_returns.isdisjoint(ancestors | {hint_name})
+    )
 
 
 def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
@@ -431,6 +455,10 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         class_methods[e.src].setdefault(short_name(target.name), []).append(target)
 
     declared_returns = _declared_returns_by_name(ctx.symbols)
+    bases: dict[str, list[str]] = defaultdict(list)
+    for e in ctx.edges:
+        if e.edge_type == "extends" and e.src in class_ids and e.dst in class_ids:
+            bases[e.src].append(e.dst)
 
     new_edges: list[Edge] = []
     for caller_id, hints in class_hints.items():
@@ -544,6 +572,7 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 if producer is not None and not _hint_can_produce(
                     sym_by_id[hint.dst], class_methods.get(hint.dst, {}), producer,
                     declared_returns.get(producer, set()),
+                    _ancestor_names(hint.dst, bases, sym_by_id),
                 ):
                     continue
                 # Of several overloads, the ones that can take the arguments

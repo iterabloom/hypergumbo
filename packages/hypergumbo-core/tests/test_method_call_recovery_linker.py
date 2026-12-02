@@ -1123,3 +1123,34 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
 
         assert recovered("Optional['Series']") == ["py:s.py:10-12:Series.max:method"]
         assert recovered("Frame") == []
+
+    def test_a_producer_declared_to_return_a_base_of_the_class_is_recovered(
+        self,
+    ) -> None:
+        """``env = self.get()`` with ``-> Env`` in a caller that constructs
+        ``VirtualEnv(Env)``: the receiver may be that subclass, so the hint
+        stands. Control: a base the class does not extend refuses; a cycle of
+        ``extends`` edges ends the walk."""
+        def recovered(return_type: str, *, cycle: bool = False) -> list[str]:
+            symbols, edges = self._fixture(receiver_produced_by="get")
+            base = _sym("py:b.py:1-30:Frame:class", "Frame", "class",
+                        language="python", path="b.py", start=1, end=30)
+            root = _sym("py:r.py:1-30:Root:class", "Root", "class",
+                        language="python", path="r.py", start=1, end=30)
+            getter = _sym("py:m.py:1-3:Mgr.get:method", "Mgr.get", "method",
+                          language="python", path="m.py", start=1, end=3)
+            getter.meta = {"return_type": return_type}
+            edges += [
+                _edge(symbols[1].id, base.id, "extends", line=1),
+                _edge(base.id, root.id, "extends", line=1),
+            ]
+            if cycle:
+                edges.append(_edge(root.id, symbols[1].id, "extends", line=1))
+            result = link_method_call_recovery(
+                _ctx([*symbols, base, root, getter], edges),
+            )
+            return [e.dst for e in result.edges]
+
+        assert recovered("Frame") == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Root", cycle=True) == ["py:s.py:10-12:Series.max:method"]
+        assert recovered("Other", cycle=True) == []
