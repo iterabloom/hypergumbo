@@ -6811,6 +6811,67 @@ class TestJaxRsPatterns:
             f"Expected /api/v1/users from 3-level chain, got: {route.get('path')}"
         )
 
+    def test_jaxrs_subresource_chain_through_generic_return_types(self) -> None:
+        """A locator's ``return_type`` is the type as the source writes it,
+        type arguments kept (``MiddleResource<String>``): the class it names
+        is read without them, at the first locator and down the chain. The
+        controls: a locator returning a type no class has
+        (``Other<MiddleResource>``), or declaring none, chains nothing."""
+        def chain(root_returns: str | None) -> str | None:
+            clear_pattern_cache()
+            symbols = [
+                Symbol(
+                    id="test:Root.java:1-100:RootResource:class",
+                    name="RootResource", kind="class", language="java",
+                    path="Root.java", span=Span(1, 100, 0, 0),
+                    meta={"decorators": [{"name": "Path", "args": ["/api"], "kwargs": {}}]},
+                ),
+                Symbol(
+                    id="test:Root.java:10-20:RootResource.getV1:method",
+                    name="RootResource.getV1", kind="method", language="java",
+                    path="Root.java", span=Span(10, 20, 0, 0),
+                    meta={
+                        "decorators": [{"name": "Path", "args": ["/v1"], "kwargs": {}}],
+                        **({"return_type": root_returns} if root_returns else {}),
+                    },
+                ),
+                Symbol(
+                    id="test:Middle.java:1-100:MiddleResource:class",
+                    name="MiddleResource", kind="class", language="java",
+                    path="Middle.java", span=Span(1, 100, 0, 0),
+                    meta={"decorators": [{"name": "Path", "args": [""], "kwargs": {}}]},
+                ),
+                Symbol(
+                    id="test:Middle.java:10-20:MiddleResource.getUsers:method",
+                    name="MiddleResource.getUsers", kind="method", language="java",
+                    path="Middle.java", span=Span(10, 20, 0, 0),
+                    meta={
+                        "decorators": [{"name": "Path", "args": ["/users"], "kwargs": {}}],
+                        "return_type": "LeafResource<User, Long>",
+                    },
+                ),
+                Symbol(
+                    id="test:Leaf.java:1-100:LeafResource:class",
+                    name="LeafResource", kind="class", language="java",
+                    path="Leaf.java", span=Span(1, 100, 0, 0), meta={},
+                ),
+                Symbol(
+                    id="test:Leaf.java:10-20:LeafResource.list:method",
+                    name="LeafResource.list", kind="method", language="java",
+                    path="Leaf.java", span=Span(10, 20, 0, 0),
+                    meta={"decorators": [{"name": "GET", "args": [], "kwargs": {}}]},
+                ),
+            ]
+            leaf = enrich_symbols(symbols, {"jax-rs"})[5]
+            route = next(
+                c for c in leaf.meta.get("concepts", []) if c.get("concept") == "route"
+            )
+            return route.get("path")
+
+        assert chain("MiddleResource<String>") == "/api/v1/users"
+        assert chain("Other<MiddleResource>") != "/api/v1/users"
+        assert chain(None) != "/api/v1/users"
+
     def test_jaxrs_subresource_with_nonempty_target_path(self) -> None:
         """Target class has non-empty @Path and Phase 2 already set a combined path."""
         clear_pattern_cache()

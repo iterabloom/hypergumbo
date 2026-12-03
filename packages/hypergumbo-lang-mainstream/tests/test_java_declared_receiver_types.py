@@ -839,6 +839,66 @@ public class M5 {
             ("M5.other", "java:java.io.FileWriter:0-0:write:unresolved"),
         ], writes
 
+    def test_a_return_type_written_with_type_arguments_is_read_by_its_name(
+        self, tmp_path: Path,
+    ) -> None:
+        """``return_type`` keeps the type arguments the source writes
+        (``List<Owner>``); the registry takes the type's name and qualifies
+        it through the declaring file. An ARRAY of that type is not the type
+        (the control): ``List<Owner>[]`` registers nothing."""
+        (tmp_path / "R.java").write_text("""
+import java.util.List;
+
+public class R {
+    List<Owner> items() { return null; }
+    List<Owner>[] pages() { return null; }
+}
+""")
+        (tmp_path / "M6.java").write_text("""
+public class M6 {
+    void go(R r) {
+        var xs = r.items();
+        xs.size();
+        var ps = r.pages();
+        ps.clone();
+    }
+}
+""")
+        edges = analyze_java(tmp_path).edges
+        sized = _unresolved(edges, "size")
+        assert (sized.meta or {}).get("receiver_type_hint") == "java.util.List"
+        assert sized.dst == "java:java.util.List:0-0:size:unresolved", sized.dst
+        cloned = _unresolved(edges, "clone")
+        assert "receiver_type_hint" not in (cloned.meta or {})
+        assert cloned.dst == "java:external:0-0:clone:unresolved", cloned.dst
+
+    def test_a_primitive_return_type_registers_nothing(self, tmp_path: Path) -> None:
+        """``int count()`` is written as ``int``: no type, so no row, even in
+        a file whose wildcard import would otherwise qualify any bare name
+        (``java.util.int``). The control: ``String label()`` is qualified as
+        ``java.lang.String``."""
+        (tmp_path / "R.java").write_text("""
+import java.util.*;
+
+public class R {
+    int count() { return 0; }
+    String label() { return ""; }
+}
+""")
+        (tmp_path / "M7.java").write_text("""
+public class M7 {
+    void go(R r) {
+        r.count().foo();
+        r.label().trim();
+    }
+}
+""")
+        edges = analyze_java(tmp_path).edges
+        assert "receiver_type_hint" not in (_unresolved(edges, "foo").meta or {})
+        assert (_unresolved(edges, "trim").meta or {}).get("receiver_type_hint") == (
+            "java.lang.String"
+        )
+
     def test_library_return_rows_type_the_assignment_and_the_chain(
         self, tmp_path: Path,
     ) -> None:
