@@ -471,6 +471,39 @@ def test_end_to_end_the_stated_arguments_choose_the_overload(
     assert _bound(data, "Main.run", f"Store.{callee}") == [(4, line, "receiver_type")]
 
 
+def test_end_to_end_an_enum_reaches_the_interface_it_implements(tmp_path: Path) -> None:
+    """An enum's ``implements`` is stated as its bases (``meta["base_classes"]``),
+    so the inheritance linker draws the edge and an argument of the enum's
+    type fits a parameter of the interface: ``add(Rawable)``, not the
+    ``byte[]`` overload. Without the base, the interface would read as no
+    ancestor of the enum, a definite mismatch for both overloads."""
+    data = _map(tmp_path, {
+        "lib/Rawable.java": "package lib;\npublic interface Rawable { }\n",
+        "lib/Keyword.java": "package lib;\npublic enum Keyword implements Rawable { SET }\n",
+        "lib/Args.java": (
+            "package lib;\n"
+            "public class Args {\n"
+            "    public void add(Rawable r) {}\n"
+            "    public void add(byte[] b) {}\n"
+            "}\n"
+        ),
+        "app/Main.java": (
+            "package app;\nimport lib.*;\n"
+            "public class Main {\n"
+            "    void run(Args a, Keyword k) { a.add(k); }\n"
+            "}\n"
+        ),
+    })
+    nodes = {n["id"]: n for n in data["nodes"]}
+    keyword = next(n for n in data["nodes"] if n["name"] == "Keyword")
+    assert keyword["meta"]["base_classes"] == ["Rawable"]
+    assert [
+        nodes[e["dst"]]["name"] for e in data["edges"]
+        if e["type"] == "implements" and e["src"] == keyword["id"] and e["dst"] in nodes
+    ] == ["Rawable"]
+    assert _bound(data, "Main.run", "Args.add") == [(4, 3, "receiver_type")]
+
+
 def test_end_to_end_an_argument_nothing_is_known_about_stays_a_tie(tmp_path: Path) -> None:
     """The control: the same call with an argument of no stated type binds
     nothing and keeps both overloads as candidates."""
