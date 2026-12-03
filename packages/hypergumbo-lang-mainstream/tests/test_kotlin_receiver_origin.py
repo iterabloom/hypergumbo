@@ -358,3 +358,87 @@ def test_the_origin_names_the_producing_call_as_its_own_stub_does(tmp_path: Path
         checked += 1
     # Reach: the chains of the fixture, the own member's two lines excepted.
     assert checked == 11, checked
+
+
+def test_a_declaration_is_not_in_scope_in_its_own_initializer(tmp_path: Path) -> None:
+    """``val client = client.newBuilder().build()``: the ``client`` the
+    initializer calls on is the property, not the local being declared, so
+    its stub states the property's origin and never the local's own chain.
+    Control: the call on the local after it states the local's chain."""
+    edges = _stubs(tmp_path, (
+        "class T {\n"
+        "    private val client = make()\n"
+        "    fun go() {\n"
+        "        val client = client.newBuilder().build()\n"     # 4
+        "        client.newCall()\n"                             # 5
+        "    }\n"
+        "}\n"
+    ), caller="T.go")
+    made = _call("make", argument_count=0, enclosing_class="T")
+    assert _origin(edges, "newBuilder", 4) == made  # its receiver IS the property
+    stub = next(e for e in edges if e.line == 4 and e.meta["callee_name"] == "newBuilder")
+    assert "receiver_type_hint" not in stub.meta
+    assert _origin(edges, "build", 4) == _call(
+        "newBuilder", argument_count=0, call_construct="method", receiver=made)
+    assert _origin(edges, "newCall", 5) == _call(
+        "build", argument_count=0, call_construct="method",
+        receiver=_call("newBuilder", argument_count=0, call_construct="method",
+                       receiver=made))
+
+
+def test_a_declaration_that_writes_its_type_states_no_origin(tmp_path: Path) -> None:
+    """``var client: OkHttpClient? = null`` is of the type it writes, even
+    where the type map does not read it (a nullable type): its initializer
+    says nothing of what the name holds later, and ``null`` is no origin of
+    it. Control: the same declarations without a written type."""
+    edges = _stubs(tmp_path, (
+        "class B {\n"
+        "    internal var client: OkHttpClient? = null\n"
+        "    internal var other = null\n"
+        "    fun go() {\n"
+        "        client.newCall()\n"           # 5
+        "        other.newCall()\n"            # 6
+        "        val n: Conn? = make()\n        n.open()\n"     # 8
+        "        val m = make()\n        m.open()\n"            # 10
+        "    }\n"
+        "}\n"
+    ), caller="B.go")
+    assert _origin(edges, "newCall", 5) == "-"
+    assert _origin(edges, "newCall", 6) == _BUILTIN
+    assert _origin(edges, "open", 8) == "-"
+    assert _origin(edges, "open", 10) == _call("make", argument_count=0, enclosing_class="B")
+
+
+def test_a_declaration_inside_another_declarations_initializer_binds_at_its_own_end(
+    tmp_path: Path,
+) -> None:
+    """``private val runnable: Runnable = object : Runnable { override fun
+    run() { val task: Task = next(); task.runOnce() } }``: the inner
+    declarations bind when the walk leaves THEM, not when it leaves the
+    property whose initializer holds them. Control: the same body in a
+    method."""
+    (tmp_path / "A.kt").write_text(
+        "class T {\n"
+        "    private val runnable: Runnable =\n"
+        "        object : Runnable {\n"
+        "            override fun run() {\n"
+        "                val task: Task = next()\n"
+        "                task.runOnce()\n"                  # 6
+        "                val made = make()\n"
+        "                made.go()\n"                       # 8
+        "            }\n"
+        "        }\n"
+        "    fun control() {\n"
+        "        val task: Task = next()\n"
+        "        task.runOnce()\n"                          # 13
+        "    }\n"
+        "}\n"
+    )
+    result = analyze_kotlin(tmp_path)
+    by_line = {e.line: e.meta or {} for e in result.edges
+               if e.edge_type == "calls" and not e.is_resolved
+               and (e.meta or {}).get("callee_name") in ("runOnce", "go")}
+    assert by_line[13].get("receiver_type_hint") == "Task"
+    assert by_line[6].get("receiver_type_hint") == "Task"
+    assert by_line[8].get("receiver_origin") == _call(
+        "make", argument_count=0, enclosing_class="T")
