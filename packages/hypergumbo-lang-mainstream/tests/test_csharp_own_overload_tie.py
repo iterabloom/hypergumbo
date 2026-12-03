@@ -105,3 +105,45 @@ def test_end_to_end_the_shared_pass_decides_a_tie_the_analyzer_handed_over(
     (stub,) = [e for e in data["edges"] if e["src"] == run and not e.get("is_resolved", True)]
     (tied,) = [c for c in stub["meta"]["candidates_values"] if c]
     assert sorted(nodes[c]["span"]["start_line"] for c in tied) == [2, 3]
+
+
+_WIDGET = (
+    "class Widget {\n"
+    "  Widget(int a) {}\n"                        # 2
+    "  Widget(string a) {}\n"                     # 3
+    "  Widget(int a, int b = 0) {}\n"             # 4
+    "  Widget(params object[] rest) {}\n"         # 5
+    "}\n"
+    "class App {\n"
+    "  void Run(object o) {\n"
+    "    new Widget(o);\n"                        # 9
+    "    new Widget(1, 2);\n"                     # 10
+    "    new Widget(1, 2, 3);\n"                  # 11
+    "    new Widget();\n"                         # 12
+    "  }\n"
+    "}\n"
+)
+
+
+def test_a_constructor_is_chosen_from_its_declared_parameters(tmp_path: Path) -> None:
+    """``best_by_arity`` over each constructor's ``meta["parameters"]``: a
+    default and ``params`` are counted, as C# counts them; the rendered
+    signature is not read (ADR-0058)."""
+    (tmp_path / "W.cs").write_text(_WIDGET)
+    result = analyze_csharp(tmp_path)
+    lines = {s.id: s.span.start_line for s in result.symbols if s.span}
+    bound = {e.line: lines[e.dst] for e in result.edges
+             if e.edge_type == "instantiates" and e.is_resolved}
+    # Two arguments: (int, int = 0) takes them with no default substituted.
+    # Three, or none: only the params constructor takes them.
+    assert bound == {10: 4, 11: 5, 12: 5}
+
+
+def test_a_constructor_tie_is_handed_over_with_its_candidates(tmp_path: Path) -> None:
+    (tmp_path / "W.cs").write_text(_WIDGET)
+    result = analyze_csharp(tmp_path)
+    lines = {s.id: s.span.start_line for s in result.symbols if s.span}
+    (stub,) = [e for e in result.edges if e.edge_type == "instantiates" and not e.is_resolved]
+    meta = stub.meta or {}
+    assert stub.line == 9 and meta["arguments"] == [{"type": "object"}]
+    assert sorted(lines[c] for c in meta["candidates"]) == [2, 3]

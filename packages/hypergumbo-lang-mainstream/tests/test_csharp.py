@@ -422,28 +422,6 @@ public class UserController : Controller {
         assert e.dst_ref is None
 
 
-class TestCountSignatureParams:
-    """Unit tests for the arity-count helper backing overloaded-ctor matching."""
-
-    @pytest.mark.parametrize(
-        "signature, expected",
-        [
-            (None, None),
-            ("", None),
-            ("no parens", None),
-            ("(int a", None),                     # unbalanced: no closing paren
-            ("()", 0),
-            ("(int a)", 1),
-            ("(int a, string b)", 2),
-            ("(Dict<int, string> m, int n)", 2),  # comma inside <> not a separator
-            ("((int, int) t, int n)", 2),         # comma inside () not a separator
-            ("(a)b)", 1),                         # stray closer at depth 0 in inner
-        ],
-    )
-    def test_count(self, signature, expected) -> None:
-        assert csharp_module._count_signature_params(signature) == expected
-
-
 class TestCSharpEdgeExtraction:
     """Tests for edge extraction from C# files."""
 
