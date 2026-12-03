@@ -138,7 +138,8 @@ def test_of_several_overloads_the_one_with_as_many_parameters_as_arguments(tmp_p
     """``getPet(name, false)`` inside ``getPet(String)`` is the two-parameter
     overload, not the method it is written in; a variable-arity overload
     takes what no fixed one does; of overloads of one arity, told apart by
-    their types only, the last declared (the hierarchy linker's choice)."""
+    their types only, none: the call is reported with the type and the
+    arguments it writes, for the shared pass to choose (ADR-0064 ruling 4)."""
     result = analyze_java(_write(tmp_path, {"p/Owner.java": (
         "package p;\n"
         "class Owner {\n"
@@ -157,10 +158,41 @@ def test_of_several_overloads_the_one_with_as_many_parameters_as_arguments(tmp_p
     )
     assert calls == [
         ("Owner.getPet", 3, 5),
-        ("Owner.use", 8, 4),   # getPet(3): two one-parameter overloads, the last
         ("Owner.use", 8, 6),   # all("a", "b", "c"): only the variable-arity one
         ("Owner.use", 8, 7),   # all(1, 2): the two-parameter one (a comment is no argument)
     ]
+    owner_id = next(s.id for s in result.symbols if s.name == "Owner")
+    (tie,) = [e for e in result.edges if (e.meta or {}).get("callee_name") == "getPet"]
+    assert tie.meta == {
+        "callee_name": "getPet", "enclosing_class": "Owner", "enclosing_class_id": owner_id,
+        "argument_count": 1, "arguments": [{"type": "int"}],
+    }
+
+
+def test_end_to_end_own_overloads_of_one_arity_are_chosen_by_the_arguments(tmp_path: Path) -> None:
+    """The analyzer leaves the choice to the shared pass, which reads the
+    arguments: a String, an int (boxed to Integer), and the same call with an
+    argument of no stated type, which stays unresolved among both."""
+    data = _map(tmp_path, {"p/Owner.java": (
+        "package p;\n"
+        "class Owner {\n"
+        "    Object getPet(String name) { return null; }\n"
+        "    Object getPet(Integer id) { return null; }\n"
+        "    void named() { getPet(\"x\"); }\n"
+        "    void numbered() { this.getPet(3); }\n"
+        "    void unknown() { getPet(nothing); }\n"
+        "}\n"
+    )})
+    assert _bound_lines(data, "Owner.named", "Owner.getPet") == [(3, "own_type")]
+    assert _bound_lines(data, "Owner.numbered", "Owner.getPet") == [(4, "own_type")]
+    assert _bound_lines(data, "Owner.unknown", "Owner.getPet") == []
+    nodes = {n["id"]: n for n in data["nodes"]}
+    (stub,) = [
+        e for e in data["edges"]
+        if e["type"] == "calls" and not e.get("is_resolved")
+        and nodes.get(e["src"], {}).get("name") == "Owner.unknown"
+    ]
+    assert sorted(nodes[c]["span"]["start_line"] for c in stub["meta"]["candidates"]) == [3, 4]
 
 
 def test_a_member_the_type_does_not_declare_is_reported_with_the_type(tmp_path: Path) -> None:
