@@ -568,9 +568,19 @@ Seven analyzers made almost no call edges: Dart read a call only at the head of 
 5. **One `candidates` key on an unresolved edge**, a list of node ids capped at 8 with the number cut recorded; C++'s `overload_candidates` folds into it. An analyzer passes it when it emits the stub; a linker reports it and the registry stamps it, as it stamps a stated consumption (ADR-0057 §14.1).
 6. **The receiver keys were audited first** (audit 0031), and this section is the record.
 
-**Order.** (1) Candidates kept: no target changes. (2) Origins: the shared commit, then Kotlin, then Java; a language's commit deletes the return-type parsing the pass replaces. (3) Argument types and the tie ruling: Java, Kotlin, C#. (4) A batch: Scala, Swift, C#. Each under §Rollout's gates. Python's `receiver_produced_by` and `receiver_builtin_value` fold into `receiver_origin` when Python adopts it.
+**Order.** (1) Candidates kept: no target changes. (2) Origins: the shared commit, then Kotlin, then Java; a language's commit deletes the return-type parsing the pass replaces (it keeps the typing of a library's type, which puts the module in the stub's destination). (3) Argument types and the tie ruling: Java, Kotlin, C#. (4) A batch: Scala, Swift, C#. Each under §Rollout's gates. Python's `receiver_produced_by` and `receiver_builtin_value` fold into `receiver_origin` when Python adopts it.
 
-**Not ruled.** Schema and package versions for the new keys and the changed `return_type` value. Whether the name-only Rust path joins the batch. The measure at which a Java, Kotlin and Scala type-checker backend is built on what step 1 leaves.
+**Origins as built (Kotlin, Java; `SCHEMA_VERSION` 0.25.0).** The fact is `hypergumbo_core.receiver_origin`; the pass is `link_inherited_calls` (its docstring states the rule). Three things differ from the ruled sketch, each on a measurement against okhttp and jedis.
+
+- **A stated origin takes no bind away from a later linker.** The first design had the class-hint guess (`method_call_recovery`) refuse any stub that states an origin, and the name linker refuse a literal receiver. On okhttp that gained 884 resolved Kotlin calls and lost 1,484, and 12 of 15 lost ones read against the source had been right: a stub whose origin the pass cannot type (a library callee, a builder declared `= apply { }` with no return type) is no better informed than a stub that says nothing, and okhttp calls its own `String` extensions on literals. As built, the guess refuses only a `builtin_value` receiver, and for such a receiver the name linker counts as holders only callables that declare their receiver's type.
+- **A chain is stated to eight calls, not four.** jedis's command builders chain further than four; at four, 81 resolved Java calls were lost against the base, at eight 17.
+- **Kotlin's property initializers state an origin; Java's fields do not**, because a Java field always declares its type.
+
+Measured, base (dev before the change) against the branch, same tree: okhttp Kotlin 18,691 → 19,516 resolved call pairs (882 gained, 57 lost; 873 more keep their target and move from a guess to `receiver_type`); jedis Java 38,799 → 40,898 (2,116 gained, 17 lost). Of the unresolved edges that state one origin, the pass bound 2,102 of 9,580 on okhttp and 5,114 of 9,624 on jedis; 849 and 2,409 more edges stand for call sites that state different origins and are left open. What the pass does not type, read on samples and not counted: a callee with no declared return type, a generic return (`<T> T`), a library callee.
+
+**Order, amended (owner, 2026-12-03).** After (3), the type-checker backends come before the batch: a rust-analyzer run made part of the default Rust map where the toolchain is present, and a scip-java backend for Java, Kotlin and Scala, which the owner ruled is built if a feasibility run passes (it indexed jedis whole and 578 of okhttp's 644 Kotlin and Java files). The batch (4) is then cut to what the backends leave: Swift certainly; Scala, C# and Rust reviewed then. The name-only Rust path joins it as its last commit, for direct return types and `Self` only.
+
+**Not ruled.** Package versions for the new keys and the changed `return_type` value (schema versions are decided by whoever makes the change, in the spirit of the changelog and the spec: owner, 2026-12-03).
 
 ## Open for the owner
 

@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.4**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.25.0**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -36,6 +36,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.24.2 (additions): `reproducibility_context.byte_reproducible` on a `--reproducible` survey; Python call facts `receiver_builtin_value` and `receiver_produced_by` on unresolved method calls.
   - 0.24.3 (additions): on an unresolved call edge, `candidates` and `candidates_cut` (what a refused lookup was among) and `consumed_by` (a linker resolved the stub to an edge another producer already holds).
   - 0.24.4 (additions): `<key>_values` for eight receiver and argument facts of an unresolved call edge (`receiver_type_hint`, `receiver_type_id`, `qualifier`, `enclosing_class`, `enclosing_class_id`, `inherited_field_receiver`, `super_receiver`, `argument_count`). Where the call sites an edge stands for differ, the singular key is no longer written.
+  - 0.25.0: a Java method's `return_type` is the type as the source writes it (`Response<User>`, `java.util.List<String>`, `int`), where it was a short name (`Response`) or absent. Additions: `receiver_origin` on an unresolved call, and `return_type` on Kotlin functions.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -77,6 +78,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Call graph
 
+- **A call on another call's result is bound through that call's declared return type (Kotlin, Java)**: `val call = client.newCall(request); call.execute()` and `builder().nodes(..).clientConfig(..)` had an untyped receiver whenever the producing call was resolved after the analyzer ran. The analyzer now states where such a receiver came from (`meta.receiver_origin`: an inline call, a local bound to one, a Kotlin property initialized by one, a chain of up to eight), and the shared resolution types it from the producing callee's declared return type, read where that callee is declared. On okhttp 882 Kotlin calls gain a target and 57 lose one (18,691 → 19,516 resolved), and 873 more keep their target but are bound by the receiver's type where they were a guess; on jedis 2,116 Java calls gain a target and 17 lose one (38,799 → 40,898). Not typed: a callee that declares no return type (Kotlin builders written `= apply { }`), a generic return, a library callee.
 - **An unresolved call says what it was refused among**: when a lookup finds several declarations of a name and no evidence for one, the call stays unresolved as before, and its edge now lists them in `meta.candidates` (node ids, at most eight, with `candidates_cut` when there were more). Listed for a tie an analyzer's own lookup refuses (Rust macro arguments, Julia, Elm, Common Lisp, F#, SQL, Zig, LLVM IR), for a bare name two packages supply, and for a call on an untyped receiver whose name several methods hold (JavaScript, TypeScript, Rust and Kotlin, where that name lookup runs). An edge with no list means no lookup refused a choice there. No call target changes, and no report reads the list as reach.
 
 #### Entry points
@@ -119,6 +121,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
+- **Kotlin functions carry `return_type`, and Java's is the type as written** (`List<Owner>`, where Java had `List`). The Kotlin and Java analyzers no longer type a variable from a repository callee's return type themselves; they still type a library's.
 - **Every reader of entry kinds agrees on program starts** (ADR-0063): Electron's main script ranks like a `main`, and a guard-only Python script demotes exports like one.
 - **Tied entry points list manifest executables, then program starts, then the rest** (ADR-0039 ruling 3), not by confidence.
 - **A `main`'s confidence is measured per language**, 0.90 (Python) or 0.95 (Go, Java, Rust, …).
