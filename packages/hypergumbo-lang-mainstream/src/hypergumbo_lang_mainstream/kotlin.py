@@ -1324,6 +1324,11 @@ def _kt_object_literal_type(literal: "tree_sitter.Node", source: bytes) -> str |
 _KT_CAST_NODES: Final[frozenset[str]] = frozenset({
     "is_expression", "as_expression", "assignment", "when_expression",
 })
+#: Code an argument holds that does not run when the argument is
+#: evaluated (``_note_casts_evaluated``).
+_KT_DEFERRED_BODIES: Final[frozenset[str]] = frozenset({
+    "annotated_lambda", "lambda_literal", "anonymous_function", "object_literal",
+})
 _KT_CAST_SCOPES: Final[frozenset[str]] = frozenset({
     "function_declaration", "secondary_constructor", "anonymous_initializer",
     "getter", "setter",
@@ -3047,6 +3052,20 @@ def _extract_edges_from_file(
             receiver=facts.receiver_origin,
         )
 
+    def _note_casts_evaluated(value: "tree_sitter.Node") -> None:
+        """The casts evaluating the argument ``value`` performs, for the
+        arguments after it (``f(x as T, x)``). A lambda's, an anonymous
+        function's or an object literal's body has not run then, and is not
+        read."""
+        stack = [value]
+        while stack:
+            node = stack.pop()
+            if node.type in _KT_DEFERRED_BODIES:
+                continue
+            if node.type in _KT_CAST_NODES:
+                _note_cast(node)
+            stack.extend(node.children)
+
     def _cast_at(name: str, node: "tree_sitter.Node") -> bool:
         """Whether a smart cast may have changed ``name``'s type at
         ``node`` (``_note_cast``)."""
@@ -3150,9 +3169,7 @@ def _extract_edges_from_file(
         if written is None:
             return None
         for argument in written:
-            for inner in iter_tree(argument.value):
-                if inner.type in _KT_CAST_NODES:
-                    _note_cast(inner)
+            _note_casts_evaluated(argument.value)
         stated: list[dict[str, Any]] = []
         for argument in written:
             value = _argument_value(argument.value) or {}

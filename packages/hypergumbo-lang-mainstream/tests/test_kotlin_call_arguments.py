@@ -252,13 +252,16 @@ def test_a_cast_in_a_calls_own_arguments_retypes_the_ones_after_it(tmp_path: Pat
     edges = _stubs(tmp_path, (
         "open class Base\n"
         "class Derived : Base()\n"
-        "fun go(x: Base, y: Base) {\n"
+        "fun go(x: Base, y: Base, z: Base) {\n"
         "    f(x as Derived, x)\n"                    # 4
         "    h(y, y as Derived)\n"                    # 5
+        "    g({ z as Derived }, z)\n"                # 6
         "}\n"
     ))
     assert _arguments(edges, 4, "f") == [{"type": "Derived"}, {}]
     assert _arguments(edges, 5, "h") == [{"type": "Base"}, {"type": "Derived"}]
+    # A lambda's body has not run when the next argument is evaluated.
+    assert _arguments(edges, 6, "g") == [{"shape": "lambda"}, {"type": "Base"}]
 
 
 def _f_arguments(tmp_path: Path, source: str) -> dict[int, Any]:
