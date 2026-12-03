@@ -1605,6 +1605,39 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(``owner_ancestry``); read by the io-boundary and taint "
                 "catalogue matchers, which retry the lookup with each ancestor "
                 "as the module. Absent when nothing qualifies."),
+    MetaKeySpec("candidates", AXIS_EDGE_META,
+                "On an UNRESOLVED call-family edge: the node ids of the "
+                "in-repository declarations a lookup refused to choose among "
+                "(INV-jutog; ADR-0064 ruling 3), sorted, at most eight "
+                "(``candidates.CANDIDATES_CAP``). Absent when no lookup "
+                "refused a choice at the site. No walk reads it as reach. "
+                "PER CALL SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                write_discipline=DISCIPLINE_REFINES,
+                discipline_note=(
+                    "TWO kinds of writer. An analyzer states the tie its own "
+                    "lookup refused (analyze.base.make_unresolved_edge, "
+                    "candidates=). A linker that refuses a choice on the stub "
+                    "reports it and linkers.registry.stamp_refused REPLACES "
+                    "the list: the linker read the analyzer's facts and the "
+                    "file's import table, so its set is the narrower one. Of "
+                    "two linkers the earlier stands. Nothing is lost by the "
+                    "overwrite: the analyzer's wider list is the same refusal "
+                    "seen with less evidence."),
+                per_call_site=True),
+    MetaKeySpec("candidates_cut", AXIS_EDGE_META,
+                "Beside ``candidates``: how many more declarations the "
+                "refused choice was among than the list holds. Present only "
+                "when the list was cut, so a cut list is never read as the "
+                "whole set. PER CALL SITE.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                write_discipline=DISCIPLINE_REFINES,
+                discipline_note=(
+                    "Written and replaced with ``candidates``, by the same "
+                    "two writers and under the same rule "
+                    "(candidates.listed is the one place that "
+                    "computes both)."),
+                per_call_site=True),
     MetaKeySpec("consumed_by", AXIS_EDGE_META,
                 "ADR-0057 §14.1 (WI-jimis): on an UNRESOLVED stub, pass id -> "
                 "the in-repo target id that linker pass resolved the stub to "

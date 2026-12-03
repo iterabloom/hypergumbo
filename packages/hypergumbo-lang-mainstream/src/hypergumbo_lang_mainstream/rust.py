@@ -227,6 +227,7 @@ from hypergumbo_core.analyze.base import (
     make_typed_stable_id,
     make_unresolved_edge,
     refused_tie,
+    tie_candidates,
     node_text,
     visibility_from_modifiers,
     declares_async,
@@ -5349,6 +5350,7 @@ def _extract_edges_from_file(
                                 edges.append(make_unresolved_edge(
                                     "rust", current_function.id, callee_name,
                                     call_line, PASS_ID, run_id,
+                                    candidates=tie_candidates(lr),
                                 ))
                         if target is not None:
                             # NO ``call_construct`` (WI-dapap). A ``macro_body``

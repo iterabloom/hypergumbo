@@ -71,6 +71,7 @@ from hypergumbo_core.analyze.base import (
     defer_bare_method_call,
     resolved_by_for_bare_call,
     defer_unresolved_tie,
+    tie_candidates,
     find_child_by_type,
     make_symbol_id,
     make_unresolved_edge,
@@ -642,6 +643,7 @@ def _extract_edges_from_tree(
                                 if path_hint else None
                             ),
                             enclosing_class=container,
+                            candidates=tie_candidates(lookup_result),
                         ))
                     else:
                         # ADR-0039 ruling 6: the resolver's grade

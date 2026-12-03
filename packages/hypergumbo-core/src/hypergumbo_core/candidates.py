@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What an unresolved call was not decided among: ``meta["candidates"]``.
+
+The rule of the shared call resolution is "unresolved beats a guess"
+(ADR-0064 ruling 3): where a lookup finds several declarations and no
+evidence for one, it binds none and KEEPS the candidates. Until this key
+they were kept only on the in-memory ``LookupResult``; the written stub said
+"unresolved" and not among what, so a reader could not tell a call into a
+library from a call the repository answers twice (INV-jutog).
+
+THE FACT. On an unresolved call-family edge: the node ids of the in-repository
+declarations a lookup refused to choose among. It is a statement about a
+REFUSAL that happened, so a stub nothing looked up carries none: an absent
+key means "no lookup refused a choice here", never "no declaration has this
+name".
+
+WHO WRITES IT.
+
+* An analyzer, when its own lookup refuses a tie
+  (``analyze.base.refused_tie``): through ``make_unresolved_edge``'s
+  ``candidates=``.
+* A linker, which never edits its input: it reports ``(stub id, ids)`` in
+  ``LinkerResult.refused`` and the registry stamps the stub once the linker
+  has returned (``linkers.registry.stamp_refused``), as it stamps a stated
+  consumption. A linker saw the analyzer's facts, so its list replaces an
+  analyzer's; of two linkers the earlier stands, having refused with the
+  narrower evidence.
+
+THE SHAPE. A flat list of ids, sorted, at most ``CANDIDATES_CAP``; when more
+were found, ``meta["candidates_cut"]`` says how many were left out, so a cut
+list is never read as the whole set. Fewer than two candidates is no tie and
+writes nothing. Both keys are per-call-site facts (``axis_meta_keys``): a
+stub that stands for several call sites keeps the singular key only where
+every site agrees.
+
+WHAT IT IS NOT. Not a reach: no walk reads it. C++'s
+``overload_candidates`` sits on a RESOLVED pick whose owner is known, and
+``dead-code-maybe`` reaches each of those; a list of same-named declarations
+of unknown owners is weaker evidence, and reading it as reach would bring
+back the binds by name that the rule above removed.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Final
+
+CANDIDATES_KEY: Final[str] = "candidates"
+CANDIDATES_CUT_KEY: Final[str] = "candidates_cut"
+
+#: The most ids one stub lists. A name with more holders than this says
+#: little by its list; the count left out is kept beside it.
+CANDIDATES_CAP: Final[int] = 8
+
+
+def listed(ids: Iterable[str] | None) -> tuple[list[str], int]:
+    """What a stub lists of a refused choice among ``ids``: the sorted ids up
+    to ``CANDIDATES_CAP``, and how many were cut. ``([], 0)`` for fewer than
+    two distinct ids, which is no tie. The two writers put the pair under
+    ``CANDIDATES_KEY`` and ``CANDIDATES_CUT_KEY`` themselves, by name."""
+    kept = sorted(set(ids or ()))
+    if len(kept) < 2:
+        return [], 0
+    return kept[:CANDIDATES_CAP], max(0, len(kept) - CANDIDATES_CAP)

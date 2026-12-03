@@ -61,6 +61,7 @@ from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -454,6 +455,7 @@ def _extract_edges_from_file(
                                 edges.append(make_unresolved_edge(
                                     "elm", caller.id, callee_name,
                                     node.start_point[0] + 1, PASS_ID, run_id,
+                                    candidates=tie_candidates(lookup_result),
                                 ))
 
     return edges

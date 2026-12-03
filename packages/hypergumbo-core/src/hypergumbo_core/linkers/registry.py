@@ -151,6 +151,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
 
+from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
 from ..run_status import worker_pass
@@ -489,12 +490,17 @@ class LinkerResult:
             caller already reaches, so it minted no edge of its own. The
             registry states it on the stub (:func:`stamp_consumed`), where
             ADR-0057 §14.1 reads it as it reads a ``derived_from``.
+        refused: (stub edge id, candidate symbol ids) for each unresolved
+            stub on which the linker refused to choose among several
+            declarations. The registry states the candidates on the stub
+            (:func:`stamp_refused`; :mod:`hypergumbo_core.candidates`).
     """
 
     symbols: list[Symbol] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
     run: AnalysisRun | None = None
     consumed: list[tuple[str, str]] = field(default_factory=list)
+    refused: list[tuple[str, list[str]]] = field(default_factory=list)
 
 
 #: The ``Edge.meta`` key the registry stamps on a stub from
@@ -524,6 +530,39 @@ def stamp_consumed(result: LinkerResult, pass_id: str, edges: Iterable[Edge]) ->
             continue
         stated[pass_id] = target_id
         stub.meta = {**(stub.meta or {}), CONSUMED_BY_KEY: stated}
+
+
+def stamp_refused(
+    result: LinkerResult, edges: Iterable[Edge], stated_by_a_linker: set[str],
+) -> None:
+    """State on each stub ``result.refused`` names the declarations the
+    linker refused to choose among (``meta["candidates"]``).
+
+    Applied by the registry after the linker returned, as
+    :func:`stamp_consumed` is: a linker that raises states nothing and no
+    linker writes an input edge. A linker's list replaces one the analyzer
+    wrote; the first linker to state a stub's candidates stands
+    (``stated_by_a_linker`` holds the stub ids stated so far in the run, and
+    is added to). Copy-on-write; an id that names no unresolved edge of the
+    run, and a list of fewer than two candidates, are ignored.
+    """
+    if not result.refused:
+        return
+    by_id = {edge.id: edge for edge in edges}
+    for stub_id, candidate_ids in result.refused:
+        stub = by_id.get(stub_id)
+        if stub is None or stub.is_resolved or stub_id in stated_by_a_linker:
+            continue
+        tied, cut = listed(candidate_ids)
+        if not tied:
+            continue
+        meta = {**(stub.meta or {}), "candidates": tied}
+        if cut:
+            meta["candidates_cut"] = cut
+        else:
+            meta.pop("candidates_cut", None)
+        stub.meta = meta
+        stated_by_a_linker.add(stub_id)
 
 
 def _pass_id_of(linker: "RegisteredLinker") -> str:
@@ -1073,6 +1112,9 @@ def run_all_linkers(
     # We copy so that extending these doesn't mutate the caller's lists.
     accum_symbols = list(ctx.symbols)
     accum_edges = list(ctx.edges)
+    # Stub ids whose candidates a linker of this run has stated: the first
+    # linker to refuse a choice on a stub stands (``stamp_refused``).
+    stubs_with_stated_candidates: set[str] = set()
 
     # Filter to active linkers (already sorted by priority from get_all_linkers)
     active_linkers = [
@@ -1141,6 +1183,7 @@ def run_all_linkers(
             _stamp_config_fingerprint(result, linker)
             results.append((linker.name, result))
             stamp_consumed(result, _pass_id_of(linker), accum_edges)
+            stamp_refused(result, accum_edges, stubs_with_stated_candidates)
             all_linker_symbols.extend(result.symbols)
             if result.edges:
                 accum_edges.extend(result.edges)
@@ -1187,6 +1230,7 @@ def run_all_linkers(
                     _stamp_config_fingerprint(result, linker)
                     results.append((linker.name, result))
                     stamp_consumed(result, _pass_id_of(linker), accum_edges)
+                    stamp_refused(result, accum_edges, stubs_with_stated_candidates)
                     all_linker_symbols.extend(result.symbols)
                     if result.edges:
                         accum_edges.extend(result.edges)

@@ -85,6 +85,7 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -1201,6 +1202,7 @@ def _extract_edges_from_tree(
                             edges.append(make_unresolved_edge(
                                 "julia", current_function.id, callee_name,
                                 node.start_point[0] + 1, PASS_ID, run_id,
+                                candidates=tie_candidates(lookup_result),
                             ))
 
     return edges

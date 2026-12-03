@@ -221,6 +221,7 @@ from typing import (
 from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -1903,6 +1904,7 @@ def _extract_edges_from_file(
                     edges.append(make_unresolved_edge(
                         "fsharp", caller.id, callee_name,
                         node.start_point[0] + 1, PASS_ID, run_id,
+                        candidates=tie_candidates(lookup_result),
                     ))
 
         elif node.type in ("long_identifier_or_op", "dot_expression"):

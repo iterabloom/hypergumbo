@@ -69,6 +69,7 @@ from hypergumbo_core.overload_arity import (
 from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     refused_tie,
+    tie_candidates,
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
@@ -383,6 +384,7 @@ def _resolve_calls(
                 if refused_tie(callee_result):
                     edges.append(make_unresolved_edge(
                         "llvm_ir", caller_sym.id, callee_name, line, PASS_ID, run_id,
+                        candidates=tie_candidates(callee_result),
                     ))
                 continue
             # ADR-0039 ruling 6: the resolver's grade interpolates in the

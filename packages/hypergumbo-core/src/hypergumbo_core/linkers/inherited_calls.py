@@ -1266,6 +1266,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if e.edge_type == "instantiates" and e.is_resolved
         )
 
+    # Stubs on which a visible name was refused, with what it was among
+    # (``LinkerResult.refused``; the registry states it on the stub).
+    refused: list[tuple[str, list[str]]] = []
+
     # The constructions this run bound to a type whose language chooses an
     # initializer per site (``chooses_initializer``): each further site of the
     # pair gets its edge too, so that the fold leaves every site's line on the
@@ -1285,6 +1289,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             functions=not constructs,
             types=constructs or (caller.language or "") in _BARE_CALL_MAY_NAME_A_TYPE,
             argument_count=(stub.meta or {}).get("argument_count"),
+            on_tie=lambda tied: refused.append((stub.id, [s.id for s in tied])),
         )
 
     def bound_to(stub: Edge, target: Symbol, scoped: str) -> Edge | None:
@@ -1538,6 +1543,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     return LinkerResult(
         symbols=[], edges=new_edges, run=run,
         consumed=existing_call_pairs.consumed + existing_constructions.consumed,
+        refused=refused,
     )
 
 
@@ -1569,6 +1575,7 @@ def _declaration_named(
     functions: bool,
     types: bool,
     argument_count: int | None = None,
+    on_tie: Callable[[list[Symbol]], None] | None = None,
 ) -> tuple[Symbol, str] | None:
     """The function or type a bare name means from the caller's file, in a
     language of declared names, and the rule that scoped it (the edge's
@@ -1601,6 +1608,10 @@ def _declaration_named(
     function the file defines with a default is the one a call in that file
     means, though another program's function of the name takes the count
     exactly (libzmq's ``test_pair_tcp ()``).
+
+    ``on_tie``: told the declarations when the name is visible and is refused
+    because they are not one thing (two packages supply it, or a function and
+    a type share it): the candidates the stub keeps (``candidates``).
     """
     language = call_language(caller.language or "")
 
@@ -1639,6 +1650,8 @@ def _declaration_named(
     one_name = {dotted(s.qualified_name or "") for s in (*seen, *in_own_file)}
     one_kind = {s.kind == "function" for s in (*seen, *in_own_file)}
     if len(one_name) != 1 or len(one_kind) != 1:
+        if on_tie is not None:
+            on_tie([*seen, *in_own_file])
         return None
     meant = in_own_file or seen
     singletons = [s for s in meant if s.kind == _SINGLETON_KIND]

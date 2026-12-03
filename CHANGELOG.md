@@ -27,13 +27,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.2**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.3**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
   - 0.24.0: a call's confidence follows its resolution mark.
   - 0.24.1 (addition): an ambiguous C++ call lists its candidates in `overload_candidates`.
   - 0.24.2 (additions): `reproducibility_context.byte_reproducible` on a `--reproducible` survey; Python call facts `receiver_builtin_value` and `receiver_produced_by` on unresolved method calls.
+  - 0.24.3 (additions): on an unresolved call edge, `candidates` and `candidates_cut` (what a refused lookup was among) and `consumed_by` (a linker resolved the stub to an edge another producer already holds).
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -72,6 +73,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **C-family parameter entries carry `declarator`**: the pointer, reference and array marks.
 
 ### Added
+
+#### Call graph
+
+- **An unresolved call says what it was refused among**: when a lookup finds several declarations of a name and no evidence for one, the call stays unresolved as before, and its edge now lists them in `meta.candidates` (node ids, at most eight, with `candidates_cut` when there were more). Listed for a tie an analyzer's own lookup refuses (Rust macro arguments, Julia, Elm, Common Lisp, F#, SQL, Zig, LLVM IR), for a bare name two packages supply, and for a call on an untyped receiver whose name several methods hold (JavaScript, TypeScript, Rust and Kotlin, where that name lookup runs). An edge with no list means no lookup refused a choice there. No call target changes, and no report reads the list as reach.
 
 #### Entry points
 
