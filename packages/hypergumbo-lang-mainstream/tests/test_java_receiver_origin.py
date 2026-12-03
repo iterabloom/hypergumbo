@@ -30,6 +30,7 @@ from typing import Any
 
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.ir import Edge
+from hypergumbo_core.receiver_origin import DEPTH_CAP
 from hypergumbo_lang_mainstream.java import analyze_java
 
 _LIB = {
@@ -143,23 +144,25 @@ def test_a_link_on_a_typed_receiver_states_that_type(tmp_path: Path) -> None:
     }}
 
 
-def test_a_chain_deeper_than_four_calls_states_no_origin(tmp_path: Path) -> None:
-    """Four links are stated; at five the chain states nothing at all (a
-    chain cut short would type the wrong call)."""
-    stubs = _stubs(tmp_path, _svc("        create().a().b().c().d().e();\n"))
-    four = _receiver(stubs[("d", 6)])["receiver_origin"]
+def test_a_chain_deeper_than_the_cap_states_no_origin(tmp_path: Path) -> None:
+    """``DEPTH_CAP`` links are stated; one more and the chain states nothing
+    at all (a chain cut short would type the wrong call)."""
+    names = [f"m{n}" for n in range(1, DEPTH_CAP + 2)]
+    chain = "create()" + "".join(f".{name}()" for name in names)
+    stubs = _stubs(tmp_path, _svc(f"        {chain};\n"))
+    stated = _receiver(stubs[(names[-2], 6)])["receiver_origin"]
     links = []
-    while four is not None:
-        links.append(four["callee"])
-        four = four.get("receiver")
-    assert links == ["c", "b", "a", "create"]
-    assert _receiver(stubs[("e", 6)]) == {}
+    while stated is not None:
+        links.append(stated["callee"])
+        stated = stated.get("receiver")
+    assert links == [*reversed(names[:-2]), "create"] and len(links) == DEPTH_CAP
+    assert _receiver(stubs[(names[-1], 6)]) == {}
 
 
 def test_a_long_builder_chain_is_stated_within_the_cap(tmp_path: Path) -> None:
-    """A chain of 600 calls: each stub looks at most four calls back, so the
-    walk neither recurses down the whole chain nor states an origin past the
-    cap. The control: the first links do state one."""
+    """A chain of 600 calls: each stub looks at most ``DEPTH_CAP`` calls back,
+    so the walk neither recurses down the whole chain nor states an origin
+    past the cap. The control: the first links do state one."""
     result = analyze_java(_write(tmp_path, _svc("        create()" + ".a()" * 600 + ";\n")))
     origins = [
         (e.meta or {}).get("receiver_origin") for e in result.edges
@@ -172,8 +175,8 @@ def test_a_long_builder_chain_is_stated_within_the_cap(tmp_path: Path) -> None:
         while origin is not None:
             depth, origin = depth + 1, origin.get("receiver")
         depths.append(depth)
-    # The four innermost ``a`` calls state 1-4 links; every other states none.
-    assert sorted(depths) == [0] * 596 + [1, 2, 3, 4]
+    # The innermost ``a`` calls state 1 to DEPTH_CAP links; every other states none.
+    assert sorted(depths) == [0] * (600 - DEPTH_CAP) + list(range(1, DEPTH_CAP + 1))
 
 
 def test_a_link_whose_receiver_cannot_be_stated_states_no_origin(tmp_path: Path) -> None:

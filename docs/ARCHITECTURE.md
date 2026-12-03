@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **408** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 148 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **71700** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16531, of which 9491 are functions, methods or classes
-- **290400** edges, test code included, by type:
-  - calls: 162781
-  - contains: 66779
-  - imports: 25935
-  - references: 15531
-  - instantiates: 14347
+- **71931** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16597, of which 9520 are functions, methods or classes
+- **291412** edges, test code included, by type:
+  - calls: 163348
+  - contains: 66999
+  - imports: 26014
+  - references: 15632
+  - instantiates: 14387
   - module_attr_ref: 2961
-  - other: 2066
+  - other: 2071
 
 ## Package Architecture
 
@@ -278,9 +278,9 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2282.1 | hypergumbo_core/ir.py |
-| `node_text` | function | 1730.4 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1738.9 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1318.0 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1101.0 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1104.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 911.6 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 886.6 | hypergumbo_core/ir.py |
@@ -1044,8 +1044,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: a22d8f84a2e7
-  commit_count: 10607
+  commit: 7f0efacdf6d0
+  commit_count: 10626
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
