@@ -1,0 +1,450 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What a Java call's own code states about each argument (``meta["arguments"]``).
+
+Every unresolved call and construction stub whose argument count is known
+lists one entry per argument (:mod:`hypergumbo_core.arguments`), so that the
+shared pass can choose among overloads by the arguments' types
+(``argument_fit``, ``overload_arity.best_by_arguments``; ADR-0064 step 1):
+
+* ``type``: a literal's type in Java's own name; a parameter, local or field
+  of the declared type, as written (array dimensions and type arguments
+  kept); ``new T(..)``, ``new T[..]``, a cast, ``this``, a class literal, a
+  string concatenation, a comparison, a ternary of one type, a call whose
+  return type the analyzer knows;
+* ``shape``: ``"null"`` for the null literal, ``"lambda"`` for a lambda or a
+  method reference;
+* ``origin``: a call's result the analyzer did not type, stated by the same
+  function that states a receiver's origin;
+* ``{}``: anything else, and a name whose type the analyzer does not know
+  (a ``var`` of an untyped value, an untyped lambda parameter, a pattern
+  variable), which also hides a field of that name.
+
+The first half pins what the analyzer states; the second runs the whole
+pipeline and reads which overload each call binds.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_core.ir import Edge
+from hypergumbo_lang_mainstream.java import analyze_java
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return root
+
+
+def _stubs(tmp_path: Path, files: dict[str, str], caller: str) -> list[Edge]:
+    """The unresolved call / construction stubs the analyzer emits from
+    ``caller``, in line then column order."""
+    result = analyze_java(_write(tmp_path, files))
+    src = next(s.id for s in result.symbols if s.name == caller)
+    return [
+        e for e in result.edges
+        if e.edge_type in ("calls", "instantiates") and e.src == src and not e.is_resolved
+    ]
+
+
+def _arguments(tmp_path: Path, body: str, members: str = "", callee: str = "g") -> list[Any]:
+    """``meta["arguments"]`` of every stub of ``callee`` written in ``body``
+    (the body of ``A.f``), in order."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "import java.util.List;\n"
+        "class A {\n"
+        f"{members}"
+        "    void f(String s, byte[] bs, int n, List<String> xs, String... rest) {\n"
+        f"        {body}\n"
+        "    }\n"
+        "}\n"
+    )}, "A.f")
+    found = [e.meta.get("arguments") for e in edges if (e.meta or {}).get("callee_name") == callee]
+    assert found, [(e.meta or {}).get("callee_name") for e in edges]
+    return found
+
+
+def _types(entries: list[dict[str, Any]]) -> list[Any]:
+    """Each entry's one fact: its type, its shape, ``origin``, or ``None``."""
+    return [
+        e.get("type") or e.get("shape") or ("origin" if "origin" in e else None)
+        for e in entries
+    ]
+
+
+# ----------------------------------------------------------- literals
+
+
+def test_a_literal_is_stated_by_its_type_in_javas_own_name(tmp_path: Path) -> None:
+    (args,) = _arguments(tmp_path, (
+        'g("a", """\n  text""", 1, 1L, 0x1fL, 0b1, 017, 1.0, 1f, 2d, 0x1p3, '
+        "'c', true, false);"
+    ))
+    assert _types(args) == [
+        "String", "String", "int", "long", "long", "int", "int", "double", "float",
+        "double", "double", "char", "boolean", "boolean",
+    ]
+
+
+def test_null_and_a_lambda_are_shapes(tmp_path: Path) -> None:
+    (args,) = _arguments(tmp_path, "g(null, x -> x, (a, b) -> a, A::f, String::new);")
+    assert args == [{"shape": "null"}] + [{"shape": "lambda"}] * 4
+
+
+def test_an_argument_nothing_is_known_about_is_an_empty_entry(tmp_path: Path) -> None:
+    """A name nothing binds, a field of an untyped value, an increment: ``{}``.
+    The list is still one entry per argument (its length is the count)."""
+    args, = _arguments(tmp_path, "g(unknown, unknown.field, n++);")
+    assert args == [{}, {}, {}]
+
+
+def test_a_call_with_no_arguments_states_the_empty_list(tmp_path: Path) -> None:
+    (args,) = _arguments(tmp_path, "g();")
+    assert args == []
+
+
+# ----------------------------------------------- declared names
+
+
+def test_parameters_are_stated_by_their_type_as_written(tmp_path: Path) -> None:
+    """Array dimensions and type arguments are kept; a varargs parameter is an
+    array inside its method."""
+    (args,) = _arguments(tmp_path, "g(s, bs, n, xs, rest);")
+    assert _types(args) == ["String", "byte[]", "int", "List<String>", "String[]"]
+
+
+def _fields_after() -> str:
+    return (
+        "    void f(String s) { long l = 1; char c[] = null;"
+        " java.util.Map<String, Integer> m = null;"
+        " g(l, c, m, count, this.count, keys, CONST); }\n"
+        "    private int count;\n"
+        "    byte[][] keys;\n"
+        "    static final String CONST = \"k\";\n"
+    )
+
+
+def test_locals_and_fields_declared_anywhere_in_the_class(tmp_path: Path) -> None:
+    """A field declared AFTER the method types it (a class body's fields are in
+    scope throughout); dimensions written after a declarator's name count."""
+    edges = _stubs(tmp_path, {"p/A.java": f"package p;\nclass A {{\n{_fields_after()}}}\n"}, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == [
+        "long", "char[]", "java.util.Map<String, Integer>", "int", "int", "byte[][]", "String",
+    ]
+
+
+def test_a_local_hides_a_field_and_closes_with_its_block(tmp_path: Path) -> None:
+    """A local of another type shadows a field of the name until its block
+    ends; a ``var`` of an untyped value, an untyped lambda parameter and a
+    pattern variable hide the field without typing the name; a pattern
+    variable, whose scope follows the flow (JLS 6.3.1), for the rest of the
+    block it is written in."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    String k;\n"
+        "    void f(Object o, java.util.List<String> xs) {\n"
+        "        { byte[] k = null; g(k); }\n"
+        "        g(k);\n"
+        "        { var k = make(); g(k); }\n"
+        "        xs.forEach(k -> g(k));\n"
+        "        xs.forEach((String k) -> g(k));\n"
+        "        switch (o) { case Integer k -> g(k); default -> g(k); }\n"
+        "        { if (o instanceof Integer k) { g(k); } g(k); }\n"
+        "        for (var k : xs) { g(k); }\n"
+        "        try (java.io.Reader k = open()) { g(k); } catch (RuntimeException k) { g(k); }\n"
+        "        g(k);\n"
+        "    }\n"
+        "}\n"
+    )}, "A.f")
+    got = [_types(e.meta["arguments"]) for e in edges if e.meta["callee_name"] == "g"]
+    assert got == [
+        ["byte[]"], ["String"], ["origin"], [None], ["String"], [None], ["String"],
+        [None], [None], [None],
+        ["java.io.Reader"], ["RuntimeException"], ["String"],
+    ]
+
+
+def test_a_var_takes_the_type_its_initializer_states(tmp_path: Path) -> None:
+    (args,) = _arguments(
+        tmp_path, 'var a = "x"; var b = new java.util.ArrayList<String>(); var c = (Number) null; '
+        "g(a, b, c);",
+    )
+    assert _types(args) == ["String", "java.util.ArrayList<String>", "Number"]
+
+
+def test_fields_of_a_nested_and_an_anonymous_class_are_their_own(tmp_path: Path) -> None:
+    """A nested type's field closes with its body: the outer type's field of
+    the name is what a sibling method sees."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    String v;\n"
+        "    static class In { byte[] v; void h() { g(v); } }\n"
+        "    void f() { g(v); Runnable r = new Runnable() { int v; public void run() { g(v); } }; g(v); }\n"
+        "}\n"
+    )}, "A.f")
+    got = [_types(e.meta["arguments"]) for e in edges if e.meta["callee_name"] == "g"]
+    assert got == [["String"], ["String"]]
+    inner = _stubs(tmp_path / "again", {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    String v;\n"
+        "    static class In { byte[] v; void h() { g(v); } }\n"
+        "}\n"
+    )}, "A.In.h")
+    assert [_types(e.meta["arguments"]) for e in inner] == [["byte[]"]]
+
+
+def test_a_record_component_and_an_enum_constant(tmp_path: Path) -> None:
+    edges = _stubs(tmp_path, {"p/R.java": (
+        "package p;\n"
+        "record R(long id, String name) {\n"
+        "    enum Color { RED, BLUE; void paint() { g(RED); } }\n"
+        "    void f() { g(id, name); }\n"
+        "}\n"
+    )}, "R.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["long", "String"]
+    paint = _stubs(tmp_path / "again", {"p/R.java": (
+        "package p;\n"
+        "record R(long id) {\n"
+        "    enum Color { RED, BLUE; void paint() { g(RED); } }\n"
+        "}\n"
+    )}, "R.Color.paint")
+    assert [_types(e.meta["arguments"]) for e in paint] == [["Color"]]
+
+
+# ------------------------------------------------- expressions
+
+
+def test_constructions_casts_and_this(tmp_path: Path) -> None:
+    (args,) = _arguments(
+        tmp_path,
+        "g(new java.util.HashMap<String, Integer>(), new byte[n], new int[]{1}, "
+        "new String[2][], (CharSequence) s, (String & Comparable<String>) s, this, A.class);",
+    )
+    assert _types(args) == [
+        "java.util.HashMap<String, Integer>", "byte[]", "int[]", "String[][]",
+        "CharSequence", None, "A", "java.lang.Class",
+    ]
+
+
+def test_this_inside_an_anonymous_class_is_not_the_named_type(tmp_path: Path) -> None:
+    """Nor inside an enum constant's body, whose node names the constant."""
+    result = analyze_java(_write(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    void f() { Runnable r = new Runnable() { public void run() { g(this); } }; g(this); }\n"
+        "    enum E { RED { void h() { g(this); } } }\n"
+        "}\n"
+    )}))
+    got = sorted(
+        json.dumps(e.meta["arguments"]) for e in result.edges
+        if e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "g"
+    )
+    assert got == ['[{"type": "A"}]', "[{}]", "[{}]"]
+
+
+def test_operators_whose_result_type_is_definite(tmp_path: Path) -> None:
+    """``+`` with a String operand is a String (JLS 15.18.1); a comparison, a
+    logical operator, ``!`` and ``instanceof`` are boolean; unary ``-`` of an
+    ``int`` or a ``long``; brackets, a ternary whose branches state one type,
+    an element of a typed array; arithmetic on numbers is their promoted type
+    (JLS 5.6). A ternary of two types, an element of an untyped array and
+    arithmetic on an operand of no stated type state nothing."""
+    (args,) = _arguments(
+        tmp_path,
+        'g(1 + "x", s + n, n == 1, n < 2 && n > 0, !true, s instanceof String, -1, -1L, '
+        "(s), n > 0 ? s : \"y\", bs[0], n * 2L, (short) 1 / 'c', n > 0 ? s : bs, unknown[0], "
+        "n - unknown);",
+    )
+    assert _types(args) == [
+        "String", "String", "boolean", "boolean", "boolean", "boolean", "int", "long",
+        "String", "String", "byte", "long", "int", None, None, None,
+    ]
+
+
+# --------------------------------------------------- call results
+
+
+def test_an_expression_too_deep_to_read_states_nothing(tmp_path: Path) -> None:
+    """A concatenation is read down its left spine to a budget: a short one
+    is a ``String``, one past the budget states nothing."""
+    short = '"a"' + " + n" * 8
+    deep = '"a"' + " + n" * 40
+    (args,) = _arguments(tmp_path, f"g({short}, {deep}, ((\"a\")) + n);")
+    assert _types(args) == ["String", None, "String"]
+
+
+def test_a_field_of_this_the_type_does_not_declare_states_nothing(tmp_path: Path) -> None:
+    """``this.f`` names the type's OWN field: one it inherits, or that only
+    an outer type declares, is not known; a call the parser left without a
+    name states nothing either."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    String outer;\n"
+        "    class In { int own; void f() { g(this.own, this.outer, this.inherited, x.<T>()); } }\n"
+        "}\n"
+    )}, "A.In.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["int", None, None, None]
+
+
+def test_a_call_result_is_stated_by_its_origin(tmp_path: Path) -> None:
+    """The same value a receiver that is the call's result states."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A extends Base {\n"
+        "    void f(Other o) { g(make(1), o.build()); make(1).run(); }\n"
+        "}\n"
+    )}, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    (run,) = [e for e in edges if e.meta["callee_name"] == "run"]
+    assert g.meta["arguments"][0] == {"origin": run.meta["receiver_origin"]}
+    assert g.meta["arguments"][1] == {"origin": {
+        "kind": "call", "callee": "build", "argument_count": 0,
+        "receiver_type_hint": "Other", "call_construct": "method",
+    }}
+
+
+def test_an_own_member_call_is_stated_by_its_declared_return_type(tmp_path: Path) -> None:
+    """A call the analyzer binds itself states the type the member declares;
+    a return type that is a type parameter does not (the origin does)."""
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\n"
+        "class A {\n"
+        "    byte[] raw() { return null; }\n"
+        "    <T> T any() { return null; }\n"
+        "    void f() { g(raw(), this.raw(), any()); }\n"
+        "}\n"
+    )}, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["byte[]", "byte[]", "origin"]
+
+
+def test_a_call_the_return_type_registry_types(tmp_path: Path) -> None:
+    """A library row, and a repository method declared to return a library
+    type, as the registry writes them (qualified); a call it has no row for
+    states its origin (the control)."""
+    edges = _stubs(tmp_path, {
+        "p/Util.java": "package p;\nclass Util { static String name() { return null; } }\n",
+        "p/A.java": (
+            "package p;\n"
+            "class A {\n"
+            "    void f() { g(java.nio.file.Files.newInputStream(null), Util.name(), Util.other()); }\n"
+            "}\n"
+        ),
+    }, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["java.io.InputStream", "java.lang.String", "origin"]
+
+
+def test_a_construction_stub_states_its_arguments(tmp_path: Path) -> None:
+    (args,) = _arguments(tmp_path, 'new Box(s, 1, null);', callee="Box")
+    assert _types(args) == ["String", "int", "null"]
+
+
+def test_a_method_reference_stub_states_no_arguments(tmp_path: Path) -> None:
+    edges = _stubs(tmp_path, {"p/A.java": (
+        "package p;\nclass A { void f() { java.util.function.Supplier<Box> s = Box::new; } }\n"
+    )}, "A.f")
+    (box,) = edges
+    assert "arguments" not in box.meta and "argument_count" not in box.meta
+
+
+# ---------------------------------------------- through the shared pass
+
+
+def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
+    repo = _write(tmp_path / "repo", files)
+    out = tmp_path / "map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    return json.loads(out.read_text())
+
+
+def _bound(data: dict[str, Any], caller: str, callee: str) -> list[tuple[int, int, str]]:
+    """(call line, target's start line, mark) of each resolved call from
+    ``caller`` to a method or constructor named ``callee``."""
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return sorted(
+        (e["line"], nodes[e["dst"]]["span"]["start_line"], (e.get("meta") or {}).get("resolved_by"))
+        for e in data["edges"]
+        if e["type"] in ("calls", "instantiates") and e.get("is_resolved") and e["dst"] in nodes
+        and not (e.get("meta") or {}).get("superseded_by")
+        and nodes.get(e["src"], {}).get("name") == caller
+        and nodes[e["dst"]]["name"] == callee
+    )
+
+
+_STORE = (
+    "package lib;\n"
+    "public class Store {\n"
+    "    public Store() {}\n"                                     # 3
+    "    public Store(String name) {}\n"                          # 4
+    "    public Store(byte[] name) {}\n"                          # 5
+    "    public String get(String key) { return null; }\n"        # 6
+    "    public byte[] get(byte[] key) { return null; }\n"        # 7
+    "    public void put(String k, long v) {}\n"                  # 8
+    "    public void put(byte[] k, long v) {}\n"                  # 9
+    "    public void on(Runnable r) {}\n"                         # 10
+    "    public void on(String name) {}\n"                        # 11
+    "    public byte[] raw() { return null; }\n"                  # 12
+    "}\n"
+)
+
+
+@pytest.mark.parametrize(("call", "line"), [
+    ('s.get("k");', 6),
+    ("s.get(key);", 7),
+    ("s.get(s.raw());", 7),
+    ('s.put("k", 1);', 8),
+    ("s.put(key, 1L);", 9),
+    ("s.on(() -> {});", 10),
+    ('s.on("x");', 11),
+])
+def test_end_to_end_the_stated_arguments_choose_the_overload(
+    tmp_path: Path, call: str, line: int,
+) -> None:
+    data = _map(tmp_path, {
+        "lib/Store.java": _STORE,
+        "app/Main.java": (
+            "package app;\nimport lib.Store;\n"
+            "public class Main {\n"
+            f"    void run(Store s, byte[] key) {{ {call} }}\n"
+            "}\n"
+        ),
+    })
+    callee = call.split("(", 1)[0].rsplit(".", 1)[1]
+    assert _bound(data, "Main.run", f"Store.{callee}") == [(4, line, "receiver_type")]
+
+
+def test_end_to_end_an_argument_nothing_is_known_about_stays_a_tie(tmp_path: Path) -> None:
+    """The control: the same call with an argument of no stated type binds
+    nothing and keeps both overloads as candidates."""
+    data = _map(tmp_path, {
+        "lib/Store.java": _STORE,
+        "app/Main.java": (
+            "package app;\nimport lib.Store;\n"
+            "public class Main {\n"
+            "    void run(Store s) { s.get(unknown); }\n"
+            "}\n"
+        ),
+    })
+    assert _bound(data, "Main.run", "Store.get") == []
+    stub = next(
+        e for e in data["edges"]
+        if e["type"] == "calls" and not e.get("is_resolved")
+        and (e.get("meta") or {}).get("callee_name") == "get"
+    )
+    assert len(stub["meta"]["candidates"]) == 2
