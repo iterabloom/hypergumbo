@@ -167,6 +167,10 @@ class LanguageTypes:
     #: The language writes function types with an arrow (Kotlin ``(A) -> B``):
     #: :func:`_function_type`.
     function_types: bool = False
+    #: Declaration kinds whose producer records no supertypes: a type of such
+    #: a kind has ancestors nothing can walk, so rule (c) cannot say what it
+    #: is not (Kotlin ``object Gzip : Interceptor``; C# ``struct S : I``).
+    kinds_without_bases: frozenset[str] = frozenset()
 
 
 def _all(*names: str) -> frozenset[str]:
@@ -258,6 +262,7 @@ TABLES: Final[dict[str, LanguageTypes]] = {
                   "Boolean", "String", "Any", "Array")},
         variadic_takes_array=False,
         function_types=True,
+        kinds_without_bases=_all("object"),
     ),
     "csharp": LanguageTypes(
         builtins=frozenset(_CSHARP_ALIASES.values()) - {"object"},
@@ -268,6 +273,7 @@ TABLES: Final[dict[str, LanguageTypes]] = {
         variadic_written_as_array=True,
         implicit_operators=True,
         delegates={"Action": 0, "Func": -1, "System.Action": 0, "System.Func": -1},
+        kinds_without_bases=_all("struct"),
     ),
 }
 

@@ -279,7 +279,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
-from ..argument_fit import MEANT_KEY, NOT_DECLARED, Meant, TypeWorld, judges, verdicts
+from ..argument_fit import MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, judges, verdicts
 from ..arguments import stated as stated_arguments
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
@@ -2477,6 +2477,8 @@ class ArgumentTypes:
         visited = set(ids)
         while queue:
             class_id = queue.popleft()
+            if not self._states_bases(class_id):
+                return None
             parents = [
                 parent for parent, _type in self._inheritance_index.get(class_id, ())
                 if parent in self._class_symbols
@@ -2489,6 +2491,14 @@ class ArgumentTypes:
                     visited.add(parent)
                     queue.append(parent)
         return frozenset(found)
+
+    def _states_bases(self, class_id: str) -> bool:
+        """Does the producer record the supertypes of a declaration of this
+        kind (``LanguageTypes.kinds_without_bases``)? Of one it does not, no
+        ancestor is known, which is not the same as having none."""
+        symbol = self._class_symbols.get(class_id)
+        table = TABLES.get(call_language(symbol.language or "")) if symbol is not None else None
+        return table is None or symbol is None or symbol.kind not in table.kinds_without_bases
 
     def _bases_reached(self, class_id: str, parents: list[str]) -> bool:
         """Every base the type writes that the repository may declare is one

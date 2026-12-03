@@ -241,6 +241,7 @@ from .analyze.base import (
     widen_route_stable_ids,
 )
 from .axis_meta_keys import call_family_edge_types
+from .candidates import of_one_callable
 # The construction pairs every walk reads (INV-rolok, WI-satal).
 # ``initializer_hops`` is also bound as ``_construction_initializer_edges``,
 # the name the dead-code tests import.
@@ -9438,10 +9439,7 @@ def tied_overload_hops(
         meta = edge.get("meta") or {}
         sites = meta.get("candidates_values")
         for ids in sites if isinstance(sites, list) else [meta.get("candidates")]:
-            if not isinstance(ids, list) or len(ids) < 2:
-                continue
-            names = {qualified.get(i) for i in ids}
-            if len(names) == 1 and next(iter(names)):
+            if isinstance(ids, list) and of_one_callable(ids, qualified.get):
                 hops.extend((edge["src"], i) for i in ids)
     return hops
 
