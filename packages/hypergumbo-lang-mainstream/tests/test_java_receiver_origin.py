@@ -420,3 +420,44 @@ def test_end_to_end_an_inline_chain_binds_each_link(tmp_path: Path) -> None:
     data = _map(tmp_path, _svc("        create().open().prepare(\"q\");\n"))
     assert ("lib.Conn.open", "receiver_type") in _bound(data, "Svc.run", 6)
     assert ("lib.Conn.prepare", "receiver_type") in _bound(data, "Svc.run", 6)
+
+
+# ------------------------------------------------------------ twin stubs
+
+
+def test_of_same_line_twins_the_one_that_states_most_comes_first(tmp_path: Path) -> None:
+    """Every link of a chain starts on the chain's line, so the five ``add``
+    calls of ``args().add(1)...add(5)`` are twins: one stub id, of which the
+    graph keeps the first. The walk meets the outermost link first, past the
+    depth cap, stating nothing; the twin that states the most (here the
+    innermost, one call deep) is put first. The control: on five lines the
+    links are five stubs, each with its own facts."""
+    files = {
+        "p/Args.java": "package p;\nclass Args { Args add(int x) { return this; } }\n",
+        "p/A.java": (
+            "package p;\nclass A {\n  Args args() { return new Args(); }\n"
+            "  void go() {\n    args().add(1).add(2).add(3).add(4).add(5);\n  }\n"
+            "  void spread() {\n    args()\n      .add(1)\n      .add(2);\n  }\n"
+            "  void typed(Args a) {\n    a.add(1).add(2);\n  }\n}\n"
+        ),
+    }
+    result = analyze_java(_write(tmp_path / "a", files))
+    adds = [e for e in result.edges
+            if e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "add"]
+    on_one_line = [e for e in adds if e.line == 5]
+    assert len(on_one_line) == 5 and len({e.id for e in on_one_line}) == 1
+    assert (on_one_line[0].meta or {})["receiver_origin"] == {
+        "kind": "call", "callee": "args", "argument_count": 0, "enclosing_class": "A",
+    }
+    assert sorted(e.line for e in adds if e.line not in (5, 13)) == [8, 8]  # the chain's line
+    # A twin whose receiver is named outranks one that states an origin.
+    typed = [e for e in adds if e.line == 13]
+    assert len(typed) == 2
+    assert (typed[0].meta or {}).get("receiver_type_hint") == "Args"
+    data = _map(tmp_path / "b", files)
+    nodes = {n["id"]: n["name"] for n in data["nodes"]}
+    bound = sorted(
+        nodes[e["src"]] for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved") and nodes.get(e["dst"]) == "Args.add"
+    )
+    assert bound == ["A.go", "A.spread", "A.typed"]

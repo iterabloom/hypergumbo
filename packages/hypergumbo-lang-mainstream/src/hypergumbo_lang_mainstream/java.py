@@ -3006,6 +3006,47 @@ def _java_call_construct(
     return "method"
 
 
+def _twin_rank(edge: Edge) -> int:
+    """How much an unresolved call stub states about its receiver, for
+    :func:`_strongest_twin_first`: 0 for a receiver it names (a type, a
+    qualifier, an enclosing class, an inherited field), the number of calls
+    of a stated ``receiver_origin`` (1 for a builtin value), and one past
+    the cap for a stub that states nothing."""
+    meta = edge.meta or {}
+    if any(key in meta for key in (
+        "receiver_type_hint", "qualifier", "enclosing_class", "super_receiver",
+        "inherited_field_receiver",
+    )):
+        return 0
+    origin = meta.get("receiver_origin")
+    depth = 0
+    while origin is not None:
+        depth, origin = depth + 1, origin.get("receiver")
+    return depth or DEPTH_CAP + 1
+
+
+def _strongest_twin_first(edges: list[Edge]) -> list[Edge]:
+    """``edges`` with each group of TWIN stubs (one caller calling one name on
+    one line: one edge id) ordered by :func:`_twin_rank`, in the positions
+    the group held. Every link of a chain starts on the chain's line, so the
+    same name called twice in a builder chain is a pair of twins, and the
+    graph keeps the first of them; the walk meets the outermost link first,
+    which is the one most likely past the ``receiver_origin`` depth cap. Any
+    twin's call is the pair's call, so the one that states the most is
+    kept."""
+    slots: dict[str, list[int]] = {}
+    for position, edge in enumerate(edges):
+        if edge.edge_type == "calls" and not edge.is_resolved:
+            slots.setdefault(edge.id, []).append(position)
+    ordered = list(edges)
+    for positions in slots.values():
+        if len(positions) > 1:
+            twins = sorted((edges[p] for p in positions), key=_twin_rank)
+            for position, twin in zip(positions, twins, strict=True):
+                ordered[position] = twin
+    return ordered
+
+
 def _extract_edges(
     tree: "tree_sitter.Tree",
     source: bytes,
@@ -4443,7 +4484,7 @@ def _extract_edges(
                     )
                     edges.append(edge)
 
-    return edges
+    return _strongest_twin_first(edges)
 
 
 # Standard Java/JDK annotations that carry no architectural information.
