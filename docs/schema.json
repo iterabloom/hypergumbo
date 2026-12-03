@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.24.2"
+      "const": "0.24.3"
     },
     "confidence_model": {
       "type": "string",
@@ -1743,6 +1743,18 @@
             },
             "callee_name": {
               "description": "The callee's name at FULL FIDELITY, as the producer saw it at the call site -- the lossless home ADR-0036 Ruling 1 designates. The id's name slot is deliberately LOSSY (names containing ':' fold to '.') because the id is a location-addressed key, not a fidelity surface, and Ruling 1 says in as many words that consumers needing the exact name MUST read it from elsewhere and never re-derive it from the id. Until this key existed there was no elsewhere for an unresolved external: an Objective-C selector (writeToFile:atomically:) ENDS in a colon, so the id's second-to-last token was the EMPTY STRING, the boundary node synthesised from that id had name='', and the selector existed nowhere in the output (INV-divuf / WI-nakut). Stamped on EVERY edge make_unresolved_edge builds, including the cell where WI-huzuv correctly withholds dst_ref because the module is unknown -- carrying the name in dst_ref sometimes and here otherwise would give one fact two homes."
+            },
+            "candidates": {
+              "description": "On an UNRESOLVED call-family edge: the node ids of the in-repository declarations a lookup refused to choose among (INV-jutog; ADR-0064 ruling 3), sorted, at most eight (``candidates.CANDIDATES_CAP``). Absent when no lookup refused a choice at the site. No walk reads it as reach. PER CALL SITE."
+            },
+            "candidates_cut": {
+              "description": "Beside ``candidates``: how many more declarations the refused choice was among than the list holds. Present only when the list was cut, so a cut list is never read as the whole set. PER CALL SITE."
+            },
+            "candidates_cut_values": {
+              "description": "Every distinct ``candidates_cut`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` ONLY when the sites disagreed, in which case the singular ``candidates_cut`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``candidates_cut`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
+            },
+            "candidates_values": {
+              "description": "Every distinct ``candidates`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` ONLY when the sites disagreed, in which case the singular ``candidates`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``candidates`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
             "channel": {
               "description": "Logical dataflow channel / conduit the data flows through on a dataflow-family edge \u2014 a message topic (``event_publishes``), IPC channel, CRDT document, crypto primitive, etc. The CONDUIT referent ONLY (WI-pozom): a WebSocket route path uses ``url_path`` and a dispatch target is the edge ``dst`` \u2014 never ``channel``. The transport family is on the co-occurring ``channel_kind`` key."

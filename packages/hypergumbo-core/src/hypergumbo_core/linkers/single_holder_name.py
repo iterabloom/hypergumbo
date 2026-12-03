@@ -24,7 +24,8 @@ adopted the pass AND screens the names of the language's own library (its
 table, ``LinkerContext.import_scopes``, says so:
 ``ImportScope.library_names_screened``): a call no earlier linker resolved is bound
 to the ONE declaration of the caller's language that has its name, and
-marked ``resolved_by="name"``. Several holders: unresolved. A holder is a
+marked ``resolved_by="name"``. Several holders: unresolved, and the stub
+keeps them as its ``candidates`` (``LinkerResult.refused``). A holder is a
 METHOD for a call written on a receiver (``x.drain()``) and a FUNCTION for a
 bare call (``drain()``), as in the lookups this replaces and the sample that
 measured them: ``cd.shout()`` on an imported object is not the module-level
@@ -231,6 +232,7 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             ctx.import_scopes,
         ))
 
+    refused: list[tuple[str, list[str]]] = []
     resolved_stubs: set[str] = set()
     existing_call_pairs: set[tuple[str, str]] = set()
     for edge in ctx.edges:
@@ -250,6 +252,10 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             continue
         wanted = _holder_to_look_up(edge, scope, leads_to_a_function)
         found = holders.get((call_language(caller.language or ""), *wanted), ()) if wanted else ()
+        if len(found) > 1:
+            # Several holders: the name is refused, and the stub keeps what
+            # it was refused among (``candidates``).
+            refused.append((edge.id, [holder.id for holder in found]))
         if len(found) != 1 or (edge.src, found[0].id) in existing_call_pairs:
             continue
         new_edges.append(Edge.create(
@@ -263,4 +269,4 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
         existing_call_pairs.add((edge.src, found[0].id))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
-    return LinkerResult(symbols=[], edges=new_edges, run=run)
+    return LinkerResult(symbols=[], edges=new_edges, run=run, refused=refused)

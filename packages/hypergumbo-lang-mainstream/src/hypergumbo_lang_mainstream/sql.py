@@ -109,6 +109,7 @@ from hypergumbo_core.analyze.base import (
     make_unresolved_edge,
     node_text,
     refused_tie,
+    tie_candidates,
 )
 from hypergumbo_core.ir import Edge, Span, Symbol, make_pass_id
 from hypergumbo_core.symbol_resolution import MATCH_EXACT
@@ -722,6 +723,7 @@ def _extract_sql_calls(
         edges.append(make_unresolved_edge(
             "sql", src, short, line, PASS_ID, run_id,
             module_hint=qualifier or "external", qualifier=qualifier or None,
+            candidates=tie_candidates(found),
         ))
     return edges
 

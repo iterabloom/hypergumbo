@@ -202,6 +202,7 @@ from ..identity_schemes import (
 )
 from ..axis_meta_keys import write_meta_key
 from ..call_constructs import require_declared as _require_declared_construct
+from ..candidates import listed as _listed_candidates
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
@@ -1214,6 +1215,7 @@ def make_unresolved_edge(
     stdlib_member_name: bool = False,
     instantiates: bool = False,
     argument_count: Optional[int] = None,
+    candidates: Optional[Iterable[str]] = None,
 ) -> Edge:
     """Create an unresolved-external call edge for a callee not in the project.
 
@@ -1294,6 +1296,11 @@ def make_unresolved_edge(
             binds it to the type that name means from the caller's file,
             through the file's import table (ADR-0064); with no table it
             stays as it is.
+        candidates: The node ids of the declarations the caller's own lookup
+            refused to choose among (``tie_candidates``). Lands on
+            ``Edge.meta`` under ``"candidates"``, sorted and capped
+            (:mod:`hypergumbo_core.candidates`); fewer than two writes
+            nothing.
     """
     # Both slots through the factory (ADR-0036 Ruling 1): the name slot folds
     # ':' to '.', so a selector, a Rust/C++ path or a PowerShell argument such
@@ -1345,6 +1352,11 @@ def make_unresolved_edge(
         hint_meta["stdlib_member_name"] = True
     if argument_count is not None:
         hint_meta["argument_count"] = argument_count
+    tied, cut = _listed_candidates(candidates)
+    if tied:
+        hint_meta["candidates"] = tied
+        if cut:
+            hint_meta["candidates_cut"] = cut
     return Edge.create(
         src=src_id,
         dst=dst_id,
@@ -1473,6 +1485,19 @@ def refused_tie(lookup_result: Any) -> bool:
     if getattr(lookup_result, "found", True):
         return False
     return len(getattr(lookup_result, "candidates", None) or []) >= 2
+
+
+def tie_candidates(lookup_result: Any) -> list[str]:
+    """The node ids a refused tie was among (``refused_tie``), for
+    ``make_unresolved_edge(candidates=...)``; empty when the lookup was no
+    refused tie. A candidate with no id is left out."""
+    if not refused_tie(lookup_result):
+        return []
+    return [
+        candidate_id
+        for candidate in getattr(lookup_result, "candidates", None) or []
+        if (candidate_id := getattr(candidate, "id", None))
+    ]
 
 
 def defer_unresolved_tie(lookup_result: Any) -> bool:
