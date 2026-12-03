@@ -60,6 +60,11 @@ A single post-analysis pass, language-agnostic. For each caller N:
      receiver has already refuted that, and ``audio.getSampleRate()`` in a
      method that separately instantiates ``OfflineTts`` is the measured case
      (WI-nakut). No stamp means no second opinion and nothing changes.
+  3s. Refuse when the producer stated ``meta.receiver_origin``, of either
+     kind (``hypergumbo_core.receiver_origin``): it said where the receiver
+     came from, a call's result or a value of the language, and the
+     inherited-calls linker typed it from that or left it open. A value the
+     reader does not read is no origin.
   3u. Refuse when the producer stamped ``meta.receiver_builtin_value``: the
      receiver is a literal or a local holding only builtin values
      (``f"{v:,}".replace(..)``, ``seen = set(); seen.add(x)``), an instance
@@ -113,6 +118,7 @@ from typing import TYPE_CHECKING
 from .. import resolved_by
 from ..member_names import member_short_name
 from ..overload_arity import best_by_arity
+from ..receiver_origin import stated as stated_origin
 from ..type_visibility import without_type_arguments
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, receiver_varies_by_site,
@@ -560,6 +566,13 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # THE STUB STANDS FOR SITES ON DIFFERENT RECEIVERS: no one
                 # class the caller constructs is the receiver of them all,
                 # and a fact missing here is missing because they differ.
+                continue
+            if stated_origin(ucall.meta) is not None:
+                # THE PRODUCER SAID WHERE THE RECEIVER CAME FROM
+                # (``receiver_origin``): a call's result or a value of the
+                # language. The inherited-calls linker typed it from that
+                # call's declared return type or left it open; a class the
+                # caller constructs is a guess the producer has refuted.
                 continue
             if _states_a_builtin_receiver(ucall):
                 # THE PRODUCER SAID THE RECEIVER IS A BUILTIN VALUE

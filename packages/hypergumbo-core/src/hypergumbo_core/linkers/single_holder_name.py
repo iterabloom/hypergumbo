@@ -54,6 +54,12 @@ repository. The stub's facts say so, and each refuses:
   a MODULE binding (``import * as util``; ``use crate::db;``) makes the
   callee a function of that module: the holder asked for is a function,
   never some type's method.
+* ``receiver_origin`` of kind ``builtin_value``: the analyzer says the
+  receiver is a literal or another value of the language itself
+  (``"x".trim()``), which is an instance of no type of the repository. An
+  origin of kind ``call`` refuses nothing here: the inherited-calls linker
+  has tried to type it, and a call it could not type is the population this
+  linker exists for.
 * ``stdlib_member_name``: the analyzer says the language's own library
   defines this name on its types (JavaScript ``push``, ``then``,
   ``forEach``). The library is then a second holder: ``items.push(x)`` on an
@@ -124,6 +130,7 @@ from ..ir import (
     stated_module_of,
 )
 from ..import_scope import MODULES_ARE_FILES, ImportScope
+from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import call_language, declaring_files, dotted, module_keys
 from .method_call_recovery import parse_unresolved_name, short_name
 from .receiver_type_dispatch import RECEIVER_META_KEYS
@@ -163,6 +170,9 @@ def _holder_to_look_up(
     leaves as an open stub beside the edge it already made)."""
     meta = edge.meta or {}
     if any(meta.get(fact) for fact in _REFUSING_FACTS) or receiver_varies_by_site(meta):
+        return None
+    origin = stated_origin(meta)
+    if origin is not None and origin["kind"] == BUILTIN_VALUE:
         return None
     callee = parse_unresolved_name(edge.dst)
     if not callee:
