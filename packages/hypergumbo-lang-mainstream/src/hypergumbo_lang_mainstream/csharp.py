@@ -3091,7 +3091,15 @@ def _argument_value(
     if kind == "null_literal":
         return {"shape": "null"}
     if kind in ("lambda_expression", "anonymous_method_expression"):
-        return {"shape": "lambda"}
+        # How many parameters it declares: ``x => ..`` 1, ``(a, b) => ..``
+        # 2; an anonymous method with no list (``delegate { }``) takes any
+        # delegate and states none.
+        declared = node.child_by_field_name("parameters")
+        if declared is None:
+            return {"shape": "lambda"}
+        arity = 1 if declared.type == "implicit_parameter" else sum(
+            1 for c in declared.children if c.type == "parameter")
+        return {"shape": "lambda", "arity": arity}
     if kind in _CSHARP_TYPED_EXPRESSIONS:
         written = node.child_by_field_name(_CSHARP_TYPED_EXPRESSIONS[kind])
         typed = _argument_type(node_text(written, source)) if written is not None else None
@@ -3138,7 +3146,10 @@ def _argument_entries(
     parameters kept); or a SHAPE -- ``null``, and ``lambda`` for a lambda,
     an anonymous method or a method group (a name the enclosing type
     declares as a method, or a local function in scope, that no variable
-    hides). ``ref`` / ``out`` / ``in`` arguments state their variable's type.
+    hides); a lambda and an anonymous method with a parameter list also
+    state how many parameters they declare (``arity``), which a delegate of
+    another count cannot take. A method group states no count: its
+    overloads may be declared in another part of a partial type. ``ref`` / ``out`` / ``in`` arguments state their variable's type.
 
     Everything else states nothing (``{}``): a call's result (C# states no
     ``origin`` here), ``var`` of anything else, ``dynamic``, a tuple, a
