@@ -124,6 +124,16 @@ def test_a_bare_call_binds_the_own_member_of_the_type_around_it(tmp_path: Path) 
     assert calls == [(4, 4, "own_type"), (7, 7, "own_type")]
 
 
+def test_a_call_the_parser_left_without_a_name_states_nothing(tmp_path: Path) -> None:
+    """``x.<T>()`` is recovered by the parser as a call whose name is a
+    MISSING identifier: no edge is drawn for it, and the call beside it is
+    (the control: the method was walked)."""
+    edges = _edges(tmp_path, {"p/A.java": (
+        "package p;\nclass A { void f(B y) { x.<T>(); y.go(); } }\n"
+    )}, "A.f")
+    assert [(e.meta or {}).get("callee_name") for e in edges] == ["go"]
+
+
 def test_of_several_overloads_the_one_with_as_many_parameters_as_arguments(tmp_path: Path) -> None:
     """``getPet(name, false)`` inside ``getPet(String)`` is the two-parameter
     overload, not the method it is written in; a variable-arity overload
