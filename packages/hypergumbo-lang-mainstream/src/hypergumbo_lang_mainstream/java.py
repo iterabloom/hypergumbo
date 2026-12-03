@@ -44,7 +44,16 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   signature (``_java_declared_parameters``)
 - Method call relationships (edges); every call and ``new T(..)`` stub says
   how many arguments it writes (``argument_count``, ``_java_argument_count``),
-  which the shared pass narrows a name's overloads by
+  which the shared pass narrows a name's overloads by, and what each one is
+  (``meta["arguments"]``, ``hypergumbo_core.arguments``), which it chooses
+  among the overloads left by: a literal's type, a variable's declared type
+  as written, a construction, a cast, an operator whose result type is
+  definite, a call's return type where the analyzer types the call, else
+  the call's origin (the receiver's builder, ``_receiver_origin``); ``null``
+  and a lambda as shapes. The variables come from their own map
+  (``named_entries`` in ``_extract_edges``), scoped by Java's block, lambda,
+  ``for``, ``catch`` and type-body scopes: ``var_types`` holds a receiver's
+  type NAME, never a primitive or an array, and is scoped by method only
 - Inheritance relationships: this analyzer emits ``extends`` / ``implements``
   edges for classes only. A record's ``implements`` and an interface's
   ``extends`` reach the graph through ``meta["base_classes"]``, which the
@@ -288,6 +297,7 @@ from hypergumbo_lang_mainstream.jvm_implicit_imports import (
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
 from hypergumbo_core.receiver_origin import DEPTH_CAP, builtin_value_origin, call_origin
+from hypergumbo_core.arguments import LAMBDA, NULL, argument_entry
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
@@ -436,10 +446,103 @@ def _java_argument_count(call: "tree_sitter.Node") -> Optional[int]:
     array passed to a varargs parameter is one argument as written, which the
     variadic parameter admits. A method reference (``T::new``, ``this::m``)
     writes no argument list and is not asked: its stub says nothing."""
+    written = _java_argument_nodes(call)
+    return None if written is None else len(written)
+
+
+def _java_argument_nodes(call: "tree_sitter.Node") -> Optional[list["tree_sitter.Node"]]:
+    """The arguments a call or a construction writes, in order: the named
+    nodes of its argument list that are not comments (what
+    :func:`_java_argument_count` counts)."""
     arguments = call.child_by_field_name("arguments")
     if arguments is None:  # pragma: no cover - the grammar gives both node kinds an argument list
         return None
-    return len([c for c in arguments.named_children if c.type not in _JAVA_COMMENT_NODES])
+    return [c for c in arguments.named_children if c.type not in _JAVA_COMMENT_NODES]
+
+
+#: The literal node kinds and the type each one is (JLS 3.10). An integer
+#: literal ending ``l`` / ``L`` is a ``long``, a floating-point one ending
+#: ``f`` / ``F`` a ``float`` (:func:`_java_literal_type`). A text block is a
+#: ``string_literal`` to the grammar.
+_JAVA_LITERAL_TYPES: dict[str, str] = {
+    "string_literal": "String", "character_literal": "char",
+    "true": "boolean", "false": "boolean",
+    "decimal_integer_literal": "int", "hex_integer_literal": "int",
+    "octal_integer_literal": "int", "binary_integer_literal": "int",
+    "decimal_floating_point_literal": "double", "hex_floating_point_literal": "double",
+}
+
+
+def _java_literal_type(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The type of the literal ``node`` in Java's own name; ``None`` for a
+    node that is no literal (the null literal has no type: it is a shape)."""
+    kind = _JAVA_LITERAL_TYPES.get(node.type)
+    suffix = _node_text(node, source)[-1:]
+    if kind == "int" and suffix in ("l", "L"):
+        return "long"
+    if kind == "double" and suffix in ("f", "F"):
+        return "float"
+    return kind
+
+
+#: What each numeric type is promoted to in an arithmetic or a unary
+#: expression (JLS 5.6, unboxing first), and the promoted types by width.
+_JAVA_PROMOTED: dict[str, str] = {
+    "byte": "int", "short": "int", "char": "int", "int": "int",
+    "long": "long", "float": "float", "double": "double",
+    "Byte": "int", "Short": "int", "Character": "int", "Integer": "int",
+    "Long": "long", "Float": "float", "Double": "double",
+}
+_JAVA_PROMOTED_WIDTH: tuple[str, ...] = ("int", "long", "float", "double")
+
+
+def _java_promoted(types: list[Optional[str]]) -> Optional[str]:
+    """The type numeric promotion gives operands of ``types`` (one operand:
+    unary promotion; two: binary); ``None`` when one is not numeric."""
+    promoted = [_JAVA_PROMOTED.get(t or "") for t in types]
+    if None in promoted:
+        return None
+    return max(promoted, key=lambda t: _JAVA_PROMOTED_WIDTH.index(t or "int"))
+
+
+#: Binary operators whose result is a ``boolean`` whatever the operands.
+_JAVA_BOOLEAN_OPERATORS: frozenset[str] = frozenset({
+    "==", "!=", "<", ">", "<=", ">=", "&&", "||",
+})
+#: Binary operators whose result is the operands' promoted numeric type
+#: (``+`` is a string concatenation when an operand is a ``String``).
+_JAVA_ARITHMETIC_OPERATORS: frozenset[str] = frozenset({"+", "-", "*", "/", "%"})
+#: Unary operators whose result is the operand's promoted numeric type.
+_JAVA_NUMERIC_UNARY_OPERATORS: frozenset[str] = frozenset({"-", "+", "~"})
+#: How deep an argument's expression is read for its type: past it, the
+#: argument states nothing (a long concatenation is a deep left spine).
+_JAVA_EXPRESSION_BUDGET: int = 32
+
+#: The bodies of the type declarations whose ``this`` is the declared type
+#: (an anonymous class's and an enum constant's body are no such type), and
+#: every kind of type body, which holds its own fields.
+_JAVA_NAMED_TYPE_DECLARATIONS: frozenset[str] = frozenset({
+    "class_declaration", "interface_declaration", "enum_declaration",
+    "record_declaration", "annotation_type_declaration",
+})
+_JAVA_TYPE_BODIES: frozenset[str] = frozenset({
+    "class_body", "interface_body", "enum_body", "annotation_type_body",
+})
+#: The nodes a local variable's scope ends with, beside a method or a
+#: constructor (JLS 6.3): a block, a lambda, a ``for``, a ``catch``, a
+#: ``try`` with resources, a switch block or rule, a type body (whose fields
+#: shadow the names around it).
+_JAVA_NAME_SCOPES: frozenset[str] = _JAVA_TYPE_BODIES | {
+    "block", "lambda_expression", "for_statement", "enhanced_for_statement",
+    "catch_clause", "try_with_resources_statement", "switch_block", "switch_rule",
+}
+
+
+def _java_written_type(type_node: "tree_sitter.Node", source: bytes, dims: str = "") -> str:
+    """A declared type as written, dimensions written after the name
+    appended (``char c[]`` is ``char[]``), every run of whitespace one space
+    (as :func:`_java_return_type` writes a return type)."""
+    return " ".join((_extract_type_text(type_node, source) + dims).split())
 
 
 def _get_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
@@ -4036,9 +4139,287 @@ def _extract_edges(
         var_types.hide(name)
         var_origins[name] = origin
 
+    # WHAT A NAME PASSED AS AN ARGUMENT IS (``meta["arguments"]``; ADR-0064
+    # step 1): the argument entry each variable in scope states, its type AS
+    # WRITTEN (``byte[]``, ``List<String>``: ``var_types`` holds a receiver's
+    # type NAME and no primitive or array), a ``var`` local's initializer's
+    # entry, and ``{}`` for a name of no stated type (an untyped lambda
+    # parameter, a pattern variable), which hides the same name around it.
+    # Scoped by Java's own scopes (``_JAVA_NAME_SCOPES``): a local closes with
+    # its block, and a type body's fields, bound when the body opens (they
+    # are in scope in the whole body), close with it. ``own_fields``: each
+    # type body's own fields, which ``this.f`` names.
+    named_entries: ScopedBindings[dict[str, Any]] = ScopedBindings()
+    own_fields: dict[int, dict[str, str]] = {}
+    file_type_parameters: list[frozenset[str]] = []
+
+    def _type_parameters() -> frozenset[str]:
+        """Every type parameter the file declares (``<T>``): a type written
+        as one is no type an argument definitely has. Read once, when first
+        asked."""
+        if not file_type_parameters:
+            file_type_parameters.append(frozenset(
+                _node_text(n.named_children[0], source)
+                for n in iter_tree(tree.root_node)
+                if n.type == "type_parameter" and n.named_children
+            ))
+        return file_type_parameters[0]
+
+    def _definite(written: str | None) -> str | None:
+        """``written``, unless it is no type (a type parameter, ``var``)."""
+        if not written:
+            return None
+        head = without_type_arguments(written).split("[", 1)[0].strip()
+        return None if head == "var" or head in _type_parameters() else written
+
+    def _bind_named(name_node: "tree_sitter.Node | None", entry: dict[str, Any]) -> None:
+        if name_node is not None:
+            named_entries[_node_text(name_node, source)] = entry
+
+    def _typed(written: str | None) -> dict[str, Any]:
+        definite = _definite(written)
+        return {} if definite is None else argument_entry(type_=definite)
+
+    def _open_type_body(body: "tree_sitter.Node") -> None:
+        """Bind the fields a type body declares, its record's components
+        and its enum's constants, for the whole body."""
+        fields: dict[str, str] = {}
+        owner = body.parent
+        if owner is not None and owner.type == "record_declaration":
+            components = owner.child_by_field_name("parameters")
+            for component in (components.named_children if components is not None else []):
+                type_node = component.child_by_field_name("type")
+                name_node = component.child_by_field_name("name")
+                if component.type == "formal_parameter" and type_node and name_node:
+                    fields[_node_text(name_node, source)] = _java_written_type(type_node, source)
+        enum_name = (
+            owner.child_by_field_name("name")
+            if owner is not None and owner.type == "enum_declaration" else None
+        )
+        members = list(body.named_children)
+        for member in list(members):
+            if member.type == "enum_body_declarations":
+                members.extend(member.named_children)
+            elif member.type == "enum_constant" and enum_name is not None:
+                constant = member.child_by_field_name("name")
+                if constant is not None:
+                    fields[_node_text(constant, source)] = _node_text(enum_name, source)
+        for member in members:
+            type_node = member.child_by_field_name("type")
+            if member.type not in ("field_declaration", "constant_declaration") or type_node is None:
+                continue
+            for declarator in member.children_by_field_name("declarator"):
+                name_node = declarator.child_by_field_name("name")
+                dims = declarator.child_by_field_name("dimensions")
+                if name_node is not None:
+                    fields[_node_text(name_node, source)] = _java_written_type(
+                        type_node, source, _node_text(dims, source) if dims else "",
+                    )
+        own_fields[body.start_byte] = fields
+        for name, written in fields.items():
+            named_entries[name] = _typed(written)
+
+    def _bind_parameters(callable_node: "tree_sitter.Node") -> None:
+        params_node = _java_signature_node(callable_node).child_by_field_name("parameters")
+        for param in _java_declared_parameters(params_node, source) if params_node else []:
+            named_entries[param.name] = _typed(
+                " ".join(param.type.split()) + ("[]" if param.variadic else ""),
+            )
+
+    def _named_body(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+        """The body of the type ``this`` is at ``node``: the innermost type
+        body around it, when a named type declares it; ``None`` inside an
+        anonymous class or an enum constant's body."""
+        current = node.parent
+        while current is not None and current.type not in _JAVA_TYPE_BODIES:
+            current = current.parent
+        if current is None or current.parent is None:  # pragma: no cover - a type body has an owner
+            return None
+        return current if current.parent.type in _JAVA_NAMED_TYPE_DECLARATIONS else None
+
+    def _expression_type(node: "tree_sitter.Node", budget: int = _JAVA_EXPRESSION_BUDGET) -> str | None:
+        """The type the expression ``node`` definitely has, as the file
+        states it; ``None`` when it does not say."""
+        while node.type == "parenthesized_expression" and node.named_child_count == 1:
+            node = node.named_children[0]
+        literal = _java_literal_type(node, source)
+        if literal is not None or budget <= 0:
+            return literal
+        kind = node.type
+        if kind == "identifier":
+            return named_entries.get(_node_text(node, source), {}).get("type")
+        if kind == "this":
+            body = _named_body(node)
+            owner_name = body.parent.child_by_field_name("name") if body and body.parent else None
+            return _node_text(owner_name, source) if owner_name is not None else None
+        if kind == "field_access":
+            obj, field = node.child_by_field_name("object"), node.child_by_field_name("field")
+            body = _named_body(node) if obj is not None and obj.type == "this" else None
+            if body is None or field is None:
+                return None
+            return _definite(own_fields.get(body.start_byte, {}).get(_node_text(field, source)))
+        if kind == "class_literal":
+            return "java.lang.Class"
+        if kind == "object_creation_expression":
+            created = node.child_by_field_name("type")
+            return _definite(_java_written_type(created, source)) if created else None
+        if kind == "array_creation_expression":
+            element = node.child_by_field_name("type")
+            brackets = sum(
+                _node_text(d, source).count("[")
+                for d in node.children_by_field_name("dimensions")
+            )
+            return _definite(_java_written_type(element, source, "[]" * brackets)) if element else None
+        if kind == "cast_expression":
+            cast_types = node.children_by_field_name("type")
+            return _definite(_java_written_type(cast_types[0], source)) if len(cast_types) == 1 else None
+        if kind == "instanceof_expression":
+            return "boolean"
+        if kind in ("binary_expression", "unary_expression"):
+            return _operator_type(node, budget - 1)
+        if kind == "ternary_expression":
+            branches = [
+                _expression_type(b, budget - 1) if b is not None else None
+                for b in (node.child_by_field_name("consequence"),
+                          node.child_by_field_name("alternative"))
+            ]
+            return branches[0] if branches[0] == branches[1] else None
+        if kind == "array_access":
+            array = node.child_by_field_name("array")
+            held = _expression_type(array, budget - 1) if array is not None else None
+            return held[:-2].rstrip() if held is not None and held.endswith("[]") else None
+        if kind == "method_invocation":
+            return _call_result_type(node)
+        return None
+
+    def _operator_type(node: "tree_sitter.Node", budget: int) -> str | None:
+        """A binary or a unary expression's type: ``boolean`` for a
+        comparison or a logical operator, ``String`` for ``+`` with a
+        ``String`` operand (JLS 15.18.1), else the operands' promoted
+        numeric type for an arithmetic operator."""
+        operator_node = node.child_by_field_name("operator")
+        operator = _node_text(operator_node, source) if operator_node is not None else ""
+        if operator in _JAVA_BOOLEAN_OPERATORS or (
+            operator == "!" and node.type == "unary_expression"
+        ):
+            return "boolean"
+        fields = ("operand",) if node.type == "unary_expression" else ("left", "right")
+        operands = [
+            _expression_type(o, budget) if (o := node.child_by_field_name(f)) is not None else None
+            for f in fields
+        ]
+        if node.type == "binary_expression" and operator == "+" and any(
+            t in ("String", "java.lang.String") for t in operands
+        ):
+            return "String"
+        numeric = (
+            _JAVA_NUMERIC_UNARY_OPERATORS if node.type == "unary_expression"
+            else _JAVA_ARITHMETIC_OPERATORS
+        )
+        return _java_promoted(operands) if operator in numeric else None
+
+    def _call_result_type(call: "tree_sitter.Node") -> str | None:
+        """What a call the analyzer types itself returns: the type the
+        enclosing type's own member it binds declares (``meta["return_type"]``),
+        else the return-type registry's row for the chain; ``None`` for any
+        other call (its origin says where the value came from)."""
+        facts = _call_facts(call)
+        if facts is None:
+            return None
+        if facts.own_member is not None:
+            return _definite((facts.own_member.meta or {}).get("return_type"))
+        return _call_return_type(call, facts.current_class)
+
+    def _argument_entry(node: "tree_sitter.Node") -> dict[str, Any]:
+        """What the call's code states about the argument ``node``
+        (:mod:`hypergumbo_core.arguments`): its type, its shape, the origin
+        of a call's result, or nothing."""
+        while node.type == "parenthesized_expression" and node.named_child_count == 1:
+            node = node.named_children[0]
+        if node.type == "null_literal":
+            return argument_entry(shape=NULL)
+        if node.type in ("lambda_expression", "method_reference"):
+            return argument_entry(shape=LAMBDA)
+        if node.type == "identifier":
+            return dict(named_entries.get(_node_text(node, source), {}))
+        typed = _expression_type(node)
+        if typed is not None:
+            return argument_entry(type_=typed)
+        if node.type == "method_invocation":
+            origin = _receiver_origin(node, DEPTH_CAP)
+            if origin is not None:
+                return argument_entry(origin=origin)
+        return {}
+
+    def _arguments_of(call: "tree_sitter.Node") -> list[dict[str, Any]] | None:
+        """``meta["arguments"]`` of a call or a construction stub."""
+        written = _java_argument_nodes(call)
+        return None if written is None else [_argument_entry(a) for a in written]
+
+    def _bind_local(node: "tree_sitter.Node") -> None:
+        """Bind the names a declaration in a method introduces (a local, a
+        ``for`` / ``catch`` / resource variable, a lambda parameter, a
+        pattern variable) to the entry each states."""
+        kind = node.type
+        if kind == "local_variable_declaration":
+            type_node = node.child_by_field_name("type")
+            is_var = type_node is not None and _node_text(type_node, source) == "var"
+            for declarator in node.children_by_field_name("declarator"):
+                value = declarator.child_by_field_name("value")
+                dims = declarator.child_by_field_name("dimensions")
+                if is_var:
+                    entry = _argument_entry(value) if value is not None else {}
+                    entry.pop("shape", None)
+                else:
+                    entry = _typed(_java_written_type(
+                        type_node, source, _node_text(dims, source) if dims else "",
+                    )) if type_node is not None else {}
+                _bind_named(declarator.child_by_field_name("name"), entry)
+        elif kind in ("enhanced_for_statement", "resource"):
+            type_node = node.child_by_field_name("type")
+            _bind_named(
+                node.child_by_field_name("name"),
+                _typed(_java_written_type(type_node, source)) if type_node is not None else {},
+            )
+        elif kind == "catch_formal_parameter":
+            catch_type = next((c for c in node.named_children if c.type == "catch_type"), None)
+            alternatives = catch_type.named_children if catch_type is not None else []
+            _bind_named(
+                node.child_by_field_name("name"),
+                _typed(_java_written_type(alternatives[0], source)) if len(alternatives) == 1 else {},
+            )
+        elif kind == "lambda_expression":
+            params = node.child_by_field_name("parameters")
+            if params is not None and params.type == "identifier":
+                _bind_named(params, {})
+            for param in (params.named_children if params is not None else []):
+                if param.type == "identifier":
+                    _bind_named(param, {})
+                elif param.type == "formal_parameter":
+                    type_node = param.child_by_field_name("type")
+                    _bind_named(
+                        param.child_by_field_name("name"),
+                        _typed(_java_written_type(type_node, source)) if type_node else {},
+                    )
+        elif kind == "instanceof_expression":
+            _bind_named(node.child_by_field_name("name"), {})
+        elif kind in ("type_pattern", "record_pattern_component"):
+            _bind_named(next(
+                (c for c in reversed(node.named_children) if c.type == "identifier"), None,
+            ), {})
+
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
         var_origins.close_scopes_before(node)
+        named_entries.close_scopes_before(node)
+        if node.type in _JAVA_NAME_SCOPES or node.type in _JAVA_CALLABLE_NODES:
+            named_entries.open_scope(node)
+        if node.type in _JAVA_TYPE_BODIES:
+            _open_type_body(node)
+        elif node.type in _JAVA_CALLABLE_NODES:
+            _bind_parameters(node)
+        else:
+            _bind_local(node)
         # Check for extends (superclass) / implements in class declarations
         if node.type == "class_declaration":
             # The edge's SOURCE is the class this declaration node declares,
@@ -4314,6 +4695,7 @@ def _extract_edges(
                         super_receiver=facts.super_receiver,
                         receiver_origin=facts.receiver_origin,
                         argument_count=_java_argument_count(node),
+                        arguments=_arguments_of(node),
                     )
                     # The enclosing class's id, found by position, beside
                     # its package-less name, so the inherited_calls linker
@@ -4387,6 +4769,7 @@ def _extract_edges(
                     "java", current_method.id, created,
                     node.start_point[0] + 1, PASS_ID, run.execution_id,
                     instantiates=True, argument_count=_java_argument_count(node),
+                    arguments=_arguments_of(node),
                 ))
 
             # Track variable type for type inference
