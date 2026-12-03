@@ -1,0 +1,21 @@
+Original commit body from 3d86eb69979b55b51daaf53b873c92dc9edf31ea:
+
+ADR-0064 step 1, second part: a call on another call's result is bound through that call's declared return type, for Kotlin and Java.
+
+**What changes**
+- New fact on an unresolved call, `meta.receiver_origin`: where a receiver the analyzer could not type came from (an inline call, a local bound to one, a Kotlin property initialized by one, a chain of up to eight calls; or a literal).
+- The shared resolution (`inherited_calls`) resolves the producing call itself and types the receiver from that callee's `return_type`, read where the callee is declared.
+- `Symbol.meta["return_type"]` is the type as the source writes it: Kotlin writes it now; Java's value changes from a short name.
+- The Kotlin and Java analyzers no longer type a variable from a repository callee's return type themselves; they keep typing a library's.
+- `SCHEMA_VERSION` 0.24.4 -> 0.25.0.
+
+**Measured, base map against this branch, same tree**
+- okhttp (Kotlin): 18,691 -> 19,516 resolved call pairs; 882 gained, 57 lost; 873 more keep their target and move from a guess to a bind by the receiver's type.
+- jedis (Java): 38,799 -> 40,898; 2,116 gained, 17 lost.
+- Read blind against the source, 12 wrong targets planted (11 rejected, the twelfth an implementation of the method really called): 29 of 30 gained calls right; all 17 of jedis's lost calls were wrong before; 12 of 17 sampled okhttp lost calls were wrong before.
+
+**Not in this change**
+- A Kotlin builder declared `= apply { }` (no return type written), generic returns, an extension function on a receiver typed this way, overload choice by argument type.
+
+**Checks**
+- The pre-PR run with the final checks: every package at 100% coverage alone; the self-map gates pass.
