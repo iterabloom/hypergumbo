@@ -3357,6 +3357,538 @@ def _extract_edges(
         ))
         return dst_sym
 
+    class _CallFacts(NamedTuple):
+        """What the file says about one ``method_invocation``: the facts its
+        unresolved stub states (``make_unresolved_edge``), the enclosing type's
+        own member it binds to when there is one, and the method whose return
+        type the cascade reads (``resolved_sym``). Computed by
+        :func:`_call_facts` and nowhere else, so that a call can be stated the
+        same way where it is the stub and where it is where another call's
+        receiver came from."""
+
+        method_name: str
+        object_node: "tree_sitter.Node | None"
+        receiver_name: str | None
+        current_class: str | None
+        own_member: Symbol | None
+        resolved_sym: Symbol | None
+        receiver_type_hint: str | None
+        inherited_field_receiver: str | None
+        enclosing_class: str | None
+        qualifier: str | None
+        super_receiver: bool
+        call_construct: str | None
+        module: str
+        ext_ref: ExternalRef | None
+        stdio_receiver: bool
+
+    def _call_facts(node: "tree_sitter.Node") -> _CallFacts | None:
+        """The facts of the ``method_invocation`` ``node`` (:class:`_CallFacts`),
+        read from the bindings the walk holds when it is asked; ``None`` for a
+        call with no name. Binds nothing and emits nothing."""
+        # Use tree-sitter named fields: "name" is the method, "object"
+        # is the receiver.  This correctly handles field_access receivers
+        # like `this.svc.process()` where the object child is a
+        # field_access node rather than a simple identifier.
+        name_node = node.child_by_field_name("name")
+        object_node = node.child_by_field_name("object")
+
+        method_name = _node_text(name_node, source) if name_node else None
+        receiver_name = None
+        explicit_fq_module: str | None = None
+        stdio_receiver = False
+
+        if object_node is not None:
+            if object_node.type == "identifier":
+                receiver_name = _node_text(object_node, source)
+            elif object_node.type == "field_access":
+                # e.g. this.svc → extract "svc" (rightmost identifier)
+                # and use it for type-inference lookup
+                fa_field = object_node.child_by_field_name("field")
+                fa_obj = object_node.child_by_field_name("object")
+                # A chain that spells a PACKAGE PATH is a
+                # fully-qualified type reference, not a receiver
+                # expression, and the source states it outright.
+                # Keeping only ``Files`` from ``java.nio.file.Files``
+                # would let the wildcard fallback below re-attribute a
+                # call whose own package is written at the call site
+                # (INV-hahak).
+                fq_type = _fully_qualified_type_reference(
+                    _node_text(object_node, source),
+                )
+                if fq_type is not None:
+                    explicit_fq_module = fq_type
+                if fa_field:
+                    receiver_name = _node_text(fa_field, source)
+                # ``System.out.println(x)`` is a call on a PrintStream
+                # INSTANCE, not on a type named by a path, and its
+                # receiver is not a variable named ``out`` (WI-dorus).
+                if _java_std_output_receiver(
+                    object_node, source, var_types, imports,
+                    class_symbols, project_class_names,
+                ):
+                    stdio_receiver = True
+                    explicit_fq_module = None
+                # If the object is "this", treat the field as the
+                # receiver for type inference (this.repo → "repo")
+                if (
+                    fa_obj
+                    and fa_obj.type == "this"
+                    and fa_field
+                ):
+                    receiver_name = _node_text(fa_field, source)
+
+        if not method_name:
+            return None
+        # Get class context
+        ancestors = _get_class_ancestors(node, source)
+        current_class = ".".join(ancestors) if ancestors else None
+        own_member: Symbol | None = None
+        resolved_sym: Symbol | None = None
+        # Hints captured when the Site-2 (typed-receiver) or
+        # Site-3 (inherited-field-receiver) paths are entered.
+        # When the call ultimately falls through to the final
+        # unresolved emit, these are threaded into
+        # ``make_unresolved_edge`` so the Tier-2
+        # ``inherited_calls`` linker can resolve typed-receiver
+        # and inherited-field calls. ``None`` whenever the call
+        # didn't enter that path (WI-sivuk).
+        pr4_receiver_type_hint: str | None = None
+        pr4_inherited_field_receiver: str | None = None
+        pr4_enclosing_class_hint: str | None = None
+        pr4_qualifier: str | None = None
+        pr4_super_receiver = False
+        if stdio_receiver:
+            # The field's declared type; the cases below that
+            # look the receiver up BY NAME are skipped for it.
+            pr4_receiver_type_hint = _JAVA_PRINT_STREAM
+
+        # A CHAINED receiver -- ``s.getOutputStream().write(b)``
+        # -- has no name to look up, but the inner call has an
+        # owner and a method, and the registry says what that
+        # returns (WI-gajuh; ADR-0006's "Chained" column for
+        # Java). Only the final unresolved emit reads this hint
+        # (``receiver_name`` stays ``None`` for the cases below).
+        if (
+            object_node is not None
+            and object_node.type == "method_invocation"
+            and method_return_type_registry
+        ):
+            pr4_receiver_type_hint = _call_return_type(
+                object_node, current_class,
+            )
+        # A CONSTRUCTOR receiver --
+        # ``new FileOutputStream(p).write(b)`` -- is the one
+        # expression whose type the source writes outright
+        # (WI-halin).
+        elif (
+            object_node is not None
+            and object_node.type == "object_creation_expression"
+        ):
+            pr4_receiver_type_hint = _java_created_type_name(
+                object_node, source,
+            )
+
+        # Case 1: this.method() or method(): the enclosing
+        # type's OWN member, which Java declares in this file
+        # (WI-gikuk), found by the call's position
+        # (``_own_member``). A receiver EXPRESSION -- a
+        # constructor, a chained call, a cast, a literal -- also
+        # leaves ``receiver_name`` at ``None``, but reading that as
+        # an implicit ``this`` would bind
+        # ``new FileOutputStream(p).write(b)`` to the ENCLOSING
+        # class's own ``write`` as a resolved call, and the sink
+        # edge would never be emitted (WI-halin).
+        if object_node is None or object_node.type == "this":
+            if current_class:
+                own_member = _own_member(node, method_name)
+                if own_member is not None:
+                    # Bound by the walk (``_CallFacts.own_member``).
+                    resolved_sym = own_member
+                else:
+                    # A member the type inherits: the Tier-2
+                    # ``inherited_calls`` linker walks the extends
+                    # + implements chain from the type named by
+                    # ``enclosing_class`` / ``enclosing_class_id``
+                    # (WI-dukog), so the final unresolved emit
+                    # below carries the hint. ``resolved_sym``
+                    # stays None: no return type is inferred
+                    # from a member found by the linker.
+                    pr4_enclosing_class_hint = current_class
+
+        # ``super.m()`` names the PARENT's ``m``: never the type's
+        # own ``m``, which is the usual caller of it. Reported
+        # for the linker, which starts its walk at the enclosing
+        # type's parents (``super_receiver``).
+        elif object_node.type == "super":
+            if current_class:
+                pr4_enclosing_class_hint = current_class
+                pr4_super_receiver = True
+
+        # Case 3: variable.method() -- Site 2 typed receiver. A
+        # VARIABLE is looked at before a type of the same name:
+        # in an expression a simple name means the variable
+        # (JLS 6.4.2). The analyzer stashes the type its
+        # declaration writes as ``receiver_type_hint``; the
+        # Tier-2 ``inherited_calls`` linker (``_resolve_site2``)
+        # decides which type that name means from this file
+        # (its import table, ADR-0064) and finds the method.
+        #
+        # The resolver is asked ``<Type>.<method>`` only to read
+        # a RETURN TYPE (``resolved_sym``), for the cascade below
+        # that types ``Client c = f.createClient(); c.send();``.
+        # It binds nothing.
+        elif (
+            receiver_name and receiver_name in var_types
+            and not stdio_receiver
+        ):
+            type_class_name = var_types[receiver_name]
+            pr4_receiver_type_hint = type_class_name
+            resolved_sym = _peek_return_type_owner(
+                type_class_name, method_name,
+            )
+
+        # Case 2: ``Type.m()`` / ``pkg.Type.m()``: the receiver
+        # NAMES a type (``_named_type``). Reported with the
+        # receiver as written as ``qualifier``: the linker binds
+        # the call only if that name means a type visible from
+        # this file (its imports, its package, a qualified
+        # path), and never a namesake it cannot see, which a
+        # run-wide ``Type.m`` lookup would bind (ADR-0064).
+        elif (
+            not stdio_receiver
+            and (pr4_qualifier := _named_type(object_node)) is not None
+            and receiver_name is not None
+        ):
+            resolved_sym = _peek_return_type_owner(
+                receiver_name, method_name,
+            )
+
+        # Case 3.5: inherited field.method() — Site 3.
+        # The parent-chain field walk belongs to the linker's
+        # ``_walk_parents_for_field`` helper (WI-puvil). The
+        # analyzer stashes the receiver name and the
+        # enclosing class so the linker can walk the
+        # ``extends`` edges emitted by ``inheritance.py``
+        # and consult each parent's ``meta["fields"]``.
+        if (
+            own_member is None
+            and receiver_name
+            and not stdio_receiver
+            and receiver_name not in var_types
+            and pr4_qualifier is None
+            and receiver_name not in class_symbols
+            and class_fields
+            and current_class
+        ):
+            pr4_inherited_field_receiver = receiver_name
+            pr4_enclosing_class_hint = current_class
+            # A field DECLARED in an ancestor is a declared type
+            # too (INV-vugon). The linker resolves a PROJECT-class
+            # field type from ``inherited_field_receiver``; this
+            # carries a LIBRARY type's module, so
+            # ``conn.commit()`` on an inherited
+            # ``java.sql.Connection`` field gets that module slot.
+            # Qualified through the DECLARING (parent) file's
+            # imports, never this file's; a project-class type is
+            # left to the linker's own walk. The walk starts at
+            # the enclosing class found by POSITION (its chain is
+            # keyed by symbol id; WI-gikuk).
+            enclosing_type = _get_enclosing_type_symbol(
+                node, file_path, symbol_by_position,
+            )
+            inherited_module = (
+                _inherited_field_module(
+                    enclosing_type.id, receiver_name, class_parents,
+                    class_fields, class_symbols, sym_file_imports,
+                    project_class_names,
+                )
+                if enclosing_type is not None else None
+            )
+            if inherited_module is not None:
+                pr4_receiver_type_hint = inherited_module
+
+        # WI-hudud: bare call (no receiver) whose name was
+        # brought into scope by ``import static X.method``.
+        # Look up the static-import source module and emit
+        # an unresolved edge with structured dst_ref so
+        # consumers can match on (module_path, name).
+        ext_ref: ExternalRef | None = None
+        # Disclosure parity: a call WITH A RECEIVER is a method
+        # call whether or not the receiver's type resolved,
+        # and this stamp is what
+        # ``verify_claims.untyped_receiver_sites`` selects on.
+        # Setting it only in the typed branch below would make
+        # the key mean "a method call whose receiver I typed",
+        # and a clean boundary verdict would disclose nothing
+        # about the untyped sites. python and go stamp it
+        # unconditionally too (INV-fibis).
+        #
+        # IT COSTS NOTHING ON THE RECALL SIDE, and
+        # ``gate_named_entry`` is where you can see why: with
+        # no module hint it refuses a method-kind hit EITHER
+        # WAY — through the ``call_construct == "method"`` arm
+        # with the stamp, and through the ``non_method`` filter
+        # without it. What the stamp buys is that the verdict
+        # can SAY SO.
+        # A RECEIVER THE ANALYZER CANNOT NAME IS STILL A
+        # RECEIVER (INV-pirot). ``receiver_name`` answers a
+        # different question -- "what identifier can I look
+        # this receiver's type up under" -- and it is ``None``
+        # for every receiver EXPRESSION: ``new File(x).mkdirs()``,
+        # ``get().mkdirs()``, ``((File) o).mkdirs()``,
+        # ``f.getParentFile().mkdirs()``. The construct is
+        # therefore derived from ``object_node``, not from
+        # ``receiver_name``: one variable, one question.
+        # Otherwise those four shapes would reach the
+        # unresolved emit with a BARE short callee name and no
+        # stamp.
+        #
+        # THAT IS THE FAIL-OPEN DIRECTION, not a disclosure
+        # nicety. ``taint._register_sanitizer_callers`` refuses
+        # an unresolved bare-name sanitizer match ONLY on
+        # ``call_construct == "method"``; without the key the
+        # edge reaches the permit branch and registers a
+        # PHANTOM BARRIER, and a barrier earns ``sanitized``,
+        # which DROPS the flow from the claim's violation set.
+        # A missing stamp deletes findings.
+        #
+        # ``this`` IS INCLUDED. The receiver object is known
+        # (the enclosing class), but an edge only reaches this
+        # emit BECAUSE the call did not resolve --
+        # and a ``this.m()`` that does not resolve is one whose
+        # ``m`` is NOT on the enclosing class. The analyzer
+        # knows which object; it does not know which type
+        # declares the method, which is exactly the want of
+        # receiver evidence the two taint gates read this key
+        # for. (The supertype may still be first-party -- Site 1
+        # of the ``inherited_calls`` linker exists to recover
+        # those later from ``enclosing_class`` -- so the honest
+        # statement is "not established HERE", not "external".
+        # The linker reads ``enclosing_class`` and
+        # ``inherited_field_receiver``, never this key, so the
+        # stamp does not disturb that recovery.) Unstamped,
+        # ``this.doFinal(plain)`` would register the catalogued
+        # ``javax.crypto.Cipher.doFinal`` as a barrier on its
+        # caller. python, go, objc, rust, scala and swift stamp
+        # an explicit ``this`` / ``self`` receiver too.
+        #
+        # THE RECALL COST IS NIL. ``gate_named_entry`` returns
+        # ``None`` immediately for ``call_construct ==
+        # "method"``, so the stamp can only refuse a
+        # FUNCTION-kind catalogue hit; java.yaml's
+        # function-kind entries are its statics, and a call on
+        # a type is stamped ``function`` (WI-fuvaj), while a
+        # ``this.`` receiver is not a type and stamps
+        # ``method``.
+        #
+        # AN IMPLICIT ``this`` -- a bare ``m(p)`` with no
+        # receiver token -- STAYS UNSTAMPED, and that is not the
+        # same omission. ``call_construct`` names the SYNTACTIC
+        # construct (ADR-0024, audit-findings 0012), a bare call
+        # is not syntactically a method call, and stamping it
+        # would file a resolution fact under a construct name --
+        # the leak the concept audits exist to prevent. java has
+        # no free functions, so that shape IS a live
+        # phantom-barrier surface; it needs a signal of its own,
+        # not this one.
+        pr4_call_construct = _java_call_construct(
+            object_node, receiver_name, explicit_fq_module,
+            var_types, imports, type_params,
+        )
+        # A static import names a BARE call (and
+        # ``this.m()``), never a call on a receiver
+        # expression such as ``make().assertEquals(x)``
+        # (WI-halin).
+        if (
+            (object_node is None or object_node.type == "this")
+            and static_imports is not None
+            and method_name in static_imports
+        ):
+            ext_ref = ExternalRef(
+                lang="java",
+                module_path=static_imports[method_name],
+                name=method_name,
+            )
+            module = static_imports[method_name]
+            # ``unresolved_name`` is already ``method_name``:
+            # the name slot names the callee in EVERY branch
+            # (WI-nakut).
+        else:
+            # Use import path as module hint when available
+            module = (
+                imports.get(receiver_name, "external")
+                if receiver_name
+                else "external"
+            )
+            # Populate dst_ref when the receiver
+            # was imported (e.g. ``Arrays.asList`` after
+            # ``import java.util.Arrays;``). The module
+            # path is the receiver's fully qualified import
+            # path; the name is just the method.
+            if (
+                receiver_name
+                and receiver_name != "this"
+                and receiver_name in imports
+            ):
+                ext_ref = ExternalRef(
+                    lang="java",
+                    module_path=imports[receiver_name],
+                    name=method_name,
+                )
+            # A typed LOCAL receiver
+            # (``File f = new File(p); f.createNewFile()``;
+            # INV-linub). The type is already inferred into
+            # ``var_types`` and threaded out as
+            # ``receiver_type_hint`` for the Tier-2
+            # ``inherited_calls`` / ``receiver_type_dispatch``
+            # linkers, which resolve PROJECT-INTERNAL symbols;
+            # this branch carries it to the external surface
+            # as the module slot.
+            #
+            # Without it taint would match nothing:
+            # ``io_boundary.gate_named_entry`` opens with
+            # ``if call_construct == "method": return None``,
+            # so with no module hint a method call matches
+            # NOTHING — not a method-kind entry, not even a
+            # function-kind one — and most of java's
+            # catalogued sinks are method-kind. Emitting the
+            # edge is not enough; naming the receiver's TYPE
+            # is what lets it match.
+            #
+            # The module slot only ever carries a path the file
+            # actually establishes. An unqualifiable type is left
+            # alone rather than written in bare — a simple name
+            # in the module slot asserts a module that does not
+            # exist and can collide with a catalogued entry of
+            # the same short name, which is the bare-name
+            # category error INV-fazim documents from the other
+            # direction.
+            #
+            # ``call_construct="method"`` is NOT decoration and
+            # must not be dropped. The callee is the SHORT NAME
+            # ``doFinal`` (WI-nakut), and
+            # ``_register_sanitizer_callers`` matches sanitizers
+            # on the SHORT NAME while never consulting the module
+            # hint. Without this flag the short name alone would
+            # make ``com.example.Widget.doFinal`` bind the
+            # catalogued ``javax.crypto.Cipher.doFinal`` — a
+            # PHANTOM BARRIER, which earns `sanitized` and
+            # DELETES a real flow. The flag costs
+            # nothing on the sink side because
+            # ``_lookup_named_entry`` returns from its
+            # module-filter branch before ``gate_named_entry``
+            # ever sees it.
+            #
+            # "A path the file establishes" is
+            # :func:`_qualify_receiver_type`'s set: an import,
+            # an inline ``java.sql.Connection``, a nested
+            # ``Map.Entry`` on an imported outer, and the JLS
+            # 7.3 ``java.lang`` implicit import that
+            # ``Runtime rt = Runtime.getRuntime(); rt.exec(cmd)``
+            # -- a catalogued subprocess sink -- needs
+            # (INV-vugon). A ``receiver_name`` of ``None`` is
+            # the CHAINED receiver typed from the registry.
+            elif (
+                receiver_name != "this"
+                and pr4_receiver_type_hint
+                and pr4_receiver_type_hint not in type_params
+                and (
+                    typed_module := _qualify_receiver_type(
+                        pr4_receiver_type_hint, imports,
+                        wildcard_imports, class_symbols,
+                        project_class_names,
+                    )
+                ) is not None
+            ):
+                module = typed_module
+                # ``unresolved_name`` is already ``method_name``
+                # (WI-nakut) and ``call_construct`` is set once,
+                # above, for every receiver-bearing call: one
+                # fact, one home. The reasoning above about the
+                # PHANTOM BARRIER is why the stamp must not be
+                # dropped.
+                ext_ref = ExternalRef(
+                    lang="java",
+                    module_path=module,
+                    name=method_name,
+                )
+            # A receiver that spells its own package
+            # (``java.nio.file.Files.readAllBytes(p)``) names
+            # its module outright (INV-hahak).
+            elif explicit_fq_module is not None:
+                module = explicit_fq_module
+                ext_ref = ExternalRef(
+                    lang="java",
+                    module_path=explicit_fq_module,
+                    name=method_name,
+                )
+            # A capitalised receiver that is not explicitly
+            # imported: ``import java.util.*;`` +
+            # ``Arrays.asList(...)`` gets the wildcard /
+            # ``java.lang`` disjunction
+            # (:func:`_wildcard_candidate_slot`; WI-tuhok,
+            # INV-hahak). The capitalisation gate separates
+            # classes (``Arrays``) from locals (``localVar``).
+            #
+            # The SAME JLS 7.3 rule applies in a file that
+            # carries no wildcard at all (INV-suril): a file
+            # with only single-type imports -- the style every
+            # java linter enforces -- still has ``java.lang`` in
+            # scope, so a static call on an implicitly imported
+            # class (``System.currentTimeMillis()``,
+            # ``System.getenv(k)``) gets the ``java.lang`` slot
+            # rather than the ``external`` placeholder, which
+            # matches no catalogue row. Several of those calls
+            # are ``env_read``, so this reaches the taint SOURCE
+            # side and not only the io map.
+            #
+            # THE CLOSED JLS LIST IS WHAT MAKES IT SAFE. Without
+            # a wildcard, only a name in :data:`_JAVA_LANG_TYPES`
+            # takes this branch, so an unqualifiable
+            # ``Helper.doThing()`` still gets NO module rather
+            # than a guessed one (INV-fazim).
+            #
+            # NO PROJECT-CLASS GUARD HERE. A repo defining its
+            # own ``System`` reports the call with that
+            # ``qualifier`` too, and the shared pass binds it
+            # where that class is visible from this file (its
+            # package, an import); where it is not, ``app.P``
+            # calling ``System.currentTimeMillis()`` without
+            # importing ``other.System`` means java.lang's, by
+            # JLS 6.5, which is this slot.
+            elif (
+                receiver_name
+                and receiver_name != "this"
+                and receiver_name[:1].isupper()
+                and (
+                    wildcard_imports
+                    or receiver_name in _JAVA_LANG_TYPES
+                )
+            ):
+                # ``or []`` is the INV-suril case spelled out:
+                # no wildcards, so java.lang is the only
+                # candidate the helper yields.
+                wildcard_module = _wildcard_candidate_slot(
+                    wildcard_imports or [], receiver_name,
+                )
+                module = wildcard_module
+                ext_ref = ExternalRef(
+                    lang="java",
+                    module_path=wildcard_module,
+                    name=method_name,
+                )
+        return _CallFacts(
+            method_name=method_name, object_node=object_node,
+            receiver_name=receiver_name, current_class=current_class,
+            own_member=own_member, resolved_sym=resolved_sym,
+            receiver_type_hint=pr4_receiver_type_hint,
+            inherited_field_receiver=pr4_inherited_field_receiver,
+            enclosing_class=pr4_enclosing_class_hint, qualifier=pr4_qualifier,
+            super_receiver=pr4_super_receiver, call_construct=pr4_call_construct,
+            module=module, ext_ref=ext_ref, stdio_receiver=stdio_receiver,
+        )
+
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
         # Check for extends (superclass) / implements in class declarations
@@ -3500,667 +4032,177 @@ def _extract_edges(
                 or _get_enclosing_type_symbol(node, file_path, symbol_by_position)
                 or file_anchor
             )
-            if current_method is not None:
-                # Use tree-sitter named fields: "name" is the method, "object"
-                # is the receiver.  This correctly handles field_access receivers
-                # like `this.svc.process()` where the object child is a
-                # field_access node rather than a simple identifier.
-                name_node = node.child_by_field_name("name")
-                object_node = node.child_by_field_name("object")
+            facts = _call_facts(node)
+            if facts is not None:
+                if facts.own_member is not None:
+                    # The resolver's grade, not a fixed confidence: it
+                    # interpolates in the ast_call_direct pathway band, whose
+                    # ceiling is 0.85 (ADR-0039 ruling 6; INV-zatug).
+                    edges.append(Edge.create(
+                        src=current_method.id,
+                        dst=facts.own_member.id,
+                        edge_type="calls",
+                        line=node.start_point[0] + 1,
+                        resolution_score=NameResolver.CONFIDENCE_EXACT,
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        evidence_type="ast_call_direct",
+                        resolved_by=resolved_by.OWN_TYPE,
+                    ))
 
-                method_name = _node_text(name_node, source) if name_node else None
-                receiver_name = None
-                explicit_fq_module: str | None = None
-                stdio_receiver = False
-
-                if object_node is not None:
-                    if object_node.type == "identifier":
-                        receiver_name = _node_text(object_node, source)
-                    elif object_node.type == "field_access":
-                        # e.g. this.svc → extract "svc" (rightmost identifier)
-                        # and use it for type-inference lookup
-                        fa_field = object_node.child_by_field_name("field")
-                        fa_obj = object_node.child_by_field_name("object")
-                        # A chain that spells a PACKAGE PATH is a
-                        # fully-qualified type reference, not a receiver
-                        # expression, and the source states it outright.
-                        # Keeping only ``Files`` from ``java.nio.file.Files``
-                        # would let the wildcard fallback below re-attribute a
-                        # call whose own package is written at the call site
-                        # (INV-hahak).
-                        fq_type = _fully_qualified_type_reference(
-                            _node_text(object_node, source),
-                        )
-                        if fq_type is not None:
-                            explicit_fq_module = fq_type
-                        if fa_field:
-                            receiver_name = _node_text(fa_field, source)
-                        # ``System.out.println(x)`` is a call on a PrintStream
-                        # INSTANCE, not on a type named by a path, and its
-                        # receiver is not a variable named ``out`` (WI-dorus).
-                        if _java_std_output_receiver(
-                            object_node, source, var_types, imports,
-                            class_symbols, project_class_names,
-                        ):
-                            stdio_receiver = True
-                            explicit_fq_module = None
-                        # If the object is "this", treat the field as the
-                        # receiver for type inference (this.repo → "repo")
-                        if (
-                            fa_obj
-                            and fa_obj.type == "this"
-                            and fa_field
-                        ):
-                            receiver_name = _node_text(fa_field, source)
-
-                if method_name:
-                    # Get class context
-                    ancestors = _get_class_ancestors(node, source)
-                    current_class = ".".join(ancestors) if ancestors else None
-                    edge_added = False
-                    resolved_sym: Symbol | None = None
-                    # Hints captured when the Site-2 (typed-receiver) or
-                    # Site-3 (inherited-field-receiver) paths are entered.
-                    # When the call ultimately falls through to the final
-                    # unresolved emit, these are threaded into
-                    # ``make_unresolved_edge`` so the Tier-2
-                    # ``inherited_calls`` linker can resolve typed-receiver
-                    # and inherited-field calls. ``None`` whenever the call
-                    # didn't enter that path (WI-sivuk).
-                    pr4_receiver_type_hint: str | None = None
-                    pr4_inherited_field_receiver: str | None = None
-                    pr4_enclosing_class_hint: str | None = None
-                    pr4_qualifier: str | None = None
-                    pr4_super_receiver = False
-                    if stdio_receiver:
-                        # The field's declared type; the cases below that
-                        # look the receiver up BY NAME are skipped for it.
-                        pr4_receiver_type_hint = _JAVA_PRINT_STREAM
-
-                    # A CHAINED receiver -- ``s.getOutputStream().write(b)``
-                    # -- has no name to look up, but the inner call has an
-                    # owner and a method, and the registry says what that
-                    # returns (WI-gajuh; ADR-0006's "Chained" column for
-                    # Java). Only the final unresolved emit reads this hint
-                    # (``receiver_name`` stays ``None`` for the cases below).
+                # Return type inference: if the resolved method has
+                # a return type and the call is in a variable assignment,
+                # track the variable's type from that return type.
+                #
+                # Read through the registry, whose value is qualified
+                # through the DECLARING file's imports, so
+                # ``var w = F.makeWriter()`` in a file that never imports
+                # ``FileWriter`` still binds ``java.io.FileWriter``
+                # (WI-gajuh). The registry is the ONE home for a return
+                # type -- parsing the signature here would read the same
+                # fact through the caller's imports, the wrong file's
+                # answer for a library type -- so a method the registry
+                # does not know (``Object``, or a type its own file gives
+                # no path for) binds nothing.
+                if facts.resolved_sym and facts.resolved_sym.kind == "method":
+                    ret_name = method_return_type_registry.get(facts.resolved_sym.name)
+                    if ret_name:
+                        parent_node = node.parent
+                        if parent_node and parent_node.type == "variable_declarator":
+                            _bind_declarator(parent_node, ret_name, exact=False)
+                # A method that is not a project symbol can only be typed
+                # from a LIBRARY row -- ``java.net.Socket.getOutputStream``
+                # -> ``java.io.OutputStream`` (WI-gajuh). Read through the
+                # same chain walk the chained receiver uses, so ``var c =
+                # Cipher.getInstance(..)`` (a static owner) binds as well as
+                # ``var o = s.getOutputStream()`` (a typed variable;
+                # WI-halin).
+                elif facts.resolved_sym is None and method_return_type_registry:
+                    parent_node = node.parent
                     if (
-                        object_node is not None
-                        and object_node.type == "method_invocation"
-                        and method_return_type_registry
+                        parent_node is not None
+                        and parent_node.type == "variable_declarator"
                     ):
-                        pr4_receiver_type_hint = _call_return_type(
-                            object_node, current_class,
-                        )
-                    # A CONSTRUCTOR receiver --
-                    # ``new FileOutputStream(p).write(b)`` -- is the one
-                    # expression whose type the source writes outright
-                    # (WI-halin).
-                    elif (
-                        object_node is not None
-                        and object_node.type == "object_creation_expression"
-                    ):
-                        pr4_receiver_type_hint = _java_created_type_name(
-                            object_node, source,
-                        )
+                        library_ret = _call_return_type(node, facts.current_class)
+                        if library_ret is not None:
+                            _bind_declarator(parent_node, library_ret, exact=False)
 
-                    # Case 1: this.method() or method(): the enclosing
-                    # type's OWN member, which Java declares in this file
-                    # (WI-gikuk), found by the call's position
-                    # (``_own_member``). A receiver EXPRESSION -- a
-                    # constructor, a chained call, a cast, a literal -- also
-                    # leaves ``receiver_name`` at ``None``, but reading that as
-                    # an implicit ``this`` would bind
-                    # ``new FileOutputStream(p).write(b)`` to the ENCLOSING
-                    # class's own ``write`` as a resolved call, and the sink
-                    # edge would never be emitted (WI-halin).
-                    if object_node is None or object_node.type == "this":
-                        if current_class:
-                            own_member = _own_member(node, method_name)
-                            if own_member is not None:
-                                # The resolver's grade, not a fixed
-                                # confidence: it interpolates in the
-                                # ast_call_direct pathway band, whose ceiling
-                                # is 0.85 (ADR-0039 ruling 6; INV-zatug).
-                                edge = Edge.create(
-                                    src=current_method.id,
-                                    dst=own_member.id,
-                                    edge_type="calls",
-                                    line=node.start_point[0] + 1,
-                                    resolution_score=NameResolver.CONFIDENCE_EXACT,
-                                    origin=PASS_ID,
-                                    origin_run_id=run.execution_id,
-                                    evidence_type="ast_call_direct",
-                                    resolved_by=resolved_by.OWN_TYPE,
-                                )
-                                edges.append(edge)
-                                edge_added = True
-                                resolved_sym = own_member
-                            else:
-                                # A member the type inherits: the Tier-2
-                                # ``inherited_calls`` linker walks the extends
-                                # + implements chain from the type named by
-                                # ``enclosing_class`` / ``enclosing_class_id``
-                                # (WI-dukog), so the final unresolved emit
-                                # below carries the hint. ``resolved_sym``
-                                # stays None: no return type is inferred
-                                # from a member found by the linker.
-                                pr4_enclosing_class_hint = current_class
-
-                    # ``super.m()`` names the PARENT's ``m``: never the type's
-                    # own ``m``, which is the usual caller of it. Reported
-                    # for the linker, which starts its walk at the enclosing
-                    # type's parents (``super_receiver``).
-                    elif object_node.type == "super":
-                        if current_class:
-                            pr4_enclosing_class_hint = current_class
-                            pr4_super_receiver = True
-
-                    # Case 3: variable.method() -- Site 2 typed receiver. A
-                    # VARIABLE is looked at before a type of the same name:
-                    # in an expression a simple name means the variable
-                    # (JLS 6.4.2). The analyzer stashes the type its
-                    # declaration writes as ``receiver_type_hint``; the
-                    # Tier-2 ``inherited_calls`` linker (``_resolve_site2``)
-                    # decides which type that name means from this file
-                    # (its import table, ADR-0064) and finds the method.
+                # Emit unresolved external edge when no resolution strategy succeeded
+                if facts.own_member is None:
+                    # THE NAME SLOT NAMES THE CALLEE: ``mkdirs``, never
+                    # ``u.mkdirs``; ``println``, never ``out.println``
+                    # (WI-nakut). A receiver-prefixed name is a string no
+                    # catalogue has ever keyed. ADR-0050/0051 rule a
+                    # receiver VARIABLE out of the MODULE slot; this is the
+                    # same category error one slot over, and the receiver's
+                    # own evidence already has homes that are not the name:
+                    # ``receiver_type_hint``, ``inherited_field_receiver``,
+                    # ``enclosing_class``.
                     #
-                    # The resolver is asked ``<Type>.<method>`` only to read
-                    # a RETURN TYPE (``resolved_sym``), for the cascade below
-                    # that types ``Client c = f.createClient(); c.send();``.
-                    # It binds nothing.
-                    elif (
-                        receiver_name and receiver_name in var_types
-                        and not stdio_receiver
-                    ):
-                        type_class_name = var_types[receiver_name]
-                        pr4_receiver_type_hint = type_class_name
-                        resolved_sym = _peek_return_type_owner(
-                            type_class_name, method_name,
-                        )
-
-                    # Case 2: ``Type.m()`` / ``pkg.Type.m()``: the receiver
-                    # NAMES a type (``_named_type``). Reported with the
-                    # receiver as written as ``qualifier``: the linker binds
-                    # the call only if that name means a type visible from
-                    # this file (its imports, its package, a qualified
-                    # path), and never a namesake it cannot see, which a
-                    # run-wide ``Type.m`` lookup would bind (ADR-0064).
-                    elif (
-                        not stdio_receiver
-                        and (pr4_qualifier := _named_type(object_node)) is not None
-                        and receiver_name is not None
-                    ):
-                        resolved_sym = _peek_return_type_owner(
-                            receiver_name, method_name,
-                        )
-
-                    # Case 3.5: inherited field.method() — Site 3.
-                    # The parent-chain field walk belongs to the linker's
-                    # ``_walk_parents_for_field`` helper (WI-puvil). The
-                    # analyzer stashes the receiver name and the
-                    # enclosing class so the linker can walk the
-                    # ``extends`` edges emitted by ``inheritance.py``
-                    # and consult each parent's ``meta["fields"]``.
-                    if (
-                        not edge_added
-                        and receiver_name
-                        and not stdio_receiver
-                        and receiver_name not in var_types
-                        and pr4_qualifier is None
-                        and receiver_name not in class_symbols
-                        and class_fields
-                        and current_class
-                    ):
-                        pr4_inherited_field_receiver = receiver_name
-                        pr4_enclosing_class_hint = current_class
-                        # A field DECLARED in an ancestor is a declared type
-                        # too (INV-vugon). The linker resolves a PROJECT-class
-                        # field type from ``inherited_field_receiver``; this
-                        # carries a LIBRARY type's module, so
-                        # ``conn.commit()`` on an inherited
-                        # ``java.sql.Connection`` field gets that module slot.
-                        # Qualified through the DECLARING (parent) file's
-                        # imports, never this file's; a project-class type is
-                        # left to the linker's own walk. The walk starts at
-                        # the enclosing class found by POSITION (its chain is
-                        # keyed by symbol id; WI-gikuk).
-                        enclosing_type = _get_enclosing_type_symbol(
+                    # Every branch below emits the same short name, so the
+                    # slot's content never depends on WHICH BRANCH FIRED,
+                    # and it matches what go, kotlin, python, rust and
+                    # scala emit for the same construct.
+                    #
+                    # A SHORT NAME MOVES NO VERDICT. ``receiver_name`` is
+                    # assigned only inside ``if object_node is not None``,
+                    # so every edge whose receiver the name leaves out
+                    # carries ``call_construct="method"``
+                    # -- or ``"function"`` for a call on a TYPE (WI-fuvaj),
+                    # and every such edge has a NAMED module slot (the
+                    # import, the java.lang slot or the written FQ path),
+                    # so it is matched through the module filter and never
+                    # reaches the no-context gate below;
+                    # ``gate_named_entry`` opens with
+                    # ``if call_construct == "method": return None`` for
+                    # EVERY kind, and ``_register_sanitizer_callers``
+                    # refuses an unresolved bare-name sanitizer match on the
+                    # same stamp -- which is exactly the PHANTOM BARRIER
+                    # ``make_unresolved_edge``'s docstring names as the
+                    # hazard of "a name-shortening improvement". Both
+                    # directions are pinned as refutation cells in
+                    # ``test_java_unresolved_callee_name.py``.
+                    #
+                    # WHAT THE SHORT NAME BUYS: an edge whose short name IS a
+                    # catalogued method-kind row becomes attributable to a
+                    # boundary by the boundary-scoped ``untyped_receiver``
+                    # caveat, and the UNSCOPED caveat's distinct-method
+                    # COUNT is not inflated by one entry per receiver
+                    # spelling (``a.get``, ``b.get``, ...).
+                    #
+                    # NO CAPITALISATION EXEMPTION. A Capitalised receiver
+                    # does not reliably name a TYPE: it is often a
+                    # SCREAMING_CASE static FIELD -- ``ALL.getName``,
+                    # ``CONFIG.getName``, ``BAD_FILTERS.get``,
+                    # ``DESCRIPTOR.get``, ``INSTANCE.add`` -- a receiver
+                    # variable by every criterion that matters.
+                    unresolved_name = facts.method_name
+                    _unresolved_edge = make_unresolved_edge(
+                        "java", current_method.id, unresolved_name,
+                        node.start_point[0] + 1, PASS_ID, run.execution_id,
+                        module_hint=facts.module,
+                        dst_ref=facts.ext_ref,
+                        enclosing_class=facts.enclosing_class,
+                        receiver_type_hint=facts.receiver_type_hint,
+                        inherited_field_receiver=(
+                            facts.inherited_field_receiver
+                        ),
+                        call_construct=facts.call_construct,
+                        qualifier=facts.qualifier,
+                        super_receiver=facts.super_receiver,
+                        argument_count=_java_argument_count(node),
+                    )
+                    # The enclosing class's id, found by position, beside
+                    # its package-less name, so the inherited_calls linker
+                    # starts at exactly this class rather than at every
+                    # ``Foo`` (WI-gikuk, WI-supat).
+                    if facts.enclosing_class is not None:
+                        _enclosing_type = _get_enclosing_type_symbol(
                             node, file_path, symbol_by_position,
                         )
-                        inherited_module = (
-                            _inherited_field_module(
-                                enclosing_type.id, receiver_name, class_parents,
-                                class_fields, class_symbols, sym_file_imports,
-                                project_class_names,
+                        if _enclosing_type is not None and _unresolved_edge.meta is not None:
+                            _unresolved_edge.meta["enclosing_class_id"] = _enclosing_type.id
+                    # Stamp the receiver's ORIGIN on the read, so
+                    # java.yaml's dual fs_read/ipc_recv rows can be narrowed
+                    # (WI-tusav). Set on the edge rather than threaded
+                    # through ``make_unresolved_edge`` because that helper
+                    # is shared by every analyzer -- the same place c.py
+                    # and go.py put theirs.
+                    # A CONSTRUCTOR receiver is typed too, which selects the
+                    # same dual rows, so its origin is read from the
+                    # constructor itself (WI-halin).
+                    if (
+                        facts.method_name in _JAVA_STREAM_READ_METHODS
+                        and facts.object_node is not None
+                    ):
+                        _target_kind = (
+                            _java_receiver_stream_kind(
+                                node, source, facts.receiver_name,
                             )
-                            if enclosing_type is not None else None
+                            if facts.receiver_name
+                            else _java_stream_kind_of(facts.object_node, source)
                         )
-                        if inherited_module is not None:
-                            pr4_receiver_type_hint = inherited_module
-
-                    # Return type inference: if the resolved method has
-                    # a return type and the call is in a variable assignment,
-                    # track the variable's type from that return type.
-                    #
-                    # Read through the registry, whose value is qualified
-                    # through the DECLARING file's imports, so
-                    # ``var w = F.makeWriter()`` in a file that never imports
-                    # ``FileWriter`` still binds ``java.io.FileWriter``
-                    # (WI-gajuh). The registry is the ONE home for a return
-                    # type -- parsing the signature here would read the same
-                    # fact through the caller's imports, the wrong file's
-                    # answer for a library type -- so a method the registry
-                    # does not know (``Object``, or a type its own file gives
-                    # no path for) binds nothing.
-                    if resolved_sym and resolved_sym.kind == "method":
-                        ret_name = method_return_type_registry.get(resolved_sym.name)
-                        if ret_name:
-                            parent_node = node.parent
-                            if parent_node and parent_node.type == "variable_declarator":
-                                _bind_declarator(parent_node, ret_name, exact=False)
-                    # A method that is not a project symbol can only be typed
-                    # from a LIBRARY row -- ``java.net.Socket.getOutputStream``
-                    # -> ``java.io.OutputStream`` (WI-gajuh). Read through the
-                    # same chain walk the chained receiver uses, so ``var c =
-                    # Cipher.getInstance(..)`` (a static owner) binds as well as
-                    # ``var o = s.getOutputStream()`` (a typed variable;
-                    # WI-halin).
-                    elif resolved_sym is None and method_return_type_registry:
-                        parent_node = node.parent
-                        if (
-                            parent_node is not None
-                            and parent_node.type == "variable_declarator"
-                        ):
-                            library_ret = _call_return_type(node, current_class)
-                            if library_ret is not None:
-                                _bind_declarator(parent_node, library_ret, exact=False)
-
-                    # Emit unresolved external edge when no resolution strategy succeeded
-                    if not edge_added:
-                        # THE NAME SLOT NAMES THE CALLEE: ``mkdirs``, never
-                        # ``u.mkdirs``; ``println``, never ``out.println``
-                        # (WI-nakut). A receiver-prefixed name is a string no
-                        # catalogue has ever keyed. ADR-0050/0051 rule a
-                        # receiver VARIABLE out of the MODULE slot; this is the
-                        # same category error one slot over, and the receiver's
-                        # own evidence already has homes that are not the name:
-                        # ``receiver_type_hint``, ``inherited_field_receiver``,
-                        # ``enclosing_class``.
-                        #
-                        # Every branch below emits the same short name, so the
-                        # slot's content never depends on WHICH BRANCH FIRED,
-                        # and it matches what go, kotlin, python, rust and
-                        # scala emit for the same construct.
-                        #
-                        # A SHORT NAME MOVES NO VERDICT. ``receiver_name`` is
-                        # assigned only inside ``if object_node is not None``,
-                        # so every edge whose receiver the name leaves out
-                        # carries ``call_construct="method"``
-                        # -- or ``"function"`` for a call on a TYPE (WI-fuvaj),
-                        # and every such edge has a NAMED module slot (the
-                        # import, the java.lang slot or the written FQ path),
-                        # so it is matched through the module filter and never
-                        # reaches the no-context gate below;
-                        # ``gate_named_entry`` opens with
-                        # ``if call_construct == "method": return None`` for
-                        # EVERY kind, and ``_register_sanitizer_callers``
-                        # refuses an unresolved bare-name sanitizer match on the
-                        # same stamp -- which is exactly the PHANTOM BARRIER
-                        # ``make_unresolved_edge``'s docstring names as the
-                        # hazard of "a name-shortening improvement". Both
-                        # directions are pinned as refutation cells in
-                        # ``test_java_unresolved_callee_name.py``.
-                        #
-                        # WHAT THE SHORT NAME BUYS: an edge whose short name IS a
-                        # catalogued method-kind row becomes attributable to a
-                        # boundary by the boundary-scoped ``untyped_receiver``
-                        # caveat, and the UNSCOPED caveat's distinct-method
-                        # COUNT is not inflated by one entry per receiver
-                        # spelling (``a.get``, ``b.get``, ...).
-                        #
-                        # NO CAPITALISATION EXEMPTION. A Capitalised receiver
-                        # does not reliably name a TYPE: it is often a
-                        # SCREAMING_CASE static FIELD -- ``ALL.getName``,
-                        # ``CONFIG.getName``, ``BAD_FILTERS.get``,
-                        # ``DESCRIPTOR.get``, ``INSTANCE.add`` -- a receiver
-                        # variable by every criterion that matters.
-                        unresolved_name = method_name
-                        # WI-hudud: bare call (no receiver) whose name was
-                        # brought into scope by ``import static X.method``.
-                        # Look up the static-import source module and emit
-                        # an unresolved edge with structured dst_ref so
-                        # consumers can match on (module_path, name).
-                        ext_ref: ExternalRef | None = None
-                        # Disclosure parity: a call WITH A RECEIVER is a method
-                        # call whether or not the receiver's type resolved,
-                        # and this stamp is what
-                        # ``verify_claims.untyped_receiver_sites`` selects on.
-                        # Setting it only in the typed branch below would make
-                        # the key mean "a method call whose receiver I typed",
-                        # and a clean boundary verdict would disclose nothing
-                        # about the untyped sites. python and go stamp it
-                        # unconditionally too (INV-fibis).
-                        #
-                        # IT COSTS NOTHING ON THE RECALL SIDE, and
-                        # ``gate_named_entry`` is where you can see why: with
-                        # no module hint it refuses a method-kind hit EITHER
-                        # WAY — through the ``call_construct == "method"`` arm
-                        # with the stamp, and through the ``non_method`` filter
-                        # without it. What the stamp buys is that the verdict
-                        # can SAY SO.
-                        # A RECEIVER THE ANALYZER CANNOT NAME IS STILL A
-                        # RECEIVER (INV-pirot). ``receiver_name`` answers a
-                        # different question -- "what identifier can I look
-                        # this receiver's type up under" -- and it is ``None``
-                        # for every receiver EXPRESSION: ``new File(x).mkdirs()``,
-                        # ``get().mkdirs()``, ``((File) o).mkdirs()``,
-                        # ``f.getParentFile().mkdirs()``. The construct is
-                        # therefore derived from ``object_node``, not from
-                        # ``receiver_name``: one variable, one question.
-                        # Otherwise those four shapes would reach the
-                        # unresolved emit with a BARE short callee name and no
-                        # stamp.
-                        #
-                        # THAT IS THE FAIL-OPEN DIRECTION, not a disclosure
-                        # nicety. ``taint._register_sanitizer_callers`` refuses
-                        # an unresolved bare-name sanitizer match ONLY on
-                        # ``call_construct == "method"``; without the key the
-                        # edge reaches the permit branch and registers a
-                        # PHANTOM BARRIER, and a barrier earns ``sanitized``,
-                        # which DROPS the flow from the claim's violation set.
-                        # A missing stamp deletes findings.
-                        #
-                        # ``this`` IS INCLUDED. The receiver object is known
-                        # (the enclosing class), but an edge only reaches this
-                        # emit BECAUSE the call did not resolve --
-                        # and a ``this.m()`` that does not resolve is one whose
-                        # ``m`` is NOT on the enclosing class. The analyzer
-                        # knows which object; it does not know which type
-                        # declares the method, which is exactly the want of
-                        # receiver evidence the two taint gates read this key
-                        # for. (The supertype may still be first-party -- Site 1
-                        # of the ``inherited_calls`` linker exists to recover
-                        # those later from ``enclosing_class`` -- so the honest
-                        # statement is "not established HERE", not "external".
-                        # The linker reads ``enclosing_class`` and
-                        # ``inherited_field_receiver``, never this key, so the
-                        # stamp does not disturb that recovery.) Unstamped,
-                        # ``this.doFinal(plain)`` would register the catalogued
-                        # ``javax.crypto.Cipher.doFinal`` as a barrier on its
-                        # caller. python, go, objc, rust, scala and swift stamp
-                        # an explicit ``this`` / ``self`` receiver too.
-                        #
-                        # THE RECALL COST IS NIL. ``gate_named_entry`` returns
-                        # ``None`` immediately for ``call_construct ==
-                        # "method"``, so the stamp can only refuse a
-                        # FUNCTION-kind catalogue hit; java.yaml's
-                        # function-kind entries are its statics, and a call on
-                        # a type is stamped ``function`` (WI-fuvaj), while a
-                        # ``this.`` receiver is not a type and stamps
-                        # ``method``.
-                        #
-                        # AN IMPLICIT ``this`` -- a bare ``m(p)`` with no
-                        # receiver token -- STAYS UNSTAMPED, and that is not the
-                        # same omission. ``call_construct`` names the SYNTACTIC
-                        # construct (ADR-0024, audit-findings 0012), a bare call
-                        # is not syntactically a method call, and stamping it
-                        # would file a resolution fact under a construct name --
-                        # the leak the concept audits exist to prevent. java has
-                        # no free functions, so that shape IS a live
-                        # phantom-barrier surface; it needs a signal of its own,
-                        # not this one.
-                        pr4_call_construct = _java_call_construct(
-                            object_node, receiver_name, explicit_fq_module,
-                            var_types, imports, type_params,
-                        )
-                        # A static import names a BARE call (and
-                        # ``this.m()``), never a call on a receiver
-                        # expression such as ``make().assertEquals(x)``
-                        # (WI-halin).
-                        if (
-                            (object_node is None or object_node.type == "this")
-                            and static_imports is not None
-                            and method_name in static_imports
-                        ):
-                            ext_ref = ExternalRef(
-                                lang="java",
-                                module_path=static_imports[method_name],
-                                name=method_name,
-                            )
-                            module = static_imports[method_name]
-                            # ``unresolved_name`` is already ``method_name``:
-                            # the name slot names the callee in EVERY branch
-                            # (WI-nakut).
-                        else:
-                            # Use import path as module hint when available
-                            module = (
-                                imports.get(receiver_name, "external")
-                                if receiver_name
-                                else "external"
-                            )
-                            # Populate dst_ref when the receiver
-                            # was imported (e.g. ``Arrays.asList`` after
-                            # ``import java.util.Arrays;``). The module
-                            # path is the receiver's fully qualified import
-                            # path; the name is just the method.
-                            if (
-                                receiver_name
-                                and receiver_name != "this"
-                                and receiver_name in imports
-                            ):
-                                ext_ref = ExternalRef(
-                                    lang="java",
-                                    module_path=imports[receiver_name],
-                                    name=method_name,
-                                )
-                            # A typed LOCAL receiver
-                            # (``File f = new File(p); f.createNewFile()``;
-                            # INV-linub). The type is already inferred into
-                            # ``var_types`` and threaded out as
-                            # ``receiver_type_hint`` for the Tier-2
-                            # ``inherited_calls`` / ``receiver_type_dispatch``
-                            # linkers, which resolve PROJECT-INTERNAL symbols;
-                            # this branch carries it to the external surface
-                            # as the module slot.
-                            #
-                            # Without it taint would match nothing:
-                            # ``io_boundary.gate_named_entry`` opens with
-                            # ``if call_construct == "method": return None``,
-                            # so with no module hint a method call matches
-                            # NOTHING — not a method-kind entry, not even a
-                            # function-kind one — and most of java's
-                            # catalogued sinks are method-kind. Emitting the
-                            # edge is not enough; naming the receiver's TYPE
-                            # is what lets it match.
-                            #
-                            # The module slot only ever carries a path the file
-                            # actually establishes. An unqualifiable type is left
-                            # alone rather than written in bare — a simple name
-                            # in the module slot asserts a module that does not
-                            # exist and can collide with a catalogued entry of
-                            # the same short name, which is the bare-name
-                            # category error INV-fazim documents from the other
-                            # direction.
-                            #
-                            # ``call_construct="method"`` is NOT decoration and
-                            # must not be dropped. The callee is the SHORT NAME
-                            # ``doFinal`` (WI-nakut), and
-                            # ``_register_sanitizer_callers`` matches sanitizers
-                            # on the SHORT NAME while never consulting the module
-                            # hint. Without this flag the short name alone would
-                            # make ``com.example.Widget.doFinal`` bind the
-                            # catalogued ``javax.crypto.Cipher.doFinal`` — a
-                            # PHANTOM BARRIER, which earns `sanitized` and
-                            # DELETES a real flow. The flag costs
-                            # nothing on the sink side because
-                            # ``_lookup_named_entry`` returns from its
-                            # module-filter branch before ``gate_named_entry``
-                            # ever sees it.
-                            #
-                            # "A path the file establishes" is
-                            # :func:`_qualify_receiver_type`'s set: an import,
-                            # an inline ``java.sql.Connection``, a nested
-                            # ``Map.Entry`` on an imported outer, and the JLS
-                            # 7.3 ``java.lang`` implicit import that
-                            # ``Runtime rt = Runtime.getRuntime(); rt.exec(cmd)``
-                            # -- a catalogued subprocess sink -- needs
-                            # (INV-vugon). A ``receiver_name`` of ``None`` is
-                            # the CHAINED receiver typed from the registry.
-                            elif (
-                                receiver_name != "this"
-                                and pr4_receiver_type_hint
-                                and pr4_receiver_type_hint not in type_params
-                                and (
-                                    typed_module := _qualify_receiver_type(
-                                        pr4_receiver_type_hint, imports,
-                                        wildcard_imports, class_symbols,
-                                        project_class_names,
-                                    )
-                                ) is not None
-                            ):
-                                module = typed_module
-                                # ``unresolved_name`` is already ``method_name``
-                                # (WI-nakut) and ``call_construct`` is set once,
-                                # above, for every receiver-bearing call: one
-                                # fact, one home. The reasoning above about the
-                                # PHANTOM BARRIER is why the stamp must not be
-                                # dropped.
-                                ext_ref = ExternalRef(
-                                    lang="java",
-                                    module_path=module,
-                                    name=method_name,
-                                )
-                            # A receiver that spells its own package
-                            # (``java.nio.file.Files.readAllBytes(p)``) names
-                            # its module outright (INV-hahak).
-                            elif explicit_fq_module is not None:
-                                module = explicit_fq_module
-                                ext_ref = ExternalRef(
-                                    lang="java",
-                                    module_path=explicit_fq_module,
-                                    name=method_name,
-                                )
-                            # A capitalised receiver that is not explicitly
-                            # imported: ``import java.util.*;`` +
-                            # ``Arrays.asList(...)`` gets the wildcard /
-                            # ``java.lang`` disjunction
-                            # (:func:`_wildcard_candidate_slot`; WI-tuhok,
-                            # INV-hahak). The capitalisation gate separates
-                            # classes (``Arrays``) from locals (``localVar``).
-                            #
-                            # The SAME JLS 7.3 rule applies in a file that
-                            # carries no wildcard at all (INV-suril): a file
-                            # with only single-type imports -- the style every
-                            # java linter enforces -- still has ``java.lang`` in
-                            # scope, so a static call on an implicitly imported
-                            # class (``System.currentTimeMillis()``,
-                            # ``System.getenv(k)``) gets the ``java.lang`` slot
-                            # rather than the ``external`` placeholder, which
-                            # matches no catalogue row. Several of those calls
-                            # are ``env_read``, so this reaches the taint SOURCE
-                            # side and not only the io map.
-                            #
-                            # THE CLOSED JLS LIST IS WHAT MAKES IT SAFE. Without
-                            # a wildcard, only a name in :data:`_JAVA_LANG_TYPES`
-                            # takes this branch, so an unqualifiable
-                            # ``Helper.doThing()`` still gets NO module rather
-                            # than a guessed one (INV-fazim).
-                            #
-                            # NO PROJECT-CLASS GUARD HERE. A repo defining its
-                            # own ``System`` reports the call with that
-                            # ``qualifier`` too, and the shared pass binds it
-                            # where that class is visible from this file (its
-                            # package, an import); where it is not, ``app.P``
-                            # calling ``System.currentTimeMillis()`` without
-                            # importing ``other.System`` means java.lang's, by
-                            # JLS 6.5, which is this slot.
-                            elif (
-                                receiver_name
-                                and receiver_name != "this"
-                                and receiver_name[:1].isupper()
-                                and (
-                                    wildcard_imports
-                                    or receiver_name in _JAVA_LANG_TYPES
-                                )
-                            ):
-                                # ``or []`` is the INV-suril case spelled out:
-                                # no wildcards, so java.lang is the only
-                                # candidate the helper yields.
-                                wildcard_module = _wildcard_candidate_slot(
-                                    wildcard_imports or [], receiver_name,
-                                )
-                                module = wildcard_module
-                                ext_ref = ExternalRef(
-                                    lang="java",
-                                    module_path=wildcard_module,
-                                    name=method_name,
-                                )
-                        _unresolved_edge = make_unresolved_edge(
-                            "java", current_method.id, unresolved_name,
-                            node.start_point[0] + 1, PASS_ID, run.execution_id,
-                            module_hint=module,
-                            dst_ref=ext_ref,
-                            enclosing_class=pr4_enclosing_class_hint,
-                            receiver_type_hint=pr4_receiver_type_hint,
-                            inherited_field_receiver=(
-                                pr4_inherited_field_receiver
-                            ),
-                            call_construct=pr4_call_construct,
-                            qualifier=pr4_qualifier,
-                            super_receiver=pr4_super_receiver,
-                            argument_count=_java_argument_count(node),
-                        )
-                        # The enclosing class's id, found by position, beside
-                        # its package-less name, so the inherited_calls linker
-                        # starts at exactly this class rather than at every
-                        # ``Foo`` (WI-gikuk, WI-supat).
-                        if pr4_enclosing_class_hint is not None:
-                            _enclosing_type = _get_enclosing_type_symbol(
-                                node, file_path, symbol_by_position,
-                            )
-                            if _enclosing_type is not None and _unresolved_edge.meta is not None:
-                                _unresolved_edge.meta["enclosing_class_id"] = _enclosing_type.id
-                        # Stamp the receiver's ORIGIN on the read, so
-                        # java.yaml's dual fs_read/ipc_recv rows can be narrowed
-                        # (WI-tusav). Set on the edge rather than threaded
-                        # through ``make_unresolved_edge`` because that helper
-                        # is shared by every analyzer -- the same place c.py
-                        # and go.py put theirs.
-                        # A CONSTRUCTOR receiver is typed too, which selects the
-                        # same dual rows, so its origin is read from the
-                        # constructor itself (WI-halin).
-                        if (
-                            method_name in _JAVA_STREAM_READ_METHODS
-                            and object_node is not None
-                        ):
-                            _target_kind = (
-                                _java_receiver_stream_kind(
-                                    node, source, receiver_name,
-                                )
-                                if receiver_name
-                                else _java_stream_kind_of(object_node, source)
-                            )
-                            if _target_kind is not None:
-                                # Rebuilt rather than indexed: ``Edge.meta`` is
-                                # Optional, and `meta[k] = v` on it is the
-                                # ratchet's `index` code. `or {}` narrows
-                                # without adding an unreachable branch the 100%
-                                # gate would then have to cover.
-                                _unresolved_edge.meta = {
-                                    **(_unresolved_edge.meta or {}),
-                                    "io_target_kind": _target_kind,
-                                }
-                        # The WRITE twin -- a PrintStream method on
-                        # System.out / System.err writes the process's own
-                        # standard stream, which is what java.yaml's
-                        # ``requires_target_kind: std_stream`` rows wait for
-                        # (WI-dorus).
-                        if stdio_receiver:
+                        if _target_kind is not None:
+                            # Rebuilt rather than indexed: ``Edge.meta`` is
+                            # Optional, and `meta[k] = v` on it is the
+                            # ratchet's `index` code. `or {}` narrows
+                            # without adding an unreachable branch the 100%
+                            # gate would then have to cover.
                             _unresolved_edge.meta = {
                                 **(_unresolved_edge.meta or {}),
-                                "io_target_kind": STD_STREAM_TARGET_KIND,
+                                "io_target_kind": _target_kind,
                             }
-                        edges.append(_unresolved_edge)
+                    # The WRITE twin -- a PrintStream method on
+                    # System.out / System.err writes the process's own
+                    # standard stream, which is what java.yaml's
+                    # ``requires_target_kind: std_stream`` rows wait for
+                    # (WI-dorus).
+                    if facts.stdio_receiver:
+                        _unresolved_edge.meta = {
+                            **(_unresolved_edge.meta or {}),
+                            "io_target_kind": STD_STREAM_TARGET_KIND,
+                        }
+                    edges.append(_unresolved_edge)
 
         # Object creation: new ClassName()
         elif node.type == "object_creation_expression":
