@@ -133,7 +133,7 @@ import types
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Final, List, Literal, NewType, Optional
+from typing import Any, Callable, Dict, Final, List, Literal, Mapping, NewType, Optional
 
 from . import __version__
 from .axis_meta_keys import call_family_edge_types, per_call_site_keys
@@ -1565,6 +1565,35 @@ def _per_site_values(meta: dict[str, Any], key: str) -> Optional[list[object]]:
         return list(values)
     single = meta.get(key, _MISSING)
     return None if single is _MISSING else [single]
+
+
+#: What an unresolved call edge states about the receiver of its call: the
+#: type, the owner the site names, the class the call is written in, the
+#: field it goes through, and "written on the parent". Each is declared per
+#: call site (``axis_meta_keys``), so on an edge that stands for sites which
+#: differ the singular key is gone and ``<key>_values`` holds what each said.
+RECEIVER_FACT_KEYS: tuple[str, ...] = (
+    "receiver_type_hint", "receiver_type_id", "qualifier", "enclosing_class",
+    "enclosing_class_id", "inherited_field_receiver", "super_receiver",
+)
+
+
+def receiver_varies_by_site(meta: Optional[Mapping[str, Any]]) -> bool:
+    """Do the call sites *meta*'s edge stands for differ about their receiver?
+
+    The readers of :data:`RECEIVER_FACT_KEYS` take a missing key as a fact
+    about the call: no type hint and no qualifier is a bare call, no
+    ``super_receiver`` is a call on the object itself. A key missing because
+    the sites DISAGREE says none of that (``get()`` folded with ``x.get()``
+    is not a bare call), so such a reader asks this first and leaves the
+    edge unbound: no one answer is true of every site it stands for.
+
+    ``argument_count`` is per call site too and is not asked about here: a
+    reader without a count narrows no overloads, which binds nothing new.
+    """
+    if not meta:
+        return False
+    return any(isinstance(meta.get(f"{key}_values"), list) for key in RECEIVER_FACT_KEYS)
 
 
 def _absorb_per_call_site_key(

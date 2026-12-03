@@ -498,7 +498,7 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "Call-site receiver classification: a per-language "
                 "fold-residue label (audit-findings 0012) emitted only by "
                 "analyzers whose call syntax carries receiver flavor "
-                "(Ruby / Go / C# / Rust / C++ / Swift), hence ABSENT on "
+                "(Ruby / Go / C# / Rust / Swift / Solidity), hence ABSENT on "
                 "corpora that lack those languages (e.g. a pure-Python tree). "
                 "Producer vocabulary: 'bare' (implicit receiver), 'self' "
                 "(Ruby self.m), 'external' / 'constant_external' / 'stdlib' "
@@ -1456,9 +1456,16 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(route_handler and go_cobra linkers) — the callable servicing "
                 "the route or CLI subcommand."),
     MetaKeySpec("receiver_type_hint", AXIS_EDGE_META,
-                "Inferred type of a call edge's receiver, stamped by the "
-                "analyzer receiver-type inference to aid cross-file method "
-                "resolution (e.g. an external constructor's return type)."),
+                "On an unresolved call edge: the type of the call's receiver "
+                "as the source spells it, type arguments kept (ADR-0064), "
+                "where the analyzer can say one (a declared local, parameter "
+                "or field, a construction). Read by the inherited-calls, "
+                "receiver-type-dispatch and method-call-recovery linkers to "
+                "look the callee up on that type. PER CALL SITE: on an edge "
+                "that stands for sites which differ, the key is absent and "
+                "``receiver_type_hint_values`` lists what each said "
+                "(``ir.receiver_varies_by_site``).",
+                per_call_site=True),
     MetaKeySpec("qualifier", AXIS_EDGE_META,
                 "On an unresolved call edge: the owner the call site NAMES, as "
                 "written (``Util`` in ``Util.Helper()``, ``Ns.Util`` in "
@@ -1468,8 +1475,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(``type_visibility.visible_types`` over the file's import "
                 "table) and looks the callee up on it, marking the bind "
                 "``resolved_by=qualified``. Read only for a file that hands "
-                "over an import table.",
+                "over an import table. PER CALL SITE: sites naming different "
+                "owners leave ``qualifier_values``.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note=(
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
@@ -1482,8 +1491,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "starts its walk at the enclosing type's parents, so the "
                 "enclosing type's own method of that name (the override the "
                 "call usually sits in) is never bound as the callee. Present "
-                "only when true (ADR-0064 call fact).",
+                "only when true (ADR-0064 call fact). PER CALL SITE: "
+                "``super.m()`` folded with ``m()`` leaves "
+                "``super_receiver_values`` and no key.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note=(
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
@@ -1510,8 +1522,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "The shared call resolution leaves out the overloads of the "
                 "callee's name whose declared parameters "
                 "(``Symbol.meta[\"parameters\"]``) cannot take that many "
-                "(ADR-0064 call fact).",
+                "(ADR-0064 call fact). PER CALL SITE: ``f(1)`` folded with "
+                "``f(1, 2)`` leaves ``argument_count_values`` and no key.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note=(
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
@@ -1676,27 +1690,36 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``analyze.base.make_unresolved_edge`` for every language that "
                 "passes it, and by py.py's Site-3 branch; read by the "
                 "``inherited_calls`` linker to walk the ancestor chain and by "
-                "py.py's Django-ORM instance check."),
+                "py.py's Django-ORM instance check. PER CALL SITE: a site "
+                "that states it folded with one that does not (``m()`` beside "
+                "``x.m()``) leaves ``enclosing_class_values``.",
+                per_call_site=True),
     MetaKeySpec("enclosing_class_id", AXIS_EDGE_META,
                 "Symbol id of the class that lexically owns the call site, "
                 "stamped by py.py (WI-supat D3) and java.py (WI-gikuk: the "
                 "class found by position) beside ``enclosing_class`` when the "
                 "id is known so ``inherited_calls`` can start the "
                 "ancestor walk from exactly that class and skip its "
-                "same-short-name ambiguity guard."),
+                "same-short-name ambiguity guard. PER CALL SITE, as the name "
+                "it rides beside.",
+                per_call_site=True),
     MetaKeySpec("inherited_field_receiver", AXIS_EDGE_META,
                 "Name of the field a ``self.<field>.<method>()`` call goes "
                 "through, when the field is not the class's own and so is "
                 "believed inherited (Site 3). Written by "
                 "``analyze.base.make_unresolved_edge`` and py.py; read by "
                 "``inherited_calls``, which resolves the field's type on an "
-                "ancestor."),
+                "ancestor. PER CALL SITE: ``self.a.get()`` folded with "
+                "``self.b.get()`` leaves ``inherited_field_receiver_values``.",
+                per_call_site=True),
     MetaKeySpec("receiver_type_id", AXIS_EDGE_META,
                 "Symbol id of the inferred receiver type of an unresolved "
                 "method call, stamped by py.py beside ``receiver_type_hint`` "
                 "only when the inference is trustworthy (a file-unique type "
                 "name not shadowed by an import, WI-supat D3); read by "
-                "``inherited_calls``."),
+                "``inherited_calls``. PER CALL SITE, as the hint it rides "
+                "beside.",
+                per_call_site=True),
     MetaKeySpec("binding", AXIS_EDGE_META,
                 "How a bare-name call's target module was bound, on an "
                 "unresolved call edge: 'explicit_import' (elixir, an ``import`` "

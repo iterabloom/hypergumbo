@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.3**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.24.4**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -35,6 +35,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.24.1 (addition): an ambiguous C++ call lists its candidates in `overload_candidates`.
   - 0.24.2 (additions): `reproducibility_context.byte_reproducible` on a `--reproducible` survey; Python call facts `receiver_builtin_value` and `receiver_produced_by` on unresolved method calls.
   - 0.24.3 (additions): on an unresolved call edge, `candidates` and `candidates_cut` (what a refused lookup was among) and `consumed_by` (a linker resolved the stub to an edge another producer already holds).
+  - 0.24.4 (additions): `<key>_values` for eight receiver and argument facts of an unresolved call edge (`receiver_type_hint`, `receiver_type_id`, `qualifier`, `enclosing_class`, `enclosing_class_id`, `inherited_field_receiver`, `super_receiver`, `argument_count`). Where the call sites an edge stands for differ, the singular key is no longer written.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -189,6 +190,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Edges and resolution
 
+- **An unresolved call that stands for several call sites no longer states one site's receiver**: one caller calling one name several times is one edge, and its receiver type, named owner, enclosing class, inherited field, "written on the parent" mark and argument count were the first site's. Where the sites differ, each of those keys is now a `<key>_values` list of what the sites said (`null` for a site that said nothing) and the singular key is absent; sites that agree keep it. On jedis 3,958 of 21,949 such edges differed, on okhttp 489 of 7,773. No call binds differently. The inherited-owner stamp behind I/O-boundary matching now covers every typed site of such an edge, not the first one's type alone.
 - **A Python receiver annotated `Any`, or a bare `Final` or `ClassVar`, is no longer typed as that form**: its calls no longer land on `typing.Any`.
 - **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
 - **An imported function is bound through its import**, barrel files and `pub use` followed.
