@@ -1697,47 +1697,48 @@ public class TokenEndpoint {
 
 
 class TestJavaGenericReturnTypeExtraction:
-    """Tests for extracting return_type from methods with generic return types.
-
-    Methods returning generic types like Response<T>, CompletionStage<Response>,
-    etc. should have the outer type name stored in return_type metadata.
+    """``meta["return_type"]`` is the declared return type AS WRITTEN, read
+    from the type node (ADR-0064 step 1, ruling 3): type arguments, a
+    package path, an outer type and array brackets are kept, and a reader
+    strips what it does not want (``type_visibility.without_type_arguments``).
     """
 
-    def test_generic_return_type_extracts_outer_name(self, tmp_path: Path) -> None:
-        """Response<User> should store return_type='Response'."""
+    def test_the_return_type_is_the_type_node_as_written(self, tmp_path: Path) -> None:
         from hypergumbo_lang_mainstream.java import analyze_java
 
-        java_file = tmp_path / "Service.java"
-        java_file.write_text("""
-public class Service {
+        (tmp_path / "Service.java").write_text("""
+import java.util.Map;
+public class Service<T> {
     public Response<User> getUser() { return null; }
     public CompletionStage<Response> asyncGet() { return null; }
     public Optional<String> findName() { return null; }
+    public List<String>[] pages() { return null; }
+    public java.util.List<String> names() { return null; }
+    public Map.Entry<K, V> entry() { return null; }
+    public T value() { return null; }
+    public User[] users() { return null; }
+    public int legacy()[] { return null; }
+    public Map<String,
+            Object> spread() { return null; }
 }
 """)
-
         result = analyze_java(tmp_path)
-
-        user_method = next(
-            (s for s in result.symbols if "getUser" in s.name and s.kind == "method"), None
-        )
-        assert user_method is not None
-        assert user_method.meta is not None
-        assert user_method.meta.get("return_type") == "Response"
-
-        async_method = next(
-            (s for s in result.symbols if "asyncGet" in s.name and s.kind == "method"), None
-        )
-        assert async_method is not None
-        assert async_method.meta is not None
-        assert async_method.meta.get("return_type") == "CompletionStage"
-
-        find_method = next(
-            (s for s in result.symbols if "findName" in s.name and s.kind == "method"), None
-        )
-        assert find_method is not None
-        assert find_method.meta is not None
-        assert find_method.meta.get("return_type") == "Optional"
+        written = {
+            s.name.rsplit(".", 1)[-1]: (s.meta or {}).get("return_type")
+            for s in result.symbols if s.kind == "method"
+        }
+        assert written == {
+            "getUser": "Response<User>",
+            "asyncGet": "CompletionStage<Response>",
+            "findName": "Optional<String>",
+            "pages": "List<String>[]",
+            "names": "java.util.List<String>",
+            "entry": "Map.Entry<K, V>",
+            "value": "T",
+            "users": "User[]",
+            "legacy": "int[]",
+            "spread": "Map<String, Object>",
+        }
 
 
 class TestJavaModifiersCapture:
@@ -2173,41 +2174,6 @@ public class Legacy {
         assert method.signature == "(String[] args)"
 
 
-class TestJavaReturnTypeExtraction:
-    """Unit tests for _extract_java_return_type_name helper."""
-
-    def test_simple_return_type(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("(int a) Client") == "Client"
-
-    def test_void_method(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("(String msg)") is None
-
-    def test_primitive_return(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        # Primitive types start with lowercase, not tracked
-        assert _extract_java_return_type_name("(int a, int b) int") is None
-
-    def test_none_signature(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name(None) is None
-
-    def test_empty_signature(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("") is None
-
-    def test_no_paren(self) -> None:
-        from hypergumbo_lang_mainstream.java import _extract_java_return_type_name
-
-        assert _extract_java_return_type_name("no parens") is None
-
-
 class TestJavaReturnTypeMetadata:
     """Tests for return_type in method symbol metadata."""
 
@@ -2242,22 +2208,39 @@ class TestJavaReturnTypeMetadata:
         method = next(s for s in result.symbols if s.name == "Foo.doWork")
         assert method.meta is None or "return_type" not in (method.meta or {})
 
-    def test_primitive_return_type_excluded(self, tmp_path: Path) -> None:
-        """Primitive return types (int, boolean, etc.) are not stored."""
+    def test_a_primitive_return_type_is_written(self, tmp_path: Path) -> None:
+        """A primitive is a declared return type too: written, so that "no
+        key" means only "declares none" (``void``, a constructor). No
+        declaration can be named ``int``, so no reader types a receiver
+        from it."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Foo.java"
         java_file.write_text(
             "public class Foo {\n"
             "    public int getCount() { return 0; }\n"
+            "    public boolean isEmpty() { return true; }\n"
             "}\n"
         )
         result = analyze_java(tmp_path)
-        method = next(s for s in result.symbols if s.name == "Foo.getCount")
-        assert method.meta is None or "return_type" not in (method.meta or {})
+        written = {s.name: (s.meta or {}).get("return_type") for s in result.symbols
+                   if s.kind == "method"}
+        assert written == {"Foo.getCount": "int", "Foo.isEmpty": "boolean"}
+
+    def test_an_annotation_element_writes_its_type(self, tmp_path: Path) -> None:
+        """``int v() default 1;`` in an ``@interface`` declares ``int``."""
+        from hypergumbo_lang_mainstream.java import analyze_java
+
+        (tmp_path / "A.java").write_text(
+            "public @interface A { int v() default 1; String[] names(); }\n"
+        )
+        result = analyze_java(tmp_path)
+        written = {s.name: (s.meta or {}).get("return_type") for s in result.symbols
+                   if s.kind == "method"}
+        assert written == {"A.v": "int", "A.names": "String[]"}
 
     def test_constructor_no_return_type(self, tmp_path: Path) -> None:
-        """Constructors do not have return_type metadata."""
+        """A constructor declares no return type: no key."""
         from hypergumbo_lang_mainstream.java import analyze_java
 
         java_file = tmp_path / "Foo.java"
@@ -2267,12 +2250,9 @@ class TestJavaReturnTypeMetadata:
             "}\n"
         )
         result = analyze_java(tmp_path)
-        constructor = next(
-            (s for s in result.symbols if s.kind == "method" and "Foo.Foo" in s.name),
-            None,
-        )
-        if constructor is not None:
-            assert constructor.meta is None or "return_type" not in (constructor.meta or {})
+        (constructor,) = [s for s in result.symbols if s.kind == "constructor"]
+        assert constructor.name == "Foo.Foo"
+        assert "return_type" not in (constructor.meta or {})
 
 
 class TestJavaStaticImportSkip:

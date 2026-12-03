@@ -131,6 +131,7 @@ from .reference_candidates import (
     candidate_languages,
     two_tier_name_table,
 )
+from .type_visibility import without_type_arguments
 from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
 
 # Note for YAML authors: if your framework's canonical usage is manifest-declared
@@ -1466,6 +1467,15 @@ def _get_concept_path_from_symbol(symbol: "Symbol", concept_name: str) -> str | 
     return None  # pragma: no cover - concept not found on parent
 
 
+def _class_named_by(return_type: object) -> str | None:
+    """The class name a ``Symbol.meta["return_type"]`` names, for a lookup by
+    class name: the type as written without its type arguments
+    (``SubResource<User>`` is ``SubResource``); ``None`` for no value."""
+    if not isinstance(return_type, str) or not return_type:
+        return None
+    return without_type_arguments(return_type)
+
+
 def _apply_subresource_locator_paths(
     symbols: list["Symbol"],
     class_lookup: dict[tuple[str, str], "Symbol"],
@@ -1526,6 +1536,9 @@ def _apply_subresource_locator_paths(
             # body constructs TokenEndpoint).
             if return_type == "Object":
                 return_type = sym.meta.get("inferred_return_type", return_type)
+            # The type as written keeps its type arguments
+            # (``SubResource<User>``); the class is looked up by its name.
+            return_type = _class_named_by(return_type)
             if return_type and return_type != "Object":
                 # Get parent class's resource_path
                 parent_name = _get_parent_class_name(sym)
@@ -1570,7 +1583,7 @@ def _apply_subresource_locator_paths(
                     if c.get("concept") == "resource_path" and not any(
                         isinstance(cc, dict) and cc.get("concept") == "route" for cc in concepts
                     ):
-                        ret = method.meta.get("return_type")
+                        ret = _class_named_by(method.meta.get("return_type"))
                         if ret and ret not in propagated_prefixes:
                             method_path = c.get("path", "")
                             new_accumulated = _combine_route_paths(prefix, method_path)

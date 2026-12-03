@@ -108,8 +108,9 @@ Symbols include rich metadata in the `meta` field:
   - Includes generic type parameters (e.g., "Repository<User, Long>")
   - Combines extends clause and implements clause
 
-Methods also carry ``return_type`` (plus ``inferred_return_type`` when an
-``Object`` return is really ``return new X(...)``), ``parent_base_classes``
+Methods also carry ``return_type``, the declared type as written
+(``List<Owner>``, ``int``; none for ``void``), plus ``inferred_return_type``
+when an ``Object`` return is really ``return new X(...)``, ``parent_base_classes``
 (the enclosing class's bases, for lifecycle-hook patterns) and ``is_native``.
 Classes carry ``fields`` (field name to declared type).
 
@@ -659,37 +660,31 @@ def normalize_java_signature(
     return normalize_signature_types_first(signature, type_params, keep_type_path=True)
 
 
-def _extract_java_return_type_name(signature: str | None) -> str | None:
-    """Extract simple return type name from a Java method signature.
+def _java_return_type(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The return type a method (or an annotation type's element) declares,
+    AS WRITTEN: the ``type`` node's text, type arguments, package path, outer
+    type and array brackets kept (``Response<User>``, ``List<String>[]``,
+    ``java.util.List<String>``, ``Map.Entry<K, V>``, ``T``), with dimensions
+    written after the parameter list appended (``int f()[]`` is ``int[]``)
+    and every run of whitespace written as one space. ``None`` for ``void``
+    and for a declaration with no type node (a constructor).
 
-    Parses signatures like "(int a, int b) Client" and returns "Client".
-    For generic types like "(int a) Response<User>", extracts the outer type
-    name "Response".  Returns None for void methods (no return type in
-    signature), primitive types, and array types.
-
-    Args:
-        signature: Method signature string from Symbol.signature.
-
-    Returns:
-        The simple class name if found, None otherwise.
-    """
-    if not signature:
+    Read from the node, never from ``Symbol.signature`` (ADR-0058: the
+    signature is a hash input, not a fact's home), and kept whole (ADR-0064
+    step 1, ruling 3): a reader that wants the type's name alone strips the
+    rest (``type_visibility.without_type_arguments``). A primitive is
+    written too (``int``): it is a declared return type, so "no key" means
+    only "declares none"; no declaration can be named ``int``, so no reader
+    types a receiver from it, and the return-type registry skips it
+    (``_JAVA_PRIMITIVE_TYPES``)."""
+    type_node = node.child_by_field_name("type")
+    if type_node is None or type_node.type == "void_type":
         return None
-    # Java signatures: "(params) ReturnType" or "(params)" for void
-    paren_idx = signature.rfind(")")
-    if paren_idx < 0 or paren_idx == len(signature) - 1:
-        return None
-    ret_part = signature[paren_idx + 1:].strip()
-    # Handle simple class names (identifiers starting with uppercase)
-    if ret_part and ret_part.isidentifier() and ret_part[0].isupper():
-        return ret_part
-    # Handle generic types: extract outer type name before '<'
-    # e.g., Response<User> -> Response, CompletionStage<Response> -> CompletionStage
-    if "<" in ret_part:
-        outer = ret_part[:ret_part.index("<")]
-        if outer and outer.isidentifier() and outer[0].isupper():
-            return outer
-    return None
+    written = _extract_type_text(type_node, source)
+    dims = node.child_by_field_name("dimensions")
+    if dims is not None:
+        written += _node_text(dims, source)
+    return " ".join(written.split())
 
 
 def _infer_return_type_from_body(
@@ -754,6 +749,13 @@ def _walk_tree(node: "tree_sitter.Node"):
         yield current
         # Reverse children so left-to-right order is preserved
         stack.extend(reversed(current.children))
+
+
+#: Java's primitive types (JLS 4.2): a declared return type, never a type a
+#: receiver can be looked up on.
+_JAVA_PRIMITIVE_TYPES: frozenset[str] = frozenset({
+    "boolean", "byte", "char", "short", "int", "long", "float", "double",
+})
 
 
 #: The parameter type nodes that bind a receiver type.
@@ -2516,8 +2518,10 @@ def _extract_file_symbols(
                 # Extract signature
                 signature = _extract_java_signature(node, source, is_constructor=False)
 
-                # Add return type for subresource locator detection (JAX-RS)
-                ret_type_name = _extract_java_return_type_name(signature)
+                # The declared return type as written (``_java_return_type``),
+                # read by the return-type registry, the JAX-RS
+                # subresource-locator chain and the shared call resolution.
+                ret_type_name = _java_return_type(node, source)
                 if ret_type_name:
                     meta["return_type"] = ret_type_name
 
@@ -4672,12 +4676,12 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     # the same shape: key ``<Owner>.<method>`` -- a project class bare, the
     # way Pass 1 names its methods (``F.makeWriter``); a library owner by its
     # qualified path (``java.net.Socket.getOutputStream``). Value: the
-    # returned type, QUALIFIED through the DECLARING file's imports
+    # returned type's name, QUALIFIED through the DECLARING file's imports
     # (``java.io.FileWriter``) so the caller's imports are never consulted for
     # another file's answer, or the bare name of a project class. A return
-    # type the declaring file gives no path for is not registered; a
-    # ``<T> T get()`` registers nothing because ``T`` is in no import, no
-    # wildcard and not in the closed ``java.lang`` list.
+    # type the declaring file gives no path for is not registered. A type
+    # parameter is not told apart: ``<T> T get()`` in a file with a wildcard
+    # import registers ``T`` as a member of that package.
     project_class_names = frozenset(k.rsplit(".", 1)[-1] for k in class_symbols)
     file_scope: dict[str, tuple[dict[str, str], list[str]]] = {
         str(pf.path): (pf.imports or {}, pf.wildcard_imports or [])
@@ -4688,9 +4692,16 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         if sym.kind != "method" or not sym.meta:
             continue
         ret = sym.meta.get("inferred_return_type") or sym.meta.get("return_type")
-        if not ret or ret == "Object":
+        # ``return_type`` is the type as written (``List<Owner>``): the row
+        # holds the type's name, so the type arguments go. An array of a
+        # type (``List<Owner>[]``) is not that type, and a primitive is no
+        # type a receiver is looked up on.
+        if (
+            not ret or ret == "Object" or str(ret).endswith("]")
+            or ret in _JAVA_PRIMITIVE_TYPES
+        ):
             continue
-        ret_text = str(ret)
+        ret_text = without_type_arguments(str(ret))
         if ret_text not in class_symbols and ret_text not in project_class_names:
             declaring_imports, declaring_wildcards = file_scope.get(sym.path, ({}, []))
             qualified = _qualify_receiver_type(

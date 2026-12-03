@@ -1314,10 +1314,9 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(``type_visibility.without_type_arguments``). Absent where "
                 "the source declares none. Written by the Python analyzer "
                 "(the annotation, unparsed), Apex (the type node's text, "
-                "``void`` included), Luau and Kotlin (the type node's text, "
-                "none for ``Unit``); the Java analyzer writes a "
-                "short name re-parsed from the signature, not yet the type "
-                "as written. Read by the inherited-calls linker, from the "
+                "``void`` included), Luau, Kotlin (the type node's text, none "
+                "for ``Unit``) and Java (the type node's text, primitives "
+                "included; no key for ``void``). Read by the inherited-calls linker, from the "
                 "callee's own place, to type a receiver a stub's "
                 "``receiver_origin`` says is the callee's result, and by the "
                 "method-call-recovery linker."),
