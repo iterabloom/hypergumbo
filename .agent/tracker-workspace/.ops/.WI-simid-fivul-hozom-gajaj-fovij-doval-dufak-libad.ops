@@ -1,0 +1,21 @@
+- op: create  # e8e6
+  at: '2026-12-03T19:35:26Z'  # e8e6
+  by: agent  # e8e6
+  actor: jgstern_agent  # e8e6
+  clock: 1  # e8e6
+  nonce: e8e6  # e8e6
+  data:  # e8e6
+    kind: work_item  # e8e6
+    title: "receiver_type_dispatch and single_holder_name do not read the stated arguments or type arguments; a producing call's origin carries no arguments"  # e8e6
+    status: todo_hard  # e8e6
+    priority: 3  # e8e6
+    parent:  # e8e6
+    tags:  # e8e6
+    - analysis_quality  # e8e6
+    - shared_call_resolution  # e8e6
+    isbefore: []  # e8e6
+    duplicate_of: []  # e8e6
+    not_duplicate_of: []  # e8e6
+    pr_ref:  # e8e6
+    description: "STATEMENT: the linkers that bind an untyped or extension call read the same stated arguments the shared pass reads. OBSERVED: (1) linkers/receiver_type_dispatch keys extension candidates by receiver type WITHOUT its type arguments, so C# extensions on PolicyBuilder and on PolicyBuilder<TResult> are one set and tie (about 5 of 45 remaining Polly ties read). (2) linkers/single_holder_name refuses several declarations of one qualified name without looking at meta[arguments] or the argument count (okhttp). (3) A receiver_origin's producing call carries no arguments, so a producing call among overloads with DIFFERENT return types types nothing (59 encode(..) arguments at jedis's remaining tied sites). Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/ (RESULTS_core.md, RESULTS_java.md, RESULTS_kotlin.md, RESULTS_csharp.md with file:line and samples; the blind judges' items, verdicts and key); maps ~/hg_wt_scratch/args/tip/*.tip.json against ~/hg_wt_scratch/origins/jedis.tip3.json, okhttp.tip3.json and ~/hg_wt_scratch/args/base/polly.base.json. Found while building overload choice by argument type (PR #2541, ADR-0064 step 1)."  # e8e6
+    fields: {}  # e8e6

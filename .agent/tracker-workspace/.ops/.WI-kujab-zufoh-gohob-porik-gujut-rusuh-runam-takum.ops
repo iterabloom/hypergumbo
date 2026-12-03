@@ -1,0 +1,21 @@
+- op: create  # b731
+  at: '2026-12-03T19:35:19Z'  # b731
+  by: agent  # b731
+  actor: jgstern_agent  # b731
+  clock: 1  # b731
+  nonce: b731  # b731
+  data:  # b731
+    kind: work_item  # b731
+    title: "Declarations of one qualified name and one signature tie: Kotlin object-literal and enum-entry members filed under the outer type; extensions differing only in receiver (135 okhttp stubs)"  # b731
+    status: todo_hard  # b731
+    priority: 3  # b731
+    parent:  # b731
+    tags:  # b731
+    - analysis_quality  # b731
+    - shared_call_resolution  # b731
+    isbefore: []  # b731
+    duplicate_of: []  # b731
+    not_duplicate_of: []  # b731
+    pr_ref:  # b731
+    description: "STATEMENT: two declarations with one qualified name and one signature are one callable's redeclaration, never two different callables. OBSERVED on okhttp, 135 unresolved call edges list candidates of ONE signature: (1) members of object literals, companion objects and enum-entry bodies are filed under the OUTER type's qualified name (kotlin.py _get_kotlin_class_ancestors walks only class_declaration / object_declaration): 52 object-literal, 18 enum-entry, 1 companion group; an override in an anonymous object ties with the class's own method. (2) 58 groups are extension functions of one name that differ only in receiver type: meta[parameters] does not list the receiver, so the judgment sees identical parameters. (3) one expect/actual pair; two overloads differing only in type parameters. Java has the like for anonymous subclasses (jedis StreamEntryID.toString beside the override in the anonymous XREAD_LAST_ENTRY). WANTED: an owner for anonymous bodies (qualified names are a stable-id matter: owner-ruled); the extension receiver judged as an argument. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/ (RESULTS_core.md, RESULTS_java.md, RESULTS_kotlin.md, RESULTS_csharp.md with file:line and samples; the blind judges' items, verdicts and key); maps ~/hg_wt_scratch/args/tip/*.tip.json against ~/hg_wt_scratch/origins/jedis.tip3.json, okhttp.tip3.json and ~/hg_wt_scratch/args/base/polly.base.json. Found while building overload choice by argument type (PR #2541, ADR-0064 step 1)."  # b731
+    fields: {}  # b731
