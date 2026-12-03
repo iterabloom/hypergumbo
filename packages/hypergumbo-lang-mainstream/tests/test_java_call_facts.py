@@ -243,24 +243,35 @@ def test_a_typed_receiver_is_reported_with_its_declared_type(tmp_path: Path) -> 
 
 
 def test_a_return_type_is_read_through_the_class_the_file_imports(tmp_path: Path) -> None:
-    """``var c = f.make(); c.open()`` types ``c`` from the return type of the
-    ``make`` of ``f``'s class (the return-type cascade, which binds no call).
-    The method is read when the file's import of that class names it by its
-    last two segments too (a source root that does not spell the whole
-    package)."""
-    stub = _one(_edges(tmp_path, {
+    """``var c = f.make(); c.open()``: the analyzer does not read ``make``'s
+    return type (a repository type); the stub of ``open`` says its receiver
+    is the result of ``make`` on a ``Factory``, and the shared pass resolves
+    ``make`` through the file's import of ``Factory`` (which names it by its
+    last two segments too: a source root that does not spell the whole
+    package), reads ``Conn`` from ``Factory``'s place and binds
+    ``Conn.open``."""
+    files = {
         "src/logging/Factory.java": (
             "package com.example.logging;\n"
             "public class Factory { public Conn make() { return null; } }\n"
         ),
-        "src/logging/Conn.java": "package com.example.logging;\npublic class Conn {}\n",
+        "src/logging/Conn.java": (
+            "package com.example.logging;\npublic class Conn { public void open() {} }\n"
+        ),
         "src/app/App.java": (
             "package com.example.app;\n"
             "import com.example.logging.Factory;\n"
             "class App { void run(Factory f) { var c = f.make(); c.open(); } }\n"
         ),
-    }, "App.run"), "open")
-    assert _facts(stub) == {"receiver_type_hint": "Conn"}
+    }
+    stub = _one(_edges(tmp_path / "a", files, "App.run"), "open")
+    assert _facts(stub) == {}
+    assert (stub.meta or {})["receiver_origin"] == {
+        "kind": "call", "callee": "make", "argument_count": 0,
+        "receiver_type_hint": "Factory", "call_construct": "method",
+    }
+    data = _map(tmp_path / "b", files)
+    assert _resolved(data, "App.run", "open") == [("com.example.logging.Conn.open", "receiver_type")]
 
 
 # -------------------------------------------------------------- constructions

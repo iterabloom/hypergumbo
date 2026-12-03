@@ -924,11 +924,11 @@ class _ParsedFile:
 
     Type inference sources for variable method call resolution (e.g., stub.method()):
     1. Direct constructor calls: stub = new Client() → var_types['stub'] = 'Client'
-    2. Return types, read through ``method_return_type_registry``:
-       stub = factory.createClient() where createClient returns Client →
-       var_types['stub'] = 'Client'; a library value comes back QUALIFIED
-       (``java.io.FileWriter``) because the registry qualified it through the
-       DECLARING file's imports (WI-gajuh)
+    2. LIBRARY return types, read through ``method_return_type_registry``:
+       w = F.makeWriter() where makeWriter returns FileWriter →
+       var_types['w'] = 'java.io.FileWriter', QUALIFIED through the
+       DECLARING file's imports (WI-gajuh). A repository return type is not
+       read here: the receiver states where it came from (``receiver_origin``)
     3. Parameter type annotations: void process(Client client) → var_types['client'] = 'Client'
     4. Field declarations: private Repository repo → var_types['repo'] = 'Repository'
     5. DECLARED local types (INV-vugon): ``OutputStream o = <anything>``,
@@ -3049,8 +3049,12 @@ def _extract_edges(
     - ``method_return_type_registry`` (WI-gajuh): ``<Owner>.<method>`` -> the
       returned type, consulted for an assigned call (``var w = F.make()``) and
       for a chained receiver (``s.getOutputStream().write(b)``). Library rows
-      (WI-lalot) and in-repo rows share the dict; a value is either a
-      qualified path or the bare name of a project class.
+      (WI-lalot) and the repository methods declared to return a library
+      type share the dict; a value is a qualified path, never a repository
+      type (that is the shared pass's to read, ``receiver_origin``).
+    - ``receiver_origin``: where a receiver none of the above types came
+      from (a call, a ``var`` local bound to one, a literal), for the shared
+      pass (``_receiver_origin``).
 
     ``project_class_names`` is the set of simple names of every project class
     (nested ones included); it is derived from ``class_symbols`` when absent.
@@ -3281,12 +3285,11 @@ def _extract_edges(
     def _peek_return_type_owner(type_name: str, method_name: str) -> Symbol | None:
         """The method ``<type_name>.<method_name>`` as the run-wide name table
         holds it, read ONLY for its return type: the cascade below types
-        ``Client c = f.createClient(); c.send();`` from it. It binds no call.
-        The table is keyed by the package-less name, so the method may be a
-        namesake's: the return type of a callee the linker (not the analyzer)
-        resolves is a stated gap of ADR-0064, and this name-keyed cascade
-        stands in for it. ``None`` when the file imports a different class of
-        that name (INV-finak)."""
+        ``var w = f.makeWriter(); w.write()`` from it when that type is a
+        LIBRARY type (the registry holds no other). It binds no call. The
+        table is keyed by the package-less name, so the method may be a
+        namesake's. ``None`` when the file imports a different class of that
+        name (INV-finak)."""
         lookup_result = resolver.lookup(f"{type_name}.{method_name}", caller_path=_caller_path)
         if lookup_result.symbol is None or _is_import_class_mismatch(
             type_name, lookup_result.symbol, imports,
@@ -3569,8 +3572,8 @@ def _extract_edges(
         #
         # The resolver is asked ``<Type>.<method>`` only to read
         # a RETURN TYPE (``resolved_sym``), for the cascade below
-        # that types ``Client c = f.createClient(); c.send();``.
-        # It binds nothing.
+        # that types ``var w = f.makeWriter(); w.write()`` with a
+        # library type. It binds nothing.
         elif (
             receiver_name and receiver_name in var_types
             and not stdio_receiver
@@ -4072,8 +4075,8 @@ def _extract_edges(
                     _bind(_node_text(name_node, source), declared, local=False)
 
         # A DECLARED local type is a receiver-typing source (INV-vugon). The
-        # INITIALIZER alone (``new T()``, or a resolved in-repo method's
-        # return type) often types nothing, so ``OutputStream o =
+        # INITIALIZER alone (``new T()``, or a library return type) often
+        # types nothing, so ``OutputStream o =
         # sock.getOutputStream(); o.write(b)`` is typed from the declaration
         # one token to the left. The declaration is bound first (pre-order),
         # so a constructor initializer visited afterwards still narrows it to
@@ -4179,8 +4182,9 @@ def _extract_edges(
                 # type -- parsing the signature here would read the same
                 # fact through the caller's imports, the wrong file's
                 # answer for a library type -- so a method the registry
-                # does not know (``Object``, or a type its own file gives
-                # no path for) binds nothing.
+                # does not know (``Object``, a type its own file gives no
+                # path for, a repository type) binds nothing; the local
+                # then keeps the origin ``_bind_var_origin`` recorded.
                 if facts.resolved_sym and facts.resolved_sym.kind == "method":
                     ret_name = method_return_type_registry.get(facts.resolved_sym.name)
                     if ret_name:
@@ -4783,8 +4787,11 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         cls_sym.meta["fields"] = dict(fields_dict)
 
     # The method return-type registry is the ONE interface Pass 2 reads a
-    # return type through (WI-gajuh), so ``var w = F.makeWriter(); w.write()``
-    # types ``w`` across files even when the type is a library class.
+    # LIBRARY return type through (WI-gajuh), so ``var w = F.makeWriter();
+    # w.write()`` types ``w`` across files, and the stub's module slot names
+    # ``java.io.FileWriter`` for the I/O-boundary catalogue, which the shared
+    # pass (it binds repository methods only) cannot restore. A repository
+    # return type is the shared pass's to read (``receiver_origin``).
     #
     # THE CONTRACT, which the library-signature loader below feeds with
     # the same shape: key ``<Owner>.<method>`` -- a project class bare, the
@@ -4792,8 +4799,8 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     # qualified path (``java.net.Socket.getOutputStream``). Value: the
     # returned type's name, QUALIFIED through the DECLARING file's imports
     # (``java.io.FileWriter``) so the caller's imports are never consulted for
-    # another file's answer, or the bare name of a project class. A return
-    # type the declaring file gives no path for is not registered. A type
+    # another file's answer. A return type the declaring file gives no path
+    # for is not registered, nor is a repository type. A type
     # parameter is not told apart: ``<T> T get()`` in a file with a wildcard
     # import registers ``T`` as a member of that package.
     project_class_names = frozenset(k.rsplit(".", 1)[-1] for k in class_symbols)
@@ -4801,7 +4808,21 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         str(pf.path): (pf.imports or {}, pf.wildcard_imports or [])
         for pf in parsed_files
     }
+    # Every repository type by its qualified path (``q.Outer.Inner``).
+    project_type_paths = frozenset(
+        sym.qualified_name for sym in all_symbols
+        if sym.kind in _JAVA_TYPE_SYMBOL_KINDS and sym.qualified_name
+    )
     method_return_type_registry: dict[str, str] = {}
+    # Each key's answers, one per declaration of a reference return type:
+    # the library type's path, or ``None`` for one the registry does not
+    # hold (a repository type, a type its file gives no path for). The key
+    # is the package-less name, blind to arity: a row is written only where
+    # every declaration of the name gives one and the same library type, so
+    # ``ScanParams match(String)`` beside ``String match()`` types no
+    # ``match(..)`` call as a ``String``, and two namesake classes that
+    # disagree type neither.
+    answers: dict[str, set[str | None]] = {}
     for sym in all_symbols:
         if sym.kind != "method" or not sym.meta:
             continue
@@ -4816,16 +4837,27 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
         ):
             continue
         ret_text = without_type_arguments(str(ret))
-        if ret_text not in class_symbols and ret_text not in project_class_names:
-            declaring_imports, declaring_wildcards = file_scope.get(sym.path, ({}, []))
-            qualified = _qualify_receiver_type(
-                ret_text, declaring_imports, declaring_wildcards, class_symbols,
-                project_class_names,
-            )
-            if qualified is None:
-                continue
-            ret_text = qualified
-        method_return_type_registry.setdefault(sym.name, ret_text)
+        # A REPOSITORY type is not registered (ADR-0064 step 1): a receiver
+        # that is such a call's result states where it came from
+        # (``receiver_origin``), and the shared pass resolves the producing
+        # call and reads this return type from the callee's own place, where
+        # a run-wide row keyed by the package-less method name could answer
+        # for a namesake. Written bare (``Client``), the declaring file gives
+        # it no path (``_qualify_receiver_type`` leaves a project class
+        # alone); written nested or qualified (``Outer.Inner``, ``p.Client``),
+        # its path is a repository type's.
+        declaring_imports, declaring_wildcards = file_scope.get(sym.path, ({}, []))
+        qualified = _qualify_receiver_type(
+            ret_text, declaring_imports, declaring_wildcards, class_symbols,
+            project_class_names,
+        )
+        answers.setdefault(sym.name, set()).add(
+            None if qualified in project_type_paths else qualified,
+        )
+    for key, given in answers.items():
+        (only,) = given if len(given) == 1 else (None,)
+        if only is not None:
+            method_return_type_registry[key] = only
 
     # The library rows (WI-lalot). They ship ALREADY fully qualified and so
     # deliberately bypass the `_qualify_receiver_type` step above, which resolves

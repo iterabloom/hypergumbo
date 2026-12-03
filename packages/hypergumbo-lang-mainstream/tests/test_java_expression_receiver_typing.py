@@ -272,7 +272,16 @@ public class A<Files> {
     def test_an_in_repo_producer_wins_over_the_library_row(
         self, tmp_path: Path,
     ) -> None:
-        """A project ``Files`` is described by its own source, not by java.yaml."""
+        """A project ``Files`` is described by its own source, not by
+        java.yaml: neither write is typed ``java.io.OutputStream``. Its
+        ``newOutputStream`` returns the project's ``Sink``, which the shared
+        pass reads (the analyzer reads no repository return type), so the
+        whole pipeline binds both writes (inline, and through a ``var``) to
+        ``Sink.write``."""
+        import json
+
+        from hypergumbo_core.cli import run_behavior_map
+
         (tmp_path / "Files.java").write_text("""
 public class Files {
     public static Sink newOutputStream(String p) { return new Sink(); }
@@ -280,12 +289,15 @@ public class Files {
 """)
         (tmp_path / "Sink.java").write_text("""
 public class Sink {
+    public void write(byte[] b) {}
 }
 """)
         (tmp_path / "A.java").write_text("""
 public class A {
     void w(String p, byte[] b) throws Exception {
         Files.newOutputStream(p).write(b);
+    }
+    void v(String p, byte[] b) throws Exception {
         var o = Files.newOutputStream(p);
         o.write(b);
     }
@@ -295,7 +307,21 @@ public class A {
         assert len(writes) == 2, [e.dst for e in writes]
         for edge in writes:
             assert "java.io.OutputStream" not in edge.dst, edge.dst
-            assert (edge.meta or {}).get("receiver_type_hint") == "Sink", edge.meta
+            assert (edge.meta or {}).get("receiver_origin", {}).get("callee") == (
+                "newOutputStream"
+            ), edge.meta
+        out = tmp_path.parent / f"{tmp_path.name}.map.json"
+        run_behavior_map(repo_root=tmp_path, out_path=out, include_sketch_precomputed=False)
+        data = json.loads(out.read_text())
+        names = {n["id"]: n["name"] for n in data["nodes"]}
+        bound = sorted(
+            names.get(e["src"])
+            for e in data["edges"]
+            if e["type"] == "calls" and e.get("is_resolved")
+            and names.get(e["dst"]) == "Sink.write"
+            and (e.get("meta") or {}).get("resolved_by") == "receiver_type"
+        )
+        assert bound == ["A.v", "A.w"], bound
 
     def test_a_declared_type_still_beats_the_inference(self, tmp_path: Path) -> None:
         (tmp_path / "A.java").write_text("""

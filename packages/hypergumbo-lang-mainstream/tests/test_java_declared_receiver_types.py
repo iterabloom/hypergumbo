@@ -29,6 +29,7 @@ contract, the dst spelling is not.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from hypergumbo_core.ir import Edge
@@ -774,38 +775,122 @@ public class M3 {
         edge = _unresolved(analyze_java(tmp_path).edges, "write")
         assert edge.dst == "java:java.io.FileWriter:0-0:write:unresolved", edge.dst
 
-    def test_in_repo_return_type_still_hands_the_project_class_to_the_linker(
+    def test_an_in_repo_return_type_is_left_to_the_shared_pass(
         self, tmp_path: Path,
     ) -> None:
-        """An in-repo return type keeps chaining to the project class.
+        """A REPOSITORY return type is not read by the analyzer: the stub of
+        ``send`` says where its receiver came from (``F.makeClient()``), the
+        module slot stays empty (a project class is not a module), and the
+        whole pipeline binds ``Client.send`` through the shared pass
+        (``receiver_type``). The control in this class's other tests: a
+        LIBRARY return type (``F.makeWriter()``) is still read here, into the
+        module slot."""
+        from hypergumbo_core.cli import run_behavior_map
 
-        The analyzer does not emit the resolved edge itself — Site-2
-        resolution belongs to the ``inherited_calls`` linker (WI-puvil) — it
-        stashes the inferred type as ``receiver_type_hint`` and leaves the
-        module slot alone (a project class is not a module). Pinned so the registry
-        consumer cannot start writing a bare project name into the slot.
-        """
-        (tmp_path / "F.java").write_text("""
+        files = {
+            "p/F.java": "package p;\npublic class F {\n    static Client makeClient() { return new Client(); }\n}\n",
+            "p/Client.java": "package p;\npublic class Client {\n    void send() {}\n}\n",
+            "p/M4.java": (
+                "package p;\npublic class M4 {\n    void go() {\n"
+                "        var c = F.makeClient();\n        c.send();\n    }\n}\n"
+            ),
+        }
+        for rel, text in files.items():
+            (tmp_path / "repo" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "repo" / rel).write_text(text)
+        edge = _unresolved(analyze_java(tmp_path / "repo").edges, "send")
+        assert "receiver_type_hint" not in (edge.meta or {})
+        assert (edge.meta or {}).get("receiver_origin") == {
+            "kind": "call", "callee": "makeClient", "argument_count": 0,
+            "qualifier": "F", "call_construct": "method",
+        }
+        assert edge.dst == "java:external:0-0:send:unresolved", edge.dst
+        out = tmp_path / "map.json"
+        run_behavior_map(repo_root=tmp_path / "repo", out_path=out,
+                         include_sketch_precomputed=False)
+        data = json.loads(out.read_text())
+        names = {n["id"]: n["name"] for n in data["nodes"]}
+        bound = [
+            ((e.get("meta") or {}).get("resolved_by"), names.get(e["dst"]))
+            for e in data["edges"]
+            if e["type"] == "calls" and e.get("is_resolved")
+            and names.get(e["src"]) == "M4.go"
+        ]
+        assert ("receiver_type", "Client.send") in bound, bound
+
+    def test_a_repository_type_written_qualified_or_nested_is_not_read(
+        self, tmp_path: Path,
+    ) -> None:
+        """A repository type is one however it is written: package-qualified
+        (``p.Client``) or nested on an imported outer (``Outer.Inner``, the
+        outer imported by ``import q.Outer``), neither of which reads as a
+        project class by its bare name. Neither types the receiver here, and
+        neither puts a module in the slot; the stub states where it came
+        from. The control: ``java.io.FileWriter`` written qualified is a
+        library type, read into the slot."""
+        (tmp_path / "p").mkdir()
+        (tmp_path / "q").mkdir()
+        (tmp_path / "p" / "Client.java").write_text("package p;\npublic class Client { void send() {} }\n")
+        (tmp_path / "q" / "Outer.java").write_text(
+            "package q;\npublic class Outer { public static class Inner { void ping() {} } }\n"
+        )
+        (tmp_path / "p" / "F.java").write_text("""package p;
+import q.Outer;
 public class F {
-    static Client makeClient() { return new Client(); }
+    static p.Client makeClient() { return null; }
+    static Outer.Inner makeInner() { return null; }
+    static java.io.FileWriter makeWriter() { return null; }
 }
 """)
-        (tmp_path / "Client.java").write_text("""
-public class Client {
-    void send() {}
-}
-""")
-        (tmp_path / "M4.java").write_text("""
-public class M4 {
-    void go() {
-        var c = F.makeClient();
-        c.send();
+        (tmp_path / "p" / "M.java").write_text("""package p;
+public class M {
+    void go() throws Exception {
+        F.makeClient().send();
+        F.makeInner().ping();
+        F.makeWriter().write("x");
     }
 }
 """)
-        edge = _unresolved(analyze_java(tmp_path).edges, "send")
-        assert (edge.meta or {}).get("receiver_type_hint") == "Client"
-        assert edge.dst == "java:external:0-0:send:unresolved", edge.dst
+        edges = analyze_java(tmp_path).edges
+        for method in ("send", "ping"):
+            edge = _unresolved(edges, method)
+            assert "receiver_type_hint" not in (edge.meta or {}), (method, edge.meta)
+            assert edge.dst == f"java:external:0-0:{method}:unresolved", edge.dst
+            assert "receiver_origin" in (edge.meta or {})
+        written = _unresolved(edges, "write")
+        assert written.dst == "java:java.io.FileWriter:0-0:write:unresolved", written.dst
+
+    def test_a_name_whose_overloads_return_different_types_registers_nothing(
+        self, tmp_path: Path,
+    ) -> None:
+        """The registry is keyed by name, not by arity: where one overload
+        returns the repository's own type (``ScanParams match(String)``) and
+        another a library type (``String match()``), no row types
+        ``new ScanParams().match("*").count(10)`` as a ``String``. The
+        control: two overloads that agree (``FileWriter``) type the chain."""
+        (tmp_path / "ScanParams.java").write_text("""
+import java.io.FileWriter;
+public class ScanParams {
+    public ScanParams match(String p) { return this; }
+    public String match() { return ""; }
+    public ScanParams count(int n) { return this; }
+    public FileWriter out() { return null; }
+    public FileWriter out(int n) { return null; }
+}
+""")
+        (tmp_path / "U.java").write_text("""
+public class U {
+    void go() throws Exception {
+        new ScanParams().match("*").count(10);
+        new ScanParams().out(1).write("x");
+    }
+}
+""")
+        edges = analyze_java(tmp_path).edges
+        counted = _unresolved(edges, "count")
+        assert "receiver_type_hint" not in (counted.meta or {}), counted.meta
+        assert counted.dst == "java:external:0-0:count:unresolved", counted.dst
+        assert _unresolved(edges, "write").dst == "java:java.io.FileWriter:0-0:write:unresolved"
 
     def test_a_chain_on_a_bare_or_static_in_repo_call_is_typed(
         self, tmp_path: Path,
