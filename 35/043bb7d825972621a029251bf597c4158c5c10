@@ -1,0 +1,7 @@
+Original commit body from 351f5ef24aff006f08a41f073a183c43ef7859ae:
+
+Adds eight hosts to ALLOWED_WEBSITES.md so a Maven or Gradle build can run under scip-java (the Java / Kotlin / Scala type-checker backend's feasibility run on jedis and okhttp): cdn.azul.com (a JDK tarball), repo1.maven.org, repo.maven.apache.org, services.gradle.org, downloads.gradle.org, plugins.gradle.org, plugins-artifacts.gradle.org, dl.google.com. Each has its rationale and the scope limit beside it in the file.
+
+Not added, on purpose: GitHub's release-asset hosts, ghcr.io, the sbt and Scala repositories, JitPack. The host names were written from memory and from scip-java's getting-started page; a build redirected to an unlisted host stops there and the host goes back to the owner.
+
+Governance file. Owner instruction, 2026-12-03, in session: check whether the allowlist permits the feasibility run, and if it does not, make it so.
