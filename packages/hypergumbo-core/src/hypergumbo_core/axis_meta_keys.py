@@ -1568,6 +1568,31 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "receiver_origin= argument, which refuses a value "
                     "receiver_origin.well_formed does not read."
                 )),
+    MetaKeySpec("arguments", AXIS_EDGE_META,
+                "On an unresolved call edge whose argument count is known: "
+                "what the call's own code states about each argument, one "
+                "entry per argument in the order written "
+                "(``hypergumbo_core.arguments``): ``label`` (the name the "
+                "call gives it), and at most one of ``type`` (as written in "
+                "the caller's language: a literal's type, a typed parameter, "
+                "local or field, a construction, a cast), ``shape`` "
+                "(``lambda`` or ``null``) and ``origin`` (a call's result, "
+                "the nested value ``receiver_origin`` holds); ``{}`` states "
+                "nothing. Its length is ``argument_count``. The shared call "
+                "resolution drops an overload only on a definite mismatch "
+                "and keeps a tie unresolved (``argument_fit``, "
+                "``overload_arity.best_by_arguments``; ADR-0064 step 1). PER "
+                "CALL SITE: sites of one stub that state different lists "
+                "leave ``arguments_values`` and no key.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: analyze.base.make_unresolved_edge, from its "
+                    "arguments= argument, which refuses a list "
+                    "arguments.well_formed does not read or whose length is "
+                    "not argument_count."
+                )),
     MetaKeySpec("receiver_builtin_value", AXIS_EDGE_META,
                 "On an unresolved method-call edge whose receiver has no "
                 "inferred type: ``True`` when every value the receiver can "
