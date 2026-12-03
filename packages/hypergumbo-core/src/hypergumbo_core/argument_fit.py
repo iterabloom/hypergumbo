@@ -16,7 +16,11 @@ THE VERDICTS.
   declaration (each resolved from its own place: the argument's from the
   caller's file, the parameter's from the callee's), or the same builtin
   name of the language; type arguments and a nullable mark are removed
-  first.
+  first. A lambda against a parameter written as a function type is
+  ``EXACT`` too: a lambda's own type is one, so among ``(String, () ->
+  List<T>)`` and ``(String, List<T>)`` the call ``check("x") { .. }`` takes
+  the first, and among ``(Interceptor)`` and ``((Chain) -> Response)`` a
+  lambda takes the function type, not the SAM conversion.
 * ``FITS``: the language converts the one to the other with no cast:
   a widening or a boxing its table states, a top type (``Object``, ``Any``,
   ``object``), a repository type to one of its ancestors.
@@ -41,6 +45,9 @@ THE VERDICTS.
       (``Action<A, B>`` against ``Action<A, B, C>`` or ``Func<A, B>``): no
       conversion exists between two delegate types; a lambda stating its
       parameter count (``arity``) against such a delegate of another count.
+  (g) in a language that writes function types (the table's flag; Kotlin
+      ``(A) -> B``), a function type against a builtin or an array, either
+      way round.
 
   In a language with user-defined implicit conversions (C# ``implicit
   operator``; the table's flag) (b), (c) and (d) answer ``UNKNOWN``.
@@ -157,6 +164,9 @@ class LanguageTypes:
     #: argument count adds to give its parameter count (C# ``Action<A, B>``
     #: takes 2, ``Func<A, B>`` 1: its last argument is the result); rule (f).
     delegates: Mapping[str, int] = field(default_factory=dict)
+    #: The language writes function types with an arrow (Kotlin ``(A) -> B``):
+    #: :func:`_function_type`.
+    function_types: bool = False
 
 
 def _all(*names: str) -> frozenset[str]:
@@ -247,6 +257,7 @@ TABLES: Final[dict[str, LanguageTypes]] = {
                  ("Byte", "Short", "Int", "Long", "Float", "Double", "Char",
                   "Boolean", "String", "Any", "Array")},
         variadic_takes_array=False,
+        function_types=True,
     ),
     "csharp": LanguageTypes(
         builtins=frozenset(_CSHARP_ALIASES.values()) - {"object"},
@@ -276,6 +287,7 @@ _ARRAY = "array"
 _BUILTIN = "builtin"
 _TOP = "top"
 _REPOSITORY = "repository"
+_FUNCTION = "function"
 _UNKNOWN = "unknown"
 
 
@@ -303,6 +315,34 @@ def _head(written: str) -> str:
     return written.split("<", 1)[0].strip()
 
 
+def _group_end(text: str) -> int:
+    """Where the ``(`` that opens ``text`` is closed."""
+    depth = 0
+    for index, ch in enumerate(text):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0:
+            return index
+    return -1  # pragma: no cover - a written type's parentheses balance
+
+
+def _function_type(text: str) -> bool:
+    """Is ``text`` a function type as Kotlin writes it: an arrow outside
+    every bracket (``(A) -> B``, ``suspend () -> T``, ``T.() -> R``), the
+    whole type perhaps in parentheses (``((A) -> B)``)? An arrow inside type
+    arguments (``List<() -> Unit>``) is the element's."""
+    while text.startswith("(") and _group_end(text) == len(text) - 1:
+        text = text[1:-1].strip()
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]" and not (ch == ">" and text[i - 1:i] == "-"):
+            depth -= 1
+        elif ch == "-" and text[i + 1:i + 2] == ">" and depth == 0:
+            return True
+    return False
+
+
 def _classify(
     written: str,
     table: Optional[LanguageTypes],
@@ -314,6 +354,8 @@ def _classify(
     from the side's own place; ``meant``, when given, is that answer
     already."""
     text, nullable = _without_nullable(written)
+    if table is not None and table.function_types and _function_type(text):
+        return _Type(_FUNCTION, nullable=nullable)
     if table is not None and text.endswith("[]"):
         return _Type(_ARRAY, text[:-2].strip(), nullable=nullable)
     head = _head(text)
@@ -373,6 +415,10 @@ def _judge(
         return EXACT if argument.kind == _TOP and argument.name == parameter.name else FITS
     if argument.kind == _TOP:
         return UNKNOWN
+    if _FUNCTION in (argument.kind, parameter.kind):
+        # A function type is no builtin and no array; whether a class or
+        # another function type is one is not known here.
+        return MISMATCH if {argument.kind, parameter.kind} & {_BUILTIN, _ARRAY} else UNKNOWN
     if argument.kind == _BUILTIN and parameter.kind == _BUILTIN:
         if argument.name == parameter.name:
             return EXACT
@@ -454,6 +500,8 @@ def fits(
             and not parameter.nullable else UNKNOWN
         )
     if shape == "lambda":
+        if parameter.kind == _FUNCTION:
+            return EXACT  # a lambda's own type is a function type
         if parameter.kind in (_BUILTIN, _ARRAY):
             return MISMATCH
         if parameter.kind == _REPOSITORY and parameter.meant.one and world.is_class(
