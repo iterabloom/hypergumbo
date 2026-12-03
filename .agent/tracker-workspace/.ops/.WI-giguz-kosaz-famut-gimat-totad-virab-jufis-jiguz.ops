@@ -1,0 +1,21 @@
+- op: create  # 79a2
+  at: '2026-12-03T19:35:40Z'  # 79a2
+  by: agent  # 79a2
+  actor: jgstern_agent  # 79a2
+  clock: 1  # 79a2
+  nonce: 79a2  # 79a2
+  data:  # 79a2
+    kind: work_item  # 79a2
+    title: "Java: method references bind the last overload; 'import static a.B.*' is recorded as a class import; constructions draw no constructor edge"  # 79a2
+    status: todo_hard  # 79a2
+    priority: 3  # 79a2
+    parent:  # 79a2
+    tags:  # 79a2
+    - analysis_quality  # 79a2
+    - shared_call_resolution  # 79a2
+    isbefore: []  # 79a2
+    duplicate_of: []  # 79a2
+    not_duplicate_of: []  # 79a2
+    pr_ref:  # 79a2
+    description: "STATEMENT: a Java call that names a method without calling it, and a static import, are read as the language reads them. OBSERVED: (1) this::m and Type::m method references still bind the LAST declared overload of m (the tie rule covers calls with a stated argument count; a reference has none). (2) java.py _extract_static_imports records 'import static a.B.*' as {\"B\": \"a\"} (java.py:1141 at the time). (3) An inherited member that shadows an outer field or a static import is not detected when an argument's type is stated (not measured). (4) Java constructions draw no constructor edge, so nothing reads the arguments new T(..) states. (5) _type_parameters costs one extra tree walk per file (about 1.5 s on jedis; a jedis survey is about 14% slower with argument facts: analyzer 34.7 s -> 39.9 s, inherited-calls linker 3.6 s -> 7.1 s). Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/ (RESULTS_core.md, RESULTS_java.md, RESULTS_kotlin.md, RESULTS_csharp.md with file:line and samples; the blind judges' items, verdicts and key); maps ~/hg_wt_scratch/args/tip/*.tip.json against ~/hg_wt_scratch/origins/jedis.tip3.json, okhttp.tip3.json and ~/hg_wt_scratch/args/base/polly.base.json. Found while building overload choice by argument type (PR #2541, ADR-0064 step 1)."  # 79a2
+    fields: {}  # 79a2
