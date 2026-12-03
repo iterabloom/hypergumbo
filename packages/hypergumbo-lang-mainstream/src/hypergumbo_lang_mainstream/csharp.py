@@ -3680,11 +3680,6 @@ def _extract_edges_from_file(
                 # collapsed pick.
                 ctor_key = f"{type_name}.{type_name}"
                 ctor = local_symbols.get(ctor_key) or global_symbols.get(ctor_key)
-                # The file's table first, else the run-wide one (last writer).
-                _by = (
-                    resolved_by.SAME_FILE if ctor_key in local_symbols
-                    else resolved_by.NAME
-                )
                 overloads = global_ctors.get(ctor_key)
                 # The constructors of the type of the arity written
                 # (``new Policy<int>()`` builds ``Policy<TResult>``, never
@@ -3693,10 +3688,19 @@ def _extract_edges_from_file(
                 arity = _constructed_arity(node)
                 of_arity = [c for c in overloads or ()
                             if ctor_arities.get(c.id, arity) == arity]
+                of_the_arity_alone = False
                 if of_arity and overloads and len(of_arity) < len(overloads):
                     overloads = of_arity
                     if len(of_arity) == 1:
-                        ctor, _by = of_arity[0], resolved_by.NAME
+                        ctor, of_the_arity_alone = of_arity[0], True
+                # The file's table first, else the run-wide one (last writer);
+                # a constructor taken from the run's list for its arity is
+                # the run-wide name's, whichever file declares it.
+                _by = (
+                    resolved_by.SAME_FILE
+                    if ctor_key in local_symbols and not of_the_arity_alone
+                    else resolved_by.NAME
+                )
                 tied: list[Symbol] = []
                 if overloads and len(overloads) > 1:
                     arg_list = find_child_by_type(node, "argument_list")
