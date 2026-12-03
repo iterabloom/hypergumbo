@@ -3057,7 +3057,7 @@ class _ArgumentReader(NamedTuple):
     this: Optional[str]
 
 
-def _named_value(name: str, reader: _ArgumentReader) -> dict[str, str]:
+def _named_value(name: str, reader: _ArgumentReader) -> dict[str, Any]:
     """A name as an argument: a variable's type, a method group's shape."""
     typed = reader.variable(name)
     if typed is None:
@@ -3067,7 +3067,7 @@ def _named_value(name: str, reader: _ArgumentReader) -> dict[str, str]:
 
 def _argument_value(
     node: "tree_sitter.Node", source: bytes, reader: _ArgumentReader,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """What an argument's expression states (``argument_entry``'s ``type_``
     or ``shape``): see :func:`_argument_entries`. ``{}`` for anything else."""
     kind = node.type
