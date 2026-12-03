@@ -99,11 +99,31 @@ def tied_callables(
     tied among (:func:`of_one_callable`), over every call site the stub
     stands for: ``candidates_values`` where its sites differ, else
     ``candidates``. Empty when no list is a tie of one callable."""
-    meta = meta or {}
-    sites = meta.get(CANDIDATES_KEY + "_values")
-    lists = sites if isinstance(sites, list) else [meta.get(CANDIDATES_KEY)]
     return {
-        name for ids in lists
+        name for ids in _site_lists(meta)
         if (name := _one_callable(ids, qualified_name_of)) is not None
     }
+
+
+def every_site_tied(
+    meta: Mapping[str, object] | None, qualified_name_of: Callable[[str], str | None],
+) -> bool:
+    """Is EVERY call site a stub stands for left tied among the overloads of
+    one callable (:func:`of_one_callable`)? Then the repository answers each
+    of its calls, and a reader that reports calls which may leave the
+    repository has none here (``io_boundary``'s ``external_potential``).
+    One site that states no such tie (``null`` among ``candidates_values``)
+    may still leave: no."""
+    return all(
+        _one_callable(ids, qualified_name_of) is not None for ids in _site_lists(meta)
+    )
+
+
+def _site_lists(meta: Mapping[str, object] | None) -> list[object]:
+    """A stub's candidate list per call site it stands for:
+    ``candidates_values`` where its sites differ, else its one
+    ``candidates`` (``None`` when it states none)."""
+    meta = meta or {}
+    sites = meta.get(CANDIDATES_KEY + "_values")
+    return sites if isinstance(sites, list) and sites else [meta.get(CANDIDATES_KEY)]
 

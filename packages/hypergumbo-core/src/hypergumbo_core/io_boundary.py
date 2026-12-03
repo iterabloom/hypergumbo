@@ -177,6 +177,7 @@ import yaml
 
 from . import kept_work
 from .axis_meta_keys import write_meta_key
+from .candidates import every_site_tied
 from .construction import construction_calls
 from .edge_types import is_grpc_rpc_implementation
 from .io_primitive_kinds import (
@@ -4336,6 +4337,14 @@ def _compute_external_potential(
     - The composed primitive name (``module.name`` from the dst ID) MUST
       NOT be in the catalog's ``stdlib_other`` set — those are stdlib
       symbols we know are not IO, so they aren't catalog gaps.
+    - The edge MUST NOT be a call its analyzer left tied among the overloads
+      of ONE callable of the repository (``candidates.every_site_tied``: a
+      ``candidates`` list of one qualified name, at EVERY call site the stub
+      stands for). Such a stub says each call runs one of those
+      declarations, so it is no call into a module that was not analysed. A
+      list of declarations of different owners says only that the owner was
+      not known, and a stub one of whose sites states no tie may still
+      leave: both are still reported.
 
     Annotation:
     - When the source language's catalog is ``status: in_progress``,
@@ -4356,6 +4365,10 @@ def _compute_external_potential(
             continue
         dst_meta = dst_node.get("meta") or {}
         if not dst_meta.get("external_boundary"):
+            continue
+        if meta and every_site_tied(
+            meta, lambda i: (nodes_by_id.get(i) or {}).get("qualified_name"),
+        ):
             continue
 
         src_parts = edge.src.split(":")

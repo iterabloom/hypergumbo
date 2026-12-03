@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_core.analyze.base import make_unresolved_edge
-from hypergumbo_core.candidates import of_one_callable, tied_callables
+from hypergumbo_core.candidates import every_site_tied, of_one_callable, tied_callables
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
@@ -83,6 +83,20 @@ class TestTiedCallables:
         assert tied_callables({"candidates_values": [["a", "c"], None]}, _NAMES.get) == set()
         assert tied_callables({}, _NAMES.get) == set()
         assert tied_callables(None, _NAMES.get) == set()
+
+
+class TestEverySiteTied:
+    def test_the_one_list_and_every_sites_list(self) -> None:
+        assert every_site_tied({"candidates": ["a", "b"]}, _NAMES.get)
+        assert every_site_tied({"candidates_values": [["a", "b"], ["b", "a"]]}, _NAMES.get)
+
+    def test_control_a_site_with_no_tie_or_no_list_at_all(self) -> None:
+        assert not every_site_tied({"candidates_values": [["a", "b"], None]}, _NAMES.get)
+        assert not every_site_tied({"candidates_values": [["a", "b"], ["a", "c"]]}, _NAMES.get)
+        assert not every_site_tied({"candidates": ["a", "c"]}, _NAMES.get)
+        assert not every_site_tied({}, _NAMES.get)
+        assert not every_site_tied(None, _NAMES.get)
+        assert not every_site_tied({"candidates_values": []}, _NAMES.get)
 
 
 class TestTheRecoveryLinkerLeavesATieAlone:
