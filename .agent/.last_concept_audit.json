@@ -1,6 +1,6 @@
 {
-  "last_audit_sha": "05b2501ae99b8da95a665b2e22708fd3a69bb77d",
-  "last_audit_iso_date": "2026-11-24T21:40:54.140138-05:00",
-  "suspect_domain": "call-target-resolution",
-  "audits_run": 23
+  "last_audit_sha": "1b3fb58ed71f5291209554d00277f6c6b6ea4ba1",
+  "last_audit_iso_date": "2026-12-03T01:58:18.469420-05:00",
+  "suspect_domain": "receiver-facts",
+  "audits_run": 24
 }
