@@ -80,7 +80,9 @@ from typing import TYPE_CHECKING
 from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
 from ..arguments import stated as stated_arguments
-from ..overload_arity import best_by_arguments, best_by_arity
+from ..overload_arity import (
+    best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
+)
 from ..type_visibility import without_type_arguments
 from .method_call_recovery import parse_unresolved_name, short_name
 from .registry import (
@@ -183,9 +185,16 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
             candidates = [c for c in candidates if c in admitted]
             if not candidates:
                 continue
-        # Of several still, the ones the call's stated arguments leave
-        # (``overload_arity.best_by_arguments``; the receiver is not among
-        # the arguments).
+        # Of several still, the ones of the type arguments the call writes
+        # (``overload_arity.by_type_arguments``), then the ones its stated
+        # arguments leave (``overload_arity.best_by_arguments``; the
+        # receiver is not among the arguments).
+        if len(set(candidates)) > 1:
+            of_arity = {s.id for s in by_type_arguments(
+                [symbol_by_id[sym_id] for sym_id in dict.fromkeys(candidates)],
+                written_type_arguments(edge.meta),
+            )}
+            candidates = [c for c in candidates if c in of_arity]
         arguments = stated_arguments(edge.meta)
         if arguments is not None and len(set(candidates)) > 1:
             if argument_types is None:
