@@ -147,3 +147,34 @@ def test_a_constructor_tie_is_handed_over_with_its_candidates(tmp_path: Path) ->
     meta = stub.meta or {}
     assert stub.line == 9 and meta["arguments"] == [{"type": "object"}]
     assert sorted(lines[c] for c in meta["candidates"]) == [2, 3]
+
+
+def test_a_construction_takes_the_constructor_of_the_type_of_its_arity(tmp_path: Path) -> None:
+    """``Box(int)`` and ``Box<T>(int)`` share the name ``Box.Box``; the type
+    arguments ``new`` writes say which type it builds."""
+    (tmp_path / "Box.cs").write_text(
+        "namespace N {\n"
+        "class Box { Box(int a) {} }\n"                 # 2
+        "class Box<T> { Box(int a) {} }\n"              # 3
+        "class Pair<A, B> { Pair(int a) {} }\n"         # 4
+        "class Pair<A> { Pair(int a) {} }\n"            # 5
+        "class App { void Run() {\n"
+        "  new Box(1);\n"                               # 7
+        "  new Box<string>(2);\n"                       # 8
+        "  new N.Box<int>(3);\n"                        # 9
+        "  new Pair<int, int>(4);\n"                    # 10
+        "  new Pair<int, int, int>(5);\n"               # 11
+        "} }\n"
+        "}\n"
+    )
+    result = analyze_csharp(tmp_path)
+    lines = {s.id: s.span.start_line for s in result.symbols if s.span}
+    bound = {e.line: lines[e.dst] for e in result.edges
+             if e.edge_type == "instantiates" and e.is_resolved}
+    # ``new N.Box<int>(3)`` names its type through the namespace: a stub the
+    # linkers bind, as before.
+    assert bound == {7: 2, 8: 3, 10: 4}
+    # Control: an arity no type of the name takes keeps both, a tie.
+    (stub,) = [e for e in result.edges if e.edge_type == "instantiates"
+               and not e.is_resolved and (e.meta or {}).get("candidates")]
+    assert stub.line == 11 and sorted(lines[c] for c in (stub.meta or {})["candidates"]) == [4, 5]
