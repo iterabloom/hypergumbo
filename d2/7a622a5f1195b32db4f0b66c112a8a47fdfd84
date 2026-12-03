@@ -1,0 +1,3 @@
+Original commit body from 3294c58849b625c2a37c09e3baf70665563b41e7:
+
+Audit-findings 0031 (what a call stub says about its receiver: nine keys, three questions; the origin has five partial homes; nine pair verdicts and three silent defects, the largest being that a stub standing for several call sites states one site's receiver_type_hint, qualifier, enclosing_class and argument_count). ADR-0064 gains a section recording the owner's 2026-12-02 ruling on step 1 after the rollout: receiver_origin and a per-argument list as call facts, return_type as written, a tie left after count and types is unresolved with its candidates kept, one candidates key; the pull-request order; what is not ruled. No code changes.
