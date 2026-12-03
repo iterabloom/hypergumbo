@@ -485,8 +485,10 @@ def test_the_cycle_log_collector_does_not_hold_the_smart_test_lock(tmp_path) -> 
         '> "$TOOLS_ROOT/scripts/cycle-log"',
         'chmod +x "$TOOLS_ROOT/scripts/cycle-log"'])
     assert "|run-record|" in call
+    # The shell creates the file before ``echo`` writes to it: wait for the
+    # line, not for the file.
     deadline = time.monotonic() + 10
-    while not seen.exists() and time.monotonic() < deadline:
+    while not (seen.exists() and seen.read_text().strip()) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert seen.read_text().strip() == "closed"
 
