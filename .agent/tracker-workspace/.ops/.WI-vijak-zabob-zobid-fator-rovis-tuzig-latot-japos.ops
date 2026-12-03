@@ -1,0 +1,19 @@
+- op: create  # 718c
+  at: '2026-12-03T10:11:22Z'  # 718c
+  by: agent  # 718c
+  actor: jgstern_agent  # 718c
+  clock: 1  # 718c
+  nonce: 718c  # 718c
+  data:  # 718c
+    kind: work_item  # 718c
+    title: "A node's meta.concepts list changes order from one survey of the same tree to the next (nest: up to 25 nodes)"  # 718c
+    status: todo_hard  # 718c
+    priority: 3  # 718c
+    parent:  # 718c
+    tags: []  # 718c
+    isbefore: []  # 718c
+    duplicate_of: []  # 718c
+    not_duplicate_of: []  # 718c
+    pr_ref:  # 718c
+    description: "WHAT\nA node's meta.concepts list holds the same entries in a different ORDER from one survey of the same tree to the next. The entries from different framework pattern files change places.\n\nMEASURED (2026-12-03, three surveys of ~/whole_bunch_of_repos/nest at the same commit, same code apart from call-edge meta: ~/hg_wt_scratch/rfacts/nest.before.json, nest.probe.json, nest.after.json): 25 nodes whose concepts list differs in order across the three maps; the members are the same in every map. Between the first two maps and an earlier third one, 2 nodes differed (two benchmarks handlers, fastify before express in one and after it in the other). Example: RecipesResolver (integration/graphql-code-first/src/recipes/recipes.resolver.ts) reads [nestjs interceptor, graphql graphql_resolver] in two maps and [graphql graphql_resolver, nestjs interceptor] in the third. CatsController: graphql auth last-but-one in two maps, first in the third.\n\nWHY IT MATTERS\nTwo surveys of one tree are not byte-identical, and a map diff reports node records that did not change. okhttp, jedis and ripgrep showed no such node in the same three-way comparison (they match fewer framework pattern files).\n\nNOT CHECKED\nThe cause (the order in which pattern files or their matches are visited; a set iterated without sorting is the usual shape). Whether --reproducible sorts the list. Whether any reader takes the first concept as the node's main one.\n\nREPRO\nhypergumbo survey ~/whole_bunch_of_repos/nest --no-sketch-fan-out --no-handler-slices --out a.json, twice with separate XDG_CACHE_HOME, then compare each node's meta.concepts as an ordered list."  # 718c
+    fields: {}  # 718c
