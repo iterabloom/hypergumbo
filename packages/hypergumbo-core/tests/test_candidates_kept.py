@@ -203,3 +203,88 @@ class TestPerCallSite:
         assert differing[0].meta[f"{CANDIDATES_KEY}_values"] == [
             ["id:a", "id:b"], ["id:a", "id:c"],
         ]
+
+
+def _cpp(sid: str, name: str, kind: str, qualified: str, lines: tuple[int, int],
+         params: list[str] | None = None) -> Symbol:
+    from hypergumbo_core.overload_arity import parameter_entry
+
+    return Symbol(
+        id=sid, name=name, kind=kind, language="cpp", path="/k.cpp",
+        qualified_name=qualified,
+        span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+        meta=None if params is None else {"parameters": [parameter_entry(p) for p in params]},
+    )
+
+
+class TestAStatedTieIsNotPickedAgain:
+    """An analyzer that left a call tied among the overloads of ONE callable
+    (C++'s own-class members) states them on the stub. A linker that finds
+    the same overloads is then left with the same tie, in a language whose
+    overloads it otherwise picks among by position (ADR-0064 ruling 4): the
+    walk and the declared-name step refuse and report, instead of drawing
+    the pick."""
+
+    KWS = _cpp("cpp:Kws", "Kws", "class", "Kws", (1, 20))
+    RUN_A = _cpp("cpp:Kws.run1", "Kws::run", "method", "Kws::run", (3, 4), ["x"])
+    RUN_B = _cpp("cpp:Kws.run2", "Kws::run", "method", "Kws::run", (5, 6), ["y"])
+    GO = _cpp("cpp:Kws.go", "Kws::go", "method", "Kws::go", (7, 9), [])
+
+    def _site1(self, candidates: list[str] | None, count: int | None = 1) -> tuple[Edge, LinkerResult]:
+        stub = make_unresolved_edge(
+            "cpp", self.GO.id, "run", 8, "test-pass", "test-run",
+            enclosing_class="Kws", argument_count=count, candidates=candidates,
+        )
+        return stub, link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[self.KWS, self.RUN_A, self.RUN_B, self.GO],
+            edges=[stub], import_scopes={"/k.cpp": ImportScope()},
+        ))
+
+    def test_the_walk_refuses_the_stated_tie(self) -> None:
+        stub, result = self._site1([self.RUN_A.id, self.RUN_B.id])
+        assert result.edges == []
+        assert result.refused == [(stub.id, [self.RUN_A.id, self.RUN_B.id])]
+
+    def test_without_a_stated_tie_the_walk_picks_as_before(self) -> None:
+        """Control: C++ does not judge overloads, so with nothing stated the
+        walk keeps the one the index lists last."""
+        _stub_edge, result = self._site1(None)
+        assert [e.dst for e in result.edges] == [self.RUN_B.id]
+        assert result.refused == []
+
+    def test_a_stated_list_of_two_owners_is_no_tie_of_one_callable(self) -> None:
+        """Control: candidates of different qualified names say which owner
+        is meant was unknown; the walk, which knows the owner, binds."""
+        other = _cpp("cpp:Other.run", "Other::run", "method", "Other::run", (30, 31), ["x"])
+        stub = make_unresolved_edge(
+            "cpp", self.GO.id, "run", 8, "test-pass", "test-run",
+            enclosing_class="Kws", argument_count=1, candidates=[self.RUN_A.id, other.id],
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[self.KWS, self.RUN_A, self.RUN_B, self.GO, other],
+            edges=[stub], import_scopes={"/k.cpp": ImportScope()},
+        ))
+        assert [e.dst for e in result.edges] == [self.RUN_B.id]
+
+    def test_the_declared_name_step_refuses_the_stated_tie(self) -> None:
+        f1 = _cpp("cpp:f1", "f", "function", "ns::f", (1, 2), ["x"])
+        f2 = _cpp("cpp:f2", "f", "function", "ns::f", (3, 4), ["y"])
+        use = _cpp("cpp:use", "use", "function", "ns::use", (5, 6), [])
+
+        def link(candidates: list[str] | None) -> tuple[Edge, LinkerResult]:
+            stub = make_unresolved_edge(
+                "cpp", use.id, "f", 5, "test-pass", "test-run",
+                argument_count=1, candidates=candidates,
+            )
+            return stub, link_inherited_calls(LinkerContext(
+                repo_root=Path("/"), symbols=[f1, f2, use], edges=[stub],
+                import_scopes={"/k.cpp": ImportScope()},
+            ))
+
+        stub, result = link([f1.id, f2.id])
+        assert result.edges == []
+        assert result.refused == [(stub.id, [f1.id, f2.id])]
+        # Control: nothing stated, the first by position is bound.
+        _stub_edge, result = link(None)
+        assert [e.dst for e in result.edges] == [f1.id]

@@ -159,10 +159,8 @@ helpers ``production_callables``, ``_bfs_reachable`` and
 ``_REACHABILITY_EDGE_TYPES`` edges plus five walk-only hops (class to
 initializer for each constructed class, container to the code anchored
 on it, ``anchor_execution_edges``, holder to a callable it holds as a
-value, ``value_reference_hops``, caller to every candidate of an
-ambiguous overload record, ``overload_candidate_hops``, and caller to every
-overload of one callable an unresolved call tied among,
-``tied_overload_hops``), from the ``--seeds`` set (plus ``view_func``
+value, ``value_reference_hops``, and caller to every overload of one
+callable an unresolved call tied among, ``tied_overload_hops``), from the ``--seeds`` set (plus ``view_func``
 dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
@@ -9384,33 +9382,6 @@ def value_reference_hops(
     ]
 
 
-def overload_candidate_hops(edges: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    """Walk-only ``(caller, candidate)`` pairs: every definition an ambiguous
-    overload record admitted (WI-rosog).
-
-    A call whose argument count several same-named definitions take is
-    recorded as ONE edge, to a pick no declared fact chose, with
-    ``resolution_quality='ambiguous'``, and its candidates in
-    ``meta["overload_candidates"]`` (``<key>_values`` when collapsed call
-    sites disagree). The call runs one of them and which is not known, so a
-    walk that asks what MAY run reaches each from the caller; read as the
-    edge alone, a candidate the call really runs would read dead because the
-    pick was another. Like the other hops these pairs join only the walk's own
-    graph: no emitted edge changes.
-    """
-    hops: list[tuple[str, str]] = []
-    for edge in edges:
-        meta = edge.get("meta") or {}
-        sites = meta.get("overload_candidates_values")
-        lists = sites if isinstance(sites, list) else [meta.get("overload_candidates")]
-        hops.extend(
-            (edge["src"], candidate)
-            for candidates in lists if candidates
-            for candidate in candidates
-        )
-    return hops
-
-
 def tied_overload_hops(
     nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
 ) -> list[tuple[str, str]]:
@@ -9422,9 +9393,9 @@ def tied_overload_hops(
     ``meta["candidates"]`` (``<key>_values`` per call site when collapsed
     sites disagree; :mod:`hypergumbo_core.candidates`). Where every
     candidate of a list is a declaration of ONE qualified name (overloads
-    of one callable, the owner known), the call runs one of them: the same
-    evidence as an ambiguous overload record (:func:`overload_candidate_hops`),
-    and a walk that asks what MAY run reaches each. A list of declarations
+    of one callable, the owner known), the call runs one of them, and a
+    walk that asks what MAY run reaches each: read as no call, the one the
+    call really runs would read dead. A list of declarations
     of different qualified names (two packages that each supply a name) is
     not a reach: which owner is meant is what was not known. Derived from
     the candidates' nodes; a cut list (``candidates_cut``) reaches the ones
@@ -9918,8 +9889,8 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     ``view_func`` framework-dispatch handlers (WI-vuton) seed every mode. Uses
     BFS over call/dispatches_to/wraps edges, from a reached holder onto a
     callable it holds as a value (``value_reference_hops``), and from a
-    caller onto every candidate of an ambiguous overload record
-    (``overload_candidate_hops``); unvisited
+    caller onto every overload of one callable a call was left tied among
+    (``tied_overload_hops``); unvisited
     production callables are flagged, ranked by cross-language-hit/shape/FFI signal then LOC. Under the
     default ``production`` view the summary discloses two cohorts the headline
     folds away: ``entrypoint_only_dead`` (the strict entrypoint-only view) and
@@ -10088,10 +10059,6 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # or object-literal entry, a callback) is not dead, walk-only as well.
     for _holder, _value in value_reference_hops(nodes, edges):
         call_graph.setdefault(_holder, []).append(_value)
-    # And a call recorded as an ambiguous overload choice runs one of its
-    # candidates, not only the edge's pick (WI-rosog), walk-only as well.
-    for _caller, _candidate in overload_candidate_hops(edges):
-        call_graph.setdefault(_caller, []).append(_candidate)
     # And a call left tied among the overloads of one callable runs one of
     # them (ADR-0064 ruling 4), walk-only as well.
     for _caller, _candidate in tied_overload_hops(nodes, edges):

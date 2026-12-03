@@ -333,7 +333,7 @@ void run() {
 def test_an_unknown_signature_is_not_an_if_alternative(tmp_path: Path) -> None:
     """A candidate that records no parameters (unknown arity) is admitted
     beside a same-named overload, and the two are NOT taken for ``#if``
-    alternatives of one function: the choice stays ambiguous. Every cpp
+    alternatives of one function: the call stays a tie. Every cpp
     callable writes ``meta["parameters"]`` (pure virtuals too, WI-tusad), so
     the unknown one is built by hand."""
     from hypergumbo_core.ir import Span, Symbol
@@ -349,7 +349,7 @@ def test_an_unknown_signature_is_not_an_if_alternative(tmp_path: Path) -> None:
     typed = {"parameters": [{"name": "x", "type": "double", "default": False}]}
     assert not _alternatives_of_one_function((sym(3, None), sym(4, typed)))
     assert _alternatives_of_one_function((sym(3, typed), sym(4, typed)))
-    # a pure virtual beside a same-arity overload of another type: ambiguous
+    # a pure virtual beside a same-arity overload of another type: a tie
     (tmp_path / "a.hpp").write_text("""\
 class Base {
  public:
@@ -361,8 +361,12 @@ class Base {
 };
 """)
     (tmp_path / "main.cpp").write_text("int main() { return 0; }\n")
-    calls = _calls_at(analyze_cpp(tmp_path), 6)
-    assert len(calls) == 1 and calls[0][2] == "ambiguous", calls
+    result = analyze_cpp(tmp_path)
+    assert _calls_at(result, 6) == []
+    by_id = {s.id: s for s in result.symbols}
+    assert sorted(
+        by_id[c].span.start_line for c in _stub_at(result, 6).meta["candidates"]
+    ) == [3, 4]
 
 
 def test_an_ambiguous_choice_through_the_resolver_says_so(tmp_path: Path) -> None:

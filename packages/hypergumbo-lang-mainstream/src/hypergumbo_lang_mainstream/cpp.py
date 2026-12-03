@@ -204,19 +204,20 @@ Call-edge details:
   function, that this file defines) is chosen among those definitions by
   the call's argument count (``choose``, over ``choose_overload``); every
   other call carries ``argument_count`` and the linkers choose. Several that
-  can take the call is an ambiguous record
-  (``meta.resolution_quality="ambiguous"`` with ``overload_candidates``,
-  confidence scaled by ``1/sqrt(N)``), except ``#if`` alternatives with one
-  signature; when none can, a single definition is still bound, and of
-  several none is. The overload set includes member templates and constructors,
-  which are members of their class (WI-rugin), so ``Init()`` in a constructor
-  binds the zero-parameter ``Init``, not ``template <class M> Init(M*)``
-  (WI-jidot). Among candidates the count cannot separate, exactly one
-  non-template beside function templates is the pick, after C++'s own
-  tie-breaker for an equally good non-template and template
-  (``_prefer_non_template``); the record stays ambiguous, because argument
-  types are not read and a ``Manager*`` argument makes only the template
-  viable. A ``new`` is an ``instantiates`` stub with its argument count
+  can take the call are a tie (ADR-0064 ruling 4), except ``#if``
+  alternatives with one signature: the call is the unresolved stub any
+  other call of that shape is (its argument count, ``enclosing_class``,
+  ``call_construct``) and lists them in ``meta["candidates"]``; a linker
+  that finds the same overloads keeps the tie (``inherited_calls``). When
+  none can, a single definition is still bound, and of several none is.
+  The overload set includes member templates and constructors, which are
+  members of their class (WI-rugin), so ``Init()`` in a constructor binds
+  the zero-parameter ``Init``, not ``template <class M> Init(M*)``
+  (WI-jidot). A non-template beside a function template that both take the
+  count is a tie too: C++ prefers the non-template only when the two are
+  equally good for the arguments, which their types decide, and they are
+  not read (a ``Manager*`` argument makes only the template viable).
+  A ``new`` is an ``instantiates`` stub with its argument count
   (``new T`` and ``new T[n]`` pass none, ``new T{a, b}`` two), chosen
   among the constructors as any construction is.
   A call on an explicit receiver other than ``this`` is not
@@ -272,7 +273,7 @@ from hypergumbo_core.ir import (
     AnalysisRun, Edge, NodeId, Span, Symbol, UsageContext, make_pass_id,
 )
 from hypergumbo_core.overload_arity import (
-    PARAMETERS_KEY, OverloadChoice, choose_overload, declared_arity,
+    PARAMETERS_KEY, choose_overload, declared_arity,
     declared_arity_stable_id, nested_member_qualified_name,
     nested_qualified_name, node_declared_arity_stable_id,
 )
@@ -1072,50 +1073,6 @@ def _alternatives_of_one_function(candidates: tuple[Symbol, ...]) -> bool:
             return False  # an unknown signature is not known to be identical
         shapes.add((c.path, tuple(e.get("type") for e in entries)))
     return len(shapes) == 1
-
-
-def _cpp_is_function_template(node: "tree_sitter.Node") -> bool:
-    """Whether a ``function_definition`` defines a function TEMPLATE.
-
-    Each ``template <..>`` directly above the definition introduces template
-    parameters; those a templated class in the declarator's qualifier
-    accounts for (``template <class T> void A<T>::h()``: one, for ``A<T>``)
-    belong to the class, and a member of a class template is an ordinary
-    function. One more than the qualifier spends makes the definition a
-    template (``template <class T> template <class U> void A<T>::k(U)``,
-    ``template <class U> void f(U)``, the explicit specialisation
-    ``template <> void f<int>(int)``)."""
-    introduced = 0
-    parent = node.parent
-    while parent is not None and parent.type == "template_declaration":
-        introduced += 1
-        parent = parent.parent
-    if introduced == 0:
-        return False
-    name = c_family_declarator(node).name
-    spent = sum(
-        1 for n in iter_tree(name) if n.type == "template_type"
-    ) if name is not None and name.type == "qualified_identifier" else 0
-    return introduced > spent
-
-
-def _prefer_non_template(
-    choice: OverloadChoice, template_ids: "frozenset[str] | set[str]",
-) -> OverloadChoice:
-    """C++ [over.match.best]: of a non-template and a function template
-    specialisation equally good for a call, the non-template is chosen.
-    Types unread, the analyzer cannot know the two are equally good (a
-    ``Manager*`` argument makes only the template viable), so the rule only
-    names the PICK: exactly one non-template among several admitted
-    candidates, some of them templates, is the edge's target, and the record
-    stays ambiguous with every admitted candidate, its confidence unchanged.
-    Two or more non-templates: the choice is returned unchanged."""
-    if not choice.ambiguous:
-        return choice
-    plain = [c for c in choice.admitted if c.id not in template_ids]
-    if len(plain) == 1 and len(plain) < len(choice.admitted):
-        return OverloadChoice(plain[0], choice.confidence, True, choice.admitted)
-    return choice
 
 
 def _record_cpp_prototype(
@@ -2746,7 +2703,6 @@ def _extract_edges_from_tree(
     include_closure: IncludeClosure | None = None,
     run_namespaces: "frozenset[str] | set[str]" = frozenset(),
     table_symbols: list[Symbol] | None = None,
-    template_ids: "frozenset[str] | set[str]" = frozenset(),
     constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None,
 ) -> list[Edge]:
     """Extract include, call, and instantiation edges from a parsed tree.
@@ -2769,9 +2725,6 @@ def _extract_edges_from_tree(
         include_closure: The run's include graph
             (``CppAnalyzer._include_closure``). Without one the file's own
             directory stands in for the repository.
-        template_ids: The ids of the run's function templates
-            (``CppAnalyzer._template_ids``), for the non-template tie-breaker
-            (``_prefer_non_template``).
         constructed_parts: What each class's constructors construct, by
             the class's qualified name (``CppAnalyzer._constructed_parts``):
             a constructor, or a class that declares none, reports the
@@ -2832,32 +2785,33 @@ def _extract_edges_from_tree(
 
     def choose(
         group: list[Symbol], call: "tree_sitter.Node", caller: Symbol,
-    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+    ) -> Optional[tuple[Optional[Symbol], tuple[Symbol, ...]]]:
         """One of ``group`` (definitions of one declared name in this file)
-        by the call's argument count. Several the count cannot separate: the
-        pick is the first by position and the choice is returned for the
-        edge's ambiguity record (WI-hilum); none that takes the count: one
-        definition stands, several are not chosen among."""
-        choice = choose_overload([group], _cpp_call_arity(call))
+        by the call's argument count, as ``(symbol, ())``. Several the count
+        cannot separate are a tie, ``(None, admitted)`` (ADR-0064 ruling 4),
+        except ``#if`` alternatives of one function (WI-hilum), of which the
+        first is the one; none that takes the count: one definition stands,
+        several are not chosen among (``None``)."""
+        arity = _cpp_call_arity(call)
+        choice = choose_overload([group], arity)
         if choice.ambiguous and any(c.id == caller.id for c in choice.admitted):
             # ADR-0064's rule for a call of its own name (``best_by_arity``'s
             # ``caller_id``): among definitions that take the call, the one it
             # is written in is left out when another remains; an overload
-            # calling its name delegates to a sibling. Without it the pick
-            # could be the caller, a self-loop the map drops with the record.
+            # calling its name delegates to a sibling, and is never among a
+            # tie's candidates.
             choice = choose_overload(
-                [[c for c in choice.admitted if c.id != caller.id]], _cpp_call_arity(call),
+                [[c for c in choice.admitted if c.id != caller.id]], arity,
             )
-        choice = _prefer_non_template(choice, template_ids)
         if choice.symbol is None:
-            return (group[0], None) if len(group) == 1 else None
-        if choice.ambiguous and _alternatives_of_one_function(choice.admitted):
-            return choice.symbol, None
-        return choice.symbol, choice if choice.ambiguous else None
+            return (group[0], ()) if len(group) == 1 else None
+        if choice.ambiguous and not _alternatives_of_one_function(choice.admitted):
+            return None, choice.admitted
+        return choice.symbol, ()
 
     def own_member(
         caller: Symbol, call: "tree_sitter.Node", short: str,
-    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+    ) -> Optional[tuple[Optional[Symbol], tuple[Symbol, ...]]]:
         """The member ``short`` of the caller's own class that THIS file
         defines (``choose``). C++ looks a bare name up in the class of the
         member function it is written in before any namespace
@@ -2873,7 +2827,7 @@ def _extract_edges_from_tree(
 
     def own_internal(
         caller: Symbol, call: "tree_sitter.Node", short: str,
-    ) -> Optional[tuple[Symbol, Optional[OverloadChoice]]]:
+    ) -> Optional[tuple[Optional[Symbol], tuple[Symbol, ...]]]:
         """The function ``short`` of internal linkage (a ``static`` or an
         unnamed namespace's, ``_cpp_unit``) that THIS file defines in a
         namespace around the caller. Only this file sees it, and C++ forbids
@@ -3150,28 +3104,28 @@ def _extract_edges_from_tree(
             caller, node, short,
         )
         if found is not None:
-            callee, choice = found
-            edges.append(Edge.create(
-                src=caller.id,
-                dst=callee.id,
-                edge_type="calls",
-                line=node.start_point[0] + 1,
-                evidence_type="ast_call",
-                resolution_score=choice.confidence if choice is not None else 1.0,
-                origin=PASS_ID,
-                origin_run_id=run.execution_id,
-                meta={
+            callee, tied = found
+            if callee is None:
+                # A tie the count leaves (ADR-0064 ruling 4): the call is
+                # unresolved and keeps what it was left among.
+                stub(
+                    caller, node, short, short, method=receiver is not None,
+                    enclosing_class=owner, candidates=[c.id for c in tied],
+                )
+            else:
+                edges.append(Edge.create(
+                    src=caller.id,
+                    dst=callee.id,
+                    edge_type="calls",
+                    line=node.start_point[0] + 1,
+                    evidence_type="ast_call",
+                    resolution_score=1.0,
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
                     # ``this->f()`` is written on a receiver; ``f()`` is not.
-                    "call_construct": "method" if receiver is not None else "function",
-                    **({
-                        "resolution_quality": "ambiguous",
-                        # Every definition the record admitted: a walk
-                        # asking what may run reaches each (WI-rosog).
-                        "overload_candidates": [c.id for c in choice.admitted],
-                    } if choice is not None else {}),
-                },
-                resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
-            ))
+                    meta={"call_construct": "method" if receiver is not None else "function"},
+                    resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
+                ))
         elif receiver is not None:
             stub(caller, node, short, short, method=True, enclosing_class=owner)
         else:
@@ -3865,8 +3819,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: Every file's import table (``_cpp_import_scope``), live only inside
     #: ``analyze()``, handed over in ``AnalysisResult.import_scopes``.
     _import_scopes: Optional[dict[str, ImportScope]] = None
-    #: The run's function templates by symbol id (``_prefer_non_template``).
-    _template_ids: Optional[set[str]] = None
     #: What each class's constructors construct (``_cpp_constructed_parts``),
     #: by the class's qualified name; None where two definitions of one name
     #: disagree. Live only inside ``analyze()``.
@@ -3889,7 +3841,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
         """Run the base two-pass analysis with fresh overload indexes."""
         self._prototypes = {}
         self._import_scopes = {}
-        self._template_ids = set()
         self._constructed_parts = {}
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
@@ -3902,7 +3853,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
         finally:
             self._prototypes = None
             self._import_scopes = None
-            self._template_ids = None
             self._constructed_parts = None
             self._namespaces = None
             self._include_closure = None
@@ -3940,12 +3890,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
         )
         if self._namespaces is not None:
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
-        if self._template_ids is not None:
-            self._template_ids.update(
-                sid for sid, node in analysis.node_for_symbol.items()
-                if node.type == "function_definition"
-                and _cpp_is_function_template(node)
-            )
         if self._constructed_parts is not None:
             _record_constructed_parts(analysis, source, self._constructed_parts)
         return analysis
@@ -4006,7 +3950,6 @@ class CppAnalyzer(TreeSitterAnalyzer):
             field_type_registry=getattr(self, "_field_type_registry", None),
             file_symbols=self.file_symbols(local_symbols),
             import_scopes=self._import_scopes,
-            template_ids=self._template_ids or frozenset(),
             constructed_parts=self._constructed_parts or {},
             run_namespaces=self._namespaces or frozenset(),
             include_closure=self._include_closure,

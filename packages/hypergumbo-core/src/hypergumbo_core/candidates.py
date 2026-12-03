@@ -36,8 +36,10 @@ every site agrees.
 A REACH ONLY FOR ONE CALLABLE'S OVERLOADS. A list whose candidates are all
 declarations of one qualified name is a call left tied among the overloads
 of one callable, the owner known (ADR-0064 ruling 4): the call runs one of
-them, the same evidence as C++'s ``overload_candidates`` on a resolved
-pick, and ``dead-code-maybe`` reaches each (``cli.tied_overload_hops``).
+them, and ``dead-code-maybe`` reaches each (``cli.tied_overload_hops``).
+A linker that finds the same overloads keeps the tie in any language
+(``inherited_calls``), rather than pick among them as it would for a stub
+that states none.
 A list of same-named declarations of DIFFERENT qualified names is not a
 reach: which owner is meant is what was not known, and reading it as reach
 would bring back the binds by name that the rule above removed.
@@ -71,8 +73,9 @@ def of_one_callable(ids: object, qualified_name_of: Callable[[str], str | None])
     the overloads of one callable, its owner known (ADR-0064 ruling 4)?
 
     Such a list says the call runs one of them. A reader that asks what MAY
-    run reaches each (``cli.tied_overload_hops``), and a linker that guesses
-    an owner for an untyped receiver has nothing to add
+    run reaches each (``cli.tied_overload_hops``), a linker that walks to the
+    same overloads keeps the tie (``inherited_calls``), and a linker that
+    guesses an owner for an untyped receiver has nothing to add
     (``method_call_recovery``). A list of declarations of different
     qualified names (two packages that each supply a name) is the weaker
     statement of the module docstring: which owner is meant was not known.

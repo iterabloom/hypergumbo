@@ -161,8 +161,8 @@ def _relativize_ir_paths(
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only
     ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string, one-level dict-of-str and
-    flat list-of-str ``meta`` values are relativized (the list for an ambiguous overload
-    record's ``overload_candidates``, WI-rosog); **nested list and nested-dict meta shapes
+    flat list-of-str ``meta`` values are relativized (the list for a refused tie's
+    ``candidates``); **nested list and nested-dict meta shapes
     are intentionally out of scope** because no current producer mints a repo-root-absolute
     path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
     already-relative ``edge.src`` slots — see ``_relativize_meta``).
@@ -176,7 +176,7 @@ def _relativize_ir_paths(
         meta key): an id/path-embedding meta value MUST be a top-level ``str``
         (``handler_ref``, ``enclosing_class_id``, ``receiver_type_id``), a
         one-level ``{key: id_str}`` ``dict`` (``field_type_ids``) or a flat
-        ``[id_str, ..]`` ``list`` (``overload_candidates``, WI-rosog). Those
+        ``[id_str, ..]`` ``list`` (``candidates``). Those
         three shapes are relativized here; NESTED lists and dicts are deliberately
         NOT (no current producer mints a repo-root-absolute path in them). If you
         add a concrete symbol id to meta in a nested list or a two-level dict,
@@ -198,8 +198,8 @@ def _relativize_ir_paths(
                     if isinstance(v2, str) and prefix in v2:
                         value[k2] = v2.replace(prefix, "")
             elif isinstance(value, list):
-                # A flat list of ids: an ambiguous overload record's
-                # ``overload_candidates`` (WI-rosog).
+                # A flat list of ids: the declarations a refused tie was
+                # among (``candidates``).
                 meta[key] = [
                     v.replace(prefix, "") if isinstance(v, str) else v
                     for v in value

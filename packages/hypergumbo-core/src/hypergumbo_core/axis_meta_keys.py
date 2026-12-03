@@ -1658,22 +1658,6 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "Sole writer: the python analyzer (py.py "
                     "_receiver_value_facts, through _call_stub's meta)."
                 )),
-    MetaKeySpec("overload_candidates", AXIS_EDGE_META,
-                "On a call edge whose overload choice is an ambiguous record "
-                "(``resolution_quality='ambiguous'``): the node ids of every "
-                "definition the call's argument count admitted, sorted by "
-                "position; the edge's ``dst`` is one of them, the record's "
-                "pick, which no declared fact chose. ``dead-code-maybe`` "
-                "reaches every one from the caller "
-                "(``cli.overload_candidate_hops``): the call runs one of them "
-                "and which is not known. PER CALL SITE (WI-rosog).",
-                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
-                write_discipline=DISCIPLINE_SINGLE_WRITER,
-                discipline_note=(
-                    "Sole writer: the C++ analyzer's ambiguous overload "
-                    "record (cpp.report_call)."
-                ),
-                per_call_site=True),
     MetaKeySpec("referring_paths", AXIS_EDGE_META,
                 "The list of source file paths that referred to a deduplicated "
                 "edge — the only list-of-paths meta value, minted at the "
@@ -1724,7 +1708,9 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 discipline_note=(
                     "TWO kinds of writer. An analyzer states the tie its own "
                     "lookup refused (analyze.base.make_unresolved_edge, "
-                    "candidates=). A linker that refuses a choice on the stub "
+                    "candidates=; Luau sets the keys on its own stub; C++ "
+                    "states the definitions of its own file that its "
+                    "argument count leaves, cpp.report_call). A linker that refuses a choice on the stub "
                     "reports it and linkers.registry.stamp_refused REPLACES "
                     "the list: the linker read the analyzer's facts and the "
                     "file's import table, so its set is the narrower one. Of "

@@ -243,8 +243,8 @@ def test_an_own_member_is_bound_among_overloads_keyed_by_the_declared_name(
 def test_own_member_choices_when_the_count_does_not_decide(tmp_path: Path) -> None:
     """One definition no overload count admits stands (a default the analyzer
     did not read); ``#if`` alternatives are one function; two overloads the
-    count cannot separate are an ambiguous record; several none admits are
-    not chosen among."""
+    count cannot separate are a tie, an unresolved stub that keeps both
+    (ADR-0064 ruling 4); several none admits are not chosen among."""
     result = _analyze(tmp_path, {"k.cpp": (
         "struct K {\n"
         "  void one(int a, int b) {}\n"
@@ -265,10 +265,15 @@ def test_own_member_choices_when_the_count_does_not_decide(tmp_path: Path) -> No
         by_id[e.dst].name.split("::")[-1]: (e.meta.get("resolution_quality"), e.confidence < 0.85)
         for e in _edges(result, "K::go") if e.is_resolved
     }
-    assert bound == {"one": (None, False), "alt": (None, False), "amb": ("ambiguous", True)}
-    assert [e.meta["callee_name"] for e in _edges(result, "K::go") if not e.is_resolved] == [
-        "two",
-    ]
+    assert bound == {"one": (None, False), "alt": (None, False)}
+    stubs = {
+        e.meta["callee_name"]: (
+            e.meta["argument_count"], e.meta.get("enclosing_class"),
+            sorted(by_id[c].span.start_line for c in e.meta.get("candidates", [])),
+        )
+        for e in _edges(result, "K::go") if not e.is_resolved
+    }
+    assert stubs == {"amb": (1, "K", [8, 9]), "two": (1, "K", [])}
 
 
 def test_a_typed_receiver_is_reported_with_its_type_as_written(tmp_path: Path) -> None:
