@@ -284,15 +284,19 @@ def test_this_is_the_enclosing_declaration_where_that_is_definite(tmp_path: Path
         "fun Foo.ext() { f(this) }\n"                    # 9
         "object Single { fun s() { f(this) } }\n"        # 10
         "fun top() { f(this) }\n"                        # 11
+        "class Holder { object Nested { fun n() { f(this) } } }\n"   # 12
     )) == {
         3: [{"type": "C"}], 5: [{"type": "C"}],
         # A label may name a lambda: nothing.
         6: [{}],
         # An extension's ``this`` is its receiver.
         9: [{"type": "Foo"}],
-        10: [{"type": "Single"}],
+        # An ``object``'s symbol records no supertypes: nothing.
+        10: [{}],
         # A top-level function has no ``this``.
         11: [{}],
+        # Nor is an ``object``'s ``this`` the class around it.
+        12: [{}],
     }
 
 
@@ -375,6 +379,59 @@ def test_a_cast_states_its_type_and_nullable_marks_are_kept(tmp_path: Path) -> N
 def test_a_std_stream_call_states_its_arguments(tmp_path: Path) -> None:
     edges = _stubs(tmp_path, "fun go() {\n    System.out.println(\"x\")\n}\n")
     assert _arguments(edges, 2, "println") == [{"type": "String"}]
+
+
+def test_a_string_concatenation_is_a_string(tmp_path: Path) -> None:
+    """``"a" + x`` is ``String.plus``, whatever ``x`` is: a ``String``; so
+    is a sum whose left side is one, or a ``String?`` (``String?.plus``).
+    A sum of anything else states nothing."""
+    edges = _stubs(tmp_path, (
+        "fun go(s: String?, n: Int, x: Any) {\n"
+        "    f(\"a\" + x, \"a\" + x + 1, s + n, (\"a\") + x)\n"     # 2
+        "    f(n + 1, x + \"a\", n - 1)\n"                            # 3
+        "}\n"
+    ))
+    assert _arguments(edges, 2, "f") == [{"type": "String"}] * 4
+    assert _arguments(edges, 3, "f") == [{}, {}, {}]
+
+
+def test_an_enum_entry_an_object_and_an_object_literal(tmp_path: Path) -> None:
+    """``Color.RED`` is a ``Color``; ``object : T { }`` with one supertype
+    is a ``T`` (a subclass of it no other type is a supertype of); a
+    reference to an ``object`` states nothing. Controls: a
+    companion's property, a class's name, a value's property, an object
+    literal with two supertypes or none, a property of a call's result, a
+    name a local holds."""
+    edges = _stubs(tmp_path, (
+        "package a.b\n"
+        "enum class Color { RED, GREEN; val shade = 1 }\n"
+        "object Single\n"
+        "class Outer { object Inner; companion object { val C = 1 } }\n"
+        "open class Base\n"
+        "interface Face\n"
+        "fun go(c: Color) {\n"
+        "    f(Color.RED, a.b.Color.GREEN, Single, Outer.Inner, Single())\n"   # 8
+        "    f(object : Base() {}, object : Face {})\n"                      # 9
+        "    f(Color.shade, Outer.C, Outer, c.RED, object : Base(), Face {}, object {}, make().RED)\n"  # 10
+        "    val Single = 1\n"
+        "    f(Single)\n"                                                    # 12
+        "    val Color = Outer()\n"
+        "    f(Color.RED)\n"                                                 # 14
+        "}\n"
+    ))
+    assert _arguments(edges, 8, "f") == [
+        {"type": "Color"}, {"type": "a.b.Color"},
+        # An ``object``'s symbol records no supertypes (no ``base_classes``,
+        # no inheritance edge): stating its type would read as a type with
+        # none, and drop the overload that takes its supertype. ``Single()``
+        # is its ``invoke``.
+        {}, {}, {"origin": {"kind": "call", "callee": "Single", "argument_count": 0}},
+    ]
+    assert _arguments(edges, 9, "f") == [{"type": "Base"}, {"type": "Face"}]
+    assert _arguments(edges, 10, "f") == [{}, {}, {}, {}, {}, {}, {}]
+    assert _arguments(edges, 12, "f") == [{"type": "Int"}]
+    # A local named like the enum: ``Color.RED`` is a property of it.
+    assert _arguments(edges, 14, "f") == [{}]
 
 
 # ---------------------------------------------------------------------------
@@ -499,3 +556,40 @@ def test_the_own_member_tied_on_the_count_is_reported_with_its_arguments(
     )).refused)
     starts = {s.id: s.span.start_line for s in analyzed.symbols if s.name == "D.put"}
     assert sorted(starts[c] for c in refused[stubs[9].id]) == [4, 5]
+
+
+def test_end_to_end_an_object_argument_drops_no_overload(tmp_path: Path) -> None:
+    """``addInterceptor(Brotli)``, ``object Brotli : Compression()``, among
+    ``(Interceptor)`` and ``((Chain) -> Response)``: the object's symbol
+    records no supertypes, so a stated ``Brotli`` would read as a type with
+    none and drop ``(Interceptor)``, the overload the source means. It
+    states nothing, and the call stays tied; an ``Interceptor`` beside it
+    is decided."""
+    (tmp_path / "okhttp3").mkdir()
+    (tmp_path / "okhttp3" / "Client.kt").write_text(
+        "package okhttp3\n\n"
+        "fun interface Interceptor { fun intercept(chain: Chain): Response }\n"
+        "interface Chain\n"
+        "class Response\n"
+        "open class Compression : Interceptor {\n"
+        "    override fun intercept(chain: Chain): Response = Response()\n"
+        "}\n"
+        "object Brotli : Compression()\n"
+        "class Builder {\n"
+        "    fun addInterceptor(interceptor: Interceptor): Builder = this\n"
+        "    fun addInterceptor(block: (chain: Chain) -> Response): Builder = this\n"
+        "}\n"
+    )
+    (tmp_path / "okhttp3" / "Use.kt").write_text(
+        "package okhttp3\n\n"
+        "fun viaObject(b: Builder) {\n"
+        "    b.addInterceptor(Brotli)\n"
+        "}\n"
+        "fun viaType(b: Builder, i: Interceptor) {\n"
+        "    b.addInterceptor(i)\n"
+        "}\n"
+    )
+    result = analyze_and_link(tmp_path)
+    assert _targets(result, "viaObject") == []
+    assert _targets(result, "viaType") == [
+        (7, "Builder.addInterceptor(interceptor: Interceptor): Builder")]

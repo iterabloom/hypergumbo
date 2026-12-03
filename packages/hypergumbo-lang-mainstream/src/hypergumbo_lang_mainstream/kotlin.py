@@ -128,9 +128,11 @@ constructor parameter, a ``catch`` parameter, a lambda parameter given a
 type), with ``!!`` / ``?: return`` dropping the ``?``; a construction of a
 type the repository declares (``Foo()``, ``Outer.Inner()``, ``Box<T>()``);
 a cast (``as T``, ``as? T`` is ``T?``); a bare ``this`` where its type is
-definite (``_kt_this_type``: the class or object, an extension's receiver;
-never in a lambda, an object literal, a companion or an enum constant's
-body); ``shape`` ``null`` or ``lambda`` (a lambda, an anonymous function, a
+definite (``_kt_this_type``: the class, an extension's receiver; never in
+a lambda, an object literal, a companion, an enum constant's body or an
+``object``, whose symbol records no supertypes); an enum entry
+(``Color.RED``, ``_named_value_type``); ``"a" + x`` (``String.plus``); an
+object literal with one supertype, as that supertype; ``shape`` ``null`` or ``lambda`` (a lambda, an anonymous function, a
 callable reference, not ``Foo::class``); otherwise a call's result, or a
 local bound to one, states its ``origin``, built by ``_produced_origin``,
 the builder a receiver's origin uses. A name that a smart cast may retype
@@ -1267,13 +1269,16 @@ _KT_WRITTEN_SCOPES: Final[frozenset[str]] = frozenset({
 
 
 #: A declaration whose ``this`` is the declaration it names
-#: (:func:`_kt_this_type`), and one inside which it is not known: a lambda
+#: (:func:`_kt_this_type`), and one inside which it is not stated: a lambda
 #: may have a receiver, an object literal is anonymous, a companion is a
-#: type of its own and an enum constant's body a subclass.
-_KT_THIS_OWNERS: Final[frozenset[str]] = frozenset({"class_declaration", "object_declaration"})
+#: type of its own, an enum constant's body a subclass; and an ``object``
+#: declaration's symbol records no supertypes (no ``base_classes``, no
+#: inheritance edge), so the overload choice would read it as a type with
+#: none and drop the overload that takes its supertype.
+_KT_THIS_OWNERS: Final[frozenset[str]] = frozenset({"class_declaration"})
 _KT_THIS_UNKNOWN: Final[frozenset[str]] = frozenset({
     "lambda_literal", "annotated_lambda", "anonymous_function", "object_literal",
-    "companion_object", "enum_entry",
+    "companion_object", "enum_entry", "object_declaration",
 })
 
 
@@ -1296,6 +1301,22 @@ def _kt_this_type(this: "tree_sitter.Node", source: bytes) -> str | None:
             return _get_enclosing_class(this, source)
         current = current.parent
     return None
+
+
+def _kt_object_literal_type(literal: "tree_sitter.Node", source: bytes) -> str | None:
+    """The one supertype an object literal declares (``object : T() { }``,
+    ``object : T { }``), as written: the literal is a ``T`` no other type is
+    a supertype of beyond ``T``'s own. Two supertypes, none, or a
+    delegation (``by``) state nothing."""
+    specifiers = find_child_by_type(literal, "delegation_specifiers")
+    if specifiers is None:
+        return None
+    named = [c for c in specifiers.children if c.type == "delegation_specifier"]
+    if len(named) != 1:
+        return None
+    holder = find_child_by_type(named[0], "constructor_invocation") or named[0]
+    written = find_child_by_type(holder, "user_type")
+    return node_text(written, source) if written is not None else None
 
 
 #: The nodes that may change a name's type for what follows them
@@ -3040,10 +3061,33 @@ def _extract_edges_from_file(
         if callee.type not in ("identifier", "navigation_expression"):
             return None
         written = _kt_constructor_type(callee, source)
-        if written is None or written.rpartition(".")[2] not in class_symbols:
+        named = class_symbols.get(written.rpartition(".")[2]) if written is not None else None
+        # ``Single()`` on an ``object`` is its ``invoke``, no construction.
+        if written is None or named is None or named.kind == "object":
             return None
         type_arguments = find_child_by_type(call, "type_arguments")
         return written + (node_text(type_arguments, source) if type_arguments else "")
+
+    def _named_value_type(path_node: "tree_sitter.Node") -> str | None:
+        """The type of a value written as a NAME, not held by a local: an
+        enum entry (``Color.RED``, ``a.b.Color.RED``: an entry symbol, which
+        carries its enum's ``enum`` modifier) is of its enum, as written. A
+        path whose head is a value the walk knows (``c.RED``) is a property
+        of that value, and anything else states nothing: an ``object``
+        (``Single``) too, whose symbol records no supertypes
+        (:data:`_KT_THIS_OWNERS`)."""
+        path = _kt_inline_path(path_node, source)
+        if path is None:
+            return None
+        parts = path.split(".")
+        if len(parts) < 2 or (
+            parts[0] in var_written or parts[0] in var_types or parts[0] in var_origins
+        ):
+            return None
+        entry = global_symbols.get(f"{parts[-2]}.{parts[-1]}")
+        if entry is not None and entry.kind == "field" and "enum" in (entry.modifiers or ()):
+            return ".".join(parts[:-1])
+        return None
 
     def _argument_value(expr: "tree_sitter.Node") -> dict[str, Any] | None:
         """What the caller's code states about the argument ``expr``
@@ -3068,7 +3112,19 @@ def _extract_edges_from_file(
             written = var_written.get(text)
             if written is None:
                 origin = var_origins.get(text)
-                return {"origin": origin} if origin and origin["kind"] == CALL else None
+                if origin is not None and origin["kind"] == CALL:
+                    return {"origin": origin}
+                written = _named_value_type(value)
+        elif kind == "navigation_expression":
+            written = _named_value_type(value)
+        elif kind == "binary_expression" and any(c.type == "+" for c in value.children):
+            # ``String.plus`` / ``String?.plus``: a sum whose left side is a
+            # string is one, whatever is added to it.
+            left = _argument_value(next(c for c in value.children if c.is_named)) or {}
+            if str(left.get("type", "")).rstrip("?").rstrip() == "String":
+                written = "String"
+        elif kind == "object_literal":
+            written = _kt_object_literal_type(value, source)
         elif kind == "this_expression":
             written = _kt_this_type(value, source)
         elif kind == "as_expression":
