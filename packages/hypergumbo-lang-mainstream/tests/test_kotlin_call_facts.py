@@ -62,7 +62,7 @@ def _one(edges: list[Edge], callee: str) -> Edge:
 
 
 _FACTS = ("receiver_type_hint", "qualifier", "enclosing_class", "super_receiver",
-          "call_construct", "stdlib_member_name")
+          "call_construct", "stdlib_member_name", "receiver_origin")
 
 
 def _facts(edge: Edge) -> dict[str, Any]:
@@ -273,7 +273,12 @@ def test_a_name_three_types_declare_is_still_reported(tmp_path: Path) -> None:
     assert _facts(_one(run, "stop")) == {"enclosing_class": "A"}
 
 
-def test_an_untyped_receiver_has_no_fact_and_a_library_name_is_marked(tmp_path: Path) -> None:
+def test_an_untyped_receiver_states_its_origin_and_a_library_name_is_marked(
+    tmp_path: Path,
+) -> None:
+    """``any`` is untyped: its stub says where it came from (the call
+    ``obtain()``), for the shared pass to type; a literal is a value of the
+    language itself."""
     result = _analyze(tmp_path, {"A.kt": (
         "package a\n\n"
         "fun obtain(): Any = 1\n"
@@ -284,9 +289,13 @@ def test_an_untyped_receiver_has_no_fact_and_a_library_name_is_marked(tmp_path: 
         "}\n"
     )})
     go = _calls(result, "go")
-    assert _facts(_one(go, "drain")) == {"call_construct": "method"}
-    assert _facts(_one(go, "let")) == {"call_construct": "method", "stdlib_member_name": True}
-    assert _facts(_one(go, "trim")) == {"call_construct": "method", "stdlib_member_name": True}
+    obtained = {"kind": "call", "callee": "obtain", "argument_count": 0}
+    assert _facts(_one(go, "drain")) == {"call_construct": "method", "receiver_origin": obtained}
+    assert _facts(_one(go, "let")) == {
+        "call_construct": "method", "stdlib_member_name": True, "receiver_origin": obtained}
+    assert _facts(_one(go, "trim")) == {
+        "call_construct": "method", "stdlib_member_name": True,
+        "receiver_origin": {"kind": "builtin_value"}}
     assert _facts(_one(go, "repeat")) == {"stdlib_member_name": True}
     assert _facts(_one(go, "map")) == {
         "receiver_type_hint": "List", "call_construct": "method", "stdlib_member_name": True}
@@ -374,12 +383,16 @@ def test_a_call_drawn_from_the_file_anchor_types_through_the_files_package(
 
 
 def test_a_return_type_no_declaration_answers_types_nothing(tmp_path: Path) -> None:
+    """The analyzer types nothing from a library return type it has no row
+    for; the stub says where the receiver came from."""
     result = _analyze(tmp_path, {"A.kt": (
         "package a\n\n"
         "fun make(): StringBuilder = StringBuilder()\n"
         "fun go() {\n    val s = make()\n    s.flip()\n}\n"
     )})
-    assert _facts(_one(_calls(result, "go"), "flip")) == {"call_construct": "method"}
+    assert _facts(_one(_calls(result, "go"), "flip")) == {
+        "call_construct": "method",
+        "receiver_origin": {"kind": "call", "callee": "make", "argument_count": 0}}
 
 
 # ---------------------------------------------- through the shared pass

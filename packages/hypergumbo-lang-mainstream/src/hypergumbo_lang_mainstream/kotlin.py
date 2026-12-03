@@ -97,6 +97,24 @@ constructor; each row's fully-qualified answer is the owner of the next link,
 and the first link no row answers ends the walk untyped. A local bound to
 such a chain takes the row's answer ahead of the chain-root constructor.
 
+Receiver origins (ADR-0064, "Step 1 after the rollout"). A receiver nothing
+above types states where it came from (``meta["receiver_origin"]``), for the
+shared pass to type it from the declared return type of the call it came
+from (``Symbol.meta["return_type"]``, written from the type node by
+``_kt_declared_return_type``): an inline call (``f().g()``, ``f()?.g()``,
+``f()!!.g()``, ``(f()).g()``, ``f(a) { }.g()``), a local or a property of
+the file bound to one (``val x = f()``, ``f()!!``, ``f() ?: return``; then
+``x.g()``, ``this.x.g()``), or a literal (``builtin_value``). The producing
+call is stated exactly as its own stub states it: both come from one reading
+of the call, ``_call_facts``, which the call arm emits from too. A chain is
+stated link by link, at most ``receiver_origin.DEPTH_CAP`` calls deep; a
+deeper one, and a call on a value nothing traced, states none, since a chain
+cut short would type the wrong call. ``var_origins`` is scoped as
+``var_types`` is, and the map that binds a name hides it in the other. Not
+traced: a cast (``(f() as T).g()``), an elvis with a fallback value, an
+index, a lambda's or a loop's parameter, a property of another value
+(``h.file.m()``, ``f().file.m()``).
+
 Synthetic getters. A property read that is Kotlin's spelling of a Java
 getter (``p.inputStream`` for ``getInputStream()``, ``.isEmpty`` for
 ``isEmpty()``) emits an unresolved ``call_construct: method`` edge to that
@@ -110,7 +128,7 @@ Other receiver shapes. An untyped receiver spelled as a TYPE
 module slot is the owner that ``jvm_implicit_imports.static_owner_module``
 names (the file's import, or java.lang minus ``KOTLIN_SHADOWED_JAVA_LANG``;
 a project type keeps the placeholder). A navigation-chain receiver goes
-through ``_emit_navigation_receiver_call``: ``this.field.m()`` uses the
+through ``_navigation_receiver_facts``: ``this.field.m()`` uses the
 field's type, an inline fully-qualified path under
 ``_KOTLIN_INLINE_QUALIFIED_ROOTS`` names its owner via
 ``inline_qualified_owner``, and a path of names ending in a type names the
@@ -257,7 +275,7 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Final, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Final, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
@@ -305,7 +323,8 @@ from hypergumbo_core.analyze.base import (
     resolving_type_names,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
-from hypergumbo_core.analyze.var_scope import ScopedVarTypes
+from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
+from hypergumbo_core.receiver_origin import DEPTH_CAP, builtin_value_origin, call_origin
 from hypergumbo_lang_mainstream.import_bound_bases import external_base_edge, external_import_fqn
 from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     JAVA_LANG_SYSTEM_FIELDS,
@@ -1419,6 +1438,106 @@ def _kt_constructor_type(callee: "tree_sitter.Node", source: bytes) -> str | Non
             p.isidentifier() for p in parts
         ):
             return text
+    return None
+
+
+class _StubFacts(NamedTuple):
+    """What the stub of one call states (ADR-0064), or the enclosing type's
+    own member the analyzer binds the call to.
+
+    One value for two uses, so that they cannot drift apart: the stub the
+    call arm emits for the call, and the ``receiver_origin`` that a call ON
+    this call's result states, which names the producing call exactly as
+    its own stub does (``_produced_origin``)."""
+
+    name: str
+    module_hint: str = "external"
+    receiver_type_hint: str | None = None
+    qualifier: str | None = None
+    enclosing_class: str | None = None
+    super_receiver: bool = False
+    #: Written on a receiver (``call_construct: method``), not a bare call.
+    on_receiver: bool = True
+    #: Where a receiver nobody typed came from (``receiver_origin``).
+    receiver_origin: dict[str, Any] | None = None
+    #: The enclosing type's own member, bound here by position.
+    own: Symbol | None = None
+    #: A call on ``System.out`` / ``System.err``, the process's own stream.
+    std_stream: bool = False
+
+    def names_its_receiver(self) -> bool:
+        """Whether the stub says anything about what it is called on: a
+        type, an owner, the enclosing type, ``super``, or an origin."""
+        return not self.on_receiver or bool(
+            self.receiver_type_hint or self.qualifier or self.enclosing_class
+            or self.super_receiver or self.receiver_origin
+        )
+
+
+#: The literals a receiver can be: values of the language itself
+#: (``"x".trim()``, ``1.inc()``), stated as ``builtin_value`` origins. The
+#: grammar parses ``true``, ``false`` and ``null`` as identifiers
+#: (:data:`_KT_BUILTIN_VALUE_NAMES`).
+_KT_LITERAL_NODES: Final[frozenset[str]] = frozenset({
+    "string_literal", "multiline_string_literal", "number_literal",
+    "float_literal", "character_literal",
+})
+_KT_BUILTIN_VALUE_NAMES: Final[frozenset[str]] = frozenset({"true", "false", "null"})
+
+#: The right side of an elvis that leaves instead of giving a value
+#: (``f() ?: return``): the expression's value is then the left side's.
+_KT_ELVIS_JUMPS: Final[frozenset[str]] = frozenset({"return_expression", "throw_expression"})
+_KT_ELVIS_JUMP_WORDS: Final[frozenset[str]] = frozenset({"continue", "break"})
+
+
+def _kt_plain_value(expr: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node":
+    """The expression whose value ``expr`` is, past the wrappings that keep
+    it: ``f()!!``, ``(f())`` and ``f() ?: return`` (or ``throw``,
+    ``continue``, ``break``) are each the value of ``f()``. A cast
+    (``f() as T``), an elvis with a fallback value, an index or an operator
+    are values of their own, and are returned as they are."""
+    while True:
+        named = [c for c in expr.children if c.is_named]
+        if expr.type == "unary_expression" and len(named) == 1 and (
+            expr.children[-1].type == "!!"
+        ):
+            expr = named[0]
+        elif expr.type == "parenthesized_expression" and len(named) == 1:
+            expr = named[0]
+        elif expr.type == "binary_expression" and len(named) == 2 and any(
+            c.type == "?:" for c in expr.children
+        ) and (
+            named[1].type in _KT_ELVIS_JUMPS
+            or (named[1].type == "identifier"
+                and node_text(named[1], source) in _KT_ELVIS_JUMP_WORDS)
+        ):
+            expr = named[0]
+        else:
+            return expr
+
+
+def _kt_lambda_wrapped(call: "tree_sitter.Node") -> "tree_sitter.Node":
+    """The call a trailing lambda written after parentheses is an argument
+    of: the grammar hangs ``f(a) { }`` on an OUTER ``call_expression`` whose
+    first child is ``f(a)`` (``_kt_argument_count`` counts the lambda on
+    it). Any other call is itself."""
+    while call.children and call.children[0].type == "call_expression":
+        rest = [c for c in call.children[1:] if not c.is_extra]
+        if not rest or not all(c.type == "annotated_lambda" for c in rest):
+            break
+        call = call.children[0]
+    return call
+
+
+def _kt_initializer(declaration: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The expression after ``=`` in a property or local declaration, or
+    ``None`` (no initializer; a delegate ``by lazy { }``)."""
+    seen_equals = False
+    for child in declaration.children:
+        if child.type == "=":
+            seen_equals = True
+        elif seen_equals and child.is_named and not child.is_extra:
+            return child
     return None
 
 
@@ -2550,30 +2669,27 @@ def _extract_edges_from_file(
             (g for g in names if is_known_library_method("kotlin", f"{owner}.{g}")), None)
         return None if getter is None else (owner, getter)
 
-    def _report(
-        name: str, line: int, *, module_hint: str = "external",
-        receiver_type_hint: str | None = None, qualifier: str | None = None,
-        enclosing_class: str | None = None, super_receiver: bool = False,
-        on_receiver: bool = True,
-    ) -> None:
+    def _report(facts: _StubFacts, line: int) -> None:
         """One call this analyzer does not bind, handed to the linkers with the
-        facts the call site has (ADR-0064): the receiver's type as written, the
-        owner the call names, the enclosing type and whether the call is on
-        ``super``. A name the standard library defines on its types is marked
-        (:data:`_KOTLIN_LIBRARY_MEMBER_NAMES`), so that no linker binds it by
-        its name alone."""
+        facts the call site has (ADR-0064, :class:`_StubFacts`): the
+        receiver's type as written, the owner the call names, the enclosing
+        type, whether the call is on ``super``, and where a receiver nobody
+        typed came from. A name the standard library defines on its types is
+        marked (:data:`_KOTLIN_LIBRARY_MEMBER_NAMES`), so that no linker binds
+        it by its name alone."""
         assert current_function is not None  # narrowed by the call arm
         edges.append(make_unresolved_edge(
-            "kotlin", current_function.id, name, line, PASS_ID, run.execution_id,
-            module_hint=module_hint, receiver_type_hint=receiver_type_hint,
-            qualifier=qualifier, enclosing_class=enclosing_class,
-            super_receiver=super_receiver,
-            call_construct="method" if on_receiver else None,
-            stdlib_member_name=name in _KOTLIN_LIBRARY_MEMBER_NAMES,
+            "kotlin", current_function.id, facts.name, line, PASS_ID, run.execution_id,
+            module_hint=facts.module_hint, receiver_type_hint=facts.receiver_type_hint,
+            qualifier=facts.qualifier, enclosing_class=facts.enclosing_class,
+            super_receiver=facts.super_receiver,
+            call_construct="method" if facts.on_receiver else None,
+            stdlib_member_name=facts.name in _KOTLIN_LIBRARY_MEMBER_NAMES,
             argument_count=current_arguments,
+            receiver_origin=facts.receiver_origin,
         ))
 
-    def _report_named_owner(owner: str, member: str, line: int, module_hint: str) -> None:
+    def _named_owner_facts(owner: str, member: str, module_hint: str) -> _StubFacts:
         """A call on a receiver that is a NAME, not a value: a type by Kotlin's
         naming (``Util.helper()``, ``Outer.Inner.m()``) or a package path
         (``okhttp3.Request(..)``). A capitalised member is a construction of a
@@ -2582,9 +2698,88 @@ def _extract_edges_from_file(
         file's imports; any other member is a call on the owner the call site
         names (the ``qualifier``)."""
         if member[:1].isupper():
-            _report(f"{owner}.{member}", line, module_hint=module_hint, on_receiver=False)
-        else:
-            _report(member, line, module_hint=module_hint, qualifier=owner)
+            return _StubFacts(f"{owner}.{member}", module_hint, on_receiver=False)
+        return _StubFacts(member, module_hint, qualifier=owner)
+
+    # Where each local or property the walk has seen came from, when nothing
+    # typed it: ``val call = client.newCall(r)`` -> the origin of that call
+    # (``receiver_origin``), for a stub on ``call`` to state. Scoped exactly
+    # as ``var_types`` is, and the two never both answer for a name: the map
+    # that binds a name hides it in the other (``_bind_type`` /
+    # ``_bind_value``).
+    var_origins: ScopedBindings[dict[str, Any]] = ScopedBindings()
+
+    def _bind_type(name: str, type_name: str) -> None:
+        """``name`` is of the type ``type_name`` here: no origin answers for it."""
+        var_types[name] = type_name
+        var_origins.hide(name)
+
+    def _bind_value(name: str, value: "tree_sitter.Node") -> None:
+        """``name`` is declared with the value ``value`` and nothing typed it.
+        A value whose origin can be stated (a call's result, a literal, a
+        name bound to one) binds that origin, and no outer type answers for
+        the name any more; a call's result whose origin cannot be stated
+        (a chain too deep, a call on a value nobody traced) hides both maps'
+        outer bindings; any other value hides an outer origin only, and the
+        type map keeps its rule (an outer typed name still answers)."""
+        origin = _value_origin(value, DEPTH_CAP)
+        if origin is not None:
+            var_origins[name] = origin
+            var_types.hide(name)
+            return
+        var_origins.hide(name)
+        if _kt_plain_value(value, source).type == "call_expression":
+            var_types.hide(name)
+
+    def _value_origin(expr: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
+        """Where the value ``expr`` came from (``receiver_origin``), for a
+        value nobody typed: the result of a call (inline, behind ``!!``,
+        parentheses or ``?: return``), a name bound to one, or a literal.
+        ``None`` for anything else (a cast, an index, a property of another
+        value, a name nothing traced) and for a chain of more than ``budget``
+        calls."""
+        expr = _kt_plain_value(expr, source)
+        if expr.type == "call_expression":
+            return _produced_origin(expr, budget)
+        if expr.type in _KT_LITERAL_NODES:
+            return builtin_value_origin()
+        if expr.type == "identifier":
+            name = node_text(expr, source)
+            if name in _KT_BUILTIN_VALUE_NAMES:
+                return builtin_value_origin()
+            return var_origins.get(name)
+        return None
+
+    def _produced_origin(call: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
+        """The origin of ``call``'s result: the call stated exactly as its own
+        stub states it (:func:`_call_facts`), with the origin of its own
+        receiver when that is an untyped value. ``None`` where the stub could
+        not resolve it (no name to report, a call on a receiver nothing typed
+        or traced) and for a chain deeper than ``budget``
+        (``receiver_origin.DEPTH_CAP``): a chain cut short would type the
+        wrong call."""
+        if budget <= 0:
+            return None
+        call = _kt_lambda_wrapped(call)
+        facts = _call_facts(call, budget - 1)
+        if facts is None or not facts.names_its_receiver():
+            return None
+        return call_origin(
+            facts.name, argument_count=_kt_argument_count(call),
+            qualifier=facts.qualifier, receiver_type_hint=facts.receiver_type_hint,
+            enclosing_class=facts.enclosing_class, super_receiver=facts.super_receiver,
+            call_construct="method" if facts.on_receiver else None,
+            receiver=facts.receiver_origin,
+        )
+
+    def _property_origin(name: str) -> dict[str, Any] | None:
+        """``this.name``: the origin of the property ``name``, unless a local
+        of the function the walk is in binds the name (``this.name`` is the
+        property, never the local; the type map does not tell them apart,
+        inventory note on ``this.c.m()``)."""
+        if var_origins.scope_end is not None and var_origins.bound_here(name):
+            return None
+        return var_origins.get(name)
 
     def _type_declared_variable(
         call: "tree_sitter.Node", callee: Symbol, ret_name: str | None,
@@ -2610,31 +2805,32 @@ def _extract_edges_from_file(
         ) is not None:
             return
         here = _visible_declaration(ret_name, _KT_TYPE_KINDS)
-        var_types[node_text(var_name_node, source)] = (
+        _bind_type(node_text(var_name_node, source), (
             ret_name if here is not None and here.qualified_name == returned.qualified_name
             else returned.qualified_name or ""
-        )
+        ))
 
-    def _emit_navigation_receiver_call(
-        receiver: "tree_sitter.Node", method_name: str, line: int,
+    def _navigation_receiver_facts(
+        receiver: "tree_sitter.Node", method_name: str,
         *, this_property: str | None,
-    ) -> None:
+    ) -> _StubFacts:
         """INV-dupol: one edge for a call whose receiver is a navigation chain.
 
         In java's spelling of the same shapes: ``this.field.m()`` names the
         field's declared type, a fully-qualified inline path names its owner,
         a path of names ending in a type (``Outer.Inner.m()``) names the owner
         the call is on, and anything else keeps the ``external`` placeholder so
-        the untyped-receiver disclosure names the call. A chain through ANOTHER
-        object's field (``h.file.m()``) stays a placeholder: ``var_types`` is
-        file-wide and keyed by bare name, so typing it from there could put the
-        wrong type in the slot (INV-kotob).
+        the untyped-receiver disclosure names the call. ``this.field.m()`` on
+        a property nothing typed states where the property's value came from
+        (``_property_origin``). A chain through ANOTHER object's field
+        (``h.file.m()``) stays a placeholder: ``var_types`` is keyed by bare
+        name, so typing it from there could put the wrong type in the slot
+        (INV-kotob).
         """
         recv_type = var_types.get(this_property) if this_property else None
         if recv_type is not None:
             module = _kt_receiver_module(recv_type, imports, is_project_type=_is_project_receiver)
-            _report(method_name, line, module_hint=module or "external", receiver_type_hint=recv_type)
-            return
+            return _StubFacts(method_name, module or "external", receiver_type_hint=recv_type)
         # WI-rabum, java's WI-dorus: ``System.err.println(k)`` is a call on the
         # PrintStream the field declares, writing the process's own stream --
         # what java.yaml's ``requires_target_kind: std_stream`` rows wait for.
@@ -2642,33 +2838,27 @@ def _extract_edges_from_file(
             node_text(receiver, source),
             bare_system_is_java_lang=_bare_system_here(),
         ):
-            assert current_function is not None  # narrowed by the call arm
-            stdio_call = make_unresolved_edge(
-                "kotlin", current_function.id, method_name, line, PASS_ID,
-                run.execution_id, module_hint=PRINT_STREAM_TYPE,
-                receiver_type_hint=PRINT_STREAM_TYPE, call_construct="method",
-                argument_count=current_arguments,
+            return _StubFacts(
+                method_name, PRINT_STREAM_TYPE, receiver_type_hint=PRINT_STREAM_TYPE,
+                std_stream=True,
             )
-            stdio_call.meta = {
-                **(stdio_call.meta or {}), "io_target_kind": STD_STREAM_TARGET_KIND,
-            }
-            edges.append(stdio_call)
-            return
         path = _kt_inline_path(receiver, source)
+        values = set(var_types) | set(var_origins)
         if path is not None:
             owner = inline_qualified_owner(
-                path, method_name, set(var_types) | set(imports),
+                path, method_name, values | set(imports),
                 roots=_KOTLIN_INLINE_QUALIFIED_ROOTS,
             )
             if owner is not None:
-                _report(method_name, line, module_hint=owner)
-                return
-            if path.split(".", 1)[0] not in var_types and (
+                return _StubFacts(method_name, owner)
+            if path.split(".", 1)[0] not in values and (
                 path.rsplit(".", 1)[-1][:1].isupper() or method_name[:1].isupper()
             ):
-                _report_named_owner(path, method_name, line, "external")
-                return
-        _report(method_name, line)
+                return _named_owner_facts(path, method_name, "external")
+        return _StubFacts(
+            method_name,
+            receiver_origin=_property_origin(this_property) if this_property else None,
+        )
 
     # WI-gikuk: this file's declarations by qualified name (``a.Foo.helper``),
     # every one of a name in declaration order: the overloads of a method.
@@ -2753,7 +2943,7 @@ def _extract_edges_from_file(
             return LookupResult(symbol=own, confidence=NameResolver.CONFIDENCE_EXACT)
         return resolver.lookup(name_key, caller_path=_caller_path)
 
-    def _emit_super_call(call: "tree_sitter.Node", method_name: str) -> None:
+    def _super_facts(call: "tree_sitter.Node", method_name: str) -> _StubFacts:
         """INV-dupol: ``super.m()`` calls a BASE's ``m``.
 
         Reported with the enclosing type and ``super_receiver``: the
@@ -2773,14 +2963,167 @@ def _extract_edges_from_file(
             )
             if base else None
         )
-        _report(
-            method_name, call.start_point[0] + 1, module_hint=module or "external",
+        return _StubFacts(
+            method_name, module or "external",
             enclosing_class=owner_sym.name if owner_sym is not None else None,
             super_receiver=True,
         )
 
+    def _call_facts(node: "tree_sitter.Node", budget: int = DEPTH_CAP) -> _StubFacts | None:
+        """What the stub of the call ``node`` states, or the enclosing type's
+        own member it binds; ``None`` for a call with no name to report
+        (``(make)()``, the outer node a trailing lambda hangs on).
+
+        It reads the walk's maps as they stand and changes nothing, so a call
+        on this call's result asks it before the walk reaches ``node`` (the
+        walk is pre-order: ``f().g()`` is met before ``f()``), and the origin
+        it states names ``f()`` exactly as ``f()``'s own stub does. ``budget``
+        is how many more calls an origin may chain (``_value_origin``)."""
+        arguments = _kt_argument_count(node)
+        nav_node = find_child_by_type(node, "navigation_expression")
+        if nav_node is None:
+            # Simple function call: ``helper()``, or a construction ``Foo()``.
+            # Bound here: a member of the enclosing type, found by position
+            # (the language's implicit receiver). Anything else is reported: a
+            # function or a type the file's package or imports make visible, a
+            # member of an object or companion the file imports by name
+            # (``import okhttp3.Headers.Companion.headersOf``), or a member the
+            # enclosing type inherits, is the linkers' to find (ADR-0064), with
+            # the enclosing type for the inherited-calls walk.
+            callee_node = find_child_by_type(node, "identifier")
+            if callee_node is None:
+                return None
+            callee_name = node_text(callee_node, source)
+            return _StubFacts(
+                callee_name, imports.get(callee_name) or "external",
+                enclosing_class=_get_enclosing_class(node, source), on_receiver=False,
+                own=_own_member(node, callee_name, argument_count=arguments),
+            )
+        # The receiver is the FIRST named child, WHATEVER its node type, and
+        # the method is the last: ``"x".trim()``, ``(f).readText()``,
+        # ``fs[0].readText()`` and ``super.go()`` have receivers that are not
+        # ``this``, a navigation, a call or an identifier, and a call with no
+        # edge is invisible to io-boundaries and to the coverage gate
+        # (INV-dupol). The chained receiver (``File(p).writeText(s)``,
+        # WI-nasuf) and a nested ``this.property`` are first children like
+        # any other.
+        named_children = [c for c in nav_node.children if c.is_named]
+        if len(named_children) < 2 or named_children[-1].type != "identifier":  # pragma: no cover - grammar guard
+            return None
+        receiver_node = named_children[0]
+        method_name = node_text(named_children[-1], source)
+        # ``this.m()``: the enclosing type's OWN member, the one whose
+        # declaration contains the call by position. Any other (inherited) is
+        # reported with the enclosing type, whose ancestors the
+        # inherited-calls linker walks.
+        if receiver_node.type == "this_expression":
+            return _StubFacts(
+                method_name, enclosing_class=_get_enclosing_class(node, source),
+                own=_own_member(node, method_name, argument_count=arguments),
+            )
+        # ``this.p.m()`` and every other receiver that is itself a navigation:
+        # one edge each (INV-dupol), so that an inline
+        # ``java.nio.file.Files.readAllBytes(p)`` is not lost.
+        if receiver_node.type == "navigation_expression":
+            this_node = find_child_by_type(receiver_node, "this_expression")
+            prop_node = find_child_by_type(receiver_node, "identifier")
+            return _navigation_receiver_facts(
+                receiver_node, method_name,
+                this_property=(
+                    node_text(prop_node, source) if this_node and prop_node else None
+                ),
+            )
+        # INV-dupol: ``super.m()`` is the base's ``m``, never the override
+        # that makes the call.
+        if receiver_node.type == "super_expression":
+            return _super_facts(node, method_name)
+        receiver_name = node_text(receiver_node, source)
+        # WI-nasuf: a chained receiver has no name to look up; its type is
+        # what its constructor callee names.
+        chained_type: str | None = None
+        if receiver_node.type == "call_expression":
+            receiver_name = ""
+            inner_callee = find_child_by_type(
+                receiver_node, "identifier",
+            ) or find_child_by_type(receiver_node, "navigation_expression")
+            if inner_callee is not None:
+                chained_type = _kt_constructor_type(inner_callee, source)
+            # WI-jubim: ``Runtime.getRuntime().exec(c)`` -- the receiver is
+            # what a library call returns.
+            if chained_type is None:
+                chained_type = _library_call_type(receiver_node)
+        recv_type = chained_type if chained_type is not None else var_types.get(receiver_name)
+        # A typed receiver: its type as written, for the linkers to look up
+        # through the file's imports; its module (the import, an inline path,
+        # java.lang) in the slot the taint gates read (WI-nasuf, ADR-0051).
+        if recv_type is not None:
+            return _StubFacts(
+                method_name,
+                _kt_receiver_module(
+                    recv_type, imports, is_project_type=_is_project_receiver,
+                ) or "external",
+                receiver_type_hint=recv_type,
+            )
+        # WI-kilap: an untyped receiver spelled as a TYPE
+        # (``Files.readAllBytes(p)``, ``System.getenv(k)``) is a static call
+        # whose owner is the module: the file's import or java.lang's closed
+        # list; a project type, or an import of a project path, keeps the
+        # placeholder (WI-tipoh).
+        module = static_owner_module(
+            receiver_name, imports,
+            shadowed=KOTLIN_SHADOWED_JAVA_LANG,
+            is_project_type=_is_project_receiver(receiver_name),
+        ) or "external"
+        if receiver_node.type == "identifier" and (
+            receiver_name[:1].isupper() or method_name[:1].isupper()
+        ):
+            return _named_owner_facts(receiver_name, method_name, module)
+        # Any other receiver nobody typed states where it came from, when
+        # that is a call's result, a name bound to one, or a literal.
+        return _StubFacts(
+            method_name, module, receiver_origin=_value_origin(receiver_node, budget),
+        )
+
+    def _emit_call(node: "tree_sitter.Node", facts: _StubFacts) -> None:
+        """The edge of the call ``node``: to the enclosing type's own member
+        it binds, the std-stream write, or the stub (``_report``)."""
+        assert current_function is not None  # narrowed by the call arm
+        line = node.start_point[0] + 1
+        if facts.own is not None and facts.on_receiver:
+            edges.append(Edge.create(
+                src=current_function.id, dst=facts.own.id,
+                edge_type="calls", line=line,
+                resolution_score=NameResolver.CONFIDENCE_EXACT,
+                origin=PASS_ID, origin_run_id=run.execution_id,
+                evidence_type="ast_call",
+                resolved_by=resolved_by.OWN_TYPE,
+            ))
+        elif facts.own is not None:
+            edges.append(Edge.create(
+                src=current_function.id, dst=facts.own.id,
+                edge_type="calls", line=line,
+                evidence_type="ast_call",
+                origin=PASS_ID, origin_run_id=run.execution_id,
+                meta={"call_construct": "function"},
+                resolved_by=resolved_by.OWN_TYPE,
+            ))
+        elif facts.std_stream:
+            stdio_call = make_unresolved_edge(
+                "kotlin", current_function.id, facts.name, line, PASS_ID,
+                run.execution_id, module_hint=PRINT_STREAM_TYPE,
+                receiver_type_hint=PRINT_STREAM_TYPE, call_construct="method",
+                argument_count=current_arguments,
+            )
+            stdio_call.meta = {
+                **(stdio_call.meta or {}), "io_target_kind": STD_STREAM_TARGET_KIND,
+            }
+            edges.append(stdio_call)
+        else:
+            _report(facts, line)
+
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
+        var_origins.close_scopes_before(node)
         # Detect import statements
         if node.type == "import":
             # Get the qualified identifier being imported
@@ -2803,6 +3146,10 @@ def _extract_edges_from_file(
         elif node.type == "class_parameter":
             param_name_node = find_child_by_type(node, "identifier")
             type_node = find_child_by_type(node, "user_type")
+            if param_name_node:
+                # A parameter is no call's result: an origin of the name
+                # (another class's property) does not answer for it.
+                var_origins.hide(node_text(param_name_node, source))
             if param_name_node and type_node:
                 param_name = node_text(param_name_node, source)
                 type_name = node_text(type_node, source)
@@ -2823,10 +3170,12 @@ def _extract_edges_from_file(
             # INV-vugon rule; the constructor, bare (``File(p)``) or dotted
             # (``java.io.File(p)``), still narrows it afterwards.
             var_name_node = find_child_by_type(var_decl, "identifier") if var_decl else None
+            typed = False
             if var_decl and var_name_node:
                 declared = _kt_declared_type(find_child_by_type(var_decl, "user_type"), source)
                 if declared is not None:
-                    var_types[node_text(var_name_node, source)] = declared
+                    _bind_type(node_text(var_name_node, source), declared)
+                    typed = True
             if var_decl and call_expr and var_name_node:
                 # WI-jubim: a row's answer for the whole chain
                 # (``val r = Runtime.getRuntime()``) first; it is a stated
@@ -2836,16 +3185,23 @@ def _extract_edges_from_file(
                     or _kt_chain_root_constructor(call_expr, source)
                 )
                 if _ctor_type:
-                    var_types[node_text(var_name_node, source)] = _ctor_type
+                    _bind_type(node_text(var_name_node, source), _ctor_type)
+                    typed = True
+            # Nothing typed it: where its value came from (a call's result,
+            # a literal), for a call on it to state (``receiver_origin``).
+            initializer = _kt_initializer(node)
+            if var_decl and var_name_node and not typed and initializer is not None:
+                _bind_value(node_text(var_name_node, source), initializer)
 
         # Function declarations - extract parameter types for type inference
         elif node.type == "function_declaration":
             var_types.open_scope(node)
+            var_origins.open_scope(node)
             param_types = _extract_param_types(node, source)
             # Parameter types, for method call resolution; they close with the
             # function like its locals (INV-zabud).
             for param_name, param_type in param_types.items():
-                var_types[param_name] = param_type
+                _bind_type(param_name, param_type)
 
         # Detect function calls
         elif node.type == "call_expression":
@@ -2859,201 +3215,63 @@ def _extract_edges_from_file(
                 or file_anchor
             )
             current_arguments = _kt_argument_count(node)
-
-            # Check for navigation_expression (Object.method() or instance.method())
+            facts = _call_facts(node)
+            if facts is not None:
+                _emit_call(node, facts)
             nav_node = find_child_by_type(node, "navigation_expression")
-            if nav_node:
-                # Navigation expression structure varies:
-                # - Object.method(): identifier . identifier
-                # - this.method(): this_expression . identifier
-                # - instance.method(): identifier . identifier
-                #
-                # The receiver is the FIRST named child, WHATEVER its node
-                # type, and the method is the last: ``"x".trim()``,
-                # ``(f).readText()``, ``fs[0].readText()`` and ``super.go()``
-                # have receivers that are not ``this``, a navigation, a call or
-                # an identifier, and a call with no edge is invisible to
-                # io-boundaries and to the coverage gate (INV-dupol). The chained receiver
-                # (``File(p).writeText(s)``, WI-nasuf) and a nested
-                # ``this.property`` are first children like any other.
-                named_children = [c for c in nav_node.children if c.is_named]
-                receiver_node = (
-                    named_children[0] if len(named_children) >= 2 else None
+            named_children = [c for c in nav_node.children if c.is_named] if nav_node else []
+            if facts is not None and nav_node is not None and named_children[0].type not in (
+                "this_expression", "navigation_expression", "super_expression",
+            ):
+                receiver_node = named_children[0]
+                method_name = node_text(named_children[-1], source)
+                receiver_name = (
+                    "" if receiver_node.type == "call_expression"
+                    else node_text(receiver_node, source)
                 )
-                method_node = (
-                    named_children[-1]
-                    if len(named_children) >= 2
-                    and named_children[-1].type == "identifier"
-                    else None
+                # ``val r = x.m()`` / ``val r = Type.m()``: ``r`` is typed by
+                # the declared return of the ``m`` the type of ``x`` (or
+                # ``Type``) declares, else of an extension ``m`` declared on
+                # that type's name (WI-lodij, INV-vigaf). The call itself is
+                # the linkers' (the inherited-calls and the
+                # receiver-type-dispatch linkers bind it from the stub).
+                resolved_nav_sym: Symbol | None = None
+                if receiver_name in var_types:
+                    resolved_nav_sym = _member_of(
+                        var_types[receiver_name], method_name,
+                    ) or next((
+                        ext for ext in extension_index.get(
+                            var_types[receiver_name].split("<")[0], ())
+                        if ext.name.rsplit(".", 1)[-1] == method_name
+                    ), None)
+                elif receiver_node.type == "identifier" and receiver_name[:1].isupper():
+                    resolved_nav_sym = _member_of(receiver_name, method_name)
+                if resolved_nav_sym is not None and resolved_nav_sym.kind in ("function", "method"):
+                    _type_declared_variable(
+                        node, resolved_nav_sym,
+                        _extract_kotlin_return_type_name(resolved_nav_sym.signature),
+                    )
+            elif facts is not None and nav_node is None:
+                # ``val db = getDb()``: ``db`` is typed by the declared
+                # return of the own member bound above, else of the member
+                # the file imports by that name (read at the import's
+                # path, binding nothing), else of the top-level function
+                # the name means here.
+                imported = file_scope.named(facts.name) if facts.own is None else None
+                imported_member = (
+                    project_by_qualified.get(f"{imported.module}.{imported.name}")
+                    if imported is not None and imported.module else None
                 )
-
-                if receiver_node and method_node:
-                    method_name = node_text(method_node, source)
-                    line = node.start_point[0] + 1
-
-                    # ``this.m()``: the enclosing type's OWN member, the one
-                    # whose declaration contains the call by position. Any
-                    # other (inherited) is reported with the enclosing type,
-                    # whose ancestors the inherited-calls linker walks.
-                    if receiver_node.type == "this_expression":
-                        own = _own_member(node, method_name, argument_count=current_arguments)
-                        if own is not None:
-                            edges.append(Edge.create(
-                                src=current_function.id, dst=own.id,
-                                edge_type="calls", line=line,
-                                resolution_score=NameResolver.CONFIDENCE_EXACT,
-                                origin=PASS_ID, origin_run_id=run.execution_id,
-                                evidence_type="ast_call",
-                                resolved_by=resolved_by.OWN_TYPE,
-                            ))
-                        else:
-                            _report(method_name, line, enclosing_class=_get_enclosing_class(node, source))
-
-                    # ``this.p.m()`` and every other receiver that is itself
-                    # a navigation: one edge each (INV-dupol), so that an
-                    # inline ``java.nio.file.Files.readAllBytes(p)`` is not lost.
-                    elif receiver_node.type == "navigation_expression":
-                        this_node = find_child_by_type(receiver_node, "this_expression")
-                        prop_node = find_child_by_type(receiver_node, "identifier")
-                        _emit_navigation_receiver_call(
-                            receiver_node, method_name, line,
-                            this_property=(
-                                node_text(prop_node, source)
-                                if this_node and prop_node else None
-                            ),
-                        )
-
-                    # INV-dupol: ``super.m()`` is the base's ``m``, never the
-                    # override that makes the call.
-                    elif receiver_node.type == "super_expression":
-                        _emit_super_call(node, method_name)
-
-                    else:
-                        receiver_name = node_text(receiver_node, source)
-                        # WI-nasuf: a chained receiver has no name to look up;
-                        # its type is what its constructor callee names.
-                        chained_type: str | None = None
-                        if receiver_node.type == "call_expression":
-                            receiver_name = ""
-                            _inner_callee = find_child_by_type(
-                                receiver_node, "identifier",
-                            ) or find_child_by_type(receiver_node, "navigation_expression")
-                            if _inner_callee is not None:
-                                chained_type = _kt_constructor_type(_inner_callee, source)
-                            # WI-jubim: ``Runtime.getRuntime().exec(c)`` -- the
-                            # receiver is what a library call returns.
-                            if chained_type is None:
-                                chained_type = _library_call_type(receiver_node)
-                        _recv_type = (
-                            chained_type if chained_type is not None
-                            else var_types.get(receiver_name)
-                        )
-
-                        # ``val r = x.m()`` / ``val r = Type.m()``: ``r`` is
-                        # typed by the declared return of the ``m`` the type of
-                        # ``x`` (or ``Type``) declares, else of an extension
-                        # ``m`` declared on that type's name (WI-lodij,
-                        # INV-vigaf). The call itself is the linkers' (the
-                        # inherited-calls and the receiver-type-dispatch linkers
-                        # bind it from the stub below).
-                        resolved_nav_sym: Symbol | None = None
-                        if receiver_name in var_types:
-                            resolved_nav_sym = _member_of(
-                                var_types[receiver_name], method_name,
-                            ) or next((
-                                ext for ext in extension_index.get(
-                                    var_types[receiver_name].split("<")[0], ())
-                                if ext.name.rsplit(".", 1)[-1] == method_name
-                            ), None)
-                        elif receiver_node.type == "identifier" and receiver_name[:1].isupper():
-                            resolved_nav_sym = _member_of(receiver_name, method_name)
-                        if resolved_nav_sym is not None and resolved_nav_sym.kind in ("function", "method"):
-                            _type_declared_variable(
-                                node, resolved_nav_sym,
-                                _extract_kotlin_return_type_name(resolved_nav_sym.signature),
-                            )
-
-                        # A typed receiver: its type as written, for the
-                        # linkers to look up through the file's imports; its
-                        # module (the import, an inline path, java.lang) in the
-                        # slot the taint gates read (WI-nasuf, ADR-0051).
-                        if _recv_type is not None:
-                            _report(
-                                method_name, line,
-                                module_hint=_kt_receiver_module(
-                                    _recv_type, imports, is_project_type=_is_project_receiver,
-                                ) or "external",
-                                receiver_type_hint=_recv_type,
-                            )
-                        else:
-                            # WI-kilap: an untyped receiver spelled as a TYPE
-                            # (``Files.readAllBytes(p)``, ``System.getenv(k)``)
-                            # is a static call whose owner is the module: the
-                            # file's import or java.lang's closed list; a
-                            # project type, or an import of a project path,
-                            # keeps the placeholder (WI-tipoh).
-                            _module = static_owner_module(
-                                receiver_name, imports,
-                                shadowed=KOTLIN_SHADOWED_JAVA_LANG,
-                                is_project_type=_is_project_receiver(receiver_name),
-                            ) or "external"
-                            if receiver_node.type == "identifier" and (
-                                receiver_name[:1].isupper() or method_name[:1].isupper()
-                            ):
-                                _report_named_owner(receiver_name, method_name, line, _module)
-                            else:
-                                _report(method_name, line, module_hint=_module)
-            else:
-                # Simple function call: ``helper()``, or a construction
-                # ``Foo()``. Bound here: a member of the enclosing type, found
-                # by position (the language's implicit receiver). Anything else
-                # is reported: a function or a type the file's package or
-                # imports make visible, a member of an object or companion the
-                # file imports by name (``import
-                # okhttp3.Headers.Companion.headersOf``), or a member the
-                # enclosing type inherits, is the linkers' to find (ADR-0064),
-                # with the enclosing type for the inherited-calls walk.
-                callee_node = find_child_by_type(node, "identifier")
-                if callee_node:
-                    callee_name = node_text(callee_node, source)
-                    line = node.start_point[0] + 1
-                    own = _own_member(node, callee_name, argument_count=current_arguments)
-                    imported = file_scope.named(callee_name) if own is None else None
-                    imported_member = (
-                        project_by_qualified.get(f"{imported.module}.{imported.name}")
-                        if imported is not None and imported.module else None
+                if imported_member is not None and imported_member.kind not in _OWN_MEMBER_KINDS:
+                    imported_member = None
+                resolved_simple_sym = facts.own or imported_member or _visible_declaration(
+                    facts.name, frozenset({"function"}),
+                )
+                if resolved_simple_sym is not None and resolved_simple_sym.kind in ("function", "method"):
+                    _type_declared_variable(
+                        node, resolved_simple_sym,
+                        _extract_kotlin_return_type_name(resolved_simple_sym.signature),
                     )
-                    if imported_member is not None and imported_member.kind not in _OWN_MEMBER_KINDS:
-                        imported_member = None
-                    if own is not None:
-                        edges.append(Edge.create(
-                            src=current_function.id, dst=own.id,
-                            edge_type="calls", line=line,
-                            evidence_type="ast_call",
-                            origin=PASS_ID, origin_run_id=run.execution_id,
-                            meta={"call_construct": "function"},
-                            resolved_by=resolved_by.OWN_TYPE,
-                        ))
-                    else:
-                        _report(
-                            callee_name, line,
-                            module_hint=imports.get(callee_name) or "external",
-                            enclosing_class=_get_enclosing_class(node, source),
-                            on_receiver=False,
-                        )
-                    # ``val db = getDb()``: ``db`` is typed by the declared
-                    # return of the own member bound above, else of the member
-                    # the file imports by that name (read at the import's
-                    # path, binding nothing), else of the top-level function
-                    # the name means here.
-                    resolved_simple_sym = own or imported_member or _visible_declaration(
-                        callee_name, frozenset({"function"}),
-                    )
-                    if resolved_simple_sym is not None and resolved_simple_sym.kind in ("function", "method"):
-                        _type_declared_variable(
-                            node, resolved_simple_sym,
-                            _extract_kotlin_return_type_name(resolved_simple_sym.signature),
-                        )
 
         # Callable references: ::functionName (unqualified)
         elif node.type == "callable_reference":
