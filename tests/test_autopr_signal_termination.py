@@ -105,6 +105,11 @@ def _write_action(tmp_path: Path, body: str) -> tuple[Path, Path]:
     return script, repo
 
 
+def _take_sigint() -> None:
+    """Run in the child before bash starts: SIGINT at its default again."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def _run_and_signal(
     tmp_path: Path, body: str, sig: int = signal.SIGTERM
 ) -> tuple[int, dict | None]:
@@ -117,6 +122,11 @@ def _run_and_signal(
         text=True,
         cwd=str(repo),
         env={**os.environ, "LC_ALL": "C"},
+        # A test run started in the background (``cmd &`` from a shell without
+        # job control, which is how a detached run is launched) ignores SIGINT,
+        # the child inherits that, and bash cannot trap a signal that was
+        # ignored when it started: the SIGINT below would then do nothing.
+        preexec_fn=_take_sigint,
     )
     # Wait for the script to reach the action rather than sleeping a guess:
     # signalling before the traps are installed would test nothing and would
