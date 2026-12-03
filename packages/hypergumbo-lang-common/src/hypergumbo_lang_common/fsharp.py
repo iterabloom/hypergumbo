@@ -155,7 +155,7 @@ for a member of that type:
   function: that function, by position (two classes' ``let inner`` and two
   bodies' ``let local`` share a name the registry cannot tell apart).
 
-Overloads follow the C++ analyzer (``overload_arity.choose_overload``): the
+Overloads are chosen by ``overload_arity.choose_overload``: the
 one that takes the call's argument count; several are ONE edge to the first
 by position with ``resolution_quality="ambiguous"`` and confidence
 ``1/sqrt(N)``; none keeps the name's pick, because a tuple passed as one

@@ -30,16 +30,19 @@ that adopt this helper write the key for every callable, the empty list
 included, so the two cannot be confused.
 
 THE CHOICE (:func:`choose_overload`). Candidates arrive in TIERS, nearest
-first (cpp: the picked symbol's own file, then the run; nim: the caller's
-file, its module, then what it imports). The first tier holding a candidate
-whose bounds admit the argument count decides:
+first (cpp: one tier, the definitions of the name in the caller's own file;
+nim: the caller's file, its module, then what it imports). The first tier
+holding a candidate whose bounds admit the argument count decides:
 
 * one admits: that one, at full confidence;
-* several admit: arity cannot decide. The record says so --
+* several admit: arity cannot decide. The choice says so --
   ``ambiguous=True``, confidence scaled by ``1/sqrt(N)`` exactly as
-  ``ListNameResolver`` scales an ambiguous guess -- and the edge is drawn to
-  the caller's ``preferred`` candidate when it is among them (so a choice the
-  analyzer made by other evidence survives), else the first by position;
+  ``ListNameResolver`` scales an ambiguous guess, every admitted candidate
+  kept -- and names the caller's ``preferred`` candidate when it is among
+  them, else the first by position. What the analyzer does with it is its
+  own: C++ reads it as a tie, an unresolved call that keeps the admitted
+  candidates (ADR-0064 ruling 4); F#, Nim and Swift draw the edge to the
+  pick, marked ``resolution_quality="ambiguous"``;
 * none admits in any tier: ``symbol=None``; the analyzer decides what that
   means in its language (see each analyzer's call path).
 

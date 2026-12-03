@@ -15,9 +15,6 @@
     "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/solidity.py": {
       "receiver=qualified": 1
     },
-    "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py": {
-      "resolution_quality=ambiguous": 1
-    },
     "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/csharp.py": {
       "resolution_quality=type_inferred": 1
     },

@@ -122,9 +122,13 @@ among. Overloads still several are a TIE in a language whose overloads are
 chosen by their parameters' types (``argument_fit.judges``: Java, Kotlin,
 C#): the call stays unresolved and the linker reports them
 (``LinkerResult.refused``; the registry states them on the stub as
-``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). Elsewhere
-the walkers keep the one the index lists last and the declared-name step
-the first by position. Of several declarations of one type, one in a source file is
+``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). So are
+they in any language on a stub whose analyzer already left it tied among
+the overloads of ONE callable (``candidates`` of one qualified name,
+``candidates.of_one_callable``; C++'s own-class members): what the
+linker finds there is the same tie, and its pick would undo the analyzer's
+refusal. Elsewhere the walkers keep the one the index lists last and the
+declared-name step the first by position. Of several declarations of one type, one in a source file is
 asked before one in a header, and, where the call shows whether it names a
 value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
@@ -295,6 +299,7 @@ from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
 from ..argument_fit import MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, judges, verdicts
 from ..arguments import stated as stated_arguments
+from ..candidates import of_one_callable
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1455,6 +1460,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             by_type_arguments(candidates, written), arguments, judge, typed_origins=typed,
         )
 
+    def tie_stated(stub: Edge) -> bool:
+        """Did the analyzer leave ``stub`` tied among the overloads of one
+        callable (module docstring: a tie in any language then)?"""
+        return of_one_callable(
+            (stub.meta or {}).get("candidates"),
+            lambda i: symbol_by_id[i].qualified_name if i in symbol_by_id else None,
+        )
+
     def named_declaration(
         stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
     ) -> tuple[Symbol, str] | None:
@@ -1470,6 +1483,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             argument_count=(stub.meta or {}).get("argument_count"),
             on_tie=lambda tied: ledger.refused.append((stub.id, [s.id for s in tied])),
             narrow=narrowing(stub, caller),
+            tie_stated=tie_stated(stub),
         )
 
     def bound_to(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> Edge | None:
@@ -1884,6 +1898,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             super_receiver=bool(meta.get("super_receiver")),
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
+            tie_stated=tie_stated(edge),
         )
         if isinstance(emitted, _Tie):
             # The enclosing or receiving type's own overloads tie: the call
@@ -1983,6 +1998,7 @@ def _declaration_named(
     argument_count: int | None = None,
     on_tie: Callable[[list[Symbol]], None] | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
+    tie_stated: bool = False,
 ) -> tuple[Symbol, str] | None:
     """The function or type a bare name means from the caller's file, in a
     language of declared names, and the rule that scoped it (the edge's
@@ -2026,8 +2042,9 @@ def _declaration_named(
     count (``overload_arity.best_by_arguments``) over several overloads of a
     callable; never over a type's declarations, which are parts of one.
     Several overloads still left by a stated ``argument_count``, in a
-    language that judges (``argument_fit.judges``), are a tie: ``on_tie`` is
-    told them and the answer is ``None``.
+    language that judges (``argument_fit.judges``) or on a stub whose
+    analyzer stated the tie (``tie_stated``), are a tie: ``on_tie`` is told
+    them and the answer is ``None``.
     """
     language = call_language(caller.language or "")
 
@@ -2083,7 +2100,9 @@ def _declaration_named(
     callables = len(meant) > 1 and not any(s.id in class_symbols for s in meant)
     if narrow is not None and callables:
         meant = narrow(meant)
-    if callables and len(meant) > 1 and isinstance(argument_count, int) and judges(language):
+    if callables and len(meant) > 1 and isinstance(argument_count, int) and (
+        judges(language) or tie_stated
+    ):
         # Overloads the count and the stated types leave several of: a tie
         # (ADR-0064 ruling 4), in a language whose overloads are chosen by
         # their parameters' types. Elsewhere, or with no count to choose
@@ -2607,6 +2626,7 @@ def _try_resolve(
     super_receiver: bool = False,
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
+    tie_stated: bool = False,
 ) -> Edge | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
@@ -2614,7 +2634,9 @@ def _try_resolve(
     its arguments (``_admitting``). In a language that judges
     (``argument_fit.judges``), an edge a Site draws to a member of a tie is
     returned as the :class:`_Tie` instead: the walk found the type, and the
-    type's overloads are what the call is left among. A Site's same-name
+    type's overloads are what the call is left among. ``tie_stated``: the
+    analyzer left the stub tied among one callable's overloads, which makes
+    the walk's tie a tie in any language. A Site's same-name
     refusal comes back as the :class:`_NameUnsettled` it returned, each
     member of such a tie standing for the whole tie.
 
@@ -2638,7 +2660,7 @@ def _try_resolve(
     if isinstance(argument_count, int):
         method_index = _admitting(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
-            ties if judges(call_language(src_lang)) else None,
+            ties if judges(call_language(src_lang)) or tie_stated else None,
         )
     if ties:
         existing_call_pairs = _TiesAnswerNothing(existing_call_pairs, ties)

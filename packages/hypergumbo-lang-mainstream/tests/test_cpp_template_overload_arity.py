@@ -140,10 +140,15 @@ def test_default_arguments_and_variadic_templates(tmp_path: Path) -> None:
     assert set(go) == {3, 5}
     # Run() and Run(1, 2, 3): only the variadic template takes them.
     assert set(_targets(result, 8)) == {("Var::Run", 12, None)}
-    # Run(1): both take one argument. The non-template Run(int) is the pick
-    # (_prefer_non_template), and the record stays ambiguous: argument
-    # types are unread, so the variadic template is still a candidate.
-    assert _targets(result, 9) == [("Var::Run", 10, "ambiguous")]
+    # Run(1): both take one argument. Argument types are unread, so the
+    # non-template Run(int) and the variadic template tie: no edge, and
+    # the stub keeps both (ADR-0064 ruling 4).
+    assert _targets(result, 9) == []
+    (stub,) = [
+        e for e in result.edges
+        if e.edge_type == "calls" and e.line == 9 and not e.is_resolved
+    ]
+    assert sorted(by_id[c].span.start_line for c in stub.meta["candidates"]) == [10, 12]
 
 
 def test_free_function_and_free_template_choose_by_arity(tmp_path: Path) -> None:
