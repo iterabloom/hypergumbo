@@ -84,7 +84,9 @@ T1 property derivability, T2 apex/peer, T3 construct vs relationship, T4 mechani
    `argument_count: 0`. Upper bound, stubs standing for several sites that carry the key: jedis 20,911 with an
    `argument_count`, 4,397 with a `receiver_type_hint`, 6,185 with an `inherited_field_receiver` (of 56,435);
    okhttp 7,759 / 1,840 / 7 (of 35,503). How many of those sites disagree was not counted. The linkers run
-   before the fold and see every site, so no bind is affected; the written map is. Python's two keys are
+   before the fold and see every site, so no bind is affected; the written map is. (A run that merges two
+   producers folds the edges both hold before the linkers, `merge_producers` §11; there a linker does read a
+   folded stub.) Python's two keys are
    declared per call site and do carry `_values` (fastapi: 28 and 3).
 2. **The registry text of two keys is not what the producers do.** `receiver` lists C++ as a producer (no C++
    site writes it now) and omits Solidity (`solidity.py:1418`). `receiver_type_hint` is described as an inferred

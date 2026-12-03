@@ -120,7 +120,8 @@ from typing import Callable
 
 from .. import resolved_by
 from ..ir import (
-    PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, stated_module_of,
+    PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, receiver_varies_by_site,
+    stated_module_of,
 )
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..type_visibility import call_language, declaring_files, dotted, module_keys
@@ -161,7 +162,7 @@ def _holder_to_look_up(
     step binds (and, for a second call of one function from one caller,
     leaves as an open stub beside the edge it already made)."""
     meta = edge.meta or {}
-    if any(meta.get(fact) for fact in _REFUSING_FACTS):
+    if any(meta.get(fact) for fact in _REFUSING_FACTS) or receiver_varies_by_site(meta):
         return None
     callee = parse_unresolved_name(edge.dst)
     if not callee:

@@ -115,7 +115,8 @@ from ..member_names import member_short_name
 from ..overload_arity import best_by_arity
 from ..type_visibility import without_type_arguments
 from ..ir import (
-    PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, stated_module_of,
+    PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, receiver_varies_by_site,
+    stated_module_of,
 )
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed, stated_as_consumed
 
@@ -554,6 +555,11 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # another file's type landed on the type: 5 binds of
                 # ``super.viewDidLoad()``, each to the ``viewDidLoad`` of a
                 # sibling controller the caller constructs.
+                continue
+            if receiver_varies_by_site(ucall.meta):
+                # THE STUB STANDS FOR SITES ON DIFFERENT RECEIVERS: no one
+                # class the caller constructs is the receiver of them all,
+                # and a fact missing here is missing because they differ.
                 continue
             if _states_a_builtin_receiver(ucall):
                 # THE PRODUCER SAID THE RECEIVER IS A BUILTIN VALUE

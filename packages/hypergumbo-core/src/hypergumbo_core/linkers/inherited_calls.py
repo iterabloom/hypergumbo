@@ -218,7 +218,9 @@ from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
-from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
+from ..ir import (
+    PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, receiver_varies_by_site,
+)
 from ..member_names import member_owner
 from ..overload_arity import best_by_arity, narrow_by_arity
 from ..paths import is_header_file
@@ -1383,6 +1385,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if edge.is_resolved or edge.edge_type not in ("calls", "instantiates"):
             continue
         meta = edge.meta or {}
+        if receiver_varies_by_site(meta):
+            # The sites this stub stands for differ about their receiver,
+            # so a hint or qualifier missing below is not a bare call.
+            continue
         if edge.edge_type == "instantiates":
             # ``new T()``: the one thing this linker does with a construction
             # is to say which type the written name means (ADR-0064).
