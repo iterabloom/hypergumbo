@@ -33,11 +33,14 @@ writes nothing. Both keys are per-call-site facts (``axis_meta_keys``): a
 stub that stands for several call sites keeps the singular key only where
 every site agrees.
 
-WHAT IT IS NOT. Not a reach: no walk reads it. C++'s
-``overload_candidates`` sits on a RESOLVED pick whose owner is known, and
-``dead-code-maybe`` reaches each of those; a list of same-named declarations
-of unknown owners is weaker evidence, and reading it as reach would bring
-back the binds by name that the rule above removed.
+A REACH ONLY FOR ONE CALLABLE'S OVERLOADS. A list whose candidates are all
+declarations of one qualified name is a call left tied among the overloads
+of one callable, the owner known (ADR-0064 ruling 4): the call runs one of
+them, the same evidence as C++'s ``overload_candidates`` on a resolved
+pick, and ``dead-code-maybe`` reaches each (``cli.tied_overload_hops``).
+A list of same-named declarations of DIFFERENT qualified names is not a
+reach: which owner is meant is what was not known, and reading it as reach
+would bring back the binds by name that the rule above removed.
 """
 from __future__ import annotations
 

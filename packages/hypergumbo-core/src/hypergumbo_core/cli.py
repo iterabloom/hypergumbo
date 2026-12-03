@@ -156,11 +156,13 @@ is inconclusive and none violated; 70 and 141 come from ``main``.
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
 ``_compute_cross_language_hits``): production callables minus a BFS over
-``_REACHABILITY_EDGE_TYPES`` edges plus four walk-only hops (class to
+``_REACHABILITY_EDGE_TYPES`` edges plus five walk-only hops (class to
 initializer for each constructed class, container to the code anchored
 on it, ``anchor_execution_edges``, holder to a callable it holds as a
-value, ``value_reference_hops``, and caller to every candidate of an
-ambiguous overload record, ``overload_candidate_hops``), from the ``--seeds`` set (plus ``view_func``
+value, ``value_reference_hops``, caller to every candidate of an
+ambiguous overload record, ``overload_candidate_hops``, and caller to every
+overload of one callable an unresolved call tied among,
+``tied_overload_hops``), from the ``--seeds`` set (plus ``view_func``
 dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
@@ -9408,6 +9410,42 @@ def overload_candidate_hops(edges: list[dict[str, Any]]) -> list[tuple[str, str]
     return hops
 
 
+def tied_overload_hops(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+) -> list[tuple[str, str]]:
+    """Walk-only ``(caller, candidate)`` pairs: every overload an unresolved
+    call was left tied among (ADR-0064 ruling 4).
+
+    A call the shared resolution left among several overloads of one name
+    on one type is an unresolved stub that keeps them in
+    ``meta["candidates"]`` (``<key>_values`` per call site when collapsed
+    sites disagree; :mod:`hypergumbo_core.candidates`). Where every
+    candidate of a list is a declaration of ONE qualified name (overloads
+    of one callable, the owner known), the call runs one of them: the same
+    evidence as an ambiguous overload record (:func:`overload_candidate_hops`),
+    and a walk that asks what MAY run reaches each. A list of declarations
+    of different qualified names (two packages that each supply a name) is
+    not a reach: which owner is meant is what was not known. Derived from
+    the candidates' nodes; a cut list (``candidates_cut``) reaches the ones
+    it lists. Like the other hops these pairs join only the walk's own
+    graph: no emitted edge changes.
+    """
+    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
+    hops: list[tuple[str, str]] = []
+    for edge in edges:
+        if edge.get("is_resolved") is not False:
+            continue
+        meta = edge.get("meta") or {}
+        sites = meta.get("candidates_values")
+        for ids in sites if isinstance(sites, list) else [meta.get("candidates")]:
+            if not isinstance(ids, list) or len(ids) < 2:
+                continue
+            names = {qualified.get(i) for i in ids}
+            if len(names) == 1 and next(iter(names)):
+                hops.extend((edge["src"], i) for i in ids)
+    return hops
+
+
 #: Languages whose source files call each other's declarations with no
 #: foreign-function layer between them, so an unresolved call written in one
 #: may run a declaration of another (a C file calling a function that a C++
@@ -10055,6 +10093,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # And a call recorded as an ambiguous overload choice runs one of its
     # candidates, not only the edge's pick (WI-rosog), walk-only as well.
     for _caller, _candidate in overload_candidate_hops(edges):
+        call_graph.setdefault(_caller, []).append(_candidate)
+    # And a call left tied among the overloads of one callable runs one of
+    # them (ADR-0064 ruling 4), walk-only as well.
+    for _caller, _candidate in tied_overload_hops(nodes, edges):
         call_graph.setdefault(_caller, []).append(_candidate)
 
     reachable = _bfs_reachable(seed_ids, call_graph)

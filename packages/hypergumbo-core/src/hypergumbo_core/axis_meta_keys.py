@@ -1686,8 +1686,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "in-repository declarations a lookup refused to choose among "
                 "(INV-jutog; ADR-0064 ruling 3), sorted, at most eight "
                 "(``candidates.CANDIDATES_CAP``). Absent when no lookup "
-                "refused a choice at the site. No walk reads it as reach. "
-                "PER CALL SITE.",
+                "refused a choice at the site. ``dead-code-maybe`` reaches "
+                "every candidate of a list whose candidates are all one "
+                "qualified name (a tie among one callable's overloads, "
+                "ADR-0064 ruling 4; ``cli.tied_overload_hops``); a list of "
+                "different qualified names is no reach. PER CALL SITE.",
                 applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
                 write_discipline=DISCIPLINE_REFINES,
                 discipline_note=(
