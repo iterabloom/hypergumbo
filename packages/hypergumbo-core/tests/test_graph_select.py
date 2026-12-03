@@ -144,6 +144,34 @@ def test_an_added_test_file_is_in_the_answer_though_the_graph_has_no_node_for_it
     assert chosen.added is added
 
 
+def test_a_file_deleted_since_the_graph_seeds_the_walk_and_is_not_named(
+        stored: tuple[sqlite3.Connection, int]) -> None:
+    conn, graph = stored
+    # The change deletes test_b.py and helper.py; the graph still has their nodes.
+    gone = ["pkg/tests/test_b.py", "pkg/tests/helper.py"]
+    chosen = graph_select.select(conn, graph, changed=gone, differing=gone, added=NO_ADDED,
+                                 deleted=gone)
+    assert chosen.seeds == ("pkg/tests/helper.py", "pkg/tests/test_b.py")
+    # test_a imported the deleted helper, so it is reached; neither deleted
+    # file is a file to run.
+    assert chosen.files == ("pkg/tests/test_a.py",)
+    # Control: not said to be deleted, both are named as any seed is.
+    named = graph_select.select(conn, graph, changed=gone, differing=gone, added=NO_ADDED)
+    assert named.files == ("pkg/tests/helper.py", "pkg/tests/test_a.py", "pkg/tests/test_b.py")
+
+
+def test_a_deleted_test_only_another_seed_reaches_is_no_surplus(
+        stored: tuple[sqlite3.Connection, int]) -> None:
+    conn, graph = stored
+    # c.py changed since the graph and its only test was deleted since.
+    chosen = graph_select.select(
+        conn, graph, changed=["pkg/src/b.py"],
+        differing=["pkg/src/c.py", "pkg/tests/test_c.py"], added=NO_ADDED,
+        deleted=["pkg/tests/test_c.py"])
+    assert chosen.extra_test_files == ()
+    assert "pkg/tests/test_c.py" not in chosen.files
+
+
 def test_a_graph_that_is_not_stored_is_an_error_not_an_empty_selection() -> None:
     conn = sqlite3.connect(":memory:")
     graph_rows.ensure_schema(conn)

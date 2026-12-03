@@ -43,6 +43,13 @@ caller (``coverage-select graph-select``) asks git and hands the answers in.
    name when the stem is three characters or fewer), in a line added to
    another changed file. A line that holds the file's path holds its stem.
 
+4. FILES DELETED SINCE THE GRAPH. A file the graph's tree had and today's
+   does not still has its node. It is a seed like any file that differs:
+   what imported it is affected. It is never in the answer: nothing is left
+   to run, and pytest collects nothing from a path that is gone (a renamed
+   test file is a deleted one and an added one). The caller says which
+   files those are (``deleted``).
+
 THE ANSWER IS A VERDICT (:class:`Verdict`). Only ``USE`` comes with files to
 act on. The other two say why a fresh analysis is needed, as does the caller's
 own "no stored graph is usable"; none of them may be read as "nothing is
@@ -133,7 +140,8 @@ def judge_added(added: Iterable[str], added_lines: Mapping[str, str]) -> AddedFi
 class Selection:
     """The walk's answer for a later tree, and what it cost in surplus."""
 
-    #: The files named: the walk from every seed, and the added test files.
+    #: The files named: the walk from every seed, and the added test files,
+    #: less the files deleted since the graph.
     files: tuple[str, ...]
     #: Every file the walk was seeded with.
     seeds: tuple[str, ...]
@@ -152,18 +160,23 @@ def select(
     changed: Sequence[str],
     differing: Sequence[str],
     added: AddedFiles,
+    deleted: Iterable[str] = (),
 ) -> Selection:
     """Walk stored graph ``graph_id`` for a tree that is not the graph's own.
 
     ``changed`` is the change's own files and ``differing`` every file that
     differs between the graph's tree and the current one (the caller's
     ``git diff`` against the graph's tree, the files not tracked, and the
-    files that were uncommitted when the graph was made).
+    files that were uncommitted when the graph was made). ``deleted``: the
+    files of the graph's tree that the current one no longer has; they seed
+    the walk when they differ and are left out of the answer.
     """
     loaded = graph_rows.load_graph(conn, graph_id)
     own = sorted(set(changed))
     seeds = sorted(set(own) | set(differing))
-    from_all = graph_rows.dependent_files(seeds, loaded.nodes, loaded.reverse)
+    gone = set(deleted)
+    from_all = [path for path in graph_rows.dependent_files(seeds, loaded.nodes, loaded.reverse)
+                if path not in gone]
     from_own = set(graph_rows.dependent_files(own, loaded.nodes, loaded.reverse))
     files = sorted(set(from_all) | set(added.run_themselves))
     known = set(own)

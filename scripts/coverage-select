@@ -842,9 +842,14 @@ def _select_from_stored(
                  and (root / name).is_file()]
         lines = (_added_lines(root, chosen.git_tree, tracked, untracked)
                  if any(not graph_select.is_test_file(name) for name in added) else {})
+        # Deleted since the graph: in its tree, or uncommitted when it was
+        # made, and not here now. Seeds still; never files to run.
+        deleted = [name for name in sorted({*differing, *changed})
+                   if (name in in_tree or name in chosen.dirty_files)
+                   and not (root / name).exists()]
         selection = graph_select.select(
             conn, chosen.id, changed=changed, differing=differing,
-            added=graph_select.judge_added(added, lines))
+            added=graph_select.judge_added(added, lines), deleted=deleted)
     verdict, why = graph_select.verdict(selection, max_extra_tests=max_extra_tests)
     code = {graph_select.Verdict.USE: 0,
             graph_select.Verdict.ADDED_FILE: SELECT_ADDED_FILE,
