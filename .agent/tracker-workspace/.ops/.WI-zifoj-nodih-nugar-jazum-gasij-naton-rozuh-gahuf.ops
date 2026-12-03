@@ -1,0 +1,21 @@
+- op: create  # 80d9
+  at: '2026-12-03T14:32:35Z'  # 80d9
+  by: agent  # 80d9
+  actor: jgstern_agent  # 80d9
+  clock: 1  # 80d9
+  nonce: 80d9  # 80d9
+  data:  # 80d9
+    kind: work_item  # 80d9
+    title: "Two calls of one name on one line are one unresolved edge and the first emitted wins, in every language; Java gives every chain link the chain's first line"  # 80d9
+    status: todo_hard  # 80d9
+    priority: 2  # 80d9
+    parent:  # 80d9
+    tags:  # 80d9
+    - analysis_quality  # 80d9
+    - shared_call_resolution  # 80d9
+    isbefore: []  # 80d9
+    duplicate_of: []  # 80d9
+    not_duplicate_of: []  # 80d9
+    pr_ref:  # 80d9
+    description: "STATEMENT: two calls of one name written on one line by one caller are two call sites, each answered on its own facts. OBSERVED: an unresolved edge's id is (caller, callee name, line), so same-line twins are one id and the first emitted wins before any linker runs, in every language. Builder chains make this common: Java gives every link of a chain the line where the chain STARTS (`node.start_point`; javac reports the line of the name), so `args.add(a).add(b).add(c)` is one id. The Java analyzer now orders twins so the one that states the most comes first; that is a workaround in one analyzer. A stub whose folded sites state different origins is left open (264 on jedis as the linkers see it). WANTED (choose one, measure): the column in the stub id, or the twins folded with their per-site keys before the linkers and answered per site. Also: the Java stub's line should be the line of the method name. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/origins_pr2_results/ (RESULTS_core.md, RESULTS_kotlin.md, RESULTS_java.md; the blind judge's items.json, verdicts.json and key); maps ~/hg_wt_scratch/origins/okhttp.tip3.json and jedis.tip3.json against ~/hg_wt_scratch/rfacts/okhttp.after.json and jedis.after.json. Found while building receiver origins (PR #2538, ADR-0064 step 1)."  # 80d9
+    fields: {}  # 80d9
