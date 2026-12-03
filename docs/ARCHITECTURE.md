@@ -15,14 +15,14 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **407** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 147 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **71612** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16515, of which 9483 are functions, methods or classes
-- **290098** edges, test code included, by type:
-  - calls: 162646
-  - contains: 66695
-  - imports: 25879
-  - references: 15516
-  - instantiates: 14335
+- **408** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 148 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **71700** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16531, of which 9491 are functions, methods or classes
+- **290400** edges, test code included, by type:
+  - calls: 162781
+  - contains: 66779
+  - imports: 25935
+  - references: 15531
+  - instantiates: 14347
   - module_attr_ref: 2961
   - other: 2066
 
@@ -715,6 +715,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.ranking`**: Symbol and file ranking utilities for hypergumbo output.
 - **`hypergumbo_core.readme_prose`**: Which README text can be a project's description, stated once.
 - **`hypergumbo_core.receiver_blind_magnets`**: INV-fahub receiver-blind method-magnet detector (language-agnostic).
+- **`hypergumbo_core.receiver_origin`**: Where a receiver nobody could type came from: ``meta["receiver_orig...
 - **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
@@ -1043,8 +1044,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: e19e043c4309
-  commit_count: 10603
+  commit: a22d8f84a2e7
+  commit_count: 10607
   hypergumbo: 10.0.0
   python: 3.12.3
 -->

@@ -1307,8 +1307,16 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``parameters`` for analyzers that don't extract "
                 "types."),
     MetaKeySpec("return_type", AXIS_SYMBOL_META,
-                "Declared return type on function / method Symbols. "
-                "Populated by typed-language analyzers."),
+                "Declared return type on function / method Symbols: the type "
+                "as the source writes it, type arguments kept (``List<Owner>``, "
+                "``Response.Builder``, ``Call?``; ADR-0064 step 1, ruling 3). "
+                "A reader that wants the type's name alone strips the rest "
+                "(``type_visibility.without_type_arguments``). Absent where "
+                "the source declares none. Written by the Python analyzer "
+                "(the annotation, unparsed), Apex (the type node's text, "
+                "``void`` included) and Luau; the Java analyzer writes a "
+                "short name re-parsed from the signature, not yet the type "
+                "as written. Read by the method-call-recovery linker."),
     MetaKeySpec("inferred_return_type", AXIS_SYMBOL_META,
                 "Inferred return type for Symbols whose declared "
                 "type is missing. Set by the limited type-inference "
@@ -1530,6 +1538,32 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 discipline_note=(
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
                     "argument_count= argument."
+                )),
+    MetaKeySpec("receiver_origin", AXIS_EDGE_META,
+                "On an unresolved call edge whose receiver the analyzer could "
+                "not type: where the receiver came from, one nested value "
+                "(``hypergumbo_core.receiver_origin``). ``{\"kind\": "
+                "\"call\", \"callee\": .., ...}``: the result of a call, "
+                "stated as a stub of that call would state it "
+                "(``argument_count``, ``qualifier``, ``receiver_type_hint``, "
+                "``enclosing_class``, ``super_receiver``, ``call_construct``), "
+                "with ``receiver`` holding the origin of that call's own "
+                "untyped receiver (a chain, at most four calls deep); "
+                "``{\"kind\": \"builtin_value\"}``: a literal or other value "
+                "of the language itself. Present only where none of "
+                "``receiver_type_hint``, ``qualifier``, ``super_receiver`` and "
+                "``inherited_field_receiver`` is (ADR-0064 step 1; audit 0031, "
+                "pair 7). Says where the value came from, not its type. PER "
+                "CALL SITE: sites of one stub with different origins leave "
+                "``receiver_origin_values`` and no key "
+                "(``ir.receiver_varies_by_site``).",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: analyze.base.make_unresolved_edge, from its "
+                    "receiver_origin= argument, which refuses a value "
+                    "receiver_origin.well_formed does not read."
                 )),
     MetaKeySpec("receiver_builtin_value", AXIS_EDGE_META,
                 "On an unresolved method-call edge whose receiver has no "

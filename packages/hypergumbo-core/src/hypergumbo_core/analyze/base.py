@@ -162,6 +162,7 @@ module.
 from __future__ import annotations
 
 import functools
+import copy
 import hashlib
 import importlib.util
 import os
@@ -173,7 +174,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 import posixpath
 from pathlib import Path
-from collections.abc import Container, Iterable, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, AbstractSet, Any, Callable, ClassVar, Dict, Iterator, Optional, Sized
 
 from ..library_signatures import load_library_signatures
@@ -203,6 +204,7 @@ from ..identity_schemes import (
 from ..axis_meta_keys import write_meta_key
 from ..call_constructs import require_declared as _require_declared_construct
 from ..candidates import listed as _listed_candidates
+from ..receiver_origin import well_formed as _origin_well_formed
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
@@ -1216,6 +1218,7 @@ def make_unresolved_edge(
     instantiates: bool = False,
     argument_count: Optional[int] = None,
     candidates: Optional[Iterable[str]] = None,
+    receiver_origin: Optional[Mapping[str, Any]] = None,
 ) -> Edge:
     """Create an unresolved-external call edge for a callee not in the project.
 
@@ -1301,6 +1304,15 @@ def make_unresolved_edge(
             ``Edge.meta`` under ``"candidates"``, sorted and capped
             (:mod:`hypergumbo_core.candidates`); fewer than two writes
             nothing.
+        receiver_origin: Where a receiver the analyzer could not type came
+            from (:mod:`hypergumbo_core.receiver_origin`: built by
+            ``call_origin`` or ``builtin_value_origin``). Lands on
+            ``Edge.meta`` under ``"receiver_origin"``, a copy, ONLY when
+            none of ``receiver_type_hint``, ``qualifier``, ``super_receiver``
+            and ``inherited_field_receiver`` is given: those say what the
+            receiver is, and an origin beside them would be a second answer
+            (audit 0031, pair 7). A value the module does not read as an
+            origin raises ``ValueError``.
     """
     # Both slots through the factory (ADR-0036 Ruling 1): the name slot folds
     # ':' to '.', so a selector, a Rust/C++ path or a PowerShell argument such
@@ -1357,6 +1369,17 @@ def make_unresolved_edge(
         hint_meta["candidates"] = tied
         if cut:
             hint_meta["candidates_cut"] = cut
+    if receiver_origin is not None and not (
+        receiver_type_hint is not None or qualifier is not None or super_receiver
+        or inherited_field_receiver is not None
+    ):
+        if not _origin_well_formed(receiver_origin):
+            raise ValueError(
+                f"receiver_origin={receiver_origin!r} is not an origin "
+                "hypergumbo_core.receiver_origin reads; build it with "
+                "call_origin or builtin_value_origin"
+            )
+        hint_meta["receiver_origin"] = copy.deepcopy(dict(receiver_origin))
     return Edge.create(
         src=src_id,
         dst=dst_id,
