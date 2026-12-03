@@ -55,11 +55,13 @@ repository. The stub's facts say so, and each refuses:
   callee a function of that module: the holder asked for is a function,
   never some type's method.
 * ``receiver_origin`` of kind ``builtin_value``: the analyzer says the
-  receiver is a literal or another value of the language itself
-  (``"x".trim()``), which is an instance of no type of the repository. An
-  origin of kind ``call`` refuses nothing here: the inherited-calls linker
-  has tried to type it, and a call it could not type is the population this
-  linker exists for.
+  receiver is a literal or another value of the language itself. A method of
+  a repository type is not called on one (``"x".drain()`` is not
+  ``Pipe.drain``), so such a method is no holder for this call; a callable
+  that DECLARES its receiver's type (an extension function,
+  ``fun String.toHttpUrl()``) still is. An origin of kind ``call`` refuses
+  nothing: the inherited-calls linker has tried to type it, and a call it
+  could not type is the population this linker exists for.
 * ``stdlib_member_name``: the analyzer says the language's own library
   defines this name on its types (JavaScript ``push``, ``then``,
   ``forEach``). The library is then a second holder: ``items.push(x)`` on an
@@ -130,9 +132,9 @@ from ..ir import (
     stated_module_of,
 )
 from ..import_scope import MODULES_ARE_FILES, ImportScope
-from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import call_language, declaring_files, dotted, module_keys
 from .method_call_recovery import parse_unresolved_name, short_name
+from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from .receiver_type_dispatch import RECEIVER_META_KEYS
 from .registry import (
     LinkerActivation,
@@ -171,9 +173,6 @@ def _holder_to_look_up(
     meta = edge.meta or {}
     if any(meta.get(fact) for fact in _REFUSING_FACTS) or receiver_varies_by_site(meta):
         return None
-    origin = stated_origin(meta)
-    if origin is not None and origin["kind"] == BUILTIN_VALUE:
-        return None
     callee = parse_unresolved_name(edge.dst)
     if not callee:
         return None
@@ -202,6 +201,12 @@ def _holder_to_look_up(
     return _BARE, bound.name
 
 
+def _declares_its_receiver(symbol: Symbol) -> bool:
+    """Is ``symbol`` a callable that names the type it is called on (an
+    extension function, a free function called with method syntax)?"""
+    return any((symbol.meta or {}).get(key) for key in RECEIVER_META_KEYS)
+
+
 @register_linker(
     "single-holder-name-linker",
     priority=36,  # Last of the call resolvers: after method-call-recovery (35).
@@ -228,7 +233,7 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             continue
         language, name = call_language(symbol.language or ""), short_name(symbol.name)
         holders.setdefault((language, symbol.kind, name), []).append(symbol)
-        if symbol.kind == _BARE and any((symbol.meta or {}).get(k) for k in RECEIVER_META_KEYS):
+        if symbol.kind == _BARE and _declares_its_receiver(symbol):
             holders.setdefault((language, _ON_A_RECEIVER, name), []).append(symbol)
 
     functions_at = {
@@ -263,6 +268,11 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             continue
         wanted = _holder_to_look_up(edge, scope, leads_to_a_function)
         found = holders.get((call_language(caller.language or ""), *wanted), ()) if wanted else ()
+        origin = stated_origin(edge.meta)
+        if origin is not None and origin["kind"] == BUILTIN_VALUE:
+            # A value of the language: only a callable that declares its
+            # receiver's type can be called on it.
+            found = [holder for holder in found if _declares_its_receiver(holder)]
         if len(found) > 1:
             # Several holders: the name is refused, and the stub keeps what
             # it was refused among (``candidates``).

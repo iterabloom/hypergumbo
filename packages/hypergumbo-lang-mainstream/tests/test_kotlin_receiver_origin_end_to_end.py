@@ -169,3 +169,16 @@ def test_a_literal_receiver_is_not_bound_by_name(tmp_path: Path) -> None:
     })
     assert _resolved(data, "literal", "drain") == []
     assert _resolved(data, "untraced", "drain") == [("io.Pipe.drain", "name")]
+
+
+def test_an_extension_on_a_literal_is_bound_by_name(tmp_path: Path) -> None:
+    """``"x".toUrl()`` with ``fun String.toUrl()`` declared in the
+    repository: the extension names the type it is called on, so it holds
+    the name for a literal receiver. A class's method of the same name
+    beside it does not make it a tie for the literal."""
+    data = _map(tmp_path, {
+        "net/Urls.kt": "package net\n\nfun String.toUrl(): Int = 1\n",
+        "net/Link.kt": "package net\n\nclass Link {\n    fun toUrl(): Int = 2\n}\n",
+        "app/Main.kt": "package app\n\nfun literal() {\n    \"x\".toUrl()\n}\n",
+    })
+    assert _resolved(data, "literal", "toUrl") == [("net.toUrl", "name")]

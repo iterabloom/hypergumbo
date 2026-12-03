@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Two linkers that guess at an untyped receiver read ``receiver_origin``.
+"""Two linkers that guess at an untyped receiver, and ``receiver_origin``.
 
 * ``method_call_recovery`` (the class-hint guess: "the caller constructs a
-  ``Detail``, so an untyped ``.load()`` is ``Detail.load``"): a stub that
-  states an origin of either kind is not guessed at. The producer said where
-  the receiver came from; the inherited-calls linker typed it or left it
-  open.
-* ``single_holder_name``: a ``builtin_value`` origin is refused (the
-  receiver is a value of the language, not the one repository type that
-  holds the name). A ``call`` origin is left as it was.
+  ``Detail``, so an untyped ``.load()`` is ``Detail.load``"): a receiver said
+  to be a value of the language (``builtin_value``) is not guessed at. A
+  receiver said to be a call's result still is: the inherited-calls linker
+  has had it, and a stub it could not type is no better informed than one
+  that says nothing. (Measured on okhttp: refusing those lost 885 resolved
+  calls, most of them right.)
+* ``single_holder_name``: for a ``builtin_value`` receiver a method of a
+  repository type is no holder (``"x".load()`` is not ``Detail.load``); an
+  extension function, which declares the type it is called on, still is
+  (``"x".toHttpUrl()``). A ``call`` origin is left as it was.
 
 Each test asserts the bind on the stub without the key first.
 """
@@ -16,8 +19,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.import_scope import ImportScope
@@ -79,11 +80,14 @@ class TestTheRecoveryLinker:
     def test_control_a_stub_that_says_nothing_is_guessed_at(self) -> None:
         assert self._recovered(_stub()) == [LOAD.id]
 
-    @pytest.mark.parametrize("origin", [
-        call_origin("open", argument_count=0), builtin_value_origin(),
-    ])
-    def test_a_stated_origin_is_not_guessed_at(self, origin: dict[str, Any]) -> None:
-        assert self._recovered(_stub(origin)) == []
+    def test_a_value_of_the_language_is_not_guessed_at(self) -> None:
+        """``"x".load()``: no instance of the ``Detail`` the caller constructs."""
+        assert self._recovered(_stub(builtin_value_origin())) == []
+
+    def test_a_call_result_the_pass_left_untyped_is_still_guessed_at(self) -> None:
+        """``open().load()`` with ``open`` a library's: the stub is no better
+        informed than one that says nothing."""
+        assert self._recovered(_stub(call_origin("open", argument_count=0))) == [LOAD.id]
 
     def test_a_malformed_value_is_no_origin(self) -> None:
         """A value the reader does not read states nothing: the stub is
@@ -107,9 +111,31 @@ class TestTheNameLinker:
     def test_control_a_stub_that_says_nothing(self) -> None:
         assert self._bound(_stub()) == [LOAD.id]
 
-    def test_a_builtin_value_is_refused(self) -> None:
-        """``"x".load()``: the language's value, not the repository's type."""
+    def test_a_types_method_is_not_called_on_a_value_of_the_language(self) -> None:
+        """``"x".load()``: not the ``load`` of the repository's ``Detail``."""
         assert self._bound(_stub(builtin_value_origin())) == []
+
+    def test_an_extension_is_called_on_a_value_of_the_language(self) -> None:
+        """``fun String.load()`` beside ``Detail.load``: for a literal
+        receiver the extension is the one holder; for a receiver nothing
+        is said of, the two are a tie."""
+        extension = Symbol(
+            id="kotlin:app/Ext.kt:1-1:load:function", name="load", kind="function",
+            language="kotlin", path="app/Ext.kt", qualified_name="app.load",
+            span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run", meta={"extension_receiver": "String"},
+        )
+        scope = ImportScope(own_namespace="app", library_names_screened=True)
+
+        def bound(stub: Edge) -> list[str]:
+            result = link_single_holder_name(LinkerContext(
+                repo_root=Path("/"), symbols=[CALLER, DETAIL, LOAD, extension], edges=[stub],
+                import_scopes={CALLER.path: scope},
+            ))
+            return [edge.dst for edge in result.edges]
+
+        assert bound(_stub(builtin_value_origin())) == [extension.id]
+        assert bound(_stub()) == []
 
     def test_a_call_origin_is_left_as_it_was(self) -> None:
         assert self._bound(_stub(call_origin("open", argument_count=0))) == [LOAD.id]
