@@ -4455,7 +4455,34 @@ def _extract_edges(
             return None
         if facts.own_member is not None:
             return _definite((facts.own_member.meta or {}).get("return_type"))
+        if obj is None and static_imports and method in static_imports:
+            return _static_import_result(call, method, static_imports[method])
         return _call_return_type(call, facts.current_class)
+
+    def _static_import_result(call: "tree_sitter.Node", method: str, module: str) -> str | None:
+        """A bare call of a statically imported method: the type every
+        overload of the name its type declares returns, when that is one
+        builtin type (a return type of another kind is written from the
+        declaring file's place). ``None`` when the enclosing type declares
+        a method of the name (its member shadows the import, JLS 6.4.1)."""
+        owner = _get_enclosing_type_symbol(call, file_path, symbol_by_position)
+        if owner is not None and members_by_name.get(f"{owner.name}.{method}"):
+            return None
+        types = [
+            t for t in reference_index.types_by_short.get(module.rpartition(".")[2], ())
+            if t.qualified_name == module
+        ]
+        if len(types) != 1:
+            return None
+        returns = {
+            (m.meta or {}).get("return_type")
+            for m in reference_index.methods_by_qualified.get(f"{module}.{method}", ())
+            if m.path == types[0].path
+        }
+        (written,) = returns if len(returns) == 1 else (None,)
+        element = without_type_arguments(written or "").split("[", 1)[0].strip()
+        builtin = element in _JAVA_PRIMITIVE_TYPES or element in _JAVA_BUILTIN_REFERENCE_TYPES
+        return written if builtin else None
 
     def _argument_entry(node: "tree_sitter.Node") -> dict[str, Any]:
         """What the call's code states about the argument ``node``
