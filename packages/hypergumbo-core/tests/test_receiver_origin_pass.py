@@ -130,6 +130,15 @@ class TestOneHop:
         inline = _stub("execute", receiver_origin=_new_call(), line=4)
         assert _bound(_link([inline])) == [EXECUTE.id]
 
+    def test_a_method_the_typed_receiver_does_not_declare_stays_open(self) -> None:
+        """``call.retry()``: the receiver is typed ``Call`` by its origin, and
+        neither ``Call`` nor an ancestor declares ``retry``. No edge, and no
+        refusal either: nothing was tied. Control: ``execute``, which ``Call``
+        declares, binds (the first test of this class)."""
+        result = _link([_stub("retry", receiver_origin=_new_call())])
+        assert result.edges == []
+        assert result.refused == []
+
     def test_a_method_the_type_inherits(self) -> None:
         """``Call`` extends ``Base``, which declares ``cancel``: Site 2's walk."""
         base = _sym("class", "Base", "lib/Base.kt", (1, 30), "lib.Base")
