@@ -286,7 +286,8 @@ from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     java_lang_default_spellings,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
-from hypergumbo_core.analyze.var_scope import ScopedVarTypes
+from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
+from hypergumbo_core.receiver_origin import DEPTH_CAP, builtin_value_origin, call_origin
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
@@ -749,6 +750,11 @@ def _walk_tree(node: "tree_sitter.Node"):
         yield current
         # Reverse children so left-to-right order is preserved
         stack.extend(reversed(current.children))
+
+
+#: The receivers that are a literal of the language (JLS 15.8.1-2): a call on
+#: one is a call on a ``String`` or a ``Class``, never on a repository type.
+_JAVA_LITERAL_RECEIVERS: frozenset[str] = frozenset({"string_literal", "class_literal"})
 
 
 #: Java's primitive types (JLS 4.2): a declared return type, never a type a
@@ -3153,6 +3159,13 @@ def _extract_edges(
     # (scope, name) of every local whose type the source DECLARED: an inferred
     # type never replaces one (see ``_bind_declarator``).
     declared_locals: set[tuple[int, str]] = set()
+    # Where each ``var`` local the analyzer could not type CAME FROM
+    # (``receiver_origin``; ADR-0064 step 1), ``None`` for a ``var`` local of
+    # no stated origin: a local either way, so never an inherited field.
+    # Scoped exactly like ``var_types``; the map that binds a local hides the
+    # name in the other (``ScopedBindings.hide``), so the two never both
+    # answer for one name.
+    var_origins: ScopedBindings[dict[str, Any] | None] = ScopedBindings()
     # Type parameters seen so far in the file (``<T>``): a bare ``T`` is not a
     # class in any package, so it must never be sent to the ``java.lang`` slot.
     type_params: set[str] = set()
@@ -3160,6 +3173,7 @@ def _extract_edges(
     def _bind(name: str, type_name: str, *, local: bool) -> None:
         if local:
             var_types[name] = type_name
+            var_origins.hide(name)
         else:
             var_types.bind_outer(name, type_name)
 
@@ -3257,6 +3271,7 @@ def _extract_edges(
             not all(part.isidentifier() for part in parts)
             or parts[0] in ("this", "super")
             or parts[0] in var_types
+            or parts[0] in var_origins
             or parts[0] in type_params
             or parts[-1] not in project_class_names
         ):
@@ -3385,11 +3400,17 @@ def _extract_edges(
         module: str
         ext_ref: ExternalRef | None
         stdio_receiver: bool
+        receiver_origin: dict[str, Any] | None
 
-    def _call_facts(node: "tree_sitter.Node") -> _CallFacts | None:
+    def _call_facts(
+        node: "tree_sitter.Node", origin_budget: int = DEPTH_CAP,
+    ) -> _CallFacts | None:
         """The facts of the ``method_invocation`` ``node`` (:class:`_CallFacts`),
         read from the bindings the walk holds when it is asked; ``None`` for a
-        call with no name. Binds nothing and emits nothing."""
+        call with no name. Binds nothing and emits nothing.
+
+        ``receiver_origin``: where a receiver nothing else types came from
+        (:func:`_receiver_origin`), stating at most ``origin_budget`` calls."""
         # Use tree-sitter named fields: "name" is the method, "object"
         # is the receiver.  This correctly handles field_access receivers
         # like `this.svc.process()` where the object child is a
@@ -3444,6 +3465,12 @@ def _extract_edges(
 
         if not method_name:
             return None
+        # A ``var`` local of the method (``var_origins``): a variable, so
+        # never a type (JLS 6.4.2) nor an inherited field.
+        local_receiver = (
+            object_node is not None and object_node.type == "identifier"
+            and receiver_name in var_origins
+        )
         # Get class context
         ancestors = _get_class_ancestors(node, source)
         current_class = ".".join(ancestors) if ancestors else None
@@ -3509,16 +3536,18 @@ def _extract_edges(
                 if own_member is not None:
                     # Bound by the walk (``_CallFacts.own_member``).
                     resolved_sym = own_member
-                else:
-                    # A member the type inherits: the Tier-2
-                    # ``inherited_calls`` linker walks the extends
-                    # + implements chain from the type named by
-                    # ``enclosing_class`` / ``enclosing_class_id``
-                    # (WI-dukog), so the final unresolved emit
-                    # below carries the hint. ``resolved_sym``
-                    # stays None: no return type is inferred
-                    # from a member found by the linker.
-                    pr4_enclosing_class_hint = current_class
+                # A member the type inherits: the Tier-2
+                # ``inherited_calls`` linker walks the extends
+                # + implements chain from the type named by
+                # ``enclosing_class`` / ``enclosing_class_id``
+                # (WI-dukog), so the final unresolved emit
+                # below carries the hint. ``resolved_sym``
+                # stays None: no return type is inferred
+                # from a member found by the linker. Stated for
+                # an own member too, which draws no stub: it is
+                # what the call is, where another call's receiver
+                # is its result (``_receiver_origin``).
+                pr4_enclosing_class_hint = current_class
 
         # ``super.m()`` names the PARENT's ``m``: never the type's
         # own ``m``, which is the usual caller of it. Reported
@@ -3579,6 +3608,7 @@ def _extract_edges(
             own_member is None
             and receiver_name
             and not stdio_receiver
+            and not local_receiver
             and receiver_name not in var_types
             and pr4_qualifier is None
             and receiver_name not in class_symbols
@@ -3696,7 +3726,7 @@ def _extract_edges(
         # no free functions, so that shape IS a live
         # phantom-barrier surface; it needs a signal of its own,
         # not this one.
-        pr4_call_construct = _java_call_construct(
+        pr4_call_construct = "method" if local_receiver else _java_call_construct(
             object_node, receiver_name, explicit_fq_module,
             var_types, imports, type_params,
         )
@@ -3722,7 +3752,7 @@ def _extract_edges(
             # Use import path as module hint when available
             module = (
                 imports.get(receiver_name, "external")
-                if receiver_name
+                if receiver_name and not local_receiver
                 else "external"
             )
             # Populate dst_ref when the receiver
@@ -3733,6 +3763,7 @@ def _extract_edges(
             if (
                 receiver_name
                 and receiver_name != "this"
+                and not local_receiver
                 and receiver_name in imports
             ):
                 ext_ref = ExternalRef(
@@ -3864,6 +3895,7 @@ def _extract_edges(
             elif (
                 receiver_name
                 and receiver_name != "this"
+                and not local_receiver
                 and receiver_name[:1].isupper()
                 and (
                     wildcard_imports
@@ -3882,6 +3914,17 @@ def _extract_edges(
                     module_path=wildcard_module,
                     name=method_name,
                 )
+        # WHERE AN UNTYPED RECEIVER CAME FROM (``receiver_origin``; ADR-0064
+        # step 1), stated only where nothing above says what it is: a call
+        # the registry did not type, a ``var`` local, a literal.
+        receiver_origin: dict[str, Any] | None = None
+        if object_node is not None and pr4_receiver_type_hint is None:
+            if object_node.type == "method_invocation":
+                receiver_origin = _receiver_origin(object_node, origin_budget)
+            elif local_receiver and receiver_name is not None:
+                receiver_origin = var_origins[receiver_name]
+            elif object_node.type in _JAVA_LITERAL_RECEIVERS:
+                receiver_origin = builtin_value_origin()
         return _CallFacts(
             method_name=method_name, object_node=object_node,
             receiver_name=receiver_name, current_class=current_class,
@@ -3891,10 +3934,67 @@ def _extract_edges(
             enclosing_class=pr4_enclosing_class_hint, qualifier=pr4_qualifier,
             super_receiver=pr4_super_receiver, call_construct=pr4_call_construct,
             module=module, ext_ref=ext_ref, stdio_receiver=stdio_receiver,
+            receiver_origin=receiver_origin,
         )
+
+    def _receiver_origin(
+        call: "tree_sitter.Node", budget: int,
+    ) -> dict[str, Any] | None:
+        """The ``receiver_origin`` of a receiver that is the result of the
+        ``method_invocation`` ``call``: the call stated as its own stub states
+        it (:func:`_call_facts`), chained through its receiver's origin when
+        that receiver is itself untyped. ``None`` (no origin at all) when the
+        chain would hold more than ``budget`` calls, when ``call``'s stub says
+        its receiver is an inherited field (no origin can state that), and
+        when its receiver is untyped and of no stated origin (a cast, an
+        untyped lambda parameter, a link too deep): a chain cut short would
+        read the last link as a call with no receiver, and type the wrong
+        call."""
+        if budget <= 0:
+            return None
+        facts = _call_facts(call, budget - 1)
+        if facts is None or facts.inherited_field_receiver is not None:
+            return None
+        receiver = facts.object_node
+        if (
+            receiver is not None and receiver.type not in ("this", "super")
+            and not (facts.receiver_type_hint or facts.qualifier)
+            and facts.receiver_origin is None
+        ):
+            return None
+        return call_origin(
+            facts.method_name,
+            argument_count=_java_argument_count(call),
+            qualifier=facts.qualifier,
+            receiver_type_hint=facts.receiver_type_hint,
+            enclosing_class=facts.enclosing_class,
+            super_receiver=facts.super_receiver,
+            call_construct=facts.call_construct,
+            receiver=facts.receiver_origin,
+        )
+
+    def _bind_var_origin(declarator: "tree_sitter.Node") -> None:
+        """A ``var`` local inside a method: where its value came from (a
+        call's result, a literal; else ``None``), and the name hidden from
+        ``var_types`` (a field of that name does not type it). An analyzer
+        typing of the value, visited after (a constructor, a library row),
+        binds ``var_types`` and hides this in turn."""
+        name_node = declarator.child_by_field_name("name")
+        value = declarator.child_by_field_name("value")
+        if name_node is None or value is None:  # pragma: no cover - ``var`` needs both
+            return
+        origin: dict[str, Any] | None = None
+        if value.type == "method_invocation":
+            origin = _receiver_origin(value, DEPTH_CAP)
+        elif value.type in _JAVA_LITERAL_RECEIVERS:
+            origin = builtin_value_origin()
+        name = _node_text(name_node, source)
+        var_types.hide(name)
+        var_origins[name] = origin
 
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
+        var_origins.close_scopes_before(node)
         # Check for extends (superclass) / implements in class declarations
         if node.type == "class_declaration":
             # The edge's SOURCE is the class this declaration node declares,
@@ -3937,10 +4037,12 @@ def _extract_edges(
             # every later method in the file, typing a sibling's use of a
             # ``Socket f`` FIELD as ``java.io.File`` (INV-vugon).
             var_types.open_scope(node)
+            var_origins.open_scope(node)
             # Parameter types, for method call resolution; they close with
             # the method like its locals (INV-zabud).
             for param_name, param_type in _extract_param_types(node, source).items():
                 var_types[param_name] = param_type
+                var_origins.hide(param_name)
 
         # Class field declarations — track field types for method call resolution
         # Java: private Repository repo; → var_types["repo"] = "Repository"
@@ -3977,11 +4079,22 @@ def _extract_edges(
         # so a constructor initializer visited afterwards still narrows it to
         # the concrete type.
         elif node.type == "local_variable_declaration":
-            declared = _declared_type_name(node.child_by_field_name("type"), source)
+            local_type = node.child_by_field_name("type")
+            declared = _declared_type_name(local_type, source)
             if declared is not None:
                 for child in node.children:
                     if child.type == "variable_declarator":
                         _bind_declarator(child, declared, exact=True)
+            # ``var x = <expr>`` declares no type: where the value came from
+            # is recorded instead, in a method only (a block outside one
+            # opens no scope, and a binding there would outlive it).
+            elif (
+                local_type is not None and _node_text(local_type, source) == "var"
+                and var_origins.scope_end is not None
+            ):
+                for child in node.children:
+                    if child.type == "variable_declarator":
+                        _bind_var_origin(child)
 
         # ``catch (IOException e)`` — one declared type binds; a multi-catch
         # (``A | B e``) declares no single type and binds nothing.
@@ -4154,6 +4267,7 @@ def _extract_edges(
                         call_construct=facts.call_construct,
                         qualifier=facts.qualifier,
                         super_receiver=facts.super_receiver,
+                        receiver_origin=facts.receiver_origin,
                         argument_count=_java_argument_count(node),
                     )
                     # The enclosing class's id, found by position, beside
