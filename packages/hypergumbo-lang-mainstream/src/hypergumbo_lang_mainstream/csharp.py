@@ -2832,6 +2832,40 @@ def _constructed_type_as_written(node: "tree_sitter.Node", source: bytes) -> Opt
     return None
 
 
+def _constructor_owner_arities(symbols: list[Symbol]) -> dict[str, int]:
+    """For each constructor of one file's ``symbols``, the type arity of the
+    type that declares it: the tightest type symbol of the constructor's
+    name that encloses it (``meta["type_arity"]``). ``Policy()`` and
+    ``Policy<TResult>()`` share the name ``Policy.Policy``, and only this
+    tells which type a constructor builds. A constructor no type encloses
+    (none, in valid C#) is left out."""
+    types = [s for s in symbols if isinstance((s.meta or {}).get("type_arity"), int)
+             and s.span is not None and s.kind in ("class", "struct", "record")]
+    arities: dict[str, int] = {}
+    for ctor in symbols:
+        span = ctor.span
+        if ctor.kind != "constructor" or span is None:
+            continue
+        owner = ctor.name.rsplit(".", 1)[-1]
+        around = [t for t in types if t.name.rsplit(".", 1)[-1] == owner
+                  and t.span is not None and t.span.encloses(span)]
+        if around:
+            tightest = min(around, key=lambda t: t.span.end_line - t.span.start_line
+                           if t.span is not None else 0)
+            arities[ctor.id] = int((tightest.meta or {})["type_arity"])
+    return arities
+
+
+def _constructed_arity(node: "tree_sitter.Node") -> int:
+    """How many type arguments ``new T<..>(..)`` writes for its type
+    (``new Box<int>()`` 1, ``new Box()`` 0). A type written through its
+    namespace is reported as written and bound by the linkers, not here."""
+    written = node.child_by_field_name("type")
+    listed = (find_child_by_type(written, "type_argument_list")
+              if written is not None and written.type == "generic_name" else None)
+    return len(listed.named_children) if listed is not None else 0
+
+
 def _construction_stub(
     caller: Symbol, written: str, node: "tree_sitter.Node", run: AnalysisRun,
     stated: "_ArgumentsOf", candidates: Optional[list[str]] = None,
@@ -3158,6 +3192,7 @@ def _extract_edges_from_file(
     using_aliases: dict[str, str] | None = None,
     field_type_registry: dict[str, dict[str, str]] | None = None,
     global_ctors: dict[str, list[Symbol]] | None = None,
+    ctor_arities: dict[str, int] | None = None,
     file_symbols: list[Symbol] | None = None,
     absorbed: SymbolsAt | None = None,
 ) -> list[Edge]:
@@ -3229,6 +3264,8 @@ def _extract_edges_from_file(
         using_aliases = {}
     if global_ctors is None:  # pragma: no cover - defensive default
         global_ctors = {}
+    if ctor_arities is None:  # pragma: no cover - defensive default
+        ctor_arities = {}
     try:
         source = file_path.read_bytes()
         tree = parser.parse(source)
@@ -3649,6 +3686,17 @@ def _extract_edges_from_file(
                     else resolved_by.NAME
                 )
                 overloads = global_ctors.get(ctor_key)
+                # The constructors of the type of the arity written
+                # (``new Policy<int>()`` builds ``Policy<TResult>``, never
+                # ``Policy``): one left is the constructor; none left keeps
+                # every one, as before.
+                arity = _constructed_arity(node)
+                of_arity = [c for c in overloads or ()
+                            if ctor_arities.get(c.id, arity) == arity]
+                if of_arity and overloads and len(of_arity) < len(overloads):
+                    overloads = of_arity
+                    if len(of_arity) == 1:
+                        ctor, _by = of_arity[0], resolved_by.NAME
                 tied: list[Symbol] = []
                 if overloads and len(overloads) > 1:
                     arg_list = find_child_by_type(node, "argument_list")
@@ -4013,11 +4061,13 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
         # overloads); keyed by the `Type.Type` name so the object-creation site
         # can pick the arity-matching overload.
         global_ctors: dict[str, list[Symbol]] = {}
+        ctor_arities: dict[str, int] = {}
         for analysis in file_analyses.values():
             for symbol in analysis.symbols:
                 self.register_symbol(symbol, global_symbols)
                 if symbol.kind == "constructor":
                     global_ctors.setdefault(symbol.name, []).append(symbol)
+            ctor_arities.update(_constructor_owner_arities(analysis.symbols))
 
         # Aggregate field type registry for chained this.field.field.Method()
         field_type_registry: dict[str, dict[str, str]] = {}
@@ -4041,6 +4091,7 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
                 using_aliases=analysis.import_aliases,
                 field_type_registry=field_type_registry,
                 global_ctors=global_ctors,
+                ctor_arities=ctor_arities,
                 file_symbols=analysis.symbols,
                 absorbed=file_absorbed[cs_file],
             )
