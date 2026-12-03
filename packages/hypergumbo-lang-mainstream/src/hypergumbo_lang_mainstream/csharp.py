@@ -29,7 +29,14 @@ This analyzer uses tree-sitter to parse C# files and extract:
   (``_argument_entries``: its label, a literal's or a declared variable's
   type, the type a ``new`` / cast / ``typeof`` / ``this`` writes, or the
   shape of a lambda, a method group or ``null``), which the shared pass
-  judges against each overload's parameter types. The shared pass leaves
+  judges against each overload's parameter types. A method and a local
+  function record ``meta["type_arity"]``, how many type parameters they
+  declare themselves, and every call stub ``type_argument_count``, how many
+  type arguments the call writes (``_type_argument_count``; a bare
+  ``M<T>()`` is a call too): overloads that differ only in their generic
+  arity (``Handle()`` / ``Handle<TException>()``) are told apart by it,
+  here and in the shared pass (``overload_arity.by_type_arguments``;
+  WI-tosut part b). The shared pass leaves
   out the overloads that cannot take that many, and so does the analyzer's
   own bind (``member`` in ``_extract_edges_from_file``; WI-tosut)
 - Property declarations, whose stable_id is the ADR-0035 producer formula
@@ -233,8 +240,8 @@ from hypergumbo_core.analyze.base import (
     resolving_type_names,
 )
 from hypergumbo_core.overload_arity import (
-    PARAMETERS_KEY, best_by_arity, declared_around, parameter_entry, scoped_stable_id,
-    scoped_table_stable_id,
+    PARAMETERS_KEY, best_by_arity, by_type_arguments, declared_around, parameter_entry,
+    scoped_stable_id, scoped_table_stable_id,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.c_family import c_family_with_guards
@@ -1754,6 +1761,7 @@ def _csharp_local_function(
     annotations = _extract_annotations(node, source)
     meta: dict[str, object] = {"annotations": annotations} if annotations else {}
     meta.update(_csharp_parameters(node, source))
+    meta["type_arity"] = len(declared_type_parameters(node, source)[0])
     return _csharp_symbol(
         node, run, file_path, name=".".join([*cls_ancestors[-1:], *owners, name]),
         kind="function",
@@ -2261,8 +2269,12 @@ def _extract_parsed_symbols(
                 receiver_type = _csharp_extension_receiver(node, source)
                 if receiver_type is not None:
                     meta = {**(meta or {}), "extension_receiver": receiver_type}
-                # The parameters it declares, for overload choice (WI-tosut).
-                meta = {**(meta or {}), **_csharp_parameters(node, source)} or None
+                # The parameters it declares, and how many type parameters
+                # it declares itself, for overload choice (WI-tosut).
+                meta = {
+                    **(meta or {}), **_csharp_parameters(node, source),
+                    "type_arity": len(declared_type_parameters(node, source)[0]),
+                }
 
                 # Extract signature
                 signature = _extract_csharp_signature(node, source, is_constructor=False)
@@ -2942,6 +2954,30 @@ def _argument_count(call: "tree_sitter.Node") -> Optional[int]:
     return sum(1 for c in arguments.children if c.type == "argument")
 
 
+def _callee_name_node(call: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The node naming the method an ``invocation_expression`` calls: the
+    member's name of ``x.M()`` / ``x.M<T>()``, or the callee of a bare
+    ``M()`` / ``M<T>()`` (an ``identifier`` or a ``generic_name``); None for
+    any other callee (``x?.M()``, a delegate's call ``f()()``)."""
+    function = call.child_by_field_name("function")
+    if function is not None and function.type == "member_access_expression":
+        return function.child_by_field_name("name")
+    if function is not None and function.type in ("identifier", "generic_name"):
+        return function
+    return None
+
+
+def _type_argument_count(call: "tree_sitter.Node") -> int:
+    """How many explicit type arguments an invocation writes (WI-tosut part
+    b): the types of the callee's ``type_argument_list`` (``Handle<Ex>()``
+    1, ``Pair<A, B>()`` 2), 0 for a callee written without one, whose type
+    arguments are inferred. The shared pass keeps the overloads that declare
+    that many type parameters (``overload_arity.by_type_arguments``)."""
+    name = _callee_name_node(call)
+    listed = find_child_by_type(name, "type_argument_list") if name is not None else None
+    return len(listed.named_children) if listed is not None else 0
+
+
 #: The type C# gives a literal of a kind that has one, in C#'s own name
 #: (``argument_fit``'s C# table reads these names). An integer or a real
 #: literal is typed by its value and suffix (:func:`_numeric_literal_type`).
@@ -3250,17 +3286,12 @@ def _extract_edges_from_file(
 
     def get_callee_name(node: "tree_sitter.Node") -> Optional[str]:
         """The name of the method an invocation calls: the member's name of
-        ``x.M()`` (``M`` of ``x.M<T>()`` too), the identifier of ``M()``;
-        None for any other callee (``x?.M()``, ``M<T>()``)."""
-        function = node.child_by_field_name("function")
-        if function is not None and function.type == "member_access_expression":
-            name = function.child_by_field_name("name")
-            if name is not None and name.type == "generic_name":
-                name = find_child_by_type(name, "identifier")
-            return node_text(name, source) if name is not None else None
-        if function is not None and function.type == "identifier":
-            return node_text(function, source)
-        return None
+        ``x.M()`` (``M`` of ``x.M<T>()`` too), the identifier of ``M()`` and
+        of ``M<T>()``; None for any other callee (``x?.M()``)."""
+        name = _callee_name_node(node)
+        if name is not None and name.type == "generic_name":
+            name = find_child_by_type(name, "identifier")
+        return node_text(name, source) if name is not None else None
 
     def bind(
         caller: Symbol, call: "tree_sitter.Node", callee: Symbol,
@@ -3300,18 +3331,20 @@ def _extract_edges_from_file(
         """The member ``key`` (``Type.M``) of this file that ``call`` can
         reach by the number of arguments it writes (WI-tosut,
         ``overload_arity.best_by_arity`` over each overload's
-        ``meta["parameters"]``). Of several that take them, the one chosen
-        before arity was read, the last declared, when it is among them,
-        else the last of them (the arguments' types are not read). None
-        takes them: None, and the call is handed over with its facts."""
+        ``meta["parameters"]``), and of those the ones declaring as many
+        type parameters as the call writes type arguments
+        (``overload_arity.by_type_arguments``). Of several left, the one
+        chosen before arity was read, the last declared, when it is among
+        them, else the last of them (the arguments' types are not read).
+        None takes them: None, and the call is handed over with its facts."""
         chosen = local_symbols.get(key)
         if chosen is None:
             return None
         overloads = declared_by_name.get(key) or [chosen]
-        admitted = best_by_arity(
+        admitted = by_type_arguments(best_by_arity(
             overloads, _argument_count(call),
             caller_id=declared_around(overloads, _caller_path, call.start_point[0] + 1),
-        )
+        ), _type_argument_count(call))
         if any(s is chosen for s in admitted):
             return chosen
         return admitted[-1] if admitted else None
@@ -3426,6 +3459,7 @@ def _extract_edges_from_file(
             argument_count = _argument_count(node)
             listed = node.child_by_field_name("arguments")
             arguments = stated_arguments(listed) if listed is not None else None
+            type_arguments = _type_argument_count(node)
             enclosing_cls = _get_enclosing_class(node, source)
             function = node.child_by_field_name("function")
             receiver = (
@@ -3445,6 +3479,7 @@ def _extract_edges_from_file(
                     enclosing_class=enclosing_cls, super_receiver=True,
                     argument_count=argument_count,
                     arguments=arguments,
+                    type_argument_count=type_arguments,
                 ))
                 continue
 
@@ -3485,6 +3520,7 @@ def _extract_edges_from_file(
                         enclosing_class=None if hidden else enclosing_cls,
                         argument_count=argument_count,
                         arguments=arguments,
+                        type_argument_count=type_arguments,
                     ))
                 continue
 
@@ -3528,6 +3564,7 @@ def _extract_edges_from_file(
                         call_construct="method",
                         argument_count=argument_count,
                         arguments=arguments,
+                        type_argument_count=type_arguments,
                     ))
                 continue
 
@@ -3552,6 +3589,7 @@ def _extract_edges_from_file(
                 qualifier=qualifier,
                 argument_count=argument_count,
                 arguments=arguments,
+                type_argument_count=type_arguments,
             ))
 
         # Object creation expression (new ClassName())
