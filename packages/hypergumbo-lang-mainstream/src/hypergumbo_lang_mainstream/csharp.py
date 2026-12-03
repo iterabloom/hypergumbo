@@ -3214,12 +3214,17 @@ def _extract_edges_from_file(
       walk starts at the parent, so the caller's own override is skipped).
 
     Every stub of a call says how many arguments it writes
-    (``argument_count``). The analyzer's own bind takes, of the overloads of
-    the name in its file, one that can take them (``member``): of several,
-    the one bound before arity was read (the last declared) if it is among
-    them, else the last of them; of none, no bind, and the stub is handed
-    over with its facts, so the shared pass can reach an overload an
-    ancestor declares (WI-tosut).
+    (``argument_count``), what each is (``arguments``) and how many type
+    arguments it writes (``type_argument_count``). The analyzer's own bind
+    takes, of the overloads of the name in its file, the ones that can take
+    them (``members``), and binds only when ONE is left (``one``): of
+    several, the arguments' types decide, which only the shared pass
+    judges, so the stub is handed over with its facts and a tie there stays
+    unresolved with its candidates (ADR-0064 ruling 4, INV-jutog); of none,
+    the stub is handed over too, so the shared pass can reach an overload an
+    ancestor declares (WI-tosut). A call left among overloads that all
+    declare one return type still types its result (``tied_return``): a
+    chained call's receiver, a ``var`` it initialises.
 
     Neither the file's short-name table nor a run-wide lookup of the callee's
     name is a reason to bind a call any more: a name looked up among every
@@ -3332,43 +3337,45 @@ def _extract_edges_from_file(
     for declared in decl_index.values():
         declared_by_name.setdefault(declared.name, []).append(declared)
 
-    def member(key: str, call: "tree_sitter.Node") -> Optional[Symbol]:
-        """The member ``key`` (``Type.M``) of this file that ``call`` can
-        reach by the number of arguments it writes (WI-tosut,
-        ``overload_arity.best_by_arity`` over each overload's
+    def members(key: str, call: "tree_sitter.Node") -> list[Symbol]:
+        """The overloads of the member ``key`` (``Type.M``) of this file
+        that ``call`` can reach by the number of arguments it writes
+        (WI-tosut, ``overload_arity.best_by_arity`` over each overload's
         ``meta["parameters"]``), and of those the ones declaring as many
         type parameters as the call writes type arguments
-        (``overload_arity.by_type_arguments``). Of several left, the one
-        chosen before arity was read, the last declared, when it is among
-        them, else the last of them (the arguments' types are not read).
-        None takes them: None, and the call is handed over with its facts."""
+        (``overload_arity.by_type_arguments``). Empty when none can."""
         chosen = local_symbols.get(key)
         if chosen is None:
-            return None
+            return []
         overloads = declared_by_name.get(key) or [chosen]
-        admitted = by_type_arguments(best_by_arity(
+        return by_type_arguments(best_by_arity(
             overloads, _argument_count(call),
             caller_id=declared_around(overloads, _caller_path, call.start_point[0] + 1),
         ), _type_argument_count(call))
-        if any(s is chosen for s in admitted):
-            return chosen
-        return admitted[-1] if admitted else None
 
-    def type_method(written: str, callee: str, call: "tree_sitter.Node") -> Optional[Symbol]:
-        """The method ``callee`` of this file's type that ``written`` names
-        (its table is keyed by the bare name, ``Type.M``), when the number of
-        type arguments written is the type's arity here, and the overload
-        that takes the arguments ``call`` writes (:func:`member`)."""
+    def type_members(written: str, callee: str, call: "tree_sitter.Node") -> list[Symbol]:
+        """The overloads of the method ``callee`` of this file's type that
+        ``written`` names (its table is keyed by the bare name, ``Type.M``),
+        when the number of type arguments written is the type's arity here,
+        that take the arguments ``call`` writes (:func:`members`)."""
         bare = _strip_type_arguments(written)
         if local_arities.get(bare, {written_arity(written)}) != {written_arity(written)}:
-            return None
-        return member(f"{bare}.{callee}", call)
+            return []
+        return members(f"{bare}.{callee}", call)
 
-    def file_target(call: "tree_sitter.Node") -> Optional[Symbol]:
-        """The declaration of this file a call reaches on C#'s own evidence:
-        a bare / ``this.`` call to the enclosing type's method, or a call on a
-        receiver of known type to that type's method. (``base.M()`` never
-        reaches the enclosing type's own ``M``.)"""
+    def one(found: list[Symbol]) -> Optional[Symbol]:
+        """THE ANALYZER BINDS ONLY ONE (ADR-0064 ruling 4, INV-jutog): of
+        several overloads the count and the written type arguments leave,
+        the arguments' types decide, which this file does not judge; the
+        call is handed to the shared pass with its facts (``arguments``),
+        and a tie there stays unresolved with its candidates."""
+        return found[0] if len(found) == 1 else None
+
+    def file_targets(call: "tree_sitter.Node") -> list[Symbol]:
+        """The declarations of this file a call may reach on C#'s own
+        evidence: a bare / ``this.`` call to the enclosing type's method, or
+        a call on a receiver of known type to that type's method. (``base.M()``
+        never reaches the enclosing type's own ``M``.)"""
         callee = get_callee_name(call)
         function = call.child_by_field_name("function")
         receiver = (
@@ -3377,18 +3384,27 @@ def _extract_edges_from_file(
             else None
         )
         if callee is None or (receiver is not None and receiver.type == "base"):
-            return None
+            return []
         if receiver is None or receiver.type == "this":
             enclosing = _get_enclosing_class(call, source)
-            return member(f"{enclosing}.{callee}", call) if enclosing else None
+            return members(f"{enclosing}.{callee}", call) if enclosing else []
         owner = receiver_type(receiver)
-        return type_method(owner, callee, call) if owner else None
+        return type_members(owner, callee, call) if owner else []
+
+    def tied_return(found: list[Symbol]) -> Optional[Symbol]:
+        """Of several overloads a call is left among, one standing for all
+        when every one is a method declaring one return type: the call's
+        result has that type whichever is meant (as the shared pass types a
+        receiver from a tied producing call)."""
+        returns = {_declared_return_type(s) if s.kind == "method" else None for s in found}
+        return found[0] if len(found) > 1 and len(returns) == 1 and None not in returns else None
 
     def receiver_type(receiver: "tree_sitter.Node") -> Optional[str]:
         """The receiver's type as the source writes it, when this file knows
         it: a typed variable, parameter or field (``var_types``), ``this._f``,
         ``new T(...)``, or a call this file resolves whose declared return
-        type is a type name (``GetDb().Execute()``)."""
+        type is a type name (``GetDb().Execute()``), the overloads it is
+        left among all declaring that one."""
         if receiver.type == "identifier":
             return var_types.get(node_text(receiver, source)) or None
         if receiver.type == "member_access_expression":
@@ -3401,7 +3417,8 @@ def _extract_edges_from_file(
             created = receiver.child_by_field_name("type")
             return node_text(created, source) if created is not None else None
         if receiver.type == "invocation_expression":
-            called = file_target(receiver)
+            found = file_targets(receiver)
+            called = one(found) or tied_return(found)
             if called is not None and called.kind == "method":
                 return _declared_return_type(called)
         return None
@@ -3511,10 +3528,13 @@ def _extract_edges_from_file(
                 hidden = receiver is None and (
                     callee_name in declared_locals or local_function is not None
                 )
-                own = (
-                    member(f"{enclosing_cls}.{callee_name}", node)
-                    if enclosing_cls and not hidden else None
+                found = (
+                    members(f"{enclosing_cls}.{callee_name}", node)
+                    if enclosing_cls and not hidden else []
                 )
+                own = one(found)
+                if own is None and tied_return(found) is not None:
+                    _track_csharp_return_type(found[0], node, source, var_types)
                 if own is not None:
                     bind(current_function, node, own, resolved_by.OWN_TYPE,
                          {"call_construct": "method"})
@@ -3557,7 +3577,10 @@ def _extract_edges_from_file(
                 known_type = receiver_type(receiver)
                 meta["resolution_quality"] = "type_inferred"
             if known_type is not None:
-                target = type_method(known_type, callee_name, node)
+                found = type_members(known_type, callee_name, node)
+                target = one(found)
+                if target is None and tied_return(found) is not None:
+                    _track_csharp_return_type(found[0], node, source, var_types)
                 if target is not None:
                     bind(current_function, node, target, resolved_by.RECEIVER_TYPE, meta)
                 else:
