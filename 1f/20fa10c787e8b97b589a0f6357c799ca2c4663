@@ -1,0 +1,9 @@
+Original commit body from 43e5c8b6ca44e7b24ca28eaee8bfcbbaca2c94a2:
+
+Gradle's distribution URL serves nothing itself: it redirects to a GitHub release, and GitHub serves that from release-assets.githubusercontent.com, a host the allowlist leaves out on purpose. This adds a carve-out: that host is allowed only as the last hop of a route the file names (starting at https://services.gradle.org/distributions/<file>), fetched by hand one hop at a time, checksum verified, and placed in the Gradle wrapper's cache.
+
+The entry is written so scripts/ci-debug, which follows a redirect to any `- domain` bullet, does not follow this host; a test checks it.
+
+Also removes downloads.gradle.org (added in #2535 on a wrong premise: it is a second redirect, not where the file is served).
+
+Governance file. Owner, 2026-12-03, in session: the allowlist can carve out an exception for a release asset redirected from a trusted URL.
