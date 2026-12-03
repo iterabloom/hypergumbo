@@ -67,7 +67,7 @@ CALL: Final[str] = "call"
 BUILTIN_VALUE: Final[str] = "builtin_value"
 
 #: The most nested ``call`` links one origin holds, its own included.
-DEPTH_CAP: Final[int] = 4
+DEPTH_CAP: Final[int] = 8
 
 #: The keys a ``call`` origin may hold besides ``kind`` and ``callee``, with
 #: the type each value has.

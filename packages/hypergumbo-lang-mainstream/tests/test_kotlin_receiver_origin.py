@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_core.ir import Edge
+from hypergumbo_core.receiver_origin import DEPTH_CAP
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
 
 
@@ -77,24 +78,32 @@ def test_an_inline_call_receiver_states_the_call(tmp_path: Path) -> None:
     assert next(e for e in edges if e.line == 13).meta["receiver_type_hint"] == "A"
 
 
+def _links(count: int) -> str:
+    """``a.m1().m2()...`` of ``count`` calls on the typed ``a``."""
+    return "a" + "".join(f".m{n}()" for n in range(1, count + 1))
+
+
 def test_a_chain_states_each_link_and_a_chain_too_deep_states_none(tmp_path: Path) -> None:
     edges = _stubs(tmp_path, (
         "fun go(a: A) {\n"
-        "    make().b().c()\n"                     # 2
-        "    a.b().c().d().e().f()\n"              # 3: f's origin is four calls
-        "    a.b().c().d().e().f().g()\n"          # 4: g's would be five
+        "    make().b().c()\n"                    # 2
+        f"    {_links(DEPTH_CAP + 1)}\n"          # 3: the last link's origin is DEPTH_CAP calls
+        f"    {_links(DEPTH_CAP + 2)}\n"          # 4: the last link's would be one more
         "}\n"
     ))
     assert _origin(edges, "c", 2) == _call(
         "b", argument_count=0, call_construct="method",
         receiver=_call("make", argument_count=0))
-    four = _origin(edges, "f", 3)
-    assert four["callee"] == "e"
-    assert four["receiver"]["receiver"]["receiver"] == _call(
-        "b", argument_count=0, receiver_type_hint="A", call_construct="method")
-    assert _origin(edges, "g", 4) == "-"
+    deepest = _origin(edges, f"m{DEPTH_CAP + 1}", 3)
+    assert deepest["callee"] == f"m{DEPTH_CAP}"
+    innermost = deepest
+    for _ in range(DEPTH_CAP - 1):
+        innermost = innermost["receiver"]
+    assert innermost == _call(
+        "m1", argument_count=0, receiver_type_hint="A", call_construct="method")
+    assert _origin(edges, f"m{DEPTH_CAP + 2}", 4) == "-"
     # Every shorter link of the too-deep chain still states its own origin.
-    assert _origin(edges, "f", 4) == four
+    assert _origin(edges, f"m{DEPTH_CAP + 1}", 4) == deepest
 
 
 def test_a_local_bound_to_a_call_states_the_call(tmp_path: Path) -> None:
@@ -305,15 +314,15 @@ def test_a_local_bound_to_a_call_too_deep_hides_the_outer_type(tmp_path: Path) -
         "class T {\n"
         "    private val x = Factory()\n"
         "    fun go(a: A) {\n"
-        "        val x = a.b().c().d().e().f()\n        x.g()\n"     # 5
+        f"        val x = {_links(DEPTH_CAP + 1)}\n        x.g()\n"   # 5
         "        val y = x.h()\n        y.g()\n"                      # 7
         "    }\n"
         "}\n"
     ), caller="T.go")
     stub = next(e for e in edges if e.line == 5 and e.meta["callee_name"] == "g")
     assert "receiver_origin" not in stub.meta and "receiver_type_hint" not in stub.meta
-    # Control: the four-call chain itself is stated, on its last link's stub.
-    assert _origin(edges, "f", 4)["callee"] == "e"
+    # Control: the chain itself is stated, on its last link's stub.
+    assert _origin(edges, f"m{DEPTH_CAP + 1}", 4)["callee"] == f"m{DEPTH_CAP}"
     # A call on the untraced local states nothing for the next link either.
     assert _origin(edges, "g", 7) == "-"
 

@@ -81,7 +81,7 @@ class TestTheBuilders:
         }
 
     def test_the_cap(self) -> None:
-        assert DEPTH_CAP == 4
+        assert DEPTH_CAP == 8
         reach = _chain(DEPTH_CAP)
         assert reach is not None and well_formed(reach)
         assert _chain(DEPTH_CAP + 1) is None

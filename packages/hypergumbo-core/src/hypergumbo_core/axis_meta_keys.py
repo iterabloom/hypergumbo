@@ -1551,7 +1551,7 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(``argument_count``, ``qualifier``, ``receiver_type_hint``, "
                 "``enclosing_class``, ``super_receiver``, ``call_construct``), "
                 "with ``receiver`` holding the origin of that call's own "
-                "untyped receiver (a chain, at most four calls deep); "
+                "untyped receiver (a chain, at most eight calls deep); "
                 "``{\"kind\": \"builtin_value\"}``: a literal or other value "
                 "of the language itself. Present only where none of "
                 "``receiver_type_hint``, ``qualifier``, ``super_receiver`` and "
