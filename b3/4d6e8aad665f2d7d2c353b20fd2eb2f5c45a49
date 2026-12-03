@@ -1,0 +1,24 @@
+Original commit body from 3e248b1fe7a51c03211a95ceade5f02c6d2f82da:
+
+ADR-0064 step 1, third part: overloads are chosen by the arguments a call writes, and a choice the arguments leave open is unresolved with its candidates kept (Java, Kotlin, C#).
+
+**What changes**
+- New fact on an unresolved call, `meta.arguments`: per argument, its label and what the caller's code states it is (a type as written, a lambda or null, or the call it came from). C# also states how many type arguments a call writes (`type_argument_count`) and how many type parameters a method declares (`type_arity`).
+- The shared resolution judges each stated argument against each candidate's parameter and drops a candidate only on a definite mismatch; the candidate that is exact for every argument wins.
+- What is still tied is left unresolved and lists the tied declarations in `candidates`. Until now the overload declared last was picked. The Java, Kotlin and C# analyzers no longer pick among a type's own overloads either.
+- `dead-code-maybe` reaches every overload a call was left tied among; the method-call-recovery linker does not guess a class for such a call.
+- Fixes found on the way: C# `partial` types of two arities in one file were merged; a Java enum did not record the interfaces it implements.
+- `SCHEMA_VERSION` 0.25.0 -> 0.25.1 (additions).
+
+**Measured, base map against this branch, same tree (resolved call pairs)**
+- jedis (Java): 40,898 -> 41,717. Of 12,905 picks by declaration order, 7,096 now bind another overload and 604 are unresolved.
+- okhttp (Kotlin): 19,516 -> 19,191. Of 969 such picks, 483 moved and 248 are unresolved.
+- Polly (C#): 7,287 -> 5,922. Of 2,222 such picks, 925 moved and 1,136 are unresolved.
+- Read blind against the source by two judges, 108 calls with 12 wrong targets planted (all rejected): 42 of 42 gained calls right; the old pick was wrong in 24 of 24 that moved, and in 22 of 30 left unresolved (right in 7).
+- A jedis survey takes about 14% longer.
+
+**Not in this change**
+- The most-specific choice among several overloads that fit, a variadic overload when every fixed-arity one mismatches, library supertypes, generic substitution. Scala, Swift, Groovy and C++ keep the pick they made.
+
+**Checks**
+- The pre-PR run with the final checks: every package at 100% coverage alone; the self-map gates pass.
