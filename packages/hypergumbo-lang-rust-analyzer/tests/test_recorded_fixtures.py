@@ -252,19 +252,25 @@ class TestTheCallEdgesAgreeWithTheIncumbentWhereBothSeeTheCall:
         assert set(twins_by_types) == {("calls", "calls"), ("references", "calls")}
 
 
-def _both_arms() -> tuple[list[Symbol], list, list[dict[str, str]]]:
-    """The live tree-sitter arm plus the recorded SCIP arm, with the two
-    AnalysisRun dicts the merge pass reads producers from."""
+def _tree_sitter_arm() -> tuple[list[Symbol], list, dict[str, str]]:
+    """The live tree-sitter arm on the committed crate, with its AnalysisRun dict."""
     result = analyze_rust(aardvark_dns_crate_root())
     assert result.run is not None
     tree_sitter = [s for s in result.symbols if s.path.startswith("src/") or s.path == "build.rs"]
     for symbol in tree_sitter:
         symbol.origin_run_id = symbol.origin_run_id or result.run.execution_id
+    return tree_sitter, list(result.edges), {"execution_id": result.run.execution_id, "pass": "rust"}
+
+
+def _both_arms() -> tuple[list[Symbol], list, list[dict[str, str]]]:
+    """The live tree-sitter arm plus the recorded SCIP arm, with the two
+    AnalysisRun dicts the merge pass reads producers from."""
+    tree_sitter, tree_sitter_edges, tree_sitter_run = _tree_sitter_arm()
     scip_symbols, scip_edges = translate_scip_to_hg(
         aardvark_dns_index_bytes(), _read_crate_file, run_id="scip-run",
     )
     runs = [
-        {"execution_id": result.run.execution_id, "pass": "rust"},
+        tree_sitter_run,
         {"execution_id": "scip-run", "pass": "rust_analyzer"},
     ]
     symbols = tree_sitter + scip_symbols
@@ -272,7 +278,7 @@ def _both_arms() -> tuple[list[Symbol], list, list[dict[str, str]]]:
     # merge pass sees them (WI-paluk): tree-sitter's struct/enum/trait carry
     # their stable_id from this backstop, not from rust.py (WI-rihob).
     populate_kind_stable_ids(symbols)
-    return symbols, list(result.edges) + scip_edges, runs
+    return symbols, tree_sitter_edges + scip_edges, runs
 
 
 def _two_arm_artifact(policy: "ArbitrationPolicy | None" = None) -> dict:
@@ -605,6 +611,79 @@ class TestSameSiteSupersessionOnBothArms:
             if hits and "superseded_by" not in (stub.meta or {}):
                 co_located += 1
         assert co_located == AARDVARK_DNS_CALL_SITE_TALLY["co_located_same_type_not_superseded"]
+
+
+def _call_stubs_after_the_linkers(*, second_backend: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Unresolved call stubs by id, and every edge by id, after the stages a
+    survey runs between the analyzers and the marking: the merge pass (with
+    the recorded arm only), every registered linker through
+    ``run_all_linkers`` (which applies what a linker states as consumed),
+    edge dedup, the resolution verdict and ``demote_superseded_stubs``.
+
+    ``hypergumbo_core.cli`` is imported for its side effect: it is the module
+    that imports every linker, so the registry holds what a survey's holds."""
+    import hypergumbo_core.cli
+    from hypergumbo_core.linkers.registry import LinkerContext, run_all_linkers
+
+    if second_backend:
+        symbols, edges, runs = _both_arms()
+        merge_producer_records(symbols, edges, runs)
+    else:
+        symbols, edges, _run = _tree_sitter_arm()
+        populate_kind_stable_ids(symbols)
+    ids = {s.id for s in symbols}
+    for edge in edges:
+        edge.is_resolved = edge.dst in ids
+    context = LinkerContext(
+        repo_root=Path(aardvark_dns_crate_root()), symbols=symbols, edges=edges,
+        detected_languages={"rust"},
+    )
+    for _name, linked in run_all_linkers(context):
+        symbols.extend(linked.symbols)
+        edges.extend(linked.edges)
+    edges = deduplicate_edges(edges, remove_self_loops=True)
+    ids = {s.id for s in symbols}
+    for edge in edges:
+        edge.is_resolved = edge.dst in ids
+    demote_superseded_stubs(symbols, edges)
+    stubs = {e.id: e for e in edges if not e.is_resolved and e.edge_type == "calls"}
+    return stubs, {e.id: e for e in edges}
+
+
+def _is_marked(stub: Any) -> bool:
+    return "superseded_by" in (stub.meta or {})
+
+
+class TestWhatTheTreeSitterRunMarksTheTwoBackendRunMarks:
+    """ADR-0057 §14.1, the stated channel, on recorded producer input.
+
+    The tree-sitter arm leaves a method call on a receiver typed by an
+    in-crate path as a stub that states the path. Alone, the inherited-calls
+    linker resolves it and its edge names the stub. With the recorded SCIP
+    arm the resolved edge is already there, the linker mints none, and the
+    stub is marked only because the linker states the consumption on it."""
+
+    def test_no_stub_marked_by_one_backend_is_left_unmarked_by_two(self) -> None:
+        alone, _ = _call_stubs_after_the_linkers(second_backend=False)
+        both, _ = _call_stubs_after_the_linkers(second_backend=True)
+        marked_alone = {stub_id for stub_id, stub in alone.items() if _is_marked(stub)}
+        assert marked_alone, "the recording holds no stub the linkers resolve: this checks nothing"
+        assert marked_alone <= set(both), "a stub id differs between the two runs"
+        assert sorted(i for i in marked_alone if not _is_marked(both[i])) == []
+
+    def test_the_recording_exercises_the_stated_channel(self) -> None:
+        """Some stub is marked through ``consumed_by`` against the recorded
+        arm's edge: without one, the test above would pass with the channel
+        removed."""
+        both, edges = _call_stubs_after_the_linkers(second_backend=True)
+        stated = [stub for stub in both.values() if (stub.meta or {}).get("consumed_by")]
+        assert stated
+        for stub in stated:
+            assert _is_marked(stub)
+            held = edges[stub.meta["superseded_by"]]
+            assert held.is_resolved and held.src == stub.src and held.edge_type == stub.edge_type
+            assert held.dst in stub.meta["consumed_by"].values()
+        assert any(stub.meta["superseded_by_origin"] == ["scip"] for stub in stated)
 
 
 class TestTheArmStampsWhatItDeclares:
