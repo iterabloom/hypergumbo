@@ -1,0 +1,19 @@
+- op: create  # 1af7
+  at: '2026-12-03T10:11:16Z'  # 1af7
+  by: agent  # 1af7
+  actor: jgstern_agent  # 1af7
+  clock: 1  # 1af7
+  nonce: 1af7  # 1af7
+  data:  # 1af7
+    kind: work_item  # 1af7
+    title: "The producer merge reads a producer that states less as a call site that disagrees (blocks call_construct and receiver per call site)"  # 1af7
+    status: todo_hard  # 1af7
+    priority: 3  # 1af7
+    parent:  # 1af7
+    tags: []  # 1af7
+    isbefore: []  # 1af7
+    duplicate_of: []  # 1af7
+    not_duplicate_of: []  # 1af7
+    pr_ref:  # 1af7
+    description: "WHAT\nThe producer merge (analyze/merge_producers.py, _fold_edges and _absorb_partial_external_keys) folds the edges two producers hold on one (src, dst, type) with ir._absorb_call_site, the same routine deduplicate_edges uses for call SITES. A per-call-site key one producer states and the other does not is therefore read as two sites that disagree: the singular key is dropped and <key>_values gets [None, value], though both producers describe the SAME call line and one of them simply states less.\n\nMEASURED (2026-12-03, ripgrep with --backend rust-analyzer, a probe build of dev that declared call_construct and receiver per call site): 1,630 RESOLVED call edges lost call_construct and 1,176 lost receiver, every one of them \"a site omits it\" and none with two real values. The same tree with one backend: 8 and 6. That is why PR #2533 (receiver facts per call site, audit 0031 defect 1) left call_construct and receiver single-valued.\n\nCONSEQUENCES\n1. call_construct and receiver cannot be declared per call site until this is fixed, so on a folded stub they are still the first site's. Measured on the probe maps, unresolved edges where a site omits call_construct (a bare call folded with a call on a receiver): jedis 22, okhttp 18, ripgrep 11. Seen on a fixture: Java s.get(), c.get(\"k\") and a bare get() in one method fold into one stub that keeps call_construct=method. Its readers after the fold include the io-boundary gate (io_boundary.gate_named_entry: call_construct == \"method\" never matches a no-module row).\n2. The keys ALREADY per call site (io_mode, io_target_kind, call_arg_shape, env_var, receiver_produced_by, candidates and the rest of axis_meta_keys.per_call_site_keys) go through the same path in a two-producer run. NOT MEASURED: whether a real two-producer map (scip-python with the Python analyzer; rust-analyzer with tree-sitter) holds such an edge for one of them.\n3. The merge also folds, before the linkers run, every edge of the group, so different call lines of one producer are folded there too. A linker then reads a folded stub. PR #2533 makes the three linkers that read a missing receiver key as a bare call leave such a stub unbound (ir.receiver_varies_by_site). On ripgrep with two backends no stub was affected (173 stubs carry a list in both the one-backend and the two-backend map, and no resolved edge differs).\n\nWHAT A FIX HAS TO SAY\nTwo producers on one call line are one site described twice, not two sites: a key one of them states is that site's value. Two different lines stay two sites. The merge knows the lines (_edge_call_lines), so it can tell the two apart. Then declare call_construct and receiver per call site and re-run the comparison in ~/hg_wt_scratch/rfacts (compare.py; maps *.before.json / *.probe.json / *.after.json).\n\nNOT CHECKED\nLanguages other than Rust for the two-backend measurement. Whether any reader outside the repository keys on call_construct of an unresolved edge."  # 1af7
+    fields: {}  # 1af7
