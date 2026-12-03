@@ -3672,3 +3672,406 @@ class TestSite2TypeUseDoesNotSupersedeTheCall:
 
         assert "superseded_by" not in (stub.meta or {})
         assert stub.rank_score == rank_before
+
+
+class TestSameNameRefusalStatesItsCandidates:
+    """A Site that refuses because a class NAME on the stub means several
+    same-language classes (the INV-fahub guards) reports, through
+    ``LinkerResult.refused``, the callables its own walk finds from each of
+    them (ADR-0064 rulings 4 and 5; ``meta["candidates"]``). Fewer than two
+    distinct callables is no tie and reports nothing; no edge is drawn
+    either way."""
+
+    @staticmethod
+    def _refused(result) -> dict:
+        return {stub_id: sorted(ids) for stub_id, ids in result.refused}
+
+    def test_site1_two_enclosing_namesakes_each_reach_a_method(self) -> None:
+        base = _py_cls("sym:py.Base", "Base", path="/base.py")
+        base_run = _py_method("sym:py.Base.run", "Base.run", path="/base.py")
+        w1 = _py_cls("sym:py.Worker1", "Worker", path="/w1.py")
+        w2 = _py_cls("sym:py.Worker2", "Worker", path="/w2.py")
+        w2_run = _py_method("sym:py.Worker2.run", "Worker.run", path="/w2.py")
+        caller = _py_caller()
+        stub = _unresolved_site1_lang(
+            src_id=caller.id, callee_name="run", enclosing_class="Worker", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[base, base_run, w1, w2, w2_run, caller],
+            edges=[_edge(w1.id, base.id, "extends"), stub],
+        ))
+        # Reach first: still no edge.
+        assert result.edges == []
+        assert self._refused(result) == {stub.id: sorted([base_run.id, w2_run.id])}
+
+    def test_site1_namesakes_reaching_one_method_report_nothing(self) -> None:
+        """Control: only one Worker reaches ``run``, so the call has one
+        possible callee and no tie."""
+        base = _py_cls("sym:py.Base", "Base", path="/base.py")
+        base_run = _py_method("sym:py.Base.run", "Base.run", path="/base.py")
+        w1 = _py_cls("sym:py.Worker1", "Worker", path="/w1.py")
+        w2 = _py_cls("sym:py.Worker2", "Worker", path="/w2.py")
+        caller = _py_caller()
+        stub = _unresolved_site1_lang(
+            src_id=caller.id, callee_name="run", enclosing_class="Worker", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[base, base_run, w1, w2, caller],
+            edges=[_edge(w1.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_site1_namesakes_inheriting_one_method_are_deduplicated(self) -> None:
+        """Both Workers inherit the one ``Base.run``: one callable, no tie."""
+        base = _py_cls("sym:py.Base", "Base", path="/base.py")
+        base_run = _py_method("sym:py.Base.run", "Base.run", path="/base.py")
+        w1 = _py_cls("sym:py.Worker1", "Worker", path="/w1.py")
+        w2 = _py_cls("sym:py.Worker2", "Worker", path="/w2.py")
+        caller = _py_caller()
+        stub = _unresolved_site1_lang(
+            src_id=caller.id, callee_name="run", enclosing_class="Worker", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[base, base_run, w1, w2, caller],
+            edges=[_edge(w1.id, base.id, "extends"), _edge(w2.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_site2_two_receiver_namesakes_each_reach_a_method(self) -> None:
+        base = _py_cls("sym:py.Base", "Base", path="/base.py")
+        base_bar = _py_method("sym:py.Base.bar", "Base.bar", path="/base.py")
+        foo_a = _py_cls("sym:py.a.Foo", "Foo", path="/a.py")
+        bar_a = _py_method("sym:py.a.Foo.bar", "Foo.bar", path="/a.py")
+        foo_b = _py_cls("sym:py.b.Foo", "Foo", path="/b.py")
+        caller = _py_caller()
+        stub = _unresolved_site2_lang(
+            src_id=caller.id, callee_name="bar", receiver_type_hint="Foo", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[base, base_bar, foo_a, bar_a, foo_b, caller],
+            # b.Foo inherits its ``bar``: the walk, not only the type's own.
+            edges=[_edge(foo_b.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {stub.id: sorted([bar_a.id, base_bar.id])}
+
+    def test_site2_one_namesake_with_the_method_reports_nothing(self) -> None:
+        """Control: the guard's own fixture, one ``Foo`` has ``bar``."""
+        foo_a = _py_cls("sym:py.a.Foo", "Foo", path="/a.py")
+        bar_a = _py_method("sym:py.a.Foo.bar", "Foo.bar", path="/a.py")
+        foo_b = _py_cls("sym:py.b.Foo", "Foo", path="/b.py")
+        caller = _py_caller()
+        stub = _unresolved_site2_lang(
+            src_id=caller.id, callee_name="bar", receiver_type_hint="Foo", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[foo_a, bar_a, foo_b, caller], edges=[stub],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_site2_the_argument_count_applies_as_for_an_answer(self) -> None:
+        """``bar()`` with no argument: the ``Foo`` whose ``bar`` needs one
+        cannot be the callee, so one callable is left and nothing is
+        reported; with the count unstated both are."""
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        from hypergumbo_core.overload_arity import parameter_entry
+
+        foo_a = _py_cls("sym:py.a.Foo", "Foo", path="/a.py")
+        bar_a = _py_method("sym:py.a.Foo.bar", "Foo.bar", path="/a.py")
+        bar_a.meta = {"parameters": [parameter_entry("x")]}
+        foo_b = _py_cls("sym:py.b.Foo", "Foo", path="/b.py")
+        bar_b = _py_method("sym:py.b.Foo.bar", "Foo.bar", path="/b.py")
+        bar_b.meta = {"parameters": []}
+        caller = _py_caller()
+
+        def stub(count: int | None) -> Edge:
+            return make_unresolved_edge(
+                "python", caller.id, "bar", 1, "test-pass", "test-run",
+                receiver_type_hint="Foo", argument_count=count,
+            )
+
+        counted, unstated = stub(0), stub(None)
+        symbols = [foo_a, bar_a, foo_b, bar_b, caller]
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[counted],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=symbols, edges=[unstated],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {unstated.id: sorted([bar_a.id, bar_b.id])}
+
+    def test_site2_a_judged_tie_on_a_namesake_lists_every_overload(self) -> None:
+        """Kotlin judges overloads: a namesake whose two ``bar(x)`` take the
+        call equally well stands for both of them."""
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        from hypergumbo_core.overload_arity import parameter_entry
+
+        def kt(sid: str, name: str, kind: str, path: str, params: int | None = None) -> Symbol:
+            meta = None if params is None else {
+                "parameters": [parameter_entry(f"p{i}") for i in range(params)],
+            }
+            return Symbol(
+                id=sid, name=name, kind=kind, language="kotlin", path=path,
+                span=Span(start_line=1, end_line=5, start_col=0, end_col=0),
+                origin="test", origin_run_id="test-run", meta=meta,
+            )
+
+        foo_a = kt("kt:a.Foo", "Foo", "class", "/a.kt")
+        bar_a1 = kt("kt:a.Foo.bar#1", "Foo.bar", "method", "/a.kt", 1)
+        bar_a2 = kt("kt:a.Foo.bar#2", "Foo.bar", "method", "/a.kt", 1)
+        foo_b = kt("kt:b.Foo", "Foo", "class", "/b.kt")
+        bar_b = kt("kt:b.Foo.bar", "Foo.bar", "method", "/b.kt", 1)
+        caller = kt("kt:c.run", "run", "function", "/c.kt")
+        stub = make_unresolved_edge(
+            "kotlin", caller.id, "bar", 1, "test-pass", "test-run",
+            receiver_type_hint="Foo", call_construct="method", argument_count=1,
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[foo_a, bar_a1, bar_a2, foo_b, bar_b, caller],
+            edges=[stub],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {
+            stub.id: sorted([bar_a1.id, bar_a2.id, bar_b.id]),
+        }
+
+    def test_site3_two_enclosing_namesakes_each_reach_a_method(self) -> None:
+        logger = _py_cls("sym:py.Logger", "Logger", path="/log.py")
+        info = _py_method("sym:py.Logger.info", "Logger.info", path="/log.py")
+        printer = _py_cls("sym:py.Printer", "Printer", path="/pr.py")
+        p_info = _py_method("sym:py.Printer.info", "Printer.info", path="/pr.py")
+        base1 = _py_cls_fields("sym:py.Base1", "Base1", {"log": "Logger"}, path="/b1.py")
+        base2 = _py_cls_fields("sym:py.Base2", "Base2", {"log": "Printer"}, path="/b2.py")
+        sub1 = _py_cls("sym:py.Sub1", "Sub", path="/s1.py")
+        sub2 = _py_cls("sym:py.Sub2", "Sub", path="/s2.py")
+        caller = _py_caller()
+        stub = _unresolved_site3_lang(
+            src_id=caller.id, callee_name="info", enclosing_class="Sub",
+            inherited_field_receiver="log", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"),
+            symbols=[logger, info, printer, p_info, base1, base2, sub1, sub2, caller],
+            edges=[_edge(sub1.id, base1.id, "extends"), _edge(sub2.id, base2.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {stub.id: sorted([info.id, p_info.id])}
+
+    def test_site3_enclosing_namesakes_reaching_one_method_report_nothing(self) -> None:
+        """Control: the guard's own fixture, only ``Sub1`` has the field."""
+        logger = _py_cls("sym:py.Logger", "Logger", path="/log.py")
+        info = _py_method("sym:py.Logger.info", "Logger.info", path="/log.py")
+        base = _py_cls_fields("sym:py.Base", "Base", {"log": "Logger"}, path="/base.py")
+        sub1 = _py_cls("sym:py.Sub1", "Sub", path="/s1.py")
+        sub2 = _py_cls("sym:py.Sub2", "Sub", path="/s2.py")
+        caller = _py_caller()
+        stub = _unresolved_site3_lang(
+            src_id=caller.id, callee_name="info", enclosing_class="Sub",
+            inherited_field_receiver="log", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[logger, info, base, sub1, sub2, caller],
+            edges=[_edge(sub1.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_site3_two_field_type_namesakes_each_reach_a_method(self) -> None:
+        logger1 = _py_cls("sym:py.Logger1", "Logger", path="/log1.py")
+        info1 = _py_method("sym:py.Logger1.info", "Logger.info", path="/log1.py")
+        logger2 = _py_cls("sym:py.Logger2", "Logger", path="/log2.py")
+        info2 = _py_method("sym:py.Logger2.info", "Logger.info", path="/log2.py")
+        base = _py_cls_fields("sym:py.Base", "Base", {"log": "Logger"}, path="/base.py")
+        sub = _py_cls("sym:py.Sub", "Sub", path="/sub.py")
+        caller = _py_caller()
+        stub = _unresolved_site3_lang(
+            src_id=caller.id, callee_name="info", enclosing_class="Sub",
+            inherited_field_receiver="log", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[logger1, info1, logger2, info2, base, sub, caller],
+            edges=[_edge(sub.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {stub.id: sorted([info1.id, info2.id])}
+
+    def test_site3_field_type_namesakes_reaching_one_method_report_nothing(self) -> None:
+        """Control: the guard's own fixture, only one ``Logger`` has ``info``."""
+        logger1 = _py_cls("sym:py.Logger1", "Logger", path="/log1.py")
+        info1 = _py_method("sym:py.Logger1.info", "Logger.info", path="/log1.py")
+        logger2 = _py_cls("sym:py.Logger2", "Logger", path="/log2.py")
+        base = _py_cls_fields("sym:py.Base", "Base", {"log": "Logger"}, path="/base.py")
+        sub = _py_cls("sym:py.Sub", "Sub", path="/sub.py")
+        caller = _py_caller()
+        stub = _unresolved_site3_lang(
+            src_id=caller.id, callee_name="info", enclosing_class="Sub",
+            inherited_field_receiver="log", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[logger1, info1, logger2, base, sub, caller],
+            edges=[_edge(sub.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_the_registry_stamps_the_stub_it_leaves_open(self) -> None:
+        """End to end through ``stamp_refused``: the stub keeps its state
+        and gains the list."""
+        from hypergumbo_core.linkers.registry import stamp_refused
+
+        foo_a = _py_cls("sym:py.a.Foo", "Foo", path="/a.py")
+        bar_a = _py_method("sym:py.a.Foo.bar", "Foo.bar", path="/a.py")
+        foo_b = _py_cls("sym:py.b.Foo", "Foo", path="/b.py")
+        bar_b = _py_method("sym:py.b.Foo.bar", "Foo.bar", path="/b.py")
+        caller = _py_caller()
+        stub = _unresolved_site2_lang(
+            src_id=caller.id, callee_name="bar", receiver_type_hint="Foo", lang="python",
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[foo_a, bar_a, foo_b, bar_b, caller], edges=[stub],
+        ))
+        stamp_refused(result, [stub], set())
+        assert stub.is_resolved is False
+        assert stub.meta["candidates"] == sorted([bar_a.id, bar_b.id])
+
+    def test_a_producing_calls_refusal_types_no_receiver(self) -> None:
+        """A receiver stated by the call that produced it (``make().go()``)
+        is typed from that call answered on a scratch ledger. A same-name
+        refusal there is not recorded: had it been, two same-package
+        ``Factory`` classes' ``make`` (one qualified name, each returning
+        ``Thing`` read from its own file) would read as one callable's
+        overloads and type the receiver, drawing an edge no refusal may
+        draw. Control: with one ``Factory`` the receiver is typed and
+        ``go`` binds."""
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        from hypergumbo_core.import_scope import ImportScope
+        from hypergumbo_core.receiver_origin import call_origin
+
+        def kt(sid: str, name: str, kind: str, path: str, qualified: str,
+               meta: dict | None = None, lines: tuple[int, int] = (1, 9)) -> Symbol:
+            return Symbol(
+                id=sid, name=name, kind=kind, language="kotlin", path=path,
+                qualified_name=qualified, meta=meta,
+                span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+                origin="test", origin_run_id="test-run",
+            )
+
+        def package_scope() -> ImportScope:
+            scope = ImportScope()
+            scope.own_namespace = "pkg"
+            return scope
+
+        thing = kt("kt:Thing", "Thing", "class", "/t.kt", "pkg.Thing")
+        go = kt("kt:Thing.go", "Thing.go", "method", "/t.kt", "pkg.Thing.go", lines=(2, 3))
+        returns_thing = {"return_type": "Thing"}
+        f1 = kt("kt:a.Factory", "Factory", "class", "/a.kt", "pkg.Factory")
+        make1 = kt("kt:a.Factory.make", "Factory.make", "method", "/a.kt",
+                   "pkg.Factory.make", returns_thing, (2, 3))
+        f2 = kt("kt:b.Factory", "Factory", "class", "/b.kt", "pkg.Factory")
+        make2 = kt("kt:b.Factory.make", "Factory.make", "method", "/b.kt",
+                   "pkg.Factory.make", returns_thing, (2, 3))
+        caller = kt("kt:c.run", "run", "function", "/c.kt", "app.run")
+        stub = make_unresolved_edge(
+            "kotlin", caller.id, "go", 5, "test-pass", "test-run", call_construct="method",
+            receiver_origin=call_origin(
+                "make", receiver_type_hint="Factory", call_construct="method",
+            ),
+        )
+        scopes = {path: package_scope() for path in ("/a.kt", "/b.kt", "/t.kt")}
+        alone = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[thing, go, f1, make1, caller], edges=[stub],
+            import_scopes=scopes,
+        ))
+        assert [e.dst for e in alone.edges] == [go.id]
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[thing, go, f1, make1, f2, make2, caller],
+            edges=[stub], import_scopes=scopes,
+        ))
+        assert result.edges == []
+        assert result.refused == []
+
+    def test_a_namesake_whose_walk_a_builtin_base_shadows_lists_nothing(self) -> None:
+        """INV-guviv applies as for an answer: ``Repo(dict, LogMixin)``'s
+        ``pop`` is ``dict.pop``, so the mixin's is no candidate; the other
+        namesakes' are. Site 1 and Site 2 alike."""
+        mixin = _py_cls("sym:py.LogMixin", "LogMixin", path="/mixin.py")
+        mixin_pop = _py_method("sym:py.LogMixin.pop", "LogMixin.pop", path="/mixin.py")
+        other = _py_cls("sym:py.Other", "Other", path="/other.py")
+        other_pop = _py_method("sym:py.Other.pop", "Other.pop", path="/other.py")
+        repo1 = _py_cls_bases("sym:py.Repo1", "Repo", ["dict", "LogMixin"], path="/r1.py")
+        repo2 = _py_cls("sym:py.Repo2", "Repo", path="/r2.py")
+        repo2_pop = _py_method("sym:py.Repo2.pop", "Repo.pop", path="/r2.py")
+        repo3 = _py_cls("sym:py.Repo3", "Repo", path="/r3.py")
+        caller = _py_caller()
+        symbols = [mixin, mixin_pop, other, other_pop, repo1, repo2, repo2_pop, repo3, caller]
+        inheritance = [_edge(repo1.id, mixin.id, "extends"), _edge(repo3.id, other.id, "extends")]
+        for stub in (
+            _unresolved_site1_lang(
+                src_id=caller.id, callee_name="pop", enclosing_class="Repo", lang="python",
+            ),
+            _unresolved_site2_lang(
+                src_id=caller.id, callee_name="pop", receiver_type_hint="Repo", lang="python",
+            ),
+        ):
+            result = link_inherited_calls(LinkerContext(
+                repo_root=Path("/"), symbols=symbols, edges=[*inheritance, stub],
+            ))
+            assert result.edges == []
+            assert self._refused(result) == {stub.id: sorted([repo2_pop.id, other_pop.id])}
+
+    def test_a_language_with_no_walk_lists_the_types_own_methods(self) -> None:
+        """Site 2 without a registered walker (Lua): each namesake's own
+        method is found, an inherited one is not, as for an answer."""
+        def lua(sid: str, name: str, kind: str, path: str) -> Symbol:
+            return Symbol(
+                id=sid, name=name, kind=kind, language="lua", path=path,
+                span=Span(start_line=1, end_line=5, start_col=0, end_col=0),
+                origin="test", origin_run_id="test-run", meta=None,
+            )
+
+        foo_a = lua("lua:a.Foo", "Foo", "class", "/a.lua")
+        bar_a = lua("lua:a.Foo.bar", "Foo.bar", "method", "/a.lua")
+        foo_b = lua("lua:b.Foo", "Foo", "class", "/b.lua")
+        bar_b = lua("lua:b.Foo.bar", "Foo.bar", "method", "/b.lua")
+        base = lua("lua:base.Base", "Base", "class", "/base.lua")
+        base_bar = lua("lua:base.Base.bar", "Base.bar", "method", "/base.lua")
+        foo_c = lua("lua:c.Foo", "Foo", "class", "/c.lua")
+        caller = lua("lua:main.run", "run", "function", "/main.lua")
+        stub = _unresolved_site2_lang(
+            src_id=caller.id, callee_name="bar", receiver_type_hint="Foo", lang="lua",
+        )
+        assert "lua" not in _MRO_WALKERS
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"),
+            symbols=[foo_a, bar_a, foo_b, bar_b, base, base_bar, foo_c, caller],
+            edges=[_edge(foo_c.id, base.id, "extends"), stub],
+        ))
+        assert result.edges == []
+        assert self._refused(result) == {stub.id: sorted([bar_a.id, bar_b.id])}
+
+    def test_an_earlier_refusal_of_the_stub_stands(self) -> None:
+        """The ledger records a same-name refusal only for a stub it holds no
+        refusal of yet (``stamp_refused`` keeps a linker's first report;
+        this keeps the linker from making a second). Control: a fresh stub
+        is recorded."""
+        from hypergumbo_core.linkers.inherited_calls import _Ledger, _NameUnsettled
+
+        caller = _py_caller()
+        stub = _unresolved_site1_lang(
+            src_id=caller.id, callee_name="run", enclosing_class="Worker", lang="python",
+        )
+        other = _unresolved_site1_lang(
+            src_id=caller.id, callee_name="go", enclosing_class="Worker", lang="python",
+        )
+        ledger = _Ledger.scratch()
+        ledger.states_name_refusals = True
+        ledger.refused.append((stub.id, ["a", "b"]))
+        ledger.refuse_by_name(stub, _NameUnsettled(["c", "d"]))
+        ledger.refuse_by_name(other, _NameUnsettled(["c", "d"]))
+        assert ledger.refused == [(stub.id, ["a", "b"]), (other.id, ["c", "d"])]

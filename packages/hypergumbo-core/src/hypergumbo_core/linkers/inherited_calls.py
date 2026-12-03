@@ -157,6 +157,20 @@ reopened class, and guarding there would drop the Ruby ``X.new`` ->
 inherited ``#initialize`` resolution. Site-3 applies the guard twice, to the
 enclosing class and to the field's type name.
 
+A refusal by one of these guards says what it was among, as a tie does
+(ADR-0064 rulings 4 and 5): the Site walks from EACH of the same-named
+classes as it would from one (the same walker over the same narrowed
+method index, so the argument count and stated arguments apply; for Site 3
+the field looked up from each enclosing class, its type, and the method on
+that type) and returns the distinct callables found
+(:class:`_NameUnsettled`; a member of a judged overload tie stands for the
+whole tie). Two or more are reported in ``LinkerResult.refused`` for a stub
+this linker leaves open and has not refused already; fewer is no tie and
+reports nothing. No edge is drawn from them. A producing call of a receiver
+origin, answered on a scratch ledger, records none: two namesakes' methods
+of one qualified name there would read as one callable's overloads and
+type the receiver.
+
 To recover the recall the guard gives up, a producer can attach concrete
 class ids next to the names: ``enclosing_class_id`` (an exact lexical
 method-to-class map) and ``receiver_type_id`` (stamped only when the type's
@@ -789,10 +803,11 @@ def _walk_mixins_then_superclass(
 
 # Per-language MRO dispatch. Hardcoded clauses (no YAML / no decorator
 # hooks) because the table is static language semantics (ADR-3bbb).
-_MRO_WALKERS: dict[str, Callable[
-    [str, str, dict[str, list[tuple[str, str]]],
-     _TypeHierarchyIndex, int], Symbol | None,
-]] = {
+_Walker = Callable[
+    [str, str, dict[str, list[tuple[str, str]]], _TypeHierarchyIndex, int], Symbol | None,
+]
+
+_MRO_WALKERS: dict[str, _Walker] = {
     "ruby": _walk_insertion_order,
     "groovy": _walk_insertion_order,
     "java": _walk_single_then_interfaces,
@@ -1199,10 +1214,24 @@ class _Ledger:
     constructions: _AnsweredPairs
     refused: list[tuple[str, list[str]]]
     constructions_bound_here: set[tuple[str, str]] = field(default_factory=set)
+    #: Whether a same-name refusal (:class:`_NameUnsettled`) is recorded:
+    #: the run's ledger does, a scratch one does not (module docstring,
+    #: "Same-name ambiguity guards").
+    states_name_refusals: bool = True
 
     @classmethod
     def scratch(cls) -> "_Ledger":
-        return cls(_AnsweredPairs(), _AnsweredPairs(), [])
+        return cls(_AnsweredPairs(), _AnsweredPairs(), [], states_name_refusals=False)
+
+    def refuse_by_name(self, stub: Edge, unsettled: "_NameUnsettled") -> None:
+        """Record a same-name refusal of ``stub`` left open, unless this
+        ledger states none or already holds a refusal of the stub (the
+        earlier stands, as ``stamp_refused`` keeps the first report)."""
+        if not self.states_name_refusals or any(
+            stub_id == stub.id for stub_id, _ in self.refused
+        ):
+            return
+        self.refused.append((stub.id, unsettled.ids))
 
 
 #: A declared return type that names a type: a dotted name, with type
@@ -1564,6 +1593,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if isinstance(emitted, _Tie):
             ledger.refused.append((edge.id, emitted.ids))
             return []
+        if isinstance(emitted, _NameUnsettled):
+            ledger.refuse_by_name(edge, emitted)
+            return []
         if emitted is None:
             return []
         ledger.calls.add((emitted.src, emitted.dst))
@@ -1858,10 +1890,16 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             # is left among them, not handed to a function of the name.
             ledger.refused.append((edge.id, emitted.ids))
             return []
+        unsettled: _NameUnsettled | None = None
+        if isinstance(emitted, _NameUnsettled):
+            unsettled, emitted = emitted, None
         if emitted is None and bare_name and scope is not None:
             bound = named_declaration_edge(edge, src_sym, scope, ledger)
-            return [] if bound is None else [bound]
+            if bound is not None:
+                return [bound]
         if emitted is None:
+            if unsettled is not None:
+                ledger.refuse_by_name(edge, unsettled)
             return []
         ledger.calls.add((emitted.src, emitted.dst))
         return [emitted]
@@ -2569,14 +2607,16 @@ def _try_resolve(
     super_receiver: bool = False,
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
-) -> Edge | _Tie | None:
+) -> Edge | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
     ``narrow``: the step after the argument count, for a call that states
     its arguments (``_admitting``). In a language that judges
     (``argument_fit.judges``), an edge a Site draws to a member of a tie is
     returned as the :class:`_Tie` instead: the walk found the type, and the
-    type's overloads are what the call is left among.
+    type's overloads are what the call is left among. A Site's same-name
+    refusal comes back as the :class:`_NameUnsettled` it returned, each
+    member of such a tie standing for the whole tie.
 
     ``settled_type_ids``: the declarations of the ONE type the caller's file
     means (ADR-0064), for Site 2 the receiver's type and for Site 1 the type
@@ -2613,6 +2653,10 @@ def _try_resolve(
         settled_type_ids=settled_type_ids, super_receiver=super_receiver,
         member_index=member_index,
     )
+    if isinstance(emitted, _NameUnsettled):
+        return _NameUnsettled(sorted({
+            tied for found in emitted.ids for tied in ties.get(found, [found])
+        }))
     if emitted is not None and emitted.dst in ties:
         return _Tie(ties[emitted.dst])
     return emitted
@@ -2639,7 +2683,7 @@ def _dispatched_to_a_site(
     settled_type_ids: list[str] | None,
     super_receiver: bool,
     member_index: _TypeHierarchyIndex | None,
-) -> Edge | None:
+) -> Edge | _NameUnsettled | None:
     """The Site the stub's hints choose, over the index :func:`_try_resolve`
     narrowed for the call."""
 
@@ -2699,6 +2743,25 @@ def _dispatched_to_a_site(
             super_receiver=super_receiver,
         )
     return None  # pragma: no cover  # unreachable: caller gated on any-hint
+
+
+@dataclass(frozen=True)
+class _NameUnsettled:
+    """A Site's same-name refusal (INV-fahub): a class name on the stub
+    means several same-language classes and no id settles which. ``ids``:
+    the distinct callables the Site's walk finds from each of them, two or
+    more (fewer is no tie and the Site returns ``None``). No edge is drawn;
+    the stub, if left open, keeps them as its candidates (module docstring,
+    "Same-name ambiguity guards")."""
+
+    ids: list[str]
+
+    @classmethod
+    def among(cls, found: Iterable[Symbol | None]) -> "_NameUnsettled | None":
+        """The refusal over what each namesake's walk found, or ``None``
+        when fewer than two distinct callables were."""
+        ids = sorted({symbol.id for symbol in found if symbol is not None})
+        return cls(ids) if len(ids) > 1 else None
 
 
 @dataclass(frozen=True)
@@ -2783,13 +2846,15 @@ def _resolve_site1(
     run: AnalysisRun,
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
-) -> Edge | None:
+) -> Edge | _NameUnsettled | None:
     """Site 1: bare / ``this`` call → walk enclosing class's MRO.
 
     ``super_receiver``: the call is written on the parent (``super.m()``,
     ``base.M()``). The walk still follows the enclosing type's MRO, but the
     enclosing type's own methods are hidden from it, so the first hit is the
     nearest ancestor's.
+
+    A same-name refusal walks from each namesake (:class:`_NameUnsettled`).
     """
     walker = _MRO_WALKERS.get(src_lang)
     if walker is None:
@@ -2804,6 +2869,7 @@ def _resolve_site1(
     # language match guards a foreign-language id keying a same-id class (belt-
     # and-suspenders: Symbol.id is language-prefixed, so this is always True for a
     # producer-stamped id — but a future shared stamp helper must not leak one).
+    unsettled = False
     if settled_type_ids is not None:
         start_class_ids = settled_type_ids
     elif (
@@ -2828,8 +2894,7 @@ def _resolve_site1(
         # applying the guard would suppress its Site-1 resolution (INV-nilud).
         # The concrete-id path above recovers Python's guard-sacrificed
         # recall when the producer could stamp an authoritative id.
-        if src_lang in _SITE1_STRICT_LANGS and len(start_class_ids) > 1:
-            return None
+        unsettled = src_lang in _SITE1_STRICT_LANGS and len(start_class_ids) > 1
     if super_receiver:
         own = set(start_class_ids)
         method_index = _TypeHierarchyIndex(
@@ -2839,6 +2904,14 @@ def _resolve_site1(
                 for class_id, method in method_index.methods_by_short_name.get(callee_short, [])
                 if class_id not in own
             ]},
+        )
+    if unsettled:
+        return _NameUnsettled.among(
+            _site1_walk(
+                walker, start_id, callee_short, src_lang,
+                inheritance_index, class_symbols, method_index,
+            )
+            for start_id in start_class_ids
         )
     resolved_target: Symbol | None = None
     resolved_start_id: str = ""
@@ -2892,7 +2965,7 @@ def _resolve_site2(
     scoped_by: str = resolved_by.RECEIVER_TYPE,
     settled_type_ids: list[str] | None = None,
     member_index: _TypeHierarchyIndex | None = None,
-) -> Edge | None:
+) -> Edge | _NameUnsettled | None:
     """Site 2: ``var.method()`` typed receiver, or ``Type.method()`` where the
     call site names the type (``scoped_by`` is then ``qualified``).
 
@@ -2917,7 +2990,8 @@ def _resolve_site2(
       the first same-name class that has the method wins.
     * **Strict INV-fahub** (every other language, e.g. Python): the collision
       biases to unresolved. Only a method on the single, concretely-named
-      type (step 1 / step 2 MRO) resolves.
+      type (step 1 / step 2 MRO) resolves. The refusal states what each
+      namesake's step 1 / step 2 finds (:class:`_NameUnsettled`).
     """
     # Prefer the concrete receiver-type id the producer threaded (WI-supat).
     # It is stamped only when the type's short name is UNIQUE within the file (so
@@ -2927,6 +3001,7 @@ def _resolve_site2(
     # NOT under-determined — resolve it precisely (Step 1/2) and SKIP the
     # ambiguity guard, recovering the recall the guard
     # sacrifices. Absent / stale / foreign-language → the name path below.
+    unsettled = False
     if settled_type_ids is not None:
         type_class_ids = settled_type_ids
     elif (
@@ -2947,14 +3022,21 @@ def _resolve_site2(
         # bias to unresolved instead of binding to whichever same-named class
         # happens to define the method (the concrete-id path above recovers this
         # recall precisely when the producer could stamp an authoritative id).
-        if src_lang not in _LEGACY_SITE2_LANGS and len(type_class_ids) > 1:
-            return None
+        unsettled = src_lang not in _LEGACY_SITE2_LANGS and len(type_class_ids) > 1
 
     walker = _MRO_WALKERS.get(src_lang)
     candidates_by_short = method_index.methods_by_short_name.get(
         method_short, [],
     )
     methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
+    if unsettled:
+        return _NameUnsettled.among(
+            _method_on_type(
+                type_class_id, method_short, src_lang, methods_by_class, walker,
+                inheritance_index, class_symbols, method_index,
+            )
+            for type_class_id in type_class_ids
+        )
 
     def declared_on_the_type(member: Symbol, type_class_id: str) -> Edge:
         """The call bound to a member the type itself declares (steps 1, 2b)."""
@@ -3055,14 +3137,52 @@ def _resolve_site3(
     inheritance_index: dict[str, list[tuple[str, str]]],
     existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
-) -> Edge | None:
+) -> Edge | _NameUnsettled | None:
     """Site 3: ``field.method()`` where ``field`` is declared on an
     ancestor of ``enclosing_class``.
 
     Walks the parent chain via ``_walk_parents_for_field`` to find the
     field's type, then looks up the method on that type (direct or via
     MRO walk if one is registered). Emits the bind at confidence 0.80.
+
+    Either same-name refusal (the enclosing class, the field's type) states
+    the methods found from each namesake (:class:`_NameUnsettled`); from an
+    enclosing namesake, that is the field looked up from it, the classes its
+    type names, and the method on each.
     """
+    walker = _MRO_WALKERS.get(src_lang)
+    methods_by_class: dict[str, Symbol] = dict(
+        method_index.methods_by_short_name.get(method_short, []),
+    )
+
+    def field_type_class_ids(walked: tuple[str, str | None]) -> list[str]:
+        """The classes the field's type means: the concrete field-TYPE id the
+        producer threaded on the parent's meta['field_type_ids'] (validated,
+        same-language; WI-supat), which names exactly one type; else the
+        type's name looked up as a same-language class (Java stamps no id)."""
+        field_type, field_type_id = walked
+        if (
+            field_type_id is not None
+            and field_type_id in class_symbols
+            and call_language(class_symbols[field_type_id].language or "") == call_language(src_lang)
+        ):
+            return [field_type_id]
+        return _same_language_class_ids(
+            field_type, src_lang, class_ids_by_name, class_symbols,
+        )
+
+    def on_type(type_class_id: str) -> Symbol | None:
+        return _method_on_type(
+            type_class_id, method_short, src_lang, methods_by_class, walker,
+            inheritance_index, class_symbols, method_index,
+        )
+
+    def field_of(encl_id: str) -> tuple[str, str | None] | None:
+        return _walk_parents_for_field(
+            encl_id, inherited_field_receiver, inheritance_index,
+            class_symbols, _DEFAULT_DEPTH_CAP, src_lang=src_lang,
+        )
+
     # Prefer the authoritative concrete enclosing-class id (same contract as
     # Site-1; WI-supat). A valid, same-language id starts the parent-walk from
     # exactly the caller's lexical class, so the enclosing receiver is not
@@ -3087,80 +3207,43 @@ def _resolve_site3(
         # under-determined → bias to unresolved. Java/Ruby stay permissive
         # (reopening / legacy first-match).
         if src_lang in _SITE1_STRICT_LANGS and len(encl_class_ids) > 1:
-            return None
+            return _NameUnsettled.among(
+                on_type(type_class_id)
+                for encl_id in encl_class_ids
+                if (walked := field_of(encl_id)) is not None
+                for type_class_id in field_type_class_ids(walked)
+            )
 
     # Find the field's type (name + optional concrete id) by walking the
     # enclosing class's parents.
-    field_type: str | None = None
-    field_type_id: str | None = None
+    field: tuple[str, str | None] | None = None
     for encl_id in encl_class_ids:
-        walked = _walk_parents_for_field(
-            encl_id, inherited_field_receiver, inheritance_index,
-            class_symbols, _DEFAULT_DEPTH_CAP, src_lang=src_lang,
-        )
-        if walked is not None:
-            field_type, field_type_id = walked
+        field = field_of(encl_id)
+        if field is not None:
             break
-    if field_type is None:
+    if field is None:
         return None
 
-    # Prefer the concrete field-TYPE id the producer threaded on the parent's
-    # meta['field_type_ids'] (validated, same-language; WI-supat). It names
-    # exactly one type, so the field's type is not under-determined — skip the
-    # field-type ambiguity guard. Absent (Java stamps none) / stale /
-    # foreign-language falls back to the re-globalized name path + guard below.
-    if (
-        field_type_id is not None
-        and field_type_id in class_symbols
-        and call_language(class_symbols[field_type_id].language or "") == call_language(src_lang)
-    ):
-        field_type_class_ids = [field_type_id]
-    else:
-        # Look up the field's type as a same-language class symbol.
-        field_type_class_ids = _same_language_class_ids(
-            field_type, src_lang, class_ids_by_name, class_symbols,
-        )
-        if not field_type_class_ids:
-            return None
-        # The SECOND INV-fahub guard — the field's TYPE name is
-        # also re-globalized; two same-short-name types are under-determined for
-        # a strict language. Bias to unresolved rather than resolving the method
-        # on an arbitrary namesake type (the concrete-id path above recovers this
-        # recall when the producer could stamp an authoritative id).
-        if src_lang in _SITE1_STRICT_LANGS and len(field_type_class_ids) > 1:
-            return None
+    ftids = field_type_class_ids(field)
+    if not ftids:
+        return None
+    # The SECOND INV-fahub guard — the field's TYPE name is
+    # also re-globalized; two same-short-name types are under-determined for
+    # a strict language. Bias to unresolved rather than resolving the method
+    # on an arbitrary namesake type (the concrete-id path above recovers this
+    # recall when the producer could stamp an authoritative id, and names
+    # one type).
+    if src_lang in _SITE1_STRICT_LANGS and len(ftids) > 1:
+        return _NameUnsettled.among(on_type(ftid) for ftid in ftids)
 
     # Resolve the method on the field's type (direct or MRO walk).
-    walker = _MRO_WALKERS.get(src_lang)
-    candidates_by_short = method_index.methods_by_short_name.get(
-        method_short, [],
-    )
-    methods_by_class: dict[str, Symbol] = dict(candidates_by_short)
-
     resolved_target: Symbol | None = None
     resolved_field_type_id: str = ""
-    for ftid in field_type_class_ids:
-        direct = methods_by_class.get(ftid)
-        if direct is not None:
-            resolved_target, resolved_field_type_id = direct, ftid
+    for ftid in ftids:
+        resolved_target = on_type(ftid)
+        if resolved_target is not None:
+            resolved_field_type_id = ftid
             break
-        if walker is not None:
-            via = walker(
-                ftid, method_short, inheritance_index,
-                method_index, _DEFAULT_DEPTH_CAP,
-            )
-            # INV-guviv: the field's TYPE is the walk's start class here, so a
-            # builtin base declared ahead of its in-tree ancestor shadows the
-            # walk's binding exactly as at Site-1 / Site-2 -- skip it.
-            if via is not None and not (
-                src_lang == "python"
-                and _python_stdlib_base_shadows(
-                    ftid, method_short, inheritance_index,
-                    class_symbols, method_index,
-                )
-            ):
-                resolved_target, resolved_field_type_id = via, ftid
-                break
 
     if resolved_target is None:
         return None
@@ -3177,3 +3260,52 @@ def _resolve_site3(
         derived_from=[edge.id, resolved_field_type_id],
         resolved_by=resolved_by.RECEIVER_TYPE,
     )
+
+
+def _method_on_type(
+    type_class_id: str,
+    method_short: str,
+    src_lang: str,
+    methods_by_class: dict[str, Symbol],
+    walker: _Walker | None,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    class_symbols: dict[str, Symbol],
+    method_index: _TypeHierarchyIndex,
+) -> Symbol | None:
+    """The method a call on a value of ``type_class_id`` runs, as Site 2 and
+    Site 3 find it: the type's own (``methods_by_class``, the narrowed index
+    keyed by class), else the first on its ancestors by the language's walk.
+    A Python builtin base declared ahead of the in-tree ancestor shadows the
+    walk's answer (INV-guviv): ``None`` then, as with no walker."""
+    direct = methods_by_class.get(type_class_id)
+    if direct is not None:
+        return direct
+    if walker is None:
+        return None
+    via = walker(
+        type_class_id, method_short, inheritance_index, method_index, _DEFAULT_DEPTH_CAP,
+    )
+    if via is not None and src_lang == "python" and _python_stdlib_base_shadows(
+        type_class_id, method_short, inheritance_index, class_symbols, method_index,
+    ):
+        return None
+    return via
+
+
+def _site1_walk(
+    walker: _Walker,
+    start_id: str,
+    callee_short: str,
+    src_lang: str,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    class_symbols: dict[str, Symbol],
+    method_index: _TypeHierarchyIndex,
+) -> Symbol | None:
+    """The method Site 1's walk finds from the enclosing type ``start_id``,
+    or ``None``, a Python builtin base shadowing it (INV-guviv) included."""
+    found = walker(start_id, callee_short, inheritance_index, method_index, _DEFAULT_DEPTH_CAP)
+    if found is not None and src_lang == "python" and _python_stdlib_base_shadows(
+        start_id, callee_short, inheritance_index, class_symbols, method_index,
+    ):
+        return None
+    return found
