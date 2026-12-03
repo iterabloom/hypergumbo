@@ -18,9 +18,10 @@ a FALSE one, for long enough that nine consumers grew underneath it::
 
 Nine shipped consumers branched on the value itself when the axis was
 declared: six parsed a return type across five languages, two counted
-parameters for overload selection, one read a field's declared type. EIGHT
+parameters for overload selection, one read a field's declared type. SIX
 remain (:data:`LEGACY_VALUE_PARSERS` enumerates them) -- ``py.py`` migrated
-to the declared home under WI-ribak. The
+to the declared home under WI-ribak, and ``kotlin.py``'s two under ADR-0064
+step 1 (the shared pass reads ``Symbol.meta["return_type"]``). The
 static linter accepted the declaration because a ``free-text`` justification is
 required to be PRESENT, not TRUE (ADR-0051; ADR-0033 section 1) -- the same
 mechanism, one field over. ADR-0024 defines ``free-text`` as an open-ended
@@ -81,8 +82,9 @@ ADR-0024's Fold-residue rule 1 verbatim -- "if a property is queryable from
 in ``py.py``: "Deriving beats enumerating".
 
 SCOPE: THIS DECLARES AND CLOSES; IT DOES NOT MIGRATE. Nothing any analyzer
-emits changes, and the eight remaining grandfathered parsers keep working
-(nine when the axis was declared; ``py.py``'s left under WI-ribak) --
+emits changes, and the six remaining grandfathered parsers keep working
+(nine when the axis was declared; ``py.py``'s left under WI-ribak and
+``kotlin.py``'s two under ADR-0064 step 1) --
 ADR-0051 left ``_module_matches`` branching on orthography for the same
 reason, filing the replacement as its own row. What this adds is the closure: the
 grandfathered parsers are enumerated, and
@@ -313,9 +315,12 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
 #: IT SHRINKS, AND THAT IS THE MEASURE OF THE MIGRATION. It held NINE when
 #: the axis was declared. ``py.py:5881`` left it (WI-ribak): Python now
 #: stamps ``Symbol.meta["return_type"]`` in Pass 1 and reads the home, which
-#: is ADR-0024 step 7 for this axis performed rather than promised. The
-#: remaining EIGHT are the migration backlog, and each one's ``fact`` names
-#: the home it is owed to.
+#: is ADR-0024 step 7 for this axis performed rather than promised.
+#: ``kotlin.py``'s two left it under ADR-0064 step 1: Kotlin writes the
+#: declared return type, as written, to ``Symbol.meta["return_type"]``, and
+#: the shared pass, not the analyzer, types a receiver from it. The remaining
+#: SIX are the migration backlog, and each one's ``fact`` names the home it is
+#: owed to.
 LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
     LegacyValueParser(
         path=(
@@ -340,26 +345,6 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
         anchor="_count_signature_params(c.signature) == arg_count",
         fact="parameter_arity",
         note="Overload selection by counting rendered parameters.",
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/kotlin.py"
-        ),
-        line=3252,
-        anchor="resolved_nav_sym.signature",
-        fact="return_type",
-        note="Navigation-target return type.",
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/kotlin.py"
-        ),
-        line=3273,
-        anchor="resolved_simple_sym.signature",
-        fact="return_type",
-        note="Simple-name receiver return type.",
     ),
     LegacyValueParser(
         path=(

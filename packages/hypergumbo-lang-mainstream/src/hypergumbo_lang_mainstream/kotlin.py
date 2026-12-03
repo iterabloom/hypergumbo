@@ -66,8 +66,7 @@ Why This Design
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-kotlin package for grammar
 - Two passes give every file all files' declarations and import tables:
-  callable references, annotation targets and the return type that types a
-  call-initialised variable are found across files
+  callable references and annotation targets are found across files
 - Same pattern as Go/Ruby/Rust/Elixir/Java/PHP/C analyzers for consistency
 
 Receiver typing (WI-nasuf). An instance-method call on an external
@@ -81,9 +80,9 @@ alongside it. This is what lets a catalogued method-kind I/O primitive be
 reached through a typed receiver — see ADR-0051 for why the module slot
 must name the static owner path and never the variable. Function-scoped
 ``var_types`` (``ScopedVarTypes``) keeps a name from carrying its type into
-another function: a local's declared, constructor, library-call and
-return-type bindings and a parameter's type all close with the function that
-binds them (INV-zabud). A constructor property and a property declared outside
+another function: a local's declared, constructor and library-call bindings
+and a parameter's type all close with the function that binds them
+(INV-zabud). A constructor property and a property declared outside
 every function are bound for the file.
 
 Library return types (WI-jubim). A receiver that is the VALUE a library
@@ -156,26 +155,25 @@ through each file's import table (``_kotlin_import_scope``, handed over in
   as written;
 * ``x.m()`` on a receiver whose type the file establishes (a parameter, a
   declared or constructed local, a property, a chained construction, a
-  library call's row, a bound callee's declared return type):
-  ``receiver_type_hint``, the type as written;
+  library call's row): ``receiver_type_hint``, the type as written;
 * ``Type.m()`` / ``Outer.Inner.m()``: ``qualifier``, the owner as written;
 * ``this.m()`` the type does not declare: ``enclosing_class``; ``super.m()``:
   ``enclosing_class`` and ``super_receiver``;
-* a receiver nobody can type: no fact. The single-holder name linker may bind
-  it to the repository's ONE method of that name, unless the name is one the
-  standard library defines on its types (``stdlib_member_name``, the screen
-  :data:`_KOTLIN_LIBRARY_MEMBER_NAMES`).
+* a receiver that is a call's result, a name bound to one, or a literal:
+  ``receiver_origin`` (see "Receiver origins" above);
+* a receiver nobody can type or trace: no fact. The single-holder name linker
+  may bind it to the repository's ONE method of that name, unless the name is
+  one the standard library defines on its types (``stdlib_member_name``, the
+  screen :data:`_KOTLIN_LIBRARY_MEMBER_NAMES`).
 
 Nothing here looks a callee up by its name among the run's declarations:
 which declaration a written name means is the import table's work. A
-variable initialised by a call the linkers bind (``val r =
-Factory.make()``) is still typed by that callee's declared return type: the
-callee is found, binding nothing, by the rule the linkers apply
-(``_visible_declaration`` through the file's imports and package,
-``_member_of`` for a member of a type), and the return type is read where the
-callee is declared. A name that means no declaration, or more than one,
-leaves the variable untyped, and so does a return type no declaration of the
-run answers.
+variable initialised by a call is not typed here from a repository callee's
+declared return type: a call on it states where its receiver came from, and
+the shared pass resolves the producing call and reads the return type where
+the callee is declared (ADR-0064 step 1). A library's return type stays the
+analyzer's (``_library_call_type``): it names the module the I/O catalogue
+reads, which the pass cannot restore.
 
 The process's own standard streams (WI-rabum). ``System.err.println(k)`` is
 a call on the ``java.io.PrintStream`` the field declares, emitted with that
@@ -281,7 +279,6 @@ from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, ge
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.import_scope import ImportScope
-from hypergumbo_core.type_visibility import visible_types
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import (
     best_by_arity, declared_around, parameter_entry, scoped_table_stable_id,
@@ -358,10 +355,6 @@ _TYPE_BODY_NODES: frozenset[str] = frozenset({"class_declaration", "object_decla
 #: The declarations whose ``base_classes`` a ``super.m()`` inside them walks
 #: (found by position; INV-dupol, WI-gikuk).
 _SUPER_OWNER_NODES: frozenset[str] = frozenset({"class_declaration", "object_declaration"})
-
-#: The kinds of a Kotlin type declaration: what a receiver's type, a
-#: qualifier or a construction names.
-_KT_TYPE_KINDS: frozenset[str] = frozenset({"class", "interface", "object"})
 
 #: What a call written ``m()`` or ``this.m()`` binds to when the enclosing type
 #: itself declares ``m``: a method, or a property holding a function. A nested
@@ -1294,42 +1287,6 @@ def normalize_kotlin_signature(
     return norm
 
 
-def _extract_kotlin_return_type_name(signature: str | None) -> str | None:
-    """Extract the return type name from a Kotlin function signature.
-
-    Kotlin signatures use the format ``(params): ReturnType``.
-    Returns the type name only if it is a simple identifier, after
-    stripping a nullable ``?`` suffix so the underlying type still drives
-    ``var_types`` inference at call sites (WI-jujup). Returns None
-    for ``Unit`` return type (which is already omitted from the
-    signature by ``_extract_kotlin_signature``).
-
-    Examples:
-        ``"(): ServiceClient"`` → ``"ServiceClient"``
-        ``"(name: String): User"`` → ``"User"``
-        ``"(): User?"`` → ``"User"`` (nullable suffix stripped)
-        ``"()"`` → ``None``
-        ``"(): List<String>"`` → ``None``
-    """
-    if not signature:
-        return None
-    paren_idx = signature.rfind(")")
-    if paren_idx < 0:
-        return None  # pragma: no cover - all Kotlin signatures contain parens
-    after_paren = signature[paren_idx + 1:].strip()
-    if not after_paren.startswith(":"):
-        return None
-    ret_part = after_paren[1:].strip()
-    # Strip the nullable ``?`` suffix: ``Foo?`` is structurally ``Foo``,
-    # and the type lookup the result feeds (``_visible_declaration`` in
-    # ``_type_declared_variable``) takes a bare type name.
-    if ret_part.endswith("?"):
-        ret_part = ret_part[:-1].rstrip()
-    if ret_part and ret_part.isidentifier():
-        return ret_part
-    return None
-
-
 def _extract_param_types(
     node: "tree_sitter.Node", source: bytes
 ) -> dict[str, str]:
@@ -1378,8 +1335,6 @@ class FileAnalysis:
     - Constructor calls: val obj = MyClass() -> obj has type MyClass
     - Function parameters: fun process(client: Client) -> client has type Client
 
-    - Function returns (val obj = getMyClass()), when the call resolves to a
-      project function whose declared return type is a project class
     - A DECLARED type (``val c: Connection = make()``), a bare or dotted
       constructor (``java.io.File(p)``), and a chained construction
       (``File(p).writeText(s)``)
@@ -2482,8 +2437,6 @@ def _extract_edges_from_file(
     extension_index: dict[str, list[Symbol]] | None = None,
     file_symbols: list[Symbol] | None = None,
     project_by_qualified: dict[str, Symbol] | None = None,
-    import_scopes: dict[str, ImportScope] | None = None,
-    declared_by_name: dict[str, list[Symbol]] | None = None,
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -2492,22 +2445,15 @@ def _extract_edges_from_file(
     - Navigation calls: Object.method(), instance.method()
     - Type inference from constructor assignments: val x = ClassName()
 
-    ``project_by_qualified`` maps every project symbol's qualified name to it:
-    the declaration an explicit import names, and a member of a type the
-    call's receiver names. ``import_scopes`` holds every file's import table
-    (:func:`_kotlin_import_scope`) by the path its symbols carry (this file's is
-    read from the tree when not given); ``declared_by_name`` holds every type and top-level function of the run by
-    its short name. With the two, the declared-name rule the linkers apply
-    (``type_visibility.visible_types``) says which declaration a written name
-    means here, which is how a variable a call initialises is typed by the
-    callee's declared return type.
+    ``project_by_qualified`` maps every project symbol's qualified name to
+    it, to tell an import of a project path from an import of a library's
+    (``_kt_names_project_path``). A variable a call initialises is not typed
+    here from a repository callee's declared return type: the call on it
+    states where its receiver came from (``receiver_origin``), and the shared
+    pass types it (ADR-0064 step 1).
     """
     if project_by_qualified is None:
         project_by_qualified = {}
-    if declared_by_name is None:
-        declared_by_name = {}
-    if import_scopes is None:
-        import_scopes = {}
     if resolver is None:
         resolver = NameResolver(global_symbols)
     if extension_index is None:
@@ -2525,8 +2471,6 @@ def _extract_edges_from_file(
         return []
 
     _caller_path = str(file_path)
-    file_package = _extract_kotlin_package(tree.root_node, source)
-    file_scope = import_scopes.get(_caller_path) or _kotlin_import_scope(tree, source)
     edges: list[Edge] = []
     file_id = make_file_id("kotlin", str(file_path))
     file_anchor = file_anchor_symbol("kotlin", str(file_path), PASS_ID, run.execution_id)
@@ -2781,35 +2725,6 @@ def _extract_edges_from_file(
             return None
         return var_origins.get(name)
 
-    def _type_declared_variable(
-        call: "tree_sitter.Node", callee: Symbol, ret_name: str | None,
-    ) -> None:
-        """``val x = f()``: ``x`` is typed by ``ret_name``, ``f``'s declared
-        return type, a simple name read where ``f`` is DECLARED (its file's
-        imports and enclosing scopes), which need not mean the same type here,
-        or anything: Kotlin infers ``x``'s type and the caller's file need not
-        import it. The type is written as the declaring file's name for it
-        when this file means the same type by it (an extension on that name is
-        then found), else by its qualified name. A return type no declaration
-        of the run answers (a library's) types nothing, and a declaration that
-        writes its own type (``val w: WebSocket = newWebSocket()``) keeps it:
-        a variable's type is the type its declaration writes."""
-        prop_decl = call.parent
-        if not ret_name or prop_decl is None or prop_decl.type != "property_declaration":
-            return
-        returned = _visible_declaration(ret_name, _KT_TYPE_KINDS, place=callee)
-        var_decl = find_child_by_type(prop_decl, "variable_declaration")
-        var_name_node = find_child_by_type(var_decl, "identifier") if var_decl else None
-        if returned is None or var_name_node is None or _kt_declared_type(
-            find_child_by_type(var_decl, "user_type"), source,
-        ) is not None:
-            return
-        here = _visible_declaration(ret_name, _KT_TYPE_KINDS)
-        _bind_type(node_text(var_name_node, source), (
-            ret_name if here is not None and here.qualified_name == returned.qualified_name
-            else returned.qualified_name or ""
-        ))
-
     def _navigation_receiver_facts(
         receiver: "tree_sitter.Node", method_name: str,
         *, this_property: str | None,
@@ -2866,37 +2781,6 @@ def _extract_edges_from_file(
     for decl in decl_symbols:
         if decl.qualified_name:
             own_by_qualified.setdefault(decl.qualified_name, []).append(decl)
-
-    def _visible_declaration(
-        written: str, kinds: frozenset[str], place: Symbol | None = None,
-    ) -> Symbol | None:
-        """The ONE declaration of one of ``kinds`` that ``written`` names from
-        ``place`` (default: the caller), by the rule the linkers apply
-        (``type_visibility.visible_types``: the imports of the place's file and
-        its enclosing scopes); ``None`` when none is visible or several are.
-        It types variables; it binds no call."""
-        at = place if place is not None else current_function
-        assert at is not None  # narrowed by the call arm
-        # Every file of the run hands over a table; a file read on its own
-        # (no tables passed) sees the other files' declarations by their
-        # qualified names only.
-        scope = file_scope if at.path == _caller_path else import_scopes.get(at.path, ImportScope())
-        # A call drawn from the file anchor (code in no declaration the
-        # parse found) has no qualified name; its scope is the file's package.
-        qualified = at.qualified_name or (f"{file_package}.<file>" if file_package else None)
-        found = visible_types(
-            written, qualified, scope,
-            lambda short: [s for s in declared_by_name.get(short, ()) if s.kind in kinds],
-        )
-        if not found or len({s.qualified_name for s in found}) != 1:
-            return None
-        return found[0]
-
-    def _member_of(owner: str, member: str) -> Symbol | None:
-        """``owner.member``: the member the type ``owner`` (as written) means
-        from here declares itself, or ``None``."""
-        declared = _visible_declaration(owner, _KT_TYPE_KINDS)
-        return project_by_qualified.get(f"{declared.qualified_name}.{member}") if declared else None
 
     def _own_member(
         node: "tree_sitter.Node", member: str,
@@ -3218,60 +3102,6 @@ def _extract_edges_from_file(
             facts = _call_facts(node)
             if facts is not None:
                 _emit_call(node, facts)
-            nav_node = find_child_by_type(node, "navigation_expression")
-            named_children = [c for c in nav_node.children if c.is_named] if nav_node else []
-            if facts is not None and nav_node is not None and named_children[0].type not in (
-                "this_expression", "navigation_expression", "super_expression",
-            ):
-                receiver_node = named_children[0]
-                method_name = node_text(named_children[-1], source)
-                receiver_name = (
-                    "" if receiver_node.type == "call_expression"
-                    else node_text(receiver_node, source)
-                )
-                # ``val r = x.m()`` / ``val r = Type.m()``: ``r`` is typed by
-                # the declared return of the ``m`` the type of ``x`` (or
-                # ``Type``) declares, else of an extension ``m`` declared on
-                # that type's name (WI-lodij, INV-vigaf). The call itself is
-                # the linkers' (the inherited-calls and the
-                # receiver-type-dispatch linkers bind it from the stub).
-                resolved_nav_sym: Symbol | None = None
-                if receiver_name in var_types:
-                    resolved_nav_sym = _member_of(
-                        var_types[receiver_name], method_name,
-                    ) or next((
-                        ext for ext in extension_index.get(
-                            var_types[receiver_name].split("<")[0], ())
-                        if ext.name.rsplit(".", 1)[-1] == method_name
-                    ), None)
-                elif receiver_node.type == "identifier" and receiver_name[:1].isupper():
-                    resolved_nav_sym = _member_of(receiver_name, method_name)
-                if resolved_nav_sym is not None and resolved_nav_sym.kind in ("function", "method"):
-                    _type_declared_variable(
-                        node, resolved_nav_sym,
-                        _extract_kotlin_return_type_name(resolved_nav_sym.signature),
-                    )
-            elif facts is not None and nav_node is None:
-                # ``val db = getDb()``: ``db`` is typed by the declared
-                # return of the own member bound above, else of the member
-                # the file imports by that name (read at the import's
-                # path, binding nothing), else of the top-level function
-                # the name means here.
-                imported = file_scope.named(facts.name) if facts.own is None else None
-                imported_member = (
-                    project_by_qualified.get(f"{imported.module}.{imported.name}")
-                    if imported is not None and imported.module else None
-                )
-                if imported_member is not None and imported_member.kind not in _OWN_MEMBER_KINDS:
-                    imported_member = None
-                resolved_simple_sym = facts.own or imported_member or _visible_declaration(
-                    facts.name, frozenset({"function"}),
-                )
-                if resolved_simple_sym is not None and resolved_simple_sym.kind in ("function", "method"):
-                    _type_declared_variable(
-                        node, resolved_simple_sym,
-                        _extract_kotlin_return_type_name(resolved_simple_sym.signature),
-                    )
 
         # Callable references: ::functionName (unqualified)
         elif node.type == "callable_reference":
@@ -3762,9 +3592,9 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         # Index extension functions by receiver type. Pass 1 tags each
         # one's receiver in meta["extension_receiver"]; here those tags
         # become a name-based lookup, which pass 2 uses to match
-        # ``receiver.extFn()`` and track the extension's return type (the
-        # resolved edge itself comes from the receiver_type_dispatch
-        # linker; WI-visaz, WI-lodij). Generic receivers
+        # ``Receiver::extFn`` references (a call ``receiver.extFn()`` is
+        # resolved by the receiver_type_dispatch linker; WI-visaz,
+        # WI-lodij). Generic receivers
         # (``List<Int>``, ``Set<T>``) collapse to their base name so
         # ``nums: List<Int>`` matches ``fun List<Int>.sumSafe()``.
         # Read from every file's symbols, not from ``global_symbols``, which
@@ -3795,15 +3625,10 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         # ``global_symbols`` keeps one symbol per name, so alone it would bind
         # an import to a same-named symbol at another path.
         project_by_qualified: dict[str, Symbol] = {}
-        # Every type and top-level function by its short name: the candidates
-        # ``type_visibility`` picks among when a variable is typed by a callee.
-        declared_by_name: dict[str, list[Symbol]] = {}
         for analysis in file_analyses.values():
             for sym in analysis.symbols:
                 if sym.qualified_name:
                     project_by_qualified.setdefault(sym.qualified_name, sym)
-                if sym.kind in _KT_TYPE_KINDS or sym.kind == "function":
-                    declared_by_name.setdefault(sym.name, []).append(sym)
 
         # Every file's import table (ADR-0064), by the path its symbols carry.
         import_scopes = {
@@ -3817,8 +3642,6 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
                 analysis.imports, run, resolver,
                 extension_index=extension_index, file_symbols=analysis.symbols,
                 project_by_qualified=project_by_qualified,
-                import_scopes=import_scopes,
-                declared_by_name=declared_by_name,
             )
             # ADR-0015 Tier 1: annotate edges with dataflow access modes
             try:
