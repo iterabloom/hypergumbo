@@ -24,7 +24,12 @@ This analyzer uses tree-sitter to parse C# files and extract:
   ``params T[] xs`` and ``__arglist`` are variadic, an extension method's
   ``this`` parameter is the receiver. An indexer, a property, a field and an
   event write no key. Every call stub records ``argument_count``, the
-  arguments its list writes (``_argument_count``). The shared pass leaves
+  arguments its list writes (``_argument_count``), and every call and
+  construction stub ``arguments``, what the caller's code says each one is
+  (``_argument_entries``: its label, a literal's or a declared variable's
+  type, the type a ``new`` / cast / ``typeof`` / ``this`` writes, or the
+  shape of a lambda, a method group or ``null``), which the shared pass
+  judges against each overload's parameter types. The shared pass leaves
   out the overloads that cannot take that many, and so does the analyzer's
   own bind (``member`` in ``_extract_edges_from_file``; WI-tosut)
 - Property declarations, whose stable_id is the ADR-0035 producer formula
@@ -184,10 +189,11 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET  # nosec B405 - reading the analysed repository's project files
-from typing import TYPE_CHECKING, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.arguments import argument_entry
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.type_visibility import written_arity
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
@@ -2663,11 +2669,57 @@ def _initializer_type(declarator: "tree_sitter.Node", source: bytes) -> Optional
     return _declared_type(node_text(written, source)) if written is not None else None
 
 
+class _Declared(NamedTuple):
+    """One variable a declaration node declares (:func:`_local_declarations`):
+    its type as a receiver's (THE RULE, :func:`_declared_type`) and as an
+    argument entry states it (:func:`_argument_type`); None when the
+    declaration gives none."""
+
+    name: str
+    typed: Optional[str]
+    argument: Optional[str]
+
+
+def _argument_type(text: str) -> Optional[str]:
+    """The type an argument entry states for a value declared or written as
+    ``text`` (``meta["arguments"]``; WI-tosut): THE RULE's spelling
+    (:func:`_declared_type`), except that an ARRAY is kept, its rank written
+    without its sizes (``int[3]`` -> ``int[]``, ``Foo[2, 4]`` -> ``Foo[,]``):
+    an array is no receiver whose methods a repository declares, but it is
+    an argument ``argument_fit`` tells from a ``string`` or a ``byte``. An
+    array of a nullable element (``int?[]``), a pointer's, a tuple's: None.
+    """
+    words = text.split()
+    while len(words) > 1 and words[0] in ("ref", "readonly", "scoped"):
+        words.pop(0)
+    joined = "".join(words)
+    depth, cut = 0, -1
+    for index, ch in enumerate(joined):
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+        elif ch == "[" and depth == 0:
+            cut = index
+            break
+    if cut < 0:
+        return _declared_type(joined)
+    element, rank = joined[:cut], joined[cut:]
+    element_type = None if element.endswith("?") else _declared_type(element)
+    if element_type is None or not rank.endswith("]"):
+        return None
+    return element_type + re.sub(
+        r"\[([^\]]*)\]", lambda m: "[" + "," * m.group(1).count(",") + "]", rank,
+    )
+
+
 def _local_declarations(
     node: "tree_sitter.Node", source: bytes,
-) -> list[tuple[str, Optional[str]]]:
+) -> list[_Declared]:
     """The variables ``node`` declares, each with its type by THE RULE
-    (:func:`_declared_type`, None when the declaration gives none): a local
+    (:func:`_declared_type`, None when the declaration gives none) and as an
+    argument states it (:func:`_argument_type`; for ``var x = e``, the type
+    ``e`` writes, as for a receiver): a local
     (``Foo x = e;``, ``Foo x;``, ``Foo x = new();``, several declarators,
     ``using Foo x = e;``, ``using (Foo x = e)``, ``for (Foo x = e; ...)``),
     ``var x = e`` typed by ``e`` when ``e`` writes its type
@@ -2679,27 +2731,33 @@ def _local_declarations(
     node. Each is a declaration by the grammar, so a name found here IS a
     variable; a variable this misses is only not known to be one."""
     if node.type == "implicit_parameter":
-        return [(node_text(node, source), None)]
+        return [_Declared(node_text(node, source), None, None)]
     if node.type == "variable_declarator":
         tuple_pattern = find_child_by_type(node, "tuple_pattern")
         if tuple_pattern is not None:
-            return [(node_text(c, source), None) for c in tuple_pattern.children
+            return [_Declared(node_text(c, source), None, None) for c in tuple_pattern.children
                     if c.type == "identifier"]
         declaration = node.parent
         written = declaration.child_by_field_name("type") if declaration is not None else None
         if written is None:
-            typed = None  # pragma: no cover - a declarator is in a declaration that writes a type
+            typed = argument = None  # pragma: no cover - a declarator is in a declaration that writes a type
         elif written.type == "implicit_type":
-            typed = _initializer_type(node, source)
+            typed = argument = _initializer_type(node, source)
         else:
             typed = _declared_type(node_text(written, source))
-        return [(node_text(n, source), typed) for n in _find_children_by_type(node, "identifier")[:1]]
+            argument = _argument_type(node_text(written, source))
+        return [_Declared(node_text(n, source), typed, argument)
+                for n in _find_children_by_type(node, "identifier")[:1]]
     field = _CSHARP_LOCAL_NAME_FIELDS.get(node.type)
     named = node.child_by_field_name(field) if field is not None else None
     if named is not None and named.type == "identifier":
         written = node.child_by_field_name("type")
-        typed = _declared_type(node_text(written, source)) if written is not None else None
-        return [(node_text(named, source), typed)]
+        text = node_text(written, source) if written is not None else None
+        return [_Declared(
+            node_text(named, source),
+            _declared_type(text) if text is not None else None,
+            _argument_type(text) if text is not None else None,
+        )]
     return []
 
 
@@ -2759,19 +2817,20 @@ def _constructed_type_as_written(node: "tree_sitter.Node", source: bytes) -> Opt
 
 def _construction_stub(
     caller: Symbol, written: str, node: "tree_sitter.Node", run: AnalysisRun,
+    stated: "_ArgumentsOf",
 ) -> Edge:
     """The unresolved ``instantiates`` stub of ``new written(...)``: the type
-    as written and the number of arguments (none for ``new T { .. }``)."""
+    as written, the number of arguments (none for ``new T { .. }``) and what
+    each is (``stated``, :func:`_argument_entries`)."""
     arguments = find_child_by_type(node, "argument_list")
+    entries = stated(arguments) if arguments is not None else []
     return make_unresolved_edge(
         "csharp", caller.id, written, node.start_point[0] + 1,
         PASS_ID, run.execution_id,
         instantiates=True,
         call_construct="constructor",
-        argument_count=(
-            sum(1 for c in arguments.children if c.type == "argument")
-            if arguments is not None else 0
-        ),
+        argument_count=len(entries),
+        arguments=entries,
     )
 
 
@@ -2883,6 +2942,190 @@ def _argument_count(call: "tree_sitter.Node") -> Optional[int]:
     return sum(1 for c in arguments.children if c.type == "argument")
 
 
+#: The type C# gives a literal of a kind that has one, in C#'s own name
+#: (``argument_fit``'s C# table reads these names). An integer or a real
+#: literal is typed by its value and suffix (:func:`_numeric_literal_type`).
+_CSHARP_LITERAL_TYPES: dict[str, str] = {
+    "boolean_literal": "bool", "character_literal": "char",
+    "string_literal": "string", "verbatim_string_literal": "string",
+    "raw_string_literal": "string", "interpolated_string_expression": "string",
+}
+
+#: The integer types in C#'s order for a literal (spec 6.4.5.3): the first
+#: that holds the value among those its suffix allows.
+_CSHARP_INTEGER_LITERAL_TYPES: tuple[tuple[str, int, frozenset[str]], ...] = (
+    ("int", 2**31 - 1, frozenset({""})),
+    ("uint", 2**32 - 1, frozenset({"", "u"})),
+    ("long", 2**63 - 1, frozenset({"", "l"})),
+    ("ulong", 2**64 - 1, frozenset({"", "u", "l", "ul", "lu"})),
+)
+
+#: A real literal's type by its suffix; no suffix is ``double``.
+_CSHARP_REAL_SUFFIXES: dict[str, str] = {"f": "float", "d": "double", "m": "decimal"}
+
+#: A construction, an array creation, a cast, ``default(T)``, ``out T x``
+#: and ``e as T`` write the type they have, by the field that holds it.
+_CSHARP_TYPED_EXPRESSIONS: dict[str, str] = {
+    "object_creation_expression": "type", "array_creation_expression": "type",
+    "cast_expression": "type", "default_expression": "type",
+    "declaration_expression": "type", "as_expression": "right",
+}
+
+
+def _numeric_literal_type(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """An ``integer_literal``'s or a ``real_literal``'s type: an integer by
+    its suffix and the first of ``int`` / ``uint`` / ``long`` / ``ulong``
+    that holds its value (None past ``ulong``); a real by its suffix
+    (``f`` float, ``m`` decimal, else double)."""
+    text = node_text(node, source).replace("_", "").lower()
+    if node.type == "real_literal":
+        return _CSHARP_REAL_SUFFIXES.get(text[-1], "double")
+    digits = text.rstrip("ul")
+    suffix = text[len(digits):]
+    base = 16 if digits.startswith("0x") else 2 if digits.startswith("0b") else 10
+    value = int(digits[2:] if base != 10 else digits, base)
+    return next((name for name, limit, suffixes in _CSHARP_INTEGER_LITERAL_TYPES
+                 if suffix in suffixes and value <= limit), None)
+
+
+def _this_type(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The type ``this`` is at ``node``: the nearest enclosing type
+    declaration's name with its type parameters as written (``Outer<T,U>``),
+    the spelling of a hint (:func:`_written_type`); None outside a type."""
+    current = node.parent
+    while current is not None and current.type not in _CSHARP_TYPE_DECLS:
+        current = current.parent
+    name = current.child_by_field_name("name") if current is not None else None
+    if current is None or name is None:
+        return None
+    parameters = find_child_by_type(current, "type_parameter_list")
+    clause = node_text(parameters, source) if parameters is not None else ""
+    return _written_type(node_text(name, source) + clause)
+
+
+class _ArgumentReader(NamedTuple):
+    """What the edge walk knows of the names an argument may be
+    (:func:`_argument_value`): ``variable(name)`` is the type an argument
+    entry states for a variable, ``""`` for one declared with no type a
+    stated type can carry, None for a name no variable has; ``method(name)``
+    says the name is a method group (a method of the enclosing type, a local
+    function in scope); ``this`` is the type ``this`` is."""
+
+    variable: Callable[[str], Optional[str]]
+    method: Callable[[str], bool]
+    this: Optional[str]
+
+
+def _named_value(name: str, reader: _ArgumentReader) -> dict[str, str]:
+    """A name as an argument: a variable's type, a method group's shape."""
+    typed = reader.variable(name)
+    if typed is None:
+        return {"shape": "lambda"} if reader.method(name) else {}
+    return {"type_": typed} if typed else {}
+
+
+def _argument_value(
+    node: "tree_sitter.Node", source: bytes, reader: _ArgumentReader,
+) -> dict[str, str]:
+    """What an argument's expression states (``argument_entry``'s ``type_``
+    or ``shape``): see :func:`_argument_entries`. ``{}`` for anything else."""
+    kind = node.type
+    if kind == "parenthesized_expression" and node.named_children:
+        return _argument_value(node.named_children[0], source, reader)
+    if kind in _CSHARP_LITERAL_TYPES:
+        # ``"x"u8`` is a ReadOnlySpan<byte>, no string.
+        return {} if node_text(node, source).endswith("u8") else {
+            "type_": _CSHARP_LITERAL_TYPES[kind]}
+    if kind in ("integer_literal", "real_literal"):
+        literal = _numeric_literal_type(node, source)
+        return {"type_": literal} if literal else {}
+    if kind == "prefix_unary_expression" and node.named_children:
+        operand = node.named_children[-1]
+        operator = node_text(node.children[0], source)
+        if operator in ("-", "+") and operand.type in ("integer_literal", "real_literal"):
+            literal = _numeric_literal_type(operand, source)
+            if literal and not (operator == "-" and literal in ("uint", "ulong")):
+                return {"type_": literal}
+        return {}
+    if kind == "null_literal":
+        return {"shape": "null"}
+    if kind in ("lambda_expression", "anonymous_method_expression"):
+        return {"shape": "lambda"}
+    if kind in _CSHARP_TYPED_EXPRESSIONS:
+        written = node.child_by_field_name(_CSHARP_TYPED_EXPRESSIONS[kind])
+        typed = _argument_type(node_text(written, source)) if written is not None else None
+        return {"type_": typed} if typed else {}
+    if kind == "typeof_expression":
+        return {"type_": "System.Type"}
+    if kind == "this":
+        return {"type_": reader.this} if reader.this else {}
+    if kind == "invocation_expression":
+        function = node.child_by_field_name("function")
+        named_of = function is not None and function.type == "identifier" and (
+            node_text(function, source) == "nameof")
+        return {"type_": "string"} if named_of else {}
+    if kind == "identifier":
+        return _named_value(node_text(node, source), reader)
+    if kind == "member_access_expression":
+        owner = node.child_by_field_name("expression")
+        name = node.child_by_field_name("name")
+        if owner is not None and owner.type == "this" and name is not None and (
+            name.type == "identifier"
+        ):
+            return _named_value(node_text(name, source), reader)
+    return {}
+
+
+def _argument_entries(
+    arguments: "tree_sitter.Node", source: bytes, reader: _ArgumentReader,
+) -> list[dict[str, Any]]:
+    """``meta["arguments"]`` of a call's or a construction's argument list
+    (WI-tosut; ADR-0064 step 1): one ``arguments.argument_entry`` per
+    ``argument`` node, in order, so its length is ``argument_count``.
+
+    An entry states the argument's LABEL (``f(timeout: 1)``) and at most one
+    of: a TYPE in C#'s own name, as the caller's code writes it -- a
+    literal's (``"x"`` string, ``1`` int, ``1L`` long, ``2u`` uint, ``1.0``
+    double, ``1f`` float, ``1m`` decimal, ``'c'`` char, ``true`` bool, an
+    interpolated string, ``nameof(..)`` string, a signed numeric literal),
+    the declared type of a parameter, local or field (:func:`_local_declarations`:
+    ``var x = new T()`` / a cast / ``as`` typed by what they write, never by
+    a call's result), ``new T(..)``, an array creation (``new int[3]`` is
+    ``int[]``), a cast, ``e as T``, ``default(T)``, ``out T x``,
+    ``typeof(X)`` (``System.Type``, written in full so that no repository
+    type named ``Type`` is meant) and ``this`` (the enclosing type, its type
+    parameters kept); or a SHAPE -- ``null``, and ``lambda`` for a lambda,
+    an anonymous method or a method group (a name the enclosing type
+    declares as a method, or a local function in scope, that no variable
+    hides). ``ref`` / ``out`` / ``in`` arguments state their variable's type.
+
+    Everything else states nothing (``{}``): a call's result (C# states no
+    ``origin`` here), ``var`` of anything else, ``dynamic``, a tuple, a
+    pointer, a target-typed ``new()``, ``new[] { .. }``, an operator, and
+    the ``default`` literal, which is no null: it converts to every type,
+    a value type included, where ``null`` would be a definite mismatch.
+    """
+    entries: list[dict[str, Any]] = []
+    for argument in arguments.children:
+        if argument.type != "argument":
+            continue
+        label = argument.child_by_field_name("name")
+        # The value is the argument's last child: after a label's ``:`` and
+        # a ``ref`` / ``out`` / ``in``. ``this`` is an anonymous node.
+        value = argument.children[-1] if argument.children else None
+        stated = _argument_value(value, source, reader) if (
+            value is not None and value != label
+        ) else {}
+        entries.append(argument_entry(
+            label=node_text(label, source) if label is not None else None, **stated,
+        ))
+    return entries
+
+
+#: The argument list of a call or a construction to its ``meta["arguments"]``.
+_ArgumentsOf: TypeAlias = Callable[["tree_sitter.Node"], list[dict[str, Any]]]
+
+
 def _extract_edges_from_file(
     file_path: Path,
     parser: "tree_sitter.Parser",
@@ -2979,6 +3222,31 @@ def _extract_edges_from_file(
     # (``_local_declarations``): a receiver or a bare callee of that name is
     # a variable, never a type or a member.
     declared_locals = ScopedVarTypes()
+    # The type an argument entry states for each variable (``_Declared.
+    # argument``; "" for one of no such type), scoped as ``var_types``. Kept
+    # apart from it: a call's result types a receiver here (the return type
+    # of a call this file binds), never an argument.
+    argument_types = ScopedVarTypes()
+
+    def is_method_group(name: str, at: "tree_sitter.Node") -> bool:
+        """``name``, which no variable in scope has, names a method: a local
+        function in scope, or a method of the enclosing type."""
+        if _local_function_in_scope(at, name, source) is not None:
+            return True
+        enclosing = _get_enclosing_class(at, source)
+        found = local_symbols.get(f"{enclosing}.{name}") if enclosing else None
+        return found is not None and found.kind == "method"
+
+    def stated_arguments(arguments: "tree_sitter.Node") -> list[dict[str, Any]]:
+        """``meta["arguments"]`` of an argument list (:func:`_argument_entries`)."""
+        return _argument_entries(arguments, source, _ArgumentReader(
+            variable=lambda name: (
+                argument_types.get(name, "") if name in argument_types
+                or name in declared_locals else None
+            ),
+            method=lambda name: is_method_group(name, arguments),
+            this=_this_type(arguments, source),
+        ))
 
     def get_callee_name(node: "tree_sitter.Node") -> Optional[str]:
         """The name of the method an invocation calls: the member's name of
@@ -3103,9 +3371,11 @@ def _extract_edges_from_file(
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
         declared_locals.close_scopes_before(node)
+        argument_types.close_scopes_before(node)
         if node.type in _CSHARP_VARIABLE_SCOPE_NODES:
             var_types.open_scope(node)
             declared_locals.open_scope(node)
+            argument_types.open_scope(node)
         # A declaration: its type by THE RULE (``_declared_type``). A local or
         # a parameter, typed or not, hides an outer variable of its name (a
         # field's type does not reach a local that shadows it). Outside every
@@ -3113,12 +3383,16 @@ def _extract_edges_from_file(
         # the file; a delegate's or a record's parameter list declares nothing
         # a body reads here.
         in_scope = declared_locals.scope_end is not None
-        for local_name, local_type in _local_declarations(node, source):
+        for local_name, local_type, argument_type in _local_declarations(node, source):
             if in_scope:
                 declared_locals[local_name] = ""
                 var_types[local_name] = local_type or ""
-            elif local_type and node.type == "variable_declarator":
-                var_types[local_name] = local_type
+                argument_types[local_name] = argument_type or ""
+            elif node.type == "variable_declarator":
+                if local_type:
+                    var_types[local_name] = local_type
+                if argument_type:
+                    argument_types[local_name] = argument_type
         # Using directive
         if node.type == "using_directive":
             # Get the namespace being imported
@@ -3150,6 +3424,8 @@ def _extract_edges_from_file(
                 continue
             line = node.start_point[0] + 1
             argument_count = _argument_count(node)
+            listed = node.child_by_field_name("arguments")
+            arguments = stated_arguments(listed) if listed is not None else None
             enclosing_cls = _get_enclosing_class(node, source)
             function = node.child_by_field_name("function")
             receiver = (
@@ -3168,6 +3444,7 @@ def _extract_edges_from_file(
                     PASS_ID, run.execution_id,
                     enclosing_class=enclosing_cls, super_receiver=True,
                     argument_count=argument_count,
+                    arguments=arguments,
                 ))
                 continue
 
@@ -3207,6 +3484,7 @@ def _extract_edges_from_file(
                         PASS_ID, run.execution_id,
                         enclosing_class=None if hidden else enclosing_cls,
                         argument_count=argument_count,
+                        arguments=arguments,
                     ))
                 continue
 
@@ -3249,6 +3527,7 @@ def _extract_edges_from_file(
                         receiver_type_hint=_written_type(known_type),
                         call_construct="method",
                         argument_count=argument_count,
+                        arguments=arguments,
                     ))
                 continue
 
@@ -3272,6 +3551,7 @@ def _extract_edges_from_file(
                 call_construct="method",
                 qualifier=qualifier,
                 argument_count=argument_count,
+                arguments=arguments,
             ))
 
         # Object creation expression (new ClassName())
@@ -3287,7 +3567,7 @@ def _extract_edges_from_file(
                 type_name = written_type
             if current_function is not None and written_type and not type_name:
                 edges.append(_construction_stub(
-                    current_function, written_type, node, run,
+                    current_function, written_type, node, run, stated_arguments,
                 ))
 
             if current_function is not None and type_name:
@@ -3378,7 +3658,7 @@ def _extract_edges_from_file(
                         # No type of the run has the name: a library's
                         # (``new List<int>()``). Still a construction.
                         edges.append(_construction_stub(
-                            current_function, type_name, node, run,
+                            current_function, type_name, node, run, stated_arguments,
                         ))
 
         # Method group references: bare identifier in argument or assignment
