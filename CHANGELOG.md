@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.25.0**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.25.1**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -37,6 +37,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.24.3 (additions): on an unresolved call edge, `candidates` and `candidates_cut` (what a refused lookup was among) and `consumed_by` (a linker resolved the stub to an edge another producer already holds).
   - 0.24.4 (additions): `<key>_values` for eight receiver and argument facts of an unresolved call edge (`receiver_type_hint`, `receiver_type_id`, `qualifier`, `enclosing_class`, `enclosing_class_id`, `inherited_field_receiver`, `super_receiver`, `argument_count`). Where the call sites an edge stands for differ, the singular key is no longer written.
   - 0.25.0: a Java method's `return_type` is the type as the source writes it (`Response<User>`, `java.util.List<String>`, `int`), where it was a short name (`Response`) or absent. Additions: `receiver_origin` on an unresolved call, and `return_type` on Kotlin functions.
+  - 0.25.1 (additions): `arguments` and `type_argument_count` on an unresolved call; `type_arity` on C# methods; a Java enum's `base_classes`.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -78,6 +79,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Call graph
 
+- **Overloads are chosen by the arguments a call writes, and a choice the arguments leave open is unresolved (Java, Kotlin, C#)**: among overloads that take a call's argument count equally well, the pick was the one declared last. The analyzers now state each argument on the call (`meta.arguments`: a literal's type, a declared type, a construction, a cast, a lambda, the call a value came from; C# also the number of explicit type arguments), and the shared resolution drops an overload only on a definite mismatch (`String` against `byte[]`). What is still tied stays unresolved and lists the tied declarations in `candidates`; the three analyzers no longer pick among a type's own overloads themselves. Of the picks by declaration order on the base map, jedis had 12,905 (7,096 now bind another overload, 604 are unresolved), okhttp 969 (483 and 248), Polly 2,222 (925 and 1,136). Resolved call pairs: jedis 40,898 → 41,717, okhttp 19,516 → 19,191, Polly 7,287 → 5,922. A jedis survey takes about 14% longer.
 - **A call on another call's result is bound through that call's declared return type (Kotlin, Java)**: `val call = client.newCall(request); call.execute()` and `builder().nodes(..).clientConfig(..)` had an untyped receiver whenever the producing call was resolved after the analyzer ran. The analyzer now states where such a receiver came from (`meta.receiver_origin`: an inline call, a local bound to one, a Kotlin property initialized by one, a chain of up to eight), and the shared resolution types it from the producing callee's declared return type, read where that callee is declared. On okhttp 882 Kotlin calls gain a target and 57 lose one (18,691 → 19,516 resolved), and 873 more keep their target but are bound by the receiver's type where they were a guess; on jedis 2,116 Java calls gain a target and 17 lose one (38,799 → 40,898). Not typed: a callee that declares no return type (Kotlin builders written `= apply { }`), a generic return, a library callee.
 - **An unresolved call says what it was refused among**: when a lookup finds several declarations of a name and no evidence for one, the call stays unresolved as before, and its edge now lists them in `meta.candidates` (node ids, at most eight, with `candidates_cut` when there were more). Listed for a tie an analyzer's own lookup refuses (Rust macro arguments, Julia, Elm, Common Lisp, F#, SQL, Zig, LLVM IR), for a bare name two packages supply, and for a call on an untyped receiver whose name several methods hold (JavaScript, TypeScript, Rust and Kotlin, where that name lookup runs). An edge with no list means no lookup refused a choice there. No call target changes, and no report reads the list as reach.
 
@@ -122,12 +124,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Changed
 
 - **Kotlin functions carry `return_type`, and Java's is the type as written** (`List<Owner>`, where Java had `List`). The Kotlin and Java analyzers no longer type a variable from a repository callee's return type themselves; they still type a library's.
+- **C# `partial` types of two arities in one file are two types** (`Policy` and `Policy<TResult>`): their members were merged under one, and `Policy.Handle<Ex>()` bound to the generic class's method. A Java enum records the interfaces it implements.
 - **Every reader of entry kinds agrees on program starts** (ADR-0063): Electron's main script ranks like a `main`, and a guard-only Python script demotes exports like one.
 - **Tied entry points list manifest executables, then program starts, then the rest** (ADR-0039 ruling 3), not by confidence.
 - **A `main`'s confidence is measured per language**, 0.90 (Python) or 0.95 (Go, Java, Rust, …).
 - **`compact` seeds entry points in the entry list's order**, not by confidence.
 - **`dead-code-maybe` 0.4.0 withholds callables of languages lacking call edges.** Functions held as values are no longer dead code, and every candidate of an ambiguous C++ overload is reached.
 - **`dead-code-maybe` 0.5.0 no longer reads an unresolved call as no call.** A function reached only through one is listed in `unresolved_call_withheld`, not as a dead candidate.
+- **`dead-code-maybe` reaches every overload a call was left tied among**, as it reaches every candidate of an ambiguous C++ overload.
 - **Sketch headings**: "Middleware & Error Handlers" and "Framework-Reflected Classes" are new; "Mobile" is now "Hosted Applications".
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed.**
