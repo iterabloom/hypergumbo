@@ -1569,12 +1569,14 @@ def _per_site_values(meta: dict[str, Any], key: str) -> Optional[list[object]]:
 
 #: What an unresolved call edge states about the receiver of its call: the
 #: type, the owner the site names, the class the call is written in, the
-#: field it goes through, and "written on the parent". Each is declared per
-#: call site (``axis_meta_keys``), so on an edge that stands for sites which
-#: differ the singular key is gone and ``<key>_values`` holds what each said.
+#: field it goes through, "written on the parent", and where an untyped
+#: receiver came from (``receiver_origin``). Each is declared per call site
+#: (``axis_meta_keys``), so on an edge that stands for sites which differ the
+#: singular key is gone and ``<key>_values`` holds what each said.
 RECEIVER_FACT_KEYS: tuple[str, ...] = (
     "receiver_type_hint", "receiver_type_id", "qualifier", "enclosing_class",
     "enclosing_class_id", "inherited_field_receiver", "super_receiver",
+    "receiver_origin",
 )
 
 
