@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_core.ir import Edge
+from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
+from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
 
 from _kotlin_linked import analyze_and_link
@@ -443,3 +445,57 @@ def test_end_to_end_the_stated_arguments_choose_the_overload(tmp_path: Path) -> 
     ]
     # Control: an argument nothing states leaves the three tied: no edge.
     assert _targets(result, "unknown") == []
+
+
+# ---------------------------------------------------------------------------
+# The analyzer's own pick among the enclosing type's overloads.
+# ---------------------------------------------------------------------------
+
+_OWN = (
+    "package a\n\n"
+    "class D {\n"
+    "    fun put(x: String) {}\n"              # 4
+    "    fun put(x: Int) {}\n"                 # 5
+    "    fun one(x: Long) {}\n"                # 6
+    "    fun lit() { put(\"a\") }\n"          # 7
+    "    fun self() { this.put(1) }\n"         # 8
+    "    fun any(y: Any) { put(y) }\n"         # 9
+    "    fun single() { one(1L) }\n"           # 10
+    "    fun spread(s: String) { put(*arrayOf(s)) }\n"   # 11
+    "}\n"
+)
+
+
+def test_the_own_member_tied_on_the_count_is_reported_with_its_arguments(
+    tmp_path: Path,
+) -> None:
+    """Two ``put`` take one argument: the analyzer does not pick by
+    declaration order; it reports the call with its arguments, and the
+    shared pass chooses (``put("a")``, ``this.put(1)``) or leaves it tied
+    (``put(y)``, ``y: Any``). ``one(1L)`` has one overload and is bound
+    here; a spread has no count, and the last declared is kept."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "D.kt").write_text(_OWN)
+    analyzed = analyze_kotlin(tmp_path)
+    own = {e.line for e in analyzed.edges if e.edge_type == "calls" and e.is_resolved}
+    stubs = {e.line: e for e in analyzed.edges if e.edge_type == "calls"
+             and not e.is_resolved and (e.meta or {}).get("callee_name") == "put"}
+    assert own == {10, 11}
+    assert stubs[7].meta["arguments"] == [{"type": "String"}]
+    assert stubs[7].meta["enclosing_class"] == "D"
+    assert stubs[8].meta["arguments"] == [{"type": "Int"}]
+    assert stubs[9].meta["arguments"] == [{"type": "Any"}]
+
+    result = analyze_and_link(tmp_path)
+    assert _targets(result, "D.lit") == [(7, "D.put(x: String)")]
+    assert _targets(result, "D.self") == [(8, "D.put(x: Int)")]
+    assert _targets(result, "D.single") == [(10, "D.one(x: Long)")]
+    assert _targets(result, "D.spread") == [(11, "D.put(x: Int)")]
+    assert _targets(result, "D.any") == []
+    # The pass refuses it with both overloads as its candidates.
+    refused = dict(link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=analyzed.symbols, edges=list(analyzed.edges),
+        import_scopes=analyzed.import_scopes,
+    )).refused)
+    starts = {s.id: s.span.start_line for s in analyzed.symbols if s.name == "D.put"}
+    assert sorted(starts[c] for c in refused[stubs[9].id]) == [4, 5]

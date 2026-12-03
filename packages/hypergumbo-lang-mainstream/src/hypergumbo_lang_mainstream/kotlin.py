@@ -287,8 +287,11 @@ construction is never narrowed. Every stub a call makes carries ``argument_count
 (``_kt_argument_count``: a trailing lambda is one, named arguments count, a
 spread makes it unknown), which the shared linkers read to leave out the
 overloads that cannot take it. The bind made here, the enclosing type's own
-member, chooses the same way: of the overloads the count admits, the one
-declared last (``_own_member``).
+member, chooses the same way: of the overloads the count admits, the one,
+when it is one; when several take the count equally well it does not pick:
+the call is reported with its arguments and the shared pass chooses among
+them by type or leaves them tied (ADR-0064 ruling 4, ``_own_member``). Only
+a call with no count (a spread) keeps the overload declared last.
 
 IMPORTED TYPE NAMES (WI-palus). Every type a typed
 stable id hashes is written through the file's imports (an alias as what it names) and the default imports
@@ -3183,11 +3186,15 @@ def _extract_edges_from_file(
 
         Of several (the overloads of a method), the ones that can take the
         ``argument_count`` arguments the call writes
-        (``overload_arity.best_by_arity`` over their ``meta["parameters"]``),
-        and of those the one declared LAST: the types of the arguments are not
-        read (WI-tosut). None of them taking it is ``None``: the call is
-        reported, for the linkers to look in the type's ancestors. A name
-        whose last declaration is not of ``kinds`` is ``None``."""
+        (``overload_arity.best_by_arity`` over their ``meta["parameters"]``).
+        One is the member. Several are not chosen here (ADR-0064 ruling 4):
+        ``None``, and the call is reported with its arguments
+        (``meta["arguments"]``) for the shared pass to choose by their types
+        or leave tied, one place deciding. None of them taking it is ``None``
+        too: the linkers look in the type's ancestors. An unknown count (a
+        spread, or a callable reference, which writes none) keeps the one
+        declared LAST. A name whose last declaration is not of ``kinds`` is
+        ``None``."""
         owner = enclosing_declared_symbol(node, decl_index, _SUPER_OWNER_NODES)
         if owner is None or not owner.qualified_name:
             return None
@@ -3199,6 +3206,8 @@ def _extract_edges_from_file(
             overloads, argument_count,
             caller_id=declared_around(overloads, str(file_path), node.start_point[0] + 1),
         )
+        if argument_count is not None and len(admitted) > 1:
+            return None
         return admitted[-1] if admitted else None
 
     def _own_class_lookup(
