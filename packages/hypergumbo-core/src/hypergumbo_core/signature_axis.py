@@ -18,10 +18,12 @@ a FALSE one, for long enough that nine consumers grew underneath it::
 
 Nine shipped consumers branched on the value itself when the axis was
 declared: six parsed a return type across five languages, two counted
-parameters for overload selection, one read a field's declared type. SIX
+parameters for overload selection, one read a field's declared type. FIVE
 remain (:data:`LEGACY_VALUE_PARSERS` enumerates them) -- ``py.py`` migrated
-to the declared home under WI-ribak, and ``kotlin.py``'s two under ADR-0064
-step 1 (the shared pass reads ``Symbol.meta["return_type"]``). The
+to the declared home under WI-ribak, ``kotlin.py``'s two under ADR-0064
+step 1 (the shared pass reads ``Symbol.meta["return_type"]``), and
+``csharp.py``'s parameter count under WI-tosut (a constructor is chosen
+from ``Symbol.meta["parameters"]``). The
 static linter accepted the declaration because a ``free-text`` justification is
 required to be PRESENT, not TRUE (ADR-0051; ADR-0033 section 1) -- the same
 mechanism, one field over. ADR-0024 defines ``free-text`` as an open-ended
@@ -82,9 +84,10 @@ ADR-0024's Fold-residue rule 1 verbatim -- "if a property is queryable from
 in ``py.py``: "Deriving beats enumerating".
 
 SCOPE: THIS DECLARES AND CLOSES; IT DOES NOT MIGRATE. Nothing any analyzer
-emits changes, and the six remaining grandfathered parsers keep working
-(nine when the axis was declared; ``py.py``'s left under WI-ribak and
-``kotlin.py``'s two under ADR-0064 step 1) --
+emits changes, and the five remaining grandfathered parsers keep working
+(nine when the axis was declared; ``py.py``'s left under WI-ribak,
+``kotlin.py``'s two under ADR-0064 step 1, ``csharp.py``'s parameter count
+under WI-tosut) --
 ADR-0051 left ``_module_matches`` branching on orthography for the same
 reason, filing the replacement as its own row. What this adds is the closure: the
 grandfathered parsers are enumerated, and
@@ -318,9 +321,11 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
 #: is ADR-0024 step 7 for this axis performed rather than promised.
 #: ``kotlin.py``'s two left it under ADR-0064 step 1: Kotlin writes the
 #: declared return type, as written, to ``Symbol.meta["return_type"]``, and
-#: the shared pass, not the analyzer, types a receiver from it. The remaining
-#: SIX are the migration backlog, and each one's ``fact`` names the home it is
-#: owed to.
+#: the shared pass, not the analyzer, types a receiver from it.
+#: ``csharp.py``'s ``_count_signature_params`` left it under WI-tosut: a
+#: constructor is chosen by ``overload_arity.best_by_arity`` over
+#: ``Symbol.meta["parameters"]``. The remaining FIVE are the migration
+#: backlog, and each one's ``fact`` names the home it is owed to.
 LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
     LegacyValueParser(
         path=(
@@ -335,16 +340,6 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "_declared_return_type, read by the var tracker and by the "
             "receiver of a chained call."
         ),
-    ),
-    LegacyValueParser(
-        path=(
-            "packages/hypergumbo-lang-mainstream/src/"
-            "hypergumbo_lang_mainstream/csharp.py"
-        ),
-        line=3684,
-        anchor="_count_signature_params(c.signature) == arg_count",
-        fact="parameter_arity",
-        note="Overload selection by counting rendered parameters.",
     ),
     LegacyValueParser(
         path=(

@@ -155,7 +155,7 @@ class TestLegacyParsersAreClosedAndLive:
         gate below should have caught first, so a rise here means the gate
         was edited to admit it, and that is the review.
         """
-        assert len(LEGACY_VALUE_PARSERS) == 6
+        assert len(LEGACY_VALUE_PARSERS) == 5
 
     def test_every_parser_cites_a_file_that_exists(self) -> None:
         for site in LEGACY_VALUE_PARSERS:

@@ -2834,11 +2834,12 @@ def _constructed_type_as_written(node: "tree_sitter.Node", source: bytes) -> Opt
 
 def _construction_stub(
     caller: Symbol, written: str, node: "tree_sitter.Node", run: AnalysisRun,
-    stated: "_ArgumentsOf",
+    stated: "_ArgumentsOf", candidates: Optional[list[str]] = None,
 ) -> Edge:
     """The unresolved ``instantiates`` stub of ``new written(...)``: the type
-    as written, the number of arguments (none for ``new T { .. }``) and what
-    each is (``stated``, :func:`_argument_entries`)."""
+    as written, the number of arguments (none for ``new T { .. }``), what
+    each is (``stated``, :func:`_argument_entries`), and the constructors
+    the count left tied (``candidates``), when it left several."""
     arguments = find_child_by_type(node, "argument_list")
     entries = stated(arguments) if arguments is not None else []
     return make_unresolved_edge(
@@ -2848,6 +2849,7 @@ def _construction_stub(
         call_construct="constructor",
         argument_count=len(entries),
         arguments=entries,
+        candidates=candidates,
     )
 
 
@@ -2912,38 +2914,6 @@ def _resolve_member_chain(
         current_type = next_type
 
     return current_type
-
-
-def _count_signature_params(signature: "str | None") -> "int | None":
-    """Number of top-level parameters in a C# ctor/method signature string.
-
-    ``"(int a, string b)"`` -> 2, ``"()"`` -> 0. Commas nested inside angle
-    brackets / parens / brackets / braces — generics like ``Dict<K, V>``, tuple
-    types like ``(int, int)`` — are not counted as separators. Returns ``None``
-    when there is no parseable parameter list. Used for arity-based
-    overloaded-constructor disambiguation (WI-mivav); an exact param/arg count
-    match is a heuristic, not full C# overload resolution (optional and
-    ``params`` arguments are not modeled — those fall back to the collapsed pick).
-    """
-    if not signature:
-        return None
-    start = signature.find("(")
-    end = signature.rfind(")")
-    if start == -1 or end == -1 or end < start:
-        return None
-    inner = signature[start + 1:end].strip()
-    if not inner:
-        return 0
-    depth = 0
-    count = 1
-    for ch in inner:
-        if ch in "(<[{":
-            depth += 1
-        elif ch in ")>]}":
-            depth = depth - 1 if depth > 0 else 0
-        elif ch == "," and depth == 0:
-            count += 1
-    return count
 
 
 def _argument_count(call: "tree_sitter.Node") -> Optional[int]:
@@ -3661,10 +3631,16 @@ def _extract_edges_from_file(
                 # implicit default ctor has no node to anchor on).
                 # WI-mivav: global_symbols/local_symbols are keyed by name and
                 # last-write-wins, so overloaded constructors collapse to one
-                # anchor. When several ctors share this key, prefer the overload
-                # whose parameter count matches this `new X(...)`'s argument
-                # count; fall back to the collapsed pick on a tie/miss (this is a
-                # heuristic, not full C# overload resolution).
+                # anchor. When several ctors share this key, the ones that
+                # take this `new X(...)`'s arguments with the least help
+                # (``overload_arity.best_by_arity`` over each one's
+                # ``meta["parameters"]``, a default and ``params`` counted;
+                # WI-tosut): ONE is the constructor; SEVERAL are a tie the
+                # arguments' types decide, which this file does not judge,
+                # so the construction is handed to the shared pass as a stub
+                # with its arguments and the tied constructors as its
+                # candidates (ADR-0064 ruling 4); NONE falls back to the
+                # collapsed pick.
                 ctor_key = f"{type_name}.{type_name}"
                 ctor = local_symbols.get(ctor_key) or global_symbols.get(ctor_key)
                 # The file's table first, else the run-wide one (last writer).
@@ -3673,23 +3649,28 @@ def _extract_edges_from_file(
                     else resolved_by.NAME
                 )
                 overloads = global_ctors.get(ctor_key)
+                tied: list[Symbol] = []
                 if overloads and len(overloads) > 1:
                     arg_list = find_child_by_type(node, "argument_list")
                     arg_count = (
                         sum(1 for c in arg_list.children if c.type == "argument")
                         if arg_list is not None else 0
                     )
-                    matches = [
-                        c for c in overloads
-                        if _count_signature_params(c.signature) == arg_count
-                    ]
+                    matches = best_by_arity(overloads, arg_count)
                     if len(matches) == 1:
                         ctor = matches[0]
                         # By arity among every same-keyed ctor of the run.
                         _by = resolved_by.NAME
+                    elif matches:
+                        tied = matches
                     elif ctor is None:  # pragma: no cover - global_symbols has the key
                         ctor = overloads[0]
-                if ctor is not None:
+                if tied:
+                    edges.append(_construction_stub(
+                        current_function, type_name, node, run, stated_arguments,
+                        candidates=[c.id for c in tied],
+                    ))
+                elif ctor is not None:
                     edges.append(Edge.create(
                         src=current_function.id,
                         dst=ctor.id,
