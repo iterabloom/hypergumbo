@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hypergumbo_core.analyze.base import make_unresolved_edge
-from hypergumbo_core.candidates import of_one_callable
+from hypergumbo_core.candidates import of_one_callable, tied_callables
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
@@ -65,6 +65,24 @@ class TestOfOneCallable:
     def test_a_value_that_is_no_list_of_ids(self) -> None:
         assert not of_one_callable(None, self.NAMES.get)
         assert not of_one_callable([1, 2], self.NAMES.get)
+
+
+class TestTiedCallables:
+    """The callables a stub's lists leave its call tied among, every call
+    site's list read."""
+
+    def test_the_one_list_of_a_stub(self) -> None:
+        assert tied_callables({"candidates": ["a", "b"]}, _NAMES.get) == {"lib.Jedis.set"}
+
+    def test_each_call_sites_list(self) -> None:
+        meta = {"candidates_values": [["a", "c"], None, ["a", "b"]]}
+        assert tied_callables(meta, _NAMES.get) == {"lib.Jedis.set"}
+
+    def test_control_no_list_of_one_callable(self) -> None:
+        assert tied_callables({"candidates": ["a", "c"]}, _NAMES.get) == set()
+        assert tied_callables({"candidates_values": [["a", "c"], None]}, _NAMES.get) == set()
+        assert tied_callables({}, _NAMES.get) == set()
+        assert tied_callables(None, _NAMES.get) == set()
 
 
 class TestTheRecoveryLinkerLeavesATieAlone:
