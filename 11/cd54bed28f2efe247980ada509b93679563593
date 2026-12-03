@@ -1,0 +1,15 @@
+Original commit body from 2b381a39f1433b825f3f590592da366f01c39cd8:
+
+One caller calling one name several times is one unresolved edge, and eight of its facts were the first site's: `receiver_type_hint`, `receiver_type_id`, `qualifier`, `enclosing_class`, `enclosing_class_id`, `inherited_field_receiver`, `super_receiver`, `argument_count`. They are now per call site: where the sites differ the singular key is not written and `<key>_values` lists what each said (`null` for a site that said nothing). Sites that agree keep the singular key.
+
+Readers: `ir.receiver_varies_by_site`; the inherited-calls, method-call-recovery and single-holder linkers leave an edge whose sites differ about the receiver unbound (they read a missing key as a bare call); the owner-ancestor stamp behind I/O-boundary matching covers every typed site of such an edge.
+
+Registry text of `receiver` and `receiver_type_hint` corrected. SCHEMA_VERSION 0.24.3 -> 0.24.4 (additions; owner-ruled a patch).
+
+Left single-valued on purpose: `call_construct` and `receiver` (a two-producer merge would lose them from about 1,630 resolved ripgrep edges).
+
+Measured, dev against this branch on the same trees (ripgrep one and two backends, okhttp, jedis, nest): no node or edge added or removed, no resolved edge changed. Unresolved edges of several sites that now carry a list: jedis 3,958 of 21,949; okhttp 489 of 7,773; ripgrep 173 of 1,105; nest 49 of 3,386. Owner-ancestor stamps: okhttp 712 to 713, jedis 378 to 379, nest 36 to 41, none lost; no I/O boundary changed.
+
+Tests: 47,457 passed locally on the affected set; changed source files at 100% coverage. Test-only reachability and self-tree validation clean on our own map (methods not judged: no typed pass in that run).
+
+Addresses audit 0031, defects 1 and 2.
