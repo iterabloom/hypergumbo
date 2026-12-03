@@ -350,6 +350,48 @@ def test_a_call_the_return_type_registry_types(tmp_path: Path) -> None:
     assert _types(g.meta["arguments"]) == ["java.io.InputStream", "java.lang.String", "origin"]
 
 
+def test_a_string_method_and_an_array_length_are_their_fixed_types(tmp_path: Path) -> None:
+    """``java.lang.String`` is final, so a method called on a String states
+    the type every overload of it returns (``getBytes`` a ``byte[]``,
+    ``toLowerCase`` a ``String``, ``length`` an ``int``), as does a static
+    ``String.valueOf`` / ``String.format``; an array's ``length`` is an
+    ``int``. A String method the table does not hold states its origin; one
+    on a receiver of no stated type states nothing (no origin can be
+    stated for it either)."""
+    (args,) = _arguments(
+        tmp_path,
+        'g("k".getBytes(), s.getBytes(java.nio.charset.StandardCharsets.UTF_8), '
+        "s.trim().toLowerCase(), s.length(), s.split(\",\"), String.valueOf(n), "
+        "java.lang.String.format(\"%d\", n), bs.length, rest.length, "
+        "unknown.getBytes(), s.chars(), unknown.length);",
+    )
+    assert _types(args) == [
+        "byte[]", "byte[]", "String", "int", "String[]", "String", "String", "int", "int",
+        None, "origin", None,
+    ]
+
+
+def test_a_project_type_or_a_variable_named_string_is_not_java_lang_string(tmp_path: Path) -> None:
+    typed = _stubs(tmp_path / "type", {
+        "p/String.java": "package p;\npublic class String { static String valueOf(int i) { return null; } }\n",
+        "p/A.java": "package p;\nclass A { void f() { g(String.valueOf(1)); } }\n",
+    }, "A.f")
+    named = _stubs(tmp_path / "variable", {
+        "p/A.java": (
+            "package p;\n"
+            "class A { void f(java.util.List<Object> xs) { xs.forEach(String -> g(String.valueOf(1))); } }\n"
+        ),
+    }, "A.f")
+    control = _stubs(tmp_path / "control", {
+        "p/A.java": "package p;\nclass A { void f() { g(String.valueOf(1)); } }\n",
+    }, "A.f")
+    got = [
+        _types(next(e for e in edges if e.meta["callee_name"] == "g").meta["arguments"])
+        for edges in (typed, named, control)
+    ]
+    assert got == [["origin"], [None], ["String"]]
+
+
 def test_a_construction_stub_states_its_arguments(tmp_path: Path) -> None:
     (args,) = _arguments(tmp_path, 'new Box(s, 1, null);', callee="Box")
     assert _types(args) == ["String", "int", "null"]

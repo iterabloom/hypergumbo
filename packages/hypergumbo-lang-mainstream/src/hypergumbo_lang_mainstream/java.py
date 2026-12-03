@@ -515,6 +515,33 @@ _JAVA_BOOLEAN_OPERATORS: frozenset[str] = frozenset({
 _JAVA_ARITHMETIC_OPERATORS: frozenset[str] = frozenset({"+", "-", "*", "/", "%"})
 #: Unary operators whose result is the operand's promoted numeric type.
 _JAVA_NUMERIC_UNARY_OPERATORS: frozenset[str] = frozenset({"-", "+", "~"})
+#: What a method of ``java.lang.String`` returns, the same type for every
+#: overload of the name (JDK 17). ``String`` is final, so a call on a value
+#: of that type is the JDK's method and no override's: the one library
+#: return type an argument is stated by (``_call_result_type``).
+_JAVA_STRING_METHOD_RESULTS: dict[str, str] = {
+    **dict.fromkeys(("getBytes",), "byte[]"),
+    **dict.fromkeys(("toCharArray",), "char[]"),
+    **dict.fromkeys(("split",), "String[]"),
+    **dict.fromkeys(("charAt",), "char"),
+    **dict.fromkeys((
+        "length", "indexOf", "lastIndexOf", "compareTo", "compareToIgnoreCase",
+        "hashCode", "codePointAt",
+    ), "int"),
+    **dict.fromkeys((
+        "isEmpty", "isBlank", "equals", "equalsIgnoreCase", "startsWith", "endsWith",
+        "contains", "matches",
+    ), "boolean"),
+    **dict.fromkeys((
+        "toLowerCase", "toUpperCase", "trim", "strip", "stripLeading", "stripTrailing",
+        "substring", "concat", "replace", "replaceAll", "replaceFirst", "intern",
+        "repeat", "toString", "formatted",
+    ), "String"),
+}
+#: The static methods of ``java.lang.String`` that return a ``String``.
+_JAVA_STRING_STATIC_RESULTS: frozenset[str] = frozenset({
+    "valueOf", "format", "join", "copyValueOf",
+})
 #: How deep an argument's expression is read for its type: past it, the
 #: argument states nothing (a long concatenation is a deep left spine).
 _JAVA_EXPRESSION_BUDGET: int = 32
@@ -4256,8 +4283,13 @@ def _extract_edges(
             return _node_text(owner_name, source) if owner_name is not None else None
         if kind == "field_access":
             obj, field = node.child_by_field_name("object"), node.child_by_field_name("field")
-            body = _named_body(node) if obj is not None and obj.type == "this" else None
-            if body is None or field is None:
+            if obj is None or field is None:  # pragma: no cover - the grammar fields both
+                return None
+            if _node_text(field, source) == "length" and obj.type != "this":
+                held = _expression_type(obj, budget - 1)
+                return "int" if held is not None and held.endswith("[]") else None
+            body = _named_body(node) if obj.type == "this" else None
+            if body is None:
                 return None
             return _definite(own_fields.get(body.start_byte, {}).get(_node_text(field, source)))
         if kind == "class_literal":
@@ -4291,7 +4323,7 @@ def _extract_edges(
             held = _expression_type(array, budget - 1) if array is not None else None
             return held[:-2].rstrip() if held is not None and held.endswith("[]") else None
         if kind == "method_invocation":
-            return _call_result_type(node)
+            return _call_result_type(node, budget - 1)
         return None
 
     def _operator_type(node: "tree_sitter.Node", budget: int) -> str | None:
@@ -4320,11 +4352,34 @@ def _extract_edges(
         )
         return _java_promoted(operands) if operator in numeric else None
 
-    def _call_result_type(call: "tree_sitter.Node") -> str | None:
-        """What a call the analyzer types itself returns: the type the
-        enclosing type's own member it binds declares (``meta["return_type"]``),
-        else the return-type registry's row for the chain; ``None`` for any
-        other call (its origin says where the value came from)."""
+    def _names_java_lang_string(obj: "tree_sitter.Node") -> bool:
+        """Whether the receiver ``obj`` names ``java.lang.String``: written
+        qualified, or ``String`` where no variable and no project type
+        takes the name."""
+        written = "".join(_node_text(obj, source).split())
+        if written == "java.lang.String":
+            return True
+        return (
+            written == "String" and obj.type == "identifier"
+            and written not in named_entries and written not in var_types
+            and written not in project_class_names
+        )
+
+    def _call_result_type(call: "tree_sitter.Node", budget: int) -> str | None:
+        """What a call the analyzer types itself returns: a method of
+        ``java.lang.String`` on a String or on the type
+        (``_JAVA_STRING_METHOD_RESULTS``), the type the enclosing type's own
+        member it binds declares (``meta["return_type"]``), else the
+        return-type registry's row for the chain; ``None`` for any other
+        call (its origin says where the value came from)."""
+        obj, name = call.child_by_field_name("object"), call.child_by_field_name("name")
+        method = _node_text(name, source) if name is not None else ""
+        if obj is not None and method in _JAVA_STRING_METHOD_RESULTS and _expression_type(
+            obj, budget,
+        ) in ("String", "java.lang.String"):
+            return _JAVA_STRING_METHOD_RESULTS[method]
+        if obj is not None and method in _JAVA_STRING_STATIC_RESULTS and _names_java_lang_string(obj):
+            return "String"
         facts = _call_facts(call)
         if facts is None:
             return None
