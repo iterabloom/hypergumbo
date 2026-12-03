@@ -49,3 +49,10 @@
   clock: 5  # 831f
   nonce: 831f  # 831f
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_A/lijab/java (filed A.java), kt and scala (untyped ’val Files = makeIt(); Files.readAllBytes(p)’), kt2 (discussion’s object out + class Sink; val out = Sink(); out.println(k)). Observed: java: A.shadow -> java:java.nio.file.Files:0-0:readAllBytes (0.5, receiver_type_hint MyFiles); kotlin: shadow -> kotlin:java.nio.file.Files:0-0:readAllBytes; scala: Main.shadow -> scala:java.nio.file.Files:0-0:readAllBytes (0.4); kotlin kt2: main -> kotlin:Main.kt:1-1:out.println:method (0.95, ast_call_static) i.e. the object’s method, not Sink.println. Note: All four shapes reproduce. Kotlin constructor-typed local control not re-run. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # 831f
+- op: discuss  # f5aa
+  at: '2026-12-03T14:34:04Z'  # f5aa
+  by: agent  # f5aa
+  actor: jgstern_agent  # f5aa
+  clock: 6  # f5aa
+  nonce: f5aa  # f5aa
+  message: "Measured while building receiver origins (PR #2538): java.py's _qualify_receiver_type returns an import before it checks for a project class, so a project class the caller imports was written into the module slot; 835 of the 842 external_potential I/O chains that disappeared on jedis had a repository class there. Fixed by that PR only for a receiver typed from an origin; still so for a declared local or parameter of a project type written as an imported dotted name (how many remain: not counted)."  # f5aa

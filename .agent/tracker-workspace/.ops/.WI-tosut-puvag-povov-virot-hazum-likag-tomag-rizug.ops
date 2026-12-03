@@ -106,3 +106,10 @@
   clock: 13  # d9a5
   nonce: d9a5  # d9a5
   message: "PROGRESS 2026-12-03: PR #2532 merged the candidates key (meta[candidates], meta[candidates_cut], per call site; SCHEMA_VERSION 0.24.3), which the ruled tie rule of this item writes to: a tie left after count and types is UNRESOLVED with its candidates kept. That rule, and argument types at the call site, are NOT built yet (ADR-0064 step 1, the argument-types pull request: Java, Kotlin, C#, and the C++ chosen-initializer edge). Nothing in this item's observed cases changed with #2532."  # d9a5
+- op: discuss  # 283e
+  at: '2026-12-03T14:34:05Z'  # 283e
+  by: agent  # 283e
+  actor: jgstern_agent  # 283e
+  clock: 14  # 283e
+  nonce: 283e  # 283e
+  message: "From the receiver-origins measurement (PR #2538), for the argument-type and tie step: (1) a tie on the PRODUCING call whose candidates all declare one return type could still type the receiver (okhttp Request.Builder.url(HttpUrl) / url(String) / url(URL), all returning Builder): today the origin types nothing. (2) The one wrong gained call of 30 read blind was the arity tie keeping the last listed overload (jedis StandaloneClientBuilder.fromURI(URI) for a String argument)."  # 283e

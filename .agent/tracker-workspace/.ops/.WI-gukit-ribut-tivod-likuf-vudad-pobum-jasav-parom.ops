@@ -1,0 +1,21 @@
+- op: create  # 47ab
+  at: '2026-12-03T19:34:20Z'  # 47ab
+  by: agent  # 47ab
+  actor: jgstern_agent  # 47ab
+  clock: 1  # 47ab
+  nonce: 47ab  # 47ab
+  data:  # 47ab
+    kind: work_item  # 47ab
+    title: "Overload choice stops at 'exact for every argument': no most-specific step among candidates that fit, no variadic fallback (604 jedis, 248 okhttp, 1,136 Polly calls left tied)"  # 47ab
+    status: todo_hard  # 47ab
+    priority: 2  # 47ab
+    parent:  # 47ab
+    tags:  # 47ab
+    - analysis_quality  # 47ab
+    - shared_call_resolution  # 47ab
+    isbefore: []  # 47ab
+    duplicate_of: []  # 47ab
+    not_duplicate_of: []  # 47ab
+    pr_ref:  # 47ab
+    description: "STATEMENT: among overloads that all fit a call's stated arguments, the one the language's own rules choose is bound. OBSERVED: overload_arity.best_by_arguments binds only a candidate that is EXACT for every argument; several candidates that FIT are a tie. Of 30 remaining jedis ties read, 13 are decided by Java's most-specific rule or its phases (JLS 15.12.2: no boxing before boxing; 15.12.2.5: m1 is more specific when its parameter types are subtypes of m2's), e.g. add(long) against add(Object) for an int. (2) best_by_arity runs before the types, so when every fixed-arity overload mismatches, the variadic overload the language falls to is never considered (brpop(int, String[]), del(String[]), migrate(.., byte[][]): 3 of 30). (3) argument_fit._arrays judges byte[][] against String[] UNKNOWN; it is a mismatch (1 of 30). 604 jedis picks, 248 okhttp and 1,136 Polly picks are left unresolved today; C#'s better-conversion rules and Kotlin's most-specific candidate are the same gap. WANTED: a specificity step after the mismatch filter, judged with the same fits() by passing one candidate's parameter type as the other's argument; the count and type steps iterated tier by tier. Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/ (RESULTS_core.md, RESULTS_java.md, RESULTS_kotlin.md, RESULTS_csharp.md with file:line and samples; the blind judges' items, verdicts and key); maps ~/hg_wt_scratch/args/tip/*.tip.json against ~/hg_wt_scratch/origins/jedis.tip3.json, okhttp.tip3.json and ~/hg_wt_scratch/args/base/polly.base.json. Found while building overload choice by argument type (PR #2541, ADR-0064 step 1)."  # 47ab
+    fields: {}  # 47ab
