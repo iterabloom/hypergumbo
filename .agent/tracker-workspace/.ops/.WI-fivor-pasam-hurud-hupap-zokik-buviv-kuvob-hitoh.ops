@@ -36,3 +36,10 @@
   clock: 3  # 9d5b
   nonce: 9d5b  # 9d5b
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/A1/). VERDICT: PARTLY-STALE: both symptoms hold, limb (2)'s attribution was wrong. Fixture: Svc#run -> ruby:User:0-0:where/find/create {receiver_type_hint User, external_owner_ancestors ['Base']}; io_primitives/ has no ruby file; io-boundaries reports unsupported_languages ['ruby'], 0 io edges. But ruby.py keeps the full text (the ApplicationRecord node has base_classes ['ActiveRecord::Base']); the short 'Base' is minted by the CORE inheritance linker, linkers/inheritance.py::_external_base_edge (:327) via _canonical_base_name (last segment), whenever no in-tree namesake exists; java shows the same (WI-tafum's 'JpaRepository'). Not WI-kazut's family. Title re-scoped. ROOT-CAUSE GROUPS: framework-inherited owner stamped but unrowed (with WI-tafum, WI-gokun); inheritance-linker external base by last segment (with WI-tafum, INV-dosoz's second extends edge, WI-ligin). Status unchanged."  # 9d5b
+- op: discuss  # fb33
+  at: '2026-12-03T11:11:57Z'  # fb33
+  by: agent  # fb33
+  actor: jgstern_agent  # fb33
+  clock: 4  # fb33
+  nonce: fb33  # fb33
+  message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 9 of 9 (last): independent of the call-resolution work; can move up if the owner wants the Rails database result sooner. The queue as a whole: LIVE.md section 4 of the lab notebook."  # fb33

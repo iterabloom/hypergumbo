@@ -164,3 +164,25 @@
   clock: 21  # b828
   nonce: b828  # b828
   message: "OWNER RULING 2026-12-03 (in session), on the question in the entry above: 'keep it open'. The item stays open for Kotlin and Swift (a construction written as a call); META-sigap stays open with it."  # b828
+- op: update  # fa1f
+  at: '2026-12-03T10:37:06Z'  # fa1f
+  by: agent  # fa1f
+  actor: jgstern_agent  # fa1f
+  clock: 22  # fa1f
+  nonce: fa1f  # fa1f
+  set:  # fa1f
+    title: "instantiates: a construction of a library type is still a plain calls edge in Kotlin and Swift (it is written as a call, so the name alone does not say it constructs)"  # fa1f
+- op: discuss  # 5155
+  at: '2026-12-03T10:37:06Z'  # 5155
+  by: agent  # 5155
+  actor: jgstern_agent  # 5155
+  clock: 23  # 5155
+  nonce: '5155'  # 5155
+  message: "RETITLED 2026-12-03 (owner: retitle to the languages that are left). Left: Kotlin and Swift. Done and no longer in the title: Java, PHP, Scala and Python already reported an instantiates stub when re-probed on 2026-12-02; JS/TS, C# and Ruby were fixed in PR #2530."  # 5155
+- op: discuss  # b259
+  at: '2026-12-03T11:11:55Z'  # b259
+  by: agent  # b259
+  actor: jgstern_agent  # b259
+  clock: 24  # b259
+  nonce: b259  # b259
+  message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 4 of 9 (constructions, with what is left of WI-bajik): Kotlin and Swift, after the batch of receiver origins (step 3), which edits the same analyzers. The queue as a whole: LIVE.md section 4 of the lab notebook."  # b259
