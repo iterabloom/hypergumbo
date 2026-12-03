@@ -313,3 +313,65 @@ class TestTheChoice:
 
     def test_the_tables_cover_the_three_languages(self) -> None:
         assert set(TABLES) == {"java", "kotlin", "csharp"}
+
+
+class TestKotlinFunctionTypes:
+    """A Kotlin parameter whose written type is a function type
+    (``(A) -> B``, ``suspend () -> T``, ``T.() -> R``, ``((A) -> B)?``)
+    takes a lambda as it is (EXACT: the lambda's own type is a function
+    type), so ``check("x") { .. }`` among ``(String, () -> List<..>)`` and
+    ``(String, List<..>)`` is the first; a builtin or an array is no
+    function (MISMATCH); anything else is not known (a class may implement a
+    function type)."""
+
+    @pytest.mark.parametrize("param", [
+        "() -> Unit", "(chain: Interceptor.Chain) -> Response", "suspend () -> T",
+        "String.() -> Unit", "((Int) -> Unit)?", "(() -> Unit)", "(Int) -> (String)",
+    ])
+    def test_a_lambda_is_exact(self, param: str) -> None:
+        assert _fit({"shape": "lambda"}, param, "kotlin") == EXACT
+
+    @pytest.mark.parametrize("param", [
+        "List<() -> Unit>", "Map<String, (Int) -> Unit>", "Fn", "List<X509Certificate>",
+    ])
+    def test_control_an_arrow_inside_type_arguments_is_no_function_type(
+        self, param: str,
+    ) -> None:
+        assert _fit({"shape": "lambda"}, param, "kotlin") == UNKNOWN
+
+    def test_a_builtin_or_an_array_is_no_function(self) -> None:
+        assert _fit({"type": "String"}, "() -> Unit", "kotlin") == MISMATCH
+        assert _fit({"type": "IntArray"}, "(Int) -> Unit", "kotlin") == MISMATCH
+        assert _fit({"type": "() -> Unit"}, "String", "kotlin") == MISMATCH
+
+    def test_controls_what_may_be_a_function(self) -> None:
+        assert _fit({"type": "Base"}, "() -> Unit", "kotlin") == UNKNOWN
+        assert _fit({"type": "() -> Unit"}, "(Int) -> Unit", "kotlin") == UNKNOWN
+        assert _fit({"type": "() -> Unit"}, "Base", "kotlin") == UNKNOWN
+        assert _fit({"type": "() -> Unit"}, "Any", "kotlin") == FITS
+        assert _fit({"shape": "null"}, "(() -> Unit)?", "kotlin") == UNKNOWN
+
+    def test_control_java_writes_no_function_type(self) -> None:
+        assert _fit({"shape": "lambda"}, "() -> Unit", "java") == UNKNOWN
+
+    def test_the_lambda_overload_is_the_most_specific(self) -> None:
+        def kotlin(name: str, line: int, *types: str) -> Symbol:
+            return Symbol(
+                id=f"kotlin:A.kt:{line}-{line}:{name}:method", name=f"A.{name}",
+                kind="method", language="kotlin", path="A.kt", qualified_name=f"A.{name}",
+                span=Span(start_line=line, end_line=line, start_col=0, end_col=0),
+                origin="test", origin_run_id="r",
+                meta={"parameters": [{"name": f"p{i}", "type": t} for i, t in enumerate(types)]},
+            )
+
+        def judge(arguments: Any, candidate: Symbol) -> list[str]:
+            return verdicts(arguments, (candidate.meta or {})["parameters"],
+                            language="kotlin", world=WORLD, callee=candidate)
+
+        listed = kotlin("check", 1, "String", "List<Certificate>")
+        lazy = kotlin("check", 2, "String", "() -> List<X509Certificate>")
+        args = [{"type": "String"}, {"shape": "lambda"}]
+        assert best_by_arguments([listed, lazy], args, judge) == [lazy]
+        # Control: an argument nothing states leaves the tie.
+        assert best_by_arguments([listed, lazy], [{"type": "String"}, {}], judge) == [
+            listed, lazy]
