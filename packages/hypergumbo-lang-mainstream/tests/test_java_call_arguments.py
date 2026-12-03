@@ -501,6 +501,62 @@ def test_a_statically_imported_method_whose_overloads_all_return_one_builtin(tmp
     assert _types(g.meta["arguments"]) == ["origin"]
 
 
+def test_an_enums_name_and_ordinal_are_a_string_and_an_int(tmp_path: Path) -> None:
+    """``name()`` and ``ordinal()`` are final in ``java.lang.Enum``: called
+    with no argument on an enum (a bare call in the enum's body or a
+    constant's body, a constant, a variable of the enum's type) they are a
+    ``String`` and an ``int``. On a class's value, with an argument, or in
+    a class nested in the enum, the call states its origin."""
+    edges = _stubs(tmp_path, {**_LIB_FIELDS, "app/A.java": (
+        "package app;\n"
+        "import lib.*;\n"
+        "enum Mode {\n"
+        "    ON { void h() { g(name()); } };\n"
+        "    void f(Color c, Path2 p) {\n"
+        "        g(name(), this.ordinal(), Color.RED.name(), c.ordinal(), p.name(), name(1));\n"
+        "    }\n"
+        "    class In { void k() { g(name()); } }\n"
+        "}\n"
+    )}, "Mode.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["String", "int", "String", "int", "origin", "origin"]
+    result = analyze_java(tmp_path)
+    by_caller = {
+        next(s.name for s in result.symbols if s.id == e.src): _types(e.meta["arguments"])
+        for e in result.edges if (e.meta or {}).get("callee_name") == "g"
+        and next(s.name for s in result.symbols if s.id == e.src) != "Mode.f"
+    }
+    assert by_caller == {"Mode.h": ["String"], "Mode.In.k": ["origin"]}
+
+
+def test_a_statically_imported_field(tmp_path: Path) -> None:
+    """``import static lib.Path2.ROOT;`` then ``ROOT``: the field the ONE
+    project type of that path declares, stated as for ``Path2.ROOT`` with
+    the type written as its path. A local of the name shadows it; a path
+    two project types share states nothing."""
+    edges = _stubs(tmp_path, {**_LIB_FIELDS, "app/A.java": (
+        "package app;\n"
+        "import static lib.Path2.ROOT;\n"
+        "import static lib.Path2.NAME;\n"
+        "import static lib.Path2.OTHER;\n"
+        "class A {\n"
+        "    void f() { g(ROOT, NAME, OTHER); }\n"
+        "}\n"
+    )}, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["lib.Path2", "String", None]
+    shadowed = _stubs(tmp_path / "again", {**_LIB_FIELDS, "app/A.java": (
+        "package app;\nimport static lib.Path2.ROOT;\nclass A { void h(int ROOT) { g(ROOT, -ROOT); } }\n"
+    )}, "A.h")
+    assert [_types(e.meta["arguments"]) for e in shadowed] == [["int", "int"]]
+    namesakes = _stubs(tmp_path / "namesakes", {
+        "one/lib/Path2.java": _LIB_FIELDS["lib/Path2.java"],
+        "two/lib/Path2.java": _LIB_FIELDS["lib/Path2.java"],
+        "app/A.java": "package app;\nimport static lib.Path2.NAME;\nclass A { void f() { g(NAME); } }\n",
+    }, "A.f")
+    assert [_types(e.meta["arguments"]) for e in namesakes] == [[None]]
+
+
 def test_a_construction_stub_states_its_arguments(tmp_path: Path) -> None:
     (args,) = _arguments(tmp_path, 'new Box(s, 1, null);', callee="Box")
     assert _types(args) == ["String", "int", "null"]

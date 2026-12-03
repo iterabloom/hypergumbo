@@ -540,6 +540,9 @@ _JAVA_STRING_METHOD_RESULTS: dict[str, str] = {
         "repeat", "toString", "formatted",
     ), "String"),
 }
+#: The final methods of ``java.lang.Enum`` an enum is called with and no
+#: argument, and what they return: no enum can declare another.
+_JAVA_ENUM_METHOD_RESULTS: dict[str, str] = {"name": "String", "ordinal": "int"}
 #: The static methods of ``java.lang.String`` that return a ``String``.
 _JAVA_STRING_STATIC_RESULTS: frozenset[str] = frozenset({
     "valueOf", "format", "join", "copyValueOf",
@@ -4327,7 +4330,10 @@ def _extract_edges(
             return literal
         kind = node.type
         if kind == "identifier":
-            return named_entries.get(_node_text(node, source), {}).get("type")
+            name = _node_text(node, source)
+            if name not in named_entries and static_imports and name in static_imports:
+                return _static_field_type(None, name, static_imports[name])
+            return named_entries.get(name, {}).get("type")
         if kind == "this":
             body = _named_body(node)
             owner_name = body.parent.child_by_field_name("name") if body and body.parent else None
@@ -4340,7 +4346,10 @@ def _extract_edges(
                 held = _expression_type(obj, budget - 1)
                 return "int" if held is not None and held.endswith("[]") else None
             if obj.type != "this":
-                return _static_field_type(obj, _node_text(field, source))
+                written = _named_type(obj)
+                if written is None or written.split(".", 1)[0] in named_entries:
+                    return None
+                return _static_field_type(obj, _node_text(field, source), written)
             body = _named_body(node)
             if body is None:
                 return None
@@ -4405,22 +4414,52 @@ def _extract_edges(
         )
         return _java_promoted(operands) if operator in numeric else None
 
-    def _static_field_type(obj: "tree_sitter.Node", member: str) -> str | None:
-        """``Type.FIELD``: the type of a field the ONE project type ``obj``
-        names (the rule a method reference is bound by) declares
-        (:func:`_java_static_field_type`); ``None`` when ``obj`` is no such
-        type, or is a variable (a lambda parameter included)."""
-        written = _named_type(obj)
-        if written is None or written.split(".", 1)[0] in named_entries:
-            return None
-        place = (
-            _get_enclosing_method(obj, file_path, symbol_by_position)
-            or _get_enclosing_type_symbol(obj, file_path, symbol_by_position)
+    def _place(node: "tree_sitter.Node") -> Symbol:
+        """The symbol a name written at ``node`` is read from."""
+        return (
+            _get_enclosing_method(node, file_path, symbol_by_position)
+            or _get_enclosing_type_symbol(node, file_path, symbol_by_position)
             or file_anchor
         )
-        owner = _visible_java_type(written, place, import_scope, reference_index)
+
+    def _project_type(written: str, at: "tree_sitter.Node") -> Symbol | None:
+        """The ONE project type ``written`` means at ``at`` (the rule a
+        method reference is bound by, :func:`_visible_java_type`)."""
+        return _visible_java_type(written, _place(at), import_scope, reference_index)
+
+    def _static_field_type(obj: "tree_sitter.Node | None", member: str, written: str) -> str | None:
+        """The type of the field ``member`` the ONE project type ``written``
+        declares (:func:`_java_static_field_type`): ``Type.FIELD``, ``obj``
+        the receiver that names the type; a statically imported field,
+        ``obj`` ``None`` and ``written`` the import's type path, which is
+        then how the type is written."""
+        if obj is None:
+            owners = [
+                t for t in reference_index.types_by_short.get(written.rpartition(".")[2], ())
+                if t.qualified_name == written
+            ]
+            owner = owners[0] if len(owners) == 1 else None
+        else:
+            owner = _project_type(written, obj)
         found = _java_declared_field(owner, member, reference_index) if owner else None
         return _java_static_field_type(found, owner, written) if found and owner else None
+
+    def _enum_typed(obj: "tree_sitter.Node | None", call: "tree_sitter.Node") -> bool:
+        """Whether the receiver of ``call`` is an enum: a value whose stated
+        type means a project enum, or, for a bare or ``this.`` call, the
+        enum (or an enum constant's body) whose body holds the call."""
+        if obj is not None and obj.type != "this":
+            written = _expression_type(obj, _JAVA_EXPRESSION_BUDGET - 1)
+            owner = _project_type(written, obj) if written else None
+            return owner is not None and owner.kind == "enum"
+        body = call.parent
+        while body is not None and body.type not in _JAVA_TYPE_BODIES:
+            body = body.parent
+        if body is None:  # pragma: no cover - a call is written in a type body
+            return False
+        return body.type == "enum_body" or (
+            body.parent is not None and body.parent.type == "enum_constant"
+        )
 
     def _names_java_lang_string(obj: "tree_sitter.Node") -> bool:
         """Whether the receiver ``obj`` names ``java.lang.String``: written
@@ -4455,6 +4494,10 @@ def _extract_edges(
             return _JAVA_STRING_METHOD_RESULTS[method]
         if obj is not None and method in _JAVA_STRING_STATIC_RESULTS and _names_java_lang_string(obj):
             return "String"
+        if method in _JAVA_ENUM_METHOD_RESULTS and _java_argument_count(call) == 0 and _enum_typed(
+            obj, call,
+        ):
+            return _JAVA_ENUM_METHOD_RESULTS[method]
         facts = _call_facts(call)
         if facts is None:
             return None
@@ -4499,8 +4542,8 @@ def _extract_edges(
             return argument_entry(shape=NULL)
         if node.type in ("lambda_expression", "method_reference"):
             return argument_entry(shape=LAMBDA)
-        if node.type == "identifier":
-            return dict(named_entries.get(_node_text(node, source), {}))
+        if node.type == "identifier" and _node_text(node, source) in named_entries:
+            return dict(named_entries[_node_text(node, source)])
         typed = _expression_type(node)
         if typed is not None:
             return argument_entry(type_=typed)
