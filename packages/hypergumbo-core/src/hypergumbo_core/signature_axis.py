@@ -261,7 +261,7 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
             "repository always beats a catalogue guess (WI-lalot). The "
             "registered meta keys return_type / inferred_return_type "
             "(the axis_meta_keys.py specs of those two names) are the per-Symbol half, "
-            "populated by java, luau and apex; inferred_return_type's own "
+            "populated by java, kotlin, luau and apex; inferred_return_type's own "
             "description names Python as an intended producer."
         ),
     ),
@@ -346,7 +346,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/kotlin.py"
         ),
-        line=2954,
+        line=2973,
         anchor="resolved_nav_sym.signature",
         fact="return_type",
         note="Navigation-target return type.",
@@ -356,7 +356,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/kotlin.py"
         ),
-        line=3036,
+        line=3055,
         anchor="resolved_simple_sym.signature",
         fact="return_type",
         note="Simple-name receiver return type.",
