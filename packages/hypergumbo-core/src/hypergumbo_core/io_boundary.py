@@ -733,6 +733,11 @@ def gate_named_entry(hits, name, module_hint, ambiguous_names,
     if call_construct == "method":
         return None
     non_method = [h for h in hits if not reached_through_an_instance(h.kind)]
+    if call_construct == "constructor":
+        # A construction names a TYPE and calls it. A row that is read, not
+        # called, is not what it reaches: ``new URL(s)`` is no read of
+        # ``document.URL``, though the two share the short name.
+        non_method = [h for h in non_method if not read_not_called(h.kind)]
     if not non_method:
         return None
     if ambiguous_names and name in ambiguous_names:

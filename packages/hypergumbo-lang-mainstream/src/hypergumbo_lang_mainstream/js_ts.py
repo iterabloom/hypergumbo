@@ -9250,6 +9250,30 @@ def _extract_edges(
                     resolved_by=_by,
                 )
                 edges.append(edge)
+            elif current_function and class_name:
+                # No class of the run is what is constructed: a library's
+                # (``new Client()`` of ``pg``), a global (``new Map()``), or a
+                # declaration the analyzer does not see as a class. The
+                # construction is still one, and is reported as the stub a
+                # call to such a name gets, under the module the import names.
+                # The name the module exports, not a local alias
+                # (``import { Pool as P }``; ``new P()`` constructs ``Pool``).
+                _from = (
+                    ns_import_path if ns_alias is not None
+                    else (named_imports or {}).get(class_name)
+                )
+                edges.append(make_unresolved_edge(
+                    lang, current_function.id,
+                    class_name if ns_alias is not None or not _from
+                    else (named_import_originals or {}).get(class_name, class_name),
+                    node.start_point[0] + 1 + line_offset,
+                    PASS_ID, run.execution_id,
+                    module_hint=(
+                        _normalize_import_module_hint(_from) if _from else "external"
+                    ),
+                    instantiates=True,
+                    call_construct="constructor",
+                ))
 
             # Companion references edge (WI-zavad) for an
             # inline anonymous callback passed to a constructor — the canonical

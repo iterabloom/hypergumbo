@@ -259,8 +259,9 @@ def test_a_constant_is_reached_through_an_included_module_and_a_superclass(
         "Errors::Account::UserExists::initialize"]
     assert edges["calls", "Kid::go"] == ["Base::Config::load"]
     assert "ruby:Config:0-0:initialize:unresolved" in edges["calls", "Kid::typed"]
-    assert edges["calls", "Loner::go"] == [
-        "ruby:Config:0-0:load:unresolved", "ruby:UserExists:0-0:new:unresolved"]
+    assert edges["calls", "Loner::go"] == ["ruby:Config:0-0:load:unresolved"]
+    # ``UserExists.new`` on a constant Loner cannot reach: still a construction.
+    assert edges["instantiates", "Loner::go"] == ["ruby:UserExists:0-0:new:unresolved"]
 
 
 def test_lexical_scopes_come_before_ancestors_and_ancestors_before_the_top_level(

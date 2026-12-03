@@ -529,7 +529,9 @@ def test_polyglot_call_site_coverage(
     )
     data = json.loads(out_path.read_text())
 
-    calls = [e for e in data["edges"] if e["type"] == "calls"]
+    # The call family: a construction of a library type (ruby ``Set.new``) is
+    # an ``instantiates`` edge, and is a call site all the same.
+    calls = [e for e in data["edges"] if e["type"] in ("calls", "instantiates")]
     # INV-jahuf: a slot naming two or more headers is a module-set handle;
     # read the modules it names. The module is the one the EDGE states
     # (``dst_ref`` first): a C / C++ external is one node per name and its
