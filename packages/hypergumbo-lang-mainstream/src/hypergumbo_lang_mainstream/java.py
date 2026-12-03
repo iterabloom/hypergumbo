@@ -165,8 +165,9 @@ How It Works
    enclosing class's own member, which Java declares in the same file, found
    by the call's position (of several overloads, the ones that can take the
    arguments written, ``overload_arity`` over their ``meta["parameters"]``,
-   and of those the ones with exactly as many parameters; none of them
-   takes it: none is bound); one that the class does not
+   and of those the ones with exactly as many parameters; several left,
+   told apart only by their types, or none of them takes it: none is bound,
+   and the shared pass chooses by the arguments); one that the class does not
    declare is emitted unresolved with an ``enclosing_class`` hint, and
    ``super.m()`` always is, with ``super_receiver``. A typed-receiver or
    inherited-field call is emitted unresolved with a ``receiver_type_hint`` /
@@ -3261,12 +3262,13 @@ def _extract_edges(
         The members that take the number of arguments written with the least
         help (``overload_arity.best_by_arity`` over the ``meta["parameters"]``
         each declares: the fixed-arity ones, JLS 15.12.2.2-3, before the
-        variable-arity phase 15.12.2.4), one member or several. Of those
-        still several (one arity, told apart by their types) the LAST
-        declared, as the hierarchy linker's method index keeps the last of a
-        type's overloads for every typed and inherited call: choosing by the
-        types of the arguments is not made (WI-tosut), and where the analyzer
-        cannot tell it answers as the shared pass does. NONE admitted (also
+        variable-arity phase 15.12.2.4): the member when ONE is left. Several
+        left (one arity, told apart by their types) bind none: the call is
+        reported with the enclosing type and its arguments
+        (``meta["arguments"]``), and the shared pass chooses among the
+        type's overloads by the arguments' types, or leaves the call
+        unresolved among them (ADR-0064 ruling 4: one place decides; the
+        last declared, which this answered before, was a guess). NONE admitted (also
         when the type declares one member of the name, which cannot take the
         call: ``m(x, y)`` in a type declaring ``m(a)`` and inheriting
         ``m(a, b)``): no member is bound (``None``), and the call is reported
@@ -3289,7 +3291,7 @@ def _extract_edges(
             inside, written,
             caller_id=declared_around(inside, str(file_path), call.start_point[0] + 1),
         )
-        return inside[-1] if inside else None
+        return inside[0] if len(inside) == 1 else None
 
     edges: list[Edge] = []
     # A call in no method is anchored on its type, else the file (INV-bamij).
