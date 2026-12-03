@@ -29,3 +29,10 @@
   set: {}  # 1a83
   add:  # 1a83
     isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 1a83
+- op: discuss  # c157
+  at: '2026-12-03T11:40:12Z'  # c157
+  by: agent  # c157
+  actor: jgstern_agent  # c157
+  clock: 3  # c157
+  nonce: c157  # c157
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 5 of 9 (was 7): ahead of the batch of hand-built receiver origins, so that the batch is scoped by what the backends leave uncovered. The queue as a whole: LIVE.md section 4 of the lab notebook."  # c157

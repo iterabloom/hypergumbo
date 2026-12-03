@@ -26,3 +26,10 @@
   clock: 2  # 29bf
   nonce: 29bf  # 29bf
   message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 5 of 9: after the four call-resolution steps (receiver origins Kotlin and Java; argument types and ties; the batch; constructions), which change what dead-code-maybe sees, and before the backends. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 29bf
+- op: discuss  # 9a35
+  at: '2026-12-03T11:40:11Z'  # 9a35
+  by: agent  # 9a35
+  actor: jgstern_agent  # 9a35
+  clock: 3  # 9a35
+  nonce: 9a35  # 9a35
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 3 of 9 (was 5): after argument types and ties. Start with the two textbook rules (class-hierarchy analysis for calls through a base type, interface or trait; a library's exported items as roots), then measure on the judged sample; an open-ended cause-by-cause study comes only if those two leave the precision low. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 9a35
