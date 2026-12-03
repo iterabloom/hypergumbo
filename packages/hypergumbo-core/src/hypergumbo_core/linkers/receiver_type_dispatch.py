@@ -49,9 +49,15 @@ wrote removed (``type_visibility.without_type_arguments``): ``fun
 List<Int>.foo()`` is invocable on any ``List`` receiver, and no generic
 type-checking is done.
 
+Of several overloads of one extension on one receiver type, the ones that
+take the call's argument count with the least help, and of those the ones
+the arguments the stub states leave (``overload_arity.best_by_arguments``,
+the receiver not among the arguments), are the candidates.
+
 What the match does not do, measured on the C# adapter of ADR-0064 (Dapper,
-Polly, Serilog): two overloads of one extension on one receiver type count as
-two candidates and withhold the bind (16 of 53 extension calls); a receiver
+Polly, Serilog): two overloads of one extension on one receiver type that
+the call's facts do not tell apart count as two candidates and withhold the
+bind (16 of 53 extension calls, before arguments were stated); a receiver
 that is a method type parameter (``this TBuilder builder``) is matched by the
 parameter's name; a nullable receiver (``T?``) is indexed under that spelling
 and no hint matches it; the receiver's ancestors are not walked (an extension
@@ -67,10 +73,12 @@ rather than misbinds (the INV-fahub spirit).
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
-from ..overload_arity import best_by_arity
+from ..arguments import stated as stated_arguments
+from ..overload_arity import best_by_arguments, best_by_arity
 from ..type_visibility import without_type_arguments
 from .method_call_recovery import parse_unresolved_name, short_name
 from .registry import (
@@ -79,6 +87,9 @@ from .registry import (
     LinkerResult,
     register_linker,
 )
+
+if TYPE_CHECKING:
+    from .inherited_calls import ArgumentTypes
 
 PASS_ID = make_pass_id("receiver-type-dispatch-linker")
 
@@ -133,6 +144,9 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         if e.edge_type == "calls" and e.is_resolved
     }
 
+    # The world stated arguments are judged in, built at the first stub
+    # that states any (``inherited_calls.ArgumentTypes``).
+    argument_types: ArgumentTypes | None = None
     new_edges: list[Edge] = []
     for edge in ctx.edges:
         if edge.edge_type != "calls" or edge.is_resolved:
@@ -141,9 +155,9 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         if not receiver_type_hint:
             continue
         src_sym = symbol_by_id.get(edge.src)
-        src_lang = src_sym.language if src_sym else None
-        if src_lang is None:
+        if src_sym is None or src_sym.language is None:
             continue
+        src_lang = src_sym.language
         callee_short = parse_unresolved_name(edge.dst)
         if not callee_short:
             continue
@@ -166,6 +180,20 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
             candidates = [c for c in candidates if c in admitted]
             if not candidates:
                 continue
+        # Of several still, the ones the call's stated arguments leave
+        # (``overload_arity.best_by_arguments``; the receiver is not among
+        # the arguments).
+        arguments = stated_arguments(edge.meta)
+        if arguments is not None and len(set(candidates)) > 1:
+            if argument_types is None:
+                from .inherited_calls import ArgumentTypes
+
+                argument_types = ArgumentTypes.of(ctx)
+            left = {s.id for s in best_by_arguments(
+                [symbol_by_id[sym_id] for sym_id in dict.fromkeys(candidates)],
+                arguments, argument_types.judge_for(src_sym, on_receiver=True),
+            )}
+            candidates = [c for c in candidates if c in left]
         # Ambiguity gate: two distinct targets for the same (lang, type, name)
         # → withhold rather than misbind (INV-fahub).
         if len(set(candidates)) > 1:

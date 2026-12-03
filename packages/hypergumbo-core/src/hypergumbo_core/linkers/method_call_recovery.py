@@ -91,6 +91,13 @@ A single post-analysis pass, language-agnostic. For each caller N:
   5. Skip if the caller already has a direct ``calls`` edge to the
      resolved method (no duplicates).
 
+Of a hinted class's overloads of the name, the candidate is the last of
+those that take the call's argument count with the least help
+(``overload_arity.best_by_arity``) and that the arguments the stub states
+leave (``overload_arity.best_by_arguments``, judged in the world
+``inherited_calls.ArgumentTypes`` gives, built at the first stub that
+states any).
+
 The original ``calls -> Class`` (constructor) edge stays — it's
 semantically correct. The unresolved edge stays too; it's a harmless
 dangling edge whose dst symbol does not exist in the graph.
@@ -120,7 +127,8 @@ from typing import TYPE_CHECKING
 
 from .. import resolved_by
 from ..member_names import member_short_name
-from ..overload_arity import best_by_arity
+from ..arguments import stated as stated_arguments
+from ..overload_arity import best_by_arguments, best_by_arity
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import without_type_arguments
 from ..ir import (
@@ -131,6 +139,7 @@ from .registry import LinkerContext, LinkerResult, register_linker, always_on_un
 
 if TYPE_CHECKING:
     from ..ir import Symbol
+    from .inherited_calls import ArgumentTypes
 
 PASS_ID = make_pass_id("method-call-recovery-linker")
 
@@ -473,6 +482,25 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         if e.edge_type == "extends" and e.src in class_ids and e.dst in class_ids:
             bases[e.src].append(e.dst)
 
+    # The world the arguments a stub states are judged in
+    # (``inherited_calls.ArgumentTypes``), built at the first that states any.
+    argument_types: ArgumentTypes | None = None
+
+    def by_arguments(ucall: Edge, overloads: list[Symbol]) -> list[Symbol]:
+        """The overloads the stub's stated arguments leave
+        (``overload_arity.best_by_arguments``); all of them when it states
+        none or the caller is not a symbol of the run."""
+        nonlocal argument_types
+        arguments = stated_arguments(ucall.meta)
+        caller = sym_by_id.get(ucall.src)
+        if arguments is None or caller is None or len(overloads) < 2:
+            return overloads
+        if argument_types is None:
+            from .inherited_calls import ArgumentTypes
+
+            argument_types = ArgumentTypes.of(ctx)
+        return best_by_arguments(overloads, arguments, argument_types.judge_for(caller))
+
     new_edges: list[Edge] = []
     for caller_id, hints in class_hints.items():
         unresolved_for_caller = unresolved.get(caller_id)
@@ -602,15 +630,16 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 ):
                     continue
                 # Of several overloads, the ones that can take the arguments
-                # the call writes (``overload_arity``); of those the last, as
-                # before the count was read. None taking it: no candidate.
-                overloads = best_by_arity(
+                # the call writes (``overload_arity``), then the ones its
+                # stated arguments leave; of those the last, as before the
+                # count was read. None taking it: no candidate.
+                overloads = by_arguments(ucall, best_by_arity(
                     [
                         member for member in class_methods.get(hint.dst, {}).get(name, [])
                         if not _is_a_property_no_call_reaches(member)
                     ],
                     (ucall.meta or {}).get("argument_count"),
-                )
+                ))
                 if not overloads:
                     continue
                 method = overloads[-1]
