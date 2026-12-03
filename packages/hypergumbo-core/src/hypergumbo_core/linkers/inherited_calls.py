@@ -118,9 +118,13 @@ type read from its own side's place, the inheritance index for ancestors);
 an argument stated by its origin is typed as a receiver's origin is
 (below), only when the stated types leave a tie. The same step narrows the
 overloads the declared-name step and a construction's initializer choose
-among. Among the overloads left, the walkers keep the one the index lists
-last and the declared-name step the first by position, as before the
-types were read. Of several declarations of one type, one in a source file is
+among. Overloads still several are a TIE in a language whose overloads are
+chosen by their parameters' types (``argument_fit.judges``: Java, Kotlin,
+C#): the call stays unresolved and the linker reports them
+(``LinkerResult.refused``; the registry states them on the stub as
+``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). Elsewhere
+the walkers keep the one the index lists last and the declared-name step
+the first by position. Of several declarations of one type, one in a source file is
 asked before one in a header, and, where the call shows whether it names a
 value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
@@ -247,6 +251,12 @@ receiver itself:
 3. Typed: the stub is answered as Site 2 answers a typed receiver, the
    declarations as its settled type, marked ``receiver_type``.
 
+A producing call left among overloads of one type (a tie, ADR-0064 ruling
+4) types the receiver when every one of them declares a return type that
+means one declaration from its own place (``Request.Builder().url(x)
+.build()``: three ``url``, each returning ``Builder``), whatever type
+arguments each writes.
+
 Anything else (a producing call that resolves to nothing or to two targets,
 a callable with no declared return type, a type two declarations or none
 answer from the callee's place, an origin the reader refuses: malformed or
@@ -265,11 +275,11 @@ import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
-from ..argument_fit import MEANT_KEY, NOT_DECLARED, Meant, TypeWorld, verdicts
+from ..argument_fit import MEANT_KEY, NOT_DECLARED, Meant, TypeWorld, judges, verdicts
 from ..arguments import stated as stated_arguments
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
@@ -1545,6 +1555,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, caller) if caller is not None else None,
         )
+        if isinstance(emitted, _Tie):
+            ledger.refused.append((edge.id, emitted.ids))
+            return []
         if emitted is None:
             return []
         ledger.calls.add((emitted.src, emitted.dst))
@@ -1563,14 +1576,17 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         "A receiver stated by where it came from")."""
         key = (caller.id, json.dumps(origin, sort_keys=True))
         if key not in typed_origins:
-            target = producing_target(origin, caller, line)
-            typed_origins[key] = None if target is None else result_type(target)
+            typed_origins[key] = _one_answer(
+                [result_type(t) for t in producing_targets(origin, caller, line)],
+                meaning=_receiver_meaning,
+            )
         return typed_origins[key]
 
-    def producing_target(origin: dict[str, Any], caller: Symbol, line: int) -> Symbol | None:
-        """The ONE declaration the producing call resolves to, from the same
+    def producing_targets(origin: dict[str, Any], caller: Symbol, line: int) -> list[Symbol]:
+        """The declaration the producing call resolves to, from the same
         caller, with the machinery a stub of it gets (``answer``) and a
-        scratch ledger. A producing call on a receiver of its own is answered
+        scratch ledger: ONE, or the overloads of one callable it tied among
+        (ADR-0064 ruling 4), or none. A producing call on a receiver of its own is answered
         only through that receiver's type."""
         language = caller.language or ""
         producing = make_unresolved_edge(
@@ -1582,16 +1598,27 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             super_receiver=bool(origin.get("super_receiver")),
             call_construct=origin.get("call_construct"),
         )
+        scratch = _Ledger.scratch()
         inner = origin.get("receiver")
         if inner is None:
-            drawn = answer(producing, _Ledger.scratch())
+            drawn = answer(producing, scratch)
         else:
             typed = receiver_typed(inner, caller, line) if inner["kind"] == CALL else None
             if typed is None:
-                return None
-            drawn = on_a_typed_receiver(producing, language, *typed, _Ledger.scratch())
+                return []
+            drawn = on_a_typed_receiver(producing, language, *typed, scratch)
         targets = {e.dst for e in drawn if e.edge_type == "calls"}
-        return symbol_by_id.get(targets.pop()) if len(targets) == 1 else None
+        if len(targets) == 1:
+            return [symbol_by_id[targets.pop()]]
+        tied = [
+            [symbol_by_id[i] for i in ids]
+            for stub_id, ids in scratch.refused if stub_id == producing.id
+        ]
+        # A tie among the overloads of ONE callable (one qualified name);
+        # two packages that each supply the name are not one callable.
+        return tied[0] if len(tied) == 1 and not targets and len(
+            {dotted(t.qualified_name or "") for t in tied[0]},
+        ) == 1 else []
 
     def result_type(target: Symbol) -> tuple[str, list[str] | None] | None:
         """The type a call resolved to ``target`` gives its result: the type
@@ -1620,15 +1647,17 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     ) -> dict[str, Any] | None:
         """The entry an argument stated by its ``origin`` is judged as: the
         producing call resolved as for a receiver's origin
-        (``producing_target``), and the type its ONE target gives, with the
+        (``producing_targets``), and the type its target gives, with the
         declarations that type means from the TARGET's place, where it is
         written (``argument_fit.MEANT_KEY``). A type the repository does not
         declare (a builtin, a library's) means none; one written as no name
         (an array) is judged as written. ``None`` when nothing is typed."""
         key = (caller.id, json.dumps(origin, sort_keys=True))
         if key not in typed_arguments:
-            target = producing_target(origin, caller, line)
-            typed_arguments[key] = None if target is None else _entry_typed_by(target, types)
+            typed_arguments[key] = _one_answer(
+                [_entry_typed_by(t, types) for t in producing_targets(origin, caller, line)],
+                meaning=_argument_meaning,
+            )
         return typed_arguments[key]
 
     def _entry_typed_by(target: Symbol, types: ArgumentTypes) -> dict[str, Any] | None:
@@ -1818,6 +1847,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
         )
+        if isinstance(emitted, _Tie):
+            # The enclosing or receiving type's own overloads tie: the call
+            # is left among them, not handed to a function of the name.
+            ledger.refused.append((edge.id, emitted.ids))
+            return []
         if emitted is None and bare_name and scope is not None:
             bound = named_declaration_edge(edge, src_sym, scope, ledger)
             return [] if bound is None else [bound]
@@ -1855,6 +1889,41 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 
 
+_Answer = TypeVar("_Answer")
+
+
+def _one_answer(
+    answers: list[_Answer | None], *, meaning: Callable[[_Answer], object],
+) -> _Answer | None:
+    """What a producing call's result is: the answer of its one target; of
+    a tie (several targets, ADR-0064 ruling 4), the first answer when every
+    one MEANS the same declaration (``meaning``: the declarations an answer
+    names, read from its target's own place, or ``None`` when it was not
+    read there); else ``None``. ``Request.Builder().url(x).build()``: three
+    ``url`` overloads tie, each returning ``Builder``; jedis's
+    ``commandObjects.get(key)`` ties on ``get(String)`` / ``get(byte[])``,
+    returning ``CommandObject<String>`` and ``CommandObject<byte[]>``, one
+    declaration written with two type arguments."""
+    if not answers or any(a is None for a in answers):
+        return None
+    meant = {meaning(a) for a in answers if a is not None}
+    return answers[0] if len(answers) == 1 or (len(meant) == 1 and None not in meant) else None
+
+
+def _receiver_meaning(typed: tuple[str, list[str] | None]) -> object:
+    """The declarations a receiver's type means, when read from its place."""
+    return None if typed[1] is None else frozenset(typed[1])
+
+
+def _argument_meaning(entry: dict[str, Any]) -> object:
+    """The declarations an argument's type means, when read from its place;
+    a type no repository declaration is (a builtin) means itself as written."""
+    meant = entry.get(MEANT_KEY)
+    if not isinstance(meant, Meant):
+        return None
+    return meant if meant.ids else entry["type"]
+
+
 def _declaration_named(
     written: str,
     caller: Symbol,
@@ -1881,7 +1950,9 @@ def _declaration_named(
     name in the scope that answers. Several declarations with one qualified
     name and one kind of thing are one: the overloads of a function (of those
     that can take ``argument_count`` and that the stated arguments leave,
-    ``narrow``, the first in its file is bound) and the parts of a type. Where several FILES declare it, the caller's own
+    ``narrow``, the ONE left is bound; several are a tie, below, except in a
+    language that does not judge, where the first in its file is bound) and
+    the parts of a type. Where several FILES declare it, the caller's own
     file's declaration is the one meant: two scripts that each define a
     function of one name are not loaded together.
 
@@ -1910,6 +1981,9 @@ def _declaration_named(
     ``narrow``: where the call states its arguments, the step after the
     count (``overload_arity.best_by_arguments``) over several overloads of a
     callable; never over a type's declarations, which are parts of one.
+    Several overloads still left by a stated ``argument_count``, in a
+    language that judges (``argument_fit.judges``), are a tie: ``on_tie`` is
+    told them and the answer is ``None``.
     """
     language = call_language(caller.language or "")
 
@@ -1962,8 +2036,17 @@ def _declaration_named(
             if any(_declares(singleton, member) for singleton in singletons)
         ], argument_count) if functions else []
         meant = invoked or [s for s in meant if s.kind != _SINGLETON_KIND]
-    if narrow is not None and len(meant) > 1 and not any(s.id in class_symbols for s in meant):
+    callables = len(meant) > 1 and not any(s.id in class_symbols for s in meant)
+    if narrow is not None and callables:
         meant = narrow(meant)
+    if callables and len(meant) > 1 and isinstance(argument_count, int) and judges(language):
+        # Overloads the count and the stated types leave several of: a tie
+        # (ADR-0064 ruling 4), in a language whose overloads are chosen by
+        # their parameters' types. Elsewhere, or with no count to choose
+        # by, the first by position.
+        if on_tie is not None:
+            on_tie(meant)
+        return None
     first = min(meant, key=lambda s: (
         s.path != caller.path, s.path, s.span.start_line if s.span else 0, s.id,
     ))
@@ -2470,11 +2553,14 @@ def _try_resolve(
     super_receiver: bool = False,
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
-) -> Edge | None:
+) -> Edge | _Tie | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
     ``narrow``: the step after the argument count, for a call that states
-    its arguments (``_admitting``).
+    its arguments (``_admitting``). In a language that judges
+    (``argument_fit.judges``), an edge a Site draws to a member of a tie is
+    returned as the :class:`_Tie` instead: the walk found the type, and the
+    type's overloads are what the call is left among.
 
     ``settled_type_ids``: the declarations of the ONE type the caller's file
     means (ADR-0064), for Site 2 the receiver's type and for Site 1 the type
@@ -2492,10 +2578,54 @@ def _try_resolve(
     """
     method_short = _extract_method_short_name(callee_short)
     argument_count = (edge.meta or {}).get("argument_count")
+    ties: dict[str, list[str]] = {}
     if isinstance(argument_count, int):
         method_index = _admitting(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
+            ties if judges(call_language(src_lang)) else None,
         )
+    if ties:
+        existing_call_pairs = _TiesAnswerNothing(existing_call_pairs, ties)
+    emitted = _dispatched_to_a_site(
+        edge=edge, callee_short=callee_short, method_short=method_short, src_lang=src_lang,
+        receiver_type_hint=receiver_type_hint,
+        inherited_field_receiver=inherited_field_receiver, enclosing_class=enclosing_class,
+        receiver_type_id=receiver_type_id, enclosing_class_id=enclosing_class_id,
+        class_ids_by_name=class_ids_by_name, class_symbols=class_symbols,
+        method_index=method_index, inheritance_index=inheritance_index,
+        existing_call_pairs=existing_call_pairs, run=run, scoped_by=scoped_by,
+        settled_type_ids=settled_type_ids, super_receiver=super_receiver,
+        member_index=member_index,
+    )
+    if emitted is not None and emitted.dst in ties:
+        return _Tie(ties[emitted.dst])
+    return emitted
+
+
+def _dispatched_to_a_site(
+    *,
+    edge: Edge,
+    callee_short: str,
+    method_short: str,
+    src_lang: str,
+    receiver_type_hint: str | None,
+    inherited_field_receiver: str | None,
+    enclosing_class: str | None,
+    receiver_type_id: str | None,
+    enclosing_class_id: str | None,
+    class_ids_by_name: dict[str, list[str]],
+    class_symbols: dict[str, Symbol],
+    method_index: _TypeHierarchyIndex,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    existing_call_pairs: _AnsweredPairs,
+    run: AnalysisRun,
+    scoped_by: str,
+    settled_type_ids: list[str] | None,
+    super_receiver: bool,
+    member_index: _TypeHierarchyIndex | None,
+) -> Edge | None:
+    """The Site the stub's hints choose, over the index :func:`_try_resolve`
+    narrowed for the call."""
 
     # Site 3 (most specific): inherited-field-receiver + enclosing_class.
     if inherited_field_receiver and enclosing_class:
@@ -2555,9 +2685,35 @@ def _try_resolve(
     return None  # pragma: no cover  # unreachable: caller gated on any-hint
 
 
+@dataclass(frozen=True)
+class _Tie:
+    """A call the argument count and the stated argument types left among
+    several overloads of one type, in a language whose overloads are chosen
+    by their parameters' types (``argument_fit.judges``): no edge is drawn,
+    and ``ids`` are the candidates the stub keeps (ADR-0064 ruling 4)."""
+
+    ids: list[str]
+
+
+class _TiesAnswerNothing(_AnsweredPairs):
+    """The run's answered pairs, as a Site asks them, with the members of a
+    tie answering nothing: the Site draws its edge, which the dispatcher then
+    turns into the tie, instead of stating the stub consumed by a pick that
+    is no answer."""
+
+    def __init__(self, pairs: _AnsweredPairs, tied: dict[str, list[str]]) -> None:
+        super().__init__()
+        self._pairs = pairs
+        self._tied = tied
+
+    def answered(self, stub: Edge, target_id: str) -> bool:
+        return target_id not in self._tied and self._pairs.answered(stub, target_id)
+
+
 def _admitting(
     index: _TypeHierarchyIndex, names: set[str], argument_count: int, caller_id: str,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
+    ties: dict[str, list[str]] | None = None,
 ) -> _TypeHierarchyIndex:
     """The method index for ONE call: the methods of ``names`` that can take
     ``argument_count`` arguments (``overload_arity``: the parameters a method
@@ -2573,7 +2729,11 @@ def _admitting(
     the caller itself left out when another remains. ``narrow``: where the
     call states its arguments, the step after the count
     (``overload_arity.best_by_arguments``) over the ones still several.
-    Among those left, the walkers keep the one the index lists last.
+
+    ``ties``: given in a language that judges (``argument_fit.judges``),
+    each method of a type left with several is recorded there with the ids
+    of all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
+    the walkers keep the one the index lists last.
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}
     for name in names:
@@ -2585,6 +2745,8 @@ def _admitting(
             fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
             if narrow is not None and len(fitting) > 1:
                 fitting = narrow(fitting)
+            if ties is not None and len(fitting) > 1:
+                ties.update((method.id, [m.id for m in fitting]) for method in fitting)
             kept.extend((class_id, method) for method in fitting)
         narrowed[name] = kept
     return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
