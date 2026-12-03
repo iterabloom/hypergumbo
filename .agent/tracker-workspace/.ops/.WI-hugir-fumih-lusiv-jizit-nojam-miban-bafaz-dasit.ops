@@ -50,3 +50,10 @@
   clock: 5  # a3d5
   nonce: a3d5  # a3d5
   message: "OWNER RULING 2026-12-03 (in session; asked 'what do you recommend?' on the point ADR-0064 step 1 left unruled, then 'yes'): default-mode Rust (no rust-analyzer) JOINS the batch of receiver origins (Scala, Swift, C#). As recommended: a receiver is typed only from a return type that names the type directly, or Self; no unwrapping of Result or Option (the ? operator, unwrap) and no trait or generic returns (generic substitution stays with the backends); Rust is the LAST commit of the batch so it can be dropped if its judged sample fails the bar; final go after the Kotlin and Java pull request is measured (a precision problem in the shared pass there makes Rust wait). Basis given to the owner: rust-analyzer is opt-in (about 12 times slower, runs build.rs); Rust is 107 of this item's 570 lost edges; the design review's estimate, a text heuristic and not judged, is about 450 of diesel's 4,541 untyped open method stubs and about 28 of reqwest's 708. To record in ADR-0064 section 'Step 1 after the rollout' (its 'Not ruled' line) with the Kotlin and Java pull request. Still without a plan in this item: the TypeScript row (left to WI-figag by ruling), Lua (4 edges), Ruby (1 edge)."  # a3d5
+- op: discuss  # a362
+  at: '2026-12-03T11:40:13Z'  # a362
+  by: agent  # a362
+  actor: jgstern_agent  # a362
+  clock: 6  # a362
+  nonce: a362  # a362
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). the batch (Scala, Swift, C#, Rust last) is now step 7 of 9 and is scoped by what the backends leave: Swift has no backend planned; Scala (scip-java), Rust (rust-analyzer) and C# are reviewed then. Default-mode users of those three wait longer for the hand-built improvement: the owner was told this cost. The queue as a whole: LIVE.md section 4 of the lab notebook."  # a362

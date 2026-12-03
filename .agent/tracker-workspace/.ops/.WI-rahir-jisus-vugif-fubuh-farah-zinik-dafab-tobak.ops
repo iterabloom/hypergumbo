@@ -24,3 +24,10 @@
   clock: 2  # f097
   nonce: f097  # f097
   message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 6 of 9, with WI-vijak, before the type-checker backends (a merge defect affects every backend's measurement). The queue as a whole: LIVE.md section 4 of the lab notebook."  # f097
+- op: discuss  # e806
+  at: '2026-12-03T11:40:11Z'  # e806
+  by: agent  # e806
+  actor: jgstern_agent  # e806
+  clock: 3  # e806
+  nonce: e806  # e806
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). step 4 of 9 (was 6), with WI-vijak: before the type-checker backends, which now come before the batch. The queue as a whole: LIVE.md section 4 of the lab notebook."  # e806

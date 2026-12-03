@@ -186,3 +186,10 @@
   clock: 24  # b259
   nonce: b259  # b259
   message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 4 of 9 (constructions, with what is left of WI-bajik): Kotlin and Swift, after the batch of receiver origins (step 3), which edits the same analyzers. The queue as a whole: LIVE.md section 4 of the lab notebook."  # b259
+- op: discuss  # 24d4
+  at: '2026-12-03T11:40:13Z'  # 24d4
+  by: agent  # 24d4
+  actor: jgstern_agent  # 24d4
+  clock: 25  # 24d4
+  nonce: 24d4  # 24d4
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). constructions are now step 8 of 9 (was 4), after the batch as before. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 24d4

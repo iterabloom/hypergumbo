@@ -62,3 +62,10 @@
   clock: 7  # 6092
   nonce: '6092'  # 6092
   message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 4 of 9 (constructions, with what is left of WI-jubag): Swift (needs the per-argument fact list of step 2), Scala and Kotlin (need primary-constructor parameters), after the batch of receiver origins (step 3). The queue as a whole: LIVE.md section 4 of the lab notebook."  # 6092
+- op: discuss  # ec36
+  at: '2026-12-03T11:40:13Z'  # ec36
+  by: agent  # ec36
+  actor: jgstern_agent  # ec36
+  clock: 8  # ec36
+  nonce: ec36  # ec36
+  message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). constructions are now step 8 of 9 (was 4), after the batch as before. The queue as a whole: LIVE.md section 4 of the lab notebook."  # ec36
