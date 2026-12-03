@@ -114,6 +114,36 @@ traced: a cast (``(f() as T).g()``), an elvis with a fallback value, an
 index, a lambda's or a loop's parameter, a property of another value
 (``h.file.m()``, ``f().file.m()``).
 
+Argument facts (ADR-0064 step 1, ruling 2; WI-tosut). Every stub whose
+argument count is known states ``meta["arguments"]``, one entry per argument
+written, a trailing lambda last (``_kt_arguments``, which the count is the
+length of): the ``label`` of a named argument, and what the caller's code
+says the value is (``_argument_value``): a literal's type in Kotlin's name
+(``_kt_literal_type``: ``String``, ``Char``, ``Boolean``, ``Int`` or ``Long``
+by suffix and size, ``Double`` / ``Float``; an unsigned literal takes the
+type the parameter expects and states none); a name's WRITTEN type
+(``var_written``: a parameter, a local or property with a written type or
+bound to a construction, a literal or a cast, a ``val`` / ``var``
+constructor parameter, a ``catch`` parameter, a lambda parameter given a
+type), with ``!!`` / ``?: return`` dropping the ``?``; a construction of a
+type the repository declares (``Foo()``, ``Outer.Inner()``, ``Box<T>()``);
+a cast (``as T``, ``as? T`` is ``T?``); a bare ``this`` where its type is
+definite (``_kt_this_type``: the class or object, an extension's receiver;
+never in a lambda, an object literal, a companion or an enum constant's
+body); ``shape`` ``null`` or ``lambda`` (a lambda, an anonymous function, a
+callable reference, not ``Foo::class``); otherwise a call's result, or a
+local bound to one, states its ``origin``, built by ``_produced_origin``,
+the builder a receiver's origin uses. A name that a smart cast may retype
+(``is``, ``as``, a ``when`` subject tested with ``is``, an assignment:
+``_kt_cast_subject``), from the test to the end of the function, and
+anything else states nothing. ``var_written`` is stricter than
+``var_types`` because the overload choice drops a candidate on a stated
+type: every declaration it cannot type
+hides the outer name (a lambda's parameters and ``it``, a loop variable, a
+destructured name, a setter's ``value``, a local of another initializer)
+instead of letting it answer, and a type's own properties close with its
+body.
+
 Synthetic getters. A property read that is Kotlin's spelling of a Java
 getter (``p.inputStream`` for ``getInputStream()``, ``.isEmpty`` for
 ``isEmpty()``) emits an unresolved ``call_construct: method`` edge to that
@@ -322,7 +352,8 @@ from hypergumbo_core.analyze.base import (
 )
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
-from hypergumbo_core.receiver_origin import DEPTH_CAP, builtin_value_origin, call_origin
+from hypergumbo_core.arguments import LAMBDA, NULL, argument_entry
+from hypergumbo_core.receiver_origin import CALL, DEPTH_CAP, builtin_value_origin, call_origin
 from hypergumbo_lang_mainstream.import_bound_bases import external_base_edge, external_import_fqn
 from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     JAVA_LANG_SYSTEM_FIELDS,
@@ -1106,35 +1137,202 @@ def _kt_parameters_meta(
     ]
 
 
-def _kt_argument_count(call: "tree_sitter.Node") -> int | None:
-    """How many arguments a ``call_expression`` writes, or ``None`` when the
-    count is not what the callee receives (a spread ``*xs``).
+class _KtArgument(NamedTuple):
+    """One argument a call writes: the name node it gives it (``timeout`` of
+    ``f(timeout = 1)``) and the expression, or the ``annotated_lambda`` of a
+    trailing lambda."""
+
+    label: "tree_sitter.Node | None"
+    value: "tree_sitter.Node"
+
+
+def _kt_arguments(call: "tree_sitter.Node") -> list[_KtArgument] | None:
+    """The arguments a ``call_expression`` writes, in order, or ``None`` when
+    they are not what the callee receives (a spread ``*xs``).
 
     Each ``value_argument`` is one, named or not (a comment in the list is
-    not a ``value_argument``), and a trailing lambda is one more. The grammar
-    hangs a trailing lambda written after parentheses (``f(a) { }``) on an
-    OUTER ``call_expression`` whose callee is this call, and one written
-    without them (``f { }``) on this call itself. An outer call with an
-    argument list of its own (``h()(1) { }``) is a call of what ``h()``
-    returns, and its lambda is not ``h``'s.
+    not a ``value_argument``), and a trailing lambda is one more, after
+    them. The grammar hangs a trailing lambda written after parentheses
+    (``f(a) { }``) on an OUTER ``call_expression`` whose callee is this
+    call, and one written without them (``f { }``) on this call itself. An
+    outer call with an argument list of its own (``h()(1) { }``) is a call
+    of what ``h()`` returns, and its lambda is not ``h``'s.
     """
-    count = 0
+    found: list[_KtArgument] = []
+    lambdas: list[_KtArgument] = []
     for child in call.children:
         if child.type == "annotated_lambda":
-            count += 1
+            lambdas.append(_KtArgument(None, child))
         elif child.type == "value_arguments":
             for argument in child.children:
                 if argument.type != "value_argument":
                     continue
                 if find_child_by_type(argument, "spread_expression") is not None:
                     return None
-                count += 1
+                named = [c for c in argument.children if c.is_named and not c.is_extra]
+                labelled = any(c.type == "=" for c in argument.children)
+                found.append(_KtArgument(named[0] if labelled else None, named[-1]))
     outer = call.parent
     if outer is not None and outer.type == "call_expression" and outer.children[0] == call:
         rest = [c for c in outer.children[1:] if not c.is_extra]
         if rest and all(c.type == "annotated_lambda" for c in rest):
-            count += len(rest)
-    return count
+            lambdas.extend(_KtArgument(None, c) for c in rest)
+    return found + lambdas
+
+
+def _kt_argument_count(call: "tree_sitter.Node") -> int | None:
+    """How many arguments a ``call_expression`` writes (:func:`_kt_arguments`),
+    or ``None`` for a spread: the count and the list cannot disagree."""
+    arguments = _kt_arguments(call)
+    return None if arguments is None else len(arguments)
+
+
+#: A literal's type in Kotlin's own name (``meta["arguments"]``). An integer
+#: is ``Int`` unless it is written ``L`` or does not fit one; an unsigned
+#: one (``1u``) takes the type the parameter expects and states none.
+_KT_LITERAL_TYPES: Final[dict[str, str]] = {
+    "string_literal": "String", "multiline_string_literal": "String",
+    "character_literal": "Char",
+}
+_KT_BOOLEAN_NAMES: Final[frozenset[str]] = frozenset({"true", "false"})
+_KT_INT_MAX: Final[int] = 2**31 - 1
+
+
+def _kt_literal_type(expr: "tree_sitter.Node", source: bytes) -> str | None:
+    """The type of a literal argument, as Kotlin names it, or ``None``: a
+    string or a template, a character, ``true`` / ``false``, a number (a
+    sign in front keeps its type), and nothing for an unsigned number,
+    whose type is the one the parameter expects."""
+    if expr.type == "unary_expression" and expr.children[0].type in ("-", "+"):
+        named = [c for c in expr.children if c.is_named]
+        if len(named) == 1 and named[0].type in ("number_literal", "float_literal"):
+            expr = named[0]
+    if expr.type in _KT_LITERAL_TYPES:
+        return _KT_LITERAL_TYPES[expr.type]
+    text = node_text(expr, source).lower().replace("_", "")
+    if expr.type == "identifier":
+        return "Boolean" if text in _KT_BOOLEAN_NAMES else None
+    if expr.type == "float_literal":
+        return "Float" if text.endswith("f") else "Double"
+    if expr.type != "number_literal" or "u" in text:
+        return None
+    if text.endswith("l"):
+        return "Long"
+    try:
+        value = int(text, 0)
+    except ValueError:  # pragma: no cover - the grammar writes no other number
+        return None
+    return "Int" if value <= _KT_INT_MAX else "Long"
+
+
+def _kt_unwrapped(expr: "tree_sitter.Node", source: bytes) -> tuple["tree_sitter.Node", bool]:
+    """``_kt_plain_value``, and whether a wrapping it passed makes the value
+    not null (``x!!``, ``x ?: return``): the written type then loses its
+    ``?``."""
+    not_null = False
+    while True:
+        plain = _kt_plain_value_step(expr, source)
+        if plain is None:
+            return expr, not_null
+        not_null = not_null or expr.type != "parenthesized_expression"
+        expr = plain
+
+
+#: What ``var_written`` binds a name to that is declared and states nothing.
+_UNSTATED: Final[str] = ""
+
+
+class _KtEnd(NamedTuple):
+    """A position, as ``ScopedBindings.close_scopes_before`` reads a node:
+    every scope that ends at or before ``start_byte`` is closed."""
+
+    start_byte: int
+    end_byte: int = 0
+    parent: None = None
+
+
+#: The nodes that open a scope of ``var_written``: functions, a type's
+#: body (its properties close with it), and what declares names of its own
+#: for a part of a function (a lambda's parameters, a loop's variable, a
+#: ``catch`` parameter, a setter's ``value``).
+_KT_WRITTEN_SCOPES: Final[frozenset[str]] = frozenset({
+    "function_declaration", "secondary_constructor", "anonymous_function", "lambda_literal",
+    "for_statement", "catch_block", "setter", "getter", "anonymous_initializer",
+    "class_declaration", "object_declaration", "object_literal", "companion_object",
+    "enum_entry",
+})
+
+
+#: A declaration whose ``this`` is the declaration it names
+#: (:func:`_kt_this_type`), and one inside which it is not known: a lambda
+#: may have a receiver, an object literal is anonymous, a companion is a
+#: type of its own and an enum constant's body a subclass.
+_KT_THIS_OWNERS: Final[frozenset[str]] = frozenset({"class_declaration", "object_declaration"})
+_KT_THIS_UNKNOWN: Final[frozenset[str]] = frozenset({
+    "lambda_literal", "annotated_lambda", "anonymous_function", "object_literal",
+    "companion_object", "enum_entry",
+})
+
+
+def _kt_this_type(this: "tree_sitter.Node", source: bytes) -> str | None:
+    """The type a bare ``this`` is, where that is definite: the receiver an
+    extension function or property writes, else the class or object whose
+    declaration holds it. ``None`` for a labelled ``this@x`` and inside a
+    declaration of :data:`_KT_THIS_UNKNOWN`."""
+    if this.child_count != 1:
+        return None
+    current = this.parent
+    while current is not None:
+        if current.type in _KT_THIS_UNKNOWN:
+            return None
+        if current.type in ("function_declaration", "property_declaration"):
+            receiver = _kt_receiver_type_node(current)
+            if receiver is not None:
+                return node_text(receiver, source)
+        if current.type in _KT_THIS_OWNERS:
+            return _get_enclosing_class(this, source)
+        current = current.parent
+    return None
+
+
+#: The nodes that may change a name's type for what follows them
+#: (:func:`_kt_cast_subject`), and the declarations whose end ends that.
+_KT_CAST_NODES: Final[frozenset[str]] = frozenset({
+    "is_expression", "as_expression", "assignment", "when_expression",
+})
+_KT_CAST_SCOPES: Final[frozenset[str]] = frozenset({
+    "function_declaration", "secondary_constructor", "anonymous_initializer",
+    "getter", "setter",
+})
+
+
+def _kt_cast_subject(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The name a node of :data:`_KT_CAST_NODES` may retype for the code
+    after it: tested with ``is`` (``x is T``, ``this.x is T``, a ``when
+    (x)`` with an ``is`` branch), cast with ``as``, or assigned (a ``var``
+    is smart cast to what it was assigned). ``None`` for anything else."""
+    operand: "tree_sitter.Node | None"
+    if node.type == "when_expression":
+        when_subject = find_child_by_type(node, "when_subject")
+        tested = any(
+            find_child_by_type(entry, "type_test") is not None
+            for entry in node.children if entry.type == "when_entry"
+        )
+        if when_subject is None or not tested:
+            return None
+        operand = next((c for c in when_subject.children if c.is_named), None)
+    else:
+        operand = next((c for c in node.children if c.is_named), None)
+    if operand is None:  # pragma: no cover - grammar guard: each has an operand
+        return None
+    if operand.type == "identifier":
+        return node_text(operand, source)
+    named = [c for c in operand.children if c.is_named]
+    if operand.type == "navigation_expression" and len(named) == 2 and (
+        named[0].type == "this_expression" and named[1].type == "identifier"
+    ):
+        return node_text(named[1], source)
+    return None
 
 
 def _kt_receiver_type_node(decl: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
@@ -1452,24 +1650,28 @@ def _kt_plain_value(expr: "tree_sitter.Node", source: bytes) -> "tree_sitter.Nod
     ``continue``, ``break``) are each the value of ``f()``. A cast
     (``f() as T``), an elvis with a fallback value, an index or an operator
     are values of their own, and are returned as they are."""
-    while True:
-        named = [c for c in expr.children if c.is_named]
-        if expr.type == "unary_expression" and len(named) == 1 and (
-            expr.children[-1].type == "!!"
-        ):
-            expr = named[0]
-        elif expr.type == "parenthesized_expression" and len(named) == 1:
-            expr = named[0]
-        elif expr.type == "binary_expression" and len(named) == 2 and any(
-            c.type == "?:" for c in expr.children
-        ) and (
-            named[1].type in _KT_ELVIS_JUMPS
-            or (named[1].type == "identifier"
-                and node_text(named[1], source) in _KT_ELVIS_JUMP_WORDS)
-        ):
-            expr = named[0]
-        else:
-            return expr
+    return _kt_unwrapped(expr, source)[0]
+
+
+def _kt_plain_value_step(expr: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node | None":
+    """The expression one wrapping of :func:`_kt_plain_value` keeps, or
+    ``None`` when ``expr`` is no such wrapping."""
+    named = [c for c in expr.children if c.is_named]
+    if expr.type == "unary_expression" and len(named) == 1 and (
+        expr.children[-1].type == "!!"
+    ):
+        return named[0]
+    if expr.type == "parenthesized_expression" and len(named) == 1:
+        return named[0]
+    if expr.type == "binary_expression" and len(named) == 2 and any(
+        c.type == "?:" for c in expr.children
+    ) and (
+        named[1].type in _KT_ELVIS_JUMPS
+        or (named[1].type == "identifier"
+            and node_text(named[1], source) in _KT_ELVIS_JUMP_WORDS)
+    ):
+        return named[0]
+    return None
 
 
 def _kt_lambda_wrapped(call: "tree_sitter.Node") -> "tree_sitter.Node":
@@ -2479,8 +2681,10 @@ def _extract_edges_from_file(
     # arms an Optional.
     current_function: Optional[Symbol]
     # How many arguments the call the call arm is on writes
-    # (``_kt_argument_count``); every stub ``_report`` makes carries it.
+    # (``_kt_argument_count``), and what each is (``_stated_arguments``);
+    # every stub ``_report`` makes carries both.
     current_arguments: int | None = None
+    current_argument_list: list[dict[str, Any]] | None = None
 
     # Variable types: var_name -> type. A LOCAL or a PARAMETER closes with its
     # function (``ScopedVarTypes``). Were the map file-scoped,
@@ -2631,6 +2835,7 @@ def _extract_edges_from_file(
             call_construct="method" if facts.on_receiver else None,
             stdlib_member_name=facts.name in _KOTLIN_LIBRARY_MEMBER_NAMES,
             argument_count=current_arguments,
+            arguments=current_argument_list,
             receiver_origin=facts.receiver_origin,
         ))
 
@@ -2653,6 +2858,101 @@ def _extract_edges_from_file(
     # that binds a name hides it in the other (``_bind_type`` /
     # ``_value_binding``).
     var_origins: ScopedBindings[dict[str, Any]] = ScopedBindings()
+
+    # The type each name's declaration WRITES, as written (type arguments and
+    # ``?`` kept), for a call's arguments to state (``_stated_arguments``):
+    # a parameter, a local, a property, a ``val`` / ``var`` constructor
+    # parameter, a ``catch`` parameter, a lambda parameter given a type; a
+    # local bound to a construction, a literal or a cast. Stricter than
+    # ``var_types``, which a builder chain's root types and which keeps an
+    # outer binding for a local it cannot type: here every declaration this
+    # map cannot type HIDES the outer name (a lambda's parameters and
+    # ``it``, a loop variable, a destructured name, a setter's ``value``, a
+    # local of another initializer), and a type's own properties close with
+    # its body (:data:`_KT_WRITTEN_SCOPES`). A stated type the overload
+    # choice reads must be the one the name has where it is passed.
+    var_written: ScopedVarTypes = ScopedVarTypes()
+    # Where a smart cast may have retyped a name: name -> (from, to) byte
+    # spans, from the test to the end of the function that holds it
+    # (``_note_cast``). Filled as the walk passes each test, and from a
+    # call's own arguments before they are stated (``f(x as T, x)``).
+    cast_names: dict[str, list[tuple[int, int]]] = {}
+
+    def _note_cast(node: "tree_sitter.Node") -> None:
+        """Record the name ``node`` may retype (:func:`_kt_cast_subject`)
+        for the rest of the function that holds it, else of the file."""
+        name = _kt_cast_subject(node, source)
+        if name is None:
+            return
+        scope = node.parent
+        while scope is not None and scope.type not in _KT_CAST_SCOPES:
+            scope = scope.parent
+        cast_names.setdefault(name, []).append(
+            (node.start_byte, (scope or tree.root_node).end_byte))
+
+    # A name this map binds to ``_UNSTATED`` is declared where the walk is
+    # and states nothing: neither an outer type nor an origin answers for it.
+
+    def _bind_written_parameters(parameters: "tree_sitter.Node | None") -> None:
+        """A function's parameters: each of its written type; a ``vararg``
+        is an array inside the function, and states nothing."""
+        if parameters is None:  # pragma: no cover - grammar guard
+            return
+        for parameter in _kt_declared_parameters(parameters, source):
+            if parameter.name is None:  # pragma: no cover - grammar guard
+                continue
+            var_written[parameter.name] = (
+                parameter.type_text if parameter.type_text and not parameter.vararg
+                else _UNSTATED
+            )
+
+    def _bind_written_variables(declarations: list["tree_sitter.Node"]) -> None:
+        """The names a lambda's parameter list, a loop or a destructuring
+        declares (``variable_declaration`` / ``multi_variable_declaration``
+        nodes): a written type where there is one, else ``_UNSTATED``."""
+        for declaration in declarations:
+            if declaration.type == "multi_variable_declaration":
+                _bind_written_variables(list(declaration.children))
+                continue
+            if declaration.type != "variable_declaration":
+                continue
+            name_node = find_child_by_type(declaration, "identifier")
+            if name_node is None:  # pragma: no cover - grammar guard
+                continue
+            var_written[node_text(name_node, source)] = (
+                _kt_declared_type_text(declaration, source) or _UNSTATED
+            )
+
+    def _written_binding(
+        declaration: "tree_sitter.Node", name: str, written: str | None, *,
+        origin_may_answer: bool,
+    ) -> Callable[[], None]:
+        """How ``var_written`` binds the local or property ``name`` that
+        ``declaration`` declares, applied with the other maps' bindings once
+        the walk has left it. The scopes the walk opened INSIDE the
+        declaration (a lambda in its initializer) are closed first, so the
+        binding lands in the scope that holds the declaration.
+        ``origin_may_answer``: the declaration is bound by where its value
+        came from (``_value_binding``); when that bound an origin, this map
+        lets it answer."""
+        def bind() -> None:
+            var_written.close_scopes_before(_KtEnd(declaration.end_byte))
+            if written:
+                var_written[name] = written
+            elif origin_may_answer and name in var_origins:
+                var_written.hide(name)
+            else:
+                var_written[name] = _UNSTATED
+        return bind
+
+    def _written_of_value(value: "tree_sitter.Node | None") -> str | None:
+        """The type a local's initializer states (``val x = Foo()``, ``= 1``,
+        ``= y as T``): the type an argument written as that expression would
+        state, never a call's origin."""
+        if value is None:
+            return None
+        entry = _argument_value(value)
+        return entry.get("type") if entry is not None else None
 
     def _bind_type(name: str, type_name: str) -> None:
         """``name`` is of the type ``type_name`` here: no origin answers for it."""
@@ -2722,6 +3022,86 @@ def _extract_edges_from_file(
             call_construct="method" if facts.on_receiver else None,
             receiver=facts.receiver_origin,
         )
+
+    def _cast_at(name: str, node: "tree_sitter.Node") -> bool:
+        """Whether a smart cast may have changed ``name``'s type at
+        ``node`` (``_note_cast``)."""
+        return any(start <= node.start_byte < end for start, end in cast_names.get(name, ()))
+
+    def _construction_type(call: "tree_sitter.Node") -> str | None:
+        """The type a construction makes, as written (``Foo``,
+        ``Outer.Inner``, ``Box<String>``), when the repository declares a
+        type of that name; ``None`` for any other call."""
+        call = _kt_lambda_wrapped(call)
+        callee = call.children[0]
+        if callee.type not in ("identifier", "navigation_expression"):
+            return None
+        written = _kt_constructor_type(callee, source)
+        if written is None or written.rpartition(".")[2] not in class_symbols:
+            return None
+        type_arguments = find_child_by_type(call, "type_arguments")
+        return written + (node_text(type_arguments, source) if type_arguments else "")
+
+    def _argument_value(expr: "tree_sitter.Node") -> dict[str, Any] | None:
+        """What the caller's code states about the argument ``expr``
+        (``meta["arguments"]``, :mod:`hypergumbo_core.arguments`): one of
+        ``type``, ``shape`` or ``origin``, or ``None`` for nothing."""
+        value, not_null = _kt_unwrapped(expr, source)
+        kind = value.type
+        if kind in ("annotated_lambda", "lambda_literal", "anonymous_function",
+                    "callable_reference"):
+            return {"shape": LAMBDA}
+        if kind == "navigation_expression" and any(c.type == "::" for c in value.children):
+            # ``Foo::bar``, ``this::m``; ``Foo::class`` is a class, no function.
+            last = [c for c in value.children if c.is_named][-1]
+            return None if node_text(last, source) == "class" else {"shape": LAMBDA}
+        text = node_text(value, source)
+        if kind == "identifier" and text == "null":
+            return {"shape": NULL}
+        written = _kt_literal_type(value, source)
+        if kind == "identifier" and written is None:
+            if _cast_at(text, value):
+                return None
+            written = var_written.get(text)
+            if written is None:
+                origin = var_origins.get(text)
+                return {"origin": origin} if origin and origin["kind"] == CALL else None
+        elif kind == "this_expression":
+            written = _kt_this_type(value, source)
+        elif kind == "as_expression":
+            written = node_text([c for c in value.children if c.is_named][-1], source)
+            if any(c.type == "as?" for c in value.children) and not written.endswith("?"):
+                written += "?"
+        elif kind == "call_expression":
+            written = _construction_type(value)
+            if written is None:
+                origin = _produced_origin(value, DEPTH_CAP)
+                return {"origin": origin} if origin is not None else None
+        if not written:
+            return None
+        if not_null and written.endswith("?"):
+            written = written[:-1].rstrip()
+        return {"type": written}
+
+    def _stated_arguments(call: "tree_sitter.Node") -> list[dict[str, Any]] | None:
+        """``meta["arguments"]`` of the stub of ``call``: one entry per
+        argument it writes, a trailing lambda last (:func:`_kt_arguments`,
+        which ``argument_count`` counts); ``None`` for a spread."""
+        written = _kt_arguments(call)
+        if written is None:
+            return None
+        for argument in written:
+            for inner in iter_tree(argument.value):
+                if inner.type in _KT_CAST_NODES:
+                    _note_cast(inner)
+        stated: list[dict[str, Any]] = []
+        for argument in written:
+            value = _argument_value(argument.value) or {}
+            stated.append(argument_entry(
+                label=node_text(argument.label, source) if argument.label is not None else None,
+                type_=value.get("type"), shape=value.get("shape"), origin=value.get("origin"),
+            ))
+        return stated
 
     def _property_origin(name: str) -> dict[str, Any] | None:
         """``this.name``: the origin of the property ``name``, unless a local
@@ -3003,7 +3383,7 @@ def _extract_edges_from_file(
                 "kotlin", current_function.id, facts.name, line, PASS_ID,
                 run.execution_id, module_hint=PRINT_STREAM_TYPE,
                 receiver_type_hint=PRINT_STREAM_TYPE, call_construct="method",
-                argument_count=current_arguments,
+                argument_count=current_arguments, arguments=current_argument_list,
             )
             stdio_call.meta = {
                 **(stdio_call.meta or {}), "io_target_kind": STD_STREAM_TARGET_KIND,
@@ -3029,6 +3409,9 @@ def _extract_edges_from_file(
                     bind()
         var_types.close_scopes_before(node)
         var_origins.close_scopes_before(node)
+        var_written.close_scopes_before(node)
+        if node.type in _KT_WRITTEN_SCOPES:
+            var_written.open_scope(node)
         # Detect import statements
         if node.type == "import":
             # Get the qualified identifier being imported
@@ -3055,6 +3438,13 @@ def _extract_edges_from_file(
                 # A parameter is no call's result: an origin of the name
                 # (another class's property) does not answer for it.
                 var_origins.hide(node_text(param_name_node, source))
+                # A ``val`` / ``var`` one is a property the type's members
+                # see; a plain one is seen by no member.
+                is_property = any(c.type in ("val", "var") for c in node.children)
+                var_written[node_text(param_name_node, source)] = (
+                    (_kt_declared_type_text(node, source) or _UNSTATED) if is_property
+                    else _UNSTATED
+                )
             if param_name_node and type_node:
                 param_name = node_text(param_name_node, source)
                 type_name = node_text(type_node, source)
@@ -3076,6 +3466,10 @@ def _extract_edges_from_file(
             # (``java.io.File(p)``), still narrows it afterwards.
             var_name_node = find_child_by_type(var_decl, "identifier") if var_decl else None
             if var_decl is None or var_name_node is None:
+                destructured = find_child_by_type(node, "multi_variable_declaration")
+                if destructured is not None:
+                    pending_bindings.append((node.end_byte, [
+                        partial(_bind_written_variables, [destructured])]))
                 continue
             name = node_text(var_name_node, source)
             # Read now, with the maps as they stand before the declaration;
@@ -3100,13 +3494,19 @@ def _extract_edges_from_file(
             # declaration that writes a type the map above does not read
             # (``Conn?``) is of that type, not of its initializer.
             initializer = _kt_initializer(node)
+            by_origin = False
             if declared is None and not _ctor_type and initializer is not None:
                 if _kt_declared_type_text(var_decl, source) is not None:
                     binds.append(partial(var_origins.hide, name))
                 else:
                     binds.append(_value_binding(name, initializer))
-            if binds:
-                pending_bindings.append((node.end_byte, binds))
+                    by_origin = True
+            binds.append(_written_binding(
+                node, name,
+                _kt_declared_type_text(var_decl, source) or _written_of_value(initializer),
+                origin_may_answer=by_origin,
+            ))
+            pending_bindings.append((node.end_byte, binds))
 
         # Function declarations - extract parameter types for type inference
         elif node.type == "function_declaration":
@@ -3117,6 +3517,29 @@ def _extract_edges_from_file(
             # function like its locals (INV-zabud).
             for param_name, param_type in param_types.items():
                 _bind_type(param_name, param_type)
+            _bind_written_parameters(find_child_by_type(node, "function_value_parameters"))
+
+        # What else declares a name for a part of the file
+        # (``var_written``): a constructor's and an anonymous function's
+        # parameters, a lambda's, a loop's variable, a ``catch`` parameter,
+        # a setter's ``value``.
+        elif node.type in ("secondary_constructor", "anonymous_function"):
+            _bind_written_parameters(find_child_by_type(node, "function_value_parameters"))
+        elif node.type == "lambda_literal":
+            var_written["it"] = _UNSTATED
+            parameters = find_child_by_type(node, "lambda_parameters")
+            if parameters is not None:
+                _bind_written_variables(list(parameters.children))
+        elif node.type == "for_statement":
+            _bind_written_variables(list(node.children))
+        elif node.type in _KT_CAST_NODES:
+            _note_cast(node)
+        elif node.type in ("catch_block", "setter"):
+            caught = find_child_by_type(node, "identifier")
+            if caught is not None:
+                var_written[node_text(caught, source)] = (
+                    _kt_declared_type_text(node, source) or _UNSTATED
+                )
 
         # Detect function calls
         elif node.type == "call_expression":
@@ -3132,6 +3555,9 @@ def _extract_edges_from_file(
             current_arguments = _kt_argument_count(node)
             facts = _call_facts(node)
             if facts is not None:
+                current_argument_list = (
+                    _stated_arguments(node) if facts.own is None else None
+                )
                 _emit_call(node, facts)
 
         # Callable references: ::functionName (unqualified)
