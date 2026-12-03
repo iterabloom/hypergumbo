@@ -34,7 +34,13 @@ THE VERDICTS.
       builtin value / string / array type;
   (e) the null literal against a primitive (not when the parameter is
       written nullable); a lambda against a builtin, or against a repository
-      CLASS (not an interface).
+      CLASS (not an interface);
+  (f) two of the language's library delegate families (C# ``Action<..>``,
+      ``Func<..>``; the table's ``delegates``, a name no repository
+      declaration means) of another family or another parameter count
+      (``Action<A, B>`` against ``Action<A, B, C>`` or ``Func<A, B>``): no
+      conversion exists between two delegate types; a lambda stating its
+      parameter count (``arity``) against such a delegate of another count.
 
   In a language with user-defined implicit conversions (C# ``implicit
   operator``; the table's flag) (b), (c) and (d) answer ``UNKNOWN``.
@@ -147,6 +153,10 @@ class LanguageTypes:
     variadic_takes_array: bool = True
     #: User-defined implicit conversions exist (C# ``implicit operator``).
     implicit_operators: bool = False
+    #: The library's delegate families, by name, each with what its type
+    #: argument count adds to give its parameter count (C# ``Action<A, B>``
+    #: takes 2, ``Func<A, B>`` 1: its last argument is the result); rule (f).
+    delegates: Mapping[str, int] = field(default_factory=dict)
 
 
 def _all(*names: str) -> frozenset[str]:
@@ -246,6 +256,7 @@ TABLES: Final[dict[str, LanguageTypes]] = {
         aliases=_CSHARP_ALIASES,
         variadic_written_as_array=True,
         implicit_operators=True,
+        delegates={"Action": 0, "Func": -1, "System.Action": 0, "System.Func": -1},
     ),
 }
 
@@ -374,6 +385,39 @@ def _judge(
     return UNKNOWN if table.implicit_operators else MISMATCH
 
 
+def _type_argument_count(written: str) -> int:
+    """How many type arguments ``written`` gives its head, at the top level
+    (``Func<A, Dictionary<B, C>>`` 2; ``Action`` 0)."""
+    inner = written.split("<", 1)[1].rsplit(">", 1)[0] if "<" in written else ""
+    if not inner.strip():
+        return 0
+    depth, count = 0, 1
+    for ch in inner:
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            count += 1
+    return count
+
+
+def _delegate(classified: _Type, written: str, table: Optional[LanguageTypes]) -> Optional[
+    tuple[str, int],
+]:
+    """A library delegate family of the table and the parameter count it
+    takes (rule (f)), for a type no repository declaration means; ``None``
+    for any other type."""
+    if table is None or classified.kind != _UNKNOWN:
+        return None
+    text = _without_nullable(written)[0]
+    head = _head(text)
+    if head not in table.delegates:
+        return None
+    family = head.rsplit(".", 1)[-1]
+    return family, _type_argument_count(text) + table.delegates[head]
+
+
 def fits(
     argument: Mapping[str, Any],
     parameter_type: Optional[str],
@@ -395,7 +439,12 @@ def fits(
         stated = argument.get(MEANT_KEY)
         kind = _classify(written, table, world.argument_type,
                          stated if isinstance(stated, Meant) else None)
-        return _judge(kind, parameter, table, world)
+        verdict = _judge(kind, parameter, table, world)
+        given, taking = _delegate(kind, written, table), _delegate(
+            parameter, parameter_type, table)
+        if verdict == UNKNOWN and given is not None and taking is not None and given != taking:
+            return MISMATCH  # (f)
+        return verdict
     if table is None:
         return UNKNOWN
     shape = argument.get("shape")
@@ -411,6 +460,10 @@ def fits(
             parameter.meant.ids,
         ):
             return MISMATCH
+        taking = _delegate(parameter, parameter_type, table)
+        arity = argument.get("arity")
+        if taking is not None and isinstance(arity, int) and arity != taking[1]:
+            return MISMATCH  # (f)
     return UNKNOWN
 
 

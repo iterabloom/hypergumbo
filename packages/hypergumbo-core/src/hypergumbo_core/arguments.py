@@ -22,6 +22,9 @@ dict holding only what the caller's own code states:
   parsed out of ``Symbol.signature`` (ADR-0058);
 * ``shape``: ``"lambda"`` (a lambda, anonymous function or method
   reference) or ``"null"`` (the null literal), when no type is stated;
+  a ``lambda`` may say how many parameters it declares (``arity``: C#
+  ``x => ..`` 1, ``(a, b) => ..`` 2, ``() => ..`` 0), which a delegate
+  type of another parameter count cannot take (``argument_fit``);
 * ``origin``: where the value came from when it is a call's result the
   analyzer did not type: a ``call`` origin of :mod:`hypergumbo_core.
   receiver_origin`, the same nested value a receiver's origin is;
@@ -62,7 +65,7 @@ SHAPES: Final[frozenset[str]] = frozenset({LAMBDA, NULL})
 
 #: The keys an entry may hold. ``type``, ``shape`` and ``origin`` exclude
 #: one another.
-_ENTRY_KEYS: Final[frozenset[str]] = frozenset({"label", "type", "shape", "origin"})
+_ENTRY_KEYS: Final[frozenset[str]] = frozenset({"label", "type", "shape", "origin", "arity"})
 _EXCLUSIVE: Final[tuple[str, ...]] = ("type", "shape", "origin")
 
 
@@ -72,11 +75,13 @@ def argument_entry(
     type_: str | None = None,
     shape: str | None = None,
     origin: Mapping[str, Any] | None = None,
+    arity: int | None = None,
 ) -> dict[str, Any]:
     """One entry of ``meta["arguments"]``. Raises ``ValueError`` for what
     :func:`well_formed` would not read back (two of ``type_``, ``shape``,
     ``origin``; an empty label or type; an undeclared shape; an origin that
-    is not a ``call`` origin)."""
+    is not a ``call`` origin; an ``arity`` that is no count, or not on a
+    lambda)."""
     entry: dict[str, Any] = {}
     if label is not None:
         entry["label"] = label
@@ -84,6 +89,8 @@ def argument_entry(
         entry["type"] = type_
     if shape is not None:
         entry["shape"] = shape
+    if arity is not None:
+        entry["arity"] = arity
     if origin is not None:
         entry["origin"] = copy.deepcopy(dict(origin))
     if not _entry_well_formed(entry):
@@ -112,6 +119,11 @@ def _entry_well_formed(entry: object) -> bool:
         if key in entry and (not isinstance(entry[key], str) or not entry[key]):
             return False
     if "shape" in entry and entry["shape"] not in SHAPES:
+        return False
+    if "arity" in entry and not (
+        entry.get("shape") == LAMBDA and isinstance(entry["arity"], int)
+        and not isinstance(entry["arity"], bool) and entry["arity"] >= 0
+    ):
         return False
     origin = entry.get("origin")
     return origin is None or (
