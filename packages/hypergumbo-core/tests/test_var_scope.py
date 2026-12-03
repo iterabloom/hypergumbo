@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hypergumbo_core.analyze.var_scope import ScopedVarTypes
+from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
 
 
 @dataclass
@@ -123,3 +123,46 @@ def test_two_scopes_with_one_span_keep_the_inner_bindings() -> None:
     types.open_scope(FIRST)
     types["x"] = "T"
     assert types.at(INSIDE_FIRST) == {"x": "T"}
+
+
+def test_a_hidden_binding_comes_back_when_the_scope_closes() -> None:
+    """A field ``db`` typed ``Conn``; a function binds a local ``db`` that a
+    second map answers for, and hides the field's type from this one."""
+    types = ScopedVarTypes()
+    types["db"] = "Conn"
+    types.open_scope(FIRST)
+    types.hide("db")
+    assert "db" not in types
+    types.hide("db")  # nothing bound: nothing to hide, and nothing recorded twice
+    types.hide("never_bound")
+    types.close_scopes_before(SECOND)
+    assert types["db"] == "Conn" and "never_bound" not in types
+
+
+def test_a_binding_made_and_hidden_in_one_scope_is_gone_after_it() -> None:
+    types = ScopedVarTypes()
+    types.open_scope(FIRST)
+    types["x"] = "Other"
+    types.hide("x")
+    assert "x" not in types
+    types.close_scopes_before(SECOND)
+    assert "x" not in types
+
+
+def test_hiding_outside_every_scope_unbinds_for_good() -> None:
+    types = ScopedVarTypes()
+    types["x"] = "Other"
+    types.hide("x")
+    types.open_scope(FIRST)
+    types.close_scopes_before(SECOND)
+    assert "x" not in types
+
+
+def test_the_same_scoping_for_any_value() -> None:
+    """A second map, of where an untyped local came from."""
+    origins: ScopedBindings[dict[str, object]] = ScopedBindings()
+    origins.open_scope(FIRST)
+    origins["call"] = {"kind": "call", "callee": "newCall"}
+    assert origins["call"]["callee"] == "newCall"
+    origins.close_scopes_before(SECOND)
+    assert "call" not in origins

@@ -51,10 +51,18 @@ functions nothing is shared.
 :meth:`ScopedVarTypes.bound_here` says whether THIS scope has bound the name,
 so a function's own ``let db`` is not blocked by an outer ``db``.
 
-WHAT THIS DOES NOT DO. A local the analyzer cannot type does not HIDE an outer
-binding of the same name (a field ``db`` still types ``var db = lib.make()``'s
-receiver): nothing is written for an untyped local, so there is nothing to
-close. A function scope is not opaque (Ruby's ``def`` and Rust's nested ``fn``
+OTHER FACTS ABOUT A NAME. :class:`ScopedBindings` is the same map for any
+value: an analyzer that records where an untyped local CAME FROM
+(``receiver_origin``) keeps a second one, scoped by the same three calls. Two
+maps over one set of names must not both answer for a name, so the one that
+binds a local tells the other to :meth:`ScopedBindings.hide` it: the hidden
+binding comes back when the scope closes, as a replaced one does.
+
+WHAT THIS DOES NOT DO. A local the analyzer says NOTHING about does not hide an
+outer binding of the same name (a field ``db`` still types
+``var db = lib.make()``'s receiver, unless the analyzer hides it as above):
+nothing is written for it, so there is nothing to close. A function scope is
+not opaque (Ruby's ``def`` and Rust's nested ``fn``
 see no outer locals; here they do). Fields are per file, not per class.
 
 DO NOT WRITE WITH ``setdefault`` OR ``update``. CPython's ``dict`` does not
@@ -63,7 +71,9 @@ route them through ``__setitem__``, so a binding made with either never closes.
 """
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Generic, Protocol, TypeVar
+
+V = TypeVar("V")
 
 
 class _Spanned(Protocol):
@@ -79,8 +89,8 @@ class _Spanned(Protocol):
     def parent(self) -> "_Spanned | None": ...
 
 
-class ScopedVarTypes(dict[str, str]):
-    """``var_name -> type_name``, each binding closing with its function.
+class ScopedBindings(dict[str, V], Generic[V]):
+    """``var_name -> value``, each binding closing with its function.
 
     See the module docstring for the rule and for how an analyzer uses it.
     """
@@ -90,10 +100,10 @@ class ScopedVarTypes(dict[str, str]):
         #: Open scopes, innermost last: ``(start, end, shadow)`` where
         #: ``shadow`` maps each name bound in the scope to what it replaced
         #: (``None`` = the name was unbound).
-        self._open: list[tuple[int, int, dict[str, str | None]]] = []
+        self._open: list[tuple[int, int, dict[str, V | None]]] = []
         self._remember = remember
         #: ``remember=True``: a closed scope's span -> what was visible in it.
-        self._closed: dict[tuple[int, int], dict[str, str]] = {}
+        self._closed: dict[tuple[int, int], dict[str, V]] = {}
 
     def open_scope(self, node: _Spanned) -> None:
         """Start the scope of the function ``node``."""
@@ -114,19 +124,31 @@ class ScopedVarTypes(dict[str, str]):
                 else:
                     super().__setitem__(name, replaced)
 
-    def __setitem__(self, name: str, type_name: str) -> None:
+    def __setitem__(self, name: str, value: V) -> None:
+        self._remember_replaced(name)
+        super().__setitem__(name, value)
+
+    def _remember_replaced(self, name: str) -> None:
         if self._open:
             shadow = self._open[-1][2]
             if name not in shadow:
                 shadow[name] = self.get(name)
-        super().__setitem__(name, type_name)
 
-    def bind_outer(self, name: str, type_name: str) -> None:
+    def hide(self, name: str) -> None:
+        """Unbind ``name`` for the rest of the innermost open scope: what it
+        was bound to comes back when that scope closes. For a local that
+        another map of the same names now answers for. Outside every scope
+        the name is unbound for good."""
+        if name in self:
+            self._remember_replaced(name)
+            super().pop(name)
+
+    def bind_outer(self, name: str, value: V) -> None:
         """Bind ``name`` past the open scopes: no shadow is recorded, so the
         binding outlives them. If an open scope had already bound ``name``
         itself, closing that scope restores what it replaced, and this
         binding goes with it."""
-        super().__setitem__(name, type_name)
+        super().__setitem__(name, value)
 
     def bound_here(self, name: str) -> bool:
         """Whether the innermost open scope (else the file) has bound ``name``."""
@@ -137,7 +159,7 @@ class ScopedVarTypes(dict[str, str]):
         """The end byte of the innermost open scope: its identity while open."""
         return self._open[-1][1] if self._open else None
 
-    def at(self, node: _Spanned) -> dict[str, str]:
+    def at(self, node: _Spanned) -> dict[str, V]:
         """After the walk: the bindings ``node`` sees (``remember=True``).
 
         The innermost remembered scope whose span holds ``node``, else the
@@ -151,3 +173,8 @@ class ScopedVarTypes(dict[str, str]):
                 return seen
             current = current.parent
         return self
+
+
+class ScopedVarTypes(ScopedBindings[str]):
+    """``var_name -> type_name``: the map the analyzers pass around as their
+    ``var_types`` (a ``dict[str, str]`` to every reader)."""
