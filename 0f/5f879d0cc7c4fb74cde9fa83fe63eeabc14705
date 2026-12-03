@@ -1,0 +1,17 @@
+Original commit body from 32783bea69b9c1553144171caf45ca7ae98cfb9e:
+
+When a name lookup finds several declarations and refuses to pick one, the unresolved call edge now says which declarations it was among: `meta["candidates"]` (ids, sorted, at most eight) and `meta["candidates_cut"]` (how many a longer list left off). The fact records a refusal that happened; a stub without the key is not a claim that nothing declares the name, and no edge is added.
+
+Writers: `make_unresolved_edge(candidates=...)` at the refused-tie exits of eight analyzers (Julia, Elm, Common Lisp, F#, LLVM IR, Zig, SQL, Rust macro-argument calls); `LinkerResult.refused`, stamped by the registry, from the inherited-calls linker (a named declaration visible more than one way) and the single-holder linker (several types hold the name).
+
+SCHEMA_VERSION 0.24.2 -> 0.24.3 (an addition; covers `candidates`, `candidates_cut`, `consumed_by`).
+
+Also records the receiver facts concept audit (docs/audits/0031), owner-approved.
+
+Not in this change: the Luau tie site, refusals of the other linker sites, folding C++ `overload_candidates` into the one key. C# gains no list: no lookup runs for a C# stub.
+
+Measured, dev against this branch on the same trees: nodes, edges and every other meta key identical on nest, knex, okhttp, ripgrep. Unresolved call edges gaining a list: knex 7,096 of 21,350; okhttp 4,156 of 35,746; ripgrep 1,120 of 5,487; nest 688 of 14,109; postal 0. Map size: knex +5.8%, okhttp +3.2%.
+
+Tests: 47,418 passed locally on the affected set; changed source files at 100% coverage. Test-only reachability and self-tree validation clean on our own map (methods not judged: no typed pass in that run).
+
+Addresses INV-jutog.
