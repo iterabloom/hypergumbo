@@ -15,7 +15,7 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **409** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 149 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **410** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 150 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
 - **71972** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16608, of which 9524 are functions, methods or classes
 - **291556** edges, test code included, by type:
   - calls: 163417
@@ -624,6 +624,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.analyzer_identity`**: Compute a hash representing the analyzer's identity (WI-panih).
 - **`hypergumbo_core.anchor_execution`**: When anchored code runs: the one contract reachability consumers sh...
 - **`hypergumbo_core.arbitration`**: The arbitration policy: precedence among a language's producers (AD...
+- **`hypergumbo_core.argument_fit`**: Does an argument fit a parameter? The judgment the overload choice ...
 - **`hypergumbo_core.arguments`**: What a call's own code states about each argument: ``meta["argument...
 - **`hypergumbo_core.audit_findings`**: Parser and validator for the audit-findings document format.
 - **`hypergumbo_core.axis_drift`**: Field-agnostic AST drift detector for axis-bearing canonical regist...

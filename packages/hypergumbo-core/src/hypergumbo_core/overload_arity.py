@@ -46,6 +46,18 @@ whose bounds admit the argument count decides:
 An unknown argument count (a spread, a splice, a macro) admits everything, so
 the choice degrades to the pre-arity behaviour rather than inventing a fact.
 
+THE STEP AFTER THE COUNT (:func:`best_by_arguments`). :func:`best_by_arity`
+leaves the overloads that take the count with the least help; several there
+differ by their parameter TYPES. Where the call states its arguments
+(``meta["arguments"]``, :mod:`hypergumbo_core.arguments`), each candidate
+is judged argument by argument (:mod:`hypergumbo_core.argument_fit`): one
+with a definite mismatch is dropped; of several left, the one EXACT for
+every argument is the most specific; anything else is a tie, which a
+caller in a language that judges (``argument_fit.judges``) leaves
+unresolved with its candidates (ADR-0064 ruling 4). What each type means
+reaches the judge from the caller as callables, so this module imports no
+linker.
+
 THE SAME FACT IS AN IDENTITY INPUT (:func:`declared_arity`,
 :func:`declared_arity_stable_id`; WI-tusad). ADR-0035's producer formula hashes
 a callable's parameter count and flags beside its name and scope.
@@ -148,12 +160,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
 
 from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
+from .argument_fit import EXACT, MISMATCH
 from .paths import normalize_path
 
 if TYPE_CHECKING:
@@ -334,6 +347,63 @@ def best_by_arity(
             tiers[0 if bounds.maximum == arg_count else 1].append(cand)
     best = next((tier for tier in tiers if tier), [])
     return [c for c in best if c.id != caller_id] or best
+
+
+#: The verdicts for one candidate: one per argument, as
+#: ``argument_fit.verdicts`` answers them.
+Judge = Callable[[Sequence[Mapping[str, Any]], "Symbol"], Sequence[str]]
+
+
+def best_by_arguments(
+    candidates: Sequence["Symbol"],
+    arguments: Optional[Sequence[Mapping[str, Any]]],
+    judge: Judge,
+    *,
+    typed_origins: Optional[Callable[[Mapping[str, Any]], Optional[dict[str, Any]]]] = None,
+) -> list["Symbol"]:
+    """The step after :func:`best_by_arity`: of its candidates, the ones the
+    call's stated arguments (``meta["arguments"]``,
+    :mod:`hypergumbo_core.arguments`) leave. One is the callee; two or more
+    are a TIE, which the caller leaves unresolved where its language judges
+    (``argument_fit.judges``; ADR-0064 ruling 4).
+
+    1. Drop every candidate for which some argument is a ``MISMATCH``.
+    2. One left: it.
+    3. Several left: the one, if exactly one, that is ``EXACT`` for EVERY
+       argument (so every argument stated a type); the others need a
+       conversion or are not known to fit, and it is the most specific.
+    4. Otherwise the ones left, in the order given: a tie.
+
+    Step 1 dropping every candidate means a fact is wrong somewhere: all
+    are kept, a tie. ``arguments`` ``None`` (nothing stated, or sites that
+    stated different lists) or fewer than two candidates: unchanged.
+
+    ``typed_origins``: for an argument stated by where it came from
+    (``origin``), the entry to judge instead, as the pass types a receiver's
+    origin; ``None`` when it types nothing. Asked only when the stated
+    types leave a tie: it resolves a call per argument, so it is LAZY.
+    """
+    if arguments is None or len(candidates) < 2:
+        return list(candidates)
+    left = _decided_by(candidates, arguments, judge)
+    if len(left) > 1 and typed_origins is not None and any("origin" in a for a in arguments):
+        typed = [
+            (typed_origins(a["origin"]) or a) if "origin" in a else a for a in arguments
+        ]
+        left = _decided_by(candidates, typed, judge)
+    return left
+
+
+def _decided_by(
+    candidates: Sequence["Symbol"], arguments: Sequence[Mapping[str, Any]], judge: Judge,
+) -> list["Symbol"]:
+    """Steps 1 to 4 of :func:`best_by_arguments` over one argument list."""
+    judged = [(c, list(judge(arguments, c))) for c in candidates]
+    left = [(c, v) for c, v in judged if MISMATCH not in v] or judged
+    if len(left) == 1:
+        return [left[0][0]]
+    exact = [c for c, v in left if arguments and all(verdict == EXACT for verdict in v)]
+    return exact if len(exact) == 1 else [c for c, _ in left]
 
 
 @dataclass(frozen=True)
