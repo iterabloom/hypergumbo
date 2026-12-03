@@ -93,6 +93,22 @@ def test_partial_halves_in_two_files_stay_two_and_overloads_stay_apart(tmp_path:
     assert len(overloads) == 2 and len({o.stable_id for o in overloads}) == 2
 
 
+def test_partial_types_of_two_arities_in_one_file_stay_two(tmp_path: Path) -> None:
+    """``partial class Policy`` and ``partial class Policy<TResult>`` share a
+    name and a stable id and are two types (Polly's ``Policy.HandleSyntax.cs``):
+    each keeps its symbol and its members, which a pass files by position."""
+    result = _analyze(tmp_path, {"a.cs": (
+        "partial class Policy { static void Handle<T>() { } }\n"
+        "partial class Policy<TResult> { static void Handle<T>() { } }\n"
+        "partial class Policy { }\n"
+    )})
+    classes = sorted((c.span.start_line, c.meta["type_arity"])
+                     for c in _named(result, "Policy", "class"))
+    # Control: the third declaration is a half of the first, and merged.
+    assert classes == [(1, 0), (2, 1)]
+    assert sorted(m.span.start_line for m in _named(result, "Policy.Handle", "method")) == [1, 2]
+
+
 def test_a_non_partial_twin_is_not_merged(tmp_path: Path) -> None:
     """Two same-named classes without ``partial`` (a compile error, or two
     ``#if`` alternatives) are not one declaration: both are kept."""
