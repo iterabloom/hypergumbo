@@ -437,6 +437,57 @@ def test_a_static_field_a_project_type_declares(tmp_path: Path) -> None:
     assert [_types(e.meta["arguments"]) for e in shadowed if e.meta["callee_name"] == "g"] == [[None]]
 
 
+_PROTOCOL = (
+    "package lib;\n"
+    "public final class Protocol {\n"
+    "    public static byte[] toBytes(int v) { return null; }\n"
+    "    public static byte[] toBytes(long v) { return null; }\n"
+    "    public static String name(int v) { return null; }\n"
+    "    public static int name(long v) { return 0; }\n"
+    "    public static Proto make() { return null; }\n"
+    "}\n"
+)
+
+
+def test_a_statically_imported_method_whose_overloads_all_return_one_builtin(tmp_path: Path) -> None:
+    """``import static lib.Protocol.toBytes;`` then ``toBytes(1)``: every
+    overload the type declares of the name returns ``byte[]``, so the call
+    is that whatever overload it means. Overloads that return different
+    types, a return type of a project type (written from the declaring
+    file's place), a library's method, and a method of the enclosing type
+    of the name (which shadows the import) state no type."""
+    edges = _stubs(tmp_path, {"lib/Protocol.java": _PROTOCOL, "app/A.java": (
+        "package app;\n"
+        "import static lib.Protocol.toBytes;\n"
+        "import static lib.Protocol.name;\n"
+        "import static lib.Protocol.make;\n"
+        "import static java.util.Objects.toString;\n"
+        "class A {\n"
+        "    void f() { g(toBytes(1), name(1), make(), toString(1)); }\n"
+        "    static class B { void h() { g(toBytes(1)); } void toBytes(String a, String b) {} }\n"
+        "}\n"
+    )}, "A.f")
+    (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["byte[]", "origin", "origin", "origin"]
+    result = analyze_java(tmp_path)
+    src = next(s.id for s in result.symbols if s.name == "A.B.h")
+    (shadowed,) = [
+        e for e in result.edges
+        if e.src == src and (e.meta or {}).get("callee_name") == "g"
+    ]
+    assert _types(shadowed.meta["arguments"]) == ["origin"]
+    namesakes = _stubs(tmp_path / "namesakes", {
+        "one/lib/Protocol.java": _PROTOCOL,
+        "two/lib/Protocol.java": _PROTOCOL.replace("byte[] toBytes(long", "String toBytes(long"),
+        "app/A.java": (
+            "package app;\nimport static lib.Protocol.toBytes;\n"
+            "class A { void f() { g(toBytes(1)); } }\n"
+        ),
+    }, "A.f")
+    (g,) = [e for e in namesakes if e.meta["callee_name"] == "g"]
+    assert _types(g.meta["arguments"]) == ["origin"]
+
+
 def test_a_construction_stub_states_its_arguments(tmp_path: Path) -> None:
     (args,) = _arguments(tmp_path, 'new Box(s, 1, null);', callee="Box")
     assert _types(args) == ["String", "int", "null"]
