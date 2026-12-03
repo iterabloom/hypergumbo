@@ -1173,9 +1173,16 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``qualified_name`` and are different types; with this key "
                 "the inherited-calls linker tells them apart and still "
                 "treats the several declarations of one partial type as one "
-                "(ADR-0064). Written as 0, never omitted, by a producer that "
-                "writes it at all: an absent key means the producer does not "
-                "say, and the declarations are then told apart by name only."),
+                "(ADR-0064). Also on a method or local function Symbol "
+                "(csharp): how many type parameters the METHOD itself "
+                "declares, not its owner's; overloads that differ only in "
+                "it (``Handle()`` / ``Handle<TException>()``) are told apart "
+                "by the type arguments a call writes "
+                "(``type_argument_count``, ``overload_arity."
+                "by_type_arguments``; WI-tosut). Written as 0, never "
+                "omitted, by a producer that writes it at all: an absent key "
+                "means the producer does not say, and the declarations are "
+                "then told apart by name only."),
     MetaKeySpec("base_class_imports", AXIS_SYMBOL_META,
                 "Class Symbols (php, groovy, scala, csharp alias usings): for "
                 "each BARE base in ``base_classes`` bound by a single-type "
@@ -1592,6 +1599,26 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "arguments= argument, which refuses a list "
                     "arguments.well_formed does not read or whose length is "
                     "not argument_count."
+                )),
+    MetaKeySpec("type_argument_count", AXIS_EDGE_META,
+                "On an unresolved call edge: how many explicit type "
+                "arguments the call writes (C# ``Policy.Handle<TException>()`` "
+                "writes 1, ``Execute(() => 1)`` 0). Of overloads that take "
+                "the argument count equally well, a call that writes n keeps "
+                "only those whose ``type_arity`` is n (C# has no partial "
+                "type-argument list); one that writes none drops nothing, "
+                "its type arguments being inferred "
+                "(``overload_arity.by_type_arguments``; WI-tosut). A stub "
+                "that does not state it, or a symbol with no "
+                "``type_arity``, is left alone. PER CALL SITE: sites of one "
+                "stub that wrote different counts leave "
+                "``type_argument_count_values`` and no key.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: analyze.base.make_unresolved_edge, from its "
+                    "type_argument_count= argument."
                 )),
     MetaKeySpec("receiver_builtin_value", AXIS_EDGE_META,
                 "On an unresolved method-call edge whose receiver has no "

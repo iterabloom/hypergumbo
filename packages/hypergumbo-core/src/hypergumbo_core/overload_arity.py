@@ -349,6 +349,43 @@ def best_by_arity(
     return [c for c in best if c.id != caller_id] or best
 
 
+def written_type_arguments(meta: Optional[Mapping[str, Any]]) -> Optional[int]:
+    """How many explicit type arguments a stub's call writes
+    (``meta["type_argument_count"]``), or ``None`` when it does not say (no
+    key, or sites of one stub that wrote different counts)."""
+    written = (meta or {}).get("type_argument_count")
+    return written if isinstance(written, int) and not isinstance(written, bool) else None
+
+
+def by_type_arguments(
+    candidates: Sequence["Symbol"], written: Optional[int],
+) -> list["Symbol"]:
+    """Of overloads the argument count leaves (:func:`best_by_arity`), the
+    ones a call writing ``written`` explicit type arguments can call
+    (WI-tosut part b): those whose ``meta["type_arity"]``, the type
+    parameters the method itself declares, is ``written``.
+
+    Overloads that differ only in their generic arity (C# ``Handle()`` and
+    ``Handle<TException>()``; ``Execute(Action)`` and
+    ``Execute<TResult>(Func<TResult>)``) take the arguments alike, and no
+    argument type tells them apart; the written type arguments do, and
+    definitely: C# has no partial type-argument list. A call that writes
+    none (``written`` 0) drops nothing, its type arguments being inferred;
+    ``written`` ``None`` (the stub does not say) drops nothing. A candidate
+    that does not say how many it declares is kept (absent is not zero).
+    When no candidate declares ``written`` the facts disagree somewhere (the
+    method meant is an ancestor's or an extension): every one is kept, as
+    ``best_by_arguments`` keeps all on a mismatch of every one."""
+    if not written:
+        return list(candidates)
+    kept = [
+        c for c in candidates
+        if not isinstance((c.meta or {}).get("type_arity"), int)
+        or (c.meta or {})["type_arity"] == written
+    ]
+    return kept or list(candidates)
+
+
 #: The verdicts for one candidate: one per argument, as
 #: ``argument_fit.verdicts`` answers them.
 Judge = Callable[[Sequence[Mapping[str, Any]], "Symbol"], Sequence[str]]

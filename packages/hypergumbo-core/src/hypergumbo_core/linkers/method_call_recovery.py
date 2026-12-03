@@ -133,7 +133,9 @@ from .. import resolved_by
 from ..member_names import member_short_name
 from ..argument_fit import judges
 from ..arguments import stated as stated_arguments
-from ..overload_arity import best_by_arguments, best_by_arity
+from ..overload_arity import (
+    best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
+)
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import call_language, without_type_arguments
 from ..ir import (
@@ -492,10 +494,12 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     argument_types: ArgumentTypes | None = None
 
     def by_arguments(ucall: Edge, overloads: list[Symbol]) -> list[Symbol]:
-        """The overloads the stub's stated arguments leave
-        (``overload_arity.best_by_arguments``); all of them when it states
-        none or the caller is not a symbol of the run."""
+        """The overloads the type arguments the stub's call writes
+        (``overload_arity.by_type_arguments``) and its stated arguments
+        (``overload_arity.best_by_arguments``) leave; all of them when it
+        states neither or the caller is not a symbol of the run."""
         nonlocal argument_types
+        overloads = by_type_arguments(overloads, written_type_arguments(ucall.meta))
         arguments = stated_arguments(ucall.meta)
         caller = sym_by_id.get(ucall.src)
         if arguments is None or caller is None or len(overloads) < 2:

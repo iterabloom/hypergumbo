@@ -1221,6 +1221,7 @@ def make_unresolved_edge(
     candidates: Optional[Iterable[str]] = None,
     receiver_origin: Optional[Mapping[str, Any]] = None,
     arguments: Optional[Sequence[Mapping[str, Any]]] = None,
+    type_argument_count: Optional[int] = None,
 ) -> Edge:
     """Create an unresolved-external call edge for a callee not in the project.
 
@@ -1321,6 +1322,11 @@ def make_unresolved_edge(
             ``"arguments"``, a copy. Given only with ``argument_count``,
             and as many entries as that count: a list of another length,
             or one the module does not read, raises ``ValueError``.
+        type_argument_count: How many explicit type arguments the call
+            writes (C# ``Handle<TException>()`` 1, ``Handle()`` 0). Lands on
+            ``Edge.meta`` under ``"type_argument_count"``; the shared
+            resolution keeps the overloads that declare that many type
+            parameters (``overload_arity.by_type_arguments``).
     """
     # Both slots through the factory (ADR-0036 Ruling 1): the name slot folds
     # ':' to '.', so a selector, a Rust/C++ path or a PowerShell argument such
@@ -1397,6 +1403,8 @@ def make_unresolved_edge(
                 "argument_entry per argument the call writes, the count known"
             )
         hint_meta["arguments"] = copy.deepcopy(written)
+    if type_argument_count is not None:
+        hint_meta["type_argument_count"] = type_argument_count
     return Edge.create(
         src=src_id,
         dst=dst_id,

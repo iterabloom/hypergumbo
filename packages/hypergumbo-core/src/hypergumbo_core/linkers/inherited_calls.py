@@ -290,7 +290,8 @@ from ..ir import (
 )
 from ..member_names import member_owner
 from ..overload_arity import (
-    PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, narrow_by_arity,
+    PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, by_type_arguments,
+    narrow_by_arity, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1398,14 +1399,19 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     argument_types: ArgumentTypes | None = None
 
     def narrowing(edge: Edge, caller: Symbol) -> Callable[[list[Symbol]], list[Symbol]] | None:
-        """The step after the count for this stub's call
-        (``overload_arity.best_by_arguments``), or ``None`` when the stub
-        states no arguments. An argument stated by its origin is typed as a
-        receiver's origin is, and only when the stated types leave a tie."""
+        """The step after the count for this stub's call: the overloads of
+        the type arguments it writes (``overload_arity.by_type_arguments``),
+        then of its arguments (``overload_arity.best_by_arguments``); or
+        ``None`` when the stub states neither. An argument stated by its
+        origin is typed as a receiver's origin is, and only when the stated
+        types leave a tie."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
+        written = written_type_arguments(edge.meta)
         if arguments is None:
-            return None
+            if not written:
+                return None
+            return lambda candidates: by_type_arguments(candidates, written)
         if argument_types is None:
             argument_types = ArgumentTypes(
                 class_symbols, types_by_last_name, inheritance_index, ctx.import_scopes,
@@ -1417,7 +1423,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             return argument_typed(dict(origin), caller, edge.line, types)
 
         return lambda candidates: best_by_arguments(
-            candidates, arguments, judge, typed_origins=typed,
+            by_type_arguments(candidates, written), arguments, judge, typed_origins=typed,
         )
 
     def named_declaration(
