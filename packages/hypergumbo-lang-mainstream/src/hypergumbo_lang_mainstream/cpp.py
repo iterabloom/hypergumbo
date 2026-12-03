@@ -60,9 +60,9 @@ This analyzer uses tree-sitter to parse C++ files and extract:
 - Object instantiation (new expressions, ``std::make_unique<T>`` /
   ``make_shared<T>``, stack construction, and compound literals). Each is
   an ``instantiates`` stub naming the type as written, with its argument
-  count; the linkers bind it to the class (ADR-0064), and a walk reaches
-  every constructor of the class (``construction``): which one the count
-  selects is not chosen (WI-bajik)
+  count; the linkers bind it to the class (ADR-0064) and draw a second edge to the one declared
+  constructor that takes the count. A count of one chooses none (it may be a copy); then, or when
+  several take the count, a walk reaches every constructor of the class (``construction``)
 - Constructions a constructor makes before its body (WI-rosog): each direct
   base and each data member that is an object (no pointer, reference or
   array declarator, not ``static``), with the arguments the initializer list
@@ -217,8 +217,8 @@ Call-edge details:
   (``_prefer_non_template``); the record stays ambiguous, because argument
   types are not read and a ``Manager*`` argument makes only the template
   viable. A ``new`` is an ``instantiates`` stub with its argument count
-  (``new T`` and ``new T[n]`` pass none, ``new T{a, b}`` two); no
-  constructor is chosen for it, and the construction reaches all of them.
+  (``new T`` and ``new T[n]`` pass none, ``new T{a, b}`` two), chosen
+  among the constructors as any construction is.
   A call on an explicit receiver other than ``this`` is not
   re-chosen: with no receiver type the overload set is a guess, and in the
   pimpl idiom its arity match is the caller itself.

@@ -280,7 +280,9 @@ def test_a_struct_named_by_its_constructor_call_stays_the_struct(
     """sherpa-onnx's ``EndpointRule(true, 1.2, 0)`` from another file: the name
     gives the struct, and overload choice is not a licence to swap it for a
     same-named constructor. A construction written as a call is reported as
-    one (an ``instantiates`` stub) and the shared linkers bind the struct."""
+    one (an ``instantiates`` stub); the shared linkers bind the struct, and
+    beside it the one constructor that takes three arguments. No ``calls``
+    edge is drawn."""
     (tmp_path / "rule.hpp").write_text("""\
 struct Rule {
   Rule() = default;
@@ -293,7 +295,9 @@ void make() {
   Rule(true, 1.0, 2.0);
 }
 """)
-    assert _linked_at(tmp_path, 3, "instantiates") == [("Rule", 1, "rule.hpp")]
+    assert _linked_at(tmp_path, 3, "instantiates") == [
+        ("Rule", 1, "rule.hpp"), ("Rule::Rule", 3, "rule.hpp"),
+    ]
     assert _linked_at(tmp_path, 3) == []
 
 
