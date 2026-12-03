@@ -60,11 +60,14 @@ A single post-analysis pass, language-agnostic. For each caller N:
      receiver has already refuted that, and ``audio.getSampleRate()`` in a
      method that separately instantiates ``OfflineTts`` is the measured case
      (WI-nakut). No stamp means no second opinion and nothing changes.
-  3s. Refuse when the producer stated ``meta.receiver_origin``, of either
-     kind (``hypergumbo_core.receiver_origin``): it said where the receiver
-     came from, a call's result or a value of the language, and the
-     inherited-calls linker typed it from that or left it open. A value the
-     reader does not read is no origin.
+  3s. Refuse when the producer stated a ``meta.receiver_origin`` of kind
+     ``builtin_value`` (``hypergumbo_core.receiver_origin``): the receiver is
+     a value of the language itself, an instance of no class the caller
+     constructs. An origin of kind ``call`` refuses nothing: a stub that
+     reaches this linker with one is a call the inherited-calls linker could
+     not type (a library callee, a callee that declares no return type), and
+     on okhttp the guess made for those was right about four times in five.
+     A value the reader does not read is no origin.
   3u. Refuse when the producer stamped ``meta.receiver_builtin_value``: the
      receiver is a literal or a local holding only builtin values
      (``f"{v:,}".replace(..)``, ``seen = set(); seen.add(x)``), an instance
@@ -118,7 +121,7 @@ from typing import TYPE_CHECKING
 from .. import resolved_by
 from ..member_names import member_short_name
 from ..overload_arity import best_by_arity
-from ..receiver_origin import stated as stated_origin
+from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import without_type_arguments
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, receiver_varies_by_site,
@@ -567,12 +570,13 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # class the caller constructs is the receiver of them all,
                 # and a fact missing here is missing because they differ.
                 continue
-            if stated_origin(ucall.meta) is not None:
-                # THE PRODUCER SAID WHERE THE RECEIVER CAME FROM
-                # (``receiver_origin``): a call's result or a value of the
-                # language. The inherited-calls linker typed it from that
-                # call's declared return type or left it open; a class the
-                # caller constructs is a guess the producer has refuted.
+            stated = stated_origin(ucall.meta)
+            if stated is not None and stated["kind"] == BUILTIN_VALUE:
+                # THE PRODUCER SAID THE RECEIVER IS A VALUE OF THE LANGUAGE
+                # (``receiver_origin``, a literal): an instance of no class
+                # the caller constructs. A receiver said to be a call's
+                # result is still guessed at: the inherited-calls linker has
+                # had it, and what it could not type is left as it was.
                 continue
             if _states_a_builtin_receiver(ucall):
                 # THE PRODUCER SAID THE RECEIVER IS A BUILTIN VALUE
