@@ -333,21 +333,34 @@ def test_an_own_member_call_is_stated_by_its_declared_return_type(tmp_path: Path
     assert _types(g.meta["arguments"]) == ["byte[]", "byte[]", "origin"]
 
 
-def test_a_call_the_return_type_registry_types(tmp_path: Path) -> None:
-    """A library row, and a repository method declared to return a library
-    type, as the registry writes them (qualified); a call it has no row for
-    states its origin (the control)."""
+def test_a_call_the_return_type_registry_types_states_its_origin(tmp_path: Path) -> None:
+    """The return-type registry is not read for an argument: it keeps a row
+    for a method name whose overloads return different types when the
+    others return an array or a primitive (which it skips), so
+    ``encode("x")`` would read as the ``String`` its ``encode(byte[])``
+    returns though ``encode(String)`` returns ``byte[]``. The call states
+    its origin, which the shared pass types from the overload it chooses."""
     edges = _stubs(tmp_path, {
-        "p/Util.java": "package p;\nclass Util { static String name() { return null; } }\n",
+        "p/Enc.java": (
+            "package p;\n"
+            "class Enc {\n"
+            "    static byte[] encode(String s) { return null; }\n"
+            "    static String encode(byte[] b) { return null; }\n"
+            "}\n"
+        ),
         "p/A.java": (
             "package p;\n"
             "class A {\n"
-            "    void f() { g(java.nio.file.Files.newInputStream(null), Util.name(), Util.other()); }\n"
+            "    void f() { g(Enc.encode(\"x\"), java.nio.file.Files.newInputStream(null)); }\n"
             "}\n"
         ),
     }, "A.f")
     (g,) = [e for e in edges if e.meta["callee_name"] == "g"]
-    assert _types(g.meta["arguments"]) == ["java.io.InputStream", "java.lang.String", "origin"]
+    assert g.meta["arguments"][0] == {"origin": {
+        "kind": "call", "callee": "encode", "argument_count": 1, "qualifier": "Enc",
+        "call_construct": "method",
+    }}
+    assert _types(g.meta["arguments"]) == ["origin", None]
 
 
 def test_a_string_method_and_an_array_length_are_their_fixed_types(tmp_path: Path) -> None:

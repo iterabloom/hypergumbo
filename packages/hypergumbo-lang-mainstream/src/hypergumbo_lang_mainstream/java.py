@@ -4439,9 +4439,14 @@ def _extract_edges(
         """What a call the analyzer types itself returns: a method of
         ``java.lang.String`` on a String or on the type
         (``_JAVA_STRING_METHOD_RESULTS``), the type the enclosing type's own
-        member it binds declares (``meta["return_type"]``), else the
-        return-type registry's row for the chain; ``None`` for any other
-        call (its origin says where the value came from)."""
+        member it binds declares (``meta["return_type"]``), a statically
+        imported method's (:func:`_static_import_result`); ``None`` for any
+        other call (its origin says where the value came from). The
+        return-type registry is not read: it is built for typing a RECEIVER,
+        skips array and primitive return types, and so keeps a row for a
+        name whose overloads return different types (``encode(String)``
+        returns ``byte[]``, ``encode(byte[])`` a ``String``: the row says
+        ``String`` for both)."""
         obj, name = call.child_by_field_name("object"), call.child_by_field_name("name")
         method = _node_text(name, source) if name is not None else ""
         if obj is not None and method in _JAVA_STRING_METHOD_RESULTS and _expression_type(
@@ -4457,7 +4462,7 @@ def _extract_edges(
             return _definite((facts.own_member.meta or {}).get("return_type"))
         if obj is None and static_imports and method in static_imports:
             return _static_import_result(call, method, static_imports[method])
-        return _call_return_type(call, facts.current_class)
+        return None
 
     def _static_import_result(call: "tree_sitter.Node", method: str, module: str) -> str | None:
         """A bare call of a statically imported method: the type every
