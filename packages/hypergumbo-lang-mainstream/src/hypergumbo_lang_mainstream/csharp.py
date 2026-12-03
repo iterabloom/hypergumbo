@@ -1863,8 +1863,8 @@ def _absorb_partial_half(kept: Symbol, other: Symbol) -> None:
 
 def _merge_partial_halves(analysis: FileAnalysis) -> SymbolsAt:
     """WI-lusof: the halves of ONE ``partial`` declaration in one file are
-    one symbol. Halves are symbols that write ``partial`` and share a kind
-    and a stable id (one name, signature and chain: a partial class's two
+    one symbol. Halves are symbols that write ``partial`` and share a kind,
+    a stable id and a type arity (one name, signature and chain: a partial class's two
     ``class P``, a partial method's declaration and implementation); before
     this pass the occurrence split gave each its own id. The first half in
     source order is kept, with the node id and the stable id it had (the
@@ -1876,10 +1876,15 @@ def _merge_partial_halves(analysis: FileAnalysis) -> SymbolsAt:
     symbol, so a call in a removed half's body is credited to it
     (``_extract_edges_from_file``).
     """
-    groups: dict[tuple[str, str], list[Symbol]] = {}
+    # The type arity is part of the key: ``partial class Policy`` and
+    # ``partial class Policy<TResult>`` mint one stable id (the table formula
+    # holds no arity) and are two types, never halves of one.
+    groups: dict[tuple[str, str, object], list[Symbol]] = {}
     for sym in analysis.symbols:
         if sym.stable_id is not None and "partial" in (sym.modifiers or []):
-            groups.setdefault((sym.kind, sym.stable_id), []).append(sym)
+            groups.setdefault(
+                (sym.kind, sym.stable_id, (sym.meta or {}).get("type_arity")), [],
+            ).append(sym)
     def declared_at(sym: Symbol) -> tuple[int, int, int, int]:
         """Where ``sym`` is declared, the order the occurrence split reads."""
         span = sym.span
