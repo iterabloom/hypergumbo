@@ -1175,28 +1175,42 @@ def _extract_kotlin_signature(
         The signature string, or None if extraction fails.
     """
     params: list[str] = []
-    return_type = None
-    found_params = False
-
-    # Iterate through children to find parameters and return type
     for child in node.children:
         if child.type == "function_value_parameters":
-            found_params = True
             for param in _kt_declared_parameters(child, source):
                 if param.name and param.type_text:
                     prefix = _KT_VARARG_PREFIX if param.vararg else ""
                     params.append(f"{prefix}{param.name}: {param.type_text}")
-        # Return type comes after function_value_parameters and before function_body
-        elif found_params and child.type in _KT_TYPE_SLOT_NODES:
-            return_type = node_text(child, source)
 
     params_str = ", ".join(params)
     signature = f"({params_str})"
 
-    if return_type and return_type != "Unit":
+    return_type = _kt_declared_return_type(node, source)
+    if return_type is not None:
         signature += f": {return_type}"
 
     return signature
+
+
+def _kt_declared_return_type(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The return type a function declaration writes, as the source writes it
+    (``List<Owner>``, ``Response.Builder``, ``Call?``), or ``None``.
+
+    The type node after ``function_value_parameters`` and before the body;
+    an extension's receiver type comes before the parameters and is not it.
+    ``None`` where no type is written (``fun f() = Foo()``: Kotlin infers it,
+    and this analyzer does not) and for ``Unit``, which is no type a call is
+    made on. The text is the node's: nothing is parsed back out of the
+    signature (ADR-0058), and ``Symbol.meta["return_type"]`` and the
+    signature carry the same text (ADR-0064 step 1, ruling 3)."""
+    found_params = False
+    for child in node.children:
+        if child.type == "function_value_parameters":
+            found_params = True
+        elif found_params and child.type in _KT_TYPE_SLOT_NODES:
+            written = node_text(child, source)
+            return written if written and written != "Unit" else None
+    return None
 
 
 def normalize_kotlin_signature(
@@ -1947,6 +1961,11 @@ def _extract_parsed_symbols(
                 parameters = _kt_parameters_meta(node, source, overrides="override" in modifiers)
                 if parameters is not None:
                     func_meta = {**(func_meta or {}), "parameters": parameters}
+                # The declared return type as written, for the shared pass to
+                # type a receiver that is this callee's result (ADR-0064 step 1).
+                declared_return = _kt_declared_return_type(node, source)
+                if declared_return is not None:
+                    func_meta = {**(func_meta or {}), "return_type": declared_return}
 
                 cls_ancestors = _get_kotlin_class_ancestors(node, source)
                 symbol = Symbol(
