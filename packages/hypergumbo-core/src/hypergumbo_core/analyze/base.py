@@ -203,6 +203,7 @@ from ..identity_schemes import (
 )
 from ..axis_meta_keys import write_meta_key
 from ..call_constructs import require_declared as _require_declared_construct
+from ..arguments import well_formed as _arguments_well_formed
 from ..candidates import listed as _listed_candidates
 from ..receiver_origin import well_formed as _origin_well_formed
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
@@ -1219,6 +1220,7 @@ def make_unresolved_edge(
     argument_count: Optional[int] = None,
     candidates: Optional[Iterable[str]] = None,
     receiver_origin: Optional[Mapping[str, Any]] = None,
+    arguments: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Edge:
     """Create an unresolved-external call edge for a callee not in the project.
 
@@ -1313,6 +1315,12 @@ def make_unresolved_edge(
             receiver is, and an origin beside them would be a second answer
             (audit 0031, pair 7). A value the module does not read as an
             origin raises ``ValueError``.
+        arguments: What the call's own code states about each argument it
+            writes, in order (:mod:`hypergumbo_core.arguments`: entries
+            built by ``argument_entry``). Lands on ``Edge.meta`` under
+            ``"arguments"``, a copy. Given only with ``argument_count``,
+            and as many entries as that count: a list of another length,
+            or one the module does not read, raises ``ValueError``.
     """
     # Both slots through the factory (ADR-0036 Ruling 1): the name slot folds
     # ':' to '.', so a selector, a Rust/C++ path or a PowerShell argument such
@@ -1380,6 +1388,15 @@ def make_unresolved_edge(
                 "call_origin or builtin_value_origin"
             )
         hint_meta["receiver_origin"] = copy.deepcopy(dict(receiver_origin))
+    if arguments is not None:
+        written = [dict(entry) for entry in arguments]
+        if not _arguments_well_formed(written) or len(written) != argument_count:
+            raise ValueError(
+                f"arguments={written!r} with argument_count={argument_count!r} is "
+                "not an argument list hypergumbo_core.arguments reads: one "
+                "argument_entry per argument the call writes, the count known"
+            )
+        hint_meta["arguments"] = copy.deepcopy(written)
     return Edge.create(
         src=src_id,
         dst=dst_id,
