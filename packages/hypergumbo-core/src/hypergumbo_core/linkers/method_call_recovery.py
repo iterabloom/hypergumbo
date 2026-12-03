@@ -96,7 +96,11 @@ those that take the call's argument count with the least help
 (``overload_arity.best_by_arity``) and that the arguments the stub states
 leave (``overload_arity.best_by_arguments``, judged in the world
 ``inherited_calls.ArgumentTypes`` gives, built at the first stub that
-states any).
+states any). Several still left by a stated argument count, in a language
+whose overloads are chosen by their parameters' types
+(``argument_fit.judges``), are a tie: when the
+chosen hint's class ties, no edge is drawn and the stub keeps the tied
+overloads as its candidates (``LinkerResult.refused``; ADR-0064 ruling 4).
 
 The original ``calls -> Class`` (constructor) edge stays — it's
 semantically correct. The unresolved edge stays too; it's a harmless
@@ -127,10 +131,11 @@ from typing import TYPE_CHECKING
 
 from .. import resolved_by
 from ..member_names import member_short_name
+from ..argument_fit import judges
 from ..arguments import stated as stated_arguments
 from ..overload_arity import best_by_arguments, best_by_arity
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
-from ..type_visibility import without_type_arguments
+from ..type_visibility import call_language, without_type_arguments
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, receiver_varies_by_site,
     stated_module_of,
@@ -502,6 +507,7 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         return best_by_arguments(overloads, arguments, argument_types.judge_for(caller))
 
     new_edges: list[Edge] = []
+    refused: list[tuple[str, list[str]]] = []
     for caller_id, hints in class_hints.items():
         unresolved_for_caller = unresolved.get(caller_id)
         if not unresolved_for_caller:
@@ -614,8 +620,10 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 continue
             declared = _declared_receiver_type(ucall)
             producer = _stated_receiver_producer(ucall)
-            # Find candidate (class_hint_edge, method_symbol) pairs.
+            # Find candidate (class_hint_edge, method_symbol) pairs; a hint
+            # whose overloads tie stands for them all (``tied``).
             candidates: list[tuple[Edge, Symbol]] = []
+            tied: dict[str, list[str]] = {}
             for hint in hints:
                 if declared is not None and not _hint_agrees_with_declared(
                     sym_by_id[hint.dst], declared,
@@ -643,6 +651,10 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 if not overloads:
                     continue
                 method = overloads[-1]
+                if len(overloads) > 1 and isinstance(
+                    (ucall.meta or {}).get("argument_count"), int,
+                ) and judges(call_language(ucall.dst.split(":", 1)[0])):
+                    tied[hint.id] = [m.id for m in overloads]
                 # WI-fihun: a member the repository declares as a non-callable
                 # value cannot be what this call dispatched to. Dropped from the
                 # CANDIDATE SET rather than abandoning the site, so a sibling
@@ -671,6 +683,11 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 m.id in already_resolved
                 for m in class_methods.get(chosen_hint.dst, {}).get(name, [])
             ):
+                continue
+            if chosen_hint.id in tied:
+                # The hinted class's overloads tie (ADR-0064 ruling 4): no
+                # edge, and the stub keeps them as its candidates.
+                refused.append((ucall.id, tied[chosen_hint.id]))
                 continue
             # INV-zuhub: when multiple class hints each have a method
             # matching ``name``, the line-proximity tiebreaker is a
@@ -707,4 +724,4 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
             already_resolved.add(chosen_method.id)
 
     run.duration_ms = int((time.time() - start_time) * 1000)
-    return LinkerResult(symbols=[], edges=new_edges, run=run)
+    return LinkerResult(symbols=[], edges=new_edges, run=run, refused=refused)

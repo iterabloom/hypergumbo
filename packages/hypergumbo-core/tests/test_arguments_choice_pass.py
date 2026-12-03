@@ -7,8 +7,9 @@ Sites: the inherited-calls linker's Sites 1 and 2 (the walkers' index, through
 ``_admitting``), its declared-name step, its construction's initializer, the
 recovery linker's pick, and the receiver-type dispatch linker. Every test
 drives a linker with hand-built symbols and stubs and has a control: the same
-stub with no ``arguments``, which keeps the pick the site made before (the
-last-listed overload, or the first by position in the declared-name step).
+stub with no ``arguments``, or with arguments that decide nothing: in Java
+and Kotlin a tie, left unresolved (``test_overload_tie_rule.py`` pins the
+tie rule itself).
 """
 from __future__ import annotations
 
@@ -106,11 +107,11 @@ class TestSiteTwo:
         assert _bound(_link([_set_stub(_types("String", "String"))])) == [SET_STRINGS.id]
         assert _bound(_link([_set_stub(_types("byte[]", "byte[]"))])) == [SET_BYTES.id]
 
-    def test_control_without_arguments_the_last_listed_is_kept(self) -> None:
-        assert _bound(_link([_set_stub(None)])) == [SET_BYTES.id]
+    def test_control_without_arguments_a_tie(self) -> None:
+        assert _bound(_link([_set_stub(None)])) == []
 
-    def test_control_arguments_that_decide_nothing_keep_the_last_listed(self) -> None:
-        assert _bound(_link([_set_stub(_types(None, None))])) == [SET_BYTES.id]
+    def test_control_arguments_that_decide_nothing_a_tie(self) -> None:
+        assert _bound(_link([_set_stub(_types(None, None))])) == []
 
 
 class TestSiteOne:
@@ -127,7 +128,7 @@ class TestSiteOne:
         assert _bound(_link([stub])) == [SETGET_STRINGS.id]
 
     def test_control_without_arguments(self) -> None:
-        assert _bound(_link([self._stub(None)])) == [SETGET_BYTES.id]
+        assert _bound(_link([self._stub(None)])) == []
 
 
 # Ancestors: ``Derived extends Base``; ``take(Base)`` is listed before
@@ -172,12 +173,13 @@ class TestAncestors:
     def test_control_a_base_no_edge_reached_decides_nothing(self) -> None:
         """``Derived`` also writes ``Mid``, which the repository declares and
         no edge reached: its ancestors are not known, so ``Other`` is no
-        definite mismatch and the last-listed is kept."""
+        definite mismatch, and the two tie."""
         derived = _derived("Base", "Mid")
         result = _link([_take_stub()],
                        [*WORLD, BASE, OTHER, MID, derived, TAKE_BASE, TAKE_OTHER],
                        edges=[_extends(derived, BASE)], scopes=self._scopes())
-        assert _bound(result) == [TAKE_OTHER.id]
+        assert _bound(result) == []
+        assert result.refused[0][1] == [TAKE_BASE.id, TAKE_OTHER.id]
 
 
 # Kotlin: two top-level ``check`` functions of one package, the one taking an
@@ -207,8 +209,8 @@ class TestDeclaredName:
     def test_a_lambda_is_no_int(self) -> None:
         assert self._link([{"type": "String"}, {"shape": "lambda"}]) == [CHECK_HANDLER.id]
 
-    def test_control_without_arguments_the_first_by_position(self) -> None:
-        assert self._link(None) == [CHECK_INT.id]
+    def test_control_without_arguments_a_tie(self) -> None:
+        assert self._link(None) == []
 
 
 # An argument that is a call's result: ``builder.url(server.url("/"))``. The
@@ -251,20 +253,20 @@ class TestAnArgumentStatedByItsOrigin:
         assert origin is not None
         assert self._link(origin) == [URL_HTTP.id]
 
-    def test_control_without_arguments_the_last_listed(self) -> None:
-        assert self._link(None) == [URL_URL.id]
+    def test_control_without_arguments_a_tie(self) -> None:
+        assert self._link(None) == []
 
     def test_control_a_producing_call_that_declares_no_return_type(self) -> None:
         origin = call_origin("start", argument_count=0, receiver_type_hint="MockWebServer",
                              call_construct="method")
         assert origin is not None
-        assert self._link(origin) == [URL_URL.id]
+        assert self._link(origin) == []
 
     def test_control_a_producing_call_nothing_resolves(self) -> None:
         origin = call_origin("nowhere", argument_count=0, receiver_type_hint="MockWebServer",
                              call_construct="method")
         assert origin is not None
-        assert self._link(origin) == [URL_URL.id]
+        assert self._link(origin) == []
 
 
 # The types an origin gives, read from the producing call's own place:
@@ -309,8 +311,8 @@ class TestWhatAnOriginGives:
     def test_a_builtin_the_repository_does_not_declare(self) -> None:
         assert self._put("name") == [PUT_STRINGS.id]
 
-    def test_control_without_arguments_the_last_listed(self) -> None:
-        assert self._put(None) == [PUT_STRINGS.id]
+    def test_control_put_without_arguments_a_tie(self) -> None:
+        assert self._put(None) == []
 
     def _send(self, arguments: list[dict[str, Any]] | None) -> list[str]:
         stub = make_unresolved_edge(
@@ -325,8 +327,8 @@ class TestWhatAnOriginGives:
         origin = call_origin("HttpUrl", argument_count=0)
         assert self._send([{"origin": origin}]) == [SEND_URL.id]
 
-    def test_control_without_arguments_the_first_by_position(self) -> None:
-        assert self._send(None) == [SEND_STRING.id]
+    def test_control_send_without_arguments_a_tie(self) -> None:
+        assert self._send(None) == []
 
 
 # The recovery linker: ``Pipeline().set(k, v)``.
@@ -360,9 +362,9 @@ class TestRecovery:
     def test_the_stated_types_choose(self) -> None:
         assert self._recovered(_types("String", "String")) == [PIPE_STRINGS.id]
 
-    def test_control_without_arguments_the_last(self) -> None:
-        assert self._recovered(None) == [PIPE_BYTES.id]
-        assert self._recovered(_types(None, None)) == [PIPE_BYTES.id]
+    def test_control_without_arguments_a_tie(self) -> None:
+        assert self._recovered(None) == []
+        assert self._recovered(_types(None, None)) == []
 
 
 # The receiver-type dispatch linker: two extensions ``Foo.put``.

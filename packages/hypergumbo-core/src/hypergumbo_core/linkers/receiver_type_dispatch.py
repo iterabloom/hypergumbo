@@ -67,7 +67,9 @@ extension's namespace is not checked against the caller's imports.
 This linker owns the receiver-type-keyed search. Resolution is gated to the
 call site's own ``src_lang`` (INV-milud: never cross-resolve across languages),
 and an ambiguous hint (two distinct same-type/same-name candidates) withholds
-rather than misbinds (the INV-fahub spirit).
+rather than misbinds (the INV-fahub spirit), reporting the candidates it
+withheld among (``LinkerResult.refused``: the registry states them on the
+stub as ``candidates``; ADR-0064 ruling 4).
 """
 
 from __future__ import annotations
@@ -148,6 +150,7 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
     # that states any (``inherited_calls.ArgumentTypes``).
     argument_types: ArgumentTypes | None = None
     new_edges: list[Edge] = []
+    refused: list[tuple[str, list[str]]] = []
     for edge in ctx.edges:
         if edge.edge_type != "calls" or edge.is_resolved:
             continue
@@ -195,8 +198,9 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
             )}
             candidates = [c for c in candidates if c in left]
         # Ambiguity gate: two distinct targets for the same (lang, type, name)
-        # → withhold rather than misbind (INV-fahub).
+        # → withhold rather than misbind (INV-fahub), and say among what.
         if len(set(candidates)) > 1:
+            refused.append((edge.id, list(dict.fromkeys(candidates))))
             continue
         target_id = candidates[0]
         if (edge.src, target_id) in existing_call_pairs:
@@ -215,4 +219,4 @@ def link_receiver_type_dispatch(ctx: LinkerContext) -> LinkerResult:
         existing_call_pairs.add((edge.src, target_id))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
-    return LinkerResult(symbols=[], edges=new_edges, run=run)
+    return LinkerResult(symbols=[], edges=new_edges, run=run, refused=refused)
