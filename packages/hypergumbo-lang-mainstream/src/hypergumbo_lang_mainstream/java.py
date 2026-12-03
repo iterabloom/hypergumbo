@@ -56,9 +56,11 @@ This analyzer uses tree-sitter-java to parse Java files and extract:
   type NAME, never a primitive or an array, and is scoped by method only
 - Inheritance relationships: this analyzer emits ``extends`` / ``implements``
   edges for classes only. A record's ``implements`` and an interface's
-  ``extends`` reach the graph through ``meta["base_classes"]``, which the
-  core ``inheritance`` linker turns into edges. An enum's ``implements``
-  reaches neither, so it has no edge.
+  ``extends`` and an enum's ``implements`` reach the graph through
+  ``meta["base_classes"]``, which the core ``inheritance`` linker turns into
+  edges. Without it an enum would read as having no ancestor at all, and the
+  shared overload choice would judge an argument of the enum's type a
+  definite mismatch for a parameter of the interface it implements.
 - Instantiation: new ClassName() and ``ClassName::new``, reported as
   unresolved ``instantiates`` stubs naming the type as written
 - Method references: ``Type::method`` / ``var::method`` / ``this::method``
@@ -2530,6 +2532,9 @@ def _extract_file_symbols(
                 )
                 modifiers = _extract_modifiers(node, source)
                 hash_scope = _java_hash_scope(node, source)
+                # ``enum E implements I``: the interfaces, for the inheritance
+                # linker (an enum extends nothing else).
+                enum_bases = _extract_base_classes(node, source)
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), span.start_line, span.end_line, full_name, "enum"),
                     stable_id=_java_type_stable_id(
@@ -2547,6 +2552,7 @@ def _extract_file_symbols(
                     line_span=span.end_line - span.start_line + 1,
                     is_exported=_java_is_exported(node, modifiers),
                     qualified_name=_make_java_qualified_name(package_name, ancestors, name),
+                    meta={"base_classes": enum_bases} if enum_bases else None,
                 )
                 symbols.append(symbol)
 
