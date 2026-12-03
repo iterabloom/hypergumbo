@@ -198,8 +198,9 @@
 #   repo.maven.apache.org        Maven Central under the name Maven and the
 #                                Maven wrapper use (dependencies, plugins,
 #                                the Maven distribution itself)
-#   services.gradle.org          the Gradle wrapper's distribution URL
-#   downloads.gradle.org         where services.gradle.org sends the download
+#   services.gradle.org          the Gradle wrapper's distribution URL (it
+#                                serves nothing itself: see the carve-out
+#                                below)
 #   plugins.gradle.org           the Gradle Plugin Portal
 #   plugins-artifacts.gradle.org where the portal sends an artifact download
 #   dl.google.com                Google's Maven repository (the Android
@@ -220,14 +221,39 @@
 # and from scip-java's own getting-started page before any could be opened:
 # a build that is redirected to, or declares, a host not listed here stops
 # there, and the host goes back to the owner with what asked for it.
+# (Checked on 2026-12-03 with HEAD requests, redirects not followed: every
+# host answers directly except plugins.gradle.org, which redirects to
+# plugins-artifacts.gradle.org, and services.gradle.org, below.)
 - cdn.azul.com
 - repo1.maven.org
 - repo.maven.apache.org
 - services.gradle.org
-- downloads.gradle.org
 - plugins.gradle.org
 - plugins-artifacts.gradle.org
 - dl.google.com
+# CARVE-OUT: a GitHub release asset reached by redirect from a trusted URL.
+# release-assets.githubusercontent.com serves the release downloads of every
+# repository on GitHub, so it is NOT allowed in general (see the GitHub CLI
+# note above). It is allowed only as the LAST hop of a download that starts
+# at one of the origins named here and passes through the github.com path
+# named beside it (owner, 2026-12-03):
+#   https://services.gradle.org/distributions/<file>
+#     -> https://github.com/gradle/gradle-distributions/releases/download/...
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+# HOW IT IS KEPT, since a host entry alone cannot say "only by this route":
+# the download is made by hand, one hop at a time with redirects not
+# followed automatically, and stops if a hop is not the one written above;
+# the file's SHA-256 is checked against the one the project's
+# gradle-wrapper.properties states, or the one Gradle publishes beside the
+# distribution; and the result is placed in the Gradle wrapper's cache, so
+# the wrapper, which follows redirects on its own, downloads nothing. A new
+# origin is a new line here, approved by the owner. Any other URL on this
+# host, however it was reached, is outside the allowlist.
+# The entry below is written so that a program reading this file's
+# `- domain` bullets does NOT take it for an allowed host: scripts/ci-debug
+# follows a redirect to any host it finds as such a bullet, and this host is
+# not to be followed by it (tests/test_ci_debug_actions.py checks that).
+- (by the routes named above only) release-assets.githubusercontent.com
 
 ## Security advisories / CVEs
 - osv.dev

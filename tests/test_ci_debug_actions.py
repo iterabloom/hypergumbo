@@ -214,7 +214,8 @@ def test_the_allowlist_match_covers_a_parent_domain_but_not_a_lookalike(tmp_path
         'for h in api.github.com sub.raw.githubusercontent.com notgithub.com evilgithub.com '
         'productionresultssa0.blob.core.windows.net productionresultssa19.blob.core.windows.net '
         'evil.productionresultssa0.blob.core.windows.net blob.core.windows.net '
-        'productionresultssa0.blob.core.windows.net.evil.com productionresultssa.blob.core.windows.net; do '
+        'productionresultssa0.blob.core.windows.net.evil.com productionresultssa.blob.core.windows.net '
+        'release-assets.githubusercontent.com; do '
         'if _actions_host_allowlisted "$h"; then echo "$h yes"; else echo "$h no"; fi; done'
     )
     import subprocess
@@ -230,6 +231,9 @@ def test_the_allowlist_match_covers_a_parent_domain_but_not_a_lookalike(tmp_path
     assert "evil.productionresultssa0.blob.core.windows.net no" in out
     assert "\nblob.core.windows.net no" in "\n" + out
     assert "productionresultssa0.blob.core.windows.net.evil.com no" in out
+    # GitHub's release-asset host is in the file only as a carve-out for
+    # named download routes made by hand; it is not a host to follow.
+    assert "\nrelease-assets.githubusercontent.com no" in "\n" + out
 
 
 # --- artifact -----------------------------------------------------------------
