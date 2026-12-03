@@ -327,6 +327,33 @@ def test_an_added_test_runs_itself_and_an_added_file_is_left_to_what_mentions_it
     assert report["added_mentioned"] == [[new_source, A]]
 
 
+def test_a_test_file_deleted_since_the_graph_is_not_named(repo: Path) -> None:
+    """The stored graph has a node for every file of ITS tree. A test file
+    deleted since (a rename is a deletion and an addition) is a seed, and is
+    not a file to run: pytest collects nothing from a path that is gone."""
+    (repo / B).write_text("B = 1\n")
+    (repo / "packages/p/tests").mkdir(parents=True)
+    for test in (TEST_A, TEST_B):
+        (repo / test).write_text("def test_it(): pass\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "sources and tests")
+    assert _helper(repo, "graph-store", "--survey",
+                   str(_survey(repo, "tree1", _TWO_HALVES))).returncode == 0
+
+    renamed = "packages/p/tests/test_a_renamed.py"
+    (repo / TEST_A).rename(repo / renamed)
+    (repo / A).write_text("A = 2\n")
+    done, files, _report = _select(repo, A, TEST_A, renamed)
+    assert done.returncode == 0, done.stderr
+    assert files == [A, renamed]
+
+    # Control: the same change with the file still there names it.
+    (repo / TEST_A).write_text("def test_it(): pass\n")
+    done, files, _report = _select(repo, A, TEST_A, renamed)
+    assert done.returncode == 0, done.stderr
+    assert files == [A, TEST_A, renamed]
+
+
 @pytest.mark.parametrize(("added", "reason"), [
     ("packages/p/tests/fixtures/tree/lonely_fixture.txt", "no other changed file mentions it"),
     ("packages/p/tests/conftest.py", "an added conftest.py applies to every test under"),
