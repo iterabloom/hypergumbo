@@ -197,7 +197,11 @@ table unless said otherwise:
   in a language that writes a construction as a call (Kotlin ``Request(url)``)
   a bare call may name a type too. The mark is the rule that scoped it
   (``type_visibility.visible_declarations``): ``same_module``, ``import`` or
-  ``qualified``. Not visible, or two candidates: unresolved.
+  ``qualified``. Not visible, or two candidates: unresolved. A construction
+  bound to its type gets a second ``instantiates`` edge straight to the one
+  initializer that can take its argument count, in a language whose walks
+  read it (``construction.count_can_choose``; C++), and there every site of
+  one (caller, type) pair is drawn so the folded edge lists each line.
 
 The name of this module is narrower than what it now does; it stays until the
 pilot of ADR-0064 has settled what belongs here.
@@ -210,13 +214,15 @@ from collections import defaultdict, deque
 from typing import Callable, Iterable
 
 from .. import resolved_by
+from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
-from ..overload_arity import best_by_arity
+from ..member_names import member_owner
+from ..overload_arity import best_by_arity, narrow_by_arity
 from ..paths import is_header_file
-from ..symbol_kinds import type_like_kind_names
+from ..symbol_kinds import is_initializer, type_like_kind_names
 from ..type_visibility import (
     call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
     visible_declarations,
@@ -1260,32 +1266,111 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if e.edge_type == "instantiates" and e.is_resolved
         )
 
-    def named_declaration_edge(stub: Edge, caller: Symbol, table: ImportScope) -> Edge | None:
-        """The stub bound to the declaration its bare name means from the
-        caller's file, or ``None`` (``_declaration_named``)."""
+    # The constructions this run bound to a type whose language chooses an
+    # initializer per site (``chooses_initializer``): each further site of the
+    # pair gets its edge too, so that the fold leaves every site's line on the
+    # one edge and a walk can read each site's own choice.
+    constructions_bound_here: set[tuple[str, str]] = set()
+
+    def named_declaration(
+        stub: Edge, caller: Symbol, table: ImportScope,
+    ) -> tuple[Symbol, str] | None:
+        """The declaration the stub's bare name means from the caller's file
+        and the rule that scoped it, or ``None`` (``_declaration_named``)."""
         constructs = stub.edge_type == "instantiates"
-        language = caller.language or ""
-        answer = _declaration_named(
+        return _declaration_named(
             stub_callee_name(stub) or "",
             caller, table, ctx.import_scopes, functions_by_name, members_by_name,
             types_by_last_name, class_symbols,
             functions=not constructs,
-            types=constructs or language in _BARE_CALL_MAY_NAME_A_TYPE,
+            types=constructs or (caller.language or "") in _BARE_CALL_MAY_NAME_A_TYPE,
             argument_count=(stub.meta or {}).get("argument_count"),
         )
-        if answer is None:
-            return None
-        target, scoped = answer
+
+    def bound_to(stub: Edge, target: Symbol, scoped: str) -> Edge | None:
+        """The stub's edge to the declaration it names, or ``None`` when that
+        pair is already held (the stub is then stated as consumed)."""
+        constructs = stub.edge_type == "instantiates"
         pairs = existing_constructions if constructs else existing_call_pairs
-        if pairs.answered(stub, target.id):
+        pair = (stub.src, target.id)
+        if pairs.answered(stub, target.id) and pair not in constructions_bound_here:
             return None
-        pairs.add((stub.src, target.id))
+        pairs.add(pair)
+        if constructs and chooses_initializer(target.language or ""):
+            constructions_bound_here.add(pair)
         return Edge.create(
             src=stub.src, dst=target.id, edge_type=stub.edge_type,
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
             evidence_type="ast_new" if constructs else "ast_call",
             is_resolved=True, derived_from=[stub.id, target.id],
             resolved_by=scoped,
+        )
+
+    def named_declaration_edge(stub: Edge, caller: Symbol, table: ImportScope) -> Edge | None:
+        """The stub bound to the declaration its bare name means from the
+        caller's file, or ``None`` (``_declaration_named``)."""
+        answer = named_declaration(stub, caller, table)
+        return None if answer is None else bound_to(stub, *answer)
+
+    initializers_by_declared_owner: dict[tuple[str, str], list[Symbol]] | None = None
+
+    def initializers_declared_under(constructed: Symbol) -> list[Symbol]:
+        """The initializers of ``constructed``'s language whose qualified name
+        is the type's qualified name plus one segment. The table is built at
+        the first construction that asks."""
+        nonlocal initializers_by_declared_owner
+        if initializers_by_declared_owner is None:
+            initializers_by_declared_owner = {}
+            for s in ctx.symbols:
+                language = s.language or ""
+                owner = member_owner(s.qualified_name or "")
+                if owner and chooses_initializer(language) and is_initializer(
+                    s.kind, s.name, language,
+                ):
+                    initializers_by_declared_owner.setdefault((language, owner), []).append(s)
+        return initializers_by_declared_owner.get(
+            (constructed.language or "", constructed.qualified_name or ""), [],
+        )
+
+    def chosen_initializer_edge(stub: Edge, constructed: Symbol, scoped: str) -> Edge | None:
+        """A construction's second edge, straight to the ONE initializer of
+        the constructed type that can take its argument count
+        (``construction.chooses_initializer``; C++ ``C x(1, 2)`` to
+        ``C::C(int, int)``). ``None`` when the count cannot choose in that
+        language (``construction.count_can_choose``: no count on the stub, or
+        a count an undeclared initializer takes, as C++'s implicit copy
+        constructor takes one), or when none or several initializers can
+        take it: the construction then reaches every initializer of the
+        type. An initializer of unknown arity can take any count. Argument
+        types are not read."""
+        argument_count = (stub.meta or {}).get("argument_count")
+        if not count_can_choose(constructed.language or "", argument_count):
+            return None
+        # Every initializer the type may own: the ones the method index puts
+        # under it, and the ones declared under its qualified name. The index
+        # settles an owner among namesakes by position and file, and a
+        # constructor it credits to a namesake must still count against a
+        # choice here: a candidate too many costs a choice, one too few
+        # draws a wrong edge.
+        initializers = {
+            member.id: member
+            for owner_id, member in method_index.methods_by_short_name.get(
+                short_name(constructed.name), (),
+            )
+            if owner_id == constructed.id and is_initializer(
+                member.kind, member.name, member.language or "",
+            )
+        }
+        for member in initializers_declared_under(constructed):
+            initializers.setdefault(member.id, member)
+        taking = narrow_by_arity(list(initializers.values()), argument_count)
+        if len(taking) != 1:
+            return None
+        return Edge.create(
+            src=stub.src, dst=taking[0].id, edge_type="instantiates",
+            line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
+            evidence_type="ast_new", is_resolved=True,
+            derived_from=[stub.id, constructed.id], resolved_by=scoped,
         )
 
     new_edges: list[Edge] = []
@@ -1301,9 +1386,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if constructor is not None and table is not None and (
                 table.module_kind != MODULES_ARE_FILES
             ):
-                bound = named_declaration_edge(edge, constructor, table)
-                if bound is not None:
-                    new_edges.append(bound)
+                answer = named_declaration(edge, constructor, table)
+                if answer is not None:
+                    new_edges.extend(
+                        drawn for drawn in (
+                            bound_to(edge, *answer), chosen_initializer_edge(edge, *answer),
+                        ) if drawn is not None
+                    )
             continue
 
         # Dispatch by hint kind, in specificity order:

@@ -612,11 +612,15 @@ def test_a_library_call_whose_name_the_tree_also_declares(tmp_path: Path) -> Non
     assert _resolved(data, "via_lib") == []
 
 
-def test_new_through_an_alias_lands_on_the_class_not_a_constructor(tmp_path: Path) -> None:
+def test_new_through_an_alias_lands_on_the_class_and_its_no_argument_constructor(
+    tmp_path: Path,
+) -> None:
     """The inventory's ``new oi::Widget()``: the two constructors are spelled
     ``outer::inner::Widget::Widget`` and ``Widget::Widget``, and the
     zero-argument construction had landed on ``Widget(int)``. Now the name
-    means the class through the file's alias, and no constructor is chosen."""
+    means the class through the file's alias, and of the class's two
+    constructors, however each is spelled, the one that takes no argument
+    gets the second edge."""
     data = _map(tmp_path, {
         "w.hpp": "namespace outer { namespace inner { class Widget { public: Widget(); Widget(int a); }; } }\n",
         "w.cpp": (
@@ -629,7 +633,15 @@ def test_new_through_an_alias_lands_on_the_class_not_a_constructor(tmp_path: Pat
             "void make() { new oi::Widget(); }\n"
         ),
     })
-    assert _resolved(data, "make", "instantiates") == [("outer::inner::Widget", "import")]
+    assert _resolved(data, "make", "instantiates") == [
+        ("outer::inner::Widget", "import"), ("outer::inner::Widget::Widget", "import"),
+    ]
+    nodes = {n["id"]: n for n in data["nodes"]}
+    (chosen,) = [
+        nodes[e["dst"]] for e in data["edges"]
+        if e["type"] == "instantiates" and nodes.get(e["dst"], {}).get("kind") == "method"
+    ]
+    assert (chosen["name"], chosen["span"]["start_line"]) == ("outer::inner::Widget::Widget", 2)
 
 
 def test_a_static_function_is_its_own_files(tmp_path: Path) -> None:

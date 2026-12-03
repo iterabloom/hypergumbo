@@ -42,10 +42,10 @@ C++ (``cpp``) lands ``C x(1);`` on the class too, and constructs a ``struct``
 the same way, so for it both kinds are construction targets (its analyzer
 emits no symbol for a ``union``, so there is no ``union`` to land on)
 (``_CONSTRUCTED_TYPES_BY_LANGUAGE``); its constructor is the member named
-after its class (``is_initializer``). When the argument count chose one
-constructor the analyzer also draws an ``instantiates`` edge straight to it
-at the same caller and line, and that construction reaches it alone
-(``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
+after its class (``is_initializer``). When the argument count admits one
+constructor the inherited-calls linker also draws an ``instantiates`` edge
+straight to it at the same caller and line, and that construction reaches it
+alone (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
 Every other language keeps ``class`` alone and every initializer, so its
 pairs are what they were. A destructor is no initializer.
 
@@ -88,12 +88,46 @@ _CONSTRUCTED_TYPES_BY_LANGUAGE: dict[str, frozenset[str]] = {
     "cpp": _CPP_CONSTRUCTED_KINDS,
 }
 
-#: Languages whose analyzer, when a construction's argument count chooses one
-#: constructor, draws that construction a second ``instantiates`` edge straight
-#: to it (C++ ``C x(1)`` -> ``C::C(int)``, at the same caller and line). Such a
+#: Languages in which a construction whose argument count admits exactly one
+#: declared constructor is drawn a second ``instantiates`` edge straight to it
+#: (C++ ``C x(1)`` -> ``C::C(int)``, at the same caller and line) by the
+#: inherited-calls linker, where it binds the construction to its type. Such a
 #: construction reaches the chosen constructor alone; one the count does not
-#: choose (no companion edge) reaches every constructor of the class.
+#: choose (no companion edge) reaches every constructor of the class. A count
+#: of one never chooses in C++ (``count_can_choose``).
 _CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp"})
+
+
+#: Argument counts an initializer with NO declaration takes, per language. C++
+#: gives nearly every class a copy and a move constructor, each of one
+#: argument, so a construction passing one argument may be a copy
+#: (``features(features)`` in a member-initializer list) and its count does
+#: not say that a declared one-parameter constructor runs. Measured on
+#: binaryen ``src``: of 14 one-argument constructions read where one declared
+#: constructor took the count, 3 were copies.
+_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES: dict[str, frozenset[int]] = {
+    "cpp": frozenset({1}),
+}
+
+
+def chooses_initializer(language: str) -> bool:
+    """Whether a construction in ``language`` is drawn a second ``instantiates``
+    edge straight to the one initializer its argument count admits
+    (``_CHOSEN_INITIALIZER_LANGUAGES``). The linker that draws the edge and the
+    walks that read it ask here, so the set has one home."""
+    return language in _CHOSEN_INITIALIZER_LANGUAGES
+
+
+def count_can_choose(language: str, argument_count: Optional[int]) -> bool:
+    """Whether ``argument_count`` arguments can single out one DECLARED
+    initializer of a type of ``language``: the language draws the second edge,
+    the count is known, and no undeclared initializer takes that count
+    (``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``)."""
+    return (
+        chooses_initializer(language)
+        and argument_count is not None
+        and argument_count not in _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES.get(language, ())
+    )
 
 
 def _is_constructed_type(node: Any) -> bool:

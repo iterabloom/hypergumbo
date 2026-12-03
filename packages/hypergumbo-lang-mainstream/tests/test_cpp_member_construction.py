@@ -96,7 +96,8 @@ def test_the_probe_reaches_the_base_and_member_constructors(
         by_id.get(e["dst"]) for e in bm["edges"]
         if e["type"] == "instantiates" and by_id.get(e["src"]) == "Derived::Derived"
     }
-    assert constructed == {"Base", "Member"}
+    # Each class, and the one constructor of each that takes no argument.
+    assert constructed == {"Base", "Member", "Base::Base", "Member::Member"}
 
 
 def test_only_object_members_are_constructed(tmp_path: Path) -> None:

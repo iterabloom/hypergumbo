@@ -1201,9 +1201,8 @@ void caller() {
 
         result = analyze_cpp(tmp_path)
 
-        # One stub with the argument count; the linkers bind the class (the
-        # constructor the count selects is no longer chosen: ADR-0064 moved
-        # the class's identity to the linkers, which choose no constructor).
+        # One stub with the argument count; the linkers bind the class and
+        # draw a second edge to the one constructor that takes two arguments.
         inst_edges = [e for e in result.edges if e.edge_type == "instantiates"]
         assert [(e.meta["callee_name"], e.meta["argument_count"]) for e in inst_edges] == [
             ("Config", 2),
@@ -1211,7 +1210,7 @@ void caller() {
         assert [
             callee for kind, caller, callee, _, _ in _linked(tmp_path)
             if kind == "instantiates" and caller == "caller"
-        ] == ["Config"]
+        ] == ["Config", "Config::Config"]
         # The stub is an ``instantiates`` stub (``make_unresolved_edge``),
         # whose evidence is ``ast_new`` for every form of construction.
         assert {e.evidence_type for e in inst_edges} == {"ast_new"}
