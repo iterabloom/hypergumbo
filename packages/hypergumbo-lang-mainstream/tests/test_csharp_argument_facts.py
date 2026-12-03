@@ -204,14 +204,15 @@ def test_null_a_lambda_an_anonymous_method_and_a_method_group_state_their_shape(
         "  void Run(Svc s) {\n"
         "    void Local() {}\n"
         "    s.F(null, () => 1, x => { }, async () => { }, delegate { }, Handler,\n"
-        "        Local, this.Handler, Prop);\n"
+        "        Local, this.Handler, Prop, (a, b) => a, delegate (int a) { });\n"
         "  }\n"
         "}\n"
     ), "Main.Run")
     assert _stated(edges, "F") == [
-        {"shape": "null"}, {"shape": "lambda"}, {"shape": "lambda"}, {"shape": "lambda"},
-        {"shape": "lambda"}, {"shape": "lambda"}, {"shape": "lambda"}, {"shape": "lambda"},
-        {},
+        {"shape": "null"}, {"shape": "lambda", "arity": 0}, {"shape": "lambda", "arity": 1},
+        {"shape": "lambda", "arity": 0}, {"shape": "lambda"}, {"shape": "lambda"},
+        {"shape": "lambda"}, {"shape": "lambda"}, {}, {"shape": "lambda", "arity": 2},
+        {"shape": "lambda", "arity": 1},
     ]
 
 
@@ -265,6 +266,42 @@ def test_every_stub_route_states_its_arguments(tmp_path: Path) -> None:
 
 
 # -------------------------------------------------------------- end to end
+
+_DELEGATES = (
+    "namespace Lib {\n"
+    "public class Policy {\n"
+    "  public void Run(System.Action<int> a, int n) {}\n"
+    "  public void Run(System.Func<int, int, int> f, int n) {}\n"
+    "  public void Run(System.Action<int, int, int> g, int n) {}\n"
+    "}\n"
+    "}\n"
+)
+
+
+def test_end_to_end_a_lambdas_parameter_count_chooses_the_delegate(tmp_path: Path) -> None:
+    data = _map(tmp_path, {
+        "Lib/Policy.cs": _DELEGATES,
+        "App/Main.cs": (
+            "using System;\n"
+            "using Lib;\n"
+            "namespace App {\n"
+            "class Main {\n"
+            "  void Go(Policy p, Action<int, int, int> three) {\n"
+            "    p.Run(x => { }, 1);\n"
+            "    p.Run((a, b) => a, 1);\n"
+            "    p.Run(three, 1);\n"
+            "    p.Run(delegate { }, 1);\n"
+            "  }\n"
+            "}\n"
+            "}\n"
+        ),
+    })
+    found = _targets(data, "Main.Go")
+    assert found.get(6) == ["(System.Action<int> a, int n)"]
+    assert found.get(7) == ["(System.Func<int, int, int> f, int n)"]
+    assert found.get(8) == ["(System.Action<int, int, int> g, int n)"]
+    # Control: an anonymous method with no parameter list takes any of them.
+    assert 9 not in found
 
 def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
     root = _write(tmp_path / "repo", files)
