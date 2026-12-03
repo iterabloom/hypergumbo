@@ -271,6 +271,7 @@ from __future__ import annotations
 import re
 import time
 import warnings
+from functools import partial
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Final, Iterator, NamedTuple, Optional
@@ -2650,7 +2651,7 @@ def _extract_edges_from_file(
     # (``receiver_origin``), for a stub on ``call`` to state. Scoped exactly
     # as ``var_types`` is, and the two never both answer for a name: the map
     # that binds a name hides it in the other (``_bind_type`` /
-    # ``_bind_value``).
+    # ``_value_binding``).
     var_origins: ScopedBindings[dict[str, Any]] = ScopedBindings()
 
     def _bind_type(name: str, type_name: str) -> None:
@@ -2658,22 +2659,28 @@ def _extract_edges_from_file(
         var_types[name] = type_name
         var_origins.hide(name)
 
-    def _bind_value(name: str, value: "tree_sitter.Node") -> None:
-        """``name`` is declared with the value ``value`` and nothing typed it.
-        A value whose origin can be stated (a call's result, a literal, a
-        name bound to one) binds that origin, and no outer type answers for
-        the name any more; a call's result whose origin cannot be stated
-        (a chain too deep, a call on a value nobody traced) hides both maps'
-        outer bindings; any other value hides an outer origin only, and the
-        type map keeps its rule (an outer typed name still answers)."""
+    def _value_binding(name: str, value: "tree_sitter.Node") -> Callable[[], None]:
+        """How ``name``, declared with the value ``value`` and typed by
+        nothing, is bound: read now, applied when the walk has left the
+        declaration. A value whose origin can be stated (a call's result, a
+        literal, a name bound to one) binds that origin, and no outer type
+        answers for the name any more; a call's result whose origin cannot
+        be stated (a chain too deep, a call on a value nobody traced) hides
+        both maps' outer bindings; any other value hides an outer origin
+        only, and the type map keeps its rule (an outer typed name still
+        answers)."""
         origin = _value_origin(value, DEPTH_CAP)
-        if origin is not None:
-            var_origins[name] = origin
-            var_types.hide(name)
-            return
-        var_origins.hide(name)
-        if _kt_plain_value(value, source).type == "call_expression":
-            var_types.hide(name)
+        is_call = _kt_plain_value(value, source).type == "call_expression"
+
+        def bind() -> None:
+            if origin is not None:
+                var_origins[name] = origin
+                var_types.hide(name)
+                return
+            var_origins.hide(name)
+            if is_call:
+                var_types.hide(name)
+        return bind
 
     def _value_origin(expr: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
         """Where the value ``expr`` came from (``receiver_origin``), for a
@@ -3005,7 +3012,21 @@ def _extract_edges_from_file(
         else:
             _report(facts, line)
 
+    # The bindings a declaration makes, each applied once the walk has left
+    # the declaration (``(end byte, apply)``): a local is not in scope in its
+    # own initializer, so ``val client = client.newBuilder()`` calls on the
+    # outer ``client``. Applied before the walk closes the scopes it has
+    # left, so a binding lands in its own function's scope.
+    pending_bindings: list[tuple[int, list[Callable[[], None]]]] = []
+
     for node in iter_tree(tree.root_node):
+        if any(end <= node.start_byte for end, _ in pending_bindings):
+            due = [made for end, made in pending_bindings if end <= node.start_byte]
+            pending_bindings = [(end, made) for end, made in pending_bindings
+                                if end > node.start_byte]
+            for made in due:
+                for bind in made:
+                    bind()
         var_types.close_scopes_before(node)
         var_origins.close_scopes_before(node)
         # Detect import statements
@@ -3054,28 +3075,38 @@ def _extract_edges_from_file(
             # INV-vugon rule; the constructor, bare (``File(p)``) or dotted
             # (``java.io.File(p)``), still narrows it afterwards.
             var_name_node = find_child_by_type(var_decl, "identifier") if var_decl else None
-            typed = False
-            if var_decl and var_name_node:
-                declared = _kt_declared_type(find_child_by_type(var_decl, "user_type"), source)
-                if declared is not None:
-                    _bind_type(node_text(var_name_node, source), declared)
-                    typed = True
-            if var_decl and call_expr and var_name_node:
+            if var_decl is None or var_name_node is None:
+                continue
+            name = node_text(var_name_node, source)
+            # Read now, with the maps as they stand before the declaration;
+            # bound once the walk has left it (``pending_bindings``).
+            binds: list[Callable[[], None]] = []
+            declared = _kt_declared_type(find_child_by_type(var_decl, "user_type"), source)
+            if declared is not None:
+                binds.append(partial(_bind_type, name, declared))
+            _ctor_type: str | None = None
+            if call_expr is not None:
                 # WI-jubim: a row's answer for the whole chain
                 # (``val r = Runtime.getRuntime()``) first; it is a stated
                 # return type, where the chain root is a builder heuristic.
-                _ctor_type: str | None = (
+                _ctor_type = (
                     _library_call_type(call_expr)
                     or _kt_chain_root_constructor(call_expr, source)
                 )
                 if _ctor_type:
-                    _bind_type(node_text(var_name_node, source), _ctor_type)
-                    typed = True
+                    binds.append(partial(_bind_type, name, _ctor_type))
             # Nothing typed it: where its value came from (a call's result,
-            # a literal), for a call on it to state (``receiver_origin``).
+            # a literal), for a call on it to state (``receiver_origin``). A
+            # declaration that writes a type the map above does not read
+            # (``Conn?``) is of that type, not of its initializer.
             initializer = _kt_initializer(node)
-            if var_decl and var_name_node and not typed and initializer is not None:
-                _bind_value(node_text(var_name_node, source), initializer)
+            if declared is None and not _ctor_type and initializer is not None:
+                if _kt_declared_type_text(var_decl, source) is not None:
+                    binds.append(partial(var_origins.hide, name))
+                else:
+                    binds.append(_value_binding(name, initializer))
+            if binds:
+                pending_bindings.append((node.end_byte, binds))
 
         # Function declarations - extract parameter types for type inference
         elif node.type == "function_declaration":
