@@ -203,17 +203,62 @@ table unless said otherwise:
   read it (``construction.count_can_choose``; C++), and there every site of
   one (caller, type) pair is drawn so the folded edge lists each line.
 
+A receiver stated by where it came from
+---------------------------------------
+An analyzer types a call's result only when it resolved the call itself, so
+``val call = client.newCall(r); call.execute()`` reaches this linker with an
+untyped ``call``. Where the stub says where the receiver came from
+(``meta["receiver_origin"]``, :mod:`hypergumbo_core.receiver_origin`), of kind
+``call``, and carries none of ``receiver_type_hint``, ``qualifier``,
+``inherited_field_receiver`` and ``super_receiver``, the linker types the
+receiver itself:
+
+1. The producing call is answered by the machinery a stub of it would get
+   (``answer``: the import step, Sites 1-3, the declared-name step), from the
+   same caller, on a stub built from the origin's facts. It is answered
+   against a scratch ledger: the caller may already reach the producing
+   call's target through an edge of the run, which suppresses a second EDGE
+   but must not suppress the answer, and nothing found there is drawn,
+   stated as consumed or stated as refused. A producing call written on a
+   receiver of its own (the origin's ``receiver``: a chain ``f().g().h()``)
+   is answered only through that receiver's type, typed the same way first;
+   a builtin value there types nothing.
+2. The result's type, from the ONE declaration the producing call reached:
+   a type (a Kotlin, Scala or Swift bare call naming a type constructs it)
+   is the type; a callable's ``meta["return_type"]`` is asked which
+   declaration it means FROM THE CALLEE'S PLACE (``_type_meant`` with the
+   callee as the asker and its file's table: okhttp's ``fun code(..):
+   Builder`` is ``Response.Builder`` because it is declared inside
+   ``Response``, whatever ``Builder`` the caller imports). Where the callee's
+   file handed over no table, or visibility cannot judge, the written type is
+   looked up by name, as a ``receiver_type_hint`` is from a file with no
+   table. A nullable mark is dropped (``Call?``); an array, a function type
+   or an annotated type is no type here (``_written_return_type``).
+3. Typed: the stub is answered as Site 2 answers a typed receiver, the
+   declarations as its settled type, marked ``receiver_type``.
+
+Anything else (a producing call that resolves to nothing or to two targets,
+a callable with no declared return type, a type two declarations or none
+answer from the callee's place, an origin the reader refuses: malformed or
+deeper than its cap) types nothing, and the stub goes on as a stub without
+the key does. A construction reaches a type here, never a constructor
+symbol: the steps that answer a call do not look up constructors.
+
 The name of this module is narrower than what it now does; it stays until the
 pilot of ADR-0064 has settled what belongs here.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from collections import defaultdict, deque
-from typing import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable
 
 from .. import resolved_by
+from ..analyze.base import make_unresolved_edge
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -224,6 +269,7 @@ from ..ir import (
 from ..member_names import member_owner
 from ..overload_arity import best_by_arity, narrow_by_arity
 from ..paths import is_header_file
+from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, type_like_kind_names
 from ..type_visibility import (
     call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
@@ -1115,6 +1161,48 @@ class _AnsweredPairs(set[tuple[str, str]]):
         return True
 
 
+@dataclass
+class _Ledger:
+    """What answering a stub records: the call and construction pairs held
+    (``_AnsweredPairs``), the refusals to state, and the constructions bound
+    per site. The run keeps one; a producing call of a receiver origin is
+    answered against :meth:`scratch`, so that an edge the run already holds
+    does not suppress its answer, and nothing found there is drawn, stated
+    as consumed or stated as refused."""
+
+    calls: _AnsweredPairs
+    constructions: _AnsweredPairs
+    refused: list[tuple[str, list[str]]]
+    constructions_bound_here: set[tuple[str, str]] = field(default_factory=set)
+
+    @classmethod
+    def scratch(cls) -> "_Ledger":
+        return cls(_AnsweredPairs(), _AnsweredPairs(), [])
+
+
+#: A declared return type that names a type: a dotted name, with type
+#: arguments after it or not (``_written_return_type``).
+_RETURN_TYPE_NAME = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
+
+
+def _written_return_type(value: object) -> str | None:
+    """``Symbol.meta["return_type"]`` as a type a receiver can be looked up
+    on: the type as written, type arguments kept, without a trailing nullable
+    mark (``Call?`` is a ``Call`` or nothing, and a call on it is a call on a
+    ``Call``). ``None`` for anything that does not name one type: an array
+    (``Call[]``, ``List<Call>[]``), a function type, an annotated type, an
+    empty or non-string value."""
+    if not isinstance(value, str):
+        return None
+    written = value.strip()
+    if written.endswith(("?", "!")):
+        written = written[:-1].rstrip()
+    if "<" in written and not written.endswith(">"):
+        return None
+    head = without_type_arguments(written)
+    return written if _RETURN_TYPE_NAME.fullmatch(head) else None
+
+
 @register_linker(
     "inherited-calls-linker",
     priority=18,  # Between inheritance (15) and type_hierarchy (60).
@@ -1268,18 +1356,21 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if e.edge_type == "instantiates" and e.is_resolved
         )
 
-    # Stubs on which a visible name was refused, with what it was among
-    # (``LinkerResult.refused``; the registry states it on the stub).
-    refused: list[tuple[str, list[str]]] = []
-
-    # The constructions this run bound to a type whose language chooses an
+    # What the run has answered: the pairs already reached, the stubs on
+    # which a visible name was refused, with what it was among
+    # (``LinkerResult.refused``; the registry states it on the stub), and the
+    # constructions this run bound to a type whose language chooses an
     # initializer per site (``chooses_initializer``): each further site of the
     # pair gets its edge too, so that the fold leaves every site's line on the
-    # one edge and a walk can read each site's own choice.
-    constructions_bound_here: set[tuple[str, str]] = set()
+    # one edge and a walk can read each site's own choice. A producing call of
+    # a receiver origin is answered against a scratch ledger instead
+    # (``_Ledger.scratch``): what the run already holds must not suppress the
+    # answer, and what is found there is drawn nowhere and refused nowhere.
+    refused: list[tuple[str, list[str]]] = []
+    ledger = _Ledger(existing_call_pairs, existing_constructions, refused, set())
 
     def named_declaration(
-        stub: Edge, caller: Symbol, table: ImportScope,
+        stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
     ) -> tuple[Symbol, str] | None:
         """The declaration the stub's bare name means from the caller's file
         and the rule that scoped it, or ``None`` (``_declaration_named``)."""
@@ -1291,20 +1382,20 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             functions=not constructs,
             types=constructs or (caller.language or "") in _BARE_CALL_MAY_NAME_A_TYPE,
             argument_count=(stub.meta or {}).get("argument_count"),
-            on_tie=lambda tied: refused.append((stub.id, [s.id for s in tied])),
+            on_tie=lambda tied: ledger.refused.append((stub.id, [s.id for s in tied])),
         )
 
-    def bound_to(stub: Edge, target: Symbol, scoped: str) -> Edge | None:
+    def bound_to(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> Edge | None:
         """The stub's edge to the declaration it names, or ``None`` when that
         pair is already held (the stub is then stated as consumed)."""
         constructs = stub.edge_type == "instantiates"
-        pairs = existing_constructions if constructs else existing_call_pairs
+        pairs = ledger.constructions if constructs else ledger.calls
         pair = (stub.src, target.id)
-        if pairs.answered(stub, target.id) and pair not in constructions_bound_here:
+        if pairs.answered(stub, target.id) and pair not in ledger.constructions_bound_here:
             return None
         pairs.add(pair)
         if constructs and chooses_initializer(target.language or ""):
-            constructions_bound_here.add(pair)
+            ledger.constructions_bound_here.add(pair)
         return Edge.create(
             src=stub.src, dst=target.id, edge_type=stub.edge_type,
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
@@ -1313,11 +1404,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             resolved_by=scoped,
         )
 
-    def named_declaration_edge(stub: Edge, caller: Symbol, table: ImportScope) -> Edge | None:
+    def named_declaration_edge(
+        stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
+    ) -> Edge | None:
         """The stub bound to the declaration its bare name means from the
         caller's file, or ``None`` (``_declaration_named``)."""
-        answer = named_declaration(stub, caller, table)
-        return None if answer is None else bound_to(stub, *answer)
+        answer = named_declaration(stub, caller, table, ledger)
+        return None if answer is None else bound_to(stub, *answer, ledger)
 
     initializers_by_declared_owner: dict[tuple[str, str], list[Symbol]] | None = None
 
@@ -1380,15 +1473,105 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             derived_from=[stub.id, constructed.id], resolved_by=scoped,
         )
 
-    new_edges: list[Edge] = []
-    for edge in ctx.edges:
-        if edge.is_resolved or edge.edge_type not in ("calls", "instantiates"):
-            continue
+    def on_a_typed_receiver(
+        edge: Edge, src_lang: str, written: str, settled: list[str] | None,
+        ledger: _Ledger,
+    ) -> list[Edge]:
+        """The stub answered as Site 2 answers a receiver of the type
+        ``written``: ``settled`` its declarations when the callee's place
+        settled them, ``None`` for the lookup by name."""
+        emitted = _try_resolve(
+            edge=edge, callee_short=stub_callee_name(edge) or "",
+            src_lang=src_lang,
+            receiver_type_hint=written,
+            inherited_field_receiver=None,
+            enclosing_class=None,
+            receiver_type_id=None,
+            enclosing_class_id=None,
+            class_ids_by_name=class_ids_by_name,
+            class_symbols=class_symbols,
+            method_index=method_index,
+            inheritance_index=inheritance_index,
+            existing_call_pairs=ledger.calls,
+            run=run,
+            settled_type_ids=settled,
+            member_index=member_index,
+        )
+        if emitted is None:
+            return []
+        ledger.calls.add((emitted.src, emitted.dst))
+        return [emitted]
+
+    # (caller id, origin) -> the receiver type it gives, or ``None``. An
+    # origin's answer does not depend on the line it is asked at.
+    typed_origins: dict[tuple[str, str], tuple[str, list[str] | None] | None] = {}
+
+    def receiver_typed(
+        origin: dict[str, Any], caller: Symbol, line: int,
+    ) -> tuple[str, list[str] | None] | None:
+        """The type of the receiver a well-formed ``call`` origin states, as
+        ``(written, declarations)`` (``declarations`` ``None`` for the lookup
+        by name), or ``None`` when it types nothing (module docstring,
+        "A receiver stated by where it came from")."""
+        key = (caller.id, json.dumps(origin, sort_keys=True))
+        if key not in typed_origins:
+            target = producing_target(origin, caller, line)
+            typed_origins[key] = None if target is None else result_type(target)
+        return typed_origins[key]
+
+    def producing_target(origin: dict[str, Any], caller: Symbol, line: int) -> Symbol | None:
+        """The ONE declaration the producing call resolves to, from the same
+        caller, with the machinery a stub of it gets (``answer``) and a
+        scratch ledger. A producing call on a receiver of its own is answered
+        only through that receiver's type."""
+        language = caller.language or ""
+        producing = make_unresolved_edge(
+            language, caller.id, origin["callee"], line, PASS_ID, run.execution_id,
+            argument_count=origin.get("argument_count"),
+            qualifier=origin.get("qualifier"),
+            receiver_type_hint=origin.get("receiver_type_hint"),
+            enclosing_class=origin.get("enclosing_class"),
+            super_receiver=bool(origin.get("super_receiver")),
+            call_construct=origin.get("call_construct"),
+        )
+        inner = origin.get("receiver")
+        if inner is None:
+            drawn = answer(producing, _Ledger.scratch())
+        else:
+            typed = receiver_typed(inner, caller, line) if inner["kind"] == CALL else None
+            if typed is None:
+                return None
+            drawn = on_a_typed_receiver(producing, language, *typed, _Ledger.scratch())
+        targets = {e.dst for e in drawn if e.edge_type == "calls"}
+        return symbol_by_id.get(targets.pop()) if len(targets) == 1 else None
+
+    def result_type(target: Symbol) -> tuple[str, list[str] | None] | None:
+        """The type a call resolved to ``target`` gives its result: the type
+        itself for a construction; the declared ``return_type`` read from the
+        callee's place for a callable (``_type_meant`` over the callee's file's
+        table; the lookup by name where that file has none or visibility
+        cannot judge, as for a ``receiver_type_hint``); ``None`` otherwise."""
+        if target.id in class_symbols:
+            return target.name, [target.id]
+        written = _written_return_type((target.meta or {}).get("return_type"))
+        if written is None:
+            return None
+        table = ctx.import_scopes.get(target.path)
+        if table is None:
+            return written, None
+        meant = _type_meant(
+            written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
+        )
+        return None if meant is _NOT_BOUND else (written, meant)
+
+    def answer(edge: Edge, ledger: _Ledger) -> list[Edge]:
+        """The edges an unresolved ``calls`` / ``instantiates`` stub resolves
+        to, recorded in ``ledger``; ``[]`` when it stays open."""
         meta = edge.meta or {}
         if receiver_varies_by_site(meta):
             # The sites this stub stands for differ about their receiver,
             # so a hint or qualifier missing below is not a bare call.
-            continue
+            return []
         if edge.edge_type == "instantiates":
             # ``new T()``: the one thing this linker does with a construction
             # is to say which type the written name means (ADR-0064).
@@ -1397,14 +1580,15 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if constructor is not None and table is not None and (
                 table.module_kind != MODULES_ARE_FILES
             ):
-                answer = named_declaration(edge, constructor, table)
-                if answer is not None:
-                    new_edges.extend(
+                found = named_declaration(edge, constructor, table, ledger)
+                if found is not None:
+                    return [
                         drawn for drawn in (
-                            bound_to(edge, *answer), chosen_initializer_edge(edge, *answer),
+                            bound_to(edge, *found, ledger),
+                            chosen_initializer_edge(edge, *found),
                         ) if drawn is not None
-                    )
-            continue
+                    ]
+            return []
 
         # Dispatch by hint kind, in specificity order:
         # 1. Site 3 (inherited-field-receiver + enclosing_class) — most
@@ -1430,7 +1614,23 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         src_sym = symbol_by_id.get(edge.src)
         src_lang = src_sym.language if src_sym else None
         if src_sym is None or src_lang is None:
-            continue
+            return []
+
+        # Where an untyped receiver came from (``receiver_origin``), read
+        # only where nothing else says what the receiver is. Typed: the call
+        # is Site 2's on that type. Not typed: the stub goes on below as a
+        # stub without the key does.
+        origin = stated_origin(meta)
+        if (
+            origin is not None and origin["kind"] == CALL
+            and not (
+                receiver_type_hint or qualifier or inherited_field_receiver
+                or meta.get("super_receiver")
+            )
+        ):
+            typed = receiver_typed(origin, src_sym, edge.line)
+            if typed is not None:
+                return on_a_typed_receiver(edge, src_lang, *typed, ledger)
 
         # A function called by its imported name (ADR-0064). The table of a
         # language whose imports name files says which file's function the
@@ -1449,18 +1649,19 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 stub_callee_name(edge) or "", qualifier, scope,
                 (functions_in_file, others_in_file), src_lang, ctx.import_scopes,
             )
+            imported_edges: list[Edge] = []
             for imported in callees:
-                if not existing_call_pairs.answered(edge, imported.id):
-                    new_edges.append(Edge.create(
+                if not ledger.calls.answered(edge, imported.id):
+                    imported_edges.append(Edge.create(
                         src=edge.src, dst=imported.id, edge_type="calls",
                         line=edge.line, origin=PASS_ID, origin_run_id=run.execution_id,
                         evidence_type="ast_call_direct", is_resolved=True,
                         derived_from=[edge.id, imported.id],
                         resolved_by=resolved_by.IMPORT,
                     ))
-                    existing_call_pairs.add((edge.src, imported.id))
+                    ledger.calls.add((edge.src, imported.id))
             if callees:
-                continue
+                return imported_edges
 
         # A bare call in a language of declared names: once the enclosing
         # type's own members have been tried (Site 1, below), the name means
@@ -1476,10 +1677,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             or enclosing_class or qualifier
         ):
             if bare_name and scope is not None:
-                bound = named_declaration_edge(edge, src_sym, scope)
+                bound = named_declaration_edge(edge, src_sym, scope, ledger)
                 if bound is not None:
-                    new_edges.append(bound)
-            continue
+                    return [bound]
+            return []
 
         # WHICH type the name means (ADR-0064). The hint is a name, and a name
         # looked up among every class of the language binds a namesake when
@@ -1500,7 +1701,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     ctx.import_scopes,
                 )
                 if meant is _NOT_BOUND:
-                    continue
+                    return []
                 if meant is not None:
                     receiver_type_hint, settled_type_ids = named_type, meant
             elif not named_type and enclosing_class and enclosing_class_id is None:
@@ -1511,11 +1712,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     one_file=scope.module_kind == MODULES_ARE_FILES,
                 )
         if not (receiver_type_hint or inherited_field_receiver or enclosing_class):
-            continue
+            return []
 
         callee_short = stub_callee_name(edge)
         if not callee_short:
-            continue
+            return []
 
         emitted = _try_resolve(
             edge=edge, callee_short=callee_short,
@@ -1529,7 +1730,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             class_symbols=class_symbols,
             method_index=method_index,
             inheritance_index=inheritance_index,
-            existing_call_pairs=existing_call_pairs,
+            existing_call_pairs=ledger.calls,
             run=run,
             scoped_by=scoped_by,
             settled_type_ids=settled_type_ids,
@@ -1537,13 +1738,18 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
         )
         if emitted is None and bare_name and scope is not None:
-            emitted = named_declaration_edge(edge, src_sym, scope)
-            if emitted is not None:
-                new_edges.append(emitted)
+            bound = named_declaration_edge(edge, src_sym, scope, ledger)
+            return [] if bound is None else [bound]
+        if emitted is None:
+            return []
+        ledger.calls.add((emitted.src, emitted.dst))
+        return [emitted]
+
+    new_edges: list[Edge] = []
+    for edge in ctx.edges:
+        if edge.is_resolved or edge.edge_type not in ("calls", "instantiates"):
             continue
-        if emitted is not None:
-            new_edges.append(emitted)
-            existing_call_pairs.add((emitted.src, emitted.dst))
+        new_edges.extend(answer(edge, ledger))
 
     run.duration_ms = int((time.time() - start_time) * 1000)
     return LinkerResult(

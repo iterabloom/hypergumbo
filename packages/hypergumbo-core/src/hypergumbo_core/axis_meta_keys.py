@@ -1316,7 +1316,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(the annotation, unparsed), Apex (the type node's text, "
                 "``void`` included) and Luau; the Java analyzer writes a "
                 "short name re-parsed from the signature, not yet the type "
-                "as written. Read by the method-call-recovery linker."),
+                "as written. Read by the inherited-calls linker, from the "
+                "callee's own place, to type a receiver a stub's "
+                "``receiver_origin`` says is the callee's result, and by the "
+                "method-call-recovery linker."),
     MetaKeySpec("inferred_return_type", AXIS_SYMBOL_META,
                 "Inferred return type for Symbols whose declared "
                 "type is missing. Set by the limited type-inference "
