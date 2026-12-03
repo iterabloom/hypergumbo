@@ -244,7 +244,7 @@ def test_this_inside_an_anonymous_class_is_not_the_named_type(tmp_path: Path) ->
     result = analyze_java(_write(tmp_path, {"p/A.java": (
         "package p;\n"
         "class A {\n"
-        "    void f() { Runnable r = new Runnable() { public void run() { g(this); } }; g(this); }\n"
+        "    void f() { Runnable r = new Runnable() { int v; public void run() { g(this); g(this.v); } }; g(this); }\n"
         "    enum E { RED { void h() { g(this); } } }\n"
         "}\n"
     )}))
@@ -252,7 +252,7 @@ def test_this_inside_an_anonymous_class_is_not_the_named_type(tmp_path: Path) ->
         json.dumps(e.meta["arguments"]) for e in result.edges
         if e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "g"
     )
-    assert got == ['[{"type": "A"}]', "[{}]", "[{}]"]
+    assert got == ['[{"type": "A"}]', "[{}]", "[{}]", "[{}]"]
 
 
 def test_operators_whose_result_type_is_definite(tmp_path: Path) -> None:
@@ -392,6 +392,51 @@ def test_a_project_type_or_a_variable_named_string_is_not_java_lang_string(tmp_p
     assert got == [["origin"], [None], ["String"]]
 
 
+_LIB_FIELDS = {
+    "lib/Path2.java": (
+        "package lib;\n"
+        "public class Path2 {\n"
+        "    public static final Path2 ROOT = new Path2();\n"
+        "    public static final String NAME = \"x\";\n"
+        "    public static final byte[] RAW = {};\n"
+        "    public static final java.util.List<String> LIST = null;\n"
+        "    public static final Other OTHER = null;\n"
+        "}\n"
+    ),
+    "lib/Color.java": "package lib;\npublic enum Color { RED, BLUE }\n",
+    "lib/Proto.java": "package lib;\npublic class Proto { public enum Cmd { SET } }\n",
+}
+
+
+def test_a_static_field_a_project_type_declares(tmp_path: Path) -> None:
+    """``Type.FIELD``, ``Type`` the ONE project type the file means (the rule
+    a method reference is bound by): an enum constant, or a field of the
+    type's own type, is that type as the call writes it; a field of a
+    builtin type is that type. A field of another type (written from the
+    declaring file's place), a field the type does not declare, a type the
+    file does not see and a variable named like the type state nothing."""
+    edges = _stubs(tmp_path, {**_LIB_FIELDS, "app/A.java": (
+        "package app;\n"
+        "import lib.*;\n"
+        "class A {\n"
+        "    void f(java.util.List<Object> xs) {\n"
+        "        g(Path2.ROOT, Path2.NAME, Path2.RAW, Path2.LIST, Path2.OTHER, Color.RED,\n"
+        "          Proto.Cmd.SET, Path2.MISSING, lib.Path2.ROOT, Unknown.X);\n"
+        "        xs.forEach(Path2 -> g(Path2.ROOT));\n"
+        "    }\n"
+        "}\n"
+    )}, "A.f")
+    got = [_types(e.meta["arguments"]) for e in edges if e.meta["callee_name"] == "g"]
+    assert got == [
+        ["Path2", "String", "byte[]", None, None, "Color", "Proto.Cmd", None, "lib.Path2", None],
+        [None],
+    ]
+    shadowed = _stubs(tmp_path / "again", {**_LIB_FIELDS, "app/A.java": (
+        "package app;\nimport lib.*;\nclass A { void h(Object Color) { g(Color.RED); } }\n"
+    )}, "A.h")
+    assert [_types(e.meta["arguments"]) for e in shadowed if e.meta["callee_name"] == "g"] == [[None]]
+
+
 def test_a_construction_stub_states_its_arguments(tmp_path: Path) -> None:
     (args,) = _arguments(tmp_path, 'new Box(s, 1, null);', callee="Box")
     assert _types(args) == ["String", "int", "null"]
@@ -502,6 +547,27 @@ def test_end_to_end_an_enum_reaches_the_interface_it_implements(tmp_path: Path) 
         if e["type"] == "implements" and e["src"] == keyword["id"] and e["dst"] in nodes
     ] == ["Rawable"]
     assert _bound(data, "Main.run", "Args.add") == [(4, 3, "receiver_type")]
+
+
+def test_end_to_end_a_static_field_chooses_the_overload(tmp_path: Path) -> None:
+    data = _map(tmp_path, {
+        **_LIB_FIELDS,
+        "lib/Path.java": "package lib;\npublic class Path { }\n",
+        "lib/Json.java": (
+            "package lib;\n"
+            "public class Json {\n"
+            "    public void set(String key, Path path) {}\n"
+            "    public void set(String key, Path2 path) {}\n"
+            "}\n"
+        ),
+        "app/Main.java": (
+            "package app;\nimport lib.*;\n"
+            "public class Main {\n"
+            '    void run(Json j) { j.set("k", Path2.ROOT); }\n'
+            "}\n"
+        ),
+    })
+    assert _bound(data, "Main.run", "Json.set") == [(4, 4, "receiver_type")]
 
 
 def test_end_to_end_an_argument_nothing_is_known_about_stays_a_tie(tmp_path: Path) -> None:

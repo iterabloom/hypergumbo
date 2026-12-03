@@ -890,6 +890,13 @@ def _walk_tree(node: "tree_sitter.Node"):
 _JAVA_LITERAL_RECEIVERS: frozenset[str] = frozenset({"string_literal", "class_literal"})
 
 
+#: ``java.lang`` types an argument may be stated by from another file's
+#: declaration: a name no import can make mean another type in practice.
+_JAVA_BUILTIN_REFERENCE_TYPES: frozenset[str] = frozenset({
+    "String", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double",
+})
+
+
 #: Java's primitive types (JLS 4.2): a declared return type, never a type a
 #: receiver can be looked up on.
 _JAVA_PRIMITIVE_TYPES: frozenset[str] = frozenset({
@@ -2932,23 +2939,29 @@ class _JavaReferenceIndex(NamedTuple):
     ``methods_by_qualified``: every method by its package-qualified name
     (``b.Foo.m``), so the member of the ONE type the file means is found by
     that type's identity, never by the package-less ``Foo.m`` a namesake in
-    another package also has (WI-sokuh).
+    another package also has (WI-sokuh). ``fields_by_qualified``: every
+    field (an enum constant too) the same way, for an argument
+    ``Type.FIELD`` (:func:`_java_declared_field`).
     """
 
     types_by_short: dict[str, list[Symbol]]
     methods_by_qualified: dict[str, list[Symbol]]
+    fields_by_qualified: dict[str, list[Symbol]]
 
 
 def _java_reference_index(symbols: Iterable[Symbol]) -> _JavaReferenceIndex:
     """Index ``symbols`` for :func:`_visible_java_type` and :func:`_java_declared_method`."""
     types: dict[str, list[Symbol]] = {}
     methods: dict[str, list[Symbol]] = {}
+    fields: dict[str, list[Symbol]] = {}
     for sym in symbols:
         if sym.kind in _JAVA_TYPE_SYMBOL_KINDS:
             types.setdefault(sym.name.rpartition(".")[2], []).append(sym)
         elif sym.kind == "method" and sym.qualified_name:
             methods.setdefault(sym.qualified_name, []).append(sym)
-    return _JavaReferenceIndex(types, methods)
+        elif sym.kind == "field" and sym.qualified_name:
+            fields.setdefault(sym.qualified_name, []).append(sym)
+    return _JavaReferenceIndex(types, methods, fields)
 
 
 def _visible_java_type(
@@ -2995,6 +3008,38 @@ def _java_declared_method(
         if m.path == owner.path
     ]
     return declared[-1] if declared else None
+
+
+def _java_declared_field(
+    owner: Symbol, member: str, index: _JavaReferenceIndex,
+) -> Symbol | None:
+    """The field (or enum constant) ``member`` that the type ``owner``
+    itself declares, in the type's own file; ``None`` for one it does not
+    declare (an inherited one is not looked for) or two of the name."""
+    declared = [
+        f for f in index.fields_by_qualified.get(f"{owner.qualified_name}.{member}", ())
+        if f.path == owner.path
+    ]
+    return declared[0] if len(declared) == 1 else None
+
+
+def _java_static_field_type(field: Symbol, owner: Symbol, written_owner: str) -> str | None:
+    """The type an argument ``Owner.FIELD`` states, from the field the owner
+    declares: an enum constant, or a field of the owner's own type, is the
+    owner AS THE CALL WRITES IT (so the caller's place resolves it); a field
+    of a builtin type (a primitive, ``String``, a box, an array of one) is
+    that type. Any other field type is written from the declaring file's
+    place, which the caller's may not see: ``None``."""
+    declared = field.signature
+    if declared is None:
+        return written_owner if owner.kind == "enum" else None
+    head = without_type_arguments(declared).strip()
+    if head == owner.name.rpartition(".")[2]:
+        return written_owner
+    element = head.split("[", 1)[0].strip()
+    if element in _JAVA_PRIMITIVE_TYPES or element in _JAVA_BUILTIN_REFERENCE_TYPES:
+        return " ".join(declared.split())
+    return None
 
 
 def _java_external_base(
@@ -4294,7 +4339,9 @@ def _extract_edges(
             if _node_text(field, source) == "length" and obj.type != "this":
                 held = _expression_type(obj, budget - 1)
                 return "int" if held is not None and held.endswith("[]") else None
-            body = _named_body(node) if obj.type == "this" else None
+            if obj.type != "this":
+                return _static_field_type(obj, _node_text(field, source))
+            body = _named_body(node)
             if body is None:
                 return None
             return _definite(own_fields.get(body.start_byte, {}).get(_node_text(field, source)))
@@ -4357,6 +4404,23 @@ def _extract_edges(
             else _JAVA_ARITHMETIC_OPERATORS
         )
         return _java_promoted(operands) if operator in numeric else None
+
+    def _static_field_type(obj: "tree_sitter.Node", member: str) -> str | None:
+        """``Type.FIELD``: the type of a field the ONE project type ``obj``
+        names (the rule a method reference is bound by) declares
+        (:func:`_java_static_field_type`); ``None`` when ``obj`` is no such
+        type, or is a variable (a lambda parameter included)."""
+        written = _named_type(obj)
+        if written is None or written.split(".", 1)[0] in named_entries:
+            return None
+        place = (
+            _get_enclosing_method(obj, file_path, symbol_by_position)
+            or _get_enclosing_type_symbol(obj, file_path, symbol_by_position)
+            or file_anchor
+        )
+        owner = _visible_java_type(written, place, import_scope, reference_index)
+        found = _java_declared_field(owner, member, reference_index) if owner else None
+        return _java_static_field_type(found, owner, written) if found and owner else None
 
     def _names_java_lang_string(obj: "tree_sitter.Node") -> bool:
         """Whether the receiver ``obj`` names ``java.lang.String``: written
