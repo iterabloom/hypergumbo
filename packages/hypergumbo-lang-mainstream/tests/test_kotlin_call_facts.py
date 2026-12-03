@@ -311,10 +311,13 @@ def test_the_screen_holds_the_scope_functions_and_none_of_okhttps_own_names() ->
 def test_a_callees_return_type_is_read_where_the_callee_is_declared(tmp_path: Path) -> None:
     """``val q = runner.newQueue()``: ``TaskQueue`` is the return type written
     in ``TaskRunner``'s file, which imports it; the caller's file does not,
-    and Kotlin needs no import for an inferred type. The hint is then the
-    qualified name. A caller that imports the type gets its own name for it."""
-    result = _analyze(tmp_path, {
+    and Kotlin needs no import for an inferred type. The analyzer does not
+    type ``q``: its stub says where ``q`` came from, and the shared pass
+    resolves ``newQueue`` and reads its return type where it is declared
+    (ADR-0064 step 1). A namesake ``TaskQueue`` elsewhere is not reached."""
+    files = {
         "conc/TaskQueue.kt": "package conc\n\nclass TaskQueue {\n    fun schedule() {}\n}\n",
+        "fake/TaskQueue.kt": "package fake\n\nclass TaskQueue {\n    fun schedule() {}\n}\n",
         "run/TaskRunner.kt": (
             "package run\n\nimport conc.TaskQueue\n\n"
             "class TaskRunner {\n    fun newQueue(): TaskQueue = TaskQueue()\n}\n"
@@ -334,42 +337,56 @@ def test_a_callees_return_type_is_read_where_the_callee_is_declared(tmp_path: Pa
             "package conc\n\nimport run.TaskRunner\n\n"
             "fun use(r: TaskRunner) {\n    val q = r.newQueue()\n    q.schedule()\n}\n"
         ),
-    })
-    assert _facts(_one(_calls(result, "clean"), "schedule"))["receiver_type_hint"] == (
-        "conc.TaskQueue")
-    assert _facts(_one(_calls(result, "viaBare"), "newQueue"))["receiver_type_hint"] == (
-        "TaskRunner")
-    assert _facts(_one(_calls(result, "viaOwner"), "schedule"))["receiver_type_hint"] == (
-        "conc.TaskQueue")
-    assert _facts(_one(_calls(result, "use"), "schedule"))["receiver_type_hint"] == "TaskQueue"
+    }
+    result = _analyze(tmp_path / "facts", files)
+    assert _facts(_one(_calls(result, "clean"), "schedule"))["receiver_origin"] == {
+        "kind": "call", "callee": "newQueue", "argument_count": 0,
+        "receiver_type_hint": "TaskRunner", "call_construct": "method"}
+    assert _facts(_one(_calls(result, "viaOwner"), "schedule"))["receiver_origin"] == {
+        "kind": "call", "callee": "make", "argument_count": 0, "qualifier": "Factory",
+        "call_construct": "method"}
+    data = _map(tmp_path / "whole", files)
+    for caller in ("clean", "viaOwner", "use"):
+        assert _resolved(data, caller, "schedule") == [
+            ("conc.TaskQueue.schedule", "receiver_type")], caller
+    assert _resolved(data, "viaBare", "newQueue") == [
+        ("run.TaskRunner.newQueue", "receiver_type")]
 
 
 def test_a_declared_type_is_not_replaced_by_the_callees_return_type(tmp_path: Path) -> None:
     """``val w: WebSocket = newWebSocket()`` where ``newWebSocket`` returns a
-    ``RealWebSocket``: a variable's type is the type its declaration writes."""
-    result = _analyze(tmp_path, {"A.kt": (
+    ``RealWebSocket``: a variable's type is the type its declaration writes.
+    The undeclared ``r`` is the callee's result, typed by the pass."""
+    files = {"a/A.kt": (
         "package a\n\n"
         "interface WebSocket {\n    fun send()\n}\n"
         "class RealWebSocket : WebSocket {\n    override fun send() {}\n}\n"
         "fun newWebSocket(): RealWebSocket = RealWebSocket()\n"
-        "fun go() {\n    val w: WebSocket = newWebSocket()\n    w.send()\n"
-        "    val r = newWebSocket()\n    r.send()\n}\n"
-    )})
-    hints = sorted(_facts(e)["receiver_type_hint"] for e in _calls(result, "go")
-                   if (e.meta or {}).get("callee_name") == "send")
-    assert hints == ["RealWebSocket", "WebSocket"]
+        "fun declared() {\n    val w: WebSocket = newWebSocket()\n    w.send()\n}\n"
+        "fun inferred() {\n    val r = newWebSocket()\n    r.send()\n}\n"
+    )}
+    result = _analyze(tmp_path / "facts", files)
+    assert _facts(_one(_calls(result, "declared"), "send")) == {
+        "receiver_type_hint": "WebSocket", "call_construct": "method"}
+    assert _facts(_one(_calls(result, "inferred"), "send")) == {
+        "call_construct": "method",
+        "receiver_origin": {"kind": "call", "callee": "newWebSocket", "argument_count": 0}}
+    data = _map(tmp_path / "whole", files)
+    assert _resolved(data, "declared", "send") == [("a.WebSocket.send", "receiver_type")]
+    assert _resolved(data, "inferred", "send") == [("a.RealWebSocket.send", "receiver_type")]
 
 
 def test_a_call_drawn_from_the_file_anchor_types_through_the_files_package(
     tmp_path: Path,
 ) -> None:
-    """A top-level ``val`` initialiser is drawn from the file anchor, which has
-    no qualified name: the callee's owner is looked up in the file's package
-    (and, with no package, among the global names)."""
+    """A top-level ``val`` initialiser is drawn from the file anchor; the
+    property ``made`` states where it came from, and the pass resolves
+    ``maker.make()`` from the function that calls on ``made``, whose file's
+    package (and, with no package, the global names) holds ``Maker``."""
     for package, rel in (("p", "p/"), (None, "")):
         header = f"package {package}\n\n" if package else ""
         root = tmp_path / (package or "nopkg")
-        result = _analyze(root, {
+        files = {
             f"{rel}Maker.kt": header + (
                 "class Product {\n    fun go() {}\n}\n"
                 "class Maker {\n    fun make(): Product = Product()\n}\n"
@@ -378,8 +395,14 @@ def test_a_call_drawn_from_the_file_anchor_types_through_the_files_package(
                 "val maker = Maker()\nval made = maker.make()\n"
                 "fun use() {\n    made.go()\n}\n"
             ),
-        })
-        assert _facts(_one(_calls(result, "use"), "go"))["receiver_type_hint"] == "Product"
+        }
+        result = _analyze(root / "facts", files)
+        assert _facts(_one(_calls(result, "use"), "go"))["receiver_origin"] == {
+            "kind": "call", "callee": "make", "argument_count": 0,
+            "receiver_type_hint": "Maker", "call_construct": "method"}
+        data = _map(root / "whole", files)
+        assert _resolved(data, "use", "go") == [
+            (f"{package}.Product.go" if package else "Product.go", "receiver_type")], package
 
 
 def test_a_return_type_no_declaration_answers_types_nothing(tmp_path: Path) -> None:
