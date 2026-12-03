@@ -44,7 +44,7 @@ would bring back the binds by name that the rule above removed.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Final
 
 CANDIDATES_KEY: Final[str] = "candidates"
@@ -64,3 +64,21 @@ def listed(ids: Iterable[str] | None) -> tuple[list[str], int]:
     if len(kept) < 2:
         return [], 0
     return kept[:CANDIDATES_CAP], max(0, len(kept) - CANDIDATES_CAP)
+
+
+def of_one_callable(ids: object, qualified_name_of: Callable[[str], str | None]) -> bool:
+    """Is a candidate list a tie among declarations of ONE qualified name:
+    the overloads of one callable, its owner known (ADR-0064 ruling 4)?
+
+    Such a list says the call runs one of them. A reader that asks what MAY
+    run reaches each (``cli.tied_overload_hops``), and a linker that guesses
+    an owner for an untyped receiver has nothing to add
+    (``method_call_recovery``). A list of declarations of different
+    qualified names (two packages that each supply a name) is the weaker
+    statement of the module docstring: which owner is meant was not known.
+    Fewer than two ids, or an id with no qualified name: no."""
+    if not isinstance(ids, list) or len(ids) < 2:
+        return False
+    names = {qualified_name_of(i) if isinstance(i, str) else None for i in ids}
+    return len(names) == 1 and bool(next(iter(names)))
+

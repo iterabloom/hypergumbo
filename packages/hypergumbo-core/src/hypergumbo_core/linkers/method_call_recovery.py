@@ -60,6 +60,9 @@ A single post-analysis pass, language-agnostic. For each caller N:
      receiver has already refuted that, and ``audio.getSampleRate()`` in a
      method that separately instantiates ``OfflineTts`` is the measured case
      (WI-nakut). No stamp means no second opinion and nothing changes.
+  3r. Skip a stub an earlier linker left tied among the overloads of one
+     callable (``meta.candidates`` of one qualified name): the receiver was
+     typed, and the open question is which overload, not which class.
   3s. Refuse when the producer stated a ``meta.receiver_origin`` of kind
      ``builtin_value`` (``hypergumbo_core.receiver_origin``): the receiver is
      a value of the language itself, an instance of no class the caller
@@ -133,6 +136,7 @@ from .. import resolved_by
 from ..member_names import member_short_name
 from ..argument_fit import judges
 from ..arguments import stated as stated_arguments
+from ..candidates import of_one_callable
 from ..overload_arity import (
     best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
 )
@@ -426,6 +430,24 @@ def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
     )
 
 
+def _left_among_overloads(stub: Edge, sym_by_id: "dict[str, Symbol]") -> bool:
+    """Did an earlier linker leave ``stub`` tied among the overloads of one
+    callable (``meta["candidates"]``, every site's list;
+    ``candidates.of_one_callable``)? Its receiver was typed and the owner is
+    known: a class guessed from what the caller constructs is not asked."""
+    meta = stub.meta or {}
+    sites = meta.get("candidates_values")
+
+    def qualified_name_of(symbol_id: str) -> str | None:
+        symbol = sym_by_id.get(symbol_id)
+        return symbol.qualified_name if symbol is not None else None
+
+    return any(
+        of_one_callable(ids, qualified_name_of)
+        for ids in (sites if isinstance(sites, list) else [meta.get("candidates")])
+    )
+
+
 @register_linker(
     "method-call-recovery-linker",
     priority=35,  # After containment (12) + inheritance (15); before rollups.
@@ -462,6 +484,7 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         if (
             e.edge_type == "calls" and e.dst.endswith(":unresolved")
             and e.id not in answered and not stated_as_consumed(e)
+            and not _left_among_overloads(e, sym_by_id)
         ):
             name = parse_unresolved_name(e.dst)
             if name is not None:
