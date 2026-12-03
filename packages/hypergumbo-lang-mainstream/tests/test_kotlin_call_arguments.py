@@ -593,3 +593,31 @@ def test_end_to_end_an_object_argument_drops_no_overload(tmp_path: Path) -> None
     assert _targets(result, "viaObject") == []
     assert _targets(result, "viaType") == [
         (7, "Builder.addInterceptor(interceptor: Interceptor): Builder")]
+
+
+def test_end_to_end_a_trailing_lambda_takes_the_function_typed_overload(
+    tmp_path: Path,
+) -> None:
+    """``check("x") { .. }`` among ``(String, () -> List<T>)`` and
+    ``(String, List<T>)``: the trailing lambda is the last argument, and a
+    lambda fits a parameter written as a function type exactly. Control: a
+    list argument nothing types leaves the two tied."""
+    (tmp_path / "pin").mkdir()
+    (tmp_path / "pin" / "Pinner.kt").write_text(
+        "package pin\n\n"
+        "class Cert\n"
+        "class Pinner {\n"
+        "    fun check(host: String, certs: List<Cert>) {}\n"
+        "    fun check(host: String, certsFn: () -> List<Cert>) {}\n"
+        "}\n"
+        "fun lazy(p: Pinner) {\n"
+        "    p.check(\"x\") { listOf(Cert()) }\n"           # 9
+        "}\n"
+        "fun eager(p: Pinner) {\n"
+        "    p.check(\"x\", listOf(Cert()))\n"
+        "}\n"
+    )
+    result = analyze_and_link(tmp_path)
+    assert [t for t in _targets(result, "lazy") if "check" in t[1]] == [
+        (9, "Pinner.check(host: String, certsFn: () -> List<Cert>)")]
+    assert [t for t in _targets(result, "eager") if "check" in t[1]] == []
