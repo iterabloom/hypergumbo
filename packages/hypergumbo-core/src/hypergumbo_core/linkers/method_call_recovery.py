@@ -136,7 +136,7 @@ from .. import resolved_by
 from ..member_names import member_short_name
 from ..argument_fit import judges
 from ..arguments import stated as stated_arguments
-from ..candidates import of_one_callable
+from ..candidates import tied_callables
 from ..overload_arity import (
     best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
 )
@@ -433,19 +433,14 @@ def _hint_agrees_with_declared(hint_class: "Symbol", declared: str) -> bool:
 def _left_among_overloads(stub: Edge, sym_by_id: "dict[str, Symbol]") -> bool:
     """Did an earlier linker leave ``stub`` tied among the overloads of one
     callable (``meta["candidates"]``, every site's list;
-    ``candidates.of_one_callable``)? Its receiver was typed and the owner is
+    ``candidates.tied_callables``)? Its receiver was typed and the owner is
     known: a class guessed from what the caller constructs is not asked."""
-    meta = stub.meta or {}
-    sites = meta.get("candidates_values")
 
     def qualified_name_of(symbol_id: str) -> str | None:
         symbol = sym_by_id.get(symbol_id)
         return symbol.qualified_name if symbol is not None else None
 
-    return any(
-        of_one_callable(ids, qualified_name_of)
-        for ids in (sites if isinstance(sites, list) else [meta.get("candidates")])
-    )
+    return bool(tied_callables(stub.meta, qualified_name_of))
 
 
 @register_linker(

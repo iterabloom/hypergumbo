@@ -37,16 +37,18 @@ A REACH ONLY FOR ONE CALLABLE'S OVERLOADS. A list whose candidates are all
 declarations of one qualified name is a call left tied among the overloads
 of one callable, the owner known (ADR-0064 ruling 4): the call runs one of
 them, and ``dead-code-maybe`` reaches each (``cli.tied_overload_hops``).
-A linker that finds the same overloads keeps the tie in any language
-(``inherited_calls``), rather than pick among them as it would for a stub
-that states none.
+A linker with no evidence the analyzer lacked does not answer such a stub
+(``inherited_calls``, in a language whose overloads it does not judge by
+their parameters' types; ``method_call_recovery``), rather than pick among
+the overloads, or walk to a namesake, as it would for a stub that states
+none.
 A list of same-named declarations of DIFFERENT qualified names is not a
 reach: which owner is meant is what was not known, and reading it as reach
 would bring back the binds by name that the rule above removed.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Final
 
 CANDIDATES_KEY: Final[str] = "candidates"
@@ -73,15 +75,35 @@ def of_one_callable(ids: object, qualified_name_of: Callable[[str], str | None])
     the overloads of one callable, its owner known (ADR-0064 ruling 4)?
 
     Such a list says the call runs one of them. A reader that asks what MAY
-    run reaches each (``cli.tied_overload_hops``), a linker that walks to the
-    same overloads keeps the tie (``inherited_calls``), and a linker that
-    guesses an owner for an untyped receiver has nothing to add
-    (``method_call_recovery``). A list of declarations of different
+    run reaches each (``cli.tied_overload_hops``), and a linker asks which
+    callables a stub is tied among (:func:`tied_callables`). A list of declarations of different
     qualified names (two packages that each supply a name) is the weaker
     statement of the module docstring: which owner is meant was not known.
     Fewer than two ids, or an id with no qualified name: no."""
+    return _one_callable(ids, qualified_name_of) is not None
+
+
+def _one_callable(ids: object, qualified_name_of: Callable[[str], str | None]) -> str | None:
+    """The one qualified name the declarations ``ids`` share
+    (:func:`of_one_callable`), or ``None``."""
     if not isinstance(ids, list) or len(ids) < 2:
-        return False
+        return None
     names = {qualified_name_of(i) if isinstance(i, str) else None for i in ids}
-    return len(names) == 1 and bool(next(iter(names)))
+    return (next(iter(names)) or None) if len(names) == 1 else None
+
+
+def tied_callables(
+    meta: Mapping[str, object] | None, qualified_name_of: Callable[[str], str | None],
+) -> set[str]:
+    """The qualified names of the callables a stub's lists leave its call
+    tied among (:func:`of_one_callable`), over every call site the stub
+    stands for: ``candidates_values`` where its sites differ, else
+    ``candidates``. Empty when no list is a tie of one callable."""
+    meta = meta or {}
+    sites = meta.get(CANDIDATES_KEY + "_values")
+    lists = sites if isinstance(sites, list) else [meta.get(CANDIDATES_KEY)]
+    return {
+        name for ids in lists
+        if (name := _one_callable(ids, qualified_name_of)) is not None
+    }
 

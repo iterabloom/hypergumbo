@@ -222,9 +222,9 @@ class TestAStatedTieIsNotPickedAgain:
     """An analyzer that left a call tied among the overloads of ONE callable
     (C++'s own-class members) states them on the stub. A linker that finds
     the same overloads is then left with the same tie, in a language whose
-    overloads it otherwise picks among by position (ADR-0064 ruling 4): the
-    walk and the declared-name step refuse and report, instead of drawing
-    the pick."""
+    overloads it otherwise picks among by position, or by which needs no
+    default (ADR-0064 ruling 4): the stub is not answered by the walk or the
+    declared-name step, and nothing is reported, its own list standing."""
 
     KWS = _cpp("cpp:Kws", "Kws", "class", "Kws", (1, 20))
     RUN_A = _cpp("cpp:Kws.run1", "Kws::run", "method", "Kws::run", (3, 4), ["x"])
@@ -244,7 +244,7 @@ class TestAStatedTieIsNotPickedAgain:
     def test_the_walk_refuses_the_stated_tie(self) -> None:
         stub, result = self._site1([self.RUN_A.id, self.RUN_B.id])
         assert result.edges == []
-        assert result.refused == [(stub.id, [self.RUN_A.id, self.RUN_B.id])]
+        assert result.refused == []
 
     def test_without_a_stated_tie_the_walk_picks_as_before(self) -> None:
         """Control: C++ does not judge overloads, so with nothing stated the
@@ -284,7 +284,150 @@ class TestAStatedTieIsNotPickedAgain:
 
         stub, result = link([f1.id, f2.id])
         assert result.edges == []
-        assert result.refused == [(stub.id, [f1.id, f2.id])]
+        assert result.refused == []
         # Control: nothing stated, the first by position is bound.
         _stub_edge, result = link(None)
         assert [e.dst for e in result.edges] == [f1.id]
+
+    RUN_D = Symbol(
+        id="cpp:Kws.run3", name="Kws::run", kind="method", language="cpp", path="/k.cpp",
+        qualified_name="Kws::run",
+        span=Span(start_line=10, end_line=11, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+        meta={"parameters": [
+            {"name": "x", "type": None, "default": False},
+            {"name": "y", "type": None, "default": True},
+        ]},
+    )
+
+    def _with_a_default(self, meta: dict[str, object]) -> LinkerResult:
+        """``go`` calls ``run(a)``; ``run(x)`` and ``run(x, y = 0)`` both take
+        it, and the walk prefers the one that needs no default."""
+        stub = make_unresolved_edge(
+            "cpp", self.GO.id, "run", 8, "test-pass", "test-run",
+            enclosing_class="Kws", argument_count=1,
+        )
+        stub.meta = {**(stub.meta or {}), **meta}
+        return link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[self.KWS, self.RUN_A, self.RUN_D, self.GO],
+            edges=[stub], import_scopes={"/k.cpp": ImportScope()},
+        ))
+
+    def test_the_overload_that_needs_no_default_is_not_picked_from_a_stated_tie(self) -> None:
+        """C++ does not rank overloads by their default arguments: the rule
+        the walk shares with Java, C# and Kotlin is no evidence here."""
+        result = self._with_a_default({"candidates": [self.RUN_A.id, self.RUN_D.id]})
+        assert result.edges == []
+        assert result.refused == []
+        # Control: nothing stated, the walk binds the one that needs no default.
+        assert [e.dst for e in self._with_a_default({}).edges] == [self.RUN_A.id]
+
+    def test_a_tie_stated_at_one_of_several_call_sites_is_kept(self) -> None:
+        """A stub that stands for several call sites states each site's list
+        (``candidates_values``); a tie at any of them is one the walk would
+        undo."""
+        result = self._with_a_default({
+            "candidates_values": [[self.RUN_A.id, self.RUN_D.id], None],
+        })
+        assert result.edges == []
+
+    def test_a_stated_tie_with_no_argument_count_is_kept(self) -> None:
+        """A call that writes a pack expansion states no count; the walk has
+        still nothing the analyzer lacked."""
+        _stub_edge, result = self._site1([self.RUN_A.id, self.RUN_B.id], count=None)
+        assert result.edges == []
+        # Control: nothing stated, the walk keeps the one its index lists last.
+        _stub_edge, result = self._site1(None, count=None)
+        assert [e.dst for e in result.edges] == [self.RUN_B.id]
+
+    def test_the_declared_name_step_keeps_a_stated_tie_from_the_one_needing_no_default(self) -> None:
+        f1 = _cpp("cpp:f1", "f", "function", "ns::f", (1, 2), ["x"])
+        f2 = Symbol(
+            id="cpp:f2", name="f", kind="function", language="cpp", path="/k.cpp",
+            qualified_name="ns::f", span=Span(start_line=3, end_line=4, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run",
+            meta={"parameters": [
+                {"name": "x", "type": None, "default": False},
+                {"name": "y", "type": None, "default": True},
+            ]},
+        )
+        use = _cpp("cpp:use", "use", "function", "ns::use", (5, 6), [])
+
+        def link(candidates: list[str] | None) -> LinkerResult:
+            stub = make_unresolved_edge(
+                "cpp", use.id, "f", 5, "test-pass", "test-run",
+                argument_count=1, candidates=candidates,
+            )
+            return link_inherited_calls(LinkerContext(
+                repo_root=Path("/"), symbols=[f1, f2, use], edges=[stub],
+                import_scopes={"/k.cpp": ImportScope()},
+            ))
+
+        result = link([f1.id, f2.id])
+        assert result.edges == []
+        assert result.refused == []
+        # Control: nothing stated, the one that needs no default is bound.
+        assert [e.dst for e in link(None).edges] == [f1.id]
+
+    def test_a_language_that_judges_still_chooses_by_the_stated_arguments(self) -> None:
+        """Control: where overloads are chosen by their parameters' types, the
+        linker has evidence the analyzer's list did not weigh."""
+        def java(sid: str, name: str, kind: str, lines: tuple[int, int],
+                 parameter_type: str | None = None) -> Symbol:
+            return Symbol(
+                id=sid, name=name, kind=kind, language="java", path="/K.java",
+                qualified_name=name, span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+                origin="test", origin_run_id="test-run",
+                meta=None if parameter_type is None else {"parameters": [
+                    {"name": "x", "type": parameter_type, "default": False},
+                ]},
+            )
+
+        kws = java("java:Kws", "Kws", "class", (1, 20))
+        by_int = java("java:Kws.run1", "Kws.run", "method", (3, 4), "int")
+        by_string = java("java:Kws.run2", "Kws.run", "method", (5, 6), "String")
+        go = java("java:Kws.go", "Kws.go", "method", (7, 9))
+        stub = make_unresolved_edge(
+            "java", go.id, "run", 8, "test-pass", "test-run",
+            enclosing_class="Kws", argument_count=1, arguments=[{"type": "String"}],
+            candidates=[by_int.id, by_string.id],
+        )
+        result = link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[kws, by_int, by_string, go],
+            edges=[stub], import_scopes={"/K.java": ImportScope()},
+        ))
+        assert [e.dst for e in result.edges] == [by_string.id]
+
+    def test_a_namesake_class_of_another_file_is_not_walked_to(self) -> None:
+        """The analyzer said the call runs an overload of ``Kws::run``. A walk
+        by the class's NAME starts from every ``Kws``; another file's has a
+        ``run`` of another qualified name, which the list rules out."""
+        def other(sid: str, name: str, kind: str, qualified: str, lines: tuple[int, int]) -> Symbol:
+            return Symbol(
+                id=sid, name=name, kind=kind, language="cpp", path="/other.cpp",
+                qualified_name=qualified,
+                span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+                origin="test", origin_run_id="test-run",
+                meta={"parameters": [{"name": "x", "type": None, "default": False}]}
+                if kind == "method" else None,
+            )
+
+        namesake = other("cpp:other:Kws", "Kws", "class", "unit::Kws", (1, 9))
+        its_run = other("cpp:other:Kws.run", "Kws::run", "method", "unit::Kws::run", (2, 3))
+
+        def link(candidates: list[str] | None) -> LinkerResult:
+            stub = make_unresolved_edge(
+                "cpp", self.GO.id, "run", 8, "test-pass", "test-run",
+                enclosing_class="Kws", argument_count=1, candidates=candidates,
+            )
+            return link_inherited_calls(LinkerContext(
+                repo_root=Path("/"), symbols=[namesake, its_run, self.KWS, self.RUN_A, self.RUN_B, self.GO],
+                edges=[stub],
+                import_scopes={"/k.cpp": ImportScope(), "/other.cpp": ImportScope()},
+            ))
+
+        result = link([self.RUN_A.id, self.RUN_B.id])
+        assert result.edges == []
+        assert result.refused == []
+        # Control: nothing stated, the walk by name binds a ``run``.
+        assert len(link(None).edges) == 1
