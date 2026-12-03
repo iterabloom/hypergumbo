@@ -1,0 +1,33 @@
+- op: create  # d49a
+  at: '2026-12-03T02:28:55Z'  # d49a
+  by: agent  # d49a
+  actor: jgstern_agent  # d49a
+  clock: 1  # d49a
+  nonce: d49a  # d49a
+  data:  # d49a
+    kind: work_item  # d49a
+    title: "A fold that absorbs a linker's edge drops its derived_from, so the stub it consumed stays unmarked (deduplicate_edges, remap collapse; js_module and build_target named)"  # d49a
+    status: todo_hard  # d49a
+    priority: 3  # d49a
+    parent:  # d49a
+    tags:  # d49a
+    - analysis_quality  # d49a
+    - call_graph  # d49a
+    - linker_infrastructure  # d49a
+    isbefore: []  # d49a
+    duplicate_of: []  # d49a
+    not_duplicate_of: []  # d49a
+    pr_ref:  # d49a
+    description: "WHAT\nWhen two edges share (src, dst, type), `deduplicate_edges` keeps the first and absorbs the second with `_absorb_call_site` (ir.py). That fold carries call lines, per-call-site meta keys and `resolved_by`. It does not carry `derived_from`. So when the absorbed edge is a linker's and its `derived_from` names the stub it consumed, the statement \"this stub resolves to that target\" is gone before finalize runs, and ADR-0057 §14.1 (`_demote_stubs_named_as_consumed`) has nothing to read: the stub stays unmarked at full rank next to the resolved edge.\n\nREPRO (run on dev 4515b7fc2)\nTwo `Edge.create(...)` with the same src, dst and type \"calls\": the first origin \"scip\" with no derived_from, the second origin \"some-linker\" with derived_from=[\"edge:sha256:stub\"]. `deduplicate_edges([a, b])` returns one edge: origin ['scip'], derived_from None, meta {'call_lines': [3, 5]}.\n\nSCOPE, what is and is not covered\n- Covered since PR #2526: the inherited-calls linker. Its dedup guards no longer mint a duplicate; they state the consumption on the stub (`meta.consumed_by`), which no fold touches.\n- NOT covered: every other linker with the grant that mints a resolved edge for a pair some earlier edge already holds. The channel review (~/hypergumbo_lab_notebook/demo_prep_12022026/JIMIS_CHANNEL_REVIEW.md, option 3 and \"File separately\") names `js_module` and `build_target` edges. The remap collapse (`apply_external_id_remap`) folds the same way.\n- NOT measured: how often this happens on any repository. No count of absorbed linker edges exists.\n\nWHY NOT FIXED WITH WI-jimis\nCarrying `derived_from` through the fold (the review's option 3) first needs linker edges to carry the stub's per-site facts, and a ruling on what `resolved_by_values` and `<key>_values` mean when a second pass, not a second call site, is absorbed. Otherwise the survivor reads \"sites disagree\" on an edge with one site.\n\nDIRECTIONS (not decided)\n(a) Each such linker states consumption through `LinkerResult.consumed`, as inherited-calls does. No fold change. (b) The fold unions `derived_from` only (not origin, not per-site keys). First step either way: count absorbed edges that carry a `derived_from` naming an unresolved edge, on the bakeoff corpus."  # d49a
+    fields: {}  # d49a
+- op: update  # bd94
+  at: '2026-12-03T02:29:18Z'  # bd94
+  by: agent  # bd94
+  actor: jgstern_agent  # bd94
+  clock: 2  # bd94
+  nonce: bd94  # bd94
+  set: {}  # bd94
+  add:  # bd94
+    tags: [infrastructure_linkers]  # bd94
+  remove:  # bd94
+    tags: [linker_infrastructure]  # bd94

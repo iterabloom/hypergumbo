@@ -1,0 +1,23 @@
+- op: create  # 07a5
+  at: '2026-12-03T02:29:19Z'  # 07a5
+  by: agent  # 07a5
+  actor: jgstern_agent  # 07a5
+  clock: 1  # 07a5
+  nonce: 07a5  # 07a5
+  data:  # 07a5
+    kind: work_item  # 07a5
+    title: "inherited-calls step 2b falls through to step 3 when the member's calls edge already exists: Java gets a uses edge to the type for a call that is answered"  # 07a5
+    status: todo_hard  # 07a5
+    priority: 3  # 07a5
+    parent:  # 07a5
+    tags:  # 07a5
+    - analysis_quality  # 07a5
+    - call_graph  # 07a5
+    - infrastructure_linkers  # 07a5
+    - java  # 07a5
+    isbefore: []  # 07a5
+    duplicate_of: []  # 07a5
+    not_duplicate_of: []  # 07a5
+    pr_ref:  # 07a5
+    description: "WHAT\nIn `_resolve_site2` (linkers/inherited_calls.py), step 2b binds a call to a field or property of that name declared on the settled type. When that (caller, member) pair already exists, the loop skips it and control falls through to step 3, whose premise is \"the method is nowhere on the type's chain\". For a language in `_SITE2_TYPE_USE_LANGS` (Java only) step 3 then mints a `uses` edge from the caller to the type.\n\nSo the same call gives different output by who held the calls edge first: if this linker binds the member, one `calls` edge and no `uses` edge; if another producer already holds the `calls` edge to the member, the linker adds a `uses` edge to the type. Steps 1 and 2 return None in the same situation.\n\nEVIDENCE\nRead in code on dev 4515b7fc2 (step 2b: `if member is not None and not existing_call_pairs.answered(edge, member.id): return declared_on_the_type(...)`; no return when the pair is answered). NOT reproduced: no fixture or repository run shows the extra edge. It needs a Java call on a settled-type receiver to a field or property of the call's name, with the calls edge to that member already present (a second stub of the same caller to the same member is enough).\n\nSince PR #2526 the answered pair is also stated on the stub (`meta.consumed_by`), so the stub is marked superseded AND a `uses` edge is minted for it.\n\nFIX DIRECTION\nReturn None from step 2b when the pair is answered, as steps 1 and 2 do. A test per outcome: member bound (calls edge, no uses edge); member pair already held (no edge, consumption stated)."  # 07a5
+    fields: {}  # 07a5

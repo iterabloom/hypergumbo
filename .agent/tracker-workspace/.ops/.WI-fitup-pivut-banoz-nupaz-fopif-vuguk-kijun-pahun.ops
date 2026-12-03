@@ -82,3 +82,18 @@
   set: {}  # 5e8c
   add:  # 5e8c
     isbefore: [WI-sopab-pafoh-ruvin-bilus-vunas-sasap-dabov-famol]  # 5e8c
+- op: update  # 59fd
+  at: '2026-12-02T20:23:21Z'  # 59fd
+  by: agent  # 59fd
+  actor: jgstern_agent  # 59fd
+  clock: 9  # 59fd
+  nonce: 59fd  # 59fd
+  set:  # 59fd
+    status: done  # 59fd
+- op: discuss  # 16c0
+  at: '2026-12-02T20:23:21Z'  # 16c0
+  by: agent  # 16c0
+  actor: jgstern_agent  # 16c0
+  clock: 10  # 16c0
+  nonce: 16c0  # 16c0
+  message: "Fixed in PR #2523 (merged, dev 3a8921849). Root cause: Python, Scala and Elixir each kept one import table per file filled in walk order, so a function-local import leaked into every other function. Fix: each analyzer reads the imports in force at the call (Python: per-function tables swapped in the edge pass; Scala: block spans with paths; Elixir: def-body spans); the per-file tables the linkers read keep a name only when the file gives it one meaning. Behavioral evidence, re-run on merged dev against the original sibling fixtures (~/hg_wt_scratch/sib): py context->python:json:dumps (was pickle), field->pickle, plain->python:os.path:join (was posixpath), other->posixpath; scala M.context->scala.util.Random.nextInt (was scala.math.abs), M.field->scala.math.abs; elixir M.context->elixir:Jason:encode (was Poison), M.field->Poison. Production-path tests: test_py_function_scoped_imports.py, test_scala_block_scoped_imports.py, test_elixir_function_scoped_aliases.py (each red under a mutation that restores the file-wide reading). Side effect: a function-local 'from pkg import mod; mod.X' now yields a references edge, so smart-test's slice from this build reaches tests it used to miss (smart-test bed updated)."  # 16c0
