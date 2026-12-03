@@ -2742,6 +2742,39 @@ def _dotted_receiver(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     return None
 
 
+def _constructed_type_as_written(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The type an ``object_creation_expression`` names when it is not a bare
+    identifier: a generic name (``new List<int>()`` -> ``List``) or one
+    written through its namespace (``new System.Text.StringBuilder()``), type
+    arguments dropped as the other languages' construction stubs drop them; a
+    keyword type is its keyword (``new object()``). None for any other form
+    (``new int?(5)``, a tuple type)."""
+    for child in node.children:
+        if child.type in (
+            "generic_name", "qualified_name", "alias_qualified_name", "predefined_type",
+        ):
+            return _strip_type_arguments(_written_type(node_text(child, source)))
+    return None
+
+
+def _construction_stub(
+    caller: Symbol, written: str, node: "tree_sitter.Node", run: AnalysisRun,
+) -> Edge:
+    """The unresolved ``instantiates`` stub of ``new written(...)``: the type
+    as written and the number of arguments (none for ``new T { .. }``)."""
+    arguments = find_child_by_type(node, "argument_list")
+    return make_unresolved_edge(
+        "csharp", caller.id, written, node.start_point[0] + 1,
+        PASS_ID, run.execution_id,
+        instantiates=True,
+        call_construct="constructor",
+        argument_count=(
+            sum(1 for c in arguments.children if c.type == "argument")
+            if arguments is not None else 0
+        ),
+    )
+
+
 def _resolve_member_chain(
     node: "tree_sitter.Node",
     source: bytes,
@@ -3246,6 +3279,16 @@ def _extract_edges_from_file(
             current_function = _enclosing_member(node, decl_index)
             type_node = find_child_by_type(node, "identifier")
             type_name = node_text(type_node, source) if type_node else None
+            # ``new Box<int>()`` names ``Box``; ``new System.Text.StringBuilder()``
+            # names a type through its namespace, which no table of this file
+            # is keyed by: it is reported as written and the linkers bind it.
+            written_type = type_name or _constructed_type_as_written(node, source)
+            if type_name is None and written_type is not None and "." not in written_type:
+                type_name = written_type
+            if current_function is not None and written_type and not type_name:
+                edges.append(_construction_stub(
+                    current_function, written_type, node, run,
+                ))
 
             if current_function is not None and type_name:
                 # WI-fagit: `new X(...)` invokes the CONSTRUCTOR, so the
@@ -3330,6 +3373,12 @@ def _extract_edges_from_file(
                             origin_run_id=run.execution_id,
                             meta={"call_construct": "constructor"},
                             resolved_by=lookup_result.resolved_by,
+                        ))
+                    else:
+                        # No type of the run has the name: a library's
+                        # (``new List<int>()``). Still a construction.
+                        edges.append(_construction_stub(
+                            current_function, type_name, node, run,
                         ))
 
         # Method group references: bare identifier in argument or assignment

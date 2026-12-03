@@ -3357,17 +3357,25 @@ def _try_receiver_call(
     # matcher folds ``::`` and ``/`` alike and compares case-insensitively on
     # equal paths, so ``Net::HTTP`` still matches a ``net/http`` row, and
     # ``Set``/``JSON`` still match ``set``/``json``.
+    #
+    # ``Pathname.new(p)`` constructs: the edge is ``instantiates``, as the
+    # construction of a class the project declares is, and its target is
+    # still the constant's ``new`` (the rows are keyed by it).
     module_hint = receiver_class.lstrip(":")
+    constructs = method_name == "new"
     edges.append(Edge.create(
         src=current_method.id,
         dst=f"ruby:{module_hint}:0-0:{method_name}:unresolved",
-        edge_type="calls",
+        edge_type="instantiates" if constructs else "calls",
         line=line,
-        evidence_type="ast_call_direct",
+        evidence_type="ast_new" if constructs else "ast_call_direct",
         is_resolved=False,
         origin=PASS_ID,
         origin_run_id=run_id,
-        meta={"call_construct": "method", "receiver": "constant_external"},
+        meta={
+            "call_construct": "constructor" if constructs else "method",
+            "receiver": "constant_external",
+        },
         dst_ref=ExternalRef(
             lang="ruby", module_path=module_hint, name=method_name,
         ),
