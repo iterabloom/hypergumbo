@@ -110,7 +110,17 @@ method index is first narrowed to the overloads that take that many
 arguments with the least help (a parameter per argument, before a default,
 before a variadic; ``_admitting`` via ``overload_arity.best_by_arity``), so
 a type whose overloads all refuse the count hands the walk on to its
-ancestors. Of several declarations of one type, one in a source file is
+ancestors. Where the stub also states its arguments (``meta["arguments"]``,
+:mod:`hypergumbo_core.arguments`), a type's overloads still several are
+narrowed by them (``overload_arity.best_by_arguments`` judged by
+``argument_fit`` in the world :class:`ArgumentTypes` gives it: each written
+type read from its own side's place, the inheritance index for ancestors);
+an argument stated by its origin is typed as a receiver's origin is
+(below), only when the stated types leave a tie. The same step narrows the
+overloads the declared-name step and a construction's initializer choose
+among. Among the overloads left, the walkers keep the one the index lists
+last and the declared-name step the first by position, as before the
+types were read. Of several declarations of one type, one in a source file is
 asked before one in a header, and, where the call shows whether it names a
 value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
@@ -255,10 +265,12 @@ import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
+from ..argument_fit import MEANT_KEY, NOT_DECLARED, Meant, TypeWorld, verdicts
+from ..arguments import stated as stated_arguments
 from ..construction import chooses_initializer, count_can_choose
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -267,7 +279,9 @@ from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, receiver_varies_by_site,
 )
 from ..member_names import member_owner
-from ..overload_arity import best_by_arity, narrow_by_arity
+from ..overload_arity import (
+    PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, narrow_by_arity,
+)
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, type_like_kind_names
@@ -1369,6 +1383,33 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     refused: list[tuple[str, list[str]]] = []
     ledger = _Ledger(existing_call_pairs, existing_constructions, refused, set())
 
+    # The world ``argument_fit`` judges in, built at the first stub that
+    # states its arguments (``ArgumentTypes``).
+    argument_types: ArgumentTypes | None = None
+
+    def narrowing(edge: Edge, caller: Symbol) -> Callable[[list[Symbol]], list[Symbol]] | None:
+        """The step after the count for this stub's call
+        (``overload_arity.best_by_arguments``), or ``None`` when the stub
+        states no arguments. An argument stated by its origin is typed as a
+        receiver's origin is, and only when the stated types leave a tie."""
+        nonlocal argument_types
+        arguments = stated_arguments(edge.meta)
+        if arguments is None:
+            return None
+        if argument_types is None:
+            argument_types = ArgumentTypes(
+                class_symbols, types_by_last_name, inheritance_index, ctx.import_scopes,
+            )
+        types = argument_types
+        judge = types.judge_for(caller)
+
+        def typed(origin: Mapping[str, Any]) -> dict[str, Any] | None:
+            return argument_typed(dict(origin), caller, edge.line, types)
+
+        return lambda candidates: best_by_arguments(
+            candidates, arguments, judge, typed_origins=typed,
+        )
+
     def named_declaration(
         stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
     ) -> tuple[Symbol, str] | None:
@@ -1383,6 +1424,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             types=constructs or (caller.language or "") in _BARE_CALL_MAY_NAME_A_TYPE,
             argument_count=(stub.meta or {}).get("argument_count"),
             on_tie=lambda tied: ledger.refused.append((stub.id, [s.id for s in tied])),
+            narrow=narrowing(stub, caller),
         )
 
     def bound_to(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> Edge | None:
@@ -1464,6 +1506,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         for member in initializers_declared_under(constructed):
             initializers.setdefault(member.id, member)
         taking = narrow_by_arity(list(initializers.values()), argument_count)
+        caller = symbol_by_id.get(stub.src)
+        narrow = narrowing(stub, caller) if caller is not None and len(taking) > 1 else None
+        if narrow is not None:
+            taking = narrow(taking)
         if len(taking) != 1:
             return None
         return Edge.create(
@@ -1480,6 +1526,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         """The stub answered as Site 2 answers a receiver of the type
         ``written``: ``settled`` its declarations when the callee's place
         settled them, ``None`` for the lookup by name."""
+        caller = symbol_by_id.get(edge.src)
         emitted = _try_resolve(
             edge=edge, callee_short=stub_callee_name(edge) or "",
             src_lang=src_lang,
@@ -1496,6 +1543,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             run=run,
             settled_type_ids=settled,
             member_index=member_index,
+            narrow=narrowing(edge, caller) if caller is not None else None,
         )
         if emitted is None:
             return []
@@ -1563,6 +1611,38 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
         )
         return None if meant is _NOT_BOUND else (written, meant)
+
+    # (caller id, origin) -> the argument entry it gives, or ``None``.
+    typed_arguments: dict[tuple[str, str], dict[str, Any] | None] = {}
+
+    def argument_typed(
+        origin: dict[str, Any], caller: Symbol, line: int, types: ArgumentTypes,
+    ) -> dict[str, Any] | None:
+        """The entry an argument stated by its ``origin`` is judged as: the
+        producing call resolved as for a receiver's origin
+        (``producing_target``), and the type its ONE target gives, with the
+        declarations that type means from the TARGET's place, where it is
+        written (``argument_fit.MEANT_KEY``). A type the repository does not
+        declare (a builtin, a library's) means none; one written as no name
+        (an array) is judged as written. ``None`` when nothing is typed."""
+        key = (caller.id, json.dumps(origin, sort_keys=True))
+        if key not in typed_arguments:
+            target = producing_target(origin, caller, line)
+            typed_arguments[key] = None if target is None else _entry_typed_by(target, types)
+        return typed_arguments[key]
+
+    def _entry_typed_by(target: Symbol, types: ArgumentTypes) -> dict[str, Any] | None:
+        if target.id in class_symbols:
+            return {"type": target.name, MEANT_KEY: Meant(frozenset({target.id}))}
+        written = (target.meta or {}).get("return_type")
+        if not isinstance(written, str) or not written.strip():
+            return None
+        name = _written_return_type(written)
+        meant = types.meant(name, target) if name is not None else None
+        entry: dict[str, Any] = {"type": written.strip()}
+        if meant is not None:
+            entry[MEANT_KEY] = meant
+        return entry
 
     def answer(edge: Edge, ledger: _Ledger) -> list[Edge]:
         """The edges an unresolved ``calls`` / ``instantiates`` stub resolves
@@ -1736,6 +1816,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             settled_type_ids=settled_type_ids,
             super_receiver=bool(meta.get("super_receiver")),
             member_index=member_index,
+            narrow=narrowing(edge, src_sym),
         )
         if emitted is None and bare_name and scope is not None:
             bound = named_declaration_edge(edge, src_sym, scope, ledger)
@@ -1788,6 +1869,7 @@ def _declaration_named(
     types: bool,
     argument_count: int | None = None,
     on_tie: Callable[[list[Symbol]], None] | None = None,
+    narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
 ) -> tuple[Symbol, str] | None:
     """The function or type a bare name means from the caller's file, in a
     language of declared names, and the rule that scoped it (the edge's
@@ -1798,8 +1880,8 @@ def _declaration_named(
     library's), two packages supply it, or a function and a type share the
     name in the scope that answers. Several declarations with one qualified
     name and one kind of thing are one: the overloads of a function (of those
-    that can take ``argument_count``, the first in its file is bound; argument
-    types are not read, WI-tosut) and the parts of a type. Where several FILES declare it, the caller's own
+    that can take ``argument_count`` and that the stated arguments leave,
+    ``narrow``, the first in its file is bound) and the parts of a type. Where several FILES declare it, the caller's own
     file's declaration is the one meant: two scripts that each define a
     function of one name are not loaded together.
 
@@ -1824,6 +1906,10 @@ def _declaration_named(
     ``on_tie``: told the declarations when the name is visible and is refused
     because they are not one thing (two packages supply it, or a function and
     a type share it): the candidates the stub keeps (``candidates``).
+
+    ``narrow``: where the call states its arguments, the step after the
+    count (``overload_arity.best_by_arguments``) over several overloads of a
+    callable; never over a type's declarations, which are parts of one.
     """
     language = call_language(caller.language or "")
 
@@ -1876,6 +1962,8 @@ def _declaration_named(
             if any(_declares(singleton, member) for singleton in singletons)
         ], argument_count) if functions else []
         meant = invoked or [s for s in meant if s.kind != _SINGLETON_KIND]
+    if narrow is not None and len(meant) > 1 and not any(s.id in class_symbols for s in meant):
+        meant = narrow(meant)
     first = min(meant, key=lambda s: (
         s.path != caller.path, s.path, s.span.start_line if s.span else 0, s.id,
     ))
@@ -2090,6 +2178,24 @@ def _type_meant(
     tie). ``None`` when visibility cannot judge (a candidate with no
     qualified name): the caller falls back to the name lookup.
     """
+    seen = _types_seen(written, caller, scope, types_by_last_name, class_symbols, scopes)
+    if seen is None:
+        return None
+    return (_one_type(seen) if seen else None) or _NOT_BOUND
+
+
+def _types_seen(
+    written: str,
+    caller: Symbol,
+    scope: ImportScope,
+    types_by_last_name: dict[str, list[str]],
+    class_symbols: dict[str, Symbol],
+    scopes: dict[str, ImportScope],
+) -> list[Symbol] | None:
+    """Every declaration ``written`` can mean for ``caller``
+    (``type_visibility.visible_types``, name and arity looked up together):
+    :func:`_type_meant` before it asks for ONE type. ``[]`` when none is
+    visible, ``None`` when visibility cannot judge."""
     arity = written_arity(written)
     written_short = dotted(without_type_arguments(written)).rpartition(".")[2]
 
@@ -2105,13 +2211,10 @@ def _type_meant(
         # aliased name, which the written arity does not describe.
         return _of_arity(found, arity) if short == written_short else found
 
-    seen = visible_types(
+    return visible_types(
         written, caller.qualified_name, scope, types_named,
         caller_path=caller.path, scopes=scopes,
     )
-    if seen is None:
-        return None
-    return (_one_type(seen) if seen else None) or _NOT_BOUND
 
 
 def _enclosing_type_ids(
@@ -2192,6 +2295,160 @@ def _same_language_class_ids(
     ]
 
 
+#: The type kinds a lambda can never be passed as (``argument_fit`` rule
+#: (e)): a class, an enum, a record, a struct. An interface or anything else
+#: may be a functional type.
+_CLASS_KINDS = frozenset({"class", "enum", "record", "struct"})
+
+
+class ArgumentTypes:
+    """The shared pass's answers ``argument_fit`` asks for, for every linker
+    that chooses among overloads by their arguments (this one,
+    ``method_call_recovery``, ``receiver_type_dispatch``): which declaration
+    a written type means from a given place, a type's ancestors, and whether
+    it is a class.
+
+    A type written at a call is read from the CALLER's place, one written in
+    a declaration from the CALLEE's: ``_types_seen`` over that file's import
+    table. A file with no table answers only for a name no type of the
+    language has (no repository declaration); any other name cannot be
+    told. Ancestors are the inheritance index walked to the end; a type
+    whose written base names a repository type that no parent edge reached
+    (a guessed or unresolved base) makes the walk not known. Answers are
+    cached: a run asks the same few types many times. Built at the first
+    stub that states its arguments, so a run with none pays nothing.
+    """
+
+    def __init__(
+        self,
+        class_symbols: dict[str, Symbol],
+        types_by_last_name: dict[str, list[str]],
+        inheritance_index: dict[str, list[tuple[str, str]]],
+        scopes: dict[str, ImportScope],
+    ) -> None:
+        self._class_symbols = class_symbols
+        self._types_by_last_name = types_by_last_name
+        self._inheritance_index = inheritance_index
+        self._scopes = scopes
+        self._meant: dict[tuple[str, str, str], Meant | None] = {}
+        self._ancestors: dict[frozenset[str], frozenset[str] | None] = {}
+
+    @classmethod
+    def of(cls, ctx: LinkerContext) -> "ArgumentTypes":
+        """Built from a linker's context, as :func:`link_inherited_calls`
+        builds its own indexes."""
+        type_kinds = type_like_kind_names() | {"module", "mixin"}
+        class_symbols: dict[str, Symbol] = {
+            s.id: s for s in ctx.symbols if s.kind in type_kinds
+        }
+        by_last: dict[str, list[str]] = {}
+        for s in class_symbols.values():
+            by_last.setdefault(short_name(s.name), []).append(s.id)
+        return cls(
+            class_symbols, by_last,
+            _build_typed_inheritance_index(ctx.edges, _INHERITED_CALL_EDGE_TYPES, ctx.symbols),
+            ctx.import_scopes,
+        )
+
+    def meant(self, written: str, place: Symbol) -> Meant | None:
+        """Which repository declarations ``written`` means at ``place``."""
+        key = (place.path, place.qualified_name or "", written)
+        if key not in self._meant:
+            self._meant[key] = self._look_up(written, place)
+        return self._meant[key]
+
+    def _look_up(self, written: str, place: Symbol) -> Meant | None:
+        if not _RETURN_TYPE_NAME.fullmatch(without_type_arguments(written)):
+            return None  # a function type, an array: no declaration's name
+        table = self._scopes.get(place.path)
+        if table is None:
+            short = dotted(without_type_arguments(written)).rpartition(".")[2]
+            named = _same_language_class_ids(
+                short, place.language or "", self._types_by_last_name, self._class_symbols,
+            )
+            return None if named else NOT_DECLARED
+        seen = _types_seen(
+            written, place, table, self._types_by_last_name, self._class_symbols, self._scopes,
+        )
+        if seen is None:
+            return None
+        names = {dotted(s.qualified_name or "") for s in seen}
+        return Meant(frozenset(s.id for s in seen), one=len(names) <= 1)
+
+    def ancestors(self, ids: frozenset[str]) -> frozenset[str] | None:
+        """Every ancestor of the type ``ids`` declares, or ``None`` when a
+        base along the way may be a repository type no edge reached."""
+        if ids not in self._ancestors:
+            self._ancestors[ids] = self._walk(ids)
+        return self._ancestors[ids]
+
+    def _walk(self, ids: frozenset[str]) -> frozenset[str] | None:
+        found: set[str] = set()
+        queue = deque(ids)
+        visited = set(ids)
+        while queue:
+            class_id = queue.popleft()
+            parents = [
+                parent for parent, _type in self._inheritance_index.get(class_id, ())
+                if parent in self._class_symbols
+            ]
+            if not self._bases_reached(class_id, parents):
+                return None
+            for parent in parents:
+                found.add(parent)
+                if parent not in visited:
+                    visited.add(parent)
+                    queue.append(parent)
+        return frozenset(found)
+
+    def _bases_reached(self, class_id: str, parents: list[str]) -> bool:
+        """Every base the type writes that the repository may declare is one
+        a parent edge reached."""
+        symbol = self._class_symbols.get(class_id)
+        written = (symbol.meta or {}).get("base_classes") if symbol is not None else None
+        if not isinstance(written, list):
+            return True
+        reached = {short_name(self._class_symbols[p].name) for p in parents}
+        for base in written:
+            if not isinstance(base, str):
+                continue
+            short = dotted(without_type_arguments(base.split("(", 1)[0])).rpartition(".")[2]
+            if short in reached:
+                continue
+            if _same_language_class_ids(
+                short, (symbol.language if symbol else "") or "",
+                self._types_by_last_name, self._class_symbols,
+            ):
+                return False
+        return True
+
+    def is_class(self, ids: frozenset[str]) -> bool:
+        """The type is a class, an enum, a record or a struct."""
+        return bool(ids) and all(
+            self._class_symbols[i].kind in _CLASS_KINDS for i in ids if i in self._class_symbols
+        )
+
+    def judge_for(self, caller: Symbol, *, on_receiver: bool = False) -> Judge:
+        """``overload_arity.best_by_arguments``' judge for a call written in
+        ``caller``: ``argument_fit.verdicts`` with this world."""
+        language = call_language(caller.language or "")
+        world = TypeWorld(
+            argument_type=lambda written: self.meant(written, caller),
+            parameter_type=lambda written, callee: self.meant(written, callee),
+            ancestors=self.ancestors,
+            is_class=self.is_class,
+        )
+
+        def judge(arguments: Sequence[Mapping[str, Any]], candidate: Symbol) -> list[str]:
+            parameters = (candidate.meta or {}).get(PARAMETERS_KEY)
+            return verdicts(
+                arguments, parameters if isinstance(parameters, list) else [],
+                language=language, world=world, callee=candidate, on_receiver=on_receiver,
+            )
+
+        return judge
+
+
 def _try_resolve(
     *,
     edge: Edge,
@@ -2212,8 +2469,12 @@ def _try_resolve(
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
     member_index: _TypeHierarchyIndex | None = None,
+    narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
 ) -> Edge | None:
     """Dispatch an unresolved edge to the right Site resolver.
+
+    ``narrow``: the step after the argument count, for a call that states
+    its arguments (``_admitting``).
 
     ``settled_type_ids``: the declarations of the ONE type the caller's file
     means (ADR-0064), for Site 2 the receiver's type and for Site 1 the type
@@ -2233,7 +2494,7 @@ def _try_resolve(
     argument_count = (edge.meta or {}).get("argument_count")
     if isinstance(argument_count, int):
         method_index = _admitting(
-            method_index, {callee_short, method_short}, argument_count, edge.src,
+            method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
         )
 
     # Site 3 (most specific): inherited-field-receiver + enclosing_class.
@@ -2296,6 +2557,7 @@ def _try_resolve(
 
 def _admitting(
     index: _TypeHierarchyIndex, names: set[str], argument_count: int, caller_id: str,
+    narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
 ) -> _TypeHierarchyIndex:
     """The method index for ONE call: the methods of ``names`` that can take
     ``argument_count`` arguments (``overload_arity``: the parameters a method
@@ -2307,21 +2569,24 @@ def _admitting(
     overload is a candidate beside the type's own, in every language that
     overloads. Of a type's overloads that do take the count, only the ones
     that need the least help to take it stay (``best_by_arity``: every
-    parameter given an argument, before a default, before a variadic one);
-    among those, the caller itself left out when another remains, the
-    walkers keep the one the index lists last: the types of the
-    arguments are not read (WI-tosut).
+    parameter given an argument, before a default, before a variadic one),
+    the caller itself left out when another remains. ``narrow``: where the
+    call states its arguments, the step after the count
+    (``overload_arity.best_by_arguments``) over the ones still several.
+    Among those left, the walkers keep the one the index lists last.
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}
     for name in names:
         by_class: dict[str, list[Symbol]] = {}
         for class_id, method in index.methods_by_short_name.get(name, []):
             by_class.setdefault(class_id, []).append(method)
-        narrowed[name] = [
-            (class_id, method)
-            for class_id, methods in by_class.items()
-            for method in best_by_arity(methods, argument_count, caller_id=caller_id)
-        ]
+        kept: list[tuple[str, Symbol]] = []
+        for class_id, methods in by_class.items():
+            fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
+            if narrow is not None and len(fitting) > 1:
+                fitting = narrow(fitting)
+            kept.extend((class_id, method) for method in fitting)
+        narrowed[name] = kept
     return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
 
 
