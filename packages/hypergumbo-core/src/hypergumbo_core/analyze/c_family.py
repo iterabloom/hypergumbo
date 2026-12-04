@@ -124,6 +124,16 @@ a caller computes once per file). The bare-value arms of ``c.py`` and
 ``cpp.py`` ask it before they emit a ``references`` edge; without it, a use
 of zstd's file-scope ``static const size_t ZSTD_frameHeaderSize`` would be
 taken for the ``ZSTD_frameHeaderSize()`` defined in another file.
+
+C linkage
+---------
+``extern "C"`` gives a C++ or CUDA function an unmangled name so that code
+outside the program can call it: a C API, a plugin entry point, a
+foreign-function binding. Nothing in the tree has to call such a function, so
+it is public API. :func:`c_family_has_c_linkage` reads the linkage where the
+DEFINITION is written, and ``cpp.py`` and ``cuda.py`` set
+``Symbol.is_exported`` from it. A function outside such a block stays
+unobserved: its definition says nothing about who may call it.
 """
 from __future__ import annotations
 
@@ -396,6 +406,46 @@ def c_family_is_static(declaration: "tree_sitter.Node", source: bytes) -> bool:
         and source[child.start_byte:child.end_byte].strip() == b"static"
         for child in declaration.children
     )
+
+
+#: The children that name a ``namespace_definition``; one with none is unnamed.
+_NAMESPACE_NAMES: frozenset[str] = frozenset({
+    "namespace_identifier", "nested_namespace_specifier", "identifier",
+})
+
+
+def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether the function ``definition`` defines has C language linkage and
+    is visible outside its translation unit.
+
+    True when the NEAREST linkage specification above it is ``extern "C"``,
+    the block form (at any depth: inside a named namespace, or under the
+    ``#ifdef __cplusplus`` guard) or the one-declaration prefix. False for a
+    ``static`` function and for one in an unnamed namespace (internal linkage,
+    whatever the block says), for a function under a nearer ``extern "C++"``,
+    for a member function (its linkage is C++ always), and for an operator or
+    a template: all three are told by the NAME, which is a plain
+    ``identifier`` only for a non-member function (a member defined in its
+    class is a ``field_identifier``, one defined outside it a
+    ``qualified_identifier``). A ``friend`` function defined in a class is no
+    member, and has the linkage of the block around the class.
+    """
+    if c_family_is_static(definition, source):
+        return False
+    name = c_family_declarator(definition).name
+    if name is None or name.type != "identifier":
+        return False
+    c_linkage: Optional[bool] = None
+    current = definition.parent
+    while current is not None:
+        if current.type == "namespace_definition" and not any(
+                child.type in _NAMESPACE_NAMES for child in current.children):
+            return False
+        if current.type == "linkage_specification" and c_linkage is None:
+            value = current.child_by_field_name("value")
+            c_linkage = value is not None and source[value.start_byte:value.end_byte] == b'"C"'
+        current = current.parent
+    return bool(c_linkage)
 
 
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
