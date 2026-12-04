@@ -93,6 +93,42 @@ guesses (``op.evaluate`` on an ``Operator`` bound to another class's
 (INV-nohob): which function-like macros a call in the file can be a use of --
 those it defines and those every repository header it reaches defines.
 
+EXPORTED FUNCTIONS. A shared library names its API with a macro:
+``ZSTDLIB_API size_t ZSTD_compress(..);`` in the public header, where the
+macro expands to ``__declspec(dllexport)`` or
+``__attribute__((visibility("default")))``; the definition, in a ``.c`` file,
+is written without it. Nothing in the tree has to call such a function, so it
+is public API (``Symbol.is_exported``, set by ``c.py`` and ``cpp.py``), and
+which functions those are is a question about what a file's headers say, the
+same walk again (:meth:`IncludeClosure.exported_functions`):
+
+* an EXPORT MACRO (:func:`export_macros`) is an object-like macro one of whose
+  ``#define`` bodies, in any conditional branch and any includable file of the
+  repository, holds ``dllexport``, ``dllimport`` or ``visibility("default")``
+  or names another export macro, and declares no function of its own. Every
+  branch counts because ``#if`` is not evaluated: the macro is an export
+  marker on SOME build.
+* a function is DECLARED EXPORTED (:func:`exported_function_names`) where an
+  export macro, or one of those attributes written out, stands in front of
+  its prototype or definition. The text after the marker is read as a
+  declaration's start: specifiers, type names, attribute and function-like
+  macro uses with their arguments, then the name before the first parameter
+  list. Anything else there (a variable, an array, a class head, a function
+  pointer's parenthesis, a directive) declares no function.
+* a DEFINITION is exported when its own file, or a header its file reaches,
+  declares its name exported. Which definitions are candidates (not
+  ``static``, not a member) is the analyzer's to say.
+
+This errs toward NOT exported, which leaves a function where it was (a
+dead-code candidate if nothing calls it): a macro whose every definition is
+empty or lies outside the repository (``SQLITE_API``) marks nothing, as do a
+function-like export macro (``PNG_EXPORT(type, name)``), an attribute written
+AFTER the declarator, ``#pragma GCC visibility push(default)``, a class
+exported as a whole (``class API Foo {..}``) and a prototype in a header the
+definition's file does not reach. It errs toward exported in one way: the
+match is by NAME, so a second non-static definition of an exported name, in a
+file that reaches the same header, is exported with it.
+
 WHAT THIS DOES NOT DO. It does not read system headers (they are outside the
 repository; the catalogue describes what each one declares). It does not
 evaluate ``#if``. It does not follow a header reached only through a system
@@ -105,6 +141,7 @@ import os
 import re
 from collections import deque
 from pathlib import Path
+from typing import Collection, Optional
 
 from hypergumbo_core.discovery import find_files
 
@@ -154,6 +191,208 @@ def function_like_macros(source: bytes) -> set[str]:
     return {m.decode("ascii") for m in _FUNCTION_LIKE_MACRO.findall(source)}
 
 
+_IDENTIFIER = re.compile(rb"[A-Za-z_]\w*")
+
+#: An OBJECT-like macro and its body: the WHOLE name (the word boundary: a
+#: function-like ``FN(x)`` must not be read as an object-like ``F``) is not
+#: followed by ``(``. The body runs to the end of the logical line, which a
+#: backslash before the line end continues.
+_OBJECT_LIKE_MACRO = re.compile(
+    rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\b(?!\()((?:\\\r?\n|[^\r\n])*)",
+    re.MULTILINE,
+)
+_CONTINUATION = re.compile(rb"\\\r?\n")
+
+#: What makes a declaration visible outside its shared library: the Windows
+#: attribute (an import is the same API seen from the other side) and the ELF
+#: one. ``visibility("hidden")`` and ``("internal")`` are the opposite claim.
+_EXPORT_ATTRIBUTE = re.compile(
+    rb'\bdll(?:ex|im)port\b|\bvisibility\s*\(\s*"default"\s*\)')
+
+_COMMENT_OR_LITERAL = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|/\*.*?\*/|//[^\r\n]*',
+    re.DOTALL,
+)
+
+#: Names whose parenthesised arguments belong to the declaration's specifiers,
+#: not to a parameter list. A repository's function-like macros join them.
+_SPECIFIER_CALLS = frozenset({b"__attribute__", b"__declspec", b"alignas", b"__asm__", b"asm"})
+
+#: A word before ``(`` that names no function: ``void (*f)(int)`` is a pointer.
+_NOT_A_FUNCTION_NAME = frozenset(
+    b"void char short int long float double signed unsigned bool const volatile struct "
+    b"union enum class typename template static extern inline virtual explicit constexpr "
+    b"operator sizeof decltype typeof __typeof__ auto if while for switch return".split())
+
+_CLOSERS = {b"(": b")", b"[": b"]", b"<": b">"}
+
+#: How far past an export marker a declaration's name is looked for.
+MAX_DECLARATION_PREFIX = 512
+
+
+def object_like_macro_bodies(source: bytes) -> dict[str, list[bytes]]:
+    """Every ``#define`` body of each object-like macro of ``source``, in
+    source order, one per definition: a macro defined in four conditional
+    branches has four. A continued line is one body; an empty body is ``b""``.
+    """
+    bodies: dict[str, list[bytes]] = {}
+    for name, text in _OBJECT_LIKE_MACRO.findall(source):
+        bodies.setdefault(name.decode("ascii"), []).append(
+            _CONTINUATION.sub(b" ", text).strip())
+    return bodies
+
+
+def export_macros(
+    bodies: dict[str, list[bytes]], call_like: Collection[str] = (),
+) -> set[str]:
+    """The export macros among ``bodies`` (:func:`object_like_macro_bodies`).
+
+    A macro is one when some body of it holds an export attribute, or names a
+    macro that is one, and no body of it declares a function after that marker
+    (``#define DECLARE_F API int f(void);`` marks ``f``, not what follows a
+    use of ``DECLARE_F``). ``call_like``: the repository's function-like
+    macros, whose arguments are skipped as an attribute's are.
+    """
+    skip = _SPECIFIER_CALLS | {name.encode() for name in call_like}
+    found: set[str] = set()
+    while True:
+        pattern = _marker_pattern(found)
+        more = {
+            name for name, texts in bodies.items()
+            if name not in found and _is_export_marker(texts, pattern, skip)
+        }
+        if not more:
+            return found
+        found |= more
+
+
+def _marker_pattern(markers: Collection[str]) -> "re.Pattern[bytes]":
+    words = b"|".join(re.escape(word.encode()) for word in sorted(markers))
+    prefix = rb"\b(?:" + words + rb")\b|" if words else b""
+    return re.compile(prefix + _EXPORT_ATTRIBUTE.pattern)
+
+
+def _is_export_marker(
+    texts: list[bytes], pattern: "re.Pattern[bytes]", skip: Collection[bytes],
+) -> bool:
+    marked = False
+    for text in texts:
+        for match in pattern.finditer(text):
+            if _declared_function(text, match.end(), skip) is not None:
+                return False
+            marked = True
+    return marked
+
+
+def _blank_comments(source: bytes) -> bytes:
+    """``source`` with the characters of every comment, and the contents of
+    every string or character literal, replaced by spaces: a marker written
+    there declares nothing. Line ends and the quotes are kept, so positions
+    hold and a literal is still seen as one. ``"default"`` is left as written:
+    it is the ELF attribute's argument."""
+    def blank(match: "re.Match[bytes]") -> bytes:
+        text = match.group()
+        if text == b'"default"':
+            return text
+        if text[:1] in b"\"'":
+            return text[:1] + b" " * (len(text) - 2) + text[-1:]
+        return re.sub(rb"[^\r\n]", b" ", text)
+    return _COMMENT_OR_LITERAL.sub(blank, source)
+
+
+def _on_directive_line(source: bytes, pos: int) -> bool:
+    """Whether ``pos`` lies on a preprocessor directive's logical line."""
+    start = source.rfind(b"\n", 0, pos) + 1
+    while start >= 2 and source[:start - 1].rstrip(b"\r").endswith(b"\\"):
+        start = source.rfind(b"\n", 0, start - 1) + 1
+    return source[start:pos].lstrip(b" \t").startswith(b"#")
+
+
+def _after_group(source: bytes, pos: int, limit: int) -> Optional[int]:
+    """The position after the bracket group opening at ``pos``, or None when
+    it does not close before ``limit``."""
+    opener = source[pos:pos + 1]
+    closer = _CLOSERS[opener]
+    depth = 0
+    while pos < limit:
+        char = source[pos:pos + 1]
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return pos + 1
+        pos += 1
+    return None
+
+
+def _declared_function(source: bytes, pos: int, skip: Collection[bytes]) -> Optional[str]:
+    """The function a declaration starting at ``pos`` (just after an export
+    marker) declares, or None when what follows declares none.
+
+    Read as a declaration's start: whitespace, ``*`` / ``&``, ``::``,
+    identifiers (specifiers, type names, other macros), string literals
+    (``extern "C"``), and bracket groups that are not a parameter list: any
+    ``[..]`` / ``<..>``, and the ``(..)`` of a name in ``skip``. The marker's
+    own closing parentheses come first (``__declspec(dllexport)``). The name
+    is the identifier before the first other ``(``; a keyword there names no
+    function. Any other character ends the reading with no function.
+    """
+    limit = min(len(source), pos + MAX_DECLARATION_PREFIX)
+    previous: Optional[bytes] = None
+    while pos < limit:
+        char = source[pos:pos + 1]
+        if char in b" \t\r\n*&" or (char == b")" and previous is None):
+            pos += 1
+        elif source[pos:pos + 2] == b"::":
+            pos += 2
+        elif (identifier := _IDENTIFIER.match(source, pos)) is not None:
+            previous = identifier.group()
+            pos = identifier.end()
+        elif char == b'"':
+            end = source.find(b'"', pos + 1, limit)
+            if end < 0:
+                return None
+            pos = end + 1
+        elif char in _CLOSERS:
+            if char == b"(" and previous not in skip:
+                if previous is None or previous in _NOT_A_FUNCTION_NAME:
+                    return None
+                return previous.decode("ascii")
+            after = _after_group(source, pos, limit)
+            if after is None:
+                return None
+            if char == b"(":
+                previous = None
+            pos = after
+        else:
+            return None
+    return None
+
+
+def exported_function_names(
+    source: bytes, markers: Collection[str], call_like: Collection[str],
+) -> set[str]:
+    """The functions ``source`` declares exported: each one whose prototype or
+    definition has an export macro of ``markers``, or an export attribute
+    written out, in front of it. ``call_like``: the function-like macros whose
+    arguments the reading skips. A marker on a directive's line, or in a
+    comment, declares nothing."""
+    pattern = _marker_pattern(markers)
+    if pattern.search(source) is None:
+        return set()
+    text = _blank_comments(source)
+    skip = _SPECIFIER_CALLS | {name.encode() for name in call_like}
+    names: set[str] = set()
+    for match in pattern.finditer(text):
+        if _on_directive_line(text, match.start()):
+            continue
+        name = _declared_function(text, match.end(), skip)
+        if name is not None:
+            names.add(name)
+    return names
+
+
 class IncludeClosure:
     """The include graph of one repository for one analysis run.
 
@@ -170,6 +409,11 @@ class IncludeClosure:
         self._by_basename: dict[str, list[Path]] | None = None
         self._directives: dict[Path, list[tuple[str, bool]]] = {}
         self._macros: dict[Path, set[str]] = {}
+        #: ``(export macros, function-like macros)`` of the repository, or
+        #: None when no file holds an export attribute; unset until asked.
+        self._export_words: Optional[tuple[frozenset[str], frozenset[str]]] = None
+        self._export_words_read = False
+        self._exported: dict[Path, set[str]] = {}
 
     def stamp(
         self, file_path: Path, source: bytes, *, transitive_in_repo: bool = True,
@@ -260,6 +504,60 @@ class IncludeClosure:
         for target in self.reached(file_path, source):
             names |= self._macros_of(_absolute(target))
         return names
+
+    def exported_functions(
+        self, file_path: Path, source: bytes, reached: Optional[list[Path]] = None,
+    ) -> set[str]:
+        """The functions ``file_path`` can see declared exported: by its own
+        text and by every repository header it reaches (``reached``, when the
+        caller already has :meth:`reached`'s answer for this file). See the
+        module docstring, EXPORTED FUNCTIONS. Empty, at the cost of one
+        lookup, in a repository that writes no export attribute."""
+        words = self._export_vocabulary()
+        if words is None:
+            return set()
+        markers, call_like = words
+        names = exported_function_names(source, markers, call_like)
+        for target in self.reached(file_path, source) if reached is None else reached:
+            header = _absolute(target)
+            cached = self._exported.get(header)
+            if cached is None:
+                try:
+                    cached = exported_function_names(header.read_bytes(), markers, call_like)
+                except OSError:  # pragma: no cover - the walk just read it
+                    cached = set()
+                self._exported[header] = cached
+            names |= cached
+        return names
+
+    def _export_vocabulary(self) -> Optional[tuple[frozenset[str], frozenset[str]]]:
+        """The repository's export macros and function-like macros, from every
+        includable file, read once per run. None when no file holds an export
+        attribute: then no macro is an export macro and nothing is declared
+        exported, so no file needs a second look."""
+        if not self._export_words_read:
+            self._export_words_read = True
+            bodies: dict[str, list[bytes]] = {}
+            call_like: set[str] = set()
+            attribute_seen = False
+            for paths in self._index().values():
+                for path in paths:
+                    try:
+                        text = path.read_bytes()
+                    except OSError:  # pragma: no cover - listed a moment ago
+                        continue
+                    attribute_seen = attribute_seen or _EXPORT_ATTRIBUTE.search(text) is not None
+                    for name, found in object_like_macro_bodies(text).items():
+                        # A body with no word in it (empty, a number) can
+                        # neither hold an attribute nor name a macro.
+                        worded = [body for body in found if _IDENTIFIER.search(body)]
+                        if worded:
+                            bodies.setdefault(name, []).extend(worded)
+                    call_like |= function_like_macros(text)
+            if attribute_seen:
+                self._export_words = (
+                    frozenset(export_macros(bodies, call_like)), frozenset(call_like))
+        return self._export_words
 
     def _macros_of(self, header: Path) -> set[str]:
         cached = self._macros.get(header)

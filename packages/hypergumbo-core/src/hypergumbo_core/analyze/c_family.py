@@ -414,6 +414,18 @@ _NAMESPACE_NAMES: frozenset[str] = frozenset({
 })
 
 
+def c_family_in_unnamed_namespace(node: "tree_sitter.Node") -> bool:
+    """Whether an unnamed namespace stands anywhere above ``node``: its
+    members have internal linkage."""
+    current = node.parent
+    while current is not None:
+        if current.type == "namespace_definition" and not any(
+                child.type in _NAMESPACE_NAMES for child in current.children):
+            return True
+        current = current.parent
+    return False
+
+
 def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> bool:
     """Whether the function ``definition`` defines has C language linkage and
     is visible outside its translation unit.
@@ -430,22 +442,18 @@ def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> boo
     ``qualified_identifier``). A ``friend`` function defined in a class is no
     member, and has the linkage of the block around the class.
     """
-    if c_family_is_static(definition, source):
+    if c_family_is_static(definition, source) or c_family_in_unnamed_namespace(definition):
         return False
     name = c_family_declarator(definition).name
     if name is None or name.type != "identifier":
         return False
-    c_linkage: Optional[bool] = None
     current = definition.parent
     while current is not None:
-        if current.type == "namespace_definition" and not any(
-                child.type in _NAMESPACE_NAMES for child in current.children):
-            return False
-        if current.type == "linkage_specification" and c_linkage is None:
+        if current.type == "linkage_specification":
             value = current.child_by_field_name("value")
-            c_linkage = value is not None and source[value.start_byte:value.end_byte] == b'"C"'
+            return value is not None and source[value.start_byte:value.end_byte] == b'"C"'
         current = current.parent
-    return bool(c_linkage)
+    return False
 
 
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:

@@ -2287,9 +2287,20 @@ class CAnalyzer(TreeSitterAnalyzer):
             # anchored to it or, found by position, dropped.
             self._current_file_symbols = analysis.symbols
             self._table_symbols = []
-            import_scopes[rel_path] = _c_file_table(
-                self._include_closure.reached(source_file, source), repo_root,
-            )
+            reached = self._include_closure.reached(source_file, source)
+            import_scopes[rel_path] = _c_file_table(reached, repo_root)
+            # A definition its library declares with an export macro is
+            # public API (``include_closure``, EXPORTED FUNCTIONS). ``static``
+            # is internal linkage, whatever a header says of the name.
+            exported = self._include_closure.exported_functions(source_file, source, reached)
+            for symbol in analysis.symbols if exported else ():
+                if (
+                    symbol.kind == "function"
+                    and symbol.name in exported
+                    and "declaration" not in symbol.modifiers
+                    and symbol.id not in internal_linkage
+                ):
+                    symbol.is_exported = True
             edges = self.extract_edges_from_file(
                 tree, source, source_file, rel_path,
                 analysis.symbol_by_name, global_symbols, run,
