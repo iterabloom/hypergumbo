@@ -1,0 +1,22 @@
+- op: create  # b08f
+  at: '2026-12-04T09:56:11Z'  # b08f
+  by: agent  # b08f
+  actor: jgstern_agent  # b08f
+  clock: 1  # b08f
+  nonce: b08f  # b08f
+  data:  # b08f
+    kind: work_item  # b08f
+    title: "coverage narrowing does not refuse on a changed .py file outside the coverage scope that runs in-process: a root conftest change is narrowed from 1807 test files to 651, seen on conftest.py"  # b08f
+    status: todo_hard  # b08f
+    priority: 2  # b08f
+    parent:  # b08f
+    tags:  # b08f
+    - smart_test  # b08f
+    - test_infrastructure  # b08f
+    - test_selection  # b08f
+    isbefore: []  # b08f
+    duplicate_of: []  # b08f
+    not_duplicate_of: []  # b08f
+    pr_ref:  # b08f
+    description: "REPRO (2026-12-04, dev ec38d305e)\nAppend one statement (`_PROBE = 1`) to the root conftest.py, then `scripts/smart-test --manifest`. Output:\n  [coverage-select] narrow: 1807 -> 651 file(s), dropped 1156; kept 6 more whose latest run did not measure the change with every package measured\n  Coverage narrowing removed 1156 test file(s) the index shows never run the changed code (--no-narrow keeps them)\nThe manifest holds 469 of 1625 packages/*/tests/test_*.py files and 182 of 182 root tests. The conftest rule had selected all 1807 because the root conftest governs every test. The manifest is what merge CI runs.\n(A comment-only edit is not a repro: the prose-only rule answers that one, and rightly.)\n\nMECHANISM (read in the code; scripts/smart-test and scripts/coverage-select at ec38d305e)\nsmart-test hands `narrow` every changed `.py` path (:2818, `grep -E '\\.py$'`), conftest.py among them. `selection_index.narrowing_blockers` refuses only for a changed path that is coverable (under packages/ with a src part). That is deliberate: RULE 3 in the module docstring of packages/hypergumbo-core/tests/test_selection_narrow.py says a file outside the coverage scope (\"scripts/, docs, config\") is no refusal because \"nothing in-process can cover them ... the tests that exercise them do so by subprocess, produce no rows, and are therefore kept by Rule 1 anyway\".\nThat reason does not hold for a conftest.py or a test helper module: it is outside the coverage scope, it runs IN the process of every test it governs, and those tests do have rows (for the source they run). So they are droppable, no row ties them to the conftest, and they are dropped. No row is read as \"never ran it\".\nThe by-statement selector refuses the same change: `statement_narrow.unjudged` names a conftest, a test helper, a fixture file, pyproject.toml, a script and package data as paths that \"can change what a test does without changing a statement any test ran\", and the run printed \"By statement: left out nothing (a change it has no rule for: conftest.py)\". The refusal is in one of the two narrowing consumers.\n\nEXTENT\n- Found: a root conftest.py code change (1156 of 1807 files dropped).\n- Not checked, same mechanism expected: a package conftest.py; a test helper module; a `.py` file under tests/fixtures/; a scripts/*.py file; any changed `.py` outside packages/*/src together with a package source change.\n- Not checked: whether narrowing also drops the files the docs, catalogue, playbook, citation and scripts-map rules add when a `.py` source changes in the same delta (those rules add files for a non-Python path, and narrowing asks only about the `.py` paths).\n\nCLOSE WHEN\n- the repro's manifest keeps every file the conftest rule selected;\n- one case this item does not name (a test helper module or a fixture `.py`) is shown kept as well;\n- narrowing and the by-statement selector take their \"no rule for this path\" answer from one place;\n- a test goes red when the refusal is removed."  # b08f
+    fields: {}  # b08f
