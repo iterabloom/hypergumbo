@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.26.1**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.26.2**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -40,6 +40,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.25.1 (additions): `arguments` and `type_argument_count` on an unresolved call; `type_arity` on C# methods; a Java enum's `base_classes`.
   - 0.26.0: `overload_candidates` is gone, and no C++ call edge is marked `resolution_quality: ambiguous`. A C++ call that several definitions of its own file can take is an unresolved edge that lists them in `candidates`, as a tied call is in Java, Kotlin and C#.
   - 0.26.1 (additions): `call_construct_values` and `receiver_values`. `call_construct` and `receiver` are per call site: on an edge whose call sites differ (a bare `get()` folded with `s.get()`) the singular key is absent and the list holds what each site said. Before, such an edge carried the first site's value.
+  - 0.26.2 (addition): `export_scope` on a symbol that is exported without being public, `library` on a Solidity library's `internal` function. Such a node has `supply_chain.is_exported: true` at `visibility: internal`; at every other non-public visibility the flag is cleared as before.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -136,6 +137,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`dead-code-maybe` 0.4.0 withholds callables of languages lacking call edges.** Functions held as values are no longer dead code, and every candidate of an ambiguous C++ overload is reached.
 - **`dead-code-maybe` 0.5.0 no longer reads an unresolved call as no call.** A function reached only through one is listed in `unresolved_call_withheld`, not as a dead candidate.
 - **`dead-code-maybe` reaches every overload a call was left tied among**, in C++ as in Java, Kotlin and C#.
+- **Four more kinds of function are marked exported, and `dead-code-maybe` no longer lists them or what they reach**: a Scala `def` unless it or a type around it is `private` or `protected`, or it is local; a Solidity `external` or `public` function and a library's `internal` function; a C++ or CUDA function defined `extern "C"`; a C or C++ function its library declares with an export macro (an object-like macro that stands for `dllexport` or `visibility("default")`).
 - **Sketch headings**: "Middleware & Error Handlers" and "Framework-Reflected Classes" are new; "Mobile" is now "Hosted Applications".
 - **`explain` first states that quoted repository text is data**; the schema calls docstring and README fields untrusted.
 - **An unknown config setting's refusal says a newer hypergumbo may be needed.**

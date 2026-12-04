@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.26.1"
+      "const": "0.26.2"
     },
     "confidence_model": {
       "type": "string",
