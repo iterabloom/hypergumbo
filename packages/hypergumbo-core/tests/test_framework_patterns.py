@@ -20457,3 +20457,50 @@ class TestRouteMarkerIsNotALibraryExport:
         )
         enrich_symbols([sym], set())
         assert "library_export" in self._concepts(sym)
+
+
+class _IteratedAs(set):  # type: ignore[type-arg]
+    """A set that iterates in a stated order: what the hash seed of a process
+    decides for a real set of strings."""
+
+    def __init__(self, order: list[str]) -> None:
+        super().__init__(order)
+        self._order = list(order)
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        return iter(self._order)
+
+
+class TestConceptOrderDoesNotFollowTheFrameworkSet:
+    """``detected_frameworks`` is a set. The order a process happens to iterate
+    it in must not reach the map: two surveys of one tree gave a node the same
+    concepts in a different order (nest, 25 nodes)."""
+
+    @staticmethod
+    def _enriched(order: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+        clear_pattern_cache()
+        sym = Symbol(
+            id="typescript:recipes.resolver.ts:10-20:RecipesResolver.author:method",
+            name="author", kind="method", language="typescript",
+            path="recipes.resolver.ts", span=Span(10, 20, 0, 0),
+            meta={"decorators": [
+                {"name": "UseInterceptors", "args": [], "kwargs": {}},
+                {"name": "ResolveField", "args": [], "kwargs": {}},
+            ]},
+        )
+        report: dict[str, int] = {}
+        enrich_symbols([sym], _IteratedAs(order), None, report=report)
+        concepts = [(c["framework"], c["concept"]) for c in sym.meta["concepts"]]
+        return concepts, [fw for fw in report if fw in order]
+
+    def test_the_concepts_come_in_one_order_whatever_the_set_yields(self) -> None:
+        one, _ = self._enriched(["nestjs", "graphql"])
+        other, _ = self._enriched(["graphql", "nestjs"])
+        assert {("nestjs", "interceptor"), ("graphql", "graphql_resolver")} <= set(one), (
+            "the fixture reaches both pattern files")
+        assert one == other
+
+    def test_the_report_lists_the_pattern_files_in_one_order(self) -> None:
+        _, one = self._enriched(["nestjs", "graphql"])
+        _, other = self._enriched(["graphql", "nestjs"])
+        assert one == other == ["graphql", "nestjs"]
