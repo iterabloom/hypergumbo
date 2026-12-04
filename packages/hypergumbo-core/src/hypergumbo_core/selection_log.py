@@ -382,6 +382,11 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
     - ``deselected_files``: the test files with a deselected test. A filter or
       a deselecting plugin is not a fault of the run, so it does not make the
       run incomplete, but a file listed here did not run whole.
+    - ``failed_after_s``: each test file with a failed test, mapped to the
+      seconds from the session's start to its first failure; ``first_failure_s``
+      is the least of them (``None``: nothing failed) and ``session_s`` the
+      session's length. ``None`` for all three when the plugin's file predates
+      them: not measured, which is not "nothing failed".
     """
     if outcome is None:
         return None
@@ -391,6 +396,13 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
     crashed = outcome.get("crashed_workers")
     silent = (sorted({_file_of(str(t)) for t in not_reported})
               if isinstance(not_reported, list) else None)
+    timed = outcome.get("failed_after_s")
+    by_file: Optional[dict[str, float]] = None
+    if isinstance(timed, dict):
+        by_file = {}
+        for test, seconds in sorted(timed.items()):
+            name = _file_of(str(test))
+            by_file[name] = min(float(seconds), by_file.get(name, float(seconds)))
     return {
         "complete": silent == [] and not stopped and not crashed,
         "stopped": stopped or None,
@@ -399,6 +411,45 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
         "not_reported_files": silent,
         "deselected_files": (sorted({_file_of(str(t)) for t in deselected})
                              if isinstance(deselected, list) else []),
+        "failed_after_s": by_file,
+        "first_failure_s": min(by_file.values()) if by_file else None,
+        "session_s": outcome.get("session_s"),
+    }
+
+
+def order_facts(
+    order: Iterable[str], front: Mapping[str, str], failed: Optional[Iterable[str]],
+) -> Optional[dict[str, object]]:
+    """Where a run's failures stood in the order its targets were handed to
+    pytest, so that a rule for ordering a run can be judged on what happened
+    and not on a reconstruction.
+
+    ``order`` is the targets as given, ``front`` maps a target to the name of
+    the group that put it ahead of the rest (a target outside it was in the
+    remainder), ``failed`` is the failed test ids. The answer holds
+    ``targets`` (how many), ``front`` (how many each group put ahead, among
+    the targets that ran) and ``failed_at``: each failed test's FILE that is
+    itself a target, mapped to ``[its position from 0, its group or None]``.
+    A failure in a file that was not handed over by name (a directory or a
+    node id was) has no position and is left out.
+
+    ``None`` when there is no order to speak of or nobody looked for
+    failures (``failed`` is ``None``)."""
+    position: dict[str, int] = {}
+    for target in order:
+        position.setdefault(target, len(position))
+    if not position or failed is None:
+        return None
+    groups: dict[str, int] = {}
+    for target in position:
+        if target in front:
+            groups[front[target]] = groups.get(front[target], 0) + 1
+    return {
+        "targets": len(position),
+        "front": dict(sorted(groups.items())),
+        "failed_at": {name: [position[name], front.get(name)]
+                      for name in sorted({_file_of(str(test)) for test in failed})
+                      if name in position},
     }
 
 
@@ -455,6 +506,7 @@ def append_run_record(
     root: Optional[str] = None,
     kept: Optional[str] = None,
     skipped: Optional[Mapping[str, object]] = None,
+    order: Optional[Mapping[str, object]] = None,
 ) -> None:
     """Append what one test run was and how it ended.
 
@@ -493,6 +545,9 @@ def append_run_record(
     selected test files did not run because an earlier record vouched for
     them (``files``, and that record's ``state`` and ``at``); see
     :mod:`~hypergumbo_core.pass_cache`. ``None``: none kept, none skipped.
+
+    ``order`` is :func:`order_facts`: where the failures stood in the order
+    the run's targets were handed to pytest. ``None``: not gathered.
     """
     _append(log_path, {
         "at": at,
@@ -516,6 +571,7 @@ def append_run_record(
         "root": root,
         "kept": kept,
         "skipped": None if skipped is None else dict(skipped),
+        "order": None if order is None else dict(order),
     })
 
 
