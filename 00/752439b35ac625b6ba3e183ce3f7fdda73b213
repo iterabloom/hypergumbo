@@ -1,0 +1,7 @@
+Original commit body from 151065b67cd1b6b3c620a4d127433417b6c9953a:
+
+AGENTS.md gains one rule, beside the output-capture rules: when a background run is killed because the machine ran short of memory, report it and wait for the human to say restart; where /tmp is RAM-backed, large outputs go to real disk.
+
+The rule was written only in the session notes, so an agent that had not read them would relaunch a killed run.
+
+GOVERNANCE: AGENTS.md is a governance file. The owner asked for this move on 2026-12-04 and approved governance changes of this kind going through auto-pr.
