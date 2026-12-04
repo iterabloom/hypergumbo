@@ -413,6 +413,29 @@ _NAMESPACE_NAMES: frozenset[str] = frozenset({
     "namespace_identifier", "nested_namespace_specifier", "identifier",
 })
 
+#: A class body: a member function, a constructor included (its name is a plain
+#: ``identifier``), has C++ language linkage wherever it is written.
+_CLASS_BODY = "field_declaration_list"
+
+#: A word of a definition's specifiers, a qualified name as one word.
+_SPECIFIER_WORD = re.compile(r"[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*")
+
+#: An innermost bracket group of a specifier text: an attribute's arguments,
+#: template arguments, a ``[[..]]`` attribute.
+_SPECIFIER_GROUP = re.compile(r"\([^()]*\)|<[^<>]*>|\[[^\[\]]*\]")
+
+#: Specifier words that name a type by themselves.
+_BUILTIN_TYPE_WORDS: frozenset[str] = frozenset(
+    "void char short int long float double signed unsigned bool _Bool auto wchar_t "
+    "char8_t char16_t char32_t".split())
+
+#: Specifier words that are neither a type name nor a storage class that
+#: changes linkage.
+_PLAIN_SPECIFIER_WORDS: frozenset[str] = frozenset(
+    "const volatile restrict __restrict constexpr extern struct union enum class typename "
+    "__extension__ __attribute__ __declspec alignas _Alignas _Noreturn noexcept "
+    "__cdecl __stdcall __fastcall __vectorcall".split())
+
 
 def c_family_in_unnamed_namespace(node: "tree_sitter.Node") -> bool:
     """Whether an unnamed namespace stands anywhere above ``node``: its
@@ -426,34 +449,73 @@ def c_family_in_unnamed_namespace(node: "tree_sitter.Node") -> bool:
     return False
 
 
+def _linkage_is_unreadable(definition: "tree_sitter.Node", source: bytes) -> bool:
+    """Whether the specifiers of ``definition`` (its text before the
+    declarator) hold ``inline``, or a word that is neither a keyword nor the
+    return type's name.
+
+    Such a word is a macro, and a macro is where a header hides ``static``:
+    zstd writes ``MEM_STATIC unsigned ZSTD_isLegacy(..)``, where
+    ``MEM_STATIC`` is ``static inline``. The grammar cannot expand it and
+    reads it into the type (``MEM_STATIC unsigned`` as one sized type) or
+    beside it with an error node, so the TEXT is read: with comments and
+    bracket groups removed, a specifier list names its type with built-in
+    words (``unsigned long``) or with exactly one other word (``size_t``,
+    ``struct foo``, ``ns::T``). Anything more is a word whose expansion is not
+    known, and so is the linkage.
+    """
+    declarator = definition.child_by_field_name("declarator")
+    end = declarator.start_byte if declarator is not None else definition.end_byte
+    text = without_comments(source[definition.start_byte:end].decode("utf-8", "replace"))
+    while (stripped := _SPECIFIER_GROUP.sub(" ", text)) != text:
+        text = stripped
+    words = _SPECIFIER_WORD.findall(text)
+    if any("inline" in word for word in words):
+        return True
+    type_names = [
+        word for word in words
+        if word not in _PLAIN_SPECIFIER_WORDS and word not in _BUILTIN_TYPE_WORDS
+    ]
+    return len(type_names) > (0 if any(word in _BUILTIN_TYPE_WORDS for word in words) else 1)
+
+
 def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> bool:
     """Whether the function ``definition`` defines has C language linkage and
     is visible outside its translation unit.
 
     True when the NEAREST linkage specification above it is ``extern "C"``,
     the block form (at any depth: inside a named namespace, or under the
-    ``#ifdef __cplusplus`` guard) or the one-declaration prefix. False for a
-    ``static`` function and for one in an unnamed namespace (internal linkage,
-    whatever the block says), for a function under a nearer ``extern "C++"``,
-    for a member function (its linkage is C++ always), and for an operator or
-    a template: all three are told by the NAME, which is a plain
-    ``identifier`` only for a non-member function (a member defined in its
-    class is a ``field_identifier``, one defined outside it a
-    ``qualified_identifier``). A ``friend`` function defined in a class is no
-    member, and has the linkage of the block around the class.
+    ``#ifdef __cplusplus`` guard) or the one-declaration prefix. False for:
+
+    - a ``static`` function and one in an unnamed namespace (internal
+      linkage, whatever the block says), and an ``inline`` one (no symbol is
+      emitted for it unless it is used);
+    - a definition whose specifiers hold a macro, which may expand to
+      ``static`` (:func:`_linkage_is_unreadable`);
+    - a function under a nearer ``extern "C++"``;
+    - anything defined in a class body (a member, a constructor, and a
+      ``friend`` too, which this does not tell apart), a member defined
+      outside its class (a ``qualified_identifier``), an operator, a template.
     """
-    if c_family_is_static(definition, source) or c_family_in_unnamed_namespace(definition):
-        return False
     name = c_family_declarator(definition).name
     if name is None or name.type != "identifier":
         return False
+    if (
+        c_family_is_static(definition, source)
+        or c_family_in_unnamed_namespace(definition)
+        or _linkage_is_unreadable(definition, source)
+    ):
+        return False
+    c_linkage: Optional[bool] = None
     current = definition.parent
     while current is not None:
-        if current.type == "linkage_specification":
+        if current.type in (_CLASS_BODY, "template_declaration"):
+            return False
+        if current.type == "linkage_specification" and c_linkage is None:
             value = current.child_by_field_name("value")
-            return value is not None and source[value.start_byte:value.end_byte] == b'"C"'
+            c_linkage = value is not None and source[value.start_byte:value.end_byte] == b'"C"'
         current = current.parent
-    return False
+    return bool(c_linkage)
 
 
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
