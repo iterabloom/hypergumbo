@@ -43,3 +43,10 @@
   clock: 4  # b013
   nonce: b013  # b013
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Linked isbefore INV-jutog-zatah-satun-bibin-tamiv-hatiz-vovur-sakar: the owner kept INV-jutog open on 2026-12-02 because its candidates-kept half does not hold in the output, and this item is that half. Whether this item folds into WI-kodag stays the owner's open call."  # b013
+- op: discuss  # 1b3c
+  at: '2026-12-04T01:47:01Z'  # 1b3c
+  by: agent  # 1b3c
+  actor: jgstern_agent  # 1b3c
+  clock: 5  # 1b3c
+  nonce: 1b3c  # 1b3c
+  message: "State after PR #2544 (merged 2026-12-04, dev 0ba3e48dc), which added three writers of meta.candidates: a Luau refused tie; a same-name refusal of the inherited-calls linker (a class name on the stub means several classes: the method the call would run from each); a C++ own-file overload tie. Readers on dev: dead-code-maybe (cli.tied_overload_hops), method_call_recovery, the shared pass (it leaves a stub tied among one callable's overloads alone), io-boundaries (such a stub is no potential external call). slice does not read candidates.\nRefusals that still state none, read in the code on dev (linkers/inherited_calls.py): _type_meant returns _NOT_BOUND when a written type name means two visible types, with the types in hand; _imported_function returns None when the imports lead to two declarations and drops the list it found. Neither was changed: each needs more than the refusal site (the Site 2 walk per type; threading through _imported_callees).\nThe same-name refusals changed no stub on libzmq, httpx, jedis, okhttp or Polly: their files hand over import tables, which settle or refuse the type before those guards are asked.\nNOT CLOSED: this item's EXPECTED also asks that slice read the candidates, and its CHECK FIRST list was not re-run for this PR."  # 1b3c
