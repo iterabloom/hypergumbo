@@ -35,11 +35,13 @@ from hypergumbo_core.selection_log import (
     evaluate,
     evaluate_stale_graph,
     evaluate_statement_bar,
+    load_kept,
     load_observations,
     outcome_facts,
     sliceable_sources,
     sliced_test_files,
     stale_graph_row,
+    store_kept,
     store_snapshot,
 )
 from hypergumbo_core.selection_index import Selection
@@ -317,6 +319,7 @@ class TestRunRecords:
             "failed": ["t/test_a.py::test_x", "t/test_b.py::test_y"], "exit": 1,
             "by_statement": None, "branch": None, "wall_s": None, "tests_s": None,
             "state": None, "differing": None, "environment": None, "outcome": None,
+            "root": None, "kept": None, "skipped": None,
         }
         # The by-statement selector's facts are stored as given; not asking
         # (above) is null, which is not "it would have selected nothing".
@@ -339,6 +342,16 @@ class TestRunRecords:
         assert row["differing"] == {"a.py": "100644 x", "b.py": None}
         assert list(row["differing"]) == ["a.py", "b.py"], "stored in one order"
         assert row["outcome"] == {"complete": True, "stopped": None}
+
+    def test_a_record_holds_its_checkout_and_what_it_kept_and_skipped(self, tmp_path) -> None:
+        log = tmp_path / "runs.jsonl"
+        append_run_record(
+            log, at="now", kind="selected", head="abc", base="000", changed_files=[],
+            snapshot=None, ran_files=[], tests_ran=0, failed=[], exit_code=0,
+            root="/r", kept="k1", skipped={"files": ["t/test_a.py"], "state": "s0", "at": "then"})
+        (row,) = load_observations(log)
+        assert (row["root"], row["kept"]) == ("/r", "k1")
+        assert row["skipped"] == {"files": ["t/test_a.py"], "state": "s0", "at": "then"}
 
     def test_no_junit_is_null_not_nothing_failed(self, tmp_path) -> None:
         log = tmp_path / "runs.jsonl"
@@ -608,3 +621,31 @@ class TestOutcomeFacts:
             "complete": False, "stopped": None, "crashed_workers": 0, "to_run": None,
             "not_reported_files": None, "deselected_files": [],
         }
+
+
+class TestKeptCoverage:
+    """The coverage part a record keeps, stored beside the snapshots."""
+
+    def test_it_is_stored_under_its_own_digest_and_read_back(self, tmp_path) -> None:
+        data = {"by_test": {"s.py": {"t.py": [[1, 3]]}}, "at_import": {"s.py": [[1, 1]]}}
+        digest = store_kept(tmp_path / "runs.d", data)
+        assert len(digest) == 64
+        assert (tmp_path / "runs.d" / f"{digest}.kept.json.gz").exists()
+        assert load_kept(tmp_path / "runs.d", digest) == data
+        assert store_kept(tmp_path / "runs.d", dict(reversed(data.items()))) == digest, (
+            "the same content is one file, whatever the key order")
+
+    def test_a_missing_or_broken_file_is_nothing_kept(self, tmp_path) -> None:
+        store = tmp_path / "runs.d"
+        assert load_kept(store, "0" * 64) is None
+        store.mkdir()
+        (store / ("1" * 64 + ".kept.json.gz")).write_bytes(b"not gzip")
+        assert load_kept(store, "1" * 64) is None
+        import gzip
+
+        with gzip.open(store / ("2" * 64 + ".kept.json.gz"), "wb") as fh:
+            fh.write(b"[1, 2]")
+        assert load_kept(store, "2" * 64) is None, "a list is not what was stored"
+        with gzip.open(store / ("3" * 64 + ".kept.json.gz"), "wb") as fh:
+            fh.write(b"{not json")
+        assert load_kept(store, "3" * 64) is None

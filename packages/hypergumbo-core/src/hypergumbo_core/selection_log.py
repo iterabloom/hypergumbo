@@ -402,6 +402,35 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
     }
 
 
+def store_kept(snapshot_dir: Path, kept: Mapping[str, object]) -> str:
+    """Store the part of a run's coverage its record keeps
+    (:func:`~hypergumbo_core.pass_cache.to_json`) gzip-compressed under its
+    own SHA-256, beside the snapshots, and return that digest."""
+    body = json.dumps(kept, sort_keys=True).encode()
+    digest = hashlib.sha256(body).hexdigest()
+    snapshot_dir = Path(snapshot_dir)
+    target = snapshot_dir / f"{digest}.kept.json.gz"
+    if not target.exists():
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
+        with gzip.open(target, "wb") as fh:
+            fh.write(body)
+    return digest
+
+
+def load_kept(snapshot_dir: Path, digest: str) -> Optional[dict[str, object]]:
+    """What :func:`store_kept` stored under ``digest``; ``None`` when the file
+    is gone or does not hold an object."""
+    target = Path(snapshot_dir) / f"{digest}.kept.json.gz"
+    if not target.exists():
+        return None
+    try:
+        with gzip.open(target, "rb") as fh:
+            loaded = json.loads(fh.read())
+    except (OSError, ValueError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
 def append_run_record(
     log_path: Path,
     *,
@@ -423,6 +452,9 @@ def append_run_record(
     differing: Optional[Mapping[str, Optional[str]]] = None,
     environment: Optional[str] = None,
     outcome: Optional[Mapping[str, object]] = None,
+    root: Optional[str] = None,
+    kept: Optional[str] = None,
+    skipped: Optional[Mapping[str, object]] = None,
 ) -> None:
     """Append what one test run was and how it ended.
 
@@ -453,6 +485,14 @@ def append_run_record(
     :func:`outcome_facts`. All four are ``None`` when the caller did not
     gather them, and older rows lack the keys: read either as "not known",
     never as a clean tree or a complete run.
+
+    ``root`` is the checkout the run was made in: two checkouts of one
+    repository write to one log, and a tree's content does not say which
+    installed code its tests imported. ``kept`` is the :func:`store_kept`
+    digest of the coverage part the record keeps, and ``skipped`` says which
+    selected test files did not run because an earlier record vouched for
+    them (``files``, and that record's ``state`` and ``at``); see
+    :mod:`~hypergumbo_core.pass_cache`. ``None``: none kept, none skipped.
     """
     _append(log_path, {
         "at": at,
@@ -473,6 +513,9 @@ def append_run_record(
         "differing": None if differing is None else dict(sorted(differing.items())),
         "environment": environment,
         "outcome": None if outcome is None else dict(outcome),
+        "root": root,
+        "kept": kept,
+        "skipped": None if skipped is None else dict(skipped),
     })
 
 
