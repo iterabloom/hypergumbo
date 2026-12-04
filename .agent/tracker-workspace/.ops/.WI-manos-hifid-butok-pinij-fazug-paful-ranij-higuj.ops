@@ -1,0 +1,21 @@
+- op: create  # b491
+  at: '2026-12-04T09:28:26Z'  # b491
+  by: agent  # b491
+  actor: jgstern_agent  # b491
+  clock: 1  # b491
+  nonce: b491  # b491
+  data:  # b491
+    kind: work_item  # b491
+    title: "smart-test passes no signal on and lets pytest inherit its lock: SIGTERM or SIGKILL to the smart-test pid leaves pytest running and holding .ci/.smart-test.lock, seen on an explicit run"  # b491
+    status: todo_hard  # b491
+    priority: 3  # b491
+    parent:  # b491
+    tags:  # b491
+    - smart_test  # b491
+    - test_infrastructure  # b491
+    isbefore: []  # b491
+    duplicate_of: []  # b491
+    not_duplicate_of: []  # b491
+    pr_ref:  # b491
+    description: "REPRO (2026-12-04, a worktree at origin/dev 00752439b; full transcript: ~/hypergumbo_lab_notebook/demo_prep_12022026/smart_test_orphan_check.md)\nAn explicit run of five tests (four sleeping 90 s), smart-test started as its own session; then one signal to the smart-test bash pid only.\n- SIGTERM, with `-n 2` and with `-n 0`: the pytest process is re-parented to pid 1 and runs to its end (\"5 passed in 187.55s\"); it alone holds .ci/.smart-test.lock until then; a new smart-test is refused with \"already running (PID unknown)\".\n- SIGKILL: the same, and the pid file is left naming the dead bash pid, so the refusal says to kill a process that no longer exists.\n- SIGINT to the pid alone: nothing happens; the run goes on to its normal end.\n- SIGTERM or SIGINT to the process group: everything stops and the lock is free within 2 s.\n\nMECHANISM (line numbers at 00752439b)\n- The lock is `exec 9>\"$LOCKFILE\"` + `flock -n 9` (:151-152). fd 9 is not closed for pytest, which inherits it and holds the lock for as long as it lives. The script closes it (`9>&-`) for the graph rebuild (:222) and the cycle-log collector (:1736-1737), not for pytest.\n- pytest is a plain foreground child (:1647). There is no INT, TERM or HUP trap in the file; the only trap on this path, `_cleanup_lock` on EXIT (:165-166), removes the pid file and signals nothing.\n- The refusal message (:160) tells the reader to `kill $holder`, which is the case that orphans pytest.\n\nEXTENT\n- Observed: TERM and KILL to the pid (orphan + held lock), INT to the pid (no effect), TERM and INT to the group (clean stop), with and without xdist workers.\n- Not checked: SIGHUP; `timeout`; how an agent harness stops a background or timed-out command; a kill for low memory; the self-selected path; the `--raw` path (which execs pytest in place of the shell).\n- Inferred, not observed on a real run: select_static sets its own `trap ... EXIT` (:2074, :2080), which replaces `_cleanup_lock`, so a self-selected run may leave a stale .ci/.smart-test.lock.pid. If confirmed it is a second mechanism and gets its own item.\n\nCLOSE WHEN\n- after SIGTERM to the smart-test pid during a run, no pytest process of that run is alive a few seconds later and a new smart-test is accepted;\n- after SIGKILL, which no trap can catch, a new smart-test either is not refused on a lock held only by the orphan, or its message names the live holder and a command that stops it;\n- the \"already running\" message no longer advises a command that orphans pytest;\n- a test does the SIGTERM case against the real script and goes red when the fix is removed;\n- the same checked on a self-selected run."  # b491
+    fields: {}  # b491
