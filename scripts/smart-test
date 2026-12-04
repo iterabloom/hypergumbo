@@ -44,6 +44,7 @@
 #   ./scripts/smart-test --no-import-union  # Leave out tests added for importing a file whose import-time code changed
 #   ./scripts/smart-test --no-stale-shadow  # Do not also walk an older stored graph for comparison
 #   ./scripts/smart-test --no-run-record    # Do not append this run to the run records
+#   ./scripts/smart-test --no-pass-cache    # Run every selected test file, also one a recorded run vouches for
 #   ./scripts/smart-test --background # Kick off full suite in background
 #   ./scripts/smart-test <test paths> # Explicit run: just these tests, no selection
 #   ./scripts/smart-test <test paths> --gate-changed  # ...and 100% on the changed source files
@@ -356,6 +357,21 @@ USE_STORED_GRAPH=true
 # run-begin), and whether the run went to its end, with the test files that
 # had a test deselected or never reported (pytest_plugins/pytest_run_outcome.py).
 RUN_RECORDS=true
+#
+# THE PASS CACHE (hypergumbo_core/pass_cache.py holds every rule). A second run
+# on one branch selects the whole branch change again, however little moved
+# since the first. A selected test file does not run again when the newest
+# record of a self-selected run in this checkout shows it passed whole, and
+# the tree since differs only in MODIFIED test files that do not reach it (and
+# in the manifest and tracker data). Any other difference uses no record. The
+# coverage gate is then given the lines the record kept for the skipped files,
+# so it cannot pass on a skip; it can fail on a line the record could not
+# vouch for, and says so. LOCAL RUNS ONLY, below the seam: the manifest, and so
+# CI, runs every selected file. Off with --no-pass-cache or
+# SMART_TEST_PASS_CACHE=0, and for a run given pytest arguments of its own:
+# what they change about a run is not in its record.
+SELECT_PASS_CACHE=true
+[[ "${SMART_TEST_PASS_CACHE:-1}" == "0" ]] && SELECT_PASS_CACHE=false
 
 # LOCAL ONLY — NEVER IN CI. Three independent reasons, any one sufficient:
 #
@@ -481,6 +497,7 @@ for arg in "$@"; do
         --no-stale-shadow) STALE_SHADOW=false ;;
         --fresh-graph) USE_STORED_GRAPH=false ;;
         --no-run-record) RUN_RECORDS=false ;;
+        --no-pass-cache) SELECT_PASS_CACHE=false ;;
         --verbose) VERBOSE=true ;;
         --manifest) MANIFEST_ONLY=true ;;
         --background) BACKGROUND=true ;;
@@ -524,7 +541,13 @@ if [[ -n "${CI:-}" ]] || [[ -n "$STARTED_UNDER_SMART_TEST" ]] || [[ "$TARGET_MOD
     # The index is this developer's; a test's or another repository's run
     # runs every test of its files.
     SELECT_BY_STATEMENT=false
+    # The records are this developer's too.
+    SELECT_PASS_CACHE=false
 fi
+# Pytest arguments the caller gave (a filter, a plugin switch, an option of a
+# test's own): the run they make is not the run a record describes, so such a
+# run neither leans on a record nor leaves one to lean on.
+USER_PYTEST_ARGS=${#PYTEST_ARGS[@]}
 if [[ -n "${CI:-}" ]]; then
     SELECT_NARROW=false
     # The prose-only rule's evidence is recorded on a developer's machine;
@@ -1361,6 +1384,27 @@ JUNIT_XML="$MANIFEST_DIR/pytest-results.xml"
 # $1 == "full" marks complete coverage scope. That flag is load-bearing, not
 # cosmetic: "ran and produced nothing" is only a meaningful claim when coverage
 # was watching everything, and the targeted path scopes --cov to changed files.
+# THE COVERAGE GATE AFTER A SKIP (the pass cache). The gate reads the lines
+# this run's tests executed; the skipped files' lines are not among them.
+# pass-merge writes a COPY of the run's data with the lines the record kept
+# for those files, and the gate reads the copy. The run's own .coverage stays
+# as measured: that is what the selection index is told, and a kept line is
+# not this run's evidence. $1: the plan; $2: the run's coverage data ("" when
+# no test ran); $3: the gated files; the rest: hint lines for a red verdict.
+pass_cache_gate() {
+    local plan="$1" run_data="$2" files="$3"
+    shift 3
+    local merged="$REPO_ROOT/.ci/pass-cache.coverage"
+    if ! "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-merge \
+            ${run_data:+--coverage-db "$run_data"} --plan "$plan" --out "$merged"; then
+        echo "❌ The pass cache could not merge the skipped files' coverage (--no-pass-cache runs every file)" \
+            | tee -a "$PYTEST_LOG"
+        return 1
+    fi
+    COVERAGE_FILE="$merged" scoped_coverage_gate "$files" "" "$@" \
+        "The pass cache skipped test files and lent the gate the lines their recorded run kept. A line run at import by no skipped file, or inside a shared fixture or a cached function, is not among them and reads as missing here: --no-pass-cache gives the whole run's verdict"
+}
+
 fold_selection_index() {
     [[ "$SELECT_SHADOW" == "true" ]] || return 0
     [[ -f "$REPO_ROOT/.coverage" ]] || return 0
@@ -1515,10 +1559,15 @@ run_pytest() {
     local run_begin="" run_outcome=""
     if [[ "${RUN_RECORDS:-false}" == "true" ]] && [[ "${RAW_OUTPUT:-false}" != "true" ]]; then
         run_begin="${REPO_ROOT:-$PWD}/.ci/run-begin.json"
-        rm -f "$run_begin" "${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
-        "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
-            --repo-root "${REPO_ROOT:-$PWD}" run-begin --out "$run_begin" \
-            --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        rm -f "${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
+        # The pass cache's plan read the tree a moment ago, for this run: the
+        # plan and the record must be of ONE reading (PASS_CACHE_BEGUN).
+        if [[ "${PASS_CACHE_BEGUN:-}" != "$run_begin" ]] || [[ ! -f "$run_begin" ]]; then
+            rm -f "$run_begin"
+            "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
+                --repo-root "${REPO_ROOT:-$PWD}" run-begin --out "$run_begin" \
+                --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        fi
         if [[ -f "$plugin_dir/pytest_run_outcome.py" ]]; then
             run_outcome="${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
             extra_args=("-p" "pytest_run_outcome" "--run-outcome=$run_outcome" "${extra_args[@]}")
@@ -1646,7 +1695,9 @@ run_pytest() {
                 --kind "$run_kind" --exit "$exit_code" \
                 --base-branch "${BASE_BRANCH:-origin/dev}" \
                 --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
-                ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} || true
+                ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} \
+                ${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" --gated "$PASS_CACHE_GATED"} \
+                ${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true
             # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run, any
             # PR merged since the last run and new transcript mentions. In the
             # BACKGROUND, detached: no run waits on it and no wall time
@@ -3154,6 +3205,50 @@ except Exception:
     fi
 fi
 
+# ── THE PASS CACHE, LOCAL RUN (see SELECT_PASS_CACHE) ────────────────────────
+# BELOW THE SEAM: the manifest is written; only this run's set shrinks.
+# PASS_CACHE_GATED is set whenever this run may leave a record another can
+# lean on (run_pytest hands it to run-record, which keeps the gated files'
+# coverage); PASS_CACHE_PLAN only when files were skipped. pass-plan prints
+# the line that says what was skipped, or why the record could not vouch.
+PASS_CACHE_GATED=""
+PASS_CACHE_PLAN=""
+PASS_CACHE_BEGUN=""
+if [[ "$RUN_RECORDS" == "true" ]] && [[ "$USER_PYTEST_ARGS" -eq 0 ]]; then
+    PASS_CACHE_GATED="$REPO_ROOT/.ci/pass-cache-gated.txt"
+    echo "$LOCAL_CHANGED_SOURCE_FILES" | sed '/^$/d' > "$PASS_CACHE_GATED"
+    if [[ "$SELECT_PASS_CACHE" == "true" ]]; then
+        _pass_set=$(mktemp); _pass_skip=$(mktemp)
+        echo "$RUN_ORDER" | sed '/^$/d' > "$_pass_set"
+        if "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-plan \
+                --run-set "$_pass_set" --begun-out "$REPO_ROOT/.ci/run-begin.json" \
+                --out-skip "$_pass_skip" --out-plan "$REPO_ROOT/.ci/pass-cache-plan.json" \
+                --base-branch "${BASE_BRANCH:-origin/dev}"; then
+            PASS_CACHE_BEGUN="$REPO_ROOT/.ci/run-begin.json"
+            if [[ -s "$_pass_skip" ]]; then
+                PASS_CACHE_PLAN="$REPO_ROOT/.ci/pass-cache-plan.json"
+                RUN_ORDER=$(echo "$RUN_ORDER" | grep -vxFf "$_pass_skip" || true)
+                AFFECTED_TESTS=$(echo "$AFFECTED_TESTS" | grep -vxFf "$_pass_skip" || true)
+                TARGETED_TEST_COUNT=$(echo "$RUN_ORDER" | sed '/^$/d' | wc -l)
+            fi
+        fi
+        rm -f "$_pass_set" "$_pass_skip"
+    fi
+fi
+
+# EVERY SELECTED FILE SKIPPED: no test runs, and that is said in so many words
+# (INV-tazur: a run that executed nothing is not a pass unless it says why).
+# The gate still answers, on the kept lines alone. No record is written: the
+# one this run leaned on stays the newest and serves the next run as well.
+if [[ -n "$PASS_CACHE_PLAN" ]] && [[ -z "$(echo "$RUN_ORDER" | sed '/^$/d')" ]]; then
+    _pass_all="✅ No test ran: the recorded run vouches for every selected test file (--no-pass-cache runs them)"
+    echo "$_pass_all"; echo "$_pass_all" > "$PYTEST_LOG"
+    if [[ -n "$LOCAL_CHANGED_SOURCE_FILES" ]]; then
+        pass_cache_gate "$PASS_CACHE_PLAN" "" "$LOCAL_CHANGED_SOURCE_FILES" || exit 1
+    fi
+    exit 0
+fi
+
 # ── THE BY-STATEMENT SELECTOR, LOCAL RUN (WI-pugol) ──────────────────────────
 # by_statement_left_out (above the seam) on the local run set, which may hold
 # the coverage union's files too. Its list goes to the deselect plugin.
@@ -3224,7 +3319,12 @@ if [[ $TEST_EXIT -eq 0 ]] && [[ -n "$LOCAL_CHANGED_SOURCE_FILES" ]]; then
     if [[ ${#STATEMENT_ARGS[@]} -gt 0 ]]; then
         _gate_hints+=("By-statement selection left tests out of this run; --no-by-statement runs them")
     fi
-    scoped_coverage_gate "$LOCAL_CHANGED_SOURCE_FILES" "" "${_gate_hints[@]}" || exit 1
+    if [[ -n "$PASS_CACHE_PLAN" ]]; then
+        pass_cache_gate "$PASS_CACHE_PLAN" "$REPO_ROOT/.coverage" \
+            "$LOCAL_CHANGED_SOURCE_FILES" "${_gate_hints[@]}" || exit 1
+    else
+        scoped_coverage_gate "$LOCAL_CHANGED_SOURCE_FILES" "" "${_gate_hints[@]}" || exit 1
+    fi
 fi
 
 exit $TEST_EXIT
