@@ -1,0 +1,18 @@
+Original commit body from 0a880c617dbc3192af00fb16aa30bb2499c4d4d3:
+
+Three small fixes to scripts/smart-test, one commit each, and the playbook and changelog lines for them.
+
+1. `--help` and `-h` print smart-test's own switches and exit 0 before anything is done: no lock, no stopped graph rebuild, no selection, no file written. Before, the argument loop handed the request to pytest, so a run's selection started and pytest's usage text ended up in the log. The text is the Usage block of the script's header, which gains the five switches it left out; a test holds every switch the argument loop names to be in it. `--pytest-help` prints pytest's own options.
+
+2. A run ends with its shell. pytest is a foreground child and bash runs no trap while it waits for one, so a SIGTERM or SIGKILL to the smart-test pid left pytest running to its end, holding the lock. pytest is now started with `setpriv --pdeathsig TERM`: the kernel signals it when the shell dies, whatever killed the shell, and its xdist workers end with it. A second smart-test that is refused lists the processes that hold the lock, as found in /proc, with the kill that stops them. The selection no longer replaces the script's EXIT trap, so a self-selected run no longer leaves .ci/.smart-test.lock.pid behind.
+   Not covered: a machine without setpriv (the run is started as before); SIGINT sent to the shell's pid alone; a process a test started in a session of its own; `--background`.
+
+3. A root conftest.py change selects the BRANCHES_test_*.py files too. The rule's arm for a root conftest listed test_*.py alone, and 116 files the root conftest governs were left out.
+
+Tests: tests/test_smart_test_help_and_kill.py and tests/test_smart_test_conftest_rule.py run the shipped script in a throwaway repository (SIGTERM and SIGKILL, with and without xdist workers, explicit and self-selected runs). Each part of the fix was removed in turn and its tests went red. Checked once on the real repository as well: a second run was refused naming the holders, and 4 s after a SIGTERM to the shell nothing held the lock.
+
+One commit touches a file under .agent/ (the smart-test playbook), which the owner approved on 2026-12-04.
+
+Addresses WI-vorad-pokis-milib-milis-suvus-pogal-kibin-fisog
+Addresses WI-manos-hifid-butok-pinij-fazug-paful-ranij-higuj
+Addresses WI-sibup-kijor-nuzis-nivuk-vutuz-minah-zoram-jovis
