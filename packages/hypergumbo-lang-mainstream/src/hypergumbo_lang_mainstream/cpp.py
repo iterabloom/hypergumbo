@@ -283,8 +283,8 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
-    c_family_file_scope_variables, c_family_has_c_linkage, c_family_is_static,
-    c_family_is_value_operand,
+    c_family_file_scope_variables, c_family_has_c_linkage, c_family_in_unnamed_namespace,
+    c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
     c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
     c_family_scope_chain, c_family_with_guards,
@@ -2071,6 +2071,31 @@ def _extract_file_symbols(
                         analysis.add_symbol(symbol, node)
 
     return analysis
+
+
+def _mark_exported_functions(analysis: FileAnalysis, source: bytes, exported: set[str]) -> None:
+    """Set ``is_exported`` on each function of ``analysis`` that the file, or
+    a header it reaches, declares with an export macro (``include_closure``,
+    EXPORTED FUNCTIONS; ``exported`` holds the declared names).
+
+    The prototype names the function by its last segment, so the definition
+    is matched by its own (``n::f`` by ``f``). A ``static`` function and one
+    in an unnamed namespace have internal linkage, whatever a header says of
+    the name. A member function is not read: its class's declaration, not a
+    prototype, is where it would be marked.
+    """
+    if not exported:
+        return
+    for symbol in analysis.symbols:
+        node = analysis.node_for_symbol.get(symbol.id)
+        if (
+            symbol.kind == "function"
+            and node is not None
+            and symbol.name.rsplit("::", 1)[-1] in exported
+            and not c_family_is_static(node, source)
+            and not c_family_in_unnamed_namespace(node)
+        ):
+            symbol.is_exported = True
 
 
 def _extract_namespace_aliases(
@@ -3897,6 +3922,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
         if self._constructed_parts is not None:
             _record_constructed_parts(analysis, source, self._constructed_parts)
+        if self._include_closure is not None:
+            _mark_exported_functions(
+                analysis, source, self._include_closure.exported_functions(file_path, source))
         return analysis
 
     def register_symbol(
