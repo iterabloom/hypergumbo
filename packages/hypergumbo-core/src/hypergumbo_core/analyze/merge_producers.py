@@ -140,6 +140,7 @@ from ..ir import (
     Symbol,
     UsageContext,
     _absorb_call_site,
+    _absorb_same_site,
     _edge_call_lines,
     callee_name_of,
     format_legacy_dst,
@@ -525,19 +526,65 @@ def _fold_edges(
                 {"value": confidence, "origin": [producer]} for producer, confidence in originals
             ]
         del winners
-        origins = list(survivor.origin)
-        for _producer_name, other in others:
-            for origin in other.origin:
-                if origin not in origins:
-                    origins.append(origin)
-            _absorb_call_site(survivor, other)
-            dropped.add(id(other))
-        survivor.origin = origins
+        _absorb_members(survivor, group)
+        dropped.update(id(other) for _producer_name, other in others)
         survivor.origin_run_id = run_id
         survivor.edge_key = None
         report.edges_folded += len(others)
     if dropped:
         edges[:] = [edge for edge in edges if id(edge) not in dropped]
+
+
+def _second_accounts(members: Sequence[Tuple[str, Edge]]) -> Dict[int, Edge]:
+    """``id(edge) -> the edge whose call site it describes a second time``.
+
+    ``members`` are in precedence order. Two producers' edges are one call
+    site when each stands for exactly one line, the lines are equal, and on
+    that line each of the producers holds exactly ONE member: with two calls
+    of one producer on a line, nothing says which of them the other
+    producer's edge describes, so every edge there stays a site of its own.
+    The first member on a paired line is the one the others describe.
+    """
+    by_line: Dict[int, Dict[str, List[Edge]]] = {}
+    for producer, edge in members:
+        lines = _edge_call_lines(edge)
+        if len(lines) == 1:
+            by_line.setdefault(lines[0], {}).setdefault(producer, []).append(edge)
+    described: Dict[int, Edge] = {}
+    for per_producer in by_line.values():
+        if len(per_producer) < 2 or any(len(held) != 1 for held in per_producer.values()):
+            continue
+        first, *rest = (held[0] for held in per_producer.values())
+        for other in rest:
+            described[id(other)] = first
+    return described
+
+
+def _absorb_members(survivor: Edge, members: Sequence[Tuple[str, Edge]]) -> None:
+    """Absorb every member but ``survivor`` (the first, in precedence order).
+
+    ONE CALL SITE DESCRIBED TWICE IS NOT TWO SITES. The members that are a
+    second producer's account of a call line another member already stands
+    for (:func:`_second_accounts`) are folded into that member first
+    (``_absorb_same_site``): a per-call-site key only one producer states is
+    that site's value (ADR-0057 section 1). The sites are then unioned into
+    the survivor as before (``_absorb_call_site``), where a site that omits
+    a key does disagree with one that states it. ``origin`` is the union.
+    """
+    described = _second_accounts(members)
+    origins = list(survivor.origin)
+    for _producer, other in members[1:]:
+        for origin in other.origin:
+            if origin not in origins:
+                origins.append(origin)
+    for _producer, other in members[1:]:
+        first = described.get(id(other))
+        if first is not None:
+            _absorb_same_site(first, other)
+    for _producer, other in members[1:]:
+        if id(other) not in described:
+            _absorb_call_site(survivor, other)
+    survivor.origin = origins
 
 
 #: An external target's legacy ``dst`` ends in this kind slot before
@@ -647,14 +694,8 @@ def _absorb_partial_external_keys(
             survivor.alternatives["confidence"] = [
                 {"value": confidence, "origin": [producer]} for producer, confidence in originals
             ]
-        origins = list(survivor.origin)
-        for _name, other in others:
-            for origin in other.origin:
-                if origin not in origins:
-                    origins.append(origin)
-            _absorb_call_site(survivor, other)
-            dropped.add(id(other))
-        survivor.origin = origins
+        _absorb_members(survivor, members)
+        dropped.update(id(other) for _name, other in others)
         survivor.origin_run_id = run_id
         # §15.2: the survivor takes the STATED ref and a dst rebuilt from it,
         # so the id it derives from has changed and must be re-minted.
