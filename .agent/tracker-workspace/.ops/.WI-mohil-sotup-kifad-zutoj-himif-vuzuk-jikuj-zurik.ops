@@ -1,0 +1,21 @@
+- op: create  # 854c
+  at: '2026-12-04T18:18:54Z'  # 854c
+  by: agent  # 854c
+  actor: jgstern_agent  # 854c
+  clock: 1  # 854c
+  nonce: 854c  # 854c
+  data:  # 854c
+    kind: work_item  # 854c
+    title: "prepr --help names the pass-cache switch and says when it is for"  # 854c
+    status: todo_soft  # 854c
+    priority: 4  # 854c
+    parent:  # 854c
+    tags:  # 854c
+    - smart_test  # 854c
+    - docs  # 854c
+    isbefore: []  # 854c
+    duplicate_of: []  # 854c
+    not_duplicate_of: []  # 854c
+    pr_ref:  # 854c
+    description: "prepr step 3 (the self-selected smart-test run) may skip test files a recorded run vouches for. `scripts/prepr --help` says so, but does not name the switch that runs every file or say when it is for; that is written only in a code comment (scripts/prepr, above the `Pass cache` grep).\n\nOwner, 2026-12-04: the option is to be explained in the docs of the tools that touch the pass cache (and in an informative error message); the cache is not turned off as standard procedure.\n\nChecked 2026-12-04: `smart-test --help`, the skip line smart-test prints, both coverage-gate failure messages after a skip, and the smart-test playbook name `--no-pass-cache` and say when. `prepr --help` is the one tool that does not.\n\nCHANGE: in `prepr --help`, at step 3 or under Environment, say that `PREPR_SMART_FLAGS=--no-pass-cache` (or `SMART_TEST_PASS_CACHE=0`) runs every selected file, and that it is for a coverage gate that went red after a skip and said so, not for every run.\n\nCLOSE WHEN: `scripts/prepr --help` prints both facts, and tests/test_prepr.py passes."  # 854c
+    fields: {}  # 854c
