@@ -351,6 +351,10 @@ USE_STORED_GRAPH=true
 # before this run was folded into it, and which of the run's failed tests it
 # would have left out. Nothing acts on that selector; these rows are what it
 # will be judged on.
+# A row also says what the junit report cannot (run_pytest gathers both): the
+# tree the run STARTED on, by content, with the environment (coverage-select
+# run-begin), and whether the run went to its end, with the test files that
+# had a test deselected or never reported (pytest_plugins/pytest_run_outcome.py).
 RUN_RECORDS=true
 
 # LOCAL ONLY — NEVER IN CI. Three independent reasons, any one sufficient:
@@ -1500,6 +1504,27 @@ run_pytest() {
 
     mkdir -p "$MANIFEST_DIR"
 
+    # WHAT THE RUN STARTS ON, AND HOW IT ENDS (the run record's other half).
+    # run-begin reads the tree by content and the environment NOW: read after
+    # the tests, the tree holds the manifest this run rewrites and anything
+    # edited meanwhile. The pytest_run_outcome plugin writes what the junit
+    # report cannot say: what was to run, what was deselected, whether the
+    # run was stopped early or lost a worker. Both files are removed first, so
+    # a file left by an earlier run never answers for this one. A --raw run
+    # leaves no record, so it gathers neither.
+    local run_begin="" run_outcome=""
+    if [[ "${RUN_RECORDS:-false}" == "true" ]] && [[ "${RAW_OUTPUT:-false}" != "true" ]]; then
+        run_begin="${REPO_ROOT:-$PWD}/.ci/run-begin.json"
+        rm -f "$run_begin" "${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
+        "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
+            --repo-root "${REPO_ROOT:-$PWD}" run-begin --out "$run_begin" \
+            --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        if [[ -f "$plugin_dir/pytest_run_outcome.py" ]]; then
+            run_outcome="${REPO_ROOT:-$PWD}/.ci/run-outcome.json"
+            extra_args=("-p" "pytest_run_outcome" "--run-outcome=$run_outcome" "${extra_args[@]}")
+        fi
+    fi
+
     # Pin rootdir so --cov-context node ids are ALWAYS repo-relative.
     # pytest derives node ids from rootdir, and rootdir depends on the args:
     # a run confined to one package resolves to that package (several carry
@@ -1620,7 +1645,8 @@ run_pytest() {
                 --repo-root "${REPO_ROOT:-$PWD}" --junit "$JUNIT_XML" run-record \
                 --kind "$run_kind" --exit "$exit_code" \
                 --base-branch "${BASE_BRANCH:-origin/dev}" \
-                --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" || true
+                --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
+                ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} || true
             # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run, any
             # PR merged since the last run and new transcript mentions. In the
             # BACKGROUND, detached: no run waits on it and no wall time

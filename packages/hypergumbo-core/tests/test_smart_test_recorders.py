@@ -497,6 +497,101 @@ def test_a_dead_helper_does_not_change_the_runs_outcome(tmp_path) -> None:
     assert len(_record_run(tmp_path, setup=["RUN_RECORDS=true"], helper_rc=3)) == 1
 
 
+# ── what the run starts on, as run_pytest gathers it ─────────────────────────
+
+_BEGIN_FIRST_LINE = ('if [[ "${RUN_RECORDS:-false}" == "true" ]] '
+                     '&& [[ "${RAW_OUTPUT:-false}" != "true" ]]; then')
+
+
+def _run_begin_block() -> str:
+    start = next(i for i, ln in enumerate(_LINES) if ln.strip() == _BEGIN_FIRST_LINE)
+    end = next(i for i in range(start + 1, len(_LINES)) if _LINES[i] == "    fi")
+    return "\n".join(_LINES[start:end + 1])
+
+
+def _begin_run(tmp_path: Path, *, setup: list[str], helper_rc: int = 0,
+               plugin: bool = True) -> tuple[list[str], str]:
+    """Drive the real block. Returns (helper calls, what the block left in
+    ``run_begin | run_outcome | extra_args``)."""
+    scripts = tmp_path / "scripts"
+    (scripts / "pytest_plugins").mkdir(parents=True)
+    (tmp_path / ".ci").mkdir()
+    for stale in ("run-begin.json", "run-outcome.json"):
+        (tmp_path / ".ci" / stale).write_text("left by an earlier run")
+    if plugin:
+        (scripts / "pytest_plugins" / "pytest_run_outcome.py").write_text("")
+    calls = tmp_path / "helper.calls"
+    (scripts / "coverage-select").write_text(
+        _STUB_HELPER.format(calls=calls, root=tmp_path, rc=helper_rc))
+    (scripts / "coverage-select").chmod(0o755)
+    script = "\n".join([
+        "set -euo pipefail",
+        f'REPO_ROOT="{tmp_path}"', f'TOOLS_ROOT="{tmp_path}"',
+        *setup,
+        "begin() {",
+        'local plugin_dir="$TOOLS_ROOT/scripts/pytest_plugins" extra_args=("-q")',
+        'local run_begin="" run_outcome=""',
+        _run_begin_block(),
+        '( IFS="|"; echo "LEFT=$run_begin|$run_outcome|${extra_args[*]}" )',
+        "}",
+        "begin",
+        f'ls "{tmp_path}/.ci"',
+    ])
+    done = _bash(script, tmp_path)
+    assert "LEFT=" in done.stdout, done.stderr
+    return (calls.read_text().splitlines() if calls.exists() else []), done.stdout
+
+
+def test_a_recorded_run_reads_its_tree_before_the_tests(tmp_path) -> None:
+    calls, out = _begin_run(tmp_path, setup=["RUN_RECORDS=true", "BASE_BRANCH=origin/main"])
+    begin = f"{tmp_path}/.ci/run-begin.json"
+    outcome = f"{tmp_path}/.ci/run-outcome.json"
+    assert calls == [
+        f"--repo-root|{tmp_path}|run-begin|--out|{begin}|--base-branch|origin/main"]
+    assert f"LEFT={begin}|{outcome}|-p|pytest_run_outcome|--run-outcome={outcome}|-q" in out
+    assert "run-begin.json" not in out.split("LEFT=")[1].split("\n", 1)[1], (
+        "the earlier run's files are gone before this run's are written")
+    assert "run-outcome.json" not in out.split("LEFT=")[1].split("\n", 1)[1]
+
+
+def test_a_run_that_leaves_no_record_gathers_nothing(tmp_path) -> None:
+    """Switch off or absent (a test driving ``run_pytest`` alone), or --raw."""
+    for number, setup in enumerate(([], ["RUN_RECORDS=false"],
+                                    ["RUN_RECORDS=true", "RAW_OUTPUT=true"])):
+        calls, out = _begin_run(tmp_path / str(number), setup=setup)
+        assert calls == [] and "LEFT=||-q" in out
+
+
+def test_a_dead_run_begin_does_not_stop_the_run(tmp_path) -> None:
+    calls, out = _begin_run(tmp_path, setup=["RUN_RECORDS=true"], helper_rc=3)
+    assert len(calls) == 1 and "pytest_run_outcome" in out
+
+
+def test_without_the_plugin_no_outcome_is_asked_for(tmp_path) -> None:
+    """A tree whose tools lack the plugin still records what it started on."""
+    calls, out = _begin_run(tmp_path, setup=["RUN_RECORDS=true"], plugin=False)
+    assert len(calls) == 1
+    assert f"LEFT={tmp_path}/.ci/run-begin.json||-q" in out
+
+
+def test_the_record_is_given_what_was_gathered(tmp_path) -> None:
+    (call,) = _record_run(tmp_path, setup=[
+        "RUN_RECORDS=true", 'run_begin="/r/.ci/run-begin.json"',
+        'run_outcome="/r/.ci/run-outcome.json"'])
+    assert call.endswith("|--begun|/r/.ci/run-begin.json|--outcome|/r/.ci/run-outcome.json")
+    # Driven alone the two are unset, and the call says nothing of them.
+    (tmp_path / "bare").mkdir()
+    (bare,) = _record_run(tmp_path / "bare", setup=["RUN_RECORDS=true"])
+    assert "--begun" not in bare and "--outcome" not in bare
+
+
+def test_the_tree_is_read_before_pytest_runs() -> None:
+    body = _function("run_pytest")
+    begin = body.index(_BEGIN_FIRST_LINE)
+    ran = body.index('pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML"')
+    assert begin < ran < body.index("run-record")
+
+
 def test_the_record_is_made_inside_run_pytest_after_the_tests_ran() -> None:
     body = _function("run_pytest")
     ran = body.index('summarize_pytest_output "$PYTEST_LOG" "$exit_code" "$zero_run"')
@@ -594,6 +689,117 @@ def test_a_run_record_holds_the_branch_and_the_durations_it_was_given(repo: Path
     detached = _rows(repo, "runs.jsonl")[1]
     assert detached["branch"] is None, "a detached HEAD is on no branch"
     assert detached["wall_s"] is None and detached["tests_s"] is None, "not given: not measured"
+
+
+def _begin(repo: Path) -> dict:
+    out = repo.parent / "begin.json"
+    done = _helper(repo, "run-begin", "--out", str(out), "--base-branch", "base")
+    assert done.returncode == 0, done.stderr
+    return json.loads(out.read_text())
+
+
+def test_run_begin_names_the_tree_by_content(repo: Path) -> None:
+    """Every path that differs from HEAD, with what it holds: an edit, a file
+    made executable, a file gone, an untracked file (also one outside the
+    change surface, and tracker data), a link."""
+    (repo / "packages/p/src/p/b.py").write_text("B = 2\n")
+    (repo / "packages/p/src/p/a.py").chmod(0o755)
+    (repo / "packages/p/tests/test_a.py").unlink()
+    (repo / "junk.txt").write_text("outside the change surface\n")
+    (repo / ".agent/tracker/.ops/x.ops").write_text("op 1\nop 2\n")
+    (repo / "link").symlink_to("junk.txt")
+    begun = _begin(repo)
+    blob = _git(repo, "hash-object", "packages/p/src/p/b.py")
+    assert begun["differing"] == {
+        ".agent/tracker/.ops/x.ops": "100644 " + _git(repo, "hash-object", ".agent/tracker/.ops/x.ops"),
+        "junk.txt": "100644 " + _git(repo, "hash-object", "junk.txt"),
+        "link": "120000 junk.txt",
+        "packages/p/src/p/a.py": "100755 " + _git(repo, "hash-object", "packages/p/src/p/a.py"),
+        "packages/p/src/p/b.py": f"100644 {blob}",
+        "packages/p/tests/test_a.py": None,
+    }
+    # Spelled as git spells a committed path, so the two can be compared.
+    committed = _git(repo, "ls-tree", "HEAD", "packages/p/src/p/b.py").split()
+    assert begun["differing"]["packages/p/src/p/b.py"].split()[0] == committed[0]
+    assert begun["head"] == _git(repo, "rev-parse", "HEAD")
+    assert begun["base"] == _git(repo, "rev-parse", "base")
+    assert begun["branch"] == "work"
+    assert len(begun["state"]) == 64 and len(begun["environment"]) == 64
+
+
+def test_a_clean_tree_differs_in_nothing(repo: Path) -> None:
+    begun = _begin(repo)
+    assert begun["differing"] == {} and begun["snapshot"] is None
+    assert begun["changed_files"] == ["packages/p/src/p/a.py"], "the committed change"
+
+
+def test_the_state_is_the_content_whatever_the_route(repo: Path) -> None:
+    """The same bytes name the same state; another byte names another."""
+    (repo / "packages/p/src/p/b.py").write_text("B = 2\n")
+    first = _begin(repo)
+    (repo / "packages/p/src/p/b.py").write_text("B = 3\n")
+    other = _begin(repo)
+    (repo / "packages/p/src/p/b.py").write_text("B = 2\n")
+    again = _begin(repo)
+    assert first["state"] == again["state"] != other["state"]
+    assert first["environment"] == other["environment"]
+
+
+def test_the_record_is_of_the_tree_the_run_started_on(repo: Path) -> None:
+    """An edit made while the tests ran, and the manifest the run rewrote,
+    are not what the tests ran against."""
+    (repo / "packages/p/src/p/b.py").write_text("B = 2\n")
+    begun = _begin(repo)
+    (repo / "packages/p/src/p/b.py").write_text("B = 99  # edited during the run\n")
+    (repo / "packages/p/tests/test_late.py").write_text("def test_late():\n    pass\n")
+    done = _helper(repo, "run-record", "--kind", "selected", "--exit", "0",
+                   "--base-branch", "base", "--begun", str(repo.parent / "begin.json"))
+    assert done.returncode == 0, done.stderr
+    (row,) = _rows(repo, "runs.jsonl")
+    assert row["state"] == begun["state"] and row["differing"] == begun["differing"]
+    assert row["environment"] == begun["environment"]
+    assert row["snapshot"] == begun["snapshot"]
+    assert row["changed_files"] == ["packages/p/src/p/a.py", "packages/p/src/p/b.py"]
+    with gzip.open(repo.parent / "logs" / "runs.d" / f"{row['snapshot']}.patch.gz", "rt") as fh:
+        patch = fh.read()
+    assert "+B = 2" in patch and "B = 99" not in patch and "test_late" not in patch
+
+
+def test_without_a_begin_file_the_state_is_not_known(repo: Path) -> None:
+    """The tree is read after the run, as before; it is not passed off as the
+    tree the tests ran against. A begin file that is not there, or not JSON,
+    is no begin file."""
+    (repo / "packages/p/src/p/b.py").write_text("B = 2\n")
+    (repo.parent / "garbage.json").write_text("not json")
+    for begun in ((), ("--begun", str(repo.parent / "absent.json")),
+                  ("--begun", str(repo.parent / "garbage.json"))):
+        done = _helper(repo, "run-record", "--kind", "selected", "--exit", "0",
+                       "--base-branch", "base", *begun)
+        assert done.returncode == 0, done.stderr
+    for row in _rows(repo, "runs.jsonl"):
+        assert row["state"] is None and row["differing"] is None
+        assert row["snapshot"] is not None and row["head"] == _git(repo, "rev-parse", "HEAD")
+        assert len(row["environment"]) == 64, "the environment does not move during a run"
+        assert row["outcome"] is None, "no outcome file: nobody looked"
+
+
+def test_the_record_keeps_how_the_run_ended(repo: Path) -> None:
+    outcome = repo.parent / "outcome.json"
+    outcome.write_text(json.dumps({
+        "to_run": 3, "not_reported": ["packages/p/tests/test_a.py::test_c"],
+        "deselected": ["packages/p/tests/test_b.py::test_d"],
+        "stopped": "fail-grace: stopped 15s after the first failure",
+        "crashed_workers": 0, "exitstatus": 1}))
+    done = _helper(repo, "run-record", "--kind", "selected", "--exit", "1",
+                   "--base-branch", "base", "--outcome", str(outcome))
+    assert done.returncode == 0, done.stderr
+    (row,) = _rows(repo, "runs.jsonl")
+    assert row["outcome"] == {
+        "complete": False, "stopped": "fail-grace: stopped 15s after the first failure",
+        "crashed_workers": 0, "to_run": 3,
+        "not_reported_files": ["packages/p/tests/test_a.py"],
+        "deselected_files": ["packages/p/tests/test_b.py"],
+    }
 
 
 def test_a_run_on_a_committed_tree_needs_no_snapshot(repo: Path) -> None:

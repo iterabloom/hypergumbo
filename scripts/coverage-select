@@ -30,6 +30,8 @@ catches broadly and exits 0 — see `main`.
     stale-record  store what a fresh walk named beside what the stored graph
                   would have selected, and keep the fresh graph as rows
     stale-report  print the accrued stale-graph evidence and its verdict
+    run-begin  write what a run starts on (the tree by content, the
+               environment), for run-record to keep
     run-record  store what one test run ran against and which tests failed
     statement-bar  count the by-statement selector's bar from the run records
     wall-report  print a run's wall time against the 60 s local target
@@ -89,9 +91,10 @@ from hypergumbo_core.selection_index import (
 from hypergumbo_core.selection_log import (
     append_observation, append_run_record, append_stale_graph_observation,
     evaluate, evaluate_stale_graph, evaluate_statement_bar, load_observations,
-    sliceable_sources, sliced_test_files, stale_graph_row,
+    outcome_facts, sliceable_sources, sliced_test_files, stale_graph_row,
     store_snapshot,
 )
+from hypergumbo_core.run_state import TreeState, environment_id, state_id
 from hypergumbo_core.statement_narrow import is_judged_source, narrow_by_statement
 from hypergumbo_core.statement_select import select_by_statement
 from hypergumbo_core.wall_time import junit_times, report as wall_report
@@ -1356,10 +1359,38 @@ def _by_statement_facts(root: Path, index: Path, base: str, changed: list[str],
     return facts
 
 
-def cmd_run_record(args: argparse.Namespace) -> int:
-    root = Path(args.repo_root).resolve()
+def _tree_tokens(root: Path, paths: set[str]) -> dict[str, str | None]:
+    """``"<mode> <blob>"`` of each path as the working tree holds it, spelled
+    as ``git ls-tree`` spells a committed one; ``None`` for a path that is no
+    file there."""
+    tokens: dict[str, str | None] = dict.fromkeys(paths)
+    regular = sorted(p for p in paths if (root / p).is_file() and not (root / p).is_symlink())
+    done = subprocess.run(["git", "-C", str(root), "hash-object", "--stdin-paths"],  # noqa: S603, S607
+                          input="\n".join(regular), capture_output=True, text=True)
+    blobs = done.stdout.split() if done.returncode == 0 else []
+    for path, blob in zip(regular, blobs if len(blobs) == len(regular) else []):
+        mode = "100755" if (root / path).stat().st_mode & 0o100 else "100644"
+        tokens[path] = f"{mode} {blob}"
+    for path in paths:
+        if (root / path).is_symlink():
+            tokens[path] = f"120000 {os.readlink(root / path)}"
+    return tokens
+
+
+def _environment() -> str:
+    """The interpreter running this script and what is installed for it:
+    under smart-test, the one on PATH that pytest runs under too."""
+    from importlib import metadata
+
+    return environment_id(sys.version, [
+        (dist.metadata["Name"] or "", dist.version) for dist in metadata.distributions()])
+
+
+def _begin(root: Path, runs: Path, base_branch: str) -> dict[str, object]:
+    """What a run is against, read now: the commit, the baseline, the change
+    (and its patch, stored), the tree by content and the environment."""
     head = _head(root)
-    base = "".join(_git_lines(root, "merge-base", "HEAD", args.base_branch)) or "unknown"
+    base = "".join(_git_lines(root, "merge-base", "HEAD", base_branch)) or "unknown"
     tracked, untracked = _uncommitted(root)
     committed = [f for f in _git_lines(root, "diff", "--name-only", f"{base}..HEAD")
                  if not f.endswith(".ops")]
@@ -1370,27 +1401,80 @@ def cmd_run_record(args: argparse.Namespace) -> int:
         # rc 1 is git's "the two differ", which a new file always does.
         patch += _git(root, "diff", "--binary", "--no-index", "--", "/dev/null", path,
                       ok=(0, 1)) or b""
-    snapshot = store_snapshot(Path(args.runs).with_suffix(".d"), patch) if patch else None
+    # The state takes EVERY path that differs, tracker data and files outside
+    # the change surface included: what counts as a change is a reader's
+    # question, and a path left out here cannot be asked about later.
+    differing = _tree_tokens(root, {
+        *_git_lines(root, "diff", "--name-only", "HEAD"),
+        *_git_lines(root, "ls-files", "--others", "--exclude-standard")})
+    return {
+        "at": _now(), "head": head, "base": base,
+        "changed_files": sorted({*committed, *tracked, *untracked}),
+        "snapshot": store_snapshot(runs.with_suffix(".d"), patch) if patch else None,
+        # A detached HEAD has no branch: symbolic-ref fails and that is None.
+        "branch": "".join(_git_lines(root, "symbolic-ref", "--short", "-q", "HEAD")) or None,
+        "differing": differing,
+        "state": state_id(TreeState(head, differing)),
+        "environment": _environment(),
+    }
+
+
+def cmd_run_begin(args: argparse.Namespace) -> int:
+    """Write what the run about to start is against (``--out``), for
+    ``run-record --begun`` to keep. Read BEFORE the tests: afterwards the tree
+    holds whatever the run rewrote (the manifest) or the caller edited
+    meanwhile, and that is not what the tests ran against."""
+    root = Path(args.repo_root).resolve()
+    Path(args.out).write_text(json.dumps(_begin(root, Path(args.runs), args.base_branch)))
+    return 0
+
+
+def _json_file(path: str | None) -> dict[str, object] | None:
+    """The object in ``path``; None for no path, no file, or no object."""
+    if not path or not Path(path).exists():
+        return None
+    try:
+        loaded = json.loads(Path(path).read_text())
+    except ValueError:
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def cmd_run_record(args: argparse.Namespace) -> int:
+    """Append the run's record. With ``--begun`` (what ``run-begin`` wrote
+    when the run started) the record is of that tree; without it the tree is
+    read now, as it stands after the run, and that is what the record says
+    (``state`` and ``differing`` are then null: the tree the tests ran against
+    was not read)."""
+    root = Path(args.repo_root).resolve()
+    begun = _json_file(args.begun)
+    at_start = begun is not None
+    if begun is None:
+        begun = _begin(root, Path(args.runs), args.base_branch)
+    base = str(begun["base"])
+    changed_files = [str(f) for f in begun["changed_files"]]
     ran = failed = None
     if args.junit and Path(args.junit).exists():
         ran = ran_tests_from_junit(Path(args.junit), root)
         failed = failed_tests_from_junit(Path(args.junit), root)
-    changed_files = sorted({*committed, *tracked, *untracked})
     try:
         by_statement = _by_statement_facts(root, Path(args.index), base, changed_files, failed)
     except Exception as exc:
         # The record of the run matters more than this one field of it.
         by_statement = {"error": f"{type(exc).__name__}: {exc}"}
     append_run_record(
-        Path(args.runs), at=_now(), kind=args.kind, head=head, base=base,
+        Path(args.runs), at=_now(), kind=args.kind, head=str(begun["head"]), base=base,
         changed_files=changed_files,
-        snapshot=snapshot,
+        snapshot=begun["snapshot"],
         ran_files=None if ran is None else {t.split("::")[0] for t in ran},
         tests_ran=None if ran is None else len(ran),
         failed=failed, exit_code=args.exit, by_statement=by_statement,
-        # A detached HEAD has no branch: symbolic-ref fails and that is None.
-        branch="".join(_git_lines(root, "symbolic-ref", "--short", "-q", "HEAD")) or None,
+        branch=begun["branch"],
         wall_s=args.wall_s, tests_s=args.tests_s,
+        state=begun["state"] if at_start else None,
+        differing=begun["differing"] if at_start else None,
+        environment=begun["environment"],
+        outcome=outcome_facts(_json_file(args.outcome)),
     )
     return 0
 
@@ -1583,7 +1667,18 @@ def main(argv: list[str] | None = None) -> int:
                     help="the run's wall seconds to the end of its tests (absent: not measured)")
     rr.add_argument("--tests-s", type=float, default=None,
                     help="the tests' part of --wall-s (absent: not measured)")
+    rr.add_argument("--begun", default=None,
+                    help="the file run-begin wrote when the run started (absent or "
+                         "unreadable: the tree is read now, after the run)")
+    rr.add_argument("--outcome", default=None,
+                    help="the file the pytest_run_outcome plugin wrote (absent: the "
+                         "record's outcome is null, not known)")
     rr.set_defaults(func=cmd_run_record)
+
+    rb = sub.add_parser("run-begin")
+    rb.add_argument("--out", required=True)
+    rb.add_argument("--base-branch", default="origin/dev")
+    rb.set_defaults(func=cmd_run_begin)
 
     gs = sub.add_parser("graph-store")
     gs.add_argument("--survey", required=True,

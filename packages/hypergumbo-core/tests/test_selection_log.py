@@ -36,6 +36,7 @@ from hypergumbo_core.selection_log import (
     evaluate_stale_graph,
     evaluate_statement_bar,
     load_observations,
+    outcome_facts,
     sliceable_sources,
     sliced_test_files,
     stale_graph_row,
@@ -315,6 +316,7 @@ class TestRunRecords:
             "ran_files": ["t/test_a.py", "t/test_b.py"], "tests_ran": 7,
             "failed": ["t/test_a.py::test_x", "t/test_b.py::test_y"], "exit": 1,
             "by_statement": None, "branch": None, "wall_s": None, "tests_s": None,
+            "state": None, "differing": None, "environment": None, "outcome": None,
         }
         # The by-statement selector's facts are stored as given; not asking
         # (above) is null, which is not "it would have selected nothing".
@@ -324,6 +326,19 @@ class TestRunRecords:
             by_statement={"tests": 0, "failed_not_selected": []})
         assert load_observations(log)[1]["by_statement"] == {
             "tests": 0, "failed_not_selected": []}
+
+    def test_a_record_holds_the_state_the_environment_and_the_outcome(self, tmp_path) -> None:
+        log = tmp_path / "runs.jsonl"
+        append_run_record(
+            log, at="now", kind="selected", head="abc", base="000", changed_files=[],
+            snapshot="d1g", ran_files=[], tests_ran=0, failed=[], exit_code=0,
+            state="s1", differing={"b.py": None, "a.py": "100644 x"}, environment="e1",
+            outcome={"complete": True, "stopped": None})
+        (row,) = load_observations(log)
+        assert row["state"] == "s1" and row["environment"] == "e1"
+        assert row["differing"] == {"a.py": "100644 x", "b.py": None}
+        assert list(row["differing"]) == ["a.py", "b.py"], "stored in one order"
+        assert row["outcome"] == {"complete": True, "stopped": None}
 
     def test_no_junit_is_null_not_nothing_failed(self, tmp_path) -> None:
         log = tmp_path / "runs.jsonl"
@@ -528,3 +543,68 @@ class TestStatementBar:
             bar = evaluate_statement_bar([elsewhere])
             assert len(bar.misses) == 1 and bar.edited == (0, 0), changed
             assert "set aside" not in bar.summary()
+
+
+#: The run-outcome plugin's file for a run that went to its end.
+_WHOLE_RUN = {"to_run": 5, "not_reported": [], "deselected": [], "stopped": None,
+              "crashed_workers": 0, "exitstatus": 0}
+
+
+class TestOutcomeFacts:
+    """What the record keeps of the run-outcome plugin's file."""
+
+    def test_no_file_is_not_known(self) -> None:
+        assert outcome_facts(None) is None
+
+    def test_a_whole_run_is_complete(self) -> None:
+        assert outcome_facts(_WHOLE_RUN) == {
+            "complete": True, "stopped": None, "crashed_workers": 0, "to_run": 5,
+            "not_reported_files": [], "deselected_files": [],
+        }
+
+    def test_a_red_run_that_went_to_the_end_is_complete(self) -> None:
+        """Complete is about what ran, not about what passed."""
+        assert outcome_facts({**_WHOLE_RUN, "exitstatus": 1})["complete"] is True
+
+    def test_a_stopped_run_is_not_complete_and_names_the_files_cut_off(self) -> None:
+        facts = outcome_facts({
+            **_WHOLE_RUN, "stopped": "fail-grace: stopped 15s after the first failure",
+            "not_reported": ["t/test_b.py::test_y[1]", "t/test_b.py::test_y[0]",
+                             "t/test_a.py::TestK::test_x"],
+        })
+        assert facts["complete"] is False
+        assert facts["stopped"].startswith("fail-grace")
+        assert facts["not_reported_files"] == ["t/test_a.py", "t/test_b.py"]
+
+    def test_a_stop_that_cut_nothing_off_is_still_a_stop(self) -> None:
+        """Told to stop as its last test finished: the reason is kept, and the
+        run is not called complete on the strength of an empty list alone."""
+        facts = outcome_facts({**_WHOLE_RUN, "stopped": "stopping after 1 failures"})
+        assert facts["complete"] is False and facts["not_reported_files"] == []
+
+    def test_tests_that_never_reported_make_it_incomplete_without_a_stop(self) -> None:
+        facts = outcome_facts({**_WHOLE_RUN, "not_reported": ["t/test_a.py::test_x"]})
+        assert facts["complete"] is False and facts["stopped"] is None
+
+    def test_a_dead_worker_makes_it_incomplete(self) -> None:
+        facts = outcome_facts({**_WHOLE_RUN, "crashed_workers": 1})
+        assert facts["complete"] is False and facts["crashed_workers"] == 1
+
+    def test_a_collection_that_never_finished_is_not_complete(self) -> None:
+        facts = outcome_facts({**_WHOLE_RUN, "to_run": None, "not_reported": None})
+        assert facts["complete"] is False
+        assert facts["not_reported_files"] is None, "not known, which is not none"
+        assert facts["to_run"] is None
+
+    def test_a_deselection_is_named_and_does_not_make_the_run_incomplete(self) -> None:
+        facts = outcome_facts({
+            **_WHOLE_RUN, "deselected": ["t/test_a.py::test_x", "t/test_a.py::test_z"]})
+        assert facts["complete"] is True
+        assert facts["deselected_files"] == ["t/test_a.py"]
+
+    def test_a_file_from_an_older_plugin_reads_as_little_as_it_says(self) -> None:
+        """Keys missing: nothing is invented for them."""
+        assert outcome_facts({}) == {
+            "complete": False, "stopped": None, "crashed_workers": 0, "to_run": None,
+            "not_reported_files": None, "deselected_files": [],
+        }
