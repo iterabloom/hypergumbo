@@ -191,10 +191,15 @@ def test_killing_the_shell_ends_pytest_and_frees_the_lock(
     try:
         assert run.processes(), "the fixture's test is not running"
         os.kill(run.shell.pid, sent)
-        assert _until(lambda: not run.processes(), 15), (
+        # The master is signalled at once. A worker ends by itself when its
+        # channel to the master closes: it waits 5 s, sends itself SIGINT, and
+        # exits after 10 s more if that did nothing, which is the case when
+        # SIGINT is ignored (a run started in the background). So up to 15 s
+        # by design, and more on a busy machine: 15 s was too short here.
+        assert _until(lambda: not run.processes(), 90), (
             f"still running after the shell was sent {sent.name}: {run.processes()}")
         again = None
-        for _ in range(20):
+        for _ in range(60):
             again = _smart_test(repo, tmp_path, "tests/test_quick.py")
             if "already running" not in again.stderr:
                 break
