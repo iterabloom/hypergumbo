@@ -1315,6 +1315,33 @@ runs can find prior work:
   write-up: `docs/audits/0030-call-target-resolution.md`; evidence
   `~/hypergumbo_lab_notebook/resolution_mark_11252026/`.
 
+- **2026-12-03 — what a stub says about its receiver (`receiver-facts`).**
+  Trigger: an owner ruling (2026-12-02: audit the receiver keys before the
+  first design commit of the shared pass's step 1) and the cadence hook (584
+  commits against a threshold of 72). **Confirmed.** The keys a call stub
+  carries about its receiver answer three questions under one word: where
+  the receiver expression came from, what type the analyzer concluded for
+  it, and where the call site sits. The origin question had five partial
+  homes, the type question one, and four keys are the third thing, the call
+  site's lexical position. A new `receiver_origin` key would have been one
+  more home of the first question unless it took over the others. **Say
+  which question a new key answers before naming it**, and write it only
+  where no older key already answers: `receiver_origin` goes on a stub that
+  carries none of `receiver_type_hint`, `qualifier` and `super_receiver`.
+
+  Silent bugs: a stub that stands for several call sites states ONE site's
+  receiver facts. Six keys vary by call site and were not declared
+  `per_call_site`, so the fold kept the first site's value and marked
+  nothing (a C++ function that writes `A y;` and `A z("n");` had one stub
+  with `argument_count: 0`). The registry text of two keys was not what
+  their producers do. And `receiver` is also a boolean inside a
+  `parameters` entry, which a grep for the key finds beside the edge label.
+
+  Owner ruling 2026-12-02: one nested `receiver_origin` fact and one
+  per-argument list on a stub. Filed: none (the folds ride with each
+  language's step 1 commit). Full write-up:
+  `docs/audits/0031-receiver-facts.md`.
+
 ## Relationship to other playbooks
 
 - **Structural Fix and Scope Expansion Protocol** — used when fixing a
