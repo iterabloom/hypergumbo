@@ -30,13 +30,21 @@ from hypergumbo_core.cfg import (  # noqa: E402
     populate_def_use_for_cfg,
     solve_reaching_defs,
 )
-# Force-register the Python def/use extractor.
-import hypergumbo_lang_mainstream.py_def_use  # noqa: E402
+from hypergumbo_core.dataflow_scope import (  # noqa: E402
+    ensure_def_use_extractors_registered,
+)
 from hypergumbo_core.taint_refine import (  # noqa: E402
     extract_python_imports,
     extract_python_receiver_hints,
     refine_external_edges,
 )
+
+
+@pytest.fixture(autouse=True)
+def _extractors() -> None:
+    # The Python def/use extractor registers on import, and a test that clears
+    # the registry can share this worker; without it the DDG has no edges.
+    assert ensure_def_use_extractors_registered()
 
 
 @pytest.fixture(scope="module")
