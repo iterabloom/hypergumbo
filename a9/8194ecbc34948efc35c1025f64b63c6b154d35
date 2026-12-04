@@ -1,0 +1,17 @@
+Original commit body from a3f40e1f92b924f1bf3f7affaed901e99af0633b:
+
+A test run's record now says what the test report cannot, so that a later reader can tell whether "this file passed on this tree" is a fact.
+
+1. A pytest plugin (`scripts/pytest_plugins/pytest_run_outcome.py`, `--run-outcome=PATH`) writes how many tests were to run, the ids among them that never reported, the ids deselected, the reason the session was told to stop, and how many xdist workers went down with an error. The junit report shows none of these: a run stopped early (the early stop puts the exit status back to 1), a `-k` filter, the by-statement deselection and a dead worker each leave a file whose reported tests all passed and whose other tests never ran.
+2. The run record keeps that as `outcome` (`complete`, `stopped`, `not_reported_files`, `deselected_files`, `crashed_workers`).
+3. The record names the tree by content: `differing` holds every path that differs from HEAD, tracked or not, with its mode and blob (null: gone), and `state` is a digest of it. It is read before pytest starts (`coverage-select run-begin`). Before, the tree was read after the tests and included the manifest the run had rewritten. A record made without the begin file says the state is not known.
+4. The record holds `environment`, a digest of the Python version and the installed distributions.
+5. Two playbooks (governance files; the owner approved both changes on 2026-12-04): the smart-test playbook says what a row holds and when it is evidence that a file passed; the concept-audit playbook's running list gains the entry for audit 0031.
+
+Nothing acts on the new keys yet. Each is null when not gathered, and older rows lack them: both read as not known.
+
+Checked: a real `smart-test` run on this branch wrote a row with all four keys (`outcome.complete` true, 11 differing paths). Eight rules were mutated one at a time (reported-test rule, worker hand-back of deselections, begin file ignored, mode dropped, end-of-run state passed off as the start's, earlier files not removed, record not given the files, the distribution-name normalisation) and each turned a test red. One clause of the plugin survived its mutation twice (the xdist controller's own stop flag: the session's flag is set in every case reached) and was removed.
+
+Not in this PR: anything that skips a test on a recorded pass. The design for that was reviewed and found unsound as first written (notes on the item); this record is what it, and a test-outcome predictor, need first. The coverage gate's verdict is still not in the row.
+
+Addresses WI-mufib-bovus-fativ-kudap-kuvoz-zisum-pufat-sihun (stays open: the cache itself is not built).
