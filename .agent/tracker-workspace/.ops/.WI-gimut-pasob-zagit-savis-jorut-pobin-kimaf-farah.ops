@@ -1,0 +1,21 @@
+- op: create  # 301e
+  at: '2026-12-04T15:43:00Z'  # 301e
+  by: agent  # 301e
+  actor: jgstern_agent  # 301e
+  clock: 1  # 301e
+  nonce: 301e  # 301e
+  data:  # 301e
+    kind: work_item  # 301e
+    title: "Two producers give one call written over several lines different lines, so the merge keeps two call sites: a per-site key one of them states becomes [null, value] and call_lines counts the call twice, seen on ripgrep with rust-analyzer (98 edges)"  # 301e
+    status: todo_soft  # 301e
+    priority: 4  # 301e
+    parent:  # 301e
+    tags:  # 301e
+    - call_graph  # 301e
+    - scip  # 301e
+    isbefore: []  # 301e
+    duplicate_of: []  # 301e
+    not_duplicate_of: []  # 301e
+    pr_ref:  # 301e
+    description: "REPRO (2026-12-04, dev after the two changes for WI-rahir-jisus-vugif-fubuh-farah-zinik-dafab-tobak)\nhypergumbo survey <ripgrep> --backend rust-analyzer --no-sketch-fan-out --no-handler-slices --out m.json, then count the edges with two origins whose meta holds call_construct_values. Observed: 110 of the 1,894 edges both producers hold (107 for receiver_values), every list [null, \"method\"] or [null, \"function\"]; 98 of them have exactly two call_lines, adjacent (for example [168, 169] on DecompressionMatcher::new -> DecompressionMatcherBuilder::build). Maps and scripts: ~/hg_wt_scratch/rahir2/ (ripgrep_ra.fix.json, compare.py).\n\nMECHANISM\nThe producer merge treats two producers' edges as one call site when they stand for the same single line (ADR-0057 section 11). For a call written over several lines the two producers name different lines: the tree-sitter analyzer the line where the call expression starts, the SCIP ingest the line of the method name's occurrence. The edges are then two sites: the per-call-site keys only one producer states become [null, value], and call_lines holds two lines for one call.\n\nEXTENT\n- Found: Rust with rust-analyzer on ripgrep (98 edges with two adjacent lines; 12 more with three or more lines, not looked at one by one).\n- Not checked: Python with scip-python; any other tree; whether a reader of call_lines (the data-flow pass reads which callee is called at a line) is misled by the second line.\n- The merge refuses to pair by nearness (a guess). A fix needs each producer to state the call's extent, or both to name the same line.\n\nCLOSE WHEN\n- on the repro, an edge both producers hold for one call written over several lines carries one site (no list holding null, one call line), by a rule that reads what the producers state and not a line distance;\n- one case this item does not name (another tree or backend pair) is shown as well;\n- a test goes red when the rule is removed."  # 301e
+    fields: {}  # 301e
