@@ -315,6 +315,7 @@ def _package_roots() -> list[tuple[str, Path]]:
             "hypergumbo_lang_extended1",
             "hypergumbo_lang_rust_analyzer",
             "hypergumbo_lang_scip_python",
+            "hypergumbo_lang_scip_typescript",
             "hypergumbo_tracker",
         )
     ]
@@ -1021,10 +1022,13 @@ def generate_architecture_md() -> str:
         count_lines[2],
         count_lines[3],
         "",
-        "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`",
+        "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`"
+        " / `'hypergumbo[scip-typescript]'`",
         f" hypergumbo-lang-rust-analyzer     {lang_counts['rust_analyzer']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-python       {lang_counts['scip_python']} SCIP backend  "
+        "-> core, lang-mainstream",
+        f" hypergumbo-lang-scip-typescript   {lang_counts['scip_typescript']} SCIP backend  "
         "-> core, lang-mainstream",
         "",
         "separate install:",
@@ -1047,8 +1051,10 @@ def generate_architecture_md() -> str:
         "(alternative to the tree-sitter Rust analyzer in `lang-mainstream`; activates with `--backend rust-analyzer`) |",
         "| **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer "
         "(pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |",
+        "| **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer "
+        "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-typescript` or `[backends] scip_typescript = true`) |",
         "| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 "
-        "language packages; the two SCIP backends are extras |",
+        "language packages; the three SCIP backends are extras |",
         "| **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, "
         "Lamport-clock ordering, and optional embedding-based dedup |",
         "",

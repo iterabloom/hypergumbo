@@ -8,7 +8,8 @@ language packages:
 - hypergumbo-lang-common: Domain-specific languages (Haskell, Elixir, etc.)
 - hypergumbo-lang-extended1: Specialized languages (Zig, Agda, Solidity, etc.)
 
-Optional extras: ``[rust-analyzer]`` and ``[scip-python]`` (SCIP backends),
+Optional extras: ``[rust-analyzer]``, ``[scip-python]`` and ``[scip-typescript]``
+(SCIP backends),
 ``[embeddings]``.
 
 Usage:

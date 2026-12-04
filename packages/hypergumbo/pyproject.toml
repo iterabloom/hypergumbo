@@ -55,6 +55,13 @@ rust-analyzer = [
 scip-python = [
   "hypergumbo-lang-scip-python==10.0.0",
 ]
+# SCIP-backed TypeScript and JavaScript analysis via scip-typescript (the
+# TypeScript compiler). Executes nothing from the analysed repository. The
+# producer is an npm package:
+#   npm install -g @sourcegraph/scip-typescript@0.4.0
+scip-typescript = [
+  "hypergumbo-lang-scip-typescript==10.0.0",
+]
 
 [project.scripts]
 hypergumbo = "hypergumbo_core.cli:main"

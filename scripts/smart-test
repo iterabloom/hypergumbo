@@ -788,6 +788,7 @@ COV_PATHS=(
     "--cov=packages/hypergumbo-lang-extended1/src"
     "--cov=packages/hypergumbo-lang-rust-analyzer/src"
     "--cov=packages/hypergumbo-lang-scip-python/src"
+    "--cov=packages/hypergumbo-lang-scip-typescript/src"
 )
 # Target mode measures the TARGET's packages. The list above is this repo's,
 # and naming paths the target lacks would measure nothing and say nothing.

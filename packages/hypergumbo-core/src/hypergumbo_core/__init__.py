@@ -59,7 +59,8 @@ Submodules
   fields (ADR-0023 / ADR-0024 / ADR-0027 / ADR-0028)
 - ``audit_findings`` — verdict-table loader for per-axis audits
 - ``scip`` — SCIP protobuf shim shared with
-  ``hypergumbo-lang-rust-analyzer`` and ``hypergumbo-lang-scip-python``
+  ``hypergumbo-lang-rust-analyzer``, ``hypergumbo-lang-scip-python`` and
+  ``hypergumbo-lang-scip-typescript``
 
 Version Note
 ------------
