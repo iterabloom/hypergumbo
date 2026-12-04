@@ -1917,9 +1917,11 @@ def enrich_symbols(
         Same symbols, possibly with updated metadata.
         Note: Modifies symbols in place and returns same list.
     """
-    # Load patterns for detected frameworks
+    # Load patterns for detected frameworks. SORTED: the set's own order is the
+    # hash seed's, and the order of the pattern files is the order of every
+    # symbol's concepts and of the report's keys, both of which reach the map.
     pattern_defs = []
-    for fw_id in detected_frameworks:
+    for fw_id in sorted(detected_frameworks):
         pattern_def = load_framework_patterns(fw_id)
         if pattern_def:
             pattern_defs.append(pattern_def)
