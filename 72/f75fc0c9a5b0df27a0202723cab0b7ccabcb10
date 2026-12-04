@@ -1,0 +1,40 @@
+Original commit body from ad273bfd3ad60cab99876345702f6debb3c11332:
+
+A TypeScript and JavaScript type-checker backend: the TypeScript compiler, through scip-typescript 0.4.0, runs beside the tree-sitter analyzer and its declarations are merged with that analyzer's (ADR-0057). Opt-in: `--backend scip-typescript`, `HYPERGUMBO_SCIP_TYPESCRIPT=1`, or `[backends] scip_typescript = true` in a config file. The indexer executes nothing from the analysed repository, so the opt-in is a preference, as for the Python backend.
+
+What it adds, measured (a survey with the backend against the same survey without; no node_modules installed):
+
+| | hocuspocus (143 TS files) | nest (1,655 TS files) |
+|---|---|---|
+| declarations both analyzers hold | 947 | 6,999 |
+| only the index holds | 62 | 870 |
+| calls added | 179 | 1,720 |
+| references added | 1,449 | 9,633 |
+| implements added | 90 | 833 |
+| edges of the plain survey gone | 0 | 44 |
+| time | 12.1 s (11.5 s) | 53 s (47 s) |
+
+The 44: 43 are a name-matching linker's bindings of a library call to the repository's one method of that name (`Object.assign(...)` to an `assign` method), which it no longer makes once the index adds a second holder of the name.
+
+Control: with the backend off, this branch's survey of both trees is identical to dev's, node for node and edge for edge.
+
+How it works
+- What is indexed: every tsconfig.json of the repository as a project, shallowest first, then the files no project includes through a project written in a scratch directory. Nothing is written into the repository. The indexer's flags that run yarn or pnpm in the project, or write a tsconfig.json into it, are never passed. One config the compiler cannot parse fails a run of the indexer; the projects are then indexed one at a time and the failing one is named.
+- Translation: the first Document per file; one record per overloaded declaration; references read against their own npm package (examples copied from one template share symbol strings); each symbol's kind read from the indexer's hover text, since it declares none; parameters, object-literal members and file namespaces dropped, so no edge is sourced at a file.
+- Pairing: the javascript analyzer's registration becomes a merge anchor (its disjointness from the vue and svelte analyzers stays declared on theirs). The merge pass leaves file nodes out of its pairing table: a variable named `ts` could otherwise pair with its file.
+- The launch is declared in the safety-zone wrapper, the claims file, the self-catalogue and the I/O allowlist; the static and the traced allowlist gates pass (the traced one run locally with the real indexers; the scheduled job now installs scip-typescript 0.4.0).
+
+Stated limits
+- A call inside an anonymous callback or an object-literal method is credited to the innermost declaration the index models, and a call in top-level code to none. The syntax analyzer's own unresolved edge for that call stays as it is. Measured before the build: the compiler names an in-repository target at up to 1,181 (hocuspocus) and 7,593 (nest) calls the syntax analyzer leaves unresolved, and the two analyzers agree on the caller at 185 and 1,875 of them. Reaching the rest is follow-up work (the exact position of each call's name from both analyzers, then a linker keyed on it).
+- Only edges between two declarations of the repository are kept.
+- Vue and Svelte files are not read; nor is a file over one megabyte.
+
+Also here, found by this branch's pre-PR runs
+- Seven linkers that read JavaScript and TypeScript records name the second producer in `depends_on`, and the tests that pin those lists follow.
+- The core package's own conftest now restores the environment after each test. That fixture lived in the repository-root conftest only, which a run of one package alone (the per-package CI job, check-package-coverage) never loads; a test calling `main` with `--backend` in-process left its backend variable set for later tests of its worker. A proof test in the package fails without it.
+- The pass-cache gate test unsets the coverage data variable instead of inheriting it from check-package-coverage, where alone it was red.
+- With the backend on, the schema-coverage corpus shows 3 runtime-coherence offenders against a baseline of 1 (TypeScript pairs carrying both `implements` and `references`). The ratchet runs with the backend off; this is to settle before the backend can be a default.
+
+Tests: 126 in the new package, including a recorded fixture (a sample project indexed by the real tool, expectations written from the sample's source); core tests for the opt-in, the flag, the install steps, the launch wrapper, the file-node rule and the registration.
+
+Addresses WI-figag-jovis-johul-vihom-kohut-tisut-somil-zijim
