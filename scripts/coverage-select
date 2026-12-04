@@ -1487,6 +1487,20 @@ def cmd_run_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _coverage_files(db: Path, since: float) -> list[Path]:
+    """The files that hold a run's coverage data: ``db`` when the run wrote
+    it. A run that was STOPPED (the early stop, an interrupt) leaves no
+    combined file, only one part per xdist worker beside it (``<db>.<host>.
+    pid…``); those are read instead, and only the ones written since the run
+    began (``since``, seconds), so a part an earlier run left is never taken
+    for this run's. A worker that wrote no part loses its lines here: a kept
+    line can be missing, never invented."""
+    if db.exists():
+        return [db]
+    return sorted(part for part in db.parent.glob(db.name + ".*")
+                  if part.is_file() and part.stat().st_mtime >= since)
+
+
 def _coverage_rows(db: Path, root: Path, gated: set[str]) -> list[tuple[str, str, list[int]]]:
     """``(source file, context, lines)`` for the ``gated`` files, as the
     coverage data at ``db`` holds them. Files are stored by absolute path."""
@@ -1513,11 +1527,16 @@ def _kept_part(
     ``--gated``) and return its digest, with what the run skipped on an
     earlier record (``--plan``). (None, None) when nothing was asked or the
     coverage data is not there."""
-    if not args.keep_coverage or not args.gated or not Path(args.keep_coverage).exists():
+    if not args.keep_coverage or not args.gated:
+        return None, None
+    began = datetime.fromisoformat(str(begun["at"])).timestamp()
+    files = _coverage_files(Path(args.keep_coverage), began)
+    if not files:
         return None, None
     store = Path(args.runs).with_suffix(".d")
     gated = set(_lines(args.gated))
-    kept = pass_cache.keep(_coverage_rows(Path(args.keep_coverage), root, gated), gated)
+    kept = pass_cache.keep(
+        [row for db in files for row in _coverage_rows(db, root, gated)], gated)
     plan = _json_file(args.plan)
     skipped: dict[str, object] | None = None
     if plan is not None and plan.get("skipped"):
@@ -1526,10 +1545,10 @@ def _kept_part(
             # skips are not this record's to pass on, and neither is anything
             # else the run concluded with them missing.
             return None, None
-        files = [str(f) for f in plan["skipped"]]
+        names = [str(f) for f in plan["skipped"]]
         old = pass_cache.from_json(load_kept(store, str(plan.get("kept"))) or {})
-        kept = pass_cache.merged(kept, old, set(files))
-        skipped = {"files": files, "state": plan.get("from_state"), "at": plan.get("from_at")}
+        kept = pass_cache.merged(kept, old, set(names))
+        skipped = {"files": names, "state": plan.get("from_state"), "at": plan.get("from_at")}
     return store_kept(store, pass_cache.to_json(kept)), skipped
 
 

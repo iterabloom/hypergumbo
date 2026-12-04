@@ -201,6 +201,35 @@ def test_a_record_keeps_nothing_it_was_not_asked_to(repo: Path) -> None:
     assert [row["kept"] for row in _rows(repo)] == [None, None, None, None]
 
 
+def test_a_stopped_run_keeps_what_its_workers_wrote(repo: Path) -> None:
+    """A stopped run leaves no combined data file, only one part per worker
+    beside it. A part an EARLIER run left there is not this run's."""
+    import os
+
+    stale = _coverage_db(repo, {f"{_A}::test_a|run": {_HUB: [99]}}, "cov.db.host.pid1.stale")
+    os.utime(stale, (1_000_000_000, 1_000_000_000))
+    _plan(repo)
+    _coverage_db(repo, {"": {_HUB: [1]}, f"{_A}::test_a|run": {_HUB: [10]}}, "cov.db.host.pid2.x")
+    _coverage_db(repo, {"": {_HUB: [2]}, f"{_B}::test_b|run": {_HUB: [20]}}, "cov.db.host.pid3.y")
+    done = _helper(repo, "run-record", "--kind", "selected", "--exit", "1", "--base-branch", "base",
+                   "--begun", str(repo.parent / "begin.json"),
+                   "--keep-coverage", str(repo.parent / "cov.db"), "--gated", str(_gated(repo)))
+    assert done.returncode == 0, done.stderr
+    assert _kept(repo, _rows(repo)[-1]["kept"]) == {
+        "by_test": {_HUB: {_A: [[10, 10]], _B: [[20, 20]]}},
+        "at_import": {_HUB: [[1, 2]]},
+    }
+
+
+def test_a_combined_data_file_is_read_alone(repo: Path) -> None:
+    """Parts beside a combined file are leftovers, whenever they were written."""
+    _plan(repo)
+    _coverage_db(repo, {f"{_A}::test_a|run": {_HUB: [99]}}, "cov.db.host.pid2.x")
+    row = _record(repo, planned=False)
+    assert 99 not in [line for run in _kept(repo, row["kept"])["by_test"][_HUB][_A]
+                      for line in run]
+
+
 # ── what a plan skips ────────────────────────────────────────────────────────
 
 def test_an_unchanged_tree_skips_every_file_that_passed(repo: Path) -> None:
