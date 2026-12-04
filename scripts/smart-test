@@ -81,8 +81,8 @@
 #
 # FAILURE-FIRST, AND A RED RUN STOPS EARLY (WI-fipuf). A targeted run hands
 # pytest the likeliest failures first (changed tests, tests that executed a
-# changed block, tests citing a changed file) and stops 15 seconds after its
-# first failure. Nothing is dropped from the run set; a green run is
+# changed block, tests citing a changed file, tests recorded reading a changed
+# file as data) and stops 15 seconds after its first failure. Nothing is dropped from the run set; a green run is
 # unchanged. SMART_TEST_FAIL_GRACE=<seconds> changes the wait, =0 (or
 # `--fail-grace=0`) runs everything; --full and explicitly named test files
 # always run everything.
@@ -356,6 +356,8 @@ USE_STORED_GRAPH=true
 # tree the run STARTED on, by content, with the environment (coverage-select
 # run-begin), and whether the run went to its end, with the test files that
 # had a test deselected or never reported (pytest_plugins/pytest_run_outcome.py).
+# And where the failures came: each failing file's place in the order pytest
+# was handed, the rule that put it there, and its seconds into the session.
 RUN_RECORDS=true
 #
 # THE PASS CACHE (hypergumbo_core/pass_cache.py holds every rule). A second run
@@ -1690,11 +1692,21 @@ run_pytest() {
             elif [[ -n "${FULL_SUITE_PYTEST_TARGETS:-}" ]] && [[ "$test_targets" == "$FULL_SUITE_PYTEST_TARGETS" ]]; then
                 run_kind="full"
             fi
+            # THE ORDER the targets were handed to pytest in, and which rule put
+            # a file ahead (RUN_ORDER_FRONT; empty for a run that orders
+            # nothing). One target a line; tr, not word splitting, which would
+            # also expand a node id's brackets as a pattern.
+            local run_order="${REPO_ROOT:-$PWD}/.ci/run-order.txt"
+            local run_order_front="${REPO_ROOT:-$PWD}/.ci/run-order-front.txt"
+            mkdir -p "${REPO_ROOT:-$PWD}/.ci"
+            echo "$test_targets" | tr ' ' '\n' > "$run_order"
+            printf '%s\n' "${RUN_ORDER_FRONT:-}" > "$run_order_front"
             "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
                 --repo-root "${REPO_ROOT:-$PWD}" --junit "$JUNIT_XML" run-record \
                 --kind "$run_kind" --exit "$exit_code" \
                 --base-branch "${BASE_BRANCH:-origin/dev}" \
                 --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
+                --order "$run_order" --order-front "$run_order_front" \
                 ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} \
                 ${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" --gated "$PASS_CACHE_GATED"} \
                 ${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true
@@ -3003,7 +3015,17 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 #
 # First the tests most likely to fail on this change: the changed test files,
 # then the tests the coverage index saw executing a changed block, then the
-# tests that cite a changed file by path. Then everything else, as before.
+# tests that cite a changed file by path, then the tests recorded READING a
+# changed file as data (the read-record union's answer: the repository-wide
+# checks, which import nothing they check and so sat at the end of the
+# alphabet. Replayed over the red self-selected runs on record, fronting them
+# moved the median first failure from four fifths of the way through the file
+# list to one fifth, with a group that is a fiftieth of the files). Then
+# everything else, as before.
+#
+# RUN_ORDER_FRONT keeps which rule put each file ahead (group<TAB>file, the
+# first rule that names a file wins), for the run record: an order is judged
+# on where the failures really stood (selection_log.order_facts).
 # pytest collects its arguments in the order given, and xdist's `load` mode
 # hands tests out from the front, so the order survives -n (measured on 41
 # files, 4 workers: a failing file listed first ended the run in 3.7s with
@@ -3012,10 +3034,15 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 # The point is --fail-grace below: a red run stops soon after its first
 # failure, so the sooner the likely failure runs, the less of a red run is
 # waited for. A green run takes as long as it did.
+RUN_ORDER_FRONT=$( {
+    printf '%s\n' "${CHANGED_TEST_FILES:-}" | sed '/^$/d; s/^/changed_test\t/'
+    printf '%s\n' "${COVERAGE_UNION_ADDS:-}" | sed '/^$/d; s/^/ran_changed_block\t/'
+    printf '%s\n' "${CITATION_GATE_TESTS:-}" | sed '/^$/d; s/^/cites_changed\t/'
+    printf '%s\n' "${READ_TESTS:-}" | sed '/^$/d; s/^/reads_changed\t/'
+} | awk -F'\t' 'NR==FNR { run[$0]; next } ($2 in run) && !seen[$2]++' \
+        <(echo "$AFFECTED_TESTS") -)
 RUN_ORDER=$( {
-    printf '%s\n' "${CHANGED_TEST_FILES:-}" "${COVERAGE_UNION_ADDS:-}" "${CITATION_GATE_TESTS:-}" \
-        | awk 'NR==FNR { run[$0]; next } ($0 in run) && !seen[$0]++' \
-              <(echo "$AFFECTED_TESTS") -
+    echo "$RUN_ORDER_FRONT" | cut -f2
     echo "$AFFECTED_TESTS"
 } | awk 'NF && !seen[$0]++')
 

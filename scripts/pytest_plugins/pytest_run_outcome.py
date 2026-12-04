@@ -26,6 +26,10 @@ WHAT IT WRITES, as one JSON object at the end of the session:
 ``crashed_workers``  how many xdist workers went down with an error
 ``exitstatus``       the status the session ended with, before any plugin
                      that runs later rewrites it
+``failed_after_s``   for each test with a failed report, the seconds from the
+                     session's start to the first one (its collection
+                     included: it is the wait as the caller had it)
+``session_s``        the seconds from the session's start to its end
 
 WHO KNOWS WHAT. Under xdist the controller collects nothing: each worker
 collects and deselects, reports its final ids to the controller
@@ -40,6 +44,7 @@ Use: ``PYTHONPATH=scripts/pytest_plugins pytest -p pytest_run_outcome
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -78,6 +83,8 @@ class RunOutcome(_Deselections):
         self.reported: set[str] = set()
         self.crashed_workers = 0
         self.interrupted = False
+        self.started = time.monotonic()
+        self.failed_after_s: dict[str, float] = {}
 
     def pytest_collection_finish(self, session: Any) -> None:
         # An xdist controller's own session holds no items: its workers report.
@@ -101,6 +108,9 @@ class RunOutcome(_Deselections):
         # the test it was running.
         if report.when == "call" or report.outcome != "passed":
             self.reported.add(report.nodeid)
+        if report.outcome == "failed":
+            self.failed_after_s.setdefault(
+                report.nodeid, round(time.monotonic() - self.started, 1))
 
     def pytest_keyboard_interrupt(self) -> None:
         self.interrupted = True
@@ -124,6 +134,8 @@ class RunOutcome(_Deselections):
             "stopped": str(stopped) if stopped else None,
             "crashed_workers": self.crashed_workers,
             "exitstatus": int(session.exitstatus if exitstatus is None else exitstatus),
+            "failed_after_s": dict(sorted(self.failed_after_s.items())),
+            "session_s": round(time.monotonic() - self.started, 1),
         }))
 
 

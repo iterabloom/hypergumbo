@@ -96,7 +96,7 @@ from hypergumbo_core.selection_index import (
 from hypergumbo_core.selection_log import (
     append_observation, append_run_record, append_stale_graph_observation,
     evaluate, evaluate_stale_graph, evaluate_statement_bar, load_kept,
-    load_observations, outcome_facts, sliceable_sources, sliced_test_files,
+    load_observations, order_facts, outcome_facts, sliceable_sources, sliced_test_files,
     stale_graph_row, store_kept, store_snapshot,
 )
 from hypergumbo_core.run_state import TreeState, environment_id, state_id
@@ -1498,8 +1498,20 @@ def cmd_run_record(args: argparse.Namespace) -> int:
         environment=begun["environment"],
         outcome=outcome_facts(_json_file(args.outcome)),
         root=begun.get("root"), kept=kept, skipped=skipped,
+        order=order_facts(_lines(args.order), _front(args.order_front), failed),
     )
     return 0
+
+
+def _front(path: str | None) -> dict[str, str]:
+    """``target -> group`` from smart-test's front file: one ``group<TAB>target``
+    line for each target a rule put ahead of the rest. No file: no group."""
+    front: dict[str, str] = {}
+    for line in _lines(path):
+        group, _, target = line.partition("\t")
+        if target:
+            front.setdefault(target, group)
+    return front
 
 
 def _coverage_files(db: Path, since: float) -> list[Path]:
@@ -1930,6 +1942,10 @@ def main(argv: list[str] | None = None) -> int:
     rr.add_argument("--outcome", default=None,
                     help="the file the pytest_run_outcome plugin wrote (absent: the "
                          "record's outcome is null, not known)")
+    rr.add_argument("--order", default=None,
+                    help="a file listing the run's targets in the order pytest was given them")
+    rr.add_argument("--order-front", default=None,
+                    help="a file of group<TAB>target lines: the targets a rule put ahead")
     rr.set_defaults(func=cmd_run_record)
 
     rr.add_argument("--keep-coverage", default=None,

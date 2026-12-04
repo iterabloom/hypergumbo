@@ -143,6 +143,36 @@ def test_a_red_run_that_went_to_the_end_did_not_stop(tmp_path: Path, workers: st
 
 
 @pytest.mark.parametrize("workers", ["0", "2"])
+def test_each_failure_is_timed_from_the_start_of_the_session(tmp_path: Path, workers: str) -> None:
+    """When the failures come is what an order for the run is judged on. A
+    test that fails in its body and one that fails in setup are both timed,
+    once each; a pass, a skip and an expected failure are not."""
+    files = {
+        "test_a.py": "def test_bad():\n    assert False\n\ndef test_ok():\n    pass\n",
+        "test_b.py": (
+            "import time\nimport pytest\n\n"
+            "@pytest.fixture\ndef broken():\n    time.sleep(0.6)\n    raise RuntimeError('setup')\n\n"
+            "def test_late(broken):\n    pass\n\n"
+            "@pytest.mark.skip\ndef test_skipped():\n    pass\n\n"
+            "@pytest.mark.xfail\ndef test_known():\n    assert False\n"
+        ),
+    }
+    done, outcome = _run(tmp_path, "-n", workers, files=files)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert outcome is not None
+    timed = outcome["failed_after_s"]
+    assert sorted(timed) == ["test_a.py::test_bad", "test_b.py::test_late"]
+    assert 0 <= timed["test_a.py::test_bad"] <= outcome["session_s"]
+    assert 0.6 <= timed["test_b.py::test_late"] <= outcome["session_s"]
+
+
+def test_a_green_run_timed_no_failure(tmp_path: Path) -> None:
+    done, outcome = _run(tmp_path, "-n", "0")
+    assert done.returncode == 0 and outcome is not None
+    assert outcome["failed_after_s"] == {} and outcome["session_s"] >= 0
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
 def test_a_count_stop_is_a_stop(tmp_path: Path, workers: str) -> None:
     """``-x`` is a pass-through argument a caller may give."""
     files = {

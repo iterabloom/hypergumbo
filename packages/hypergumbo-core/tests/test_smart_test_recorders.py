@@ -411,7 +411,25 @@ def test_an_explicit_run_is_recorded_as_one(tmp_path) -> None:
     assert re.fullmatch(
         re.escape(f"--repo-root|{tmp_path}|--junit|.ci/pytest-results.xml|run-record|"
                   "--kind|explicit|--exit|1|--base-branch|origin/dev|") + r"--wall-s\|\d+\|"
-        r"--tests-s\|\d+", call), call
+        r"--tests-s\|\d+"
+        + re.escape(f"|--order|{tmp_path}/.ci/run-order.txt"
+                    f"|--order-front|{tmp_path}/.ci/run-order-front.txt"), call), call
+
+
+def test_the_record_is_given_the_order_the_targets_were_handed_over_in(tmp_path) -> None:
+    """One target a line as pytest got them, and the rule that put each
+    fronted file ahead. A node id's brackets are not expanded as a pattern."""
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / "test_x1.py").write_text("")
+    _record_run(tmp_path, targets="t/test_b.py t/test_a.py t/test_x[1].py", setup=[
+        "RUN_RECORDS=true", "RUN_ORDER_FRONT=$'reads_changed\\tt/test_b.py'"])
+    assert (tmp_path / ".ci/run-order.txt").read_text().split() == [
+        "t/test_b.py", "t/test_a.py", "t/test_x[1].py"]
+    assert (tmp_path / ".ci/run-order-front.txt").read_text() == "reads_changed\tt/test_b.py\n"
+    (tmp_path / "bare").mkdir()
+    _record_run(tmp_path / "bare", setup=["RUN_RECORDS=true"])
+    assert (tmp_path / "bare/.ci/run-order-front.txt").read_text().strip() == "", (
+        "a run that orders nothing fronts nothing")
 
 
 def test_the_run_record_is_given_the_runs_wall_time_and_the_tests_part(tmp_path) -> None:
@@ -420,12 +438,12 @@ def test_the_run_record_is_given_the_runs_wall_time_and_the_tests_part(tmp_path)
     then the tests' part is 0, never an error under ``set -u``)."""
     (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "SECONDS=50",
                                            "pytest_start_s=20"])
-    assert re.search(r"\|--wall-s\|5\d\|--tests-s\|3\d$", call), call
+    assert re.search(r"\|--wall-s\|5\d\|--tests-s\|3\d\|--order\|", call), call
     (tmp_path / "helper.calls").unlink()
     (tmp_path / "scripts" / "coverage-select").unlink()
     (tmp_path / "scripts").rmdir()
     (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true", "SECONDS=50"])
-    assert call.endswith("|--tests-s|0"), call
+    assert "|--tests-s|0|--order|" in call, call
 
 
 def test_a_selected_run_and_a_full_run_are_told_apart(tmp_path) -> None:
@@ -700,6 +718,33 @@ def test_a_run_record_holds_the_commit_the_change_and_the_failures(repo: Path) -
     assert "junk" not in patch and "op 2" not in patch
 
 
+def test_a_run_record_holds_where_its_failures_stood_in_the_order(repo: Path) -> None:
+    (repo / "packages/p/tests/test_new.py").write_text("def test_new():\n    assert 0\n")
+    (repo / "junit.xml").write_text(_JUNIT)
+    (repo / "order.txt").write_text(
+        "packages/p/tests/test_gate.py\npackages/p/tests/test_new.py\npackages/p/tests/test_a.py\n")
+    (repo / "front.txt").write_text(
+        "reads_changed\tpackages/p/tests/test_gate.py\nreads_changed\tpackages/p/tests/test_new.py\n")
+    done = _helper(repo, "--junit", str(repo / "junit.xml"), "run-record",
+                   "--kind", "selected", "--exit", "1", "--base-branch", "base",
+                   "--order", str(repo / "order.txt"), "--order-front", str(repo / "front.txt"))
+    assert done.returncode == 0, done.stderr
+    (row,) = _rows(repo, "runs.jsonl")
+    assert row["order"] == {
+        "targets": 3, "front": {"reads_changed": 2},
+        "failed_at": {"packages/p/tests/test_new.py": [1, "reads_changed"]}}
+
+
+def test_a_run_record_without_an_order_says_it_was_not_gathered(repo: Path) -> None:
+    (repo / "junit.xml").write_text(_JUNIT)
+    assert _helper(repo, "--junit", str(repo / "junit.xml"), "run-record", "--kind", "explicit",
+                   "--exit", "1", "--base-branch", "base").returncode == 0
+    assert _helper(repo, "run-record", "--kind", "explicit", "--exit", "1", "--base-branch", "base",
+                   "--order", str(repo / "absent.txt")).returncode == 0
+    first, second = _rows(repo, "runs.jsonl")
+    assert first["order"] is None and second["order"] is None
+
+
 def test_a_run_record_holds_the_branch_and_the_durations_it_was_given(repo: Path) -> None:
     done = _helper(repo, "run-record", "--kind", "selected", "--exit", "0",
                    "--base-branch", "base", "--wall-s", "41", "--tests-s", "30")
@@ -812,7 +857,8 @@ def test_the_record_keeps_how_the_run_ended(repo: Path) -> None:
         "to_run": 3, "not_reported": ["packages/p/tests/test_a.py::test_c"],
         "deselected": ["packages/p/tests/test_b.py::test_d"],
         "stopped": "fail-grace: stopped 15s after the first failure",
-        "crashed_workers": 0, "exitstatus": 1}))
+        "crashed_workers": 0, "exitstatus": 1, "session_s": 61.5,
+        "failed_after_s": {"packages/p/tests/test_a.py::test_b": 44.0}}))
     done = _helper(repo, "run-record", "--kind", "selected", "--exit", "1",
                    "--base-branch", "base", "--outcome", str(outcome))
     assert done.returncode == 0, done.stderr
@@ -822,6 +868,8 @@ def test_the_record_keeps_how_the_run_ended(repo: Path) -> None:
         "crashed_workers": 0, "to_run": 3,
         "not_reported_files": ["packages/p/tests/test_a.py"],
         "deselected_files": ["packages/p/tests/test_b.py"],
+        "failed_after_s": {"packages/p/tests/test_a.py": 44.0},
+        "first_failure_s": 44.0, "session_s": 61.5,
     }
 
 

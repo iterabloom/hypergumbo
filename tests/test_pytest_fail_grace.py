@@ -121,11 +121,13 @@ def test_zero_turns_it_off(tmp_path: Path) -> None:
 SMART_TEST = REPO_ROOT / "scripts" / "smart-test"
 
 
-def _run_order(affected: str, changed_tests: str = "", coverage: str = "",
-               citations: str = "") -> list[str]:
-    """Drive the shipped RUN_ORDER block, extracted from smart-test."""
+def _order_block(affected: str, changed_tests: str = "", coverage: str = "",
+                 citations: str = "", readers: str | None = "") -> tuple[list[str], list[str]]:
+    """Drive the shipped run-order block, extracted from smart-test. Returns
+    (the order, the front lines). ``readers=None`` leaves READ_TESTS unset,
+    as a run with the read-record union off does."""
     text = SMART_TEST.read_text(encoding="utf-8")
-    start = text.index("RUN_ORDER=$( {")
+    start = text.index("RUN_ORDER_FRONT=$( {")
     end = text.index("} | awk 'NF && !seen[$0]++')", start) + len("} | awk 'NF && !seen[$0]++')")
     script = "\n".join([
         "set -euo pipefail",
@@ -133,18 +135,45 @@ def _run_order(affected: str, changed_tests: str = "", coverage: str = "",
         f"CHANGED_TEST_FILES=${changed_tests!r}",  # $'...': bash reads the \\n
         f"COVERAGE_UNION_ADDS=${coverage!r}",  # $'...': bash reads the \\n
         f"CITATION_GATE_TESTS=${citations!r}",  # $'...': bash reads the \\n
+        "" if readers is None else f"READ_TESTS=${readers!r}",  # $'...': bash reads the \\n
         text[start:end],
-        'echo "$RUN_ORDER"',
+        'echo "$RUN_ORDER"', "echo ==", 'echo "$RUN_ORDER_FRONT"',
     ])
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    return done.stdout.split()
+    order, front = done.stdout.split("==\n")
+    return order.split(), [line for line in front.splitlines() if line]
+
+
+def _run_order(affected: str, **groups: str | None) -> list[str]:
+    return _order_block(affected, **groups)[0]
 
 
 def test_the_likely_failures_run_first() -> None:
-    order = _run_order("t/a.py\nt/b.py\nt/c.py\nt/d.py", changed_tests="t/d.py",
-                       coverage="t/c.py", citations="t/b.py")
-    assert order == ["t/d.py", "t/c.py", "t/b.py", "t/a.py"]
+    order = _run_order("t/a.py\nt/b.py\nt/c.py\nt/d.py\nt/e.py", changed_tests="t/e.py",
+                       coverage="t/d.py", citations="t/c.py", readers="t/b.py")
+    assert order == ["t/e.py", "t/d.py", "t/c.py", "t/b.py", "t/a.py"]
+
+
+def test_a_test_recorded_reading_a_changed_file_runs_before_the_rest() -> None:
+    """The repository-wide checks: they import nothing they check, so no
+    other rule fronts them, and by name they sort last."""
+    assert _run_order("pkg/test_a.py\npkg/test_b.py\ntests/test_gate.py",
+                      readers="tests/test_gate.py") == [
+        "tests/test_gate.py", "pkg/test_a.py", "pkg/test_b.py"]
+    assert _run_order("pkg/test_a.py\ntests/test_gate.py", readers=None) == [
+        "pkg/test_a.py", "tests/test_gate.py"], "the union off: no such group, no error"
+
+
+def test_the_front_names_the_rule_that_put_each_file_ahead() -> None:
+    """For the run record. The first rule naming a file wins; a file outside
+    the run set is not in it; the remainder has no line."""
+    _order, front = _order_block(
+        "t/a.py\nt/b.py\nt/c.py\nt/d.py\nt/e.py", changed_tests="t/e.py\nt/zzz.py",
+        coverage="t/d.py\nt/e.py", citations="t/c.py", readers="t/b.py\nt/c.py")
+    assert front == ["changed_test\tt/e.py", "ran_changed_block\tt/d.py",
+                     "cites_changed\tt/c.py", "reads_changed\tt/b.py"]
+    assert _order_block("t/a.py\nt/b.py")[1] == []
 
 
 def test_ordering_neither_adds_nor_drops_a_test() -> None:

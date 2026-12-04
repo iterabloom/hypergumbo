@@ -37,6 +37,7 @@ from hypergumbo_core.selection_log import (
     evaluate_statement_bar,
     load_kept,
     load_observations,
+    order_facts,
     outcome_facts,
     sliceable_sources,
     sliced_test_files,
@@ -319,7 +320,7 @@ class TestRunRecords:
             "failed": ["t/test_a.py::test_x", "t/test_b.py::test_y"], "exit": 1,
             "by_statement": None, "branch": None, "wall_s": None, "tests_s": None,
             "state": None, "differing": None, "environment": None, "outcome": None,
-            "root": None, "kept": None, "skipped": None,
+            "root": None, "kept": None, "skipped": None, "order": None,
         }
         # The by-statement selector's facts are stored as given; not asking
         # (above) is null, which is not "it would have selected nothing".
@@ -563,6 +564,44 @@ _WHOLE_RUN = {"to_run": 5, "not_reported": [], "deselected": [], "stopped": None
               "crashed_workers": 0, "exitstatus": 0}
 
 
+#: The order a run's targets were handed over in, and the rule that fronted some.
+_ORDER = ("t/test_e.py", "t/test_d.py", "t/test_c.py", "t/test_a.py", "t/test_b.py")
+_FRONT = {"t/test_e.py": "changed_test", "t/test_d.py": "reads_changed",
+          "t/test_c.py": "reads_changed", "t/test_gone.py": "reads_changed"}
+
+
+class TestOrderFacts:
+    """Where a run's failures stood in the order pytest was handed."""
+
+    def test_a_failure_has_its_position_and_the_rule_that_put_it_there(self) -> None:
+        facts = order_facts(_ORDER, _FRONT,
+                            ["t/test_c.py::test_x[1]", "t/test_c.py::test_x[0]",
+                             "t/test_b.py::TestK::test_y"])
+        assert facts == {
+            "targets": 5,
+            "front": {"changed_test": 1, "reads_changed": 2},
+            "failed_at": {"t/test_b.py": [4, None], "t/test_c.py": [2, "reads_changed"]},
+        }, "a fronted file that did not run is not counted in its group"
+
+    def test_a_green_run_still_says_how_it_was_ordered(self) -> None:
+        assert order_facts(_ORDER, _FRONT, []) == {
+            "targets": 5, "front": {"changed_test": 1, "reads_changed": 2}, "failed_at": {}}
+
+    def test_a_failure_in_a_file_not_handed_over_by_name_has_no_position(self) -> None:
+        """A directory or a node id was the target: the file's place is not known."""
+        facts = order_facts(["packages/p/tests", "t/test_a.py::test_one"], {},
+                            ["packages/p/tests/test_z.py::test_z", "t/test_a.py::test_one"])
+        assert facts == {"targets": 2, "front": {}, "failed_at": {}}
+
+    def test_a_target_given_twice_counts_once_at_its_first_place(self) -> None:
+        facts = order_facts(["t/a.py", "t/b.py", "t/a.py"], {}, ["t/a.py::test_x"])
+        assert facts["targets"] == 2 and facts["failed_at"] == {"t/a.py": [0, None]}
+
+    def test_no_order_or_no_look_at_the_failures_is_not_known(self) -> None:
+        assert order_facts([], _FRONT, []) is None
+        assert order_facts(_ORDER, _FRONT, None) is None
+
+
 class TestOutcomeFacts:
     """What the record keeps of the run-outcome plugin's file."""
 
@@ -573,7 +612,22 @@ class TestOutcomeFacts:
         assert outcome_facts(_WHOLE_RUN) == {
             "complete": True, "stopped": None, "crashed_workers": 0, "to_run": 5,
             "not_reported_files": [], "deselected_files": [],
+            "failed_after_s": None, "first_failure_s": None, "session_s": None,
         }
+
+    def test_failures_are_timed_by_file_from_the_first_of_each(self) -> None:
+        facts = outcome_facts({**_WHOLE_RUN, "session_s": 90.5, "failed_after_s": {
+            "t/test_b.py::test_y[1]": 40.0, "t/test_b.py::test_y[0]": 12.5,
+            "t/test_a.py::TestK::test_x": 31.0}})
+        assert facts["failed_after_s"] == {"t/test_a.py": 31.0, "t/test_b.py": 12.5}
+        assert facts["first_failure_s"] == 12.5 and facts["session_s"] == 90.5
+
+    def test_a_timed_run_with_no_failure_says_none_failed(self) -> None:
+        """An empty timing is a measurement; a missing one (the plugin's file
+        predates it) is not."""
+        facts = outcome_facts({**_WHOLE_RUN, "failed_after_s": {}, "session_s": 3.0})
+        assert facts["failed_after_s"] == {} and facts["first_failure_s"] is None
+        assert outcome_facts(_WHOLE_RUN)["failed_after_s"] is None
 
     def test_a_red_run_that_went_to_the_end_is_complete(self) -> None:
         """Complete is about what ran, not about what passed."""
@@ -620,6 +674,7 @@ class TestOutcomeFacts:
         assert outcome_facts({}) == {
             "complete": False, "stopped": None, "crashed_workers": 0, "to_run": None,
             "not_reported_files": None, "deselected_files": [],
+            "failed_after_s": None, "first_failure_s": None, "session_s": None,
         }
 
 
