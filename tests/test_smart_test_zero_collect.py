@@ -97,6 +97,18 @@ def _smart_test(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedP
     invocation's arguments to ``<tmp_path>/home/hg-calls.log``, so a test can
     tell whether the run asked for a slice (``_hg_calls``).
     """
+    return subprocess.run(
+        ["bash", str(repo / "scripts" / "smart-test"),
+         "--no-select-shadow", "--no-select-union",
+         "-n0", "-p", "no:cacheprovider", *args],
+        cwd=repo, env=_environment(tmp_path), capture_output=True, text=True, timeout=300,
+    )
+
+
+def _environment(tmp_path: Path) -> dict[str, str]:
+    """The environment a fixture's smart-test runs in: a HOME of its own with
+    the stub stable hypergumbo on it, and nothing that says a smart-test or a
+    pytest run is already under way."""
     home = tmp_path / "home"
     hg = home / ".local" / "bin" / "hypergumbo"
     hg.parent.mkdir(parents=True, exist_ok=True)
@@ -114,12 +126,7 @@ def _smart_test(repo: Path, tmp_path: Path, *args: str) -> subprocess.CompletedP
     }
     env["HOME"] = str(home)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
-    return subprocess.run(
-        ["bash", str(repo / "scripts" / "smart-test"),
-         "--no-select-shadow", "--no-select-union",
-         "-n0", "-p", "no:cacheprovider", *args],
-        cwd=repo, env=env, capture_output=True, text=True, timeout=300,
-    )
+    return env
 
 
 def _hg_calls(tmp_path: Path) -> list[str]:

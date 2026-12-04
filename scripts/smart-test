@@ -170,26 +170,60 @@ fi
 cd "$REPO_ROOT"
 
 # ── Flock guard: prevent concurrent smart-test invocations ──
-# Two parallel pytest -n auto runs consume all CPU cores and may flake xdist.
-# Uses OS-managed file-descriptor lock — auto-released if process crashes.
+# Two parallel pytest -n auto runs consume all CPU cores and may flake xdist,
+# and they would share the run's files (the coverage data, the log, the junit
+# report). The lock is on a file descriptor, so the kernel frees it when the
+# last process holding the descriptor is gone. pytest INHERITS the descriptor
+# on purpose: the lock stands for as long as any process of the run lives. A
+# helper that must outlive the run closes it (`9>&-`).
+#
+# WHO HOLDS IT is read from /proc, not from the pid file: a run that was
+# killed leaves the file behind, naming a process that is gone.
 LOCKFILE=".ci/.smart-test.lock"
 mkdir -p .ci
 exec 9>"$LOCKFILE"
 if ! flock -n 9; then
-    holder=$(cat "$LOCKFILE.pid" 2>/dev/null || echo "unknown")
-    echo "ERROR: Another smart-test is already running (PID $holder)." >&2
+    lock_path="$(pwd -P)/$LOCKFILE"
+    holders=$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$lock_path" 2>/dev/null \
+        | cut -d/ -f3 | grep -vx "$$" | sort -un | tr '\n' ' ' || true)
+    holders="${holders% }"
+    shell=$(cat "$LOCKFILE.pid" 2>/dev/null || true)
+    echo "ERROR: Another smart-test is already running: ${holders:-no process found in /proc} hold(s) $LOCKFILE." >&2
     echo "Refusing to start a second instance — two parallel pytest -n auto" >&2
     echo "runs consume all CPU cores and may flake xdist." >&2
     echo "" >&2
     echo "Either:" >&2
     echo "  1. Wait for the notification from the first run, OR" >&2
-    echo "  2. kill $holder to abort it first, then re-run smart-test." >&2
+    if [[ "$shell" =~ ^[0-9]+$ ]] && [[ " $holders " == *" $shell "* ]]; then
+        echo "  2. kill $shell (the run's own shell; its pytest ends with it), then re-run smart-test." >&2
+    elif [[ -n "$holders" ]]; then
+        echo "  2. kill $holders (what a killed run left behind), then re-run smart-test." >&2
+    fi
     exit 1
 fi
 echo $$ > "$LOCKFILE.pid"
+# ONE EXIT TRAP FOR THE WHOLE SCRIPT. `trap ... EXIT` replaces the trap before
+# it, so a later one of its own would leave the pid file behind. A temporary
+# file to remove at the end is added to EXIT_REMOVES instead.
 # EXPLICIT_RUN_MARK: the explicit path's run-start marker (a temp file).
-_cleanup_lock() { rm -f "$LOCKFILE.pid" ${EXPLICIT_RUN_MARK:+"$EXPLICIT_RUN_MARK"}; }
+EXIT_REMOVES=()
+_cleanup_lock() {
+    rm -f "$LOCKFILE.pid" ${EXPLICIT_RUN_MARK:+"$EXPLICIT_RUN_MARK"} \
+        ${EXIT_REMOVES[@]+"${EXIT_REMOVES[@]}"}
+}
 trap _cleanup_lock EXIT
+
+# ── A run ends with its shell ──
+# pytest is a foreground child, and bash runs no trap while it waits for one.
+# A SIGTERM or SIGKILL to this shell therefore used to leave pytest running to
+# its end, holding the lock. WITH_PARENT starts a command so that the kernel
+# sends it SIGTERM when this shell dies, whatever killed the shell (setpriv is
+# util-linux; without it the command is started as before). pytest's workers
+# end when their master does.
+WITH_PARENT=()
+if command -v setpriv &>/dev/null; then
+    WITH_PARENT=(setpriv --pdeathsig TERM)
+fi
 
 # ── A graph rebuild gives way to a test run ──
 # After a run, smart-test may have started an analysis of the branch's baseline
@@ -1670,7 +1704,8 @@ run_pytest() {
         # so the previous run's report must not survive to answer for this one.
         rm -f "$JUNIT_XML"
         local pytest_start_s=$SECONDS
-        env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
+        # WITH_PARENT: pytest is sent SIGTERM when this shell dies (see there).
+        ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         # Corrective re-derivation: these may only ESCALATE to failure, never
         # de-escalate to success. An affirmative-green clause (`N passed` && !
         # `N failed` -> 0) used to live here; it was a no-op while exit_code
@@ -2096,14 +2131,14 @@ select_static() {
 # so nothing is lost. The unfiltered $CHANGED_FILES stays authoritative for the
 # CHANGED_SOURCE_FILES / manifest bookkeeping below.
 CHANGED_FILE_LIST=$(mktemp)
+EXIT_REMOVES+=("$CHANGED_FILE_LIST")
 echo "$CHANGED_FILES" | grep -E '^packages/.*/src/.*\.py$' > "$CHANGED_FILE_LIST" || true
-trap "rm -f $CHANGED_FILE_LIST" EXIT
 
 # Use hypergumbo slice --files to find dependent files
 log "Running reverse slice to find affected files..."
 SLICE_OUTPUT=$(mktemp)
 SLICE_STDERR=$(mktemp)
-trap "rm -f $CHANGED_FILE_LIST $SLICE_OUTPUT $SLICE_STDERR" EXIT
+EXIT_REMOVES+=("$SLICE_OUTPUT" "$SLICE_STDERR")
 
 # === SLICE_MINIMAL ===
 # WI-bikod: ask the slice to skip the side outputs we never read (budget-tier
