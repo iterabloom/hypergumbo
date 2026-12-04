@@ -1,0 +1,37 @@
+Original commit body from 86f56dd5d089bba2dfc6effa877282a23754070e:
+
+Addresses WI-zaboh-kizov-tokod-kazid-rabaj-jusin-vafuk-zufid (the order of a self-selected run; no learned predictor is built, and the measurement says why).
+
+WHAT IT DOES
+A self-selected `smart-test` run stops 15 seconds after its first failure, so its order decides how long a red verdict is waited for and how many failures one run shows. The run is now sorted by cost: each test file's recent seconds from the test-timing store, divided by ten for a file a rule names as a likely failure (a changed test, a test that ran a changed block, a test citing a changed file, and newly a test recorded reading a changed file as data: the line pins, allowlists, vocabulary and coherence gates). `hypergumbo_core/run_order.py` holds the rule. `SMART_TEST_COST_ORDER=0` keeps the earlier order (named files in blocks at the front); with no timing store, as in CI, that order stands. The order is taken only when it is the very same files: nothing is added or dropped.
+
+The run record gains what was missing to judge an order: `order` (how many targets, how many each rule named, each failing file's position and rule) and, from the run-outcome plugin, each failing file's seconds into the session (`failed_after_s`, `first_failure_s`, `session_s`). A file that does not import is timed too.
+
+MEASURED BEFORE BUILDING (a walk-forward replay of the red runs on record, each order built only from earlier runs; script and output in the lab notebook)
+Median share of a run's test time before its first failure, 63 red self-selected runs:
+- named files in blocks by name (today's order, as far as the record shows it): 67%
+- the same with the readers block added: 32%
+- the whole run cheapest first, no rule: 19%
+- this rule (boost 10): 8% (boost 3: 10%, boost 30: 9%)
+Before the last failure the stop might still have seen: 72%, 44%, 24%, 19%.
+Not carried by the data, and not built: ordering by a file's past failure rate (learned on other branches it moves nothing: 67% to 70%), and "failed last time on this branch" (no movement on these runs).
+Limits of the replay: today's timings and read records applied to past runs; a stopped run's failure list may be cut short; two of today's front groups are in no record, so "today's order" is a proxy.
+
+MEASURED ON THIS REPOSITORY (one deliberate failure: an unlisted I/O site, caught by the allowlist gate, a 15 s test file)
+- by name, a comparable earlier run of 288 files: first failure after 410 s
+- named files in blocks, readers included (the first version of this branch): 310 s; its own record showed why (the rules named 135 of 258 files, the block held the slowest tests, the gate stood at position 126)
+- this rule: 166 s
+A green run in this order: 6215 tests in 389 s on 289 files, against 372 s for 289 files by name earlier. One run each: it does not say whether the order costs a green run anything.
+This branch is near the worst case for the rule (166 of 289 files named, because 111 tests cite the changed script); the replay's median run has 2% of its files named.
+
+REVIEW
+An independent adversarial read before the first real run found five defects (a collection error untimed; a malformed timing value losing the whole record; a full run recording a meaningless order; unguarded writes after a finished run; three weak tests). All fixed here, each with a test that goes red when its fix is removed.
+
+NOT DONE
+- A learned predictor of failures (the item's larger idea): the data on record does not support one at file level.
+- The item's own acceptance (uncut reruns of 64 stopped runs, about 14 hours) was not run. The record now holds the fields to read the before/after off real runs.
+- The cost counts test seconds only: per-test overhead and the fixed start of a session are not in it.
+- Whether the early stop's default should change is the owner's question and is untouched.
+
+GOVERNANCE
+Two commits edit `.agent/agent_playbooks_protocols_sops_skills/smart-test-playbook.md` (the run-record section); the owner approved playbook changes that go with this work on 2026-12-04.
