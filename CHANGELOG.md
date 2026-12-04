@@ -290,6 +290,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Selection reads a stored copy of the analysis graph**: 14 s where an analysis took 345 s; worktrees share it, and it is rebuilt in the background.
 - **Local runs and PR CI skip tests no changed statement reaches**; `--no-by-statement` turns it off.
 - **Tests coverage cannot speak for are always kept**: those starting a child able to run Python, reading a changed file, or sharing changed fixture teardown code.
+- **`smart-test --help` prints its switches and starts nothing**; before, the request went to pytest and a run's selection started. `--pytest-help` prints pytest's own.
+- **Killing a `smart-test` run ends its pytest**: a SIGTERM or SIGKILL to the script's pid used to leave pytest running to its end and holding the lock. A refused second run now lists the processes that hold the lock.
+- **A root `conftest.py` change selects the `BRANCHES_test_*.py` files too** (116 files were left out).
 - **Code that runs once is paired with every test using it**: shared fixtures, caches, code run at import.
 - **A new overriding method selects the overridden method's tests**; a base outside the repository stops narrowing.
 - **A `SCHEMA_VERSION` bump no longer selects every test.**
