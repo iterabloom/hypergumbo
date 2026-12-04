@@ -199,6 +199,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Edges and resolution
 
+- **Two backends on one call line are one call site**: on an edge both backends hold, a per-call-site fact only one of them states keeps its single value instead of becoming `[null, value]`, and a one-line `call_lines` is no longer written. A call written over several lines can still get a line from each backend and stay two sites.
+- **A node's `concepts` come in one order from run to run**: the pattern files of the detected frameworks were visited in hash-seed order (nest: 23 nodes differed between two surveys).
 - **An unresolved call that stands for several call sites no longer states one site's receiver**: one caller calling one name several times is one edge, and its receiver type, named owner, enclosing class, inherited field, "written on the parent" mark and argument count were the first site's. Where the sites differ, each of those keys is now a `<key>_values` list of what the sites said (`null` for a site that said nothing) and the singular key is absent; sites that agree keep it. On jedis 3,958 of 21,949 such edges differed, on okhttp 489 of 7,773. No call binds differently. The inherited-owner stamp behind I/O-boundary matching now covers every typed site of such an edge, not the first one's type alone.
 - **A Python receiver annotated `Any`, or a bare `Final` or `ClassVar`, is no longer typed as that form**: its calls no longer land on `typing.Any`.
 - **A type name means the declaration the file's imports reach**, not any namesake (C#, JS/TS, Rust).
