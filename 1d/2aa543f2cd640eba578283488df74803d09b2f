@@ -1,0 +1,31 @@
+Original commit body from 9415eac4fdbbbe84849704b42496d613947c81da:
+
+Addresses WI-mufib-bovus-fativ-kudap-kuvoz-zisum-pufat-sihun (stage 1 of the cache; the run record it reads merged earlier).
+
+WHAT IT DOES
+A local self-selected `smart-test` run does not run a selected test file again when the newest recorded self-selected run of this checkout shows the file passed whole, and the tree since differs only in MODIFIED test files that do not reach it. The run prints one line saying how many files it skipped and on which record, or why no record was used. `--no-pass-cache` or `SMART_TEST_PASS_CACHE=0` turns it off. CI is unchanged: the manifest is written before the run set shrinks, and the cache is off in CI, nested runs, target mode, explicit and `--full` runs, runs given pytest arguments, and the path where no source file changed.
+
+MEASURED ON THIS REPOSITORY (this branch, 260 selected test files)
+- first run, no usable record: 403 s, 5,508 tests
+- rerun, nothing changed: 13 s, no test run, gate answered from the record
+- rerun after editing one test file: 107 s, 10 files run (the edited one and 9 tests that read test files as data)
+- with the only test of two lines removed: gate red naming lines 324 and 349 in 107 s; the same tree with the cache off: red naming the same two lines in 402 s
+
+THE RULES (`hypergumbo_core/pass_cache.py`)
+- A record is used only if it was made in this checkout under the same Python version and installed packages, says which tests reported, lost no worker, was not interrupted from outside, and kept coverage for every file the gate reads now. A run the early stop ended still vouches for the files that had finished.
+- Any difference that is not a modified test file (a source file, a conftest, a helper, configuration, a document, an added or deleted test file) means no record is used. The manifest and tracker data are no difference.
+- A modified test file runs with what it reaches: its dependents in the stored graph, test files newer than that graph that mention it, and tests recorded reading it.
+- The coverage gate reads a copy of this run's coverage plus the lines the record kept for the skipped files. Of lines run under no test only a module's top-level statements are lent, and only with a skipped file that ran another line of the module; shared-fixture and cached-function lines are never lent; every gated file the recorded run measured stays in the report. So the gate can be red after a skip where a whole run is green (the message says so), not the reverse.
+
+REVIEW
+An independent adversarial read of the code as first built found seven defects, two of which let the gate pass on a skip. All seven are fixed in this pull request, each with a test that goes red when its fix is taken out.
+
+NOT DONE
+- A delta that touches any source file uses no record (file-level and statement-level reach of source changes are later stages).
+- Explicit and `--full` runs neither read nor feed the cache; the path where no source file changed does not use it.
+- Kept coverage files are never pruned (about 800 bytes to a few kB each).
+- A record is not shared between checkouts.
+- Not seen by the cache, backstopped by CI: a test that depends on state another test file leaves in a worker, on the clock, on environment variables, on git-ignored files or files outside the tree, or that reads test files in a child process.
+
+GOVERNANCE
+Two commits edit `.agent/agent_playbooks_protocols_sops_skills/smart-test-playbook.md` (the section "The pass cache"); the owner approved playbook changes that go with this work on 2026-12-04.
