@@ -320,7 +320,7 @@ class TestLinkerChokepointStamping:
     def test_blocked_prerequisite_replaces_the_DERIVED_reason(self):
         """The headline case: no_candidate_files here is a FALSE claim (WI-dabup).
 
-        tauri-ipc-linker declares [["javascript"], ["rust", "rust_analyzer"]]
+        tauri-ipc-linker declares [["javascript", "scip_typescript"], ["rust", "rust_analyzer"]]
         (rust has two producers). On a JS+Rust repo whose Rust
         grammar is missing AND whose SCIP backend is off, BOTH producers are
         absent for a toolchain reason — the linker reads zero files and the
