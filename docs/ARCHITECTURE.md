@@ -15,15 +15,15 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **412** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 152 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **72950** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16864, of which 9674 are functions, methods or classes
-- **295435** edges, test code included, by type:
-  - calls: 165354
-  - contains: 67979
-  - imports: 26307
-  - references: 16181
+- **413** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 153 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **72996** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16873, of which 9680 are functions, methods or classes
+- **295609** edges, test code included, by type:
+  - calls: 165448
+  - contains: 68023
+  - imports: 26318
+  - references: 16204
   - instantiates: 14562
-  - module_attr_ref: 2967
+  - module_attr_ref: 2969
   - other: 2085
 
 ## Package Architecture
@@ -726,6 +726,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.resolved_by``: what scoped the ch...
 - **`hypergumbo_core.resolved_by_sites`**: Static check of the resolution mark's two promises (audit-findings ...
 - **`hypergumbo_core.routes`**: Canonical route accessor: decides route-ness and extracts path, met...
+- **`hypergumbo_core.run_order`**: The order a self-selected test run hands its files to pytest in.
 - **`hypergumbo_core.run_state`**: What a test run ran against: the tree by content, and the environment.
 - **`hypergumbo_core.run_status`**: Run status for humans watching a long run: a phase line, a heartbea...
 - **`hypergumbo_core.runtime_coherence`**: Runtime corpus-based coherence check for the ADR-0023 edge-type axis.
@@ -1048,8 +1049,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: b47b95c77548
-  commit_count: 10700
+  commit: ea1d5bd82b57
+  commit_count: 10710
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
