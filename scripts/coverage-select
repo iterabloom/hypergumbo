@@ -33,6 +33,10 @@ catches broadly and exits 0 — see `main`.
     run-begin  write what a run starts on (the tree by content, the
                environment), for run-record to keep
     run-record  store what one test run ran against and which tests failed
+    pass-plan  name the selected test files an earlier run's record vouches
+               for, so that they need not run again (pass_cache.py)
+    pass-merge  write a copy of a run's coverage data with the lines the
+                skipped files are known to run, for the coverage gate
     statement-bar  count the by-statement selector's bar from the run records
     wall-report  print a run's wall time against the 60 s local target
     graph-store  store a survey's graph as rows in the index
@@ -62,6 +66,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -73,7 +78,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                       / "packages" / "hypergumbo-core" / "src"))
 
 from hypergumbo_core import graph_rows, graph_select
-from hypergumbo_core import budget_report
+from hypergumbo_core import budget_report, pass_cache
 from hypergumbo_core.import_closure import build as build_import_graph
 from hypergumbo_core.prose_only import (
     fold_run, global_refusal, select_for_prose, shared_work_used, tests_reading,
@@ -90,9 +95,9 @@ from hypergumbo_core.selection_index import (
 )
 from hypergumbo_core.selection_log import (
     append_observation, append_run_record, append_stale_graph_observation,
-    evaluate, evaluate_stale_graph, evaluate_statement_bar, load_observations,
-    outcome_facts, sliceable_sources, sliced_test_files, stale_graph_row,
-    store_snapshot,
+    evaluate, evaluate_stale_graph, evaluate_statement_bar, load_kept,
+    load_observations, outcome_facts, sliceable_sources, sliced_test_files,
+    stale_graph_row, store_kept, store_snapshot,
 )
 from hypergumbo_core.run_state import TreeState, environment_id, state_id
 from hypergumbo_core.statement_narrow import is_judged_source, narrow_by_statement
@@ -1416,6 +1421,7 @@ def _begin(root: Path, runs: Path, base_branch: str) -> dict[str, object]:
         "differing": differing,
         "state": state_id(TreeState(head, differing)),
         "environment": _environment(),
+        "root": str(root),
     }
 
 
@@ -1462,6 +1468,7 @@ def cmd_run_record(args: argparse.Namespace) -> int:
     except Exception as exc:
         # The record of the run matters more than this one field of it.
         by_statement = {"error": f"{type(exc).__name__}: {exc}"}
+    kept, skipped = _kept_part(args, root, begun) if at_start else (None, None)
     append_run_record(
         Path(args.runs), at=_now(), kind=args.kind, head=str(begun["head"]), base=base,
         changed_files=changed_files,
@@ -1475,7 +1482,185 @@ def cmd_run_record(args: argparse.Namespace) -> int:
         differing=begun["differing"] if at_start else None,
         environment=begun["environment"],
         outcome=outcome_facts(_json_file(args.outcome)),
+        root=begun.get("root"), kept=kept, skipped=skipped,
     )
+    return 0
+
+
+def _coverage_rows(db: Path, root: Path, gated: set[str]) -> list[tuple[str, str, list[int]]]:
+    """``(source file, context, lines)`` for the ``gated`` files, as the
+    coverage data at ``db`` holds them. Files are stored by absolute path."""
+    from coverage.numbits import numbits_to_nums
+
+    rows: list[tuple[str, str, list[int]]] = []
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        wanted = {str(root / rel): rel for rel in gated}
+        for file_id, path in conn.execute("SELECT id, path FROM file").fetchall():
+            if path in wanted:
+                rows.extend(
+                    (wanted[path], context, numbits_to_nums(numbits))
+                    for context, numbits in conn.execute(
+                        "SELECT c.context, lb.numbits FROM line_bits lb "
+                        "JOIN context c ON c.id = lb.context_id WHERE lb.file_id = ?",
+                        (file_id,)))
+    return rows
+
+
+def _kept_part(
+    args: argparse.Namespace, root: Path, begun: dict[str, object],
+) -> tuple[str | None, dict[str, object] | None]:
+    """Store the coverage part this run's record keeps (``--keep-coverage``,
+    ``--gated``) and return its digest, with what the run skipped on an
+    earlier record (``--plan``). (None, None) when nothing was asked or the
+    coverage data is not there."""
+    if not args.keep_coverage or not args.gated or not Path(args.keep_coverage).exists():
+        return None, None
+    store = Path(args.runs).with_suffix(".d")
+    gated = set(_lines(args.gated))
+    kept = pass_cache.keep(_coverage_rows(Path(args.keep_coverage), root, gated), gated)
+    plan = _json_file(args.plan)
+    skipped: dict[str, object] | None = None
+    if plan is not None and plan.get("skipped"):
+        if plan.get("state") != begun["state"]:
+            # The plan was made for another tree than the run started on: its
+            # skips are not this record's to pass on, and neither is anything
+            # else the run concluded with them missing.
+            return None, None
+        files = [str(f) for f in plan["skipped"]]
+        old = pass_cache.from_json(load_kept(store, str(plan.get("kept"))) or {})
+        kept = pass_cache.merged(kept, old, set(files))
+        skipped = {"files": files, "state": plan.get("from_state"), "at": plan.get("from_at")}
+    return store_kept(store, pass_cache.to_json(kept)), skipped
+
+
+def _token_at(root: Path, commit: str, path: str) -> str | None:
+    """``"<mode> <blob>"`` of ``path`` in ``commit``; None when it has none."""
+    out = _git_lines(root, "ls-tree", commit, "--", path)
+    fields = out[0].split(None, 3) if out else []
+    return f"{fields[0]} {fields[2]}" if len(fields) == 4 and fields[1] == "blob" else None
+
+
+def _reached(root: Path, index: Path, modified: tuple[str, ...]) -> set[str] | None:
+    """The test files a change to the ``modified`` test files reaches, or None
+    when no stored graph can be asked.
+
+    Three sources: the files the newest stored graph says depend on a
+    modified file (a test file another imports is an edge of the graph); the
+    test files that differ from that graph's tree and mention a modified
+    file, which covers an import the graph is too old to hold; and the tests
+    recorded reading a modified file as data.
+    """
+    if not modified:
+        return set()
+    if not index.exists():
+        return None
+    with contextlib.closing(open_index(index)) as conn:
+        graph_rows.ensure_schema(conn)
+        graph = next((g for g in graph_rows.stored_graphs(conn)
+                      if g.git_tree and _git_knows(root, f"{g.git_tree}^{{tree}}")), None)
+        if graph is None or graph.git_tree is None:
+            return None
+        loaded = graph_rows.load_graph(conn, graph.id)
+        reached = set(graph_rows.dependent_files(sorted(modified), loaded.nodes, loaded.reverse))
+        since = {*_git_z(root, "diff", "--name-only", "--no-renames", "-z", graph.git_tree),
+                 *_git_z(root, "ls-files", "--others", "--exclude-standard", "-z"),
+                 *graph.dirty_files}
+        for name in sorted(since):
+            if graph_select.is_test_file(name) and (root / name).is_file():
+                text = (root / name).read_text(errors="replace")
+                if any(graph_select.mentions(test, text) for test in modified):
+                    reached.add(name)
+        reached.update(tests_reading(conn, modified))
+    return reached
+
+
+def cmd_pass_plan(args: argparse.Namespace) -> int:
+    """Name the selected test files (``--run-set``) that need not run: the
+    newest record of a self-selected run in this checkout that kept coverage
+    vouches for them (``pass_cache.py`` holds every rule).
+
+    Writes what the run starts on to ``--begun-out`` (``run-begin``'s file:
+    the plan and the run's record are of ONE reading of the tree), the files
+    to skip to ``--out-skip`` and, when there are any, the plan to
+    ``--out-plan``: the record it rests on and the lines of the gated files
+    the skipped files are known to run. Prints one line when a record was
+    used or turned down; nothing when there is none to ask.
+    """
+    root = Path(args.repo_root).resolve()
+    runs = Path(args.runs)
+    begun = _begin(root, runs, args.base_branch)
+    Path(args.begun_out).write_text(json.dumps(begun))
+    Path(args.out_skip).write_text("")
+    Path(args.out_plan).unlink(missing_ok=True)
+    selected = _lines(args.run_set)
+    row = next((r for r in reversed(load_observations(runs))
+                if r.get("kind") == "selected" and r.get("kept")
+                and r.get("root") == str(root)), None)
+    if row is None or not selected:
+        return 0
+    why = pass_cache.refusal(row, environment=str(begun["environment"]), root=str(root))
+    if why is None and not _git_knows(root, f"{row['head']}^{{commit}}"):
+        why = "git no longer has its commit"
+    kept = None if why else load_kept(runs.with_suffix(".d"), str(row["kept"]))
+    if why is None and kept is None:
+        why = "its kept coverage is gone"
+    skip: list[str] = []
+    if why is None:
+        differences = pass_cache.delta(
+            TreeState(str(row["head"]), row["differing"]),
+            TreeState(str(begun["head"]), begun["differing"]),
+            token_at=lambda commit, path: _token_at(root, commit, path),
+            committed=lambda a, b: _git_z(root, "diff", "--name-only", "--no-renames", "-z", a, b))
+        verdict = pass_cache.judge(differences, is_test_file=graph_select.is_test_file)
+        reached = _reached(root, Path(args.index), verdict.modified_tests) if verdict.usable else None
+        if not verdict.usable:
+            why = verdict.why
+        elif reached is None:
+            why = "no stored graph says what depends on the modified test files"
+        else:
+            skip = pass_cache.skippable(selected, pass_cache.passed_whole(row),
+                                        reached | set(verdict.modified_tests))
+    if why is not None:
+        print(f"Pass cache not used: the run recorded at {row['at']} cannot vouch ({why})")
+        return 0
+    if not skip:
+        return 0
+    lines = pass_cache.carried(pass_cache.from_json(kept or {}), set(skip))
+    Path(args.out_skip).write_text("".join(f"{path}\n" for path in skip))
+    Path(args.out_plan).write_text(json.dumps({
+        "state": begun["state"], "from_state": row["state"], "from_at": row["at"],
+        "kept": row["kept"], "skipped": skip,
+        "carried": pass_cache.to_json(pass_cache.KeptLines(at_import=lines))["at_import"],
+    }))
+    print(f"Pass cache skipped {len(skip)} of {len(selected)} test file(s): each passed in "
+          f"the run recorded at {row['at']} (state {str(row['state'])[:12]}), and nothing "
+          "that differs since reaches it (--no-pass-cache runs them)")
+    return 0
+
+
+#: The coverage context the carried lines are stored under in a merged copy.
+_PASS_CONTEXT = "|pass-cache|"
+
+
+def cmd_pass_merge(args: argparse.Namespace) -> int:
+    """Write ``--out``: a copy of this run's coverage data (``--coverage-db``,
+    when the run left one) plus the lines the plan (``--plan``) says the
+    skipped files run. The copy is for the coverage gate alone: the run's own
+    data stays as measured, which is what the selection index is told."""
+    import coverage
+
+    root = Path(args.repo_root).resolve()
+    plan = _json_file(args.plan) or {}
+    carried = pass_cache.from_json({"by_test": {}, "at_import": plan.get("carried") or {}}).at_import
+    out = Path(args.out)
+    out.unlink(missing_ok=True)
+    if Path(args.coverage_db).exists():
+        shutil.copyfile(args.coverage_db, out)
+    data = coverage.CoverageData(basename=str(out))
+    data.read()
+    data.set_context(_PASS_CONTEXT)
+    data.add_lines({str(root / source): sorted(lines) for source, lines in carried.items()})
+    data.write()
     return 0
 
 
@@ -1674,6 +1859,28 @@ def main(argv: list[str] | None = None) -> int:
                     help="the file the pytest_run_outcome plugin wrote (absent: the "
                          "record's outcome is null, not known)")
     rr.set_defaults(func=cmd_run_record)
+
+    rr.add_argument("--keep-coverage", default=None,
+                    help="the run's coverage data: keep, for the --gated files, the lines "
+                         "each test file ran (pass_cache.py)")
+    rr.add_argument("--gated", default=None,
+                    help="a file naming the source files the coverage gate reads")
+    rr.add_argument("--plan", default=None,
+                    help="the plan pass-plan wrote for this run, when it skipped files")
+
+    pp = sub.add_parser("pass-plan")
+    pp.add_argument("--run-set", required=True, help="the selected test files, one per line")
+    pp.add_argument("--begun-out", required=True)
+    pp.add_argument("--out-skip", required=True)
+    pp.add_argument("--out-plan", required=True)
+    pp.add_argument("--base-branch", default="origin/dev")
+    pp.set_defaults(func=cmd_pass_plan)
+
+    pm = sub.add_parser("pass-merge")
+    pm.add_argument("--coverage-db", required=True)
+    pm.add_argument("--plan", required=True)
+    pm.add_argument("--out", required=True)
+    pm.set_defaults(func=cmd_pass_merge)
 
     rb = sub.add_parser("run-begin")
     rb.add_argument("--out", required=True)

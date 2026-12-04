@@ -145,7 +145,7 @@ class TestIsInert:
 
 
 _ROW = {
-    "state": "s1", "differing": {}, "environment": "e1", "kept": "k1",
+    "state": "s1", "differing": {}, "environment": "e1", "kept": "k1", "root": "/r",
     "ran_files": ["t/test_a.py", "t/test_b.py", "t/test_c.py", "t/test_d.py"],
     "failed": ["t/test_b.py::TestK::test_x"],
     "outcome": {"complete": True, "stopped": None, "crashed_workers": 0, "to_run": 9,
@@ -155,31 +155,59 @@ _ROW = {
 
 class TestRefusal:
     def test_a_complete_record_of_this_environment_is_asked(self) -> None:
-        assert refusal(_ROW, environment="e1") is None
+        assert refusal(_ROW, environment="e1", root="/r") is None
+
+    def test_another_checkouts_record_is_not_asked(self) -> None:
+        """A worktree's tests can import the main checkout's installed code."""
+        assert refusal(_ROW, environment="e1", root="/wt") == "it was made in another checkout"
+        older = {k: v for k, v in _ROW.items() if k != "root"}
+        assert refusal(older, environment="e1", root="/r") is not None
 
     def test_an_older_row_names_no_tree(self) -> None:
         for missing in ("state", "differing"):
             row = {k: v for k, v in _ROW.items() if k != missing}
-            assert refusal(row, environment="e1") == "it does not name the tree it started on"
-        assert refusal({**_ROW, "state": None}, environment="e1") is not None
+            assert refusal(row, environment="e1", root="/r") == "it does not name the tree it started on"
+        assert refusal({**_ROW, "state": None}, environment="e1", root="/r") is not None
 
     def test_another_environment_answered_another_question(self) -> None:
-        assert refusal(_ROW, environment="e2") == "it was made under another environment"
-        assert refusal({**_ROW, "environment": None}, environment="e2") is not None
+        assert refusal(_ROW, environment="e2", root="/r") == "it was made under another environment"
+        assert refusal({**_ROW, "environment": None}, environment="e2", root="/r") is not None
 
-    def test_a_run_that_was_not_complete_vouches_for_nothing(self) -> None:
-        stopped = {**_ROW, "outcome": {**_ROW["outcome"], "complete": False}}
-        assert refusal(stopped, environment="e1") == "its run was not complete"
-        assert refusal({**_ROW, "outcome": None}, environment="e1") == "its run was not complete"
+    def test_a_stopped_run_is_still_asked(self) -> None:
+        """The files that had finished are known (``passed_whole`` leaves out
+        the ones cut off), and a red run is the one whose rerun is worth
+        sparing."""
+        stopped = {**_ROW, "outcome": {**_ROW["outcome"], "complete": False,
+                                       "stopped": "fail-grace: stopped 15s after the first failure",
+                                       "not_reported_files": ["t/test_c.py"]}}
+        assert refusal(stopped, environment="e1", root="/r") is None
+        assert passed_whole(stopped) == {"t/test_a.py"}
+
+    def test_a_record_that_does_not_say_which_tests_reported_is_not(self) -> None:
+        unknown = {**_ROW, "outcome": {**_ROW["outcome"], "not_reported_files": None}}
+        for row in (unknown, {**_ROW, "outcome": None}):
+            assert refusal(row, environment="e1", root="/r") == (
+                "it does not say which tests reported")
+
+    def test_a_run_that_lost_a_worker_lost_its_coverage(self) -> None:
+        crashed = {**_ROW, "outcome": {**_ROW["outcome"], "crashed_workers": 1}}
+        assert refusal(crashed, environment="e1", root="/r") == "a worker died during its run"
 
     def test_a_record_without_kept_coverage_cannot_feed_the_gate(self) -> None:
         row = {k: v for k, v in _ROW.items() if k != "kept"}
-        assert refusal(row, environment="e1") == "it kept no coverage"
+        assert refusal(row, environment="e1", root="/r") == "it kept no coverage"
 
 
 class TestPassedWhole:
     def test_a_failed_file_and_a_file_with_a_deselected_test_did_not(self) -> None:
         assert passed_whole(_ROW) == {"t/test_a.py", "t/test_c.py"}
+
+    def test_a_file_the_record_itself_skipped_is_vouched_for(self) -> None:
+        """A run that skipped files on an earlier record passes them on, or
+        the next run would have to run them all again."""
+        row = {**_ROW, "skipped": {"files": ["t/test_e.py"], "state": "s0", "at": "then"}}
+        assert passed_whole(row) == {"t/test_a.py", "t/test_c.py", "t/test_e.py"}
+        assert passed_whole({**_ROW, "skipped": {"files": None}}) == {"t/test_a.py", "t/test_c.py"}
 
     def test_a_file_with_a_test_that_never_reported_did_not(self) -> None:
         row = {**_ROW, "outcome": {**_ROW["outcome"], "not_reported_files": ["t/test_c.py"]}}

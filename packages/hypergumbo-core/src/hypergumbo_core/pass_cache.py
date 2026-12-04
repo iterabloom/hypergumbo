@@ -18,9 +18,12 @@ the caller's to gather (the stored graph's dependents of the modified files,
 the files that mention them, the tests recorded reading them).
 
 A RECORD VOUCHES FOR A FILE ONLY IF THE FILE RAN WHOLE AND PASSED
-(:func:`passed_whole`), and only a record of a complete run under the same
-environment is asked (:func:`refusal`). "Every reported test passed" is not
-that: see :func:`~hypergumbo_core.selection_log.outcome_facts`.
+(:func:`passed_whole`), and only a record of this checkout and environment
+that says which tests reported and lost no worker is asked (:func:`refusal`).
+"Every reported test passed" is not that: see
+:func:`~hypergumbo_core.selection_log.outcome_facts`. A run that was stopped
+early still vouches for the files that had finished: a red run is the one
+whose rerun is worth sparing.
 
 THE COVERAGE GATE MUST NOT TURN GREEN ON A SKIP. The gate reads the lines the
 run's tests executed in the changed source files; a skipped file's lines are
@@ -123,23 +126,33 @@ def judge(
     return Judgement(True, tuple(modified))
 
 
-def refusal(row: Mapping[str, object], *, environment: str) -> Optional[str]:
-    """Why the run record ``row`` vouches for nothing, or ``None``."""
+def refusal(row: Mapping[str, object], *, environment: str, root: str) -> Optional[str]:
+    """Why the run record ``row`` vouches for nothing in the checkout ``root``
+    under ``environment``, or ``None``."""
     outcome = row.get("outcome")
+    if row.get("root") != root:
+        # One log serves every checkout, and a worktree's tests can import
+        # another checkout's installed code: content alone does not say.
+        return "it was made in another checkout"
     if not isinstance(row.get("state"), str) or not isinstance(row.get("differing"), dict):
         return "it does not name the tree it started on"
     if row.get("environment") != environment:
         return "it was made under another environment"
-    if not isinstance(outcome, dict) or outcome.get("complete") is not True:
-        return "its run was not complete"
+    if not isinstance(outcome, dict) or not isinstance(outcome.get("not_reported_files"), list):
+        return "it does not say which tests reported"
+    if outcome.get("crashed_workers"):
+        # A dead worker's coverage is lost while its earlier tests read as passed.
+        return "a worker died during its run"
     if not isinstance(row.get("kept"), str):
         return "it kept no coverage"
     return None
 
 
 def passed_whole(row: Mapping[str, object]) -> frozenset[str]:
-    """The test files ``row`` shows ran whole and passed: in ``ran_files``,
-    with no failed test, no test that never reported and none deselected."""
+    """The test files ``row`` vouches for: those that ran whole and passed
+    (in ``ran_files``, with no failed test, no test that never reported and
+    none deselected), and those it skipped itself because an earlier record
+    vouched for them."""
     ran, failed, outcome = row.get("ran_files"), row.get("failed"), row.get("outcome")
     if not isinstance(ran, list) or not isinstance(failed, list) or not isinstance(outcome, dict):
         return frozenset()
@@ -147,7 +160,10 @@ def passed_whole(row: Mapping[str, object]) -> frozenset[str]:
     if not isinstance(silent, list) or not isinstance(deselected, list):
         return frozenset()
     spoiled = {str(test).split("::", 1)[0] for test in failed} | set(silent) | set(deselected)
-    return frozenset(str(path) for path in ran) - spoiled
+    skipped = row.get("skipped")
+    carried_over = skipped.get("files") if isinstance(skipped, dict) else None
+    return (frozenset(str(path) for path in ran) - spoiled) | frozenset(
+        str(path) for path in (carried_over if isinstance(carried_over, list) else ()))
 
 
 def skippable(
