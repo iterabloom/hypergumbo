@@ -1,0 +1,22 @@
+- op: create  # 673b
+  at: '2026-12-04T09:55:21Z'  # 673b
+  by: agent  # 673b
+  actor: jgstern_agent  # 673b
+  clock: 1  # 673b
+  nonce: 673b  # 673b
+  data:  # 673b
+    kind: work_item  # 673b
+    title: "smart-test's root conftest rule lists package tests by test_*.py alone: a root conftest change selects none of the 116 BRANCHES_test_*.py files, seen on conftest.py"  # 673b
+    status: todo_hard  # 673b
+    priority: 2  # 673b
+    parent:  # 673b
+    tags:  # 673b
+    - smart_test  # 673b
+    - test_infrastructure  # 673b
+    - test_selection  # 673b
+    isbefore: []  # 673b
+    duplicate_of: []  # 673b
+    not_duplicate_of: []  # 673b
+    pr_ref:  # 673b
+    description: "REPRO (2026-12-04, dev ec38d305e)\nAppend one statement (`_PROBE = 1`) to the root conftest.py, then `scripts/smart-test --manifest`.\nThe manifest names 0 of the 116 packages/*/tests/BRANCHES_test_*.py files. pytest collects them (pyproject.toml python_files holds \"BRANCHES_*.py\") and the root conftest.py governs them: it has a session-scoped autouse fixture and two function-scoped ones.\n\nMECHANISM (scripts/smart-test at ec38d305e)\nThe conftest rule's arm for a ROOT conftest (:2275-2276) lists `tests/test_*.py` and `packages/*/tests/test_*.py`. Its arm for a PACKAGE conftest (:2272) lists `test_*.py` and `BRANCHES_test_*.py`. The root arm leaves the second pattern out.\n\nEXTENT\n- Found: the root conftest arm (116 files).\n- Checked and sound today: the fixture rule's package arm (:2238) names both patterns; the full-suite listing (:1884) names both; disclose_full_suite_scope reads python_files from pyproject.toml.\n- Same shape, no file affected today: every `tests/test_*.py` listing of the root suite (:2235, :2326, :2370, :2434, :2449-2451); tests/ holds no BRANCHES_test_ file now, and one added there would be missed by each.\n- Not checked: scripts other than smart-test that list test files by name pattern.\n- Related, separate mechanism: the narrowing step then removes most of what this rule adds (filed beside this item).\n\nCLOSE WHEN\n- the repro's manifest names every BRANCHES_test_*.py file under packages/*/tests (with narrowing off, so that the other defect does not hide the result);\n- a test runs the rule on a tree with a BRANCHES_test_ file and a root conftest change, and goes red when the pattern is removed;\n- the root-suite listings either name both patterns or a test fails when a BRANCHES_test_ file appears under tests/."  # 673b
+    fields: {}  # 673b
