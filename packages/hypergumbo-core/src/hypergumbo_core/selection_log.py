@@ -433,11 +433,12 @@ def order_facts(
     and not on a reconstruction.
 
     ``order`` is the targets as given, ``front`` maps a target to the name of
-    the group that put it ahead of the rest (a target outside it was in the
-    remainder), ``failed`` is the failed test ids. The answer holds
-    ``targets`` (how many), ``front`` (how many each group put ahead, among
-    the targets that ran) and ``failed_at``: each failed test's FILE that is
-    itself a target, mapped to ``[its position from 0, its group or None]``.
+    the rule that named it a likely failure (the order favours such a file:
+    :mod:`~hypergumbo_core.run_order`; a target outside it no rule named),
+    ``failed`` is the failed test ids. The answer holds ``targets`` (how
+    many), ``front`` (how many each rule named, among the targets that ran)
+    and ``failed_at``: each failed test's FILE that is
+    itself a target, mapped to ``[its position from 0, its rule or None]``.
     A failure in a file that was not handed over by name (a directory or a
     node id was) has no position and is left out.
 

@@ -743,6 +743,39 @@ def test_a_run_record_holds_the_commit_the_change_and_the_failures(repo: Path) -
     assert "junk" not in patch and "op 2" not in patch
 
 
+def _timings(repo: Path, seconds: dict[str, float]) -> Path:
+    store = repo.parent / "timings.json"
+    store.write_text(json.dumps({
+        f"{name}::test_x": {"runs": [{"seconds": s, "timestamp": "t"}]}
+        for name, s in seconds.items()}))
+    return store
+
+
+def test_run_order_prints_the_cheapest_first_with_a_named_file_counted_cheaper(repo: Path) -> None:
+    (repo / "set.txt").write_text("t/test_slow.py\nt/test_gate.py\nt/test_mid.py\nt/test_new.py\n")
+    (repo / "front.txt").write_text("reads_changed\tt/test_gate.py\n")
+    store = _timings(repo, {"t/test_slow.py": 100.0, "t/test_gate.py": 15.0, "t/test_mid.py": 10.0})
+    done = _helper(repo, "run-order", "--run-set", str(repo / "set.txt"),
+                   "--front", str(repo / "front.txt"), "--timings", str(store))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["t/test_gate.py", "t/test_mid.py", "t/test_new.py", "t/test_slow.py"], (
+        "the gate as a 1.5 s file; the file never timed as the median one, 15 s")
+    bare = _helper(repo, "run-order", "--run-set", str(repo / "set.txt"), "--timings", str(store))
+    assert bare.stdout.split() == ["t/test_mid.py", "t/test_gate.py", "t/test_new.py", "t/test_slow.py"]
+
+
+def test_run_order_says_nothing_without_a_time_for_any_file_of_the_run(repo: Path) -> None:
+    """No store, one that is no object, or one about other files: the caller
+    keeps the order it has."""
+    (repo / "set.txt").write_text("t/test_b.py\nt/test_a.py\n")
+    elsewhere = _timings(repo, {"other/test_z.py": 3.0})
+    broken = repo.parent / "broken.json"
+    broken.write_text("[1, 2")
+    for store in (repo.parent / "absent.json", elsewhere, broken):
+        done = _helper(repo, "run-order", "--run-set", str(repo / "set.txt"), "--timings", str(store))
+        assert done.returncode == 0 and done.stdout == "", store
+
+
 def test_a_run_record_holds_where_its_failures_stood_in_the_order(repo: Path) -> None:
     (repo / "packages/p/tests/test_new.py").write_text("def test_new():\n    assert 0\n")
     (repo / "junit.xml").write_text(_JUNIT)
