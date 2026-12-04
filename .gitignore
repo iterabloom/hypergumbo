@@ -112,6 +112,10 @@ package-lock.json
 # Written by every recorded test run: what it started on, how it ended.
 .ci/run-begin.json
 .ci/run-outcome.json
+# The pass cache's working files (smart-test, SELECT_PASS_CACHE).
+.ci/pass-cache-gated.txt
+.ci/pass-cache-plan.json
+.ci/pass-cache.coverage
 
 # Tracker
 **/config.yaml

@@ -1654,7 +1654,7 @@ def cmd_pass_merge(args: argparse.Namespace) -> int:
     carried = pass_cache.from_json({"by_test": {}, "at_import": plan.get("carried") or {}}).at_import
     out = Path(args.out)
     out.unlink(missing_ok=True)
-    if Path(args.coverage_db).exists():
+    if args.coverage_db and Path(args.coverage_db).exists():
         shutil.copyfile(args.coverage_db, out)
     data = coverage.CoverageData(basename=str(out))
     data.read()
@@ -1877,7 +1877,8 @@ def main(argv: list[str] | None = None) -> int:
     pp.set_defaults(func=cmd_pass_plan)
 
     pm = sub.add_parser("pass-merge")
-    pm.add_argument("--coverage-db", required=True)
+    pm.add_argument("--coverage-db", default=None,
+                    help="the run's coverage data (absent: no test ran)")
     pm.add_argument("--plan", required=True)
     pm.add_argument("--out", required=True)
     pm.set_defaults(func=cmd_pass_merge)

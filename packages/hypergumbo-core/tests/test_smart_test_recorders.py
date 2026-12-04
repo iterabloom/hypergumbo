@@ -554,6 +554,29 @@ def test_a_recorded_run_reads_its_tree_before_the_tests(tmp_path) -> None:
     assert "run-outcome.json" not in out.split("LEFT=")[1].split("\n", 1)[1]
 
 
+def test_a_tree_the_pass_cache_just_read_is_not_read_again(tmp_path) -> None:
+    """The plan and the record are of one reading (PASS_CACHE_BEGUN). The
+    stub writes nothing, so the file still there afterwards is the plan's."""
+    begin = f"{tmp_path}/.ci/run-begin.json"
+    calls, out = _begin_run(tmp_path, setup=["RUN_RECORDS=true", f'PASS_CACHE_BEGUN="{begin}"'])
+    assert calls == [], "no second reading"
+    after = out.split("LEFT=")[1].split("\n", 1)[1]
+    assert "run-begin.json" in after and "run-outcome.json" not in after
+    assert f"LEFT={begin}|" in out
+
+
+def test_a_reading_the_pass_cache_did_not_leave_is_made(tmp_path) -> None:
+    """The variable names another file, or names the file and it is not there."""
+    calls, _out = _begin_run(tmp_path / "other", setup=[
+        "RUN_RECORDS=true", 'PASS_CACHE_BEGUN="/elsewhere/run-begin.json"'])
+    assert len(calls) == 1
+    root = tmp_path / "gone"
+    calls, _out = _begin_run(root, setup=[
+        "RUN_RECORDS=true", f'PASS_CACHE_BEGUN="{root}/.ci/run-begin.json"',
+        f'rm -f "{root}/.ci/run-begin.json"'])
+    assert len(calls) == 1
+
+
 def test_a_run_that_leaves_no_record_gathers_nothing(tmp_path) -> None:
     """Switch off or absent (a test driving ``run_pytest`` alone), or --raw."""
     for number, setup in enumerate(([], ["RUN_RECORDS=false"],
