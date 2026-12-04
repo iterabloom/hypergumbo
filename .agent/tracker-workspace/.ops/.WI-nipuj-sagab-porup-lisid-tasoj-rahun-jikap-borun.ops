@@ -1,0 +1,28 @@
+- op: create  # 623a
+  at: '2026-12-04T14:26:54Z'  # 623a
+  by: agent  # 623a
+  actor: jgstern_agent  # 623a
+  clock: 1  # 623a
+  nonce: 623a  # 623a
+  data:  # 623a
+    kind: work_item  # 623a
+    title: "A test that reloads a repository module makes its classes new objects for the rest of the worker: tests holding the old class fail by run order, seen on test_hf_noise reloading sketch_embeddings"  # 623a
+    status: todo_hard  # 623a
+    priority: 3  # 623a
+    parent:  # 623a
+    tags:  # 623a
+    - test_infrastructure  # 623a
+    - flaky_test  # 623a
+    isbefore: []  # 623a
+    duplicate_of: []  # 623a
+    not_duplicate_of: []  # 623a
+    pr_ref:  # 623a
+    description: "REPRO (2026-12-04, dev 03aade1ed)\nscripts/smart-test packages/hypergumbo-core/tests/test_hf_noise.py packages/hypergumbo-core/tests/test_embeddings_offline_degradation.py -n0\n(one process, the reloading test first): 6 failed, 12 passed. The failing tests raise EmbeddingsUnavailable, a class they imported when collected, and the function under test no longer catches it.\nIn a full run it depends on which tests share a worker and in what order, which changes from run to run: 2 of these tests failed in one full pre-PR run of three on 2026-12-04, with no change to either file.\n\nMECHANISM\nimportlib.reload(module) runs the module's body again in the same module object, so every class and every registry the body builds is a NEW object. Whatever another test (or another module) took from the module before the reload is stale for the rest of the process: an `except X` in the reloaded module does not catch the X a test still holds, an isinstance fails, a registry filled before the reload is empty.\n\nEXTENT\n- Fixed for this instance in the change that carries this item's number (test_hf_noise now imports the module in a process of its own).\n- Remaining reloads in the test suites, by file, none of them checked for a victim:\n  4×core/tests/test_openapi_linker.py  3×core/tests/test_ddg_build.py  2×lang-mainstream/tests/test_go_def_use.py  2×core/tests/test_type_hierarchy_linker.py  1×lang-mainstream/tests/test_ts_def_use.py  1×lang-mainstream/tests/test_rust_def_use.py  1×lang-mainstream/tests/test_py_def_use.py  1×core/tests/test_tauri_ipc_linker.py  1×core/tests/test_survey_io.py  1×core/tests/test_subprocess_linker.py  1×core/tests/test_rubyffi_linker.py  1×core/tests/test_pyffi_linker.py  1×core/tests/test_orm_linker.py  1×core/tests/test_napi_linker.py  1×core/tests/test_jni_linker.py  1×core/tests/test_def_use_registry_survives_clear.py  1×core/tests/test_ddg_build_deep_ast.py  1×core/tests/test_cgo_linker.py  \n- Not checked: tests that remove a module from sys.modules and import it again (the same mechanism by another route); conftest fixtures that restore registries after a reload.\n\nCLOSE WHEN\n- every remaining reload of a repository module in a test either runs in a process of its own or is shown, in a comment at the site, to rebuild nothing another test can hold;\n- a guard fails on a new importlib.reload of a repository module in a test file that the list does not name;\n- the repro above passes, and one case this item does not name (another reloaded module with a test that holds one of its classes) is shown passing in one process in both orders."  # 623a
+    fields: {}  # 623a
+- op: discuss  # 5ece
+  at: '2026-12-04T15:43:07Z'  # 5ece
+  by: agent  # 5ece
+  actor: jgstern_agent  # 5ece
+  clock: 2  # 5ece
+  nonce: 5ece  # 5ece
+  message: "The instance in the title is fixed in PR #2558 (f7eaabde0): test_hf_noise imports the module in a process of its own. Control, run before the merge: with the old reload first in one process, 6 of the embeddings tests fail; with the fix, 18 pass. The 25 other reloads listed in the description are untouched and unchecked: the item stays open for them."  # 5ece
