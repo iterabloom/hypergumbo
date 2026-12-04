@@ -30,6 +30,7 @@ Guidelines:
 - Each item's description should include whatever detail is needed to execute — don't assume the agent will have the original plan in context.
 - Reference the source plan file path in the description if one exists (e.g., "Per docs/plan.md §3").
 - If a single plan step has multiple independently-verifiable parts, split them.
+- A defect item (a bug, a violated property) follows "Filing a defect item" in `structural-fix-scope-expansion-protocol.md`: one checkable condition in the title, the repro, MECHANISM and EXTENT, and a `CLOSE WHEN:` line.
 
 ### 3. Choose kind
 

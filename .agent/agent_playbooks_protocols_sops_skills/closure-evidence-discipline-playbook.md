@@ -59,6 +59,89 @@ validator doesn't check the thing that's broken (the `INV-nufob` case exactly).
 3. **Never** close a behavioral item on `validator clean` / `closed by sibling`
    alone.
 
+## What a closure covers
+
+A closure claims what the record shows and nothing wider, and the fix matches
+the extent the item describes. The filing rule that makes this decidable is
+"Filing a defect item" in `structural-fix-scope-expansion-protocol.md`. The
+rule exists because closures claimed a family while fixing one member, and
+fixes were offered that passed the filed repro by naming it.
+
+**Close condition**, in order of precedence:
+
+1. a condition the owner ruled for this item;
+2. the item's `CLOSE WHEN:` line or written closure criterion;
+3. the title's condition no longer holds, and the filed repro, re-run, no
+   longer shows the defect.
+
+An owner-ruled condition stands until the owner changes it. An agent note that
+raises or lowers it is a proposal.
+
+**The fix.**
+- Keyed on the mechanism, never on the instance. A rule that names the filed
+  repository, directory, file, symbol or fixture does not close the item, even
+  when the filed repro passes.
+- Commensurate with the described extent: it covers every member the item
+  lists on the same mechanism. For a condition specific to one language, a
+  rule for that language meets "any language". For a mechanism shared across
+  languages, the fix goes in the shared code path.
+- Accepted on three things: the filed repro, one case the item does not name
+  (another repository or a new fixture), and a control that goes red when the
+  fix is removed. An owner ruling may raise this bar for one item.
+
+**Procedure** (after step 1 of the evidence procedure above). Every step is the
+agent's to decide.
+
+1. Read the whole record (description, every discussion entry, links) and
+   write down the close condition and who set it.
+2. **Fix shape.** If any rule in the change names the instance, the item is
+   not closable. Rework the fix.
+3. **Extent.** Re-run every listed member on the same mechanism. If any still
+   fails, go to 4b.
+4. **Title.**
+   a. The condition is false and the close condition is met: close. Use `done`
+      for a work item; for an invariant, use `satisfied`, or
+      `pending_validation` when the claim awaits a bakeoff.
+   b. Part of the filed row or listed extent still holds on the same
+      mechanism: **re-scope, do not close.** Retitle to the remainder, keep the
+      status, and add a note that opens `Re-scoped <date>. Title was: <old
+      title>.` and states what was fixed, its evidence, and what remains.
+   c. The filed row and extent are fixed, but the title also states a general
+      claim the closure does not establish: move that claim to the residual
+      (step 5), retitle to what was shown, record `Title was: <old title>`, then
+      close per (a). While the title's condition still holds, `done` is a false
+      claim.
+5. **Residual.** This is whatever is still false outside the described extent
+   or on a different mechanism. Name the item that already carries it, or file
+   one under the filing rule: one residual item per mechanism, carrying the
+   general statement and the remaining members, not one item per member. A
+   residual that is a property of an existing invariant goes to that invariant
+   as a `discuss` note.
+6. **Invariants.** Before `satisfied`, narrow the `statement` field to what
+   the closure shows. The general statement then lives in the residual item
+   named in step 5, or in the existing item that carries it. Status and
+   statement agree.
+7. **Note.** Give the evidence, then `NOT ASSERTED:` with each population not
+   checked, then `RESIDUAL:` with the item IDs.
+
+**Reopening.** A failing re-run of the item's own filed repro or close-condition
+check on current dev reopens the item directly (`violated` / `todo_hard`), with
+the command and output. A reopen on any other ground is the owner's call.
+Meanwhile, record the counterexample on the residual item that carries the
+general statement, or file it there, so no work waits on the answer. Never move
+an item toward resolved on non-reproduction.
+
+**The owner's calls: surface them, do not perform them.**
+- Changing an owner-ruled close condition, an owner-written title or
+  statement, or a field the owner locked.
+- Not fixing part of a described extent. A refusal is a decision and files as
+  one: a work item closes `wont_do` quoting the ruling, and an invariant goes
+  to `needs_human_review`.
+- A fix whose design carries architectural weight: a new ADR or a change to an
+  accepted one.
+- Folds, priority changes, `deleted`, and reopening on any ground other than
+  the failing re-run above.
+
 ## Enforcement: ADVISORY, forward-only
 
 Per the human design decision (2026-06-09), this is **advisory**, not a hard
