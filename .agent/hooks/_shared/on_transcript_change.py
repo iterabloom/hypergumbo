@@ -203,7 +203,12 @@ PLAYBOOKS = [
      "before searching), conversation-in-progress (the human is actively discussing the "
      "concern — ask before filing), and property-of-existing-invariant (the new failure mode "
      "is structurally a property of a tracked invariant — file as a regression note on the "
-     "parent INV, not a sibling item)."),
+     "parent INV, not a sibling item). FILING a defect item: one item per MECHANISM, not per "
+     "instance; title = one checkable condition ('<mechanism>: <observable>, seen on "
+     "<instance>'); the repro (command, repo+commit, observed output); MECHANISM and EXTENT "
+     "(members the sweep found with counts, populations not checked; on an invariant the "
+     "statement field holds the general property); and a CLOSE WHEN: line (filed repro, every listed member, "
+     "one case the item does not name, a control that goes red without the fix)."),
     ("fundamental-concept-audit",
      ".agent/agent_playbooks_protocols_sops_skills/what-if-we-dont-know-what-the-fuck-we-are-talking-about-audit-aka-fundamental-concept-audit.md",
      "Run when you suspect a single field, type, category, or vocabulary is silently "
@@ -700,7 +705,16 @@ PLAYBOOKS = [
      "while verify-claims --taint-* stayed broken (fixed PR #4152). Advisory + forward-only "
      "(human decision 2026-06-09): no hard gate; the on-demand scripts/audit-closure-evidence "
      "surfaces proxy-only closures during the tracker-hygiene sweep (heuristic, false positives "
-     "expected, never mutates)."),
+     "expected, never mutates). SCOPE of a closure: the item closes on its own close condition "
+     "(owner-ruled, then CLOSE WHEN:, then title condition + filed repro); a fix that names the "
+     "instance (repo, directory, file, symbol) does not close it, and the fix covers every "
+     "listed extent member on the same mechanism; acceptance = filed repro + one case the item "
+     "does not name + a control red without the fix; partly fixed = RE-SCOPE (retitle, 'Title "
+     "was: ...'), not close; a general claim not established moves to a residual item (one per "
+     "mechanism), the closed item is retitled and an invariant's statement narrowed before "
+     "satisfied; note ends NOT ASSERTED: and RESIDUAL:. A failing re-run of the filed repro "
+     "reopens directly; other reopens, refusals, folds, priority changes and owner-ruled "
+     "conditions are the owner's call."),
 ]
 
 

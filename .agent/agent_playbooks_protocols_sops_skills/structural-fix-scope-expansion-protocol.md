@@ -45,3 +45,35 @@ The Scope Expansion Commitment Protocol pushes hard toward filing items for anal
 3. **Property-of-existing-invariant check.** A new failure mode that is structurally a *property* of an already-tracked invariant should be filed as a `tracker discuss` regression note on the parent invariant, not as a new INV. The aggregate-of-properties view of an invariant is what makes it useful for cross-session pattern recognition; splitting the regression into a sibling item destroys that aggregation.
 
 The default remains "when in doubt, use `todo_hard`." This addition only narrows the default for three specific shapes that empirically produce cargo-cult filings.
+
+### Filing a defect item: the whole problem, its extent, and what counts as fixed
+
+An item is filed so that whoever closes it decides alone whether it is fixed.
+Before `tracker add`, sweep by mechanism (step 3 of the Structural Fix
+Protocol) and write the item in four parts:
+
+1. **Title: one checkable condition.** `<mechanism>: <observable>, seen on
+   <instance>`. The title's condition is the close test, so it holds one
+   condition a re-run can decide. Two conditions are two items, or one
+   condition plus an extent list.
+2. **Repro.** The command, the repository and commit, and the observed output.
+   Closure re-runs exactly this.
+3. **MECHANISM and EXTENT.** Why it happens (file:line, or "mechanism not
+   established", stated as such). Then every member the sweep found that
+   shares the mechanism, with counts, and every population the sweep did not
+   check (languages, constructs, repositories), named. On an invariant,
+   the `statement` field holds the general property and the description
+   holds the extent under `EXTENT:`. On a work item, both go in the
+   description under `MECHANISM:` and `EXTENT:`.
+4. **`CLOSE WHEN:`** The filed repro passes; every listed member on the same
+   mechanism passes (for a counted population, the count re-measured); one
+   case the item does not name passes; a control goes red when the fix is
+   removed. Add any further bar the item needs.
+
+**One item per mechanism, not per instance.** Members that share a mechanism,
+and so one fix, are extent entries of one item. A member on a different
+mechanism gets its own item, and each item names the other in a `discuss`
+note. This narrows step 1 of the Scope Expansion Commitment Protocol:
+analogues are still recorded at once, as extent entries when they share the
+mechanism. An extent found wider while working is added to the item (a
+`discuss` note plus the description), not filed apart.
