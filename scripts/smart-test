@@ -38,16 +38,24 @@
 #   ./scripts/smart-test --raw        # Stream full pytest output (no summary)
 #   ./scripts/smart-test --verbose    # Show selection reasoning
 #   ./scripts/smart-test --manifest   # Generate manifest only (no test run)
+#   ./scripts/smart-test --help       # Print this list and exit (-h too); nothing is started
+#   ./scripts/smart-test --pytest-help  # Print pytest's own options and exit
 #   ./scripts/smart-test --no-narrow  # Keep the tests coverage narrowing would drop
+#   ./scripts/smart-test --narrow     # Narrowing is on already; changes nothing (in CI it is off whatever is passed)
 #   ./scripts/smart-test --no-by-statement  # Run every test of the selected files
+#   ./scripts/smart-test --no-prose-rule  # Select a comments-and-docstrings-only file's tests from the import graph
 #   ./scripts/smart-test --no-read-union  # Leave out tests added for reading a changed file by path
 #   ./scripts/smart-test --no-import-union  # Leave out tests added for importing a file whose import-time code changed
+#   ./scripts/smart-test --fresh-graph      # Analyse the repository instead of selecting from a stored graph
 #   ./scripts/smart-test --no-stale-shadow  # Do not also walk an older stored graph for comparison
+#   ./scripts/smart-test --no-select-shadow # Do not log what coverage would have selected
+#   ./scripts/smart-test --no-select-union  # Do not add the tests coverage selects to the local run
 #   ./scripts/smart-test --no-run-record    # Do not append this run to the run records
 #   ./scripts/smart-test --no-pass-cache    # Run every selected test file, also one a recorded run vouches for
 #   ./scripts/smart-test --background # Kick off full suite in background
 #   ./scripts/smart-test <test paths> # Explicit run: just these tests, no selection
 #   ./scripts/smart-test <test paths> --gate-changed  # ...and 100% on the changed source files
+#   Any other -option goes to pytest. After `--`, every argument is a test target.
 #
 # EXPLICIT RUNS AND THE 100% GATE (WI-birog). A self-selected run gates the
 # source files changed since the merge base at 100%, as PR CI does. An
@@ -90,6 +98,24 @@
 # always run everything.
 
 set -euo pipefail
+
+# ── A request for help is answered before anything is done ──
+# The argument loop below hands every `-*` it does not name to pytest, so
+# without this a request for help took the lock, stopped a graph rebuild, ran
+# the selection and ended with pytest's usage text in the log. The text is the
+# Usage block of this file's header: one list (a test holds every switch the
+# argument loop names to be in it). After `--` every argument is a test target.
+for arg in "$@"; do
+    case $arg in
+        --) break ;;
+        -h|--help)
+            sed -n '/^# Usage:$/,/^#$/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        # SMART_TEST_ACTIVE: a `pytest` that is the wrapper runs pytest itself.
+        --pytest-help) SMART_TEST_ACTIVE=1 exec pytest --help ;;
+    esac
+done
 
 TOOLS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$TOOLS_ROOT"
