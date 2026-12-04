@@ -195,6 +195,7 @@ from .io_boundary_types import (
     find_io_boundary,
     opacity_names,
 )
+from .call_constructs import first_site_match
 from .ir import NodeId, symbol_name_slot, symbol_path_slot
 from .module_sets import expand_module_slot
 from .owner_ancestry import ancestor_retry_hints
@@ -5878,13 +5879,13 @@ def classify_call_in_catalog(
     def _lookup(
         name: str, hint: Optional[str] = adjusted_hint, *, fallback: bool = fallback_allowed,
     ) -> Optional[IoPrimitive]:
-        return catalog.lookup_with_module(
+        return first_site_match(edge_meta, lambda construct: catalog.lookup_with_module(
             name, hint,
-            call_construct=edge_meta.get("call_construct"),
+            call_construct=construct,
             io_modes=call_site_modes(edge_meta),
             io_target_kinds=call_site_target_kinds(edge_meta),
             allow_short_name_fallback=fallback,
-        )
+        ))
 
     # The call is on an in-repo type that does not define the member, and
     # finalize named the type's external ancestors (``owner_ancestry``, whose

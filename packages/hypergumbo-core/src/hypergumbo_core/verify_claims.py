@@ -305,7 +305,7 @@ if TYPE_CHECKING:
 import yaml
 
 from .axis_meta_keys import call_family_edge_types
-from .call_constructs import reached_row_kind
+from .call_constructs import is_method_call_at_some_site, reached_row_kind, site_constructs
 from .edge_types import is_grpc_rpc_implementation
 from .io_primitive_kinds import (
     called_on_a_named_owner,
@@ -4807,7 +4807,7 @@ def _untyped_receiver_call_sites(
         if _module_from_symbol_path(dst):
             continue  # a named module — adjudicated by the coverage gate
         meta = edge.get("meta") or {}
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         # A LAUNCH IS AN EXAMINED CALL (INV-vokog), reported by NAME through
         # CAVEAT_OPAQUE_BOUNDARY. Saying "and its receiver was untyped" about the
@@ -4866,7 +4866,7 @@ def accessor_name_receiver_sites(
         meta = edge.get("meta") or {}
         if meta.get("resolution_quality") != "accessor_name":
             continue
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         name = symbol_name_slot(dst)
         for boundary in {
@@ -4959,7 +4959,7 @@ def unknown_receiver_scope(
     for edge in raw_edges:
         if edge.get("type") not in _CALL_SITE_EDGE_TYPES:
             continue
-        if (edge.get("meta") or {}).get("call_construct") != "method":
+        if not is_method_call_at_some_site(edge.get("meta")):
             continue
         dst = edge.get("dst", "")
         parts = dst.split(":")
@@ -5005,7 +5005,7 @@ def accessor_name_receiver_scope(
         if edge.get("type") not in _CALL_SITE_EDGE_TYPES:
             continue
         meta = edge.get("meta") or {}
-        if meta.get("call_construct") != "method":
+        if not is_method_call_at_some_site(meta):
             continue
         parts = edge.get("dst", "").split(":")
         if len(parts) < 5 or catalogs.get(parts[0]) is None:
@@ -5192,7 +5192,7 @@ def method_starved_modules(
     languages_with_construct_evidence: set[str] = {
         edge.get("src", "").split(":", 1)[0]
         for edge in raw_edges
-        if (edge.get("meta") or {}).get("call_construct") and ":" in edge.get("src", "")
+        if any(site_constructs(edge.get("meta"))) and ":" in edge.get("src", "")
     }
     called: set[str] = set()
     satisfied: set[str] = set()
@@ -5231,8 +5231,9 @@ def method_starved_modules(
         # function-construct call, because "function" is not among its kinds.
         # That is the blind-analyzer case (java.io.File, java.net.Socket) and
         # the INV-nular miskinding case, and both still starve.
-        reached = reached_row_kind((edge.get("meta") or {}).get("call_construct"))
-        if reached is not None and reached in module_kinds[language].get(module, set()):
+        # Per call site: the edge is satisfied when any site it stands for is.
+        reached_kinds = {reached_row_kind(c) for c in site_constructs(edge.get("meta"))} - {None}
+        if reached_kinds & module_kinds[language].get(module, set()):
             satisfied.add(module)
             continue
         # SECOND ROUTE: THE CALLED NAME MATCHES A FUNCTION-KIND PRIMITIVE.

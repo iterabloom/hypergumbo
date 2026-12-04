@@ -78,7 +78,7 @@ no evidence the catalogue could match, so it cannot satisfy the gate.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, Optional
+from typing import Any, Callable, Final, Mapping, Optional, TypeVar
 
 from .io_primitive_kinds import KIND_FUNCTION, KIND_METHOD
 
@@ -161,6 +161,53 @@ _BY_NAME: Final[dict[str, CallConstructValue]] = {
 def all_call_construct_values() -> frozenset[str]:
     """Every value a producer may stamp on ``call_construct``."""
     return frozenset(_BY_NAME)
+
+
+_Found = TypeVar("_Found")
+
+
+def site_constructs(meta: Optional[Mapping[str, Any]]) -> tuple[Optional[str], ...]:
+    """The construct of each call site the edge with ``meta`` stands for.
+
+    ``call_construct`` is per call site: an edge that stands for several sites
+    which differ carries ``call_construct_values`` and no singular key
+    (``get()`` folded with ``s.get()``). ``None`` is a site that states no
+    construct. Never empty: an edge that states nothing is one such site, so
+    a reader that asks a question per site always asks it once.
+    """
+    values = (meta or {}).get("call_construct_values")
+    if isinstance(values, list) and values:
+        return tuple(value if isinstance(value, str) else None for value in values)
+    single = (meta or {}).get("call_construct")
+    return (single if isinstance(single, str) else None,)
+
+
+def is_method_call_at_some_site(meta: Optional[Mapping[str, Any]]) -> bool:
+    """Whether a call site the edge stands for is written on a receiver.
+
+    The claim checker's untyped-receiver readers count such an edge: an
+    untyped receiver at one site is an untyped receiver, whatever the edge's
+    other sites are.
+    """
+    return "method" in site_constructs(meta)
+
+
+def first_site_match(
+    meta: Optional[Mapping[str, Any]], match: Callable[[Optional[str]], Optional[_Found]],
+) -> Optional[_Found]:
+    """What ``match`` finds for the first call site whose construct it accepts.
+
+    A catalogue gate is asked about ONE construct (a method call on an untyped
+    receiver matches no row without a module; a bare call may). An edge that
+    stands for a bare call and a call on a receiver is matched when either
+    site is: a gate that read one site's construct for both would drop the
+    other site's crossing.
+    """
+    for construct in site_constructs(meta):
+        found = match(construct)
+        if found:
+            return found
+    return None
 
 
 def reached_row_kind(construct: Optional[str]) -> Optional[str]:
