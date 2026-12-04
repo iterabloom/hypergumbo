@@ -423,13 +423,38 @@ def test_the_record_is_given_the_order_the_targets_were_handed_over_in(tmp_path)
     (tmp_path / "t" / "test_x1.py").write_text("")
     _record_run(tmp_path, targets="t/test_b.py t/test_a.py t/test_x[1].py", setup=[
         "RUN_RECORDS=true", "RUN_ORDER_FRONT=$'reads_changed\\tt/test_b.py'"])
-    assert (tmp_path / ".ci/run-order.txt").read_text().split() == [
+    assert (tmp_path / ".ci/run-order.txt").read_text().splitlines() == [
         "t/test_b.py", "t/test_a.py", "t/test_x[1].py"]
     assert (tmp_path / ".ci/run-order-front.txt").read_text() == "reads_changed\tt/test_b.py\n"
     (tmp_path / "bare").mkdir()
     _record_run(tmp_path / "bare", setup=["RUN_RECORDS=true"])
     assert (tmp_path / "bare/.ci/run-order-front.txt").read_text().strip() == "", (
         "a run that orders nothing fronts nothing")
+
+
+def test_an_explicit_run_has_no_front_even_after_a_selection_made_one(tmp_path) -> None:
+    (call,) = _record_run(tmp_path, setup=[
+        "RUN_RECORDS=true", "HAS_EXPLICIT_TESTS=true",
+        "RUN_ORDER_FRONT=$'reads_changed\\tt/test_a.py'"])
+    assert "|--order|" in call
+    assert (tmp_path / ".ci/run-order-front.txt").read_text().strip() == ""
+
+
+def test_a_full_run_records_no_order(tmp_path) -> None:
+    """Its targets are two directories: "2 targets, no failure placed" would
+    read as an ordered run. The front a selection left is not its own."""
+    (call,) = _record_run(tmp_path, targets="packages/*/tests/ tests/", setup=[
+        "RUN_RECORDS=true", 'FULL_SUITE_PYTEST_TARGETS="packages/*/tests/ tests/"',
+        "RUN_ORDER_FRONT=$'reads_changed\\tt/test_a.py'"])
+    assert "|--kind|full|" in call and "--order" not in call
+    assert not (tmp_path / ".ci/run-order.txt").exists()
+
+
+def test_an_order_that_cannot_be_written_does_not_fail_the_run(tmp_path) -> None:
+    """The run is over and its verdict stands; the record goes without."""
+    (tmp_path / ".ci" / "run-order.txt").mkdir(parents=True)
+    (call,) = _record_run(tmp_path, setup=["RUN_RECORDS=true"])
+    assert "|run-record|" in call and "--order" not in call
 
 
 def test_the_run_record_is_given_the_runs_wall_time_and_the_tests_part(tmp_path) -> None:
@@ -739,10 +764,17 @@ def test_a_run_record_without_an_order_says_it_was_not_gathered(repo: Path) -> N
     (repo / "junit.xml").write_text(_JUNIT)
     assert _helper(repo, "--junit", str(repo / "junit.xml"), "run-record", "--kind", "explicit",
                    "--exit", "1", "--base-branch", "base").returncode == 0
-    assert _helper(repo, "run-record", "--kind", "explicit", "--exit", "1", "--base-branch", "base",
+    assert _helper(repo, "--junit", str(repo / "junit.xml"), "run-record", "--kind", "explicit",
+                   "--exit", "1", "--base-branch", "base",
                    "--order", str(repo / "absent.txt")).returncode == 0
-    first, second = _rows(repo, "runs.jsonl")
-    assert first["order"] is None and second["order"] is None
+    (repo / "order.txt").write_text("packages/p/tests/test_a.py\n")
+    assert _helper(repo, "run-record", "--kind", "explicit", "--exit", "1", "--base-branch", "base",
+                   "--order", str(repo / "order.txt")).returncode == 0
+    no_flag, no_file, no_junit = _rows(repo, "runs.jsonl")
+    assert no_flag["failed"] is not None and no_flag["order"] is None
+    assert no_file["failed"] is not None and no_file["order"] is None
+    assert no_junit["failed"] is None and no_junit["order"] is None, (
+        "nobody looked for failures: where they stood is not known")
 
 
 def test_a_run_record_holds_the_branch_and_the_durations_it_was_given(repo: Path) -> None:

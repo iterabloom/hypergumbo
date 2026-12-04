@@ -386,7 +386,9 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
       seconds from the session's start to its first failure; ``first_failure_s``
       is the least of them (``None``: nothing failed) and ``session_s`` the
       session's length. ``None`` for all three when the plugin's file predates
-      them: not measured, which is not "nothing failed".
+      them: not measured, which is not "nothing failed". A value that is not
+      a number is left out, never raised on: the record of the run matters
+      more than one field of it.
     """
     if outcome is None:
         return None
@@ -401,8 +403,10 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
     if isinstance(timed, dict):
         by_file = {}
         for test, seconds in sorted(timed.items()):
-            name = _file_of(str(test))
-            by_file[name] = min(float(seconds), by_file.get(name, float(seconds)))
+            if _is_number(seconds):
+                name = _file_of(str(test))
+                by_file[name] = min(float(seconds), by_file.get(name, float(seconds)))
+    session = outcome.get("session_s")
     return {
         "complete": silent == [] and not stopped and not crashed,
         "stopped": stopped or None,
@@ -413,8 +417,12 @@ def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str,
                              if isinstance(deselected, list) else []),
         "failed_after_s": by_file,
         "first_failure_s": min(by_file.values()) if by_file else None,
-        "session_s": outcome.get("session_s"),
+        "session_s": session if _is_number(session) else None,
     }
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def order_facts(
