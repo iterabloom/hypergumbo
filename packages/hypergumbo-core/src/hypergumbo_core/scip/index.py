@@ -262,6 +262,11 @@ _SCIP_KIND_MAP: Dict[int, str] = {
         ("ProtocolMethod", "method"),
         ("PureVirtualMethod", "method"),
         ("Constructor", "constructor"),
+        # Accessors: a kind of their own on the Symbol.kind axis, as the
+        # JavaScript syntax arm emits them. Neither is in the callable set
+        # of :mod:`.calls`: reading a property is not a call.
+        ("Getter", "getter"),
+        ("Setter", "setter"),
         ("Field", "field"),
         ("Property", "property"),
         ("EnumMember", "field"),

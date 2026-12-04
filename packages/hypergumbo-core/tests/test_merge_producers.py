@@ -129,6 +129,28 @@ class TestPairing:
         report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
         assert report.merged == [] and len(symbols) == 2
 
+    def test_a_file_node_is_not_a_declaration_to_pair_with(self) -> None:
+        """A file node's name is its path, whose last dotted segment is the
+        extension, and its span is the whole file: a declaration NAMED like
+        the extension (``py`` here; ``ts``, ``js`` in the JavaScript family)
+        would pair with the file it is in."""
+        file_node = _sym("pkg/mod.py", "file", 1, 60, run=RUN_PY, origin="python")
+        named_like_the_extension = _sym("py", "variable", 14, 14, run=RUN_SCIP, origin="scip")
+        symbols = [file_node, named_like_the_extension]
+        report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
+        assert report.merged == [] and report.ambiguous == [] and len(symbols) == 2
+
+    def test_a_declaration_named_like_the_extension_still_pairs_with_its_own(self) -> None:
+        """With the file node among the candidates the pair was refused as
+        ambiguous: two items held the token."""
+        file_node = _sym("pkg/mod.py", "file", 1, 60, run=RUN_PY, origin="python")
+        incumbent = _sym("py", "variable", 14, 14, run=RUN_PY, origin="python")
+        other = _sym("py", "variable", 14, 14, run=RUN_SCIP, origin="scip", start_col=4, end_col=6)
+        symbols = [file_node, incumbent, other]
+        report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
+        assert len(report.merged) == 1 and report.ambiguous == []
+        assert sorted(s.kind for s in symbols) == ["file", "variable"]
+
     def test_a_token_outside_the_item_does_not_merge(self) -> None:
         symbols = [_incumbent_method(), _sym("increment", "method", 30, 30, run=RUN_SCIP, origin="scip")]
         report = merge_producer_records(symbols, [], [dict(r) for r in RUNS])
