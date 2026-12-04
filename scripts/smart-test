@@ -82,7 +82,9 @@
 # FAILURE-FIRST, AND A RED RUN STOPS EARLY (WI-fipuf). A targeted run hands
 # pytest the likeliest failures first (changed tests, tests that executed a
 # changed block, tests citing a changed file, tests recorded reading a changed
-# file as data) and stops 15 seconds after its first failure. Nothing is dropped from the run set; a green run is
+# file as data; cheapest first, such a file counted as ten times cheaper:
+# SMART_TEST_COST_ORDER=0 keeps them in blocks at the front instead) and stops
+# 15 seconds after its first failure. Nothing is dropped from the run set; a green run is
 # unchanged. SMART_TEST_FAIL_GRACE=<seconds> changes the wait, =0 (or
 # `--fail-grace=0`) runs everything; --full and explicitly named test files
 # always run everything.
@@ -3034,9 +3036,10 @@ require_selection_on_disk "the local run set" "$AFFECTED_TESTS"
 # list to one fifth, with a group that is a fiftieth of the files). Then
 # everything else, as before.
 #
-# RUN_ORDER_FRONT keeps which rule put each file ahead (group<TAB>file, the
-# first rule that names a file wins), for the run record: an order is judged
-# on where the failures really stood (selection_log.order_facts).
+# RUN_ORDER_FRONT keeps which rule names each file (group<TAB>file, the
+# first rule that names a file wins): for the cost order below, and for the
+# run record, where an order is judged on where the failures really stood
+# (selection_log.order_facts).
 # pytest collects its arguments in the order given, and xdist's `load` mode
 # hands tests out from the front, so the order survives -n (measured on 41
 # files, 4 workers: a failing file listed first ended the run in 3.7s with
@@ -3056,6 +3059,32 @@ RUN_ORDER=$( {
     echo "$RUN_ORDER_FRONT" | cut -f2
     echo "$AFFECTED_TESTS"
 } | awk 'NF && !seen[$0]++')
+
+# ── THE CHEAPEST FIRST (hypergumbo_core/run_order.py holds the rule) ────────
+# The order above puts the files a rule names in blocks at the front. A block
+# can be half the run and hold the slowest tests of the suite, and a gate that
+# takes fifteen seconds then waits behind tests of two minutes each. So the
+# run is sorted by cost instead: each file's recent seconds (the test-timing
+# store), divided by ten for a file a rule names. Replayed over the red
+# self-selected runs on record, the median share of a run's test time before
+# its first failure was 67% for the blocks, 8% for this.
+#
+# ORDERS, NEVER REMOVES, like the blocks: the helper's answer is taken only
+# when it is the very same files. With no timing store (CI, a fresh machine),
+# a dead helper, or SMART_TEST_COST_ORDER=0, the blocks stand. Not in target
+# mode: the timings are this repository's.
+if [[ "${SMART_TEST_COST_ORDER:-1}" != "0" ]] && [[ "${TARGET_MODE:-false}" != "true" ]] \
+        && [[ -n "$RUN_ORDER" ]]; then
+    _ord_set=$(mktemp); _ord_front=$(mktemp)
+    echo "$RUN_ORDER" > "$_ord_set"
+    echo "$RUN_ORDER_FRONT" > "$_ord_front"
+    COST_ORDER=$("$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" run-order \
+        --run-set "$_ord_set" --front "$_ord_front" 2>/dev/null) || COST_ORDER=""
+    if [[ -n "$COST_ORDER" ]] && cmp -s <(sort "$_ord_set") <(echo "$COST_ORDER" | sort); then
+        RUN_ORDER="$COST_ORDER"
+    fi
+    rm -f "$_ord_set" "$_ord_front"
+fi
 
 # SMART_TEST_SELECTION_OUT (see the header): every stage of this selection,
 # for scripts/smart-test-bed. Written only on this path; an early exit (a

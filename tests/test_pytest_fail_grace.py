@@ -165,6 +165,82 @@ def test_a_test_recorded_reading_a_changed_file_runs_before_the_rest() -> None:
         "pkg/test_a.py", "tests/test_gate.py"], "the union off: no such group, no error"
 
 
+_COST_STUB = """#!/usr/bin/env bash
+( IFS='|'; printf '%s\\n' "$*" ) >> "{calls}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in --run-set) cat "$2" > "{calls}.set" ;; --front) cat "$2" > "{calls}.front" ;; esac
+    shift
+done
+printf '{answer}'
+exit {rc}
+"""
+
+
+def _cost_order(tmp_path: Path, *, answer: str, order: str = "t/a.py\nt/b.py\nt/c.py",
+                setup: tuple[str, ...] = (), rc: int = 0) -> tuple[list[str], list[str]]:
+    """Drive the shipped cheapest-first block with a helper that answers
+    ``answer``. Returns (the order left, the helper's calls)."""
+    text = SMART_TEST.read_text(encoding="utf-8")
+    start = text.index("if [[ \"${SMART_TEST_COST_ORDER:-1}\" != \"0\" ]]")
+    end = text.index('    rm -f "$_ord_set" "$_ord_front"\nfi\n', start)
+    block = text[start:end] + '    rm -f "$_ord_set" "$_ord_front"\nfi\n'
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    calls = tmp_path / "calls"
+    (scripts / "coverage-select").write_text(_COST_STUB.format(calls=calls, answer=answer, rc=rc))
+    (scripts / "coverage-select").chmod(0o755)
+    script = "\n".join([
+        "set -euo pipefail", f'TOOLS_ROOT="{tmp_path}"', f'REPO_ROOT="{tmp_path}"',
+        f"RUN_ORDER=${order!r}",  # $'...': bash reads the \\n
+        "RUN_ORDER_FRONT=$'reads_changed\\tt/c.py'", *setup, block, 'echo "$RUN_ORDER"',
+    ])
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split(), (calls.read_text().splitlines() if calls.exists() else [])
+
+
+def test_the_run_is_handed_over_in_the_order_the_cost_rule_gives(tmp_path: Path) -> None:
+    order, calls = _cost_order(tmp_path, answer="t/c.py\\nt/a.py\\nt/b.py\\n")
+    assert order == ["t/c.py", "t/a.py", "t/b.py"]
+    assert len(calls) == 1 and f"--repo-root|{tmp_path}|run-order|--run-set|" in calls[0]
+    assert (tmp_path / "calls.set").read_text().split() == ["t/a.py", "t/b.py", "t/c.py"]
+    assert (tmp_path / "calls.front").read_text() == "reads_changed\tt/c.py\n"
+
+
+@pytest.mark.parametrize("answer", [
+    "",                                   # no timing store: the helper says nothing
+    "t/c.py\\nt/a.py\\n",                 # a file dropped
+    "t/c.py\\nt/a.py\\nt/b.py\\nt/d.py\\n",   # a file added
+    "t/c.py\\nt/a.py\\nt/a.py\\n",        # one twice in place of another
+])
+def test_an_answer_that_is_not_the_same_files_is_not_taken(tmp_path: Path, answer: str) -> None:
+    """An order never adds or drops a test, whatever the helper says."""
+    order, calls = _cost_order(tmp_path, answer=answer)
+    assert order == ["t/a.py", "t/b.py", "t/c.py"] and len(calls) == 1
+
+
+def test_a_dead_helper_leaves_the_order_as_it_was(tmp_path: Path) -> None:
+    order, _calls = _cost_order(tmp_path, answer="t/c.py\\nt/a.py\\nt/b.py\\n", rc=3)
+    assert order == ["t/a.py", "t/b.py", "t/c.py"]
+
+
+@pytest.mark.parametrize("setup", ["SMART_TEST_COST_ORDER=0", "TARGET_MODE=true", "RUN_ORDER="])
+def test_the_cost_rule_is_not_asked(tmp_path: Path, setup: str) -> None:
+    """Switched off; another repository's tests (the timings are this one's);
+    nothing to order."""
+    order, calls = _cost_order(tmp_path, answer="t/c.py\\nt/a.py\\nt/b.py\\n", setup=(setup,))
+    assert calls == []
+    assert order == ([] if setup == "RUN_ORDER=" else ["t/a.py", "t/b.py", "t/c.py"])
+
+
+def test_the_cost_rule_comes_after_the_blocks_and_before_the_order_is_used() -> None:
+    text = SMART_TEST.read_text(encoding="utf-8")
+    blocks = text.index("RUN_ORDER_FRONT=$( {")
+    cost = text.index('if [[ "${SMART_TEST_COST_ORDER:-1}" != "0" ]]')
+    written = text.index('echo "$RUN_ORDER" | sed \'/^$/d\' > "$SMART_TEST_SELECTION_OUT/run-order.txt"')
+    assert blocks < cost < written < text.index('run_pytest "$RUN_ORDER"')
+
+
 def test_the_front_names_the_rule_that_put_each_file_ahead() -> None:
     """For the run record. The first rule naming a file wins; a file outside
     the run set is not in it; the remainder has no line."""

@@ -99,6 +99,7 @@ from hypergumbo_core.selection_log import (
     load_observations, order_facts, outcome_facts, sliceable_sources, sliced_test_files,
     stale_graph_row, store_kept, store_snapshot,
 )
+from hypergumbo_core.run_order import file_seconds, ordered
 from hypergumbo_core.run_state import TreeState, environment_id, state_id
 from hypergumbo_core.statement_narrow import is_judged_source, narrow_by_statement
 from hypergumbo_core.statement_select import select_by_statement
@@ -1503,6 +1504,30 @@ def cmd_run_record(args: argparse.Namespace) -> int:
     return 0
 
 
+#: The test-timing store ``scripts/test-leaderboard`` keeps (every run's junit
+#: is ingested into it).
+DEFAULT_TIMINGS = Path.home() / "hypergumbo_lab_notebook" / "test_timings.json"
+
+
+def cmd_run_order(args: argparse.Namespace) -> int:
+    """Print the run set in the order to hand it to pytest: the cheapest file
+    first, a file the front names counted as cheaper (``run_order.ordered``
+    holds the rule and why).
+
+    PRINTS NOTHING when there is no timing store to read or it holds no time
+    for any file of the run set: the caller then keeps the order it has. An
+    order made up without costs would be the caller's order shuffled by
+    nothing."""
+    run_set = _lines(args.run_set)
+    timings = _json_file(args.timings)
+    seconds = file_seconds(timings) if isinstance(timings, dict) else {}
+    if not any(name in seconds for name in run_set):
+        return 0
+    for name in ordered(run_set, seconds, set(_front(args.front))):
+        print(name)
+    return 0
+
+
 def _front(path: str | None) -> dict[str, str]:
     """``target -> group`` from smart-test's front file: one ``group<TAB>target``
     line for each target a rule put ahead of the rest. No file: no group."""
@@ -1926,6 +1951,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="what --selection timed, as the line should call it")
     wr.add_argument("--tests", type=float, default=0.0, help="wall seconds pytest took")
     wr.set_defaults(func=cmd_wall_report)
+
+    ro = sub.add_parser("run-order")
+    ro.add_argument("--run-set", required=True,
+                    help="a file listing the test files to run, in the caller's order")
+    ro.add_argument("--front", default=None,
+                    help="a file of group<TAB>file lines: the files a rule expects to fail")
+    ro.add_argument("--timings", default=str(DEFAULT_TIMINGS),
+                    help="the test-timing store (scripts/test-leaderboard)")
+    ro.set_defaults(func=cmd_run_order)
 
     rr = sub.add_parser("run-record")
     rr.add_argument("--kind", required=True,
