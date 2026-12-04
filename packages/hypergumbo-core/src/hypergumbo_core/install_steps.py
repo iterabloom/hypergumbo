@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Copy-paste install steps for the opt-in backends' external binaries.
 
-The two SCIP backends run programs hypergumbo does not ship: ``scip-python``
-(an npm package) and ``rust-analyzer`` (a rustup component). hypergumbo does
-not install either for the user — a global npm prefix and a Rust toolchain
+The SCIP backends run programs hypergumbo does not ship: ``scip-python``
+and ``scip-typescript`` (npm packages) and ``rust-analyzer`` (a rustup
+component). hypergumbo does not install any of them for the user — a global npm prefix and a Rust toolchain
 are machine-level choices — so when one is missing, the next best thing is
 the exact commands that install it, in order, ready to paste into a
 terminal, plus a reference page for the reader who wants the background.
@@ -22,12 +22,15 @@ The looking is lookups only (``which``, an environment read, one
 
 Choices the steps make, and why:
 
-* scip-python goes into ``~/.local`` with ``npm install -g --prefix``, which
-  needs no root and puts the binary in ``~/.local/bin`` — the folder pipx
-  already uses for hypergumbo itself, so it is usually on ``PATH`` already.
+* An npm indexer goes into ``~/.local`` with ``npm install -g --prefix``,
+  which needs no root and puts the binary in ``~/.local/bin`` — the folder
+  pipx already uses for hypergumbo itself, so it is usually on ``PATH``
+  already. Both npm indexers are rendered by one function
+  (:func:`_npm_indexer_install_steps`); what differs is the package, its
+  pinned version and the Node.js it needs.
 * Node.js, when absent, comes from nvm at a pinned release: one route that
-  needs no root on Linux and macOS and yields a Node new enough for
-  scip-python (which requires Node 16 or newer).
+  needs no root on Linux and macOS and yields a Node new enough for both
+  (scip-python requires Node 16 or newer, scip-typescript 0.4.0 Node 18).
 * rustup comes from its official installer one-liner, as the Rust book
   gives it.
 
@@ -47,11 +50,17 @@ from .scip_python_install import (
     SCIP_PYTHON_NPM_PACKAGE,
     SCIP_PYTHON_PINNED_VERSION,
 )
+from .scip_typescript_install import (
+    SCIP_TYPESCRIPT_BINARY,
+    SCIP_TYPESCRIPT_NPM_PACKAGE,
+    SCIP_TYPESCRIPT_PINNED_VERSION,
+)
 
 #: The nvm release the Node.js steps pin (its README's install one-liner).
 NVM_VERSION = "v0.41.0"
 
 SCIP_PYTHON_REFERENCE = "https://github.com/sourcegraph/scip-python#readme"
+SCIP_TYPESCRIPT_REFERENCE = "https://github.com/sourcegraph/scip-typescript#readme"
 NVM_REFERENCE = "https://github.com/nvm-sh/nvm#install--update-script"
 RUSTUP_REFERENCE = "https://doc.rust-lang.org/book/ch01-01-installation.html"
 
@@ -81,27 +90,32 @@ def _render(intro: str, commands: list[str], references: list[str], platform: st
     return "\n".join(lines)
 
 
-def scip_python_install_steps(
+def _npm_indexer_install_steps(
+    binary: str,
+    npm_package: str,
+    version: str,
+    reference: str,
+    min_node: int,
     *,
-    which: Optional[Which] = None,
-    environ: Optional[Mapping[str, str]] = None,
-    home: Optional[Path] = None,
-    platform: Optional[str] = None,
+    which: Optional[Which],
+    environ: Optional[Mapping[str, str]],
+    home: Optional[Path],
+    platform: Optional[str],
 ) -> str:
-    """The steps that get a working ``scip-python`` onto ``PATH`` on this machine."""
+    """The steps that get a working npm-installed indexer onto ``PATH``."""
     resolve = which if which is not None else shutil.which
     env = environ if environ is not None else os.environ
     home_dir = home if home is not None else Path.home()
-    found = resolve(SCIP_PYTHON_BINARY)
-    package = f"{SCIP_PYTHON_NPM_PACKAGE}@{SCIP_PYTHON_PINNED_VERSION}"
+    found = resolve(binary)
+    package = f"{npm_package}@{version}"
 
     if found is None:
-        intro = f"scip-python {SCIP_PYTHON_PINNED_VERSION} is not installed, or not on PATH."
+        intro = f"{binary} {version} is not installed, or not on PATH."
     else:
-        intro = (f"{found} was found, but `scip-python --version` failed. It runs on "
-                 "Node.js 16 or newer; reinstalling it fixes a broken install.")
+        intro = (f"{found} was found, but `{binary} --version` failed. It runs on "
+                 f"Node.js {min_node} or newer; reinstalling it fixes a broken install.")
     commands: list[str] = []
-    references = [SCIP_PYTHON_REFERENCE]
+    references = [reference]
     if resolve("npm") is None:
         nvm_dir = "$XDG_CONFIG_HOME/nvm" if env.get("XDG_CONFIG_HOME") else "$HOME/.nvm"
         commands += [
@@ -112,7 +126,7 @@ def scip_python_install_steps(
         ]
         references.append(NVM_REFERENCE)
     commands += [
-        "# scip-python, into ~/.local/bin (no root needed):",
+        f"# {binary}, into ~/.local/bin (no root needed):",
         f'npm install -g --prefix "$HOME/.local" {package}',
     ]
     if not _on_path(home_dir / ".local" / "bin", env):
@@ -122,10 +136,40 @@ def scip_python_install_steps(
             f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {_profile(env)}",
         ]
     commands += [
-        f"# check: this prints {SCIP_PYTHON_PINNED_VERSION}",
-        "scip-python --version",
+        f"# check: this prints {version}",
+        f"{binary} --version",
     ]
     return _render(intro, commands, references, platform if platform is not None else sys.platform)
+
+
+def scip_python_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-python`` onto ``PATH`` on this machine."""
+    return _npm_indexer_install_steps(
+        SCIP_PYTHON_BINARY, SCIP_PYTHON_NPM_PACKAGE, SCIP_PYTHON_PINNED_VERSION,
+        SCIP_PYTHON_REFERENCE, 16,
+        which=which, environ=environ, home=home, platform=platform,
+    )
+
+
+def scip_typescript_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-typescript`` onto ``PATH`` on this machine."""
+    return _npm_indexer_install_steps(
+        SCIP_TYPESCRIPT_BINARY, SCIP_TYPESCRIPT_NPM_PACKAGE, SCIP_TYPESCRIPT_PINNED_VERSION,
+        SCIP_TYPESCRIPT_REFERENCE, 18,
+        which=which, environ=environ, home=home, platform=platform,
+    )
 
 
 def rust_analyzer_install_steps(

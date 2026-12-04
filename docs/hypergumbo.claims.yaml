@@ -141,7 +141,8 @@ claims:
           directory, so it reads no .gitleaks.toml or .gitleaksignore from
           the analysed repository. Runs only when the optional binary is
           installed.
-        - rust-analyzer --version and scip-python --version, capability
+        - rust-analyzer --version, scip-python --version and
+          scip-typescript --version, capability
           probes that read nothing. NOT indexing requests: rust-analyzer
           executes a project's build.rs and proc macros when it indexes,
           and a default run never asks it to.
@@ -161,6 +162,14 @@ claims:
           HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the
           user's config.toml or the analysed repository's own
           .hypergumbo.toml, so a repository can turn it on for itself.
+        - scip-typescript index. Static inference by the TypeScript
+          compiler; runs none of the project's code and launches no
+          program. Its --yarn-workspaces and --pnpm-workspaces flags
+          (which run yarn and pnpm in the project) and --infer-tsconfig
+          (which writes into the project) are never passed. Enabled by
+          --backend scip-typescript, by HYPERGUMBO_SCIP_TYPESCRIPT, or by
+          [backends] scip_typescript in the user's config.toml or the
+          analysed repository's own .hypergumbo.toml.
 
       Anything else — curl, pip, rustup, or an unwrapped subprocess call —
       is prohibited. The previous wording of this claim ("Runtime CLI
