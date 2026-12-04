@@ -1,0 +1,21 @@
+- op: create  # 74c2
+  at: '2026-12-04T21:35:42Z'  # 74c2
+  by: agent  # 74c2
+  actor: jgstern_agent  # 74c2
+  clock: 1  # 74c2
+  nonce: 74c2  # 74c2
+  data:  # 74c2
+    kind: work_item  # 74c2
+    title: "prepr has no way to start at a later step or to run one package's steps: after a late stop the choice is a 98-minute rerun or hand-copied step commands, seen on PR #2560"  # 74c2
+    status: todo_hard  # 74c2
+    priority: 2  # 74c2
+    parent:  # 74c2
+    tags:  # 74c2
+    - smart_test  # 74c2
+    - developer_experience  # 74c2
+    isbefore: []  # 74c2
+    duplicate_of: []  # 74c2
+    not_duplicate_of: []  # 74c2
+    pr_ref:  # 74c2
+    description: "WHAT. scripts/prepr runs its steps from the first one every time. It has no way to start at a later step, and none to run the package-scoped steps for one package. When a step late in the run stops on a defect whose fix cannot affect the earlier steps, the choices are a whole run again or copying prepr's step commands into a scratch script.\n\nMEASURED (2026-12-04, the scip-typescript backend branch, PR #2560; logs in ~/hg_wt_scratch/prepr_figag3, prepr_figag4, prepr_figag4b, prepr_figag5, prepr_figag5b). Step times on that branch: self-selected smart-test run 32 min (48,367 tests); check-claims-coverage 2 min; check-self-claims 16 min; check-package-coverage --serial 12.5 min; tests/ + packages/hypergumbo/tests 5.5 min; each package alone under CI's conditions 28.5 min; about 98 min in all. Three test defects surfaced one per run: in the per-package coverage step (run 3), and in the core package under CI's conditions (run 4b); run 4 stopped at the pass cache's coverage gate. After the fix to one package's conftest, the steps that fix can affect took 21 min (manifest and commit, check-package-coverage --serial core 8 min, core under CI's conditions 12 min) against 98 for the whole run. They were run from copies of prepr's commands (prepr_figag4b/rest.sh, prepr_figag5b/core_only.sh): prepr's logic duplicated by hand, and no single verdict line for the pull request.\n\nASK.\n(a) Start at step N (a flag or PREPR_FROM=N). The verdict names, for each step this invocation did not run, that it was not run here; it never prints a plain DONE for a partial run.\n(b) Restrict the package-scoped steps (per-package coverage; each package alone under CI's conditions) to one named package. scripts/check-package-coverage already takes a package argument.\n(c) `scripts/prepr --help` says what to run again after which kind of fix: a test file -> that file and its package's steps; a conftest -> every test under it, in every shape the package's tests are run in; a source file -> everything.\n\nDESIGN POINT (not decided). A skipped step's earlier pass was on another commit. Either the tool records per step the commit and the tree state it passed on and refuses to skip a step whose inputs changed since, or the skip is the caller's claim and the verdict line says so. The first is the cure for the class; the second is what was done by hand here.\n\nNOT CHECKED: whether the manifest step's output can change the selection of an earlier step that is being skipped (it was regenerated and committed in each partial run here).\n\nCLOSE WHEN: after a late STOP and a fix to one test file or one package's conftest, one prepr invocation runs only the steps the fix can affect, ends prepr.txt with one verdict that names what it did not run, and a test pins both options; --help carries (c)."  # 74c2
+    fields: {}  # 74c2
