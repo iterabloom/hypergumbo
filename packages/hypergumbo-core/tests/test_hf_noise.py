@@ -13,8 +13,10 @@ and are exercised by integration runs, not unit tests.
 """
 from __future__ import annotations
 
-import importlib
+import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -99,13 +101,27 @@ def test_sketch_embeddings_invokes_suppress_at_import() -> None:
     sentence_transformers is imported anywhere downstream, so the
     sketch_embeddings module is responsible for calling suppress_hf_noise
     at its own module-init time.
-    """
-    # Force re-import to make sure module init runs in this test process.
-    # importlib.reload preserves the existing module identity.
-    import hypergumbo_core.sketch_embeddings as se
-    importlib.reload(se)
 
+    IN A PROCESS OF ITS OWN, started without the variables. A reload in this
+    process would run the module's init again, and it would also make every
+    class the module defines a new object: a test in the same worker that
+    holds ``EmbeddingsUnavailable`` from its own import then raises a class
+    the reloaded module's ``except`` no longer catches (two tests of
+    test_embeddings_offline_degradation.py failed that way, depending on
+    which worker ran what first).
+    """
+    names = [name for name, _ in _hf_noise._HF_NOISE_DEFAULTS]
+    env = {k: v for k, v in os.environ.items() if k not in names}
+    done = subprocess.run(
+        [sys.executable, "-c",
+         "import json, os, sys\n"
+         "import hypergumbo_core.sketch_embeddings\n"
+         "print(json.dumps({n: os.environ.get(n) for n in sys.argv[1:]}))",
+         *names],
+        env=env, capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr
+    applied = json.loads(done.stdout.strip().splitlines()[-1])
     for name, value in _hf_noise._HF_NOISE_DEFAULTS:
-        assert os.environ.get(name) == value, (
+        assert applied[name] == value, (
             f"sketch_embeddings import did not apply HF noise default for {name}"
         )
