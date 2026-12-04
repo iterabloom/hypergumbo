@@ -283,7 +283,8 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.c_family import (
     c_family_array_declarator, c_family_declarator, c_family_declares_local,
-    c_family_file_scope_variables, c_family_is_static, c_family_is_value_operand,
+    c_family_file_scope_variables, c_family_has_c_linkage, c_family_is_static,
+    c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
     c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
     c_family_scope_chain, c_family_with_guards,
@@ -1979,6 +1980,10 @@ def _extract_file_symbols(
                     origin_run_id=run.execution_id,
                     signature=signature,
                     meta=fn_meta,
+                    # A function defined ``extern "C"`` is callable from
+                    # outside the program: public API. Any other definition
+                    # says nothing about who may call it (unobserved).
+                    is_exported=True if c_family_has_c_linkage(node, source) else None,
                     # WI-digaj: an inline in-class definition carries its own
                     # virtual / override / final / static keywords.
                     modifiers=_cpp_inline_member_modifiers(node, source),

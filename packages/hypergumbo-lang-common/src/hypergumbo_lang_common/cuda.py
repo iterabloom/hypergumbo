@@ -111,7 +111,8 @@ from hypergumbo_core.analyze.base import (
     distinguish_same_line_ids,
 )
 from hypergumbo_core.analyze.c_family import (
-    c_family_declarator, c_family_function_qualifiers, c_family_is_macro_argument_list,
+    c_family_declarator, c_family_function_qualifiers, c_family_has_c_linkage,
+    c_family_is_macro_argument_list,
     c_family_parameter_list, c_family_parameters, c_family_scope_chain,
 )
 from hypergumbo_core.analyze.edge_source import anchor_in_definitions, mark_stand_in
@@ -366,6 +367,9 @@ def _extract_cuda_symbols(
                     origin=PASS_ID,
                     signature=signature,
                     meta=meta or None,
+                    # ``extern "C"``: callable from outside the program, so
+                    # public API; any other definition is left unobserved.
+                    is_exported=True if c_family_has_c_linkage(node, source) else None,
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "cuda"),
                     line_span=end_line - start_line + 1,
                 )
