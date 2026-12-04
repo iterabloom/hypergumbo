@@ -247,6 +247,9 @@ def _gate(tmp_path: Path, *, run_data: str, merge_rc: int = 0, gate_rc: int = 0)
     calls = _stub(tmp_path, rc=merge_rc)
     script = "\n".join([
         "set -uo pipefail",
+        # Unset, not left alone: the run this test is part of may itself have
+        # been given its coverage data file through the environment.
+        "unset COVERAGE_FILE",
         f'REPO_ROOT="{tmp_path}"', f'TOOLS_ROOT="{tmp_path}"',
         f'PYTEST_LOG="{tmp_path}/pytest.log"',
         'scoped_coverage_gate() { echo "DATA=${COVERAGE_FILE:-unset}"; '
