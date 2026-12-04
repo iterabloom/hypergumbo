@@ -1,0 +1,11 @@
+Original commit body from 34fbd6f288e7ea30d39fbf197d58595edb32b675:
+
+Three changes to the governance text, one commit each. Every one was asked for or ruled by the owner on 2026-12-04, who also approved governance changes of this kind going through auto-pr.
+
+1. WHAT A TRACKER WRITE CAN SET OFF (AGENTS.md, tracker section). The sync runs inside the mutating command that crosses 80 pending lines, so that command can take minutes; it never switches branches and a read never starts it. TRACKER_AUTO_SYNC_THRESHOLD=0 or --no-auto-sync keeps one command from starting it. An ambiguous ID prefix is an error that writes nothing; text holding code goes in through a file. Each statement was read off hypergumbo_tracker/cli.py and sync.py.
+
+2. HOW A DEFECT ITEM IS FILED, AND WHAT A CLOSURE COVERS (structural-fix protocol, trackerize playbook, closure-evidence playbook, AGENTS.md, the two hook summaries). The owner's rulings on closing items lived as one-liners in session notes and pulled against each other when read cold. They are now one procedure: a defect is filed as one item per mechanism with its swept extent and a CLOSE WHEN line; the fix is keyed on the mechanism and covers the listed extent; a partly fixed item is re-scoped; a general claim the closure does not establish moves to a residual item, with the closed item retitled and an invariant's statement narrowed; a failing re-run of the item's own repro reopens it directly. What stays the owner's is listed. Forward-only: no existing item is changed. The design, its sources in the tracker and the owner's rulings are in the lab notebook (closure_scope_rules_design.md). One correction to that design was made here: an invariant has no `scope` field, so the extent goes in the description.
+
+3. RELATED SMALL CHANGES SHARE ONE PR (AGENTS.md). The line that said every feature gets its own PR now says what the owner ruled: several small related changes share one PR, one commit each, tested together; split when changes are unrelated, when one would hold another back, or when the whole is more than one CI run and one reading can check.
+
+GOVERNANCE: AGENTS.md, .agent/hooks/_shared/on_transcript_change.py and the playbooks under .agent/ are governance files.
