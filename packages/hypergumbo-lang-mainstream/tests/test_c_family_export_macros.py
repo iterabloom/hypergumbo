@@ -237,8 +237,16 @@ class TestTheAnalyzers:
             "inc/api.h": API_H,
             "src/lib.cpp": LIB_C + "namespace n { int lib_handle(int x) { return x; } }\n"
                                    "struct T { int lib_open(int x) { return x; } };\n",
+            # An exported name defined in an unnamed namespace is another,
+            # internal, function.
+            "src/own.cpp": '#include "api.h"\nnamespace { int lib_open_old(int x) { return x; } }\n',
         })
-        found = {s.name: s for s in analyze_cpp(repo).symbols if s.kind in ("function", "method")}
+        symbols = analyze_cpp(repo).symbols
+        in_unnamed = [s for s in symbols if s.path.endswith("own.cpp") and s.kind == "function"]
+        assert len(in_unnamed) == 1
+        assert in_unnamed[0].is_exported is None
+        found = {s.name: s for s in symbols
+                 if s.kind in ("function", "method") and s.path.endswith("lib.cpp")}
         for name in ("lib_open", "lib_open_old", "lib_handle", "direct_attribute",
                      "prefixed_definition"):
             assert found[name].is_exported is True, name
