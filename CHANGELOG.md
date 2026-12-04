@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.26.0**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.26.1**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -39,6 +39,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.25.0: a Java method's `return_type` is the type as the source writes it (`Response<User>`, `java.util.List<String>`, `int`), where it was a short name (`Response`) or absent. Additions: `receiver_origin` on an unresolved call, and `return_type` on Kotlin functions.
   - 0.25.1 (additions): `arguments` and `type_argument_count` on an unresolved call; `type_arity` on C# methods; a Java enum's `base_classes`.
   - 0.26.0: `overload_candidates` is gone, and no C++ call edge is marked `resolution_quality: ambiguous`. A C++ call that several definitions of its own file can take is an unresolved edge that lists them in `candidates`, as a tied call is in Java, Kotlin and C#.
+  - 0.26.1 (additions): `call_construct_values` and `receiver_values`. `call_construct` and `receiver` are per call site: on an edge whose call sites differ (a bare `get()` folded with `s.get()`) the singular key is absent and the list holds what each site said. Before, such an edge carried the first site's value.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -199,6 +200,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Edges and resolution
 
+- **An edge that stands for a bare call and a call on a receiver no longer states one of them for both**: the io-boundary and taint gates ask each call site, so a bare call folded behind a method call is matched again; the claim checker counts an untyped receiver at any site; linkers leave such an edge unbound.
 - **Two backends on one call line are one call site**: on an edge both backends hold, a per-call-site fact only one of them states keeps its single value instead of becoming `[null, value]`, and a one-line `call_lines` is no longer written. A call written over several lines can still get a line from each backend and stay two sites.
 - **A node's `concepts` come in one order from run to run**: the pattern files of the detected frameworks were visited in hash-seed order (nest: 23 nodes differed between two surveys).
 - **An unresolved call that stands for several call sites no longer states one site's receiver**: one caller calling one name several times is one edge, and its receiver type, named owner, enclosing class, inherited field, "written on the parent" mark and argument count were the first site's. Where the sites differ, each of those keys is now a `<key>_values` list of what the sites said (`null` for a site that said nothing) and the singular key is absent; sites that agree keep it. On jedis 3,958 of 21,949 such edges differed, on okhttp 489 of 7,773. No call binds differently. The inherited-owner stamp behind I/O-boundary matching now covers every typed site of such an edge, not the first one's type alone.

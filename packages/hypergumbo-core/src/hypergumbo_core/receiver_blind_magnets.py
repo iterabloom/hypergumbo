@@ -273,8 +273,12 @@ def _receiver_was_identified(edge: Any, meta: "dict[str, Any]") -> bool:
     rq = meta.get("resolution_quality")
     if rq is not None and rq != "ambiguous":
         return True
-    receiver = meta.get("receiver")
-    return isinstance(receiver, str) and RECEIVER_IDENTIFIES_TARGET.get(receiver, False)
+    # Per call site, like the mark: any site whose receiver identifies the target.
+    classes = meta.get("receiver_values")
+    if not isinstance(classes, list):
+        classes = [meta.get("receiver")]
+    return any(isinstance(receiver, str) and RECEIVER_IDENTIFIES_TARGET.get(receiver, False)
+               for receiver in classes)
 
 
 def _is_route_dispatch(meta: "dict[str, Any]") -> bool:

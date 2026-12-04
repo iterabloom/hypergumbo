@@ -234,6 +234,7 @@ from .io_primitive_kinds import (
     KIND_METHOD,
     read_not_called,
 )
+from .call_constructs import first_site_match
 from .io_boundary import (
     suppresses_resource_naming_finding,
     _UNRESOLVED_MODULE_PLACEHOLDERS_IO,
@@ -1293,6 +1294,29 @@ def _target_kind_admits(entry: object, needed: Optional[str]) -> bool:
     if needed is None:
         return bool(getattr(entry, "abstention_fallback", False))
     return bool(required == needed)
+
+
+def _row_of(
+    index: Any, edge: Mapping[str, Any], ambiguous_names: Any, language: str,
+) -> Any:
+    """The row of ``index`` that ``edge`` matches at one of its call sites.
+
+    The construct is asked PER CALL SITE (``call_constructs.first_site_match``):
+    an edge that stands for a bare call and a call on a receiver matches when
+    either does. The io stamps go in as every site's values.
+    ``io_target_kinds`` is the WRITE-side stamp (INV-totar): without it a
+    target-kind-gated sink (go io.WriteString / fmt.Fprint*, c write, haskell
+    hPut*) would always match its abstention fallback while io-boundaries
+    selects the row by the stamp: one call site, two zones.
+    """
+    meta = edge.get("meta")
+    return first_site_match(meta, lambda construct: _match_propagation_entry(
+        index, edge["dst"], ambiguous_names,
+        call_construct=construct, is_resolved=edge.get("is_resolved", True),
+        language=language, io_modes=call_site_modes(meta),
+        io_target_kinds=call_site_target_kinds(meta),
+        edge_meta=meta, dst_ref=edge.get("dst_ref"),
+    ))
 
 
 def _match_propagation_entry(
@@ -3892,29 +3916,14 @@ def find_source_callers(
     for edge in edges:
         if not _is_taint_call_edge(edge) or not _source_call_can_mint_taint(edge):
             continue
-        call_construct = edge.get("meta", {}).get("call_construct")
-        is_resolved = edge.get("is_resolved", True)
-        io_modes = call_site_modes(edge.get("meta"))
-        io_target_kinds = call_site_target_kinds(edge.get("meta"))
-        matched = _match_propagation_entry(
-            by_callee, edge["dst"], ambiguous_names,
-            call_construct=call_construct, is_resolved=is_resolved,
-            language=language, io_modes=io_modes, io_target_kinds=io_target_kinds,
-            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
-        )
+        matched = _row_of(by_callee, edge, ambiguous_names, language)
         if not matched:
             continue
         if _taints_a_value(matched):
             callers.append((edge["src"], edge["dst"], matched))
         key = (matched.module, matched.name, matched.kind)
         for index in sibling_indexes.get(key, ()):
-            sibling = _match_propagation_entry(
-                index, edge["dst"], ambiguous_names,
-                call_construct=call_construct, is_resolved=is_resolved,
-                language=language, io_modes=io_modes,
-                io_target_kinds=io_target_kinds,
-                edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
-            )
+            sibling = _row_of(index, edge, ambiguous_names, language)
             if (sibling and sibling.taint_label != matched.taint_label
                     and _taints_a_value(sibling)):
                 callers.append((edge["src"], edge["dst"], sibling))
@@ -4970,19 +4979,7 @@ def propagate_taint_structural(
     for edge in edges:
         if not _is_taint_call_edge(edge):
             continue
-        matched = _match_propagation_entry(
-            sink_by_callee, edge["dst"], ambiguous_names,
-            call_construct=edge.get("meta", {}).get("call_construct"),
-            is_resolved=edge.get("is_resolved", True),
-            language=language,
-            io_modes=call_site_modes(edge.get("meta")),
-            # INV-totar: the WRITE-side stamp. Without it a target-kind-gated
-            # sink (go io.WriteString / fmt.Fprint*, c write, haskell hPut*)
-            # would always match its abstention fallback while io-boundaries
-            # selects the row by the stamp: one call site, two zones.
-            io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
-        )
+        matched = _row_of(sink_by_callee, edge, ambiguous_names, language)
         if matched and _sink_call_can_carry_taint(edge):
             site = (edge["dst"], matched)
             if site not in sink_callers[edge["src"]]:
@@ -6617,19 +6614,7 @@ def propagate_taint_ddg(
     for edge in call_edges:
         if not _is_taint_call_edge(edge):
             continue
-        matched = _match_propagation_entry(
-            sink_by_callee, edge["dst"], ambiguous_names,
-            call_construct=edge.get("meta", {}).get("call_construct"),
-            is_resolved=edge.get("is_resolved", True),
-            language=language,
-            io_modes=call_site_modes(edge.get("meta")),
-            # INV-totar: the WRITE-side stamp. Without it a target-kind-gated
-            # sink (go io.WriteString / fmt.Fprint*, c write, haskell hPut*)
-            # would always match its abstention fallback while io-boundaries
-            # selects the row by the stamp: one call site, two zones.
-            io_target_kinds=call_site_target_kinds(edge.get("meta")),
-            edge_meta=edge.get("meta"), dst_ref=edge.get("dst_ref"),
-        )
+        matched = _row_of(sink_by_callee, edge, ambiguous_names, language)
         if matched:
             # ``sink_site``, not ``site``: the call-line loop above binds
             # ``site`` to an ``int`` in this same function, so reusing the

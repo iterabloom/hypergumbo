@@ -367,8 +367,12 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "construct that dart/csharp emit ``instantiates`` for "
                 "(INV-kahig), so 'constructor' is the only cross-language "
                 "invariant for object creation and is NOT redundant with "
-                "``edge_type``.",
-                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES),
+                "``edge_type``. PER CALL SITE: a bare ``get()`` and "
+                "``s.get()`` in one caller fold into one edge, and no one "
+                "construct is true of both; readers ask every site "
+                "(``call_constructs.site_constructs``).",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
     MetaKeySpec("callee_name", AXIS_EDGE_META,
                 "The callee's name at FULL FIDELITY, as the producer saw it "
                 "at the call site -- the lossless home ADR-0036 Ruling 1 "
@@ -521,7 +525,9 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "receiver_class + receiver_shape) when a consumer needs the "
                 "CLASS of a field_chain receiver, which one value cannot "
                 "carry (WI-daruz). Disambiguates ``ast_call`` + "
-                "``call_construct=method`` edges."),
+                "``call_construct=method`` edges. PER CALL SITE, for the "
+                "reason ``call_construct`` is.",
+                per_call_site=True),
     # ``resolved_by`` itself is a FIELD of ``Edge`` (ADR-0064, open question 2;
     # a key named like a field of its own dataclass is refused by
     # ``test_no_meta_key_collides_with_typed_field``). Its companion stays a
