@@ -160,6 +160,36 @@ class TestTheFold:
         assert edges[0].attribution["dst_ref"] == ["python"]
 
 
+class TestTheFoldIsOneCallSite:
+    """The partial and the complete edge are one call seen by two producers: a
+    per-call-site key only one of them states is that call's value."""
+
+    @pytest.mark.parametrize("stating", ["python", "scip"])
+    def test_a_key_one_producer_states_stays_singular(self, stating: str) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python")
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        (stub if stating == "python" else typed).meta["io_mode"] = "w"
+        _, edges = _merge([stub, typed])
+        [survivor] = edges
+        assert survivor.meta.get("io_mode") == "w" and "io_mode_values" not in survivor.meta
+        assert "call_lines" not in survivor.meta, "one site"
+
+    def test_an_account_that_adds_nothing_leaves_the_meta_as_it_was(self) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python", callee=None)
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        assert stub.meta is None
+        _, edges = _merge([stub, typed])
+        [survivor] = edges
+        assert survivor is stub and survivor.meta is None
+
+    def test_two_values_for_one_call_are_both_kept(self) -> None:
+        stub = _edge(STUB, run=RUN_PY, origin="python")
+        typed = _edge(TYPED, run=RUN_SCIP, origin="scip", ref=TYPED_REF)
+        stub.meta["io_mode"], typed.meta["io_mode"] = "r", "w"
+        _, edges = _merge([stub, typed])
+        assert edges[0].meta["io_mode_values"] == ["r", "w"] and "io_mode" not in edges[0].meta
+
+
 class TestWhatDoesNotFold:
     def test_two_partial_keys_never_match_each_other(self) -> None:
         """§15.1: neither states a module, so there is nothing to agree on and

@@ -1709,6 +1709,55 @@ def _absorb_call_site(kept: Edge, absorbed: Edge) -> None:
     kept.meta = meta
 
 
+def _absorb_same_site_key(
+    meta: dict[str, Any], absorbed_meta: Mapping[str, Any], key: str,
+) -> None:
+    """Fold a second account of ONE call site's value for *key* into ``meta``.
+
+    The second account is another producer's edge for the same call line, not
+    another site. An account that does not state the key did not observe it
+    and contributes no entry (ADR-0057 section 1): the other account's value
+    is the site's. Where both state it, :func:`_absorb_per_call_site_key`
+    decides: one value when they agree, both in ``<key>_values`` when they
+    differ.
+    """
+    stated = {k: absorbed_meta[k] for k in (key, f"{key}_values") if k in absorbed_meta}
+    if not stated:
+        return
+    if key in meta or f"{key}_values" in meta:
+        _absorb_per_call_site_key(meta, dict(absorbed_meta), key)
+        return
+    meta.update(stated)
+
+
+def _absorb_same_site(kept: Edge, absorbed: Edge) -> None:
+    """Fold *absorbed*, another producer's account of *kept*'s OWN call site,
+    into *kept*.
+
+    :func:`_absorb_call_site` unions two SITES, and there a site that omits a
+    per-site key disagrees with one that states it. Two producers' edges on
+    one call line are one site described twice, and a producer that states
+    less has not contradicted the one that states more: read as two sites,
+    every key only one producer computes lost its singular value on every
+    edge both producers hold. The caller decides that the two edges are one
+    site (:func:`hypergumbo_core.analyze.merge_producers._absorb_members`);
+    no line is added, because there is no second site.
+    """
+    meta = dict(kept.meta or {})
+    absorbed_meta = absorbed.meta or {}
+    for key in sorted(per_call_site_keys()):
+        _absorb_same_site_key(meta, absorbed_meta, key)
+    mark = _mark_view(kept.resolved_by, meta)
+    _absorb_same_site_key(
+        mark, _mark_view(absorbed.resolved_by, dict(absorbed_meta)), RESOLVED_BY_KEY,
+    )
+    kept.resolved_by = mark.get(RESOLVED_BY_KEY)
+    if RESOLVED_BY_VALUES_KEY in mark:
+        meta[RESOLVED_BY_VALUES_KEY] = mark[RESOLVED_BY_VALUES_KEY]
+    if meta != (kept.meta or {}):
+        kept.meta = meta
+
+
 def _mark_view(resolved_by: Optional[str], meta: Dict[str, Any]) -> dict[str, Any]:
     """An edge's mark and its companion, as the two keys the per-site rule reads."""
     view: dict[str, Any] = {}
