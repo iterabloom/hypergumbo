@@ -13,6 +13,8 @@ from hypergumbo_core.pass_cache import (
     carried,
     delta,
     from_json,
+    gate_refusal,
+    import_time_lines,
     is_inert,
     judge,
     keep,
@@ -189,6 +191,14 @@ class TestRefusal:
             assert refusal(row, environment="e1", root="/r") == (
                 "it does not say which tests reported")
 
+    def test_an_interrupted_run_vouches_for_nothing(self) -> None:
+        """Interrupted from outside, a session ends without its workers
+        reporting what they deselected. A stop the session made itself is
+        orderly and names its own reason (the test above)."""
+        cut = {**_ROW, "outcome": {**_ROW["outcome"], "complete": False,
+                                   "stopped": "interrupted"}}
+        assert refusal(cut, environment="e1", root="/r") == "its run was interrupted"
+
     def test_a_run_that_lost_a_worker_lost_its_coverage(self) -> None:
         crashed = {**_ROW, "outcome": {**_ROW["outcome"], "crashed_workers": 1}}
         assert refusal(crashed, environment="e1", root="/r") == "a worker died during its run"
@@ -253,7 +263,18 @@ class TestKeep:
         assert kept.at_import == {"src/hub.py": {1, 2, 3}, "src/leaf.py": {1}}
 
     def test_a_file_the_gate_does_not_read_is_not_kept(self) -> None:
-        assert "src/other.py" not in keep(_ROWS, _GATED).by_test
+        kept = keep(_ROWS, _GATED)
+        assert "src/other.py" not in kept.by_test and "src/other.py" not in kept.measured
+
+    def test_the_record_says_what_it_was_kept_for_and_what_the_run_measured(self) -> None:
+        """A gated file no row names was not measured: a whole run's report
+        leaves it out. One named only under a shared context was."""
+        rows = [*_ROWS, ("src/only_shared.py", "|shared|cache|src/only_shared.py::f", [3])]
+        gated = {*_GATED, "src/only_shared.py", "src/never_imported.py"}
+        kept = keep(rows, gated)
+        assert kept.gated == gated
+        assert kept.measured == {"src/hub.py", "src/leaf.py", "src/only_shared.py"}
+        assert "src/only_shared.py" not in kept.by_test
 
     def test_a_shared_context_is_no_test_file(self) -> None:
         kept = keep(_ROWS, _GATED)
@@ -261,23 +282,95 @@ class TestKeep:
         assert 30 not in kept.at_import["src/hub.py"]
 
 
+#: Lines 1 to 3 of hub.py and line 1 of leaf.py are top-level statements.
+_TOP = {"src/hub.py": {1, 2, 3}, "src/leaf.py": {1}}
+
+
 class TestCarried:
     def test_a_skipped_file_brings_its_lines_and_the_modules_import_lines(self) -> None:
         kept = keep(_ROWS, _GATED)
-        assert carried(kept, {"t/test_a.py"}) == {"src/hub.py": {1, 2, 3, 10, 11, 12}}
+        assert carried(kept, {"t/test_a.py"}, _TOP) == {"src/hub.py": {1, 2, 3, 10, 11, 12}}
 
     def test_import_lines_come_only_with_a_skipped_file_that_ran_the_module(self) -> None:
         """Nothing skipped ran ``leaf.py``: whether a whole run imports it now
         depends on the files that do run, so its import lines are theirs to
         show."""
         kept = keep(_ROWS, _GATED)
-        assert "src/leaf.py" not in carried(kept, {"t/test_a.py"})
-        assert carried(kept, {"t/test_b.py"}) == {
+        assert "src/leaf.py" not in carried(kept, {"t/test_a.py"}, _TOP)
+        assert carried(kept, {"t/test_b.py"}, _TOP) == {
             "src/hub.py": {1, 2, 3, 20}, "src/leaf.py": {1, 5}}
 
+    def test_a_body_run_at_collection_is_not_an_import_line(self) -> None:
+        """Another test file called ``build()`` while it was being collected:
+        lines 5 and 6 ran under no test. If that file is edited and stops
+        calling it, a whole run no longer runs them, so they are never lent;
+        the top-level lines are."""
+        rows = [("src/m.py", "", [1, 4, 5, 6]), ("src/m.py", "t/test_t.py::test_g|run", [2])]
+        kept = keep(rows, {"src/m.py"})
+        assert carried(kept, {"t/test_t.py"}, {"src/m.py": {1, 2, 4}}) == {"src/m.py": {1, 2, 4}}
+
+    def test_with_no_reading_of_the_source_no_import_line_is_lent(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert carried(kept, {"t/test_a.py"}, {}) == {"src/hub.py": {10, 11, 12}}
+
     def test_nothing_skipped_carries_nothing(self) -> None:
-        assert carried(keep(_ROWS, _GATED), set()) == {}
-        assert carried(keep(_ROWS, _GATED), {"t/test_unknown.py"}) == {}
+        assert carried(keep(_ROWS, _GATED), set(), _TOP) == {}
+        assert carried(keep(_ROWS, _GATED), {"t/test_unknown.py"}, _TOP) == {}
+
+
+class TestImportTimeLines:
+    _SOURCE = """import os
+X = 1
+
+@decorate
+def f(a,
+      b=compute()):
+    \"\"\"doc\"\"\"
+    return a
+
+class K:
+    Y = 2
+    def m(self):
+        def inner():
+            return 3
+        return inner
+async def one(): return 1
+Z = lambda: (
+    4
+)
+if X:
+    W = f(1, 2)
+"""
+
+    def test_everything_but_the_bodies_of_functions(self) -> None:
+        lines = import_time_lines(self._SOURCE)
+        assert {1, 2, 4, 5, 6, 10, 11, 12, 16, 17, 19, 20, 21} <= lines
+        assert not lines & {7, 8, 13, 14, 15, 18}, "bodies, a nested def, a lambda's body"
+
+    def test_text_that_does_not_parse_has_none(self) -> None:
+        assert import_time_lines("def broken(:\n") == frozenset()
+        assert import_time_lines("x = 1\x00") == frozenset()
+
+    def test_an_empty_module_has_none(self) -> None:
+        assert import_time_lines("") == frozenset()
+
+
+class TestGateRefusal:
+    def test_a_record_kept_for_every_file_the_gate_reads_is_used(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert gate_refusal(kept, _GATED) is None
+        assert gate_refusal(kept, {"src/hub.py"}) is None, "a narrower gate is covered"
+        assert gate_refusal(kept, set()) is None
+
+    def test_a_file_the_record_knows_nothing_of_would_pass_as_no_data(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert gate_refusal(kept, {*_GATED, "src/b_new.py", "src/a_new.py"}) == (
+            "it kept no coverage for src/a_new.py, which the gate reads now")
+
+    def test_a_kept_part_that_does_not_say_what_it_was_kept_for_is_not_used(self) -> None:
+        """One stored before the record said so."""
+        older = from_json({"by_test": {"src/hub.py": {"t.py": [[1, 1]]}}, "at_import": {}})
+        assert gate_refusal(older, {"src/hub.py"}) is not None
 
 
 class TestMerged:
@@ -291,6 +384,9 @@ class TestMerged:
             "src/leaf.py": {"t/test_b.py": {5}},
         }
         assert both.at_import == {"src/hub.py": {1, 2, 3}, "src/leaf.py": {1}}
+        assert both.gated == _GATED
+        assert both.measured == {"src/hub.py", "src/leaf.py"}, (
+            "leaf.py was measured by the skipped file's run: the gate must still see it")
 
     def test_a_file_that_ran_again_is_this_runs_and_not_the_old_records(self) -> None:
         """``test_a.py`` ran lines 11 and 12 before and no longer does."""
@@ -315,11 +411,15 @@ class TestJson:
         assert to_json(kept) == {
             "by_test": {"s.py": {"t.py": [[1, 3], [7, 7], [9, 10]]}},
             "at_import": {"s.py": [[4, 4]]},
+            "gated": [], "measured": [],
         }
+        full = to_json(keep(_ROWS, _GATED))
+        assert full["gated"] == ["src/hub.py", "src/leaf.py"] == full["measured"]
 
     def test_what_is_not_of_that_shape_reads_as_nothing_kept(self) -> None:
         assert from_json({}) == KeptLines()
         assert from_json({"by_test": [], "at_import": {}}) == KeptLines()
+        assert from_json({"by_test": {}, "at_import": {}, "gated": "x", "measured": 3}) == KeptLines()
         odd = from_json({"by_test": {"s.py": {"t.py": "x"}, "u.py": 3},
                          "at_import": {"s.py": [[1, 2], "bad", [3]]}})
         assert odd.by_test == {"s.py": {"t.py": frozenset()}}
