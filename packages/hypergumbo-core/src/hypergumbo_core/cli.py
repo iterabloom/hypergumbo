@@ -60,7 +60,8 @@ this order:
    repo-relative (``_relativize_ir_paths``).
 2. **Producer merge** (ADR-0057 §3, ``merge_producer_records``): when two
    producers analyzed the same declarations (tree-sitter ``rust`` with the
-   SCIP ``rust_analyzer`` arm, or ``python`` with ``scip_python``), their
+   SCIP ``rust_analyzer`` arm, ``python`` with ``scip_python``, or
+   ``javascript`` with ``scip_typescript``), their
    records fold into one symbol per declaration. A producer with no merge
    declaration is refused, not passed through.
 3. **Framework enrichment** (ADR-3aaa): ``refine_frameworks`` checks
@@ -107,7 +108,8 @@ After a survey, ``cmd_run`` evicts stale cache entries
 (``_maybe_evict_cache``, never the entry just written) before reporting the
 cache footprint.
 
-``--backend {tree-sitter,rust-analyzer,scip-python}`` is a global flag.
+``--backend {tree-sitter,rust-analyzer,scip-python,scip-typescript}`` is a
+global flag.
 ``main`` accepts it in any position relative to the subcommand, in both the
 ``--backend X`` and ``--backend=X`` forms, strips it from argv
 (``_strip_backend_flag``, which rejects a missing or unknown value with exit
@@ -3649,7 +3651,9 @@ def cmd_uninstall_gitleaks(args: argparse.Namespace) -> int:
     return 0 if success else 1
 
 
-BACKEND_CHOICES: tuple[str, ...] = ("tree-sitter", "rust-analyzer", "scip-python")
+BACKEND_CHOICES: tuple[str, ...] = (
+    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript",
+)
 """The values ``--backend`` accepts: the root parser's ``choices=`` and the
 pre-scan's validation read this one tuple, so they cannot drift apart."""
 
@@ -3739,26 +3743,72 @@ def _apply_backend_choice(choice: str) -> None:
         os.environ[SCIP_PYTHON_ENV_VAR] = "1"
     elif py_decision is False:
         os.environ[SCIP_PYTHON_ENV_VAR] = "0"
+    # And the scip-typescript backend, the same way.
+    from .backend_selection import SCIP_TYPESCRIPT_ENV_VAR, resolve_scip_typescript_optin
+
+    ts_decision = resolve_scip_typescript_optin(flag_choice=choice, environ={})
+    if ts_decision is True:
+        _ensure_scip_typescript_integration_or_exit()
+        _ensure_scip_typescript_binary_or_exit()
+        os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
+    elif ts_decision is False:
+        os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
+
+
+def _exit_integration_missing(backend: str) -> None:
+    """Exit 2 naming the Python wrapper package ``--backend <backend>`` needs.
+
+    Without this check a missing wrapper package would let the run finish
+    with the backend silently off (the BUG-06 shape).
+    """
+    print(
+        f"hypergumbo: error: --backend {backend} requested but the "
+        f"hypergumbo-lang-{backend} Python integration package is not "
+        "installed.\n"
+        "\n"
+        "Install via:\n"
+        f"  pipx install 'hypergumbo[{backend}]' --force\n"
+        f"(or 'pipx inject hypergumbo hypergumbo-lang-{backend}' to add it "
+        "to an existing install).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def _ensure_scip_typescript_integration_or_exit() -> None:
+    """Exit 2 naming the missing Python wrapper package for scip-typescript."""
+    from .scip_typescript_install import is_scip_typescript_integration_installed
+
+    if not is_scip_typescript_integration_installed():
+        _exit_integration_missing("scip-typescript")
+
+
+def _ensure_scip_typescript_binary_or_exit() -> None:
+    """Exit 2 when the ``scip-typescript`` binary is missing or does not answer ``--version``."""
+    from .install_steps import scip_typescript_install_steps
+    from .scip_typescript_install import is_scip_typescript_available
+
+    if is_scip_typescript_available():
+        return
+    print(
+        "hypergumbo: error: --backend scip-typescript needs the "
+        "'scip-typescript' binary.\n"
+        "\n"
+        f"{scip_typescript_install_steps()}\n"
+        "\n"
+        "(scip-typescript runs the TypeScript compiler and executes nothing "
+        "from the analysed repository.)",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 
 def _ensure_scip_python_integration_or_exit() -> None:
     """Exit 2 naming the missing Python wrapper package (the BUG-06 shape, for scip-python)."""
     from .scip_python_install import is_scip_python_integration_installed
 
-    if is_scip_python_integration_installed():
-        return
-    print(
-        "hypergumbo: error: --backend scip-python requested but the "
-        "hypergumbo-lang-scip-python Python integration package is not "
-        "installed.\n"
-        "\n"
-        "Install via:\n"
-        "  pipx install 'hypergumbo[scip-python]' --force\n"
-        "(or 'pipx inject hypergumbo hypergumbo-lang-scip-python' to add it "
-        "to an existing install).",
-        file=sys.stderr,
-    )
-    sys.exit(2)
+    if not is_scip_python_integration_installed():
+        _exit_integration_missing("scip-python")
 
 
 def _ensure_scip_python_binary_or_exit() -> None:
@@ -10884,9 +10934,14 @@ For help on ALL commands:   hypergumbo --help --all"""
             "install-rust-analyzer'; executes the crate's build.rs). "
             "'scip-python' activates the SCIP-backed Python analyzer (pyright "
             "via scip-python; executes nothing; needs the scip-python npm "
-            "package, and prints its install steps when it is missing). 'tree-sitter' turns every opt-in "
+            "package, and prints its install steps when it is missing). "
+            "'scip-typescript' activates the SCIP-backed TypeScript and "
+            "JavaScript analyzer (the TypeScript compiler via scip-typescript; "
+            "executes nothing; needs the scip-typescript npm package, and "
+            "prints its install steps when it is missing). 'tree-sitter' turns every opt-in "
             "backend off for this run. Default: the environment "
-            "(HYPERGUMBO_RUST_ANALYZER / HYPERGUMBO_SCIP_PYTHON), then the "
+            "(HYPERGUMBO_RUST_ANALYZER / HYPERGUMBO_SCIP_PYTHON / "
+            "HYPERGUMBO_SCIP_TYPESCRIPT), then the "
             "per-repository trust grant or the config tiers."
         ),
     )

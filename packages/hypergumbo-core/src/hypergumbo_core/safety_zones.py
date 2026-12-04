@@ -72,10 +72,11 @@ How to use — the full wrapper inventory, by zone:
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
-  python from ``PATH``) and
+  python from ``PATH``), :func:`backend_index_scip_typescript` (static
+  inference: launches nothing) and
   :func:`backend_index_rust_analyzer`, which EXECUTES the project's
   ``build.rs`` and proc macros. One wrapper each, so a claim can permit one
-  and prohibit the other (INV-tusos).
+  and prohibit another (INV-tusos).
 
 What this pattern does NOT do:
 - It does NOT prevent misuse for the NON-enforced wrappers — a
@@ -639,7 +640,9 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     extraction), ``gitleaks._scan`` (the scan's working directory),
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
-    rust-analyzer run in ``graceful_degrade`` and scip-python's index scratch.
+    rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
+    scip-typescript's (its index, and the scratch project that names the
+    files no ``tsconfig.json`` of the repository includes).
 
     WHY A WRAPPER. Every fs-write primitive on a claimed entry point must
     route through a wrapper, and ``tempfile.TemporaryDirectory`` creates a
@@ -848,6 +851,30 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     env = dict(os.environ if env is None else env)
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     return subprocess.run(argv, env=env, **kwargs)  # noqa: S603  # nosec B603
+
+
+def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run ``scip-typescript index`` over the analysed repository.
+
+    SAFETY ZONE: ``analyser_backend``. Reached only when the scip-typescript
+    backend is enabled -- ``--backend scip-typescript``,
+    ``HYPERGUMBO_SCIP_TYPESCRIPT``, or ``[backends] scip_typescript`` in the
+    user's config.toml OR the analysed repo's own ``.hypergumbo.toml``, so a
+    repository can turn this launch on for itself. Static inference: the
+    TypeScript compiler reads the project's ``tsconfig.json`` files and every
+    TypeScript and JavaScript file they or hypergumbo's own scratch project
+    name, and runs none of the project's code, which is why a preference
+    opt-in is ADR-0045-consistent.
+
+    As hypergumbo invokes it, scip-typescript 0.4.0 launches no program and
+    writes one file, its index, into a ``tmp_artifact`` scratch directory.
+    Three of its flags would change that and are never passed:
+    ``--yarn-workspaces`` and ``--pnpm-workspaces`` run ``yarn`` and ``pnpm``
+    in the project, and ``--infer-tsconfig`` writes a ``tsconfig.json`` into
+    the project directory.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
 
 
 def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":

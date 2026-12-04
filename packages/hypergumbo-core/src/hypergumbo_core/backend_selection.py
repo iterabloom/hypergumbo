@@ -5,7 +5,7 @@ WHY THIS MODULE EXISTS. A multi-fidelity backend (ADR-0012) can be selected
 from several places — a CLI flag, an environment variable, a project config
 file and a user config file (ADR-0045 ruling 4 fixes the order:
 **flag > env > project config > user config > built-in default**). The config
-tiers exist for non-executing backends (scip_python, WI-nanom); for
+tiers exist for non-executing backends (scip_python, scip_typescript); for
 rust_analyzer, whose indexing executes code, a per-repository trust store
 fills that role instead. Before this module there was no single place that
 owned that ordering, and the CLI expressed the flag by *writing the
@@ -19,13 +19,15 @@ in its own warning was inert — and for the SCIP backend that warning is a
 variable (then the only durable opt-in hypergumbo offered) and then deliberately
 opted out for one untrusted repo executed its build scripts anyway.
 
-THE TWO BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
-``SCIP_PYTHON_*``; ``--backend tree-sitter`` turns both off) and a bound
-resolver. :func:`resolve_scip_python_optin` consults flag > env >
-``[backends] scip_python`` in the config tiers (:func:`_config_tier`, project
-over user). :func:`resolve_rust_analyzer_optin` consults flag > env > the
-per-repository trust grant (``backend_trust.read_decision``).
-:func:`resolved_backend_set` combines both into the names of the backends
+THE THREE BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
+``SCIP_PYTHON_*``, ``SCIP_TYPESCRIPT_*``; ``--backend tree-sitter`` turns all
+of them off) and a bound resolver. :func:`resolve_scip_python_optin` and
+:func:`resolve_scip_typescript_optin` consult flag > env > ``[backends]
+<name>`` in the config tiers (:func:`_config_tier`, project over user):
+neither indexer executes the analysed code. :func:`resolve_rust_analyzer_optin`
+consults flag > env > the per-repository trust grant
+(``backend_trust.read_decision``).
+:func:`resolved_backend_set` combines them into the names of the backends
 that will actually run (opted in AND installed), the run configuration the
 results-cache key is built from.
 
@@ -87,6 +89,15 @@ SCIP_PYTHON_ON_FLAGS: FrozenSet[str] = frozenset(
 #: ``--backend tree-sitter`` turns EVERY opt-in backend off: one flag, one
 #: meaning. (``ast`` is the Python incumbent's backend name; accepted too.)
 SCIP_PYTHON_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS | frozenset({"ast"})
+
+#: The scip-typescript backend: the TypeScript compiler through
+#: scip-typescript, for TypeScript and JavaScript. It executes nothing either,
+#: so it has the same tiers as scip-python (``[backends] scip_typescript``).
+SCIP_TYPESCRIPT_ENV_VAR = "HYPERGUMBO_SCIP_TYPESCRIPT"
+SCIP_TYPESCRIPT_ON_FLAGS: FrozenSet[str] = frozenset(
+    {"scip-typescript", "scip_typescript"},
+)
+SCIP_TYPESCRIPT_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
 
 #: Environment-variable values meaning "yes, opt in" (case-insensitive,
 #: surrounding whitespace ignored). Matches the set the shipped
@@ -183,31 +194,62 @@ def _config_tier(
     return config.backends.get(backend_name)
 
 
+def _resolve_preference_optin(
+    backend_name: str,
+    env_var: str,
+    on_flag_values: FrozenSet[str],
+    off_flag_values: FrozenSet[str],
+    *,
+    flag_choice: Optional[str],
+    environ: Optional[Mapping[str, str]],
+    repo_root: Optional["Path"],
+) -> Optional[bool]:
+    """:func:`resolve_optin` for a backend whose opt-in is a PREFERENCE.
+
+    Flag > environment > CONFIG tiers > built-in. The config tiers are
+    consulted only with a ``repo_root`` in hand — they are the durable
+    per-project / per-user opt-in a backend is allowed to have when its
+    indexer executes nothing of the analysed repository (ADR-0045 ruling 5),
+    where the Rust backend gets a trust store instead.
+    """
+    import os
+
+    env = os.environ if environ is None else environ
+    config_decision = None if repo_root is None else _config_tier(backend_name, repo_root, environ)
+    return resolve_optin(
+        flag_choice=flag_choice,
+        environ=env,
+        env_var=env_var,
+        on_flag_values=on_flag_values,
+        off_flag_values=off_flag_values,
+        config_decision=config_decision,
+    )
+
+
 def resolve_scip_python_optin(
     *,
     flag_choice: Optional[str] = None,
     environ: Optional[Mapping[str, str]] = None,
     repo_root: Optional["Path"] = None,
 ) -> Optional[bool]:
-    """:func:`resolve_optin` bound to the scip-python backend's vocabulary.
+    """The scip-python backend's opt-in (pyright executes nothing: a preference)."""
+    return _resolve_preference_optin(
+        "scip_python", SCIP_PYTHON_ENV_VAR, SCIP_PYTHON_ON_FLAGS, SCIP_PYTHON_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
 
-    Flag > environment > CONFIG tiers > built-in (WI-nanom). The config tiers
-    are consulted only with a ``repo_root`` in hand — they are the durable
-    per-project / per-user opt-in this backend is allowed to have because
-    pyright executes nothing (ADR-0045 ruling 5), where the Rust backend gets
-    a trust store instead.
-    """
-    import os
 
-    env = os.environ if environ is None else environ
-    config_decision = None if repo_root is None else _config_tier("scip_python", repo_root, environ)
-    return resolve_optin(
-        flag_choice=flag_choice,
-        environ=env,
-        env_var=SCIP_PYTHON_ENV_VAR,
-        on_flag_values=SCIP_PYTHON_ON_FLAGS,
-        off_flag_values=SCIP_PYTHON_OFF_FLAGS,
-        config_decision=config_decision,
+def resolve_scip_typescript_optin(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> Optional[bool]:
+    """The scip-typescript backend's opt-in (the compiler executes nothing: a preference)."""
+    return _resolve_preference_optin(
+        "scip_typescript", SCIP_TYPESCRIPT_ENV_VAR,
+        SCIP_TYPESCRIPT_ON_FLAGS, SCIP_TYPESCRIPT_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     )
 
 
@@ -261,6 +303,7 @@ def resolved_backend_set(
     flag_choice: Optional[str] = None,
     is_available: Optional[Callable[[], bool]] = None,
     is_scip_python_available: Optional[Callable[[], bool]] = None,
+    is_scip_typescript_available: Optional[Callable[[], bool]] = None,
 ) -> "tuple[str, ...]":
     """The opt-in backends that WILL RUN for ``repo_root``, as registration names.
 
@@ -285,8 +328,8 @@ def resolved_backend_set(
 
     The vocabulary is owned here for the reason the module docstring gives —
     the CLI must resolve the same choice and cannot import the optional
-    backend package. A second opt-in backend (WI-nanom) adds its own clause
-    beside this one.
+    backend package. Each further opt-in backend adds its own clause beside
+    this one.
     """
     names: "list[str]" = []
     if resolve_rust_analyzer_optin(
@@ -307,4 +350,13 @@ def resolved_backend_set(
             is_scip_python_available = _probe
         if is_scip_python_available():
             names.append("scip_python")
+    if resolve_scip_typescript_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    ) is True:
+        if is_scip_typescript_available is None:
+            from .scip_typescript_install import is_scip_typescript_available as _ts_probe
+
+            is_scip_typescript_available = _ts_probe
+        if is_scip_typescript_available():
+            names.append("scip_typescript")
     return tuple(names)
