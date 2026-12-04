@@ -1,0 +1,21 @@
+Original commit body from a7447586045d7b725a7fb02731db08fa3a9bd388:
+
+Two fixes to what a behaviour map says, one commit each, with the changelog, the merge module's docstring and ADR-0057 section 11.
+
+1. A node's concepts come in one order from run to run. enrich_symbols loaded the pattern files of the detected frameworks in the order a set of their names iterates, which is the hash seed's, and that order is the order of every symbol's concepts. The names are now sorted.
+   Measured on nest (two surveys, hash seeds 1 and 3, a cache each): before, 23 nodes hold the same concepts in a different order and nothing else differs; after, no node or edge field differs apart from run ids. Seeds 1 and 2 happen to order the two framework pairs alike, so that pair shows nothing either way.
+
+2. Two producers on one call line are one call site. The producer merge folded the edges two producers hold on one (src, dst, type) with the routine that unions call sites, where a site that omits a per-site key disagrees with one that states it. Two producers' edges on one call line are one site described twice (ADR-0057 section 1: a producer that did not observe contributes no entry). A member that is a second producer's account of a line another member stands for is now folded into that member first: a key only one account states is the site's value, agreement is one value, two different values are both kept. Two lines stay two sites; two calls one producer holds on a line are paired with nothing. The fold of a partial external key into a complete one takes the same path.
+   Measured on ripgrep with the rust-analyzer backend, the merge before and after:
+   - as the keys are declared today: the same 7,079 nodes and 30,540 edges; 1,488 one-line `call_lines` are no longer written; no other field changes. `resolved_by_values` stays on the 1,894 edges both producers hold, because each producer states a mark of its own.
+   - with call_construct and receiver declared per call site (a probe, not in this change): lists holding null go from 1,641 to 121 for call_construct and from 1,176 to 107 for receiver (one backend alone: 19 and 6).
+   What remains: about 100 edges where the two producers give one call different lines (a call written over several lines). They are not paired and stay two sites.
+
+Not in this change: declaring call_construct and receiver per call site, which this unblocks and which needs every reader of the two keys looked at. It follows as its own change.
+
+Tests: unit tests for both rules; seven mutations of the merge rule, each caught.
+
+Also here, as its own commit, a fix to two tests merged earlier today (the smart-test kill tests): they waited 15 s for a killed run's xdist workers to end, which is exactly how long a worker takes when SIGINT is ignored (a run started in the background), so they failed inside a full background run. They wait 90 s now. The smart-test playbook's sentence on workers will be made exact in the next change.
+
+Addresses WI-vijak-zabob-zobid-fator-rovis-tuzig-latot-japos
+Addresses WI-rahir-jisus-vugif-fubuh-farah-zinik-dafab-tobak
