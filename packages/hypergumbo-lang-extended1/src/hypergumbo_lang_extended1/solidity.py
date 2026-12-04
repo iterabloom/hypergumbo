@@ -564,6 +564,41 @@ def _get_enclosing_contract(node: "tree_sitter.Node", source: bytes) -> Optional
     return None  # pragma: no cover - defensive
 
 
+def _in_library(node: "tree_sitter.Node") -> bool:
+    """Whether the nearest contract / interface / library around ``node`` is a library."""
+    current = node.parent
+    while current is not None:
+        if current.type in ("contract_declaration", "interface_declaration", "library_declaration"):
+            return current.type == "library_declaration"
+        current = current.parent
+    return False
+
+
+def _function_export(
+    node: "tree_sitter.Node", modifiers: list[str],
+) -> tuple[Optional[bool], bool]:
+    """``(is_exported, library_api)`` of a function, from its written visibility.
+
+    - ``external`` / ``public``: callable from outside its contract, exported.
+    - ``private``, and a contract's ``internal``: not exported.
+    - a LIBRARY's ``internal``: the library's API. The compiler copies such a
+      function into every contract that calls it, and a library whose every
+      function is ``internal`` is the common form. Exported, and
+      ``library_api`` is true: the caller records ``meta["export_scope"]``,
+      the positive fact that lets the flag stand at a visibility that is not
+      public (``finalize``; the visibility itself stays ``internal``).
+    - no visibility written (a file-level free function): unobserved, ``None``.
+    """
+    if "external" in modifiers or "public" in modifiers:
+        return True, False
+    if "private" in modifiers:
+        return False, False
+    if "internal" in modifiers:
+        library_api = _in_library(node)
+        return library_api, library_api
+    return None, False
+
+
 def _member_owner(node: "tree_sitter.Node", source: bytes, declaration: str) -> str:
     """The scope chain a struct member or an enum value is named under.
 
@@ -1016,6 +1051,8 @@ def _extract_symbols_from_tree(
         signature: Optional[str] = None,
         modifiers: Optional[list[str]] = None,
         complexity: bool = False,
+        is_exported: Optional[bool] = None,
+        meta: Optional[dict[str, Any]] = None,
     ) -> Symbol:
         """Helper to create and register a symbol.
 
@@ -1082,6 +1119,8 @@ def _extract_symbols_from_tree(
             stable_id=callable_stable_id,
             signature=signature,
             modifiers=modifiers or [],
+            meta=meta,
+            is_exported=is_exported,
             cyclomatic_complexity=(
                 compute_cyclomatic_complexity(node, "solidity") if complexity else None
             ),
@@ -1206,7 +1245,12 @@ def _extract_symbols_from_tree(
                 # free functions, which stay ``function`` — so this reads
                 # containment rather than renaming unconditionally.
                 func_kind = "method" if current_contract else "function"
-                add_symbol(func_name, func_kind, node, current_contract, signature=signature, modifiers=modifiers, complexity=True)
+                is_exported, library_api = _function_export(node, modifiers)
+                add_symbol(
+                    func_name, func_kind, node, current_contract, signature=signature,
+                    modifiers=modifiers, complexity=True, is_exported=is_exported,
+                    meta={"export_scope": "library"} if library_api else None,
+                )
 
         # Constructor definition
         elif node.type == "constructor_definition":

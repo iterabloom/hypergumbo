@@ -1247,10 +1247,13 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(e.g. ES module ``export``, Go capitalized name). "
                 "Read by reachability / dead-code passes."),
     MetaKeySpec("export_scope", AXIS_SYMBOL_META,
-                "Export visibility scope "
-                "(e.g. 'module', 'package', 'public'). Finer-"
-                "grained than the boolean ``exported`` for "
-                "languages with multi-level visibility."),
+                "Whom a symbol that is not public is exported to: the "
+                "producer's positive claim that it is API all the same. "
+                "'library' on a Solidity library's ``internal`` function "
+                "(the library's users; the compiler copies it into each "
+                "calling contract). The finalize visibility pass keeps "
+                "``is_exported`` at a non-public level only where this "
+                "key is set."),
     MetaKeySpec("export_source", AXIS_SYMBOL_META,
                 "Originating source for re-exported symbols "
                 "(e.g. ES re-export chains). Resolves "

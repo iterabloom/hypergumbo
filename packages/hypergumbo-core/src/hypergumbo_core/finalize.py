@@ -821,7 +821,12 @@ def _finalize_compute_visibility(ctx: FinalizeContext) -> None:
       every public test function into an exported dead-code root. The
       `and`-with-visibility keeps ``is_exported``'s public-API-membership
       meaning and only resolves the real disagreement: a ``src/_foo`` symbol
-      the path heuristic marked exported despite being private.) The
+      the path heuristic marked exported despite being private.) One
+      exception: a symbol whose producer recorded ``meta["export_scope"]``
+      keeps the flag it was given at a non-public level, because the producer
+      observed an API the level does not describe (a Solidity library's
+      ``internal`` function, ``export_scope == "library"``). The key keeps a
+      flag and never sets one. The
       publishedness/test-penalty inputs remain on ``supply_chain``
       (``is_test_file`` / ``tier``).
     - ``modifiers`` — the visibility terms (held by the ``visibility`` field)
@@ -845,8 +850,11 @@ def _finalize_compute_visibility(ctx: FinalizeContext) -> None:
         # INV-kubup: this fills the field only when a language signal
         # decided the level — ``compute_visibility`` returns public for the
         # default, so a non-public level is always somebody's observation,
-        # and "not public" settles public-API membership on its own.
-        if level != VISIBILITY_PUBLIC:
+        # and "not public" settles public-API membership on its own. The
+        # exception is a producer's own positive claim: it recorded WHERE the
+        # symbol is exported to (``meta["export_scope"]``), which a level
+        # cannot overrule.
+        if level != VISIBILITY_PUBLIC and not meta.get("export_scope"):
             sym.is_exported = False
         # modifiers keeps only non-visibility terms.
         if sym.modifiers:
