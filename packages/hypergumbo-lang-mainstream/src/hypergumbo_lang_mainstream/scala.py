@@ -1677,6 +1677,44 @@ _SCALA_TYPE_DEF_TYPES = frozenset({
     "enum_definition", "given_definition",
 })
 
+#: The only nodes a def that is part of its library's API sits under: the
+#: bodies and definitions of named types, packages, an ``extension`` and the
+#: file. Any other ancestor makes the def local: a def's body, a block, a
+#: lambda, a ``case`` clause, a val's initializer, and the
+#: ``instance_expression`` of an anonymous class (``new T { def m = .. }``),
+#: whose members have no name a caller outside could write.
+_SCALA_PUBLISHED_ANCESTOR_TYPES = _SCALA_FIELD_BODY_TYPES | _SCALA_TYPE_DEF_TYPES | frozenset({
+    "package_object", "package_clause", "extension_definition", "compilation_unit",
+})
+
+#: The access modifiers that take a declaration out of the API. A qualified
+#: one (``private[pkg]``) is read as the bare keyword
+#: (:func:`_extract_modifiers_scala`): a user of the library is outside ``pkg``.
+_SCALA_HIDING_MODIFIERS = frozenset({"private", "protected"})
+
+
+def _scala_def_is_exported(node: "tree_sitter.Node", modifiers: list[str]) -> bool:
+    """Whether a ``def`` is part of its library's API (``Symbol.is_exported``).
+
+    Scala is public by default, so the rule is stated by what takes a def out:
+    its own ``private`` / ``protected``, the same on a type it is declared in
+    (at any depth), and being local (:data:`_SCALA_PUBLISHED_ANCESTOR_TYPES`).
+    A member of an anonymous class is not exported: a caller reaches it through
+    the type it implements, which is the call graph's matter and not this
+    flag's.
+    """
+    if not _SCALA_HIDING_MODIFIERS.isdisjoint(modifiers):
+        return False
+    current = node.parent
+    while current is not None:
+        if current.type not in _SCALA_PUBLISHED_ANCESTOR_TYPES:
+            return False
+        if current.type in _SCALA_TYPE_DEF_TYPES and not _SCALA_HIDING_MODIFIERS.isdisjoint(
+                _extract_modifiers_scala(current)):
+            return False
+        current = current.parent
+    return True
+
 
 def _scala_property_scope(
     node: "tree_sitter.Node", source: bytes
@@ -2113,6 +2151,7 @@ def _extract_parsed_symbols(
                 # dead-code-maybe's --seeds exports mode treats them
                 # as reachable. The constructor kind ALSO excludes them
                 # from the dead-code candidate list at the kind filter.
+                # Any other def: :func:`_scala_def_is_exported`.
                 symbol = Symbol(
                     id=make_symbol_id("scala", str(file_path), start_line, end_line, full_name, kind),
                     name=full_name,
@@ -2132,7 +2171,7 @@ def _extract_parsed_symbols(
                     signature=signature,
                     modifiers=modifiers,
                     meta=meta,
-                    is_exported=is_secondary_ctor,
+                    is_exported=is_secondary_ctor or _scala_def_is_exported(node, modifiers),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
@@ -2188,6 +2227,7 @@ def _extract_parsed_symbols(
                     signature=signature,
                     modifiers=modifiers,
                     meta=meta,
+                    is_exported=_scala_def_is_exported(node, modifiers),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, "scala"),
                     line_span=end_line - start_line + 1,
                 )
