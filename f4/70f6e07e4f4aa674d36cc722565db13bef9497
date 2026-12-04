@@ -1,0 +1,24 @@
+Original commit body from 0587effb8cdbfdb1d7fd6aa9fc1d1c95d7021518:
+
+`call_construct` and `receiver` become per-call-site facts, and every reader of them asks every site. This is the change the producer-merge fix of the previous pull request unblocked.
+
+Why: one caller calling one name twice is one edge. A bare `get()` and `s.get()` fold into one stub, and that stub carried the FIRST site's construct for both. The io-boundary gate then read a bare call as a method call (which matches no row without a module), or the reverse.
+
+What changes in the map (`SCHEMA_VERSION` 0.26.0 to 0.26.1, additions): where an edge's call sites differ, `call_construct` or `receiver` is absent and `call_construct_values` / `receiver_values` lists what each site said, null for a site that states none. Sites that agree keep the single key.
+
+What changes in the readers. A reader of the single key would see nothing on such an edge and take it for a call that states no construct, so:
+- the io-boundary lookup and the three taint matches (now one helper) match when any site's construct does: a crossing at one site is a crossing;
+- the claim checker's untyped-receiver and accessor-name readers count an edge that is a method call at any site, and its starvation check is satisfied by, and takes its evidence from, any site;
+- the two keys join the receiver facts the binding linkers ask about, so an edge whose sites differ is left unbound: no one answer is true of every site;
+- the magnet detector takes any site's receiver class.
+
+Measured, dev against this change, on ripgrep (one backend and two), okhttp and jedis: the same nodes and edges. The two keys move to lists on 121 and 107 edges (ripgrep, two backends), 19 and 6 (one backend), 22 (okhttp) and 22 (jedis); every such list holds a site that states none. No other field of any node or edge changes: on these four trees no boundary, taint or linker outcome moved. On the two-backend map, none of the 1,488 edges both producers hold on one call line carries a list; the 110 that do each stand for two or more lines (98 of them a single call the two producers put on adjacent lines, which the merge does not pair).
+
+Tests: 28 in a new file, one or more per reader; eleven mutations, each putting one reader back to the single key, each caught.
+
+Also here, as its own commit: the smart-test playbook and the comment in scripts/smart-test now say how long a killed run's xdist workers take to end (about 5 s, up to 15 s where SIGINT is ignored). That commit touches a file under .agent/, which the owner approved on 2026-12-04.
+
+And a third commit fixes a test that made two others fail by run order: test_hf_noise reloaded the embeddings module, which makes its exception class a new object, so tests in the same worker that held the old class raised one the module no longer catches (two failed in one full run of three today; six fail with the reload first in one process). It now imports the module in a process of its own. The 25 other reloads in the test suites are filed as one item and not touched here.
+
+Addresses WI-rahir-jisus-vugif-fubuh-farah-zinik-dafab-tobak
+Addresses WI-nipuj-sagab-porup-lisid-tasoj-rahun-jikap-borun
