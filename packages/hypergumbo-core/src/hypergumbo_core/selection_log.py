@@ -55,6 +55,15 @@ ran, and the id of every test that did not pass (:func:`append_run_record`).
 A run on an uncommitted tree also stores the change (:func:`store_snapshot`),
 because a tree that was never committed cannot be recovered afterwards and a
 selector can only be replayed against a tree it can read.
+
+A RECORD ALSO SAYS WHAT THE TEST REPORT CANNOT. The report lists the tests
+that reported; "this file's tests all passed" does not follow from it when the
+run stopped before its end, tests were deselected, or a worker died.
+:func:`outcome_facts` keeps, from the file the ``pytest_run_outcome`` plugin
+writes, whether the run was complete and which files had a test that never
+reported or was deselected. The record names the tree by content and the
+environment too (:mod:`~hypergumbo_core.run_state`), both read when the run
+STARTS: what is read afterwards includes whatever the run itself rewrote.
 """
 from __future__ import annotations
 
@@ -353,6 +362,46 @@ def store_snapshot(snapshot_dir: Path, patch: bytes) -> str:
     return digest
 
 
+def _file_of(test_id: str) -> str:
+    return test_id.split("::", 1)[0]
+
+
+def outcome_facts(outcome: Optional[Mapping[str, object]]) -> Optional[dict[str, object]]:
+    """What a run record keeps of the file ``pytest_run_outcome`` wrote.
+
+    ``None`` for no file: nobody looked, which is neither "complete" nor
+    "stopped". Otherwise:
+
+    - ``complete``: every test that was to run reported, nothing told the
+      session to stop, and no worker died. A run whose collection never
+      finished (``not_reported`` is ``None``) is not complete.
+    - ``stopped``: the reason given for stopping early, else ``None``.
+    - ``crashed_workers`` and ``to_run``: as counted by the plugin.
+    - ``not_reported_files``: the test files with a test that was to run and
+      never reported (``None``: collection never finished).
+    - ``deselected_files``: the test files with a deselected test. A filter or
+      a deselecting plugin is not a fault of the run, so it does not make the
+      run incomplete, but a file listed here did not run whole.
+    """
+    if outcome is None:
+        return None
+    not_reported = outcome.get("not_reported")
+    deselected = outcome.get("deselected")
+    stopped = outcome.get("stopped")
+    crashed = outcome.get("crashed_workers")
+    silent = (sorted({_file_of(str(t)) for t in not_reported})
+              if isinstance(not_reported, list) else None)
+    return {
+        "complete": silent == [] and not stopped and not crashed,
+        "stopped": stopped or None,
+        "crashed_workers": crashed if isinstance(crashed, int) else 0,
+        "to_run": outcome.get("to_run"),
+        "not_reported_files": silent,
+        "deselected_files": (sorted({_file_of(str(t)) for t in deselected})
+                             if isinstance(deselected, list) else []),
+    }
+
+
 def append_run_record(
     log_path: Path,
     *,
@@ -370,6 +419,10 @@ def append_run_record(
     branch: Optional[str] = None,
     wall_s: Optional[float] = None,
     tests_s: Optional[float] = None,
+    state: Optional[str] = None,
+    differing: Optional[Mapping[str, Optional[str]]] = None,
+    environment: Optional[str] = None,
+    outcome: Optional[Mapping[str, object]] = None,
 ) -> None:
     """Append what one test run was and how it ended.
 
@@ -391,6 +444,15 @@ def append_run_record(
     ``tests_s`` the tests' part of it, as ``smart-test`` timed them. Both are
     ``None`` when not given; older rows lack the three keys, and the cycle
     log (``cycle_log.py``) reads either as "not measured".
+
+    ``state`` names the tree the run started on by content
+    (:func:`~hypergumbo_core.run_state.state_id`) and ``differing`` holds what
+    it was computed from: each path that differed from ``head``, with its
+    ``"<mode> <blob>"`` (``None``: gone). ``environment`` is
+    :func:`~hypergumbo_core.run_state.environment_id`. ``outcome`` is
+    :func:`outcome_facts`. All four are ``None`` when the caller did not
+    gather them, and older rows lack the keys: read either as "not known",
+    never as a clean tree or a complete run.
     """
     _append(log_path, {
         "at": at,
@@ -407,6 +469,10 @@ def append_run_record(
         "branch": branch,
         "wall_s": wall_s,
         "tests_s": tests_s,
+        "state": state,
+        "differing": None if differing is None else dict(sorted(differing.items())),
+        "environment": environment,
+        "outcome": None if outcome is None else dict(outcome),
     })
 
 

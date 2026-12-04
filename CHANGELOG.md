@@ -297,6 +297,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Each local run reports its wall time against a 60 s target.**
 - **`scripts/cycle-log` logs merge cycle times, test volume, item mentions.**
 - **The coverage summary claims 100% only over a report it read.**
+- **A test run's record says what the test report cannot**: whether the run went to its end, which test files had a test deselected or never reported, and the tree (by content) and environment it started on, read before the tests run instead of after.
 - **`coverage-select statement-bar` and `budget-report`** report the selector's record and a test cut's cost. The bar ignores failures in edited test files; run records name unjudged files even when no source changed.
 - **Test ids are stored under one name** (xdist groups, the timing store).
 

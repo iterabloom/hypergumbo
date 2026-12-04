@@ -109,6 +109,9 @@ package-lock.json
 # Rewritten by the coverage-directed selector on every run (shadow phase).
 .ci/selection-shadow.json
 .ci/statement-left-out.txt
+# Written by every recorded test run: what it started on, how it ended.
+.ci/run-begin.json
+.ci/run-outcome.json
 
 # Tracker
 **/config.yaml
