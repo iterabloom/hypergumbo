@@ -456,9 +456,9 @@ def link_crypto_flow(
     # CNF (WI-zujan): the linker has no glob of its own -- every file it scans
     # is the path of a ``ctx.symbols`` entry in ``_CRYPTO_LANGUAGES``, so the
     # passes emitting those languages are a structural requirement: without
-    # them the file list is empty. javascript covers typescript; rust has two
-    # producers. The ten-language clause this replaced described the world.
-    depends_on=[["javascript", "rust", "rust_analyzer"]],
+    # them the file list is empty. javascript covers typescript; javascript and
+    # rust have two producers each. The ten-language clause this replaced described the world.
+    depends_on=[["javascript", "rust", "rust_analyzer", "scip_typescript"]],
 )
 def crypto_flow_linker(ctx: LinkerContext) -> LinkerResult:
     """Run the crypto-flow linker."""

@@ -1312,6 +1312,7 @@ def _written_return_type(value: object) -> str | None:
             "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: the second producer of rust
             "scala", "scip_python",  # WI-nanom: the second producer of python
+            "scip_typescript",  # the second producer of javascript and typescript
             "swift",
         ],
     ],

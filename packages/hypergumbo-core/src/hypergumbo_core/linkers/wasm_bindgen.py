@@ -555,7 +555,7 @@ WASM_BINDGEN_REQUIREMENTS = [
     # CNF: javascript (JS/TS share the analyzer pass id) AND rust — both
     # required for wasm-bindgen's import ↔ #[wasm_bindgen] bridge.
     # WI-juzig: rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``).
-    depends_on=[["javascript"], ["rust", "rust_analyzer"]],
+    depends_on=[["javascript", "scip_typescript"], ["rust", "rust_analyzer"]],
 )
 def wasm_bindgen_linker(ctx: LinkerContext) -> LinkerResult:
     """wasm_bindgen linker for registry-based dispatch.
