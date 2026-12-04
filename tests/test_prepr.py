@@ -37,6 +37,7 @@ if [ "$name" = smart-test ] && [ -n "${PYTHONPATH:-}" ]; then
   python3 -c 'import numpy' 2>&1 | grep -q 'not installed in CI (stub)' && echo "numpy-blocked" >> "$CALLS"
 fi
 if [ "$name" = generate-architecture ]; then echo "generated 3 commit(s) ago"; fi
+if [ "$name" = smart-test ] && [ $# -eq 0 ] && [ -n "${PASS_LINE:-}" ]; then echo "$PASS_LINE"; fi
 if [ -n "${FAIL_ON:-}" ] && echo "$line" | grep -qE -e "$FAIL_ON"; then echo "❌ stub red"; exit 1; fi
 echo "✅ stub green"
 '''
@@ -105,6 +106,25 @@ def test_a_green_run_ends_done_and_commits_the_manifest(tmp_path: Path) -> None:
     for skipped in ("check-self-claims", "check-package-coverage"):
         assert not _ran(calls, skipped), calls
     assert any("final checks skipped" in line for line in summary)
+
+
+def test_a_run_that_skipped_on_a_recorded_pass_says_so_in_the_summary(tmp_path: Path) -> None:
+    """The test count on the step's line is then not the whole selection."""
+    repo = _repo(tmp_path)
+    line = "Pass cache skipped 250 of 260 test file(s): each passed in the run recorded at T"
+    rc, summary, _calls = _run(repo, tmp_path, "logs", "small", PASS_LINE=line)
+    assert rc == 0, summary
+    step = next(i for i, text in enumerate(summary) if text.startswith("self-selected run rc=0"))
+    assert summary[step + 1] == f"  {line}"
+
+
+def test_a_run_that_skipped_nothing_adds_no_line(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, summary, _calls = _run(repo, tmp_path, "logs", "small")
+    assert rc == 0, summary
+    assert not any("Pass cache" in text for text in summary)
+    step = next(i for i, text in enumerate(summary) if text.startswith("self-selected run rc=0"))
+    assert not summary[step + 1].startswith("  ")
 
 
 def test_a_src_change_adds_the_source_gates_to_the_quick_step(tmp_path: Path) -> None:

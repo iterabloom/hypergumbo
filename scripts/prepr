@@ -21,7 +21,8 @@
 #   2. quick tests: the files given, the docs prose gates and, when a
 #      packages/*/src file changed since the merge-base with origin/dev,
 #      every call-anchor gate and the allowlist-commands live tree     STOP
-#   3. a self-selected smart-test run                                  STOP
+#   3. a self-selected smart-test run (it may skip test files a
+#      recorded run vouches for, and then says so on the next line)    STOP
 #   4. docs/ARCHITECTURE.md, regenerated and committed when needed
 #   5. check-claims-coverage                                           STOP
 #   6. check-self-claims                     (PREPR_SELF_CLAIMS=1)     STOP
@@ -111,6 +112,10 @@ restore_manifest
 # index, so without it the by-statement selector has no record of this branch's functions.
 scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
 say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
+# A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
+# never to be read as the whole selection (smart-test's pass cache; --no-pass-cache in
+# PREPR_SMART_FLAGS, or SMART_TEST_PASS_CACHE=0, runs every file).
+grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' >> "$S"
 restore_manifest
 [ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
 

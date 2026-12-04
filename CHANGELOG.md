@@ -297,6 +297,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Each local run reports its wall time against a 60 s target.**
 - **`scripts/cycle-log` logs merge cycle times, test volume, item mentions.**
 - **The coverage summary claims 100% only over a report it read.**
+- **A local rerun skips the test files a recorded run vouches for** (`smart-test`'s pass cache; `--no-pass-cache` or `SMART_TEST_PASS_CACHE=0` turns it off). A selected file does not run again when the newest recorded self-selected run of the checkout shows it passed whole and the tree since differs only in modified test files that do not reach it; any other difference uses no record, and the run says why. The coverage gate is lent the lines the record kept for the skipped files, so it cannot pass on a skip. CI runs every selected file as before. Measured on this repository: an unchanged rerun 13 s against 411 s; a rerun after editing one test file 110 s, 10 files run of 260.
 - **A test run's record says what the test report cannot**: whether the run went to its end, which test files had a test deselected or never reported, and the tree (by content) and environment it started on, read before the tests run instead of after.
 - **`coverage-select statement-bar` and `budget-report`** report the selector's record and a test cut's cost. The bar ignores failures in edited test files; run records name unjudged files even when no source changed.
 - **Test ids are stored under one name** (xdist groups, the timing store).
