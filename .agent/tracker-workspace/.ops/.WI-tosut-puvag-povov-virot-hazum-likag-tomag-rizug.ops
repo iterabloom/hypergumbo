@@ -113,3 +113,17 @@
   clock: 14  # 283e
   nonce: 283e  # 283e
   message: "From the receiver-origins measurement (PR #2538), for the argument-type and tie step: (1) a tie on the PRODUCING call whose candidates all declare one return type could still type the receiver (okhttp Request.Builder.url(HttpUrl) / url(String) / url(URL), all returning Builder): today the origin types nothing. (2) The one wrong gained call of 30 read blind was the arity tie keeping the last listed overload (jedis StandaloneClientBuilder.fromURI(URI) for a String argument)."  # 283e
+- op: discuss  # 0b55
+  at: '2026-12-03T19:36:50Z'  # 0b55
+  by: agent  # 0b55
+  actor: jgstern_agent  # 0b55
+  clock: 15  # 0b55
+  nonce: 0b55  # 0b55
+  message: "PR #2541 merged (dev b34d6e8aa; SCHEMA 0.25.1): parts (a) and (b) of this item for Java, Kotlin and C#. BUILT: meta[arguments] on call stubs (per argument: label, a type as written, shape lambda/null, or the call it came from), C# type_argument_count on stubs and type_arity on methods; argument_fit judges each argument against each candidate's parameter and a candidate is dropped only on a definite mismatch; a choice still open is UNRESOLVED with the tied declarations in candidates (ruling 4), at every shared site and in the three analyzers' own picks; dead-code-maybe reaches each tied overload. MEASURED, dev map against the branch, same tree (resolved call pairs): jedis 40,898 -> 41,717 (of 12,905 picks by declaration order 7,096 moved to another overload, 604 unresolved); okhttp 19,516 -> 19,191 (969: 483 moved, 248 unresolved); Polly 7,287 -> 5,922 (2,222: 925 moved, 1,136 unresolved). The tie rule alone, before any analyzer stated an argument, took jedis to 27,296. BLIND READ, two judges, 108 calls, 12 planted wrong targets all rejected: 42 of 42 gained right; old pick wrong in 24 of 24 moved and in 22 of 30 left unresolved (right in 7: okhttp 4, Polly 3). This item's filed instances now: jedis Connection.ping() sendCommand(Command.PING): the Java enum now records its implements clause, so the enum argument fits ProtocolCommand (the enum fix moved 34 pairs, all wrong before); Kotlin url(HttpUrl)/url(String)/url(URL) decided by the argument (judged right in the sample); C# Policy.Handle<Ex>() binds the non-generic Policy (judged right, 13 of 15 random changed targets). STILL OPEN here: (c) the inherited-calls MRO walk beyond one type's own overloads (tapir, Scala); Scala, Swift, Groovy and C++ keep the last-listed pick; a call with no stated count keeps it; C# indexers and [Optional]; Kotlin primary-constructor parameters; Java T::new. FOLLOW-UPS filed: WI-gukit (most-specific step, variadic fallback), WI-judob (Kotlin object / C# struct record no supertypes), WI-kujab (one-signature ties), WI-simid (the other linkers do not read the arguments), WI-nagam (C#), WI-giguz (Java). Evidence: ~/hypergumbo_lab_notebook/demo_prep_12022026/args_pr3_results/."  # 0b55
+- op: discuss  # f6ee
+  at: '2026-12-03T19:37:16Z'  # f6ee
+  by: agent  # f6ee
+  actor: jgstern_agent  # f6ee
+  clock: 16  # f6ee
+  nonce: f6ee  # f6ee
+  message: "Repro re-run for the 2026-11-29 instance (jedis Connection.ping() -> sendCommand(Command.PING), Connection.java:649): dev map ~/hg_wt_scratch/origins/jedis.tip3.json has the resolved edge to Connection.sendCommand(CommandArguments) at :239 (wrong); the branch map ~/hg_wt_scratch/args/tip/jedis.tip.json has it to Connection.sendCommand(ProtocolCommand) at :223 (right; the stub states arguments [{type: Command}])."  # f6ee
