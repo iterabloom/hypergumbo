@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The rules by which a recorded pass may stand in for a test file's run.
+
+Every test here is about one way the stand-in could be wrong: a difference
+not seen, a delta judged that should not be, a record trusted that should not
+be, a line counted as covered that no surviving test ran.
+"""
+from __future__ import annotations
+
+from hypergumbo_core.graph_select import is_test_file
+from hypergumbo_core.pass_cache import (
+    KeptLines,
+    carried,
+    delta,
+    from_json,
+    is_inert,
+    judge,
+    keep,
+    merged,
+    passed_whole,
+    refusal,
+    skippable,
+    to_json,
+)
+from hypergumbo_core.run_state import TreeState
+
+#: Two commits as ``{path: token}``; ``c2`` changes ``a.py`` and adds ``n.py``.
+_TREES = {
+    "c1": {"a.py": "100644 a1", "b.py": "100644 b1", "gone.py": "100644 g1"},
+    "c2": {"a.py": "100644 a2", "b.py": "100644 b1", "gone.py": "100644 g1",
+           "n.py": "100644 n1"},
+}
+
+
+def _token_at(head: str, path: str) -> str | None:
+    return _TREES[head].get(path)
+
+
+def _committed(a: str, b: str) -> set[str]:
+    left, right = _TREES[a], _TREES[b]
+    return {p for p in set(left) | set(right) if left.get(p) != right.get(p)}
+
+
+def _delta(a: TreeState, b: TreeState) -> dict:
+    return delta(a, b, token_at=_token_at, committed=_committed)
+
+
+class TestDelta:
+    def test_the_same_state_differs_in_nothing(self) -> None:
+        s = TreeState("c1", {"a.py": "100644 x"})
+        assert _delta(s, s) == {}
+
+    def test_two_clean_commits_differ_in_what_git_says(self) -> None:
+        assert _delta(TreeState("c1"), TreeState("c2")) == {
+            "a.py": ("100644 a1", "100644 a2"), "n.py": (None, "100644 n1")}
+
+    def test_an_uncommitted_edit_is_a_difference(self) -> None:
+        assert _delta(TreeState("c1"), TreeState("c1", {"b.py": "100644 b2"})) == {
+            "b.py": ("100644 b1", "100644 b2")}
+
+    def test_an_edit_that_was_then_committed_is_no_difference(self) -> None:
+        """The run before the commit and the run after it saw the same bytes."""
+        before = TreeState("c1", {"a.py": "100644 a2", "n.py": "100644 n1"})
+        assert _delta(before, TreeState("c2")) == {}
+
+    def test_an_edit_taken_back_is_a_difference(self) -> None:
+        """A mutation check: the record was made on the mutant and the tree is
+        clean again. The commit is the same; the file is not."""
+        mutant = TreeState("c1", {"a.py": "100644 mutated"})
+        assert _delta(mutant, TreeState("c1")) == {"a.py": ("100644 mutated", "100644 a1")}
+
+    def test_a_mode_change_is_a_difference(self) -> None:
+        assert _delta(TreeState("c1"), TreeState("c1", {"a.py": "100755 a1"})) == {
+            "a.py": ("100644 a1", "100755 a1")}
+
+    def test_a_deleted_file_differs_from_its_committed_content(self) -> None:
+        assert _delta(TreeState("c1"), TreeState("c1", {"gone.py": None})) == {
+            "gone.py": ("100644 g1", None)}
+
+    def test_a_file_gone_on_both_sides_is_no_difference(self) -> None:
+        a = TreeState("c1", {"gone.py": None})
+        assert _delta(a, TreeState("c1", {"gone.py": None})) == {}
+
+    def test_an_untracked_file_is_a_difference(self) -> None:
+        assert _delta(TreeState("c1"), TreeState("c1", {"new.py": "100644 z"})) == {
+            "new.py": (None, "100644 z")}
+
+
+def _judge(differences: dict):
+    return judge(differences, is_test_file=is_test_file)
+
+
+_MOD = ("100644 a", "100644 b")
+
+
+class TestJudge:
+    def test_modified_test_files_are_judged(self) -> None:
+        verdict = _judge({"pkg/tests/test_b.py": _MOD, "tests/test_a.py": _MOD})
+        assert verdict.usable and verdict.why == ""
+        assert verdict.modified_tests == ("pkg/tests/test_b.py", "tests/test_a.py")
+
+    def test_nothing_changed_is_judged_and_modifies_nothing(self) -> None:
+        verdict = _judge({})
+        assert verdict.usable and verdict.modified_tests == ()
+
+    def test_the_manifest_and_tracker_data_are_no_input_of_a_test(self) -> None:
+        verdict = _judge({".ci/affected-tests.txt": _MOD,
+                          ".agent/tracker-workspace/.ops/.WI-x.ops": (None, "100644 a")})
+        assert verdict.usable and verdict.modified_tests == ()
+
+    def test_a_source_file_makes_the_record_unusable(self) -> None:
+        verdict = _judge({"pkg/src/p/a.py": _MOD, "tests/test_a.py": _MOD})
+        assert not verdict.usable and verdict.modified_tests == ()
+        assert verdict.why == "pkg/src/p/a.py differs and is not a test file"
+
+    def test_what_tests_lean_on_is_not_a_test_file(self) -> None:
+        """A conftest, a helper module, a fixture file, a baseline, a document
+        and configuration can each change the outcome of tests nobody edited."""
+        for path in ("pkg/tests/conftest.py", "pkg/tests/helpers.py", "pkg/tests/__init__.py",
+                     "tests/fixtures/sample.json", ".ci/mypy-strict-baseline.json",
+                     "docs/hypergumbo-spec.md", "pyproject.toml", "scripts/smart-test"):
+            verdict = _judge({path: _MOD})
+            assert not verdict.usable and path in verdict.why, path
+
+    def test_a_test_file_added_or_deleted_makes_the_record_unusable(self) -> None:
+        """Tests exist that look at the SET of test files (one globs
+        ``tests/test_*.py`` and reads every header), and no record names them."""
+        added = _judge({"tests/test_new.py": (None, "100644 a")})
+        deleted = _judge({"tests/test_old.py": ("100644 a", None)})
+        assert not added.usable and added.why == "tests/test_new.py was added or deleted"
+        assert not deleted.usable and "tests/test_old.py" in deleted.why
+
+    def test_the_file_names_pytest_collects_are_test_files(self) -> None:
+        assert _judge({"pkg/tests/BRANCHES_test_x.py": _MOD}).modified_tests == (
+            "pkg/tests/BRANCHES_test_x.py",)
+
+
+class TestIsInert:
+    def test_only_the_manifest_and_tracker_ops(self) -> None:
+        assert is_inert(".ci/affected-tests.txt")
+        assert is_inert(".agent/tracker/.ops/.INV-x.ops")
+        assert not is_inert(".ci/coverage-only-deps.txt")
+        assert not is_inert("tests/fixtures/x.ops"), "a file that merely ends .ops"
+        assert not is_inert(".ops/notes.txt")
+
+
+_ROW = {
+    "state": "s1", "differing": {}, "environment": "e1", "kept": "k1",
+    "ran_files": ["t/test_a.py", "t/test_b.py", "t/test_c.py", "t/test_d.py"],
+    "failed": ["t/test_b.py::TestK::test_x"],
+    "outcome": {"complete": True, "stopped": None, "crashed_workers": 0, "to_run": 9,
+                "not_reported_files": [], "deselected_files": ["t/test_d.py"]},
+}
+
+
+class TestRefusal:
+    def test_a_complete_record_of_this_environment_is_asked(self) -> None:
+        assert refusal(_ROW, environment="e1") is None
+
+    def test_an_older_row_names_no_tree(self) -> None:
+        for missing in ("state", "differing"):
+            row = {k: v for k, v in _ROW.items() if k != missing}
+            assert refusal(row, environment="e1") == "it does not name the tree it started on"
+        assert refusal({**_ROW, "state": None}, environment="e1") is not None
+
+    def test_another_environment_answered_another_question(self) -> None:
+        assert refusal(_ROW, environment="e2") == "it was made under another environment"
+        assert refusal({**_ROW, "environment": None}, environment="e2") is not None
+
+    def test_a_run_that_was_not_complete_vouches_for_nothing(self) -> None:
+        stopped = {**_ROW, "outcome": {**_ROW["outcome"], "complete": False}}
+        assert refusal(stopped, environment="e1") == "its run was not complete"
+        assert refusal({**_ROW, "outcome": None}, environment="e1") == "its run was not complete"
+
+    def test_a_record_without_kept_coverage_cannot_feed_the_gate(self) -> None:
+        row = {k: v for k, v in _ROW.items() if k != "kept"}
+        assert refusal(row, environment="e1") == "it kept no coverage"
+
+
+class TestPassedWhole:
+    def test_a_failed_file_and_a_file_with_a_deselected_test_did_not(self) -> None:
+        assert passed_whole(_ROW) == {"t/test_a.py", "t/test_c.py"}
+
+    def test_a_file_with_a_test_that_never_reported_did_not(self) -> None:
+        row = {**_ROW, "outcome": {**_ROW["outcome"], "not_reported_files": ["t/test_c.py"]}}
+        assert passed_whole(row) == {"t/test_a.py"}
+
+    def test_a_row_that_does_not_say_vouches_for_no_file(self) -> None:
+        """No junit report, no outcome, or a collection that never finished."""
+        assert passed_whole({**_ROW, "ran_files": None}) == frozenset()
+        assert passed_whole({**_ROW, "failed": None}) == frozenset()
+        assert passed_whole({**_ROW, "outcome": None}) == frozenset()
+        unknown = {**_ROW, "outcome": {**_ROW["outcome"], "not_reported_files": None}}
+        assert passed_whole(unknown) == frozenset()
+        assert passed_whole({**_ROW, "outcome": {"complete": True}}) == frozenset()
+
+
+class TestSkippable:
+    def test_good_and_not_reached_in_the_order_selected(self) -> None:
+        assert skippable(["t/c.py", "t/a.py", "t/b.py", "t/new.py"],
+                         good={"t/a.py", "t/b.py", "t/c.py"},
+                         affected={"t/b.py"}) == ["t/c.py", "t/a.py"]
+
+
+_ROWS = [
+    ("src/hub.py", "", [1, 2, 3]),
+    ("src/hub.py", "t/test_a.py::test_one|run", [10, 11]),
+    ("src/hub.py", "t/test_a.py::TestK::test_two|setup", [12]),
+    ("src/hub.py", "t/test_b.py::test_p[x|y]|run", [20]),
+    ("src/hub.py", "|shared|fixture|t::big", [30, 31]),
+    ("src/leaf.py", "", [1]),
+    ("src/leaf.py", "t/test_b.py::test_q|teardown", [5]),
+    ("src/other.py", "t/test_a.py::test_one|run", [7]),
+]
+_GATED = {"src/hub.py", "src/leaf.py"}
+
+
+class TestKeep:
+    def test_lines_go_to_the_test_file_whatever_the_phase(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert kept.by_test == {
+            "src/hub.py": {"t/test_a.py": {10, 11, 12}, "t/test_b.py": {20}},
+            "src/leaf.py": {"t/test_b.py": {5}},
+        }
+        assert kept.at_import == {"src/hub.py": {1, 2, 3}, "src/leaf.py": {1}}
+
+    def test_a_file_the_gate_does_not_read_is_not_kept(self) -> None:
+        assert "src/other.py" not in keep(_ROWS, _GATED).by_test
+
+    def test_a_shared_context_is_no_test_file(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert all(30 not in lines for lines in kept.by_test["src/hub.py"].values())
+        assert 30 not in kept.at_import["src/hub.py"]
+
+
+class TestCarried:
+    def test_a_skipped_file_brings_its_lines_and_the_modules_import_lines(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert carried(kept, {"t/test_a.py"}) == {"src/hub.py": {1, 2, 3, 10, 11, 12}}
+
+    def test_import_lines_come_only_with_a_skipped_file_that_ran_the_module(self) -> None:
+        """Nothing skipped ran ``leaf.py``: whether a whole run imports it now
+        depends on the files that do run, so its import lines are theirs to
+        show."""
+        kept = keep(_ROWS, _GATED)
+        assert "src/leaf.py" not in carried(kept, {"t/test_a.py"})
+        assert carried(kept, {"t/test_b.py"}) == {
+            "src/hub.py": {1, 2, 3, 20}, "src/leaf.py": {1, 5}}
+
+    def test_nothing_skipped_carries_nothing(self) -> None:
+        assert carried(keep(_ROWS, _GATED), set()) == {}
+        assert carried(keep(_ROWS, _GATED), {"t/test_unknown.py"}) == {}
+
+
+class TestMerged:
+    def test_the_next_record_keeps_the_skipped_files_lines_too(self) -> None:
+        old = keep(_ROWS, _GATED)
+        fresh = keep([("src/hub.py", "", [1, 2]),
+                      ("src/hub.py", "t/test_a.py::test_one|run", [10])], _GATED)
+        both = merged(fresh, old, skipped={"t/test_b.py"})
+        assert both.by_test == {
+            "src/hub.py": {"t/test_a.py": {10}, "t/test_b.py": {20}},
+            "src/leaf.py": {"t/test_b.py": {5}},
+        }
+        assert both.at_import == {"src/hub.py": {1, 2, 3}, "src/leaf.py": {1}}
+
+    def test_a_file_that_ran_again_is_this_runs_and_not_the_old_records(self) -> None:
+        """``test_a.py`` ran lines 11 and 12 before and no longer does."""
+        old = keep(_ROWS, _GATED)
+        fresh = keep([("src/hub.py", "t/test_a.py::test_one|run", [10])], _GATED)
+        both = merged(fresh, old, skipped={"t/test_b.py"})
+        assert both.by_test["src/hub.py"]["t/test_a.py"] == {10}
+
+    def test_nothing_skipped_is_this_run_alone(self) -> None:
+        fresh = keep(_ROWS[:2], _GATED)
+        assert merged(fresh, keep(_ROWS, _GATED), skipped=set()) == fresh
+
+
+class TestJson:
+    def test_a_round_trip_keeps_every_line(self) -> None:
+        kept = keep(_ROWS, _GATED)
+        assert from_json(to_json(kept)) == kept
+
+    def test_lines_are_stored_as_runs(self) -> None:
+        kept = KeptLines({"s.py": {"t.py": frozenset({1, 2, 3, 7, 9, 10})}},
+                         {"s.py": frozenset({4})})
+        assert to_json(kept) == {
+            "by_test": {"s.py": {"t.py": [[1, 3], [7, 7], [9, 10]]}},
+            "at_import": {"s.py": [[4, 4]]},
+        }
+
+    def test_what_is_not_of_that_shape_reads_as_nothing_kept(self) -> None:
+        assert from_json({}) == KeptLines()
+        assert from_json({"by_test": [], "at_import": {}}) == KeptLines()
+        odd = from_json({"by_test": {"s.py": {"t.py": "x"}, "u.py": 3},
+                         "at_import": {"s.py": [[1, 2], "bad", [3]]}})
+        assert odd.by_test == {"s.py": {"t.py": frozenset()}}
+        assert odd.at_import == {"s.py": {1, 2}}
