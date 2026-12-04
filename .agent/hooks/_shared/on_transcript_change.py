@@ -260,7 +260,17 @@ PLAYBOOKS = [
      "that every agent declines to own is how the surface drifted 672 to 682 across sixty "
      "commits. Never route around it with direct pytest or HG_SKIP_MYPY_GATE, and never 'fix' "
      "a breach by raising .ci/mypy-strict-baseline.json (a shrink-only baseline may only "
-     "ratchet DOWN). An infrastructure failure (exit 2) warns and continues."),
+     "ratchet DOWN). An infrastructure failure (exit 2) warns and continues. "
+     "A run given test paths gates no coverage: after a green one it prints NOT GATED "
+     "(explicit run) with each changed source file's percent and missing lines, and exits 0; "
+     "--gate-changed makes it a gate at 100% on those files. A run with no test paths selects "
+     "for itself and always gates the changed source files. On local targeted runs the "
+     "by-statement selector leaves out the tests that ran none of the changed statements; it "
+     "refuses, and leaves out nothing, for a changed path it has no rule for (a conftest.py, a "
+     "test helper, a fixture file, package data, pyproject.toml, a script), for import-time "
+     "code, for a new decorated def, for a function the index has never seen, for a new method "
+     "of an existing class whose bases are not all source of this repository, for a changed "
+     "file that does not parse, and when no package source changed."),
     ("output-capture-long-running-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/output-capture-long-running-playbook.md",
      "NEVER pipe the output of long-running commands (auto-pr, merge-pr, pytest, bakeoff-*, "
