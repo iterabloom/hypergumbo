@@ -794,6 +794,33 @@ def test_finalize_keeps_is_exported_true_for_public(tmp_path: Path) -> None:
     assert s.is_exported is True  # public API member, kept
 
 
+def test_finalize_keeps_is_exported_where_the_producer_named_the_export_scope(
+    tmp_path: Path,
+) -> None:
+    """The one exception to "a non-public symbol is not exported": the producer
+    recorded WHERE the symbol is exported to (``meta['export_scope']``). A
+    Solidity library's ``internal`` function is the library's API, and its
+    visibility stays ``internal``."""
+    library_api = _sym_ex(
+        "MathLib.max", language="solidity", modifiers=["internal", "pure"],
+        is_exported=True, meta={"export_scope": "library"})
+    # Control: the same visibility with no scope recorded is cleared.
+    contract_internal = _sym_ex(
+        "Vault._record", language="solidity", modifiers=["internal"], is_exported=True)
+    # The scope keeps a flag, it never sets one.
+    not_exported = _sym_ex(
+        "MathLib.other", language="solidity", modifiers=["internal"],
+        is_exported=False, meta={"export_scope": "library"})
+    _finalize_compute_visibility(
+        _ctx(tmp_path, symbols=[library_api, contract_internal, not_exported]))
+    assert library_api.visibility == "internal"
+    assert library_api.is_exported is True
+    assert library_api.meta["export_scope"] == "library"
+    assert contract_internal.visibility == "internal"
+    assert contract_internal.is_exported is False
+    assert not_exported.is_exported is False
+
+
 def test_finalize_strips_visibility_modifiers_keeps_others(tmp_path: Path) -> None:
     s = _sym_ex("f", language="java", modifiers=["public", "static", "final"])
     _finalize_compute_visibility(_ctx(tmp_path, symbols=[s]))

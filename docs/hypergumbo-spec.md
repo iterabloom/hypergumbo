@@ -1317,7 +1317,7 @@ Field semantics (`id`, `stable_id`, `shape_id`, `fingerprint`, `origin`, `qualit
 - `decorators` / `annotations` (optional, list): Python-style decorators / Java-Kotlin annotations (kept distinct).
 - `visibility_signal` (optional): which signal set the typed `Symbol.visibility` — `language_modifier` / `name_convention` / `default` (INV-jusot).
 - `exported` (optional, bool): exported from its file (ES `export`, Go capitalized name).
-- `export_scope` (optional): finer export visibility (`module` / `package` / `public`) — **reserved; not currently emitted by any producer.**
+- `export_scope` (optional): whom a symbol that is not public is exported to, the producer's positive claim that it is API all the same. `library` on a Solidity library's `internal` function (exported to the library's users; `visibility` stays `internal`). The finalize visibility pass keeps `supply_chain.is_exported` at a non-public `visibility` only where this key is set; the key keeps a flag and never sets one.
 - `export_source` (optional): originating source for re-exported symbols (resolves ES re-export chains).
 - `override` / `virtual` / `abstract` / `static` (optional, bool): method/class modifiers (`static` affects call resolution — no implicit receiver).
 - `is_local` / `is_recursive` / `is_native` (optional, bool): locally-scoped / recursive / native-bridge (JNI, N-API) markers.

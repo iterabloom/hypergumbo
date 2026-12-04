@@ -1142,7 +1142,7 @@
               "description": "Entry-point role on file-shape Symbols (e.g. 'main', 'script'). Fold residue for the ``main_entry`` / ``script`` \u2192 ``file`` migration."
             },
             "export_scope": {
-              "description": "Export visibility scope (e.g. 'module', 'package', 'public'). Finer-grained than the boolean ``exported`` for languages with multi-level visibility."
+              "description": "Whom a symbol that is not public is exported to: the producer's positive claim that it is API all the same. 'library' on a Solidity library's ``internal`` function (the library's users; the compiler copies it into each calling contract). The finalize visibility pass keeps ``is_exported`` at a non-public level only where this key is set."
             },
             "export_source": {
               "description": "Originating source for re-exported symbols (e.g. ES re-export chains). Resolves ``export { foo } from './bar'`` to the underlying definition site."
