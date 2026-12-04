@@ -72,7 +72,8 @@ def repo(tmp_path: Path) -> Path:
     _git(root, "commit", "-q", "-m", "one")
     _git(root, "branch", "base")
     (root / _HUB).write_text("H = 2\n" * 30)
-    (root / _LEAF).write_text("L = 2\n" * 10)
+    # Line 2 is a def, lines 3 and 4 its body, every other line top-level.
+    (root / _LEAF).write_text("L = 2\ndef build():\n    x = 1\n    return x\n" + "L = 3\n" * 6)
     _git(root, "commit", "-q", "-am", "two")
     survey = tmp_path / "cache" / "results" / "tree1" / "build1" / "survey.json"
     survey.parent.mkdir(parents=True)
@@ -102,9 +103,12 @@ def _coverage_db(repo: Path, contexts: dict, name: str = "cov.db") -> Path:
     return db
 
 
-def _gated(repo: Path) -> Path:
+def _gated(repo: Path, *more: str) -> Path:
+    """The gated list. ``more`` is remembered: the plan and the record of one
+    test read the same list unless the test changes it between them."""
     listing = repo.parent / "gated.txt"
-    listing.write_text(f"{_HUB}\n{_LEAF}\n")
+    if more or not listing.exists():
+        listing.write_text("".join(f"{path}\n" for path in (_HUB, _LEAF, *more)))
     return listing
 
 
@@ -133,6 +137,7 @@ def _plan(repo: Path, run_set: tuple[str, ...] = (_A, _B, _C)) -> tuple[str, lis
     listing.write_text("".join(f"{path}\n" for path in run_set))
     skip, plan = repo.parent / "skip.txt", repo.parent / "plan.json"
     done = _helper(repo, "pass-plan", "--run-set", str(listing), "--base-branch", "base",
+                   "--gated", str(_gated(repo)),
                    "--begun-out", str(repo.parent / "begin.json"),
                    "--out-skip", str(skip), "--out-plan", str(plan))
     assert done.returncode == 0, done.stderr
@@ -184,6 +189,7 @@ def test_a_record_keeps_the_gated_files_lines_by_test_file(repo: Path) -> None:
             _LEAF: {_B: [[5, 5]]},
         },
         "at_import": {_HUB: [[1, 2]], _LEAF: [[1, 1]]},
+        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF],
     }, "no shared-fixture context, and each line under the file whose test ran it"
 
 
@@ -218,6 +224,7 @@ def test_a_stopped_run_keeps_what_its_workers_wrote(repo: Path) -> None:
     assert _kept(repo, _rows(repo)[-1]["kept"]) == {
         "by_test": {_HUB: {_A: [[10, 10]], _B: [[20, 20]]}},
         "at_import": {_HUB: [[1, 2]]},
+        "gated": [_HUB, _LEAF], "measured": [_HUB],
     }
 
 
@@ -245,6 +252,7 @@ def test_an_unchanged_tree_skips_every_file_that_passed(repo: Path) -> None:
     assert plan["state"] == row["state"], "the same content is the same state"
     assert plan["carried"] == {_HUB: [[1, 2], [10, 11], [20, 20], [30, 30]],
                                _LEAF: [[1, 1], [5, 5]]}
+    assert plan["measured"] == [_HUB, _LEAF]
 
 
 def test_a_modified_test_file_runs_with_what_depends_on_it(repo: Path) -> None:
@@ -331,6 +339,28 @@ def test_a_delta_that_is_more_than_modified_tests_uses_no_record(
     assert said == f"Pass cache not used: the run recorded at {row['at']} cannot vouch ({why})"
 
 
+def test_a_body_run_at_collection_is_not_lent_as_an_import_line(repo: Path) -> None:
+    """Lines 3 and 4 of leaf.py are a function body some test file ran while
+    it was collected. If that file is edited to stop, a whole run no longer
+    runs them; the record's "run under no test" bucket still holds them."""
+    contexts = {**_COVERAGE, "": {_HUB: [1, 2], _LEAF: [1, 2, 3, 4]}}
+    _record(repo, contexts=contexts)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _B, _C] and plan is not None
+    assert plan["carried"][_LEAF] == [[1, 2], [5, 5]], "the def line runs at import; its body does not"
+
+
+def test_a_record_kept_for_other_files_than_the_gate_reads_is_not_used(repo: Path) -> None:
+    """A file the record knows nothing of would be absent from the gate's
+    report, and a file that is absent cannot fail it."""
+    row = _record(repo)
+    _gated(repo, f"{_SRC}/new_module.py")
+    said, skip, plan = _plan(repo)
+    assert skip == [] and plan is None
+    assert said == (f"Pass cache not used: the run recorded at {row['at']} cannot vouch "
+                    f"(it kept no coverage for {_SRC}/new_module.py, which the gate reads now)")
+
+
 def test_the_manifest_and_tracker_data_are_no_change(repo: Path) -> None:
     _record(repo)
     (repo / ".ci").mkdir()
@@ -396,6 +426,51 @@ def test_a_record_that_cannot_be_asked_says_why(repo: Path) -> None:
     assert "its kept coverage is gone" in _plan(repo)[0]
 
 
+def test_a_reading_of_the_tree_that_fails_leaves_no_file_to_stand_in_for_it(repo: Path) -> None:
+    """A differing file that cannot be read cannot be hashed. The helper
+    exits 0 whatever happens, so what it LEAVES is what a caller goes by:
+    here nothing, and above all not the files an earlier run left."""
+    _record(repo)
+    for name in ("begin.json", "plan.json"):
+        (repo.parent / name).write_text('{"left": "by an earlier run"}')
+    (repo.parent / "skip.txt").write_text(f"{_A}\n")
+    secret = repo / "unreadable.txt"
+    secret.write_text("x")
+    secret.chmod(0)
+    try:
+        listing = repo.parent / "run-set.txt"
+        listing.write_text(f"{_A}\n{_B}\n")
+        done = _helper(repo, "pass-plan", "--run-set", str(listing), "--base-branch", "base",
+                       "--gated", str(_gated(repo)),
+                       "--begun-out", str(repo.parent / "begin.json"),
+                       "--out-skip", str(repo.parent / "skip.txt"),
+                       "--out-plan", str(repo.parent / "plan.json"))
+        assert done.returncode == 0 and "could not hash" in done.stderr
+        assert not (repo.parent / "begin.json").exists()
+        assert not (repo.parent / "plan.json").exists()
+        assert (repo.parent / "skip.txt").read_text() == ""
+        out = repo.parent / "fresh-begin.json"
+        assert _helper(repo, "run-begin", "--out", str(out), "--base-branch", "base").returncode == 0
+        assert not out.exists(), "run-begin writes no state it could not read"
+    finally:
+        secret.chmod(0o644)
+
+
+def test_a_file_whose_name_is_not_plain_ascii_is_seen(repo: Path) -> None:
+    """git quotes such a name unless asked not to, and the quoted spelling is
+    no path: the edit read as a file that is not there, on both sides."""
+    odd = f"{_SRC}/mödule.py"
+    (repo / odd).write_text("M = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "an odd name")
+    row = _record(repo)
+    (repo / odd).write_text("M = 2\n")
+    said, skip, _plan_ = _plan(repo)
+    begun = json.loads((repo.parent / "begin.json").read_text())
+    assert begun["differing"][odd].startswith("100644 ")
+    assert skip == [] and f"{odd} differs and is not a test file" in said, row["at"]
+
+
 def test_the_plan_writes_what_the_run_starts_on(repo: Path) -> None:
     """One reading of the tree serves the plan and the run's record."""
     _record(repo)
@@ -423,6 +498,7 @@ def test_a_run_that_skipped_passes_the_skipped_files_on(repo: Path) -> None:
         "by_test": {_HUB: {_A: [[10, 10]], _B: [[20, 20]], _C: [[30, 31]]},
                     _LEAF: {_B: [[5, 5]]}},
         "at_import": {_HUB: [[1, 2]], _LEAF: [[1, 1]]},
+        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF],
     }
     (repo.parent / "logs" / "runs.d" / f"{first['kept']}.kept.json.gz").unlink()
     said, skip, _plan_ = _plan(repo)
@@ -461,6 +537,49 @@ def test_the_merged_copy_holds_this_runs_lines_and_the_skipped_files(repo: Path)
     assert _lines(out, repo, _LEAF) == [1, 5]
     assert _lines(fresh, repo, _HUB) == [1, 10, 12], "the run's own data is as measured"
     assert _lines(fresh, repo, _LEAF) == []
+
+
+def test_a_file_the_record_measured_stays_in_the_gates_report(repo: Path) -> None:
+    """leaf.py was imported in the recorded run and no test ran a line of it,
+    so nothing is carried for it. Left out of the data, the report would not
+    list it and it could not fail the gate; a whole run lists it."""
+    contexts = {"": {_HUB: [1, 2], _LEAF: [1]}, f"{_A}::test_a|run": {_HUB: [10]},
+                f"{_B}::test_b|run": {_HUB: [20]}, f"{_C}::test_c|run": {_HUB: [30]}}
+    _record(repo, contexts=contexts)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _B, _C] and plan is not None
+    assert _LEAF not in plan["carried"] and _LEAF in plan["measured"]
+    out = repo.parent / "merged.db"
+    done = _helper(repo, "pass-merge", "--plan", str(repo.parent / "plan.json"), "--out", str(out))
+    assert done.returncode == 0, done.stderr
+    data = coverage.CoverageData(basename=str(out))
+    data.read()
+    assert str(repo / _LEAF) in data.measured_files()
+    assert _lines(out, repo, _LEAF) == []
+    report = subprocess.run(
+        [sys.executable, "-m", "coverage", "report", f"--include={_LEAF}", "--fail-under=100"],
+        cwd=str(repo), capture_output=True, text=True,
+        env={**__import__("os").environ, "COVERAGE_FILE": str(out)})
+    assert report.returncode == 2, report.stdout + report.stderr
+    assert "No data to report" not in report.stdout + report.stderr
+
+
+def test_a_merge_that_cannot_be_made_fails_and_leaves_no_copy(repo: Path) -> None:
+    """Every other command of the helper exits 0 on failure. This one is
+    gated on: a copy that is missing or half made reads as "no data"."""
+    out = repo.parent / "merged.db"
+    out.write_text("left by an earlier run")
+    done = _helper(repo, "pass-merge", "--plan", str(repo.parent / "no-plan.json"),
+                   "--out", str(out))
+    assert done.returncode == 1 and "pass-merge failed" in done.stderr
+    assert not out.exists()
+    _record(repo)
+    _plan(repo)
+    broken = repo.parent / "broken.db"
+    broken.write_text("not a coverage database")
+    done = _helper(repo, "pass-merge", "--coverage-db", str(broken),
+                   "--plan", str(repo.parent / "plan.json"), "--out", str(out))
+    assert done.returncode == 1 and not out.exists()
 
 
 def test_with_no_run_at_all_the_copy_holds_the_skipped_files_lines(repo: Path) -> None:

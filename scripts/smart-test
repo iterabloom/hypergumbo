@@ -3220,12 +3220,19 @@ if [[ "$RUN_RECORDS" == "true" ]] && [[ "$USER_PYTEST_ARGS" -eq 0 ]]; then
     if [[ "$SELECT_PASS_CACHE" == "true" ]]; then
         _pass_set=$(mktemp); _pass_skip=$(mktemp)
         echo "$RUN_ORDER" | sed '/^$/d' > "$_pass_set"
-        if "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-plan \
-                --run-set "$_pass_set" --begun-out "$REPO_ROOT/.ci/run-begin.json" \
-                --out-skip "$_pass_skip" --out-plan "$REPO_ROOT/.ci/pass-cache-plan.json" \
-                --base-branch "${BASE_BRANCH:-origin/dev}"; then
+        # The helper never fails a run: a dead one exits 0 like a live one.
+        # So what it LEFT decides, and what an earlier run left is removed
+        # first: a reading of the tree, a plan and a skip list are believed
+        # only when this call wrote them.
+        rm -f "$REPO_ROOT/.ci/run-begin.json" "$REPO_ROOT/.ci/pass-cache-plan.json"
+        "$TOOLS_ROOT/scripts/coverage-select" --repo-root "$REPO_ROOT" pass-plan \
+            --run-set "$_pass_set" --gated "$PASS_CACHE_GATED" \
+            --begun-out "$REPO_ROOT/.ci/run-begin.json" \
+            --out-skip "$_pass_skip" --out-plan "$REPO_ROOT/.ci/pass-cache-plan.json" \
+            --base-branch "${BASE_BRANCH:-origin/dev}" || true
+        if [[ -f "$REPO_ROOT/.ci/run-begin.json" ]]; then
             PASS_CACHE_BEGUN="$REPO_ROOT/.ci/run-begin.json"
-            if [[ -s "$_pass_skip" ]]; then
+            if [[ -s "$_pass_skip" ]] && [[ -f "$REPO_ROOT/.ci/pass-cache-plan.json" ]]; then
                 PASS_CACHE_PLAN="$REPO_ROOT/.ci/pass-cache-plan.json"
                 RUN_ORDER=$(echo "$RUN_ORDER" | grep -vxFf "$_pass_skip" || true)
                 AFFECTED_TESTS=$(echo "$AFFECTED_TESTS" | grep -vxFf "$_pass_skip" || true)
@@ -3296,7 +3303,11 @@ TEST_EXIT=$?
 # `MANIFEST_TESTS` is the pre-union set — the static slice plus its declarative
 # augmentations — which is exactly what the first 10 observations were compared
 # against, so the time series stays continuous across the phase boundary.
-if [[ "$SELECT_SHADOW" == "true" ]] && [[ -n "$CHANGED_FILES" ]]; then
+#
+# NOT AFTER A SKIP (the pass cache): the junit of such a run lacks the skipped
+# files, so the comparison would find most of the selection unmatched and
+# store an observation that looks like a failed join.
+if [[ "$SELECT_SHADOW" == "true" ]] && [[ -n "$CHANGED_FILES" ]] && [[ -z "$PASS_CACHE_PLAN" ]]; then
     _sel_changed=$(mktemp); _sel_actual=$(mktemp)
     echo "$CHANGED_FILES" | grep -E '\.py$' > "$_sel_changed" || true
     echo "$MANIFEST_TESTS" | sed '/^$/d' > "$_sel_actual" || true

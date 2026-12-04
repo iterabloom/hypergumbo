@@ -109,6 +109,28 @@ def test_a_run_the_early_stop_ended_says_so(tmp_path: Path, workers: str) -> Non
 
 
 @pytest.mark.parametrize("workers", ["0", "2"])
+def test_a_stopped_run_still_names_what_was_deselected(tmp_path: Path, workers: str) -> None:
+    """A stop the session makes itself still closes its workers in the
+    orderly way, so what they deselected reaches the controller. Were it
+    lost, a file whose deselected tests never ran would read as having run
+    whole. (An interrupt from OUTSIDE does not close them so; a record of
+    such a run is not used: ``pass_cache.refusal``.)"""
+    files = {
+        "test_a_first.py": "def test_bad():\n    assert False\n\ndef test_left_out():\n    pass\n",
+        "test_b_slow.py": (
+            "import time\nimport pytest\n\n"
+            "@pytest.mark.parametrize('i', range(40))\n"
+            "def test_slow(i):\n    time.sleep(0.1)\n"
+        ),
+    }
+    done, outcome = _run(tmp_path, "-n", workers, "--fail-grace=0.5", "-k", "not left_out",
+                         files=files, plugins=("pytest_fail_grace",))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert outcome is not None and outcome["stopped"]
+    assert outcome["deselected"] == ["test_a_first.py::test_left_out"]
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
 def test_a_red_run_that_went_to_the_end_did_not_stop(tmp_path: Path, workers: str) -> None:
     """The control for the stop: a failure alone is not one."""
     files = {"test_a.py": "def test_bad():\n    assert False\n\ndef test_ok():\n    pass\n"}

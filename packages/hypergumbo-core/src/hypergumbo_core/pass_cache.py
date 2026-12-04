@@ -29,22 +29,35 @@ THE COVERAGE GATE MUST NOT TURN GREEN ON A SKIP. The gate reads the lines the
 run's tests executed in the changed source files; a skipped file's lines are
 missing from this run's data. A record therefore keeps, for the gated files,
 the lines each test file ran (:func:`keep`), and :func:`carried` hands back
-the lines of the files skipped now. Two kinds of line are deliberately not
-attributable to a test file, and each gets the cautious answer:
+the lines of the files skipped now. Lines that no test file can be shown to
+run get the cautious answer:
 
-- lines run at import, under no test: carried for a module only when a
-  skipped test file ran some other line of it, which shows it imports the
-  module;
+- lines run under no test (coverage's empty context) are of two kinds that
+  the data does not tell apart: a module's own top-level statements, which
+  run whenever anything imports it, and function bodies some test file
+  called while it was being collected. Only the first kind is carried
+  (:func:`import_time_lines` reads them off the source), and only for a
+  module some skipped test file ran another line of, which shows that file
+  imports it. A body run at collection is the calling file's to show again;
 - lines run inside a shared fixture or a cached function (the ``|shared|``
-  contexts): never carried, because nothing here says which tests used them.
+  contexts) are never carried: nothing here says which tests used them.
+
+A FILE THE GATE READS MUST NOT DROP OUT OF ITS REPORT. A coverage report
+leaves out a file it has no data for, and a report of nothing passes. So a
+record says which gated files its run measured at all (``measured``), the
+caller names each of them in the data the gate reads even when no line is
+carried for it, and a record that kept coverage for other files than the gate
+reads now is not used (:func:`gate_refusal`).
 
 So the gate after a skip can be red where a whole run would be green (the
-record could not vouch for a line), and the caller says so. It cannot be green
-where a whole run would be red, as far as the record is true: a kept line was
-run by a file whose inputs have not changed.
+record could not vouch for a line), and the caller says so. The rules above
+are what keeps it from being green where a whole run would be red: a carried
+line was run by a file whose inputs have not changed, or is a top-level
+statement of a module such a file imports.
 """
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field
 from typing import Callable, Collection, Iterable, Mapping, Optional
 
@@ -143,6 +156,11 @@ def refusal(row: Mapping[str, object], *, environment: str, root: str) -> Option
     if outcome.get("crashed_workers"):
         # A dead worker's coverage is lost while its earlier tests read as passed.
         return "a worker died during its run"
+    if outcome.get("stopped") == "interrupted":
+        # Interrupted from outside, the session ends without the orderly
+        # close in which its parts report; a stop the session made itself
+        # (the early stop, a count stop) names its own reason and is orderly.
+        return "its run was interrupted"
     if not isinstance(row.get("kept"), str):
         return "it kept no coverage"
     return None
@@ -178,10 +196,14 @@ def skippable(
 class KeptLines:
     """The part of a run's coverage a record keeps, for the gated source
     files: ``by_test[source][test file]`` are the lines the file's tests ran,
-    ``at_import[source]`` the lines run under no test."""
+    ``at_import[source]`` the lines run under no test. ``gated`` are the
+    files the run was asked to keep for, and ``measured`` those of them the
+    run's data mentions at all, under any context."""
 
     by_test: Mapping[str, Mapping[str, frozenset[int]]] = field(default_factory=dict)
     at_import: Mapping[str, frozenset[int]] = field(default_factory=dict)
+    gated: frozenset[str] = frozenset()
+    measured: frozenset[str] = frozenset()
 
 
 def keep(
@@ -192,8 +214,12 @@ def keep(
     with a phase suffix; the shared contexts are left out (module docstring)."""
     by_test: dict[str, dict[str, set[int]]] = {}
     at_import: dict[str, set[int]] = {}
+    measured: set[str] = set()
     for source, context, lines in rows:
-        if source not in gated or context.startswith(SHARED_CONTEXT):
+        if source not in gated:
+            continue
+        measured.add(source)
+        if context.startswith(SHARED_CONTEXT):
             continue
         if context == "":
             at_import.setdefault(source, set()).update(lines)
@@ -204,18 +230,60 @@ def keep(
         {source: {test: frozenset(lines) for test, lines in per.items()}
          for source, per in by_test.items()},
         {source: frozenset(lines) for source, lines in at_import.items()},
+        frozenset(gated), frozenset(measured),
     )
 
 
-def carried(kept: KeptLines, skipped: Collection[str]) -> dict[str, frozenset[int]]:
+def import_time_lines(source: str) -> frozenset[int]:
+    """The lines of a module's text that run when it is imported: all of it
+    but the bodies of its functions (a ``def`` line and its decorators run;
+    what the function does when called does not). Text that does not parse
+    has none: nothing is claimed about it."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return frozenset()
+    lines = set(range(1, len(source.splitlines()) + 1))
+    headers: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            lines.difference_update(range(node.body[0].lineno, (node.end_lineno or 0) + 1))
+            headers.add(node.lineno)
+        elif isinstance(node, ast.Lambda) and node.body.lineno > node.lineno:
+            lines.difference_update(range(node.body.lineno, (node.body.end_lineno or 0) + 1))
+    # A def nested in a function body is no header of the module: its line
+    # went with the body it is in.
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for inner in ast.walk(node):
+                if inner is not node and isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    headers.discard(inner.lineno)
+    return frozenset(lines | headers)
+
+
+def gate_refusal(kept: KeptLines, gated: Collection[str]) -> Optional[str]:
+    """Why ``kept`` cannot feed a gate that reads ``gated``, or ``None``: it
+    must have been kept for every one of those files, or a file it knows
+    nothing of would pass as "no data"."""
+    unknown = sorted(set(gated) - kept.gated)
+    if unknown:
+        return f"it kept no coverage for {unknown[0]}, which the gate reads now"
+    return None
+
+
+def carried(
+    kept: KeptLines, skipped: Collection[str], import_lines: Mapping[str, Collection[int]],
+) -> dict[str, frozenset[int]]:
     """The lines ``kept`` vouches for when ``skipped`` do not run: what those
-    files' tests ran, and a module's import-time lines where one of them ran
-    a line of it."""
+    files' tests ran, and, where one of them ran a line of a module, the
+    module's top-level lines among those run under no test
+    (``import_lines[source]``: :func:`import_time_lines` of its text)."""
     out: dict[str, frozenset[int]] = {}
     for source, per in kept.by_test.items():
         ran = frozenset().union(*(lines for test, lines in per.items() if test in skipped))
         if ran:
-            out[source] = ran | kept.at_import.get(source, frozenset())
+            at_import = kept.at_import.get(source, frozenset())
+            out[source] = ran | (at_import & frozenset(import_lines.get(source, ())))
     return out
 
 
@@ -230,7 +298,11 @@ def merged(fresh: KeptLines, old: KeptLines, skipped: Collection[str]) -> KeptLi
             by_test.setdefault(source, {}).update(taken)
             at_import[source] = (at_import.get(source, frozenset())
                                  | old.at_import.get(source, frozenset()))
-    return KeptLines(by_test, at_import)
+    # What the skipped files' run measured is taken whole: which of those
+    # files a skipped test imports is not known, and a file wrongly left out
+    # would drop from the gate's report.
+    measured = fresh.measured | (old.measured if skipped else frozenset())
+    return KeptLines(by_test, at_import, fresh.gated, measured)
 
 
 def to_json(kept: KeptLines) -> dict[str, object]:
@@ -239,6 +311,8 @@ def to_json(kept: KeptLines) -> dict[str, object]:
         "by_test": {source: {test: _runs(lines) for test, lines in sorted(per.items())}
                     for source, per in sorted(kept.by_test.items())},
         "at_import": {source: _runs(lines) for source, lines in sorted(kept.at_import.items())},
+        "gated": sorted(kept.gated),
+        "measured": sorted(kept.measured),
     }
 
 
@@ -252,7 +326,12 @@ def from_json(data: Mapping[str, object]) -> KeptLines:
         {str(source): {str(test): _lines(runs) for test, runs in per.items()}
          for source, per in by_test.items() if isinstance(per, dict)},
         {str(source): _lines(runs) for source, runs in at_import.items()},
+        _names(data.get("gated")), _names(data.get("measured")),
     )
+
+
+def _names(listed: object) -> frozenset[str]:
+    return frozenset(str(name) for name in listed) if isinstance(listed, list) else frozenset()
 
 
 def _runs(lines: Iterable[int]) -> list[list[int]]:

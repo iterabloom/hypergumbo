@@ -25,12 +25,15 @@ _ALL_FIRST = ('if [[ -n "$PASS_CACHE_PLAN" ]] && '
               '[[ -z "$(echo "$RUN_ORDER" | sed \'/^$/d\')" ]]; then')
 
 #: A helper that logs its arguments and, asked for a plan, skips ``{skip}``.
+#: ``{leaves}`` names which of its three files it writes: a helper that died
+#: exits 0 like one that lived, so what it left is all a caller can go by.
 _STUB = """#!/usr/bin/env bash
 ( IFS='|'; printf '%s\\n' "$*" ) >> "{calls}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --out-skip) printf '{skip}' > "$2"; shift ;;
-        --begun-out) echo '{{}}' > "$2"; shift ;;
+        --out-skip) [[ "{leaves}" == *skip* ]] && printf '{skip}' > "$2"; shift ;;
+        --begun-out) [[ "{leaves}" == *begun* ]] && echo '{{}}' > "$2"; shift ;;
+        --out-plan) [[ "{leaves}" == *plan* ]] && echo '{{}}' > "$2"; shift ;;
     esac
     shift
 done
@@ -64,20 +67,24 @@ def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
                           text=True, cwd=str(cwd))
 
 
-def _stub(tmp_path: Path, *, skip: str = "", rc: int = 0) -> Path:
+def _stub(tmp_path: Path, *, skip: str = "", rc: int = 0,
+          leaves: str = "begun skip plan") -> Path:
     scripts = tmp_path / "scripts"
     scripts.mkdir(exist_ok=True)
     (tmp_path / ".ci").mkdir(exist_ok=True)
     calls = tmp_path / "helper.calls"
-    (scripts / "coverage-select").write_text(_STUB.format(calls=calls, skip=skip, rc=rc))
+    (scripts / "coverage-select").write_text(
+        _STUB.format(calls=calls, skip=skip, rc=rc, leaves=leaves))
     (scripts / "coverage-select").chmod(0o755)
     return calls
 
 
-def _plan(tmp_path: Path, *, setup: tuple[str, ...] = (), skip: str = "",
-          rc: int = 0) -> tuple[list[str], dict[str, str]]:
+def _plan(tmp_path: Path, *, setup: tuple[str, ...] = (), skip: str = "", rc: int = 0,
+          leaves: str = "begun skip plan") -> tuple[list[str], dict[str, str]]:
     """Drive the real plan block. Returns (helper calls, the variables left)."""
-    calls = _stub(tmp_path, skip=skip, rc=rc)
+    calls = _stub(tmp_path, skip=skip, rc=rc, leaves=leaves)
+    for stale in ("run-begin.json", "pass-cache-plan.json"):
+        (tmp_path / ".ci" / stale).write_text("left by an earlier run")
     script = "\n".join([
         "set -euo pipefail",
         f'REPO_ROOT="{tmp_path}"', f'TOOLS_ROOT="{tmp_path}"',
@@ -113,7 +120,8 @@ class TestThePlanBlock:
         (call,) = calls
         assert re.fullmatch(
             re.escape(f"--repo-root|{tmp_path}|pass-plan|--run-set|") + r"[^|]+"
-            + re.escape(f"|--begun-out|{tmp_path}/.ci/run-begin.json|--out-skip|") + r"[^|]+"
+            + re.escape(f"|--gated|{tmp_path}/.ci/pass-cache-gated.txt"
+                        f"|--begun-out|{tmp_path}/.ci/run-begin.json|--out-skip|") + r"[^|]+"
             + re.escape(f"|--out-plan|{tmp_path}/.ci/pass-cache-plan.json"
                         "|--base-branch|origin/dev"), call), call
 
@@ -144,10 +152,29 @@ class TestThePlanBlock:
             "the tree was read once; run_pytest does not read it again")
 
     def test_a_dead_helper_skips_nothing_and_the_run_reads_its_own_tree(self, tmp_path) -> None:
-        calls, left = _plan(tmp_path, skip="t/test_a.py\\n", rc=3)
-        assert len(calls) == 1
+        """It exits 0 dead or alive and left nothing. The files an EARLIER run
+        left are gone before it is called, so none of them is believed."""
+        for number, rc in enumerate((0, 3)):
+            root = tmp_path / str(number)
+            root.mkdir()
+            calls, left = _plan(root, skip="t/test_a.py\\n", rc=rc, leaves="")
+            assert len(calls) == 1
+            assert left["ORDER"] == "t/test_c.py,t/test_a.py,t/test_b.py,"
+            assert left["PLAN"] == "" and left["BEGUN"] == ""
+            assert not (root / ".ci/run-begin.json").exists()
+            assert not (root / ".ci/pass-cache-plan.json").exists()
+
+    def test_a_skip_list_without_its_plan_is_not_acted_on(self, tmp_path) -> None:
+        """The helper died between the two: nothing justifies the list."""
+        _calls, left = _plan(tmp_path, skip="t/test_a.py\\n", leaves="begun skip")
         assert left["ORDER"] == "t/test_c.py,t/test_a.py,t/test_b.py,"
-        assert left["PLAN"] == "" and left["BEGUN"] == ""
+        assert left["PLAN"] == "" and left["COUNT"] == "3"
+        assert left["BEGUN"] == f"{tmp_path}/.ci/run-begin.json", "the tree was read"
+
+    def test_a_skip_list_without_a_reading_of_the_tree_is_not_acted_on(self, tmp_path) -> None:
+        _calls, left = _plan(tmp_path, skip="t/test_a.py\\n", leaves="skip plan")
+        assert left["ORDER"] == "t/test_c.py,t/test_a.py,t/test_b.py,"
+        assert (left["PLAN"], left["BEGUN"]) == ("", "")
 
     def test_the_switch_off_asks_nothing_and_still_lets_the_run_leave_a_record(
             self, tmp_path) -> None:
@@ -305,6 +332,12 @@ class TestWhereItSits:
         assert plan < _TEXT.index(_ALL_FIRST) < by_statement < run
         fold = _TEXT.index("\nfold_selection_index\n", run)
         assert fold < _TEXT.index('pass_cache_gate "$PASS_CACHE_PLAN" "$REPO_ROOT/.coverage"')
+
+    def test_a_run_that_skipped_stores_no_shadow_observation(self) -> None:
+        """Its junit lacks the skipped files: the comparison would read as a
+        failed join and the observation would be dropped as untrustworthy."""
+        assert ('if [[ "$SELECT_SHADOW" == "true" ]] && [[ -n "$CHANGED_FILES" ]] '
+                '&& [[ -z "$PASS_CACHE_PLAN" ]]; then') in _TEXT
 
     def test_the_run_record_is_given_the_gated_files_and_the_plan(self) -> None:
         body = _function("run_pytest")

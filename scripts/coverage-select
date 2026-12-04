@@ -749,7 +749,10 @@ def _git_z(root: Path, *argv: str) -> list[str]:
     if done.returncode != 0:
         raise RuntimeError(f"git {' '.join(argv[:2])} failed: "
                            f"{done.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    return [name for name in done.stdout.decode("utf-8", "replace").split("\0") if name]
+    # surrogateescape: a name that is not UTF-8 stays the path it is. Read
+    # with "replace" it would name no file, and a file that is there would
+    # read as absent.
+    return [name for name in done.stdout.decode("utf-8", "surrogateescape").split("\0") if name]
 
 
 def _git_knows(root: Path, name: str) -> bool:
@@ -1367,13 +1370,23 @@ def _by_statement_facts(root: Path, index: Path, base: str, changed: list[str],
 def _tree_tokens(root: Path, paths: set[str]) -> dict[str, str | None]:
     """``"<mode> <blob>"`` of each path as the working tree holds it, spelled
     as ``git ls-tree`` spells a committed one; ``None`` for a path that is no
-    file there."""
+    file there.
+
+    ``None`` means ABSENT and nothing else. A file that is there and cannot
+    be hashed (unreadable, gone between the listing and the read, a name the
+    path list cannot carry) raises: read as absent, it would compare equal to
+    the same failure on another day and a changed file would go unseen."""
     tokens: dict[str, str | None] = dict.fromkeys(paths)
     regular = sorted(p for p in paths if (root / p).is_file() and not (root / p).is_symlink())
+    if any("\n" in path for path in regular):
+        raise RuntimeError("a differing path holds a newline: the tree cannot be named")
     done = subprocess.run(["git", "-C", str(root), "hash-object", "--stdin-paths"],  # noqa: S603, S607
-                          input="\n".join(regular), capture_output=True, text=True)
-    blobs = done.stdout.split() if done.returncode == 0 else []
-    for path, blob in zip(regular, blobs if len(blobs) == len(regular) else []):
+                          input="".join(f"{path}\n" for path in regular),
+                          capture_output=True, text=True)
+    blobs = done.stdout.split()
+    if done.returncode != 0 or len(blobs) != len(regular):
+        raise RuntimeError("git could not hash the differing files: " + done.stderr.strip()[:200])
+    for path, blob in zip(regular, blobs, strict=True):
         mode = "100755" if (root / path).stat().st_mode & 0o100 else "100644"
         tokens[path] = f"{mode} {blob}"
     for path in paths:
@@ -1409,9 +1422,11 @@ def _begin(root: Path, runs: Path, base_branch: str) -> dict[str, object]:
     # The state takes EVERY path that differs, tracker data and files outside
     # the change surface included: what counts as a change is a reader's
     # question, and a path left out here cannot be asked about later.
+    # -z: without it git quotes a name that is not plain ASCII, and the quoted
+    # spelling is no path.
     differing = _tree_tokens(root, {
-        *_git_lines(root, "diff", "--name-only", "HEAD"),
-        *_git_lines(root, "ls-files", "--others", "--exclude-standard")})
+        *_git_z(root, "diff", "--name-only", "--no-renames", "-z", "HEAD"),
+        *_git_z(root, "ls-files", "--others", "--exclude-standard", "-z")})
     return {
         "at": _now(), "head": head, "base": base,
         "changed_files": sorted({*committed, *tracked, *untracked}),
@@ -1607,10 +1622,13 @@ def cmd_pass_plan(args: argparse.Namespace) -> int:
     """
     root = Path(args.repo_root).resolve()
     runs = Path(args.runs)
+    # Whatever an earlier run left goes first: if reading the tree fails, no
+    # file must stand in for this run's reading, plan or skip list.
+    for stale in (args.begun_out, args.out_plan):
+        Path(stale).unlink(missing_ok=True)
+    Path(args.out_skip).write_text("")
     begun = _begin(root, runs, args.base_branch)
     Path(args.begun_out).write_text(json.dumps(begun))
-    Path(args.out_skip).write_text("")
-    Path(args.out_plan).unlink(missing_ok=True)
     selected = _lines(args.run_set)
     row = next((r for r in reversed(load_observations(runs))
                 if r.get("kind") == "selected" and r.get("kept")
@@ -1620,9 +1638,12 @@ def cmd_pass_plan(args: argparse.Namespace) -> int:
     why = pass_cache.refusal(row, environment=str(begun["environment"]), root=str(root))
     if why is None and not _git_knows(root, f"{row['head']}^{{commit}}"):
         why = "git no longer has its commit"
-    kept = None if why else load_kept(runs.with_suffix(".d"), str(row["kept"]))
-    if why is None and kept is None:
+    stored = None if why else load_kept(runs.with_suffix(".d"), str(row["kept"]))
+    if why is None and stored is None:
         why = "its kept coverage is gone"
+    kept = pass_cache.from_json(stored or {})
+    if why is None:
+        why = pass_cache.gate_refusal(kept, _lines(args.gated))
     skip: list[str] = []
     if why is None:
         differences = pass_cache.delta(
@@ -1644,17 +1665,33 @@ def cmd_pass_plan(args: argparse.Namespace) -> int:
         return 0
     if not skip:
         return 0
-    lines = pass_cache.carried(pass_cache.from_json(kept or {}), set(skip))
-    Path(args.out_skip).write_text("".join(f"{path}\n" for path in skip))
+    # The sources are as the record's run saw them: the delta holds test
+    # files only.
+    top_level = {source: pass_cache.import_time_lines(_text(root / source))
+                 for source in kept.at_import}
+    lines = pass_cache.carried(kept, set(skip), top_level)
     Path(args.out_plan).write_text(json.dumps({
         "state": begun["state"], "from_state": row["state"], "from_at": row["at"],
         "kept": row["kept"], "skipped": skip,
         "carried": pass_cache.to_json(pass_cache.KeptLines(at_import=lines))["at_import"],
+        "measured": sorted(kept.measured),
     }))
+    # LAST: the skip list is what the caller acts on, and it must not exist
+    # without the plan that justifies it.
+    Path(args.out_skip).write_text("".join(f"{path}\n" for path in skip))
     print(f"Pass cache skipped {len(skip)} of {len(selected)} test file(s): each passed in "
           f"the run recorded at {row['at']} (state {str(row['state'])[:12]}), and nothing "
           "that differs since reaches it (--no-pass-cache runs them)")
     return 0
+
+
+def _text(path: Path) -> str:
+    """The file's text; empty when it cannot be read (nothing is then claimed
+    about it)."""
+    try:
+        return path.read_text()
+    except (OSError, ValueError):
+        return ""
 
 
 #: The coverage context the carried lines are stored under in a merged copy.
@@ -1669,17 +1706,33 @@ def cmd_pass_merge(args: argparse.Namespace) -> int:
     import coverage
 
     root = Path(args.repo_root).resolve()
-    plan = _json_file(args.plan) or {}
-    carried = pass_cache.from_json({"by_test": {}, "at_import": plan.get("carried") or {}}).at_import
     out = Path(args.out)
     out.unlink(missing_ok=True)
-    if args.coverage_db and Path(args.coverage_db).exists():
-        shutil.copyfile(args.coverage_db, out)
-    data = coverage.CoverageData(basename=str(out))
-    data.read()
-    data.set_context(_PASS_CONTEXT)
-    data.add_lines({str(root / source): sorted(lines) for source, lines in carried.items()})
-    data.write()
+    # EXIT 1 ON ANY FAILURE, unlike this script's other commands: the caller
+    # gates on the copy, and a copy that is missing or half made reads as "no
+    # data", which a gate passes.
+    try:
+        plan = _json_file(args.plan)
+        if plan is None:
+            raise RuntimeError(f"no plan at {args.plan}")
+        carried = pass_cache.from_json(
+            {"by_test": {}, "at_import": plan.get("carried") or {}}).at_import
+        if args.coverage_db and Path(args.coverage_db).exists():
+            shutil.copyfile(args.coverage_db, out)
+        data = coverage.CoverageData(basename=str(out))
+        data.read()
+        data.set_context(_PASS_CONTEXT)
+        # Every file the record's run measured is named, with no line when
+        # none is carried: a report leaves out a file it has no data for, and
+        # a file left out cannot fail the gate.
+        named = {str(root / source): [] for source in plan.get("measured") or []}
+        named.update({str(root / source): sorted(lines) for source, lines in carried.items()})
+        data.add_lines(named)
+        data.write()
+    except Exception as exc:
+        out.unlink(missing_ok=True)
+        print(f"[coverage-select] pass-merge failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1892,6 +1945,8 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("--begun-out", required=True)
     pp.add_argument("--out-skip", required=True)
     pp.add_argument("--out-plan", required=True)
+    pp.add_argument("--gated", default=None,
+                    help="a file naming the source files the coverage gate reads")
     pp.add_argument("--base-branch", default="origin/dev")
     pp.set_defaults(func=cmd_pass_plan)
 
