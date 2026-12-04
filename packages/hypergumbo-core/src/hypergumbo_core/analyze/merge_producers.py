@@ -78,7 +78,13 @@ that now agree on all three are FOLDED here (not left for
 name), which is the same every run but is not the policy's precedence,
 while the fold must be incumbent-first): the
 survivor is the incumbent's edge, the others' call sites are absorbed
-(``_absorb_call_site``), ``origin`` is the union, and ``confidence`` is
+(``_absorb_call_site``; an edge that is another producer's account of a call
+line a member already stands for is ONE site described twice and is folded
+into that member first, ``_absorb_members``: a per-call-site key only one
+producer states is that site's value, section 1's "no entry from the producer
+that did not observe". Two producers that give one call different lines, as
+they can for a call written over several lines, are not paired and stay two
+sites), ``origin`` is the union, and ``confidence`` is
 COMBINED, not arbitrated by precedence: two DISTINCT inference pathways
 (different ``evidence_type``) reaching one edge make it ``corroborated``
 at the policy's ``corroborated_confidence`` (default
