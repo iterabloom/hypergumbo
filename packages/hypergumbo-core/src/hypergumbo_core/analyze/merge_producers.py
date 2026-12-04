@@ -26,7 +26,8 @@ WHAT IT READS, AND FROM WHERE. Nothing here is Rust-shaped:
   ``Symbol.span`` is the identifier token or the item. Two records pair
   when they share a path and a key and their spans satisfy the roles: a
   token inside an item, an item on the same start and end lines as an
-  item, or a token at the same start line and column as a token.
+  item, or a token at the same start line and column as a token. The
+  incumbent's FILE nodes take no part: a file is not a declaration.
   ``merge_participants``
   supplies the anchored producers and REFUSES, naming the analyzer, a
   producer of a shared language with no declaration; that exception is
@@ -171,6 +172,13 @@ PASS_ID = "producer-merge"
 #: evidence and noisy-OR overstates producers reading the same text. The
 #: built-in policy's default; configurable as
 #: ``[merge] corroborated_confidence`` (WI-hukuf).
+
+#: A file node is not a declaration another producer can hold a record of:
+#: its name is its path and its span every line of the file. Under a
+#: last-dotted-segment name key its key is the file's EXTENSION, so it would
+#: stand as a candidate for any declaration of that name anywhere in the
+#: file (a variable ``ts`` in ``a.ts``). It is left out of the pairing table.
+_FILE_KIND = "file"
 
 #: Attributes whose candidates are recorded per merged record (ADR-0057 §1).
 TRACKED_ATTRIBUTES: Tuple[str, ...] = (
@@ -790,6 +798,8 @@ def merge_producer_records(
 
         index: Dict[Tuple[str, str], List[Symbol]] = {}
         for record in present[incumbent_analyzer.name]:
+            if record.kind == _FILE_KIND:
+                continue
             index.setdefault((record.path, incumbent_anchor.name_key(record.name)), []).append(record)
 
         for alternative in alternatives:

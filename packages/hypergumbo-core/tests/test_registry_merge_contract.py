@@ -144,10 +144,16 @@ class TestEveryProducerOfASharedLanguageIsDeclared:
                     stale.append((analyzer.name, partner))
         assert stale == []
 
-    def test_the_js_family_declares_disjointness_symmetrically(self) -> None:
+    def test_the_component_analyzers_declare_the_js_family_disjoint(self) -> None:
+        """One registration carries one relation. The ``javascript``
+        analyzer's is its anchor (it is the incumbent beside the
+        ``scip_typescript`` backend), so the disjointness from the component
+        analyzers is declared on THEIR registrations, which is enough for the
+        pair (``_pair_is_declared`` reads either side)."""
         reg = _discovered()
-        assert isinstance(reg["javascript"].merge, MergeDisjoint)
-        assert set(reg["javascript"].merge.partners) == {"vue", "svelte"}
+        assert isinstance(reg["javascript"].merge, MergeAnchor)
+        assert reg["javascript"].merge.span_role == SPAN_ROLE_ITEM
+        assert reg["javascript"].merge.name_key("Shape.area") == "area"
         for template in ("svelte", "vue"):
             assert isinstance(reg[template].merge, MergeDisjoint)
             assert reg[template].merge.partners == ("javascript",)
@@ -334,7 +340,7 @@ class TestEveryProducerDeclaresTheOriginItsRecordsCarry:
         for name in ("rust", "javascript", "svelte", "vue"):
             assert reg[name].emits_origin is None
         declared = {a.name for a in reg.values() if a.emits_origin is not None}
-        assert declared == {"rust_analyzer", "scip_python"}
+        assert declared == {"rust_analyzer", "scip_python", "scip_typescript"}
 
     def test_every_declared_origin_is_a_known_pass_id(self) -> None:
         """A declaration may not invent a vocabulary. The value has to be one

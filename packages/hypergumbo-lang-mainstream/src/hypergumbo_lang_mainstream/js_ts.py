@@ -375,7 +375,10 @@ from hypergumbo_core.taxonomy import get_language
 from hypergumbo_core.js_package_entry import (
     is_node_core_module, nearest_package_root,
 )
-from hypergumbo_core.qualified_name_axis import separator_for_language
+from hypergumbo_core.qualified_name_axis import (
+    QUALIFIED_NAME_SEPARATORS,
+    separator_for_language,
+)
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
@@ -412,7 +415,12 @@ from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
     resolving_type_names,
 )
-from hypergumbo_core.analyze.registry import MergeDisjoint, register_analyzer
+from hypergumbo_core.analyze.registry import (
+    SPAN_ROLE_ITEM,
+    MergeAnchor,
+    last_segment,
+    register_analyzer,
+)
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_core.dataflow import annotate_dataflow, get_dataflow_config
 from hypergumbo_lang_mainstream.symbol_introspection import (
@@ -9714,18 +9722,34 @@ def _analyze_vue_file(
     return _analyze_sfc_file(file_path, run)
 
 
-# This analyzer shares ``vue`` and ``svelte`` with the component analyzers
-# but never a record (ADR-0057 §10, WI-hohuh) — it reads a component file's
-# <script> block (functions, classes, variables), they read its template
-# (slots, events, blocks, directives). Declared, not inferred: a rule keyed
-# on "two backends for one language" would misfire on exactly this pair.
-# ``test_registry_merge_contract`` runs both sides on a component and pins
-# that the record sets are disjoint.
+# Two relations with other producers, both declared (ADR-0057 §10).
+#
+# With the ``scip_typescript`` backend this analyzer is the INCUMBENT for
+# ``javascript`` and ``typescript``: the two emit a record each for one
+# declaration, and the anchor says how they pair. ``Symbol.name`` here is
+# qualified by the owner (``Shape.area``), so the declaration's own name is
+# the last segment, and ``Symbol.span`` is the whole item.
+#
+# With the component analyzers it shares ``vue`` and ``svelte`` but never a
+# record: it reads a component file's <script> block (functions, classes,
+# variables), they read its template (slots, events, blocks, directives).
+# That is declared on THEIR registrations (``MergeDisjoint`` naming this
+# analyzer), which is enough for the pair: a registration carries one
+# relation, and this one's is the anchor. Declared, not inferred: a rule
+# keyed on "two backends for one language" would misfire on exactly that
+# pair. ``test_registry_merge_contract`` runs both sides on a component and
+# pins that the record sets are disjoint.
 @register_analyzer(
     "javascript",
     supports_max_files=True,
     languages=["javascript", "typescript", "vue", "svelte"],
-    merge=MergeDisjoint(partners=("vue", "svelte")),
+    merge=MergeAnchor(
+        name_key=last_segment(QUALIFIED_NAME_SEPARATORS["javascript"]),
+        span_role=SPAN_ROLE_ITEM,
+        # Nothing to declare: every tracked attribute's default is absent,
+        # so each record says for itself whether this producer observed it.
+        observes=(),
+    ),
 )
 def analyze_javascript(
     repo_root: Path, max_files: int | None = None
