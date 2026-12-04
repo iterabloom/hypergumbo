@@ -272,8 +272,11 @@ class TestWhereItSits:
 
     def test_the_environment_switch_turns_it_off(self, tmp_path) -> None:
         line = '[[ "${SMART_TEST_PASS_CACHE:-1}" == "0" ]] && SELECT_PASS_CACHE=false'
+        # Unset, not left alone: the run this test is part of may itself have
+        # been started with the switch off.
         for value, expected in (("0", "false"), ("1", "true"), (None, "true")):
-            setting = "" if value is None else f"SMART_TEST_PASS_CACHE={value}"
+            setting = ("unset SMART_TEST_PASS_CACHE" if value is None
+                       else f"SMART_TEST_PASS_CACHE={value}")
             done = _bash(f'{setting}\nSELECT_PASS_CACHE=true\n{line}\necho "$SELECT_PASS_CACHE"',
                          tmp_path)
             assert done.stdout.strip() == expected
