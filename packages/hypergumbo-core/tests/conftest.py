@@ -98,6 +98,38 @@ def _repair_wrapper(repo_root: Path) -> bool:
 
 
 @pytest.fixture(autouse=True)
+def _hg_environment_restored_after_test() -> Iterator[None]:
+    """Hand the next test the environment this one was given.
+
+    ``hypergumbo_core.cli`` writes ``--backend`` into ``os.environ`` (one
+    variable per opt-in backend) for the rest of the process, and
+    ``monkeypatch.delenv(name, raising=False)`` records nothing to undo for a
+    variable that was absent. A test calling ``main`` in-process therefore
+    switches a backend on or off for every later test of its xdist worker.
+
+    The repository-root ``conftest.py`` holds the same fixture, and a run of
+    this package alone never loads that file: this package's
+    ``pyproject.toml`` has a ``[tool.pytest.ini_options]`` table, so pytest
+    looks for conftest files no higher than ``packages/hypergumbo-core``. The
+    per-package CI job, ``scripts/check-package-coverage`` and the
+    each-package-alone step of ``scripts/prepr`` are such runs. In a run from
+    the repository root this one takes the root one's place for this
+    package's tests (same name, nearer conftest).
+
+    Defined before the fixtures below so that it is set up first and torn
+    down last: it takes its copy before ``isolate_hypergumbo_cache`` pins the
+    cache variables, and ``monkeypatch`` has undone those by the time it
+    compares. ``test_environment_restored_in_a_package_run.py`` proves it is
+    needed and works.
+    """
+    before = dict(os.environ)
+    yield
+    if os.environ != before:
+        os.environ.clear()
+        os.environ.update(before)
+
+
+@pytest.fixture(autouse=True)
 def isolate_hypergumbo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Isolate ``~/.cache/hypergumbo/`` per test to prevent state leakage.
 
