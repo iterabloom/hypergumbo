@@ -219,7 +219,8 @@ trap _cleanup_lock EXIT
 # its end, holding the lock. WITH_PARENT starts a command so that the kernel
 # sends it SIGTERM when this shell dies, whatever killed the shell (setpriv is
 # util-linux; without it the command is started as before). pytest's workers
-# end when their master does.
+# end by themselves when their master is gone: 5 s later, or up to 15 s where
+# SIGINT is ignored (a run started in the background).
 WITH_PARENT=()
 if command -v setpriv &>/dev/null; then
     WITH_PARENT=(setpriv --pdeathsig TERM)
