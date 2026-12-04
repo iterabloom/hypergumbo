@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **411** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 151 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **72729** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16830, of which 9653 are functions, methods or classes
-- **294476** edges, test code included, by type:
-  - calls: 164877
-  - contains: 67772
-  - imports: 26265
-  - references: 15980
-  - instantiates: 14539
-  - module_attr_ref: 2961
-  - other: 2082
+- **412** Python modules: 144 in the language packages, of which 119 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 152 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **72950** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 16864, of which 9674 are functions, methods or classes
+- **295435** edges, test code included, by type:
+  - calls: 165354
+  - contains: 67979
+  - imports: 26307
+  - references: 16181
+  - instantiates: 14562
+  - module_attr_ref: 2967
+  - other: 2085
 
 ## Package Architecture
 
@@ -703,6 +703,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.own_member`**: The members a type declares, as a call in the type's body sees them...
 - **`hypergumbo_core.owner_ancestry`**: A call on an in-repo type it does not define reaches the type's LIB...
 - **`hypergumbo_core.partial_install_warnings`**: Runtime warnings for partial installations (ADR-0010 Item 8).
+- **`hypergumbo_core.pass_cache`**: When a recorded pass may stand in for running a test file again.
 - **`hypergumbo_core.pass_clock`**: Per-pass cost clock: a pass's wall time AND its own-thread CPU time.
 - **`hypergumbo_core.pass_metadata`**: Per-pass metadata lookup for the finalize stage (run-lifecycle:F1 /...
 - **`hypergumbo_core.pass_silence`**: Canonical pass-silence-reason axis (INV-bikaj / INV-hujog).
@@ -1047,8 +1048,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: ca2794260d71
-  commit_count: 10686
+  commit: b47b95c77548
+  commit_count: 10700
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
