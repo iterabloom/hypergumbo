@@ -105,8 +105,8 @@ set -euo pipefail
 # the selection and ended with pytest's usage text in the log. The text is the
 # Usage block of this file's header: one list (a test holds every switch the
 # argument loop names to be in it). After `--` every argument is a test target.
-for arg in "$@"; do
-    case $arg in
+for asked in "$@"; do
+    case $asked in
         --) break ;;
         -h|--help)
             sed -n '/^# Usage:$/,/^#$/p' "${BASH_SOURCE[0]}" | sed -e '$d' -e 's/^# \{0,1\}//'
@@ -1703,8 +1703,8 @@ run_pytest() {
         # INV-tazur: the junit report is how the verdict below counts what ran,
         # so the previous run's report must not survive to answer for this one.
         rm -f "$JUNIT_XML"
+        # WITH_PARENT (below): pytest is sent SIGTERM when this shell dies.
         local pytest_start_s=$SECONDS
-        # WITH_PARENT: pytest is sent SIGTERM when this shell dies (see there).
         ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         # Corrective re-derivation: these may only ESCALATE to failure, never
         # de-escalate to success. An affirmative-green clause (`N passed` && !
