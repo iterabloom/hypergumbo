@@ -46,13 +46,14 @@ def _git(root: Path, *argv: str) -> str:
     return done.stdout.strip()
 
 
-def _helper(repo: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+def _helper(repo: Path, *argv: str,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     logs = repo.parent / "logs"
     return subprocess.run(
         [sys.executable, str(_HELPER), "--repo-root", str(repo),
          "--index", str(logs / "index.sqlite"), "--runs", str(logs / "runs.jsonl"),
          "--stale-log", str(logs / "stale.jsonl"), *argv],
-        capture_output=True, text=True, cwd=str(repo))
+        capture_output=True, text=True, cwd=str(repo), env=env)
 
 
 @pytest.fixture
@@ -426,34 +427,56 @@ def test_a_record_that_cannot_be_asked_says_why(repo: Path) -> None:
     assert "its kept coverage is gone" in _plan(repo)[0]
 
 
-def test_a_reading_of_the_tree_that_fails_leaves_no_file_to_stand_in_for_it(repo: Path) -> None:
-    """A differing file that cannot be read cannot be hashed. The helper
-    exits 0 whatever happens, so what it LEAVES is what a caller goes by:
-    here nothing, and above all not the files an earlier run left."""
+def _git_that_cannot_hash(tmp: Path) -> dict[str, str]:
+    """An environment whose ``git`` fails ``hash-object`` and is git for the
+    rest. (A file made unreadable would do it for an ordinary user and not
+    for root, which CI runs as.)"""
+    import os
+    import shutil
+
+    shim = tmp / "shim"
+    shim.mkdir()
+    (shim / "git").write_text(
+        "#!/usr/bin/env bash\n"
+        'for word in "$@"; do\n'
+        '    if [[ "$word" == hash-object ]]; then echo "fatal: simulated" >&2; exit 128; fi\n'
+        "done\n"
+        f'exec "{shutil.which("git")}" "$@"\n')
+    (shim / "git").chmod(0o755)
+    return {**os.environ, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("how", ["git cannot hash", "a newline in a name"])
+def test_a_reading_of_the_tree_that_fails_leaves_no_file_to_stand_in_for_it(
+        repo: Path, how: str) -> None:
+    """A differing file that is there and cannot be named by its content. The
+    helper exits 0 whatever happens, so what it LEAVES is what a caller goes
+    by: here nothing, and above all not the files an earlier run left."""
     _record(repo)
     for name in ("begin.json", "plan.json"):
         (repo.parent / name).write_text('{"left": "by an earlier run"}')
     (repo.parent / "skip.txt").write_text(f"{_A}\n")
-    secret = repo / "unreadable.txt"
-    secret.write_text("x")
-    secret.chmod(0)
-    try:
-        listing = repo.parent / "run-set.txt"
-        listing.write_text(f"{_A}\n{_B}\n")
-        done = _helper(repo, "pass-plan", "--run-set", str(listing), "--base-branch", "base",
-                       "--gated", str(_gated(repo)),
-                       "--begun-out", str(repo.parent / "begin.json"),
-                       "--out-skip", str(repo.parent / "skip.txt"),
-                       "--out-plan", str(repo.parent / "plan.json"))
-        assert done.returncode == 0 and "could not hash" in done.stderr
-        assert not (repo.parent / "begin.json").exists()
-        assert not (repo.parent / "plan.json").exists()
-        assert (repo.parent / "skip.txt").read_text() == ""
-        out = repo.parent / "fresh-begin.json"
-        assert _helper(repo, "run-begin", "--out", str(out), "--base-branch", "base").returncode == 0
-        assert not out.exists(), "run-begin writes no state it could not read"
-    finally:
-        secret.chmod(0o644)
+    env, said = None, "holds a newline"
+    if how == "git cannot hash":
+        (repo / "new.txt").write_text("x")
+        env, said = _git_that_cannot_hash(repo.parent), "could not hash"
+    else:
+        (repo / "two\nlines.txt").write_text("x")
+    listing = repo.parent / "run-set.txt"
+    listing.write_text(f"{_A}\n{_B}\n")
+    done = _helper(repo, "pass-plan", "--run-set", str(listing), "--base-branch", "base",
+                   "--gated", str(_gated(repo)),
+                   "--begun-out", str(repo.parent / "begin.json"),
+                   "--out-skip", str(repo.parent / "skip.txt"),
+                   "--out-plan", str(repo.parent / "plan.json"), env=env)
+    assert done.returncode == 0 and said in done.stderr, done.stdout + done.stderr
+    assert not (repo.parent / "begin.json").exists()
+    assert not (repo.parent / "plan.json").exists()
+    assert (repo.parent / "skip.txt").read_text() == ""
+    out = repo.parent / "fresh-begin.json"
+    assert _helper(repo, "run-begin", "--out", str(out), "--base-branch", "base",
+                   env=env).returncode == 0
+    assert not out.exists(), "run-begin writes no state it could not read"
 
 
 def test_a_file_whose_name_is_not_plain_ascii_is_seen(repo: Path) -> None:
