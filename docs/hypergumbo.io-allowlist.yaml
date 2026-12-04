@@ -806,9 +806,10 @@ modules:
     - scripts/smart-test
     - scripts/coverage-select
     purpose: append-only JSONL logs beside the selection index (selection shadow observations,
-      stale-graph comparisons, the registry of stored graphs, run records) and the gzipped
-      patch of an uncommitted change, stored once under its digest; dev tooling, no hypergumbo
-      subcommand imports it
+      stale-graph comparisons, the registry of stored graphs, run records), the gzipped
+      patch of an uncommitted change and the gzipped part of a run's coverage its record
+      keeps, each stored once under its digest; dev tooling, no hypergumbo subcommand
+      imports it
     sites:
     - function: _append
       primitive: '*.mkdir'
@@ -816,6 +817,14 @@ modules:
       count: 1
     - function: _append
       primitive: '*.open[w]'
+      family: fs_write
+      count: 1
+    - function: store_kept
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+    - function: store_kept
+      primitive: gzip.open[w]
       family: fs_write
       count: 1
     - function: store_snapshot
