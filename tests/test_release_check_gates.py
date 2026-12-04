@@ -140,7 +140,8 @@ def test_a_failed_environment_fails_the_audit_and_never_asks_this_box(tmp_path: 
 WHEEL_BLOCK = ("# >>> wheel install", "# <<< wheel install")
 DEFAULT = ["hypergumbo_core", "hypergumbo_lang_mainstream", "hypergumbo_lang_common",
            "hypergumbo_lang_extended1", "hypergumbo"]
-OTHERS = ["hypergumbo_lang_rust_analyzer", "hypergumbo_lang_scip_python", "hypergumbo_tracker"]
+OTHERS = ["hypergumbo_lang_rust_analyzer", "hypergumbo_lang_scip_python",
+          "hypergumbo_lang_scip_typescript", "hypergumbo_tracker"]
 
 
 def _wheels(tmp_path: Path, names: list[str]) -> None:
@@ -177,13 +178,14 @@ def test_the_wheels_install_from_dist_and_the_rest_resolve_against_them(tmp_path
     out = _wheel_run(tmp_path).stdout
     assert "PASS:   The default package set installs from the built wheels" in out
     for name in ("hypergumbo-lang-rust-analyzer", "hypergumbo-lang-scip-python",
-                 "hypergumbo-tracker"):
+                 "hypergumbo-lang-scip-typescript", "hypergumbo-tracker"):
         assert f"PASS:   {name} can be installed" in out
     assert "FAIL" not in out and "VENV: " in out and "VENV: none" not in out
     calls = (tmp_path / "pip.calls").read_text().splitlines()
     assert calls[0] == "pip install --find-links dist/ " + " ".join(
         f"dist/{n}-10.1.0-py3-none-any.whl" for n in DEFAULT)
-    assert all("--dry-run --find-links dist/" in c for c in calls[1:]) and len(calls) == 4
+    assert all("--dry-run --find-links dist/" in c for c in calls[1:])
+    assert len(calls) == 1 + len(OTHERS)
 
 
 def test_a_wheel_that_does_not_install_fails_and_a_missing_one_is_named(tmp_path: Path) -> None:

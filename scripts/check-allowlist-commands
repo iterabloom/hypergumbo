@@ -151,7 +151,7 @@ CUTS: tuple[Cut, ...] = (
     *(Cut(("add-extras",), "hypergumbo_core.cli:_extras_components", dst,
           "add-extras calls each table row's INSTALL column, never its uninstall")
       for dst in _EXTRAS_UNINSTALL),
-    Cut(("<main>",), "hypergumbo_core.backend_selection:resolve_scip_python_optin",
+    Cut(("<main>",), "hypergumbo_core.backend_selection:_resolve_preference_optin",
         "hypergumbo_core.backend_selection:_config_tier",
         "the config tiers are read only with a repo_root, and main's --backend pre-scan passes none"),
     Cut(("cache-status",), "hypergumbo_core.cli:_maybe_evict_cache", "hypergumbo_core.cli:_archive_entry",
@@ -849,6 +849,7 @@ def _variants(scratch: str) -> list[tuple]:
         ("survey-compact", ["survey", ".", "--compact", "--out", f"{S}/o/c.json"], "cold", {}, ""),
         ("survey-ra", ["survey", ".", "--backend", "rust-analyzer", "--out", f"{S}/o/ra.json"], "cold", {}, ""),
         ("survey-scip", ["survey", ".", "--backend", "scip-python", "--out", f"{S}/o/sp.json"], "cold", {}, ""),
+        ("survey-scip-ts", ["survey", ".", "--backend", "scip-typescript", "--out", f"{S}/o/st.json"], "cold", {}, ""),
         ("survey-evict", ["survey", "."], "evict", tiny, ""),
         ("search-evict", ["search", "foo", "."], "evict", tiny, ""),
         ("slice-files", ["slice", "--files", f"{S}/changed.txt", "--output", f"{S}/o/files.txt", "."], "cold", {}, ""),
@@ -908,6 +909,8 @@ _FIXTURE = {
     "src/lib.rs": "pub fn add(a: i32, b: i32) -> i32 { helper(a) + b }\nfn helper(a: i32) -> i32 { a }\n",
     "pyproject.toml": '[project]\nname = "fx"\nversion = "0.1"\ndependencies = ["flask"]\n',
     "README.md": "# fx\n\nA tiny fixture service that runs commands over HTTP and adds numbers in Rust.\n",
+    # No tsconfig.json: the scip-typescript variant indexes it through its scratch project.
+    "web/util.js": "function double(x) {\n  return x * 2;\n}\n\nmodule.exports = { quad: (x) => double(double(x)) };\n",
 }
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
@@ -951,7 +954,7 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         base = dict(os.environ)
         base["PATH"] = f"{stand['bin']}{os.pathsep}{base.get('PATH', '')}"
         base["PYTHONPATH"] = os.pathsep.join(filter(None, [str(stand["py"]), base.get("PYTHONPATH")]))
-        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON"):
+        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT"):
             base.pop(k, None)
 
         def xdg(dirpath: Path) -> dict:
