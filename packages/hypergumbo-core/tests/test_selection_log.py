@@ -622,6 +622,20 @@ class TestOutcomeFacts:
         assert facts["failed_after_s"] == {"t/test_a.py": 31.0, "t/test_b.py": 12.5}
         assert facts["first_failure_s"] == 12.5 and facts["session_s"] == 90.5
 
+    def test_a_file_that_was_not_collected_is_timed_under_its_own_path(self) -> None:
+        facts = outcome_facts({**_WHOLE_RUN, "failed_after_s": {"t/test_broken.py": 4.0}})
+        assert facts["failed_after_s"] == {"t/test_broken.py": 4.0}
+
+    def test_a_value_that_is_no_number_is_left_out_and_nothing_is_raised(self) -> None:
+        """A raise here would lose the whole record: its caller exits 0 on
+        any error and writes nothing."""
+        facts = outcome_facts({**_WHOLE_RUN, "session_s": "long", "failed_after_s": {
+            "t/test_a.py::test_x": None, "t/test_b.py::test_y": "7", "t/test_c.py::test_z": True,
+            "t/test_d.py::test_w": 3}})
+        assert facts["failed_after_s"] == {"t/test_d.py": 3.0}
+        assert facts["first_failure_s"] == 3.0 and facts["session_s"] is None
+        assert outcome_facts({**_WHOLE_RUN, "failed_after_s": ["x"]})["failed_after_s"] is None
+
     def test_a_timed_run_with_no_failure_says_none_failed(self) -> None:
         """An empty timing is a measurement; a missing one (the plugin's file
         predates it) is not."""

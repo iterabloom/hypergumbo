@@ -153,6 +153,8 @@ def test_each_failure_is_timed_from_the_start_of_the_session(tmp_path: Path, wor
             "import time\nimport pytest\n\n"
             "@pytest.fixture\ndef broken():\n    time.sleep(0.6)\n    raise RuntimeError('setup')\n\n"
             "def test_late(broken):\n    pass\n\n"
+            "@pytest.fixture\ndef twice():\n    yield\n    time.sleep(0.6)\n    raise RuntimeError('down')\n\n"
+            "def test_two_phases(twice):\n    assert False\n\n"
             "@pytest.mark.skip\ndef test_skipped():\n    pass\n\n"
             "@pytest.mark.xfail\ndef test_known():\n    assert False\n"
         ),
@@ -161,9 +163,24 @@ def test_each_failure_is_timed_from_the_start_of_the_session(tmp_path: Path, wor
     assert done.returncode == 1, done.stdout + done.stderr
     assert outcome is not None
     timed = outcome["failed_after_s"]
-    assert sorted(timed) == ["test_a.py::test_bad", "test_b.py::test_late"]
+    assert sorted(timed) == ["test_a.py::test_bad", "test_b.py::test_late",
+                             "test_b.py::test_two_phases"]
     assert 0 <= timed["test_a.py::test_bad"] <= outcome["session_s"]
     assert 0.6 <= timed["test_b.py::test_late"] <= outcome["session_s"]
+    # Failed in its body, then 0.6 s later in teardown: the FIRST is its time.
+    assert timed["test_b.py::test_two_phases"] <= outcome["session_s"] - 0.5
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_a_file_that_does_not_import_is_a_timed_failure(tmp_path: Path, workers: str) -> None:
+    """It has no test to report. Left untimed, a red run whose only failure
+    is a broken test file would read as "timed, and nothing failed"."""
+    files = {"test_broken.py": "import no_such_module_anywhere\n",
+             "test_ok.py": "def test_ok():\n    pass\n"}
+    done, outcome = _run(tmp_path, "-n", workers, files=files)
+    assert done.returncode != 0
+    assert outcome is not None
+    assert list(outcome["failed_after_s"]) == ["test_broken.py"]
 
 
 def test_a_green_run_timed_no_failure(tmp_path: Path) -> None:

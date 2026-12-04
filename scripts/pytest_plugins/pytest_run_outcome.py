@@ -28,7 +28,9 @@ WHAT IT WRITES, as one JSON object at the end of the session:
                      that runs later rewrites it
 ``failed_after_s``   for each test with a failed report, the seconds from the
                      session's start to the first one (its collection
-                     included: it is the wait as the caller had it)
+                     included: it is the wait as the caller had it). A file
+                     that could not be collected is in it under its own path:
+                     it has no test to report, and it is a failure of the run.
 ``session_s``        the seconds from the session's start to its end
 
 WHO KNOWS WHAT. Under xdist the controller collects nothing: each worker
@@ -109,8 +111,16 @@ class RunOutcome(_Deselections):
         if report.when == "call" or report.outcome != "passed":
             self.reported.add(report.nodeid)
         if report.outcome == "failed":
-            self.failed_after_s.setdefault(
-                report.nodeid, round(time.monotonic() - self.started, 1))
+            self._time(report.nodeid)
+
+    def pytest_collectreport(self, report: Any) -> None:
+        # A module that does not import fails here and nowhere else. Under
+        # xdist the controller is handed each worker's failed collect report.
+        if report.outcome == "failed":
+            self._time(report.nodeid)
+
+    def _time(self, nodeid: str) -> None:
+        self.failed_after_s.setdefault(nodeid, round(time.monotonic() - self.started, 1))
 
     def pytest_keyboard_interrupt(self) -> None:
         self.interrupted = True

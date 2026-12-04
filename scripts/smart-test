@@ -1693,20 +1693,31 @@ run_pytest() {
                 run_kind="full"
             fi
             # THE ORDER the targets were handed to pytest in, and which rule put
-            # a file ahead (RUN_ORDER_FRONT; empty for a run that orders
-            # nothing). One target a line; tr, not word splitting, which would
-            # also expand a node id's brackets as a pattern.
+            # a file ahead. One target a line; tr, not word splitting, which
+            # would also expand a node id's brackets as a pattern.
+            # NOT FOR A FULL RUN: its targets are two directories, and "2
+            # targets, no failure placed" would read as an ordered run. The
+            # front is a SELECTED run's alone: a full run that follows a
+            # selection in one call still sees its RUN_ORDER_FRONT.
+            # NEVER FAILS THE RUN: files that cannot be written mean a record
+            # without an order.
             local run_order="${REPO_ROOT:-$PWD}/.ci/run-order.txt"
             local run_order_front="${REPO_ROOT:-$PWD}/.ci/run-order-front.txt"
-            mkdir -p "${REPO_ROOT:-$PWD}/.ci"
-            echo "$test_targets" | tr ' ' '\n' > "$run_order"
-            printf '%s\n' "${RUN_ORDER_FRONT:-}" > "$run_order_front"
+            local order_front="" order_args=()
+            [[ "$run_kind" == "selected" ]] && order_front="${RUN_ORDER_FRONT:-}"
+            if [[ "$run_kind" != "full" ]] && {
+                    mkdir -p "${REPO_ROOT:-$PWD}/.ci" \
+                    && echo "$test_targets" | tr ' ' '\n' > "$run_order" \
+                    && printf '%s\n' "$order_front" > "$run_order_front"
+                } 2>/dev/null; then
+                order_args=(--order "$run_order" --order-front "$run_order_front")
+            fi
             "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/coverage-select" \
                 --repo-root "${REPO_ROOT:-$PWD}" --junit "$JUNIT_XML" run-record \
                 --kind "$run_kind" --exit "$exit_code" \
                 --base-branch "${BASE_BRANCH:-origin/dev}" \
                 --wall-s "$SECONDS" --tests-s "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
-                --order "$run_order" --order-front "$run_order_front" \
+                ${order_args[@]+"${order_args[@]}"} \
                 ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} \
                 ${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" --gated "$PASS_CACHE_GATED"} \
                 ${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true
