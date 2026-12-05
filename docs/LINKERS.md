@@ -67,6 +67,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | ruby_ffi | Bridge | Ruby `FFI.attach_function` / `rb_define_method` C extension registrations ↔ C / C++ function implementations. |
 | rust_trait_dispatch | Framework | Rust trait-impl method dispatch: consumes the analyzer's `implements` edges (one per `impl Trait for Struct`) and emits `dispatches_to` edges from the trait to every concrete method, resolving static (generic-bound) and dynamic (`&dyn Trait`) dispatch targets. |
 | single_holder_name | Infrastructure | The last resort of the shared call resolution (ADR-0064): an unresolved call no earlier pass bound → the one method (a call on a receiver) or function (a bare call) of the caller's language that has its name, marked `resolved_by: name`; refused when several declarations hold the name or the call's own facts point elsewhere. Only for files whose analyzer hands over an import table and declares that it screens the names of the language's own library (JavaScript / TypeScript, Rust, Kotlin). |
+| site_resolution | Infrastructure | With the scip-typescript backend on: a call the JavaScript / TypeScript analyzer left unresolved → the one in-repository function or method the TypeScript index references at that call's callee token (line and byte column), keeping the analyzer's caller; no name inference. Granted stub demotion (audit 0032). |
 | solidity_abi | Bridge | TypeScript / JavaScript contract calls via `ethers.js` / `viem` ↔ Solidity function implementations via ABI function-name matching. |
 | subprocess_cli | Protocol | `subprocess.run` / `subprocess.call` / `Popen` invocations (Python) → CLI command entry points (Click, Typer, argparse) in the same repository. |
 | swift_objc | Bridge | Swift ↔ Objective-C interop via `@objc` annotations, `NSObject` subclasses, `#selector()`, bridging headers. |
@@ -83,7 +84,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | websocket | Protocol | Socket.io, native WebSocket, Django Channels, FastAPI WebSocket — senders ↔ receivers by event name. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 64 linkers — Protocol 11, Bridge 11, Framework 32, Infrastructure 10. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 65 linkers — Protocol 11, Bridge 11, Framework 32, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 
