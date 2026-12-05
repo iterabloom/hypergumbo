@@ -1,0 +1,21 @@
+- op: create  # e288
+  at: '2026-12-04T21:35:30Z'  # e288
+  by: agent  # e288
+  actor: jgstern_agent  # e288
+  clock: 1  # e288
+  nonce: e288  # e288
+  data:  # e288
+    kind: work_item  # e288
+    title: "The pass cache's coverage gate lends no function-body line run at import: a second self-selected run ends red at the gate after a skip, seen on cli.py's two module-level decorators (6 lines)"  # e288
+    status: todo_hard  # e288
+    priority: 2  # e288
+    parent:  # e288
+    tags:  # e288
+    - smart_test  # e288
+    - developer_experience  # e288
+    isbefore: []  # e288
+    duplicate_of: []  # e288
+    not_duplicate_of: []  # e288
+    pr_ref:  # e288
+    description: "REPRO (2026-12-04, branch jgstern-agent/feat/scip-typescript-backend, logs in ~/hg_wt_scratch/prepr_figag3 and ~/hg_wt_scratch/prepr_figag4):\n1. A self-selected `scripts/smart-test` run on a branch whose change includes packages/hypergumbo-core/src/hypergumbo_core/cli.py: 48,367 passed, changed-file coverage gate green (cli.py 100%). The run is recorded.\n2. Commit a one-line change to one test file (packages/hypergumbo-core/tests/test_smart_test_pass_cache.py). No source file differs.\n3. `scripts/smart-test` again. Observed: \"Pass cache skipped 1923 of 1933 test file(s)\", 220 passed in 81 s, then the gate is red, exit 1:\n   cli.py 4806 statements, 6 missing: 812-813, 822, 13510-13511, 13533\n   followed by the cache's own hint (\"A line run at import by no skipped file, or inside a shared fixture or a cached function, is not among them and reads as missing here: --no-pass-cache gives the whole run's verdict\").\nExpected for the cache to be of use on such a branch: the gate answers as the whole run did.\n\nMECHANISM. The six lines are the bodies of two decorator functions defined and applied at module level in cli.py (`_restores_declaration`, cli.py:800, and `_releases_file_index`, cli.py:13496): the `@functools.wraps(fn)` line, the nested `def wrapper` line and the `return cast(...)` line of each. They run once, when cli.py is imported, under no test. `pass_cache.import_time_lines` (pass_cache.py:237) lends, of the lines the recorded run measured under no test, only a module's top-level statements; the body of any function is left out, because a line run under no test may also have been run by a test file while it was collected, and the record cannot say which. A function body that runs at import because the module itself calls the function (as a decorator, or `X = _build()`) is therefore never lent, and the gate reads it as missing.\n\nEXTENT. Seen on: cli.py, six lines, two decorators. By the rule, every gated source module that calls one of its own functions at module level has such lines; not swept (how many modules under packages/*/src, and how many pull requests change one of them). cli.py alone is in the diff of a large share of branches, and on each of them a second self-selected run ends red at the gate whatever the cache skipped, so the only way to a green local verdict is `--no-pass-cache`, the whole run again.\n\nNOT A DEFECT OF: the skip itself (the 1,923 files were rightly skipped), nor of the message (it names the cause and the switch). The gate is conservative by design (smart-test playbook, \"The coverage gate cannot pass on a skip\").\n\nCANDIDATE FIXES (the choice is a design decision):\n(a) lend, among the recorded no-test lines, also the body lines of a function the module calls or applies as a decorator in its own top-level statements (one level, nested `def` bodies still left out);\n(b) record collection-time lines per test file, so that every no-test line can be attributed and lent;\n(c) leave the gate as it is and have `scripts/prepr` treat \"red after a skip, every missing line in a function body, green in the recorded run\" as its own verdict, not STOP.\n\nCLOSE WHEN: the repro above (a recorded green self-selected run on a branch that changes cli.py, then a one-line change to one test file, then a second self-selected run) ends with the gate green and exit 0 without `--no-pass-cache`, and a test pins it on a fixture module holding a decorator defined and applied at module level; or the owner rules the limit stays, and the playbook says which changed files make the cache's gate unable to pass."  # e288
+    fields: {}  # e288
