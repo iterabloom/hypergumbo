@@ -93,6 +93,7 @@ _SITES = {
     "sketch_embeddings.py": "repo_inspect_git",
     "gitleaks.py": "repo_inspect_scan",
     "rust_analyzer_install.py": "repo_inspect_probe",
+    "scip_typescript_install.py": "repo_inspect_probe",
 }
 
 

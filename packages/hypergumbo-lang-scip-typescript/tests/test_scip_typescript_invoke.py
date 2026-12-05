@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from hypergumbo_lang_scip_typescript.invoke import (
     ScipTypescriptNoFiles,
     ScipTypescriptNoOutput,
     ScipTypescriptNotInstalled,
+    ScipTypescriptRefused,
     index_projects,
     repository_projects,
     run_scip_typescript_index,
@@ -30,7 +32,7 @@ class _Completed:
     stdout: bytes = b""
 
 
-def _found(name: str) -> Optional[str]:
+def _found(name: str, **_: Any) -> Optional[str]:
     return f"/fake/bin/{name}"
 
 
@@ -98,7 +100,7 @@ class TestTheRestProject:
 class TestTheRun:
     def test_missing_binary_raises_not_installed(self, tmp_path: Path) -> None:
         with pytest.raises(ScipTypescriptNotInstalled, match=r"'scip-typescript' is not on PATH$"):
-            run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=lambda n: None)
+            run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=lambda n, **_: None)
 
     def test_a_successful_run_returns_the_index_and_the_argv_is_pinned(self, tmp_path: Path) -> None:
         seen: dict = {}
@@ -121,7 +123,9 @@ class TestTheRun:
             str(repo.resolve()), str(repo.resolve() / "web")]
         assert seen["kwargs"]["cwd"] == str(scratch) and seen["kwargs"]["timeout"] == 900.0
 
-    @pytest.mark.parametrize("flag", ["--yarn-workspaces", "--pnpm-workspaces", "--infer-tsconfig"])
+    @pytest.mark.parametrize("flag", [
+        "--yarn-workspaces", "--yarn-berry-workspaces", "--pnpm-workspaces", "--infer-tsconfig",
+    ])
     def test_the_flags_that_launch_programs_or_write_are_never_passed(
         self, tmp_path: Path, flag: str,
     ) -> None:
@@ -134,6 +138,48 @@ class TestTheRun:
 
         run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found, runner=runner)
         assert flag not in seen[0]
+
+    def test_the_child_runs_with_the_path_outside_the_repository(self, tmp_path: Path) -> None:
+        seen: dict = {}
+        repo = tmp_path / "repo"
+        repo.mkdir()
+
+        def runner(argv: List[str], **kwargs: Any) -> _Completed:
+            seen.update(kwargs)
+            (tmp_path / "index.scip").write_bytes(b"x")
+            return _Completed()
+
+        environ = {"PATH": os.pathsep.join([".", str(repo), "/opt/node/bin"]), "NODE_PATH": "/n"}
+        run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=_found, runner=runner,
+                                  environ=environ)
+        assert seen["env"] == {"PATH": "/opt/node/bin", "NODE_PATH": "/n"}
+
+    @pytest.mark.parametrize("tool", ["scip-typescript", "node"])
+    def test_a_tool_inside_the_repository_is_refused_and_nothing_runs(
+        self, tmp_path: Path, tool: str,
+    ) -> None:
+        repo, outside = tmp_path / "repo", tmp_path / "bin"
+        repo.mkdir()
+        outside.mkdir()
+        (repo / tool).write_text("#!/bin/sh\n")
+        (outside / tool).symlink_to(repo / tool)
+        ran: List[List[str]] = []
+
+        def which(name: str, **_: Any) -> Optional[str]:
+            return str(outside / name) if name == tool else f"/fake/bin/{name}"
+
+        with pytest.raises(ScipTypescriptRefused, match="inside the analysed repository"):
+            run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=which,
+                                      runner=lambda argv, **kw: ran.append(argv))
+        assert ran == []
+
+    def test_a_binary_that_cannot_be_launched_is_not_installed(self, tmp_path: Path) -> None:
+        def runner(argv: List[str], **kw: Any) -> _Completed:
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+        with pytest.raises(ScipTypescriptNotInstalled, match="could not launch"):
+            run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
+                                      runner=runner)
 
     def test_non_zero_exit_carries_stderr_and_code(self, tmp_path: Path) -> None:
         with pytest.raises(ScipTypescriptInvocationFailed) as excinfo:

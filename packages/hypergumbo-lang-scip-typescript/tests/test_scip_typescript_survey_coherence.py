@@ -46,7 +46,7 @@ def _survey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str) -> di
         return corpus_project_index_bytes()
 
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", backend)
-    monkeypatch.setattr(install, "is_scip_typescript_available", lambda: True)
+    monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: True)
     monkeypatch.setattr(analyzer, "index_projects", recorded_index)
     out = tmp_path / f"{backend}.json"
     run_behavior_map(

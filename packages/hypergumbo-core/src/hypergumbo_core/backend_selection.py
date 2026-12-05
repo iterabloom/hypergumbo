@@ -403,11 +403,15 @@ def resolved_backend_set(
     if resolve_scip_typescript_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ) is True:
-        if is_scip_typescript_available is None:
-            from .scip_typescript_install import is_scip_typescript_available as _ts_probe
+        if is_scip_typescript_available is not None:
+            ts_available = is_scip_typescript_available()
+        else:
+            from . import scip_typescript_install
 
-            is_scip_typescript_available = _ts_probe
-        if is_scip_typescript_available():
+            # The probe finds the binary outside the analysed repository.
+            ts_available = scip_typescript_install.is_scip_typescript_available(
+                repo_root=repo_root)
+        if ts_available:
             names.append("scip_typescript")
     if resolve_scip_java_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,

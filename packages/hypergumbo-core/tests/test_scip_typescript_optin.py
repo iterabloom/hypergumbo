@@ -141,9 +141,9 @@ class TestTheResolvedBackendSet:
     ) -> None:
         import hypergumbo_core.scip_typescript_install as install
 
-        monkeypatch.setattr(install, "is_scip_typescript_available", lambda: True)
+        monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: True)
         assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ("scip_typescript",)
-        monkeypatch.setattr(install, "is_scip_typescript_available", lambda: False)
+        monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: False)
         assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1"}) == ()
 
 

@@ -70,6 +70,7 @@ from hypergumbo_lang_mainstream.js_ts import find_js_ts_files
 from hypergumbo_lang_scip_typescript.gate import should_use_scip_typescript_backend
 from hypergumbo_lang_scip_typescript.invoke import (
     ScipTypescriptNotInstalled,
+    ScipTypescriptRefused,
     index_projects,
     repository_projects,
     write_rest_project,
@@ -148,7 +149,8 @@ def analyze_typescript_with_scip_impl(
         # A backend switched on by config never meets the CLI's exit-2 gate,
         # so this warning is where that user learns how to install it.
         missing = isinstance(exc, ScipTypescriptNotInstalled)
-        steps = f"\n\n{scip_typescript_install_steps()}" if missing else ""
+        refused = isinstance(exc, ScipTypescriptRefused)
+        steps = f"\n\n{scip_typescript_install_steps()}" if missing and not refused else ""
         emit(f"scip-typescript backend did not run on {repo_root}: {exc}{steps}")
         return AnalysisResult(
             skipped=True,

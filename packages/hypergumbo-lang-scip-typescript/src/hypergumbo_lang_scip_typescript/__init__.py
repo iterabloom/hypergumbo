@@ -22,6 +22,7 @@ from hypergumbo_lang_scip_typescript.invoke import (
     ScipTypescriptNoFiles,
     ScipTypescriptNoOutput,
     ScipTypescriptNotInstalled,
+    ScipTypescriptRefused,
     run_scip_typescript_index,
 )
 from hypergumbo_lang_scip_typescript.translate import translate_scip_typescript_to_hg
@@ -40,6 +41,7 @@ __all__ = [
     "ScipTypescriptNoFiles",
     "ScipTypescriptNoOutput",
     "ScipTypescriptNotInstalled",
+    "ScipTypescriptRefused",
     "run_scip_typescript_index",
     "should_use_scip_typescript_backend",
     "translate_scip_typescript_to_hg",
