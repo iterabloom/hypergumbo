@@ -194,18 +194,19 @@ class TestTheTwoRustArmsAreAnchored:
 
 
 class TestExecutesAnalysedCodeIsDeclared:
-    def test_only_the_scip_arm_executes_analysed_code(self) -> None:
+    def test_only_the_build_running_arms_execute_analysed_code(self) -> None:
         """ADR-0045 §5: the set the trust store gates on is derived from the
-        declarations. It must equal what the hardcoded set said — one
-        backend, ``rust_analyzer`` — or the migration changed behaviour."""
+        declarations: ``rust_analyzer`` (cargo runs ``build.rs`` and proc
+        macros) and ``scip_java`` (scip-java runs the Maven or Gradle build).
+        The npm indexers execute nothing and are not in it."""
         _discovered()
-        assert backends_executing_analysed_code() == frozenset({"rust_analyzer"})
+        assert backends_executing_analysed_code() == frozenset({"rust_analyzer", "scip_java"})
 
     def test_the_deny_list_is_the_derived_set(self) -> None:
         from hypergumbo_core.user_config import trust_only_settings
 
         _discovered()
-        assert trust_only_settings() == frozenset({"backends.rust_analyzer"})
+        assert trust_only_settings() == frozenset({"backends.rust_analyzer", "backends.scip_java"})
 
 
 class TestAuthorityCitationsAreCommittedTables:
@@ -340,7 +341,7 @@ class TestEveryProducerDeclaresTheOriginItsRecordsCarry:
         for name in ("rust", "javascript", "svelte", "vue"):
             assert reg[name].emits_origin is None
         declared = {a.name for a in reg.values() if a.emits_origin is not None}
-        assert declared == {"rust_analyzer", "scip_python", "scip_typescript"}
+        assert declared == {"rust_analyzer", "scip_python", "scip_typescript", "scip_java"}
 
     def test_every_declared_origin_is_a_known_pass_id(self) -> None:
         """A declaration may not invent a vocabulary. The value has to be one

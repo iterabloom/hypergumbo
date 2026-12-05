@@ -597,7 +597,7 @@ class TestBridgeLinkerDependsOnPopulated:
 
     def test_jni_linker_cnf(self) -> None:
         p = self._pass_by_id("jni-linker")
-        assert p.depends_on == [["java"], ["c", "cpp", "rust", "rust_analyzer"]]  # WI-juzig
+        assert p.depends_on == [["java", "scip_java"], ["c", "cpp", "rust", "rust_analyzer"]]  # WI-juzig
 
     def test_cgo_linker_cnf(self) -> None:
         p = self._pass_by_id("cgo-linker")

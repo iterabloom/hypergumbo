@@ -310,7 +310,8 @@ class TestInheritedCallsDeclaresItsWalkers:
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
             "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: rust's second producer
-            "scala", "scip_python",  # WI-nanom: python's second producer
+            "scala", "scip_java",  # java's and kotlin's second producer
+            "scip_python",  # WI-nanom: python's second producer
             "scip_typescript",  # javascript's and typescript's second producer
             "swift",
         ]
@@ -369,7 +370,7 @@ class TestTypeHierarchyDeclaresItsEdgeSources:
         assert _clause_containing("type-hierarchy-linker", "inheritance-linker") == [
             "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
             "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
-            "scip_python", "scip_typescript", "twig", "vhdl",
+            "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
         ]
 
     def test_kotlin_is_declared_because_it_emits_both_labels(self) -> None:

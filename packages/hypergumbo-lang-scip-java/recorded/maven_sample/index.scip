@@ -1,0 +1,74 @@
+
+-
+	scip-java0.14.2file:///maven_sample ¨	
+&src/test/java/sample/app/AppCheck.java%scip-java maven . . sample/B,"scip-java maven . . sample/shapes/BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#BXDscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#BZ	 [Oscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#`<init>`().BbLscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#check().BZ I?scip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().B\Rscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`(+1).B%VLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#area().B(,q
+Dscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#(2AppCheck:"java*public class AppCheckv
+Oscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#`<init>`().(	2<init>:"java*public AppCheck()~
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/app/AppCheck#check().(P2check:%"java*public static boolean check()"java˝
+&src/main/java/sample/shapes/Shape.javaXDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#BZ	 _Kscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area().BR2(scip-java maven jdk 21 java/lang/String#BeOscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#describe().BZ UKscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area().B"&o
+Dscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#(2Shape:"java*public interface Shape§
+Kscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area()."R
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#area()."R
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#area().(B2area:%"java*public abstract double area()á
+Oscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#describe().(2describe:("java* public default String describe()"javaê
+'src/main/java/sample/shapes/Square.javaYEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#BZ NDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#B$^Jscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#side.BRfPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#`<init>`().BZ local 0BRTJscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#side.Blocal 0B4*scip-java maven jdk 21 java/lang/Override#B
+bLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#area().BZ
+ TJscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#side.BTJscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#side.BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#BbLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#unit().BZ ZPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#`<init>`().B…
+Escip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#"H
+Dscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#(2Square:,"java*$public class Square implements Shapew
+Jscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#side.(2side:!"java*private final double sideÄ
+Pscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#`<init>`().(	2<init>:""java*public Square(double side)v
+local 02side:"java*double sideBPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#`<init>`().—
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#area()."Q
+Kscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area().(2area:&"java*@Override
+public double area(){
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#unit().(P2unit:#"java*public static Square unit()"javaÍ
+'src/main/java/sample/shapes/Circle.javaYEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#BZ NDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#B$`Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.BRfPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().BZ local 0BRVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.Blocal 0BhRscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`(+1).B
+Z
+ ZPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().B4*scip-java maven jdk 21 java/lang/Override#BbLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#area().BZ 0&scip-java maven jdk 21 java/lang/Math#B3)scip-java maven jdk 21 java/lang/Math#PI.BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.B"(OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#BcMscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale().BZ local 1B"R"ZPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.B local 1B#)OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#BeOscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale(+1).BZ local 2B%R%ZPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.B local 2B#)…
+Escip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#"H
+Dscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#(2Circle:,"java*$public class Circle implements Shapew
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#radius.(2radius:"java*private double radiusÇ
+Pscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().(	2<init>:$"java*public Circle(double radius)z
+local 02radius:"java*double radiusBPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().w
+Rscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`(+1).(	2<init>:"java*public Circle()—
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#area()."Q
+Kscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area().(2area:&"java*@Override
+public double area()Å
+Mscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale().(2scale:'"java*public Circle scale(int factor)t
+local 12factor:"java*
+int factorBMscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale().Ü
+Oscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale(+1).(2scale:*"java*"public Circle scale(double factor)y
+local 22factor:"java*double factorBOscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale(+1)."javaí
+&src/main/java/sample/app/Registry.java#scip-java maven . . java/B(scip-java maven . . java/util/B5+scip-java maven jdk 21 java/util/ArrayList#B#scip-java maven . . java/B(scip-java maven . . java/util/B0&scip-java maven jdk 21 java/util/List#B%scip-java maven . . sample/B,"scip-java maven . . sample/shapes/BNDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#BXDscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#BZ [Oscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#`<init>`().B0&scip-java maven jdk 21 java/util/List#BNDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#B_Kscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#shapes.B$R9B8scip-java maven jdk 21 java/util/ArrayList#`<init>`(+1).B+4NDscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#B
+`Jscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().B
+Z
+ NDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#B
+local 0B
+#R
+#UKscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#shapes.B6,scip-java maven jdk 21 java/util/List#add().Blocal 0BbLscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#total().BZ local 1BRNDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#Blocal 2BRUKscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#shapes.B!local 1Blocal 2BUKscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#area().Blocal 1Bq
+Dscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#(2Registry:"java*public class Registryv
+Oscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#`<init>`().(	2<init>:"java*public Registry()Å
+Kscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#shapes.(2shapes:("java* private final List<Shape> shapes}
+Jscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().(2add:("java* public Registry add(Shape shape)q
+local 02shape:"java*Shape shapeBJscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().v
+Lscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#total().(2total:"java*public double total()r
+local 1(=2sum:"java*
+double sumBLscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#total().u
+local 2(=2shape:"java*Shape shapeBLscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#total()."javaÛ 
+!src/main/java/sample/app/App.java%scip-java maven . . sample/B,"scip-java maven . . sample/shapes/BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#B%scip-java maven . . sample/B,"scip-java maven . . sample/shapes/BNDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#B%scip-java maven . . sample/B,"scip-java maven . . sample/shapes/BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#BS?scip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#BZ VJscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#`<init>`().B[Escip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().BZ OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#B	local 0B	R	(ZPscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#`<init>`().B	"OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#B
+local 1B
+R
+(local 0B
+WMscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale().B
+$OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#Blocal 2BR+local 0BYOscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Circle#scale(+1).B %NDscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#Blocal 3BR%OEscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Square#unit().B"NDscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#Blocal 4BRPYOscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#`<init>`().B (TJscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().B+.local 1B/5TJscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().B7:local 2B;BTJscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#add().BDGlocal 3BHN2(scip-java maven jdk 21 java/lang/System#B6,scip-java maven jdk 21 java/lang/System#out.BA7scip-java maven jdk 21 java/io/PrintStream#println(+8).Blocal 3B!YOscip-java maven maven/sample/maven-sample 1.0.0 sample/shapes/Shape#describe().B"*local 4BVLscip-java maven maven/sample/maven-sample 1.0.0 sample/app/Registry#total().B\Fscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#main().BZ 2(scip-java maven jdk 21 java/lang/String#B"local 5B%)R)2(scip-java maven jdk 21 java/lang/System#B6,scip-java maven jdk 21 java/lang/System#out.BA7scip-java maven jdk 21 java/io/PrintStream#println(+6).BOEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().Bb
+?scip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#(2App:"java*public class Appl
+Jscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#`<init>`().(	2<init>:"java*public App()r
+Escip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().(P2run:""java*public static double run()q
+local 0(=2circle:"java*Circle circleBEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().q
+local 1(=2bigger:"java*Circle biggerBEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().s
+local 2(=2smaller:"java*Circle smallerBEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().p
+local 3(=2square:"java*Shape squareBEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().w
+local 4(=2registry:"java*Registry registryBEscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#run().Ä
+Fscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#main().(P2main:."java*&public static void main(String[] args)n
+local 52args:"java*String[] argsBFscip-java maven maven/sample/maven-sample 1.0.0 sample/app/App#main()."java
