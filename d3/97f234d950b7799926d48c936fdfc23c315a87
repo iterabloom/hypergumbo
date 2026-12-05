@@ -1,0 +1,46 @@
+Original commit body from 80dacc8a064687be6c622122ee430b153059f720:
+
+Addresses WI-fuvoh (queued by the owner 2026-12-05).
+
+After a skip, the pass cache's coverage gate went red on lines every whole run covers, so a second local run could pass only with `--no-pass-cache`, the whole run again. On 2026-12-05 this cost hours on one branch.
+
+## Two mechanisms, read off the run records
+
+- **Lines run at import.** A decorator applied at module level and a cached function called at top level both run their bodies at import, under no test. The gate lent only a module's top-level statements, so it left those bodies out. When no file of the new run imported the module, the gate read them as missing (seen: cli.py 820-821, 830, 13606-13607, 13629).
+- **Shared work.** Lines run inside a cached function or a shared fixture sit in a `shared` coverage context. The record dropped that context entirely (seen: scip/calls.py 200-214, schema.py 291-304).
+
+## The fix
+
+**Lines run at import are now measured.** When the record holds no-test lines that a module's text does not show to run at import, `coverage-select pass-plan` imports those modules in a fresh interpreter under coverage, in the tree as it stands (about 1 s). A line is lent only if all three hold:
+- the recorded run ran it under no test;
+- a skipped file ran another line of that module;
+- the fresh import runs it now.
+
+A body that some test file called while it was being collected is still not lent.
+
+**Shared work is now attributed.** The record keeps each shared context's lines together with the test files the recorder saw using it. A context's lines are lent only when every one of those users is skipped.
+
+**A separate fix.** A decorator on a function body's first statement was counted as running at import. It no longer is.
+
+## Rejected
+
+- A static rule ("lend the bodies of functions called at top level"): it cannot tell what ran at import from what ran when a test called the function during collection.
+- Per-file collection contexts: they would change what the selection index reads as code run under no test.
+- A separate pre-PR verdict: it would only rename red.
+
+## Validated (the item's close condition)
+
+The check ran in a clone of this branch with a top-level change to cli.py:
+1. A recorded green run: 804 files, 20,012 passed, gate green.
+2. A one-line change to a test file.
+3. A second run skipped 786 of 804 files; 18 files ran, 1,173 passed; the gate was green and the run exited 0 in 146 s. The plan lent exactly the six cli.py lines.
+
+Replaying the same plan with the old code reproduces the item's symptom: cli.py 6 lines missing, rc 2.
+
+## Not covered
+
+- Shared work was not reproduced on the real tree; it rests on fixture command tests and unit tests.
+- Still red after a skip, which is conservative but sound:
+  - a body a skipped file ran while it was being collected;
+  - shared work that a file running now also used;
+  - no-test lines in a module that no skipped file ran.
