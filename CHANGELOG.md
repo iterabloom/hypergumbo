@@ -121,6 +121,13 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **R and F# calls are recorded as usage contexts.**
 - **`survey --reproducible` writes byte-identical output for one tree at one path**: run ids derive from each run's content, timestamps are `SOURCE_DATE_EPOCH` (else the epoch), durations are fixed, runs are listed by pass, and `--gzip` output carries no timestamp. Marked by `reproducibility_context.byte_reproducible`. The default output is unchanged.
 
+#### History (`hypergumbo jank`, ADR-0065)
+
+- **`hypergumbo jank` shows where and when code was reworked rather than written**: churn per package and quarter, month or release, from one pass over the first-parent history, normalised by each package's size at the time, with new code and deleted files apart.
+- **With a survey, each file's complexity, readability band, callers and untested functions sit beside its churn**, as separate columns; without one, the output says it is churn only.
+- **Mechanical commits are listed and left out**, as are generated, vendored and `--exclude` paths, whose lines are counted. A package moved whole keeps one row; splits and merges are recorded as lineage. No author names are read.
+- **The `score-readability` measures live in core** (`hypergumbo_core.readability`); the script's output is unchanged.
+
 #### Framework pattern files
 
 - **Usage rows decide which calls analyzers record.**

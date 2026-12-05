@@ -356,7 +356,7 @@ def user_out_write(path: Path, content: str) -> None:
     """Write content to a user-supplied ``--out`` / ``--output`` path.
 
     SAFETY ZONE: ``user_out``. Used by ``slice --files --output``,
-    ``backend-agreement --out`` and the handler-slice index that ``run``
+    ``backend-agreement --out``, ``jank --out`` and the handler-slice index that ``run``
     writes beside its ``--out``. The user typed the path; they own it.
     (``run_survey`` also reaches this wrapper when no ``--out`` was given and
     the path is the results cache: a mislabel, INV-supod.)
@@ -783,7 +783,9 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     (``config --get remote.origin.url``), discovery's submodule and HEAD-tree
     checks (``ls-tree HEAD``), its ignored-and-untracked rule (``check-ignore
     --no-index --stdin``, file names on stdin) and an in-repo catalogue's committed / modified
-    state (``ls-files --error-unmatch``, ``status --porcelain``). Read-only and
+    state (``ls-files --error-unmatch``, ``status --porcelain``), and ``jank``'s
+    history (``log --first-parent --numstat``, ``for-each-ref`` for release
+    tags, ``show HEAD:.git-blame-ignore-revs``). Read-only and
     local: no fetch, no push, no network. Callers resolve the binary via ``shutil.which`` rather
     than letting the shell search ``PATH`` (Bandit S607).
     """
