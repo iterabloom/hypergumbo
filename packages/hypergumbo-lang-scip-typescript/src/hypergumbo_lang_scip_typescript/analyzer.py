@@ -132,7 +132,9 @@ def analyze_typescript_with_scip_impl(
         # ``tempfile.TemporaryDirectory`` outside every zone.
         with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-") as scratch:
             scip_bytes = index_repository(repo_root, Path(scratch), log=recorded, index=index)
-        symbols, edges = do_translate(scip_bytes, run_id=run.execution_id, log=recorded)
+        symbols, edges = do_translate(
+            scip_bytes, run_id=run.execution_id, log=recorded, repo_root=repo_root,
+        )
     except (ScipTypescriptNotInstalled, DecodeError) as exc:
         # A backend switched on by config never meets the CLI's exit-2 gate,
         # so this warning is where that user learns how to install it.

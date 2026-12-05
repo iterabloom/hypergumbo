@@ -226,7 +226,7 @@ class TestSuccess:
         result = analyze_typescript_with_scip_impl(
             tmp_path, gate=lambda **kw: True, log=logged.append,
             index=lambda repo_root, projects, *, cwd, log: b"",
-            translate=lambda b, *, run_id, log=None: ([], []))
+            translate=lambda b, *, run_id, log=None, **_: ([], []))
         assert result.skipped is False and result.run is not None and result.symbols == []
         assert logged and "produced no symbols" in logged[0]
         # Not ``no_candidate_construct``: that says the files were read and

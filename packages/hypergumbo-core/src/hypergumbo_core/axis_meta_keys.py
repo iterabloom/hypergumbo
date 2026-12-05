@@ -399,6 +399,30 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "through. Nothing refines or displaces it -- it records "
                     "what the producer saw, so a later pass 'improving' it "
                     "would be recording a different fact under one name.")),
+    MetaKeySpec("callee_token", AXIS_EDGE_META,
+                "Where the callee's NAME is written at this call site: "
+                "``[line, column]``, the line 1-indexed like ``Edge.line`` and "
+                "the column 0-indexed in UTF-8 bytes from the start of the "
+                "line (the unit tree-sitter reports). The token is the called "
+                "name itself: ``load`` in ``store.load(k)``, the second "
+                "``foo`` in ``this.foo.foo()``, ``Track`` in ``@Track()``. "
+                "``Edge.line`` is where the call EXPRESSION starts, which for "
+                "a call written over several lines (``store`` on one line, "
+                "``.load(k)`` on the next) is not the token's line. Two "
+                "producers' accounts of one call agree on it exactly, which "
+                "is what lets a pass ask a semantic backend about the very "
+                "token the syntax arm saw, with no name and no line-only "
+                "match in between. Written by "
+                "the JavaScript / TypeScript analyzer on each ``calls`` edge "
+                "of a call expression whose callee the token names (not on an "
+                "edge reached through another name, ``const h = f; h()``, and "
+                "not for a computed member ``obj['m']()``), by the shared "
+                "SCIP ingest on its ``calls`` "
+                "edges for a producer that asks for it (scip-typescript). PER "
+                "CALL SITE: two calls of one name from one caller leave "
+                "``callee_token_values``.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                per_call_site=True),
     MetaKeySpec("call_arg_shape", AXIS_EDGE_META,
                 "What the arguments at this call site CAN carry. One value "
                 "today: 'literal_only' -- every positional and keyword "

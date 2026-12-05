@@ -100,6 +100,15 @@ Edge shape:
   prompt and downstream diagnostics can tell explicit SCIP
   relationships apart from span-enclosed references.
 
+* ``meta["callee_token"]`` — where the reference's token starts, as
+  ``[line, column]`` (line 1-indexed, column in UTF-8 bytes): stamped on a
+  ``calls`` edge only when the caller passes ``site_position``, the
+  function that turns a Document position into that unit. The SCIP
+  ``range`` is in whatever unit the emitter counts (scip-typescript counts
+  UTF-16 code units and leaves ``position_encoding`` unset), so only the
+  producer's own translation can say what a column is in bytes; an
+  emitter that does not ask keeps its edges as they were.
+
 * Confidence 0.85 — explicit SCIP-indexer data, but the span-enclosure
   heuristic is a layer of indirection compared to :mod:`.edges`' direct
   relationship emission, so the floor is slightly lower.
@@ -116,7 +125,7 @@ optional ``resolve_external_dst`` is consulted for a destination only, as in
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from .. import resolved_by
 from ..ir import Edge
@@ -253,6 +262,13 @@ def _area(span: Tuple[int, int, int, int]) -> Tuple[int, int]:
     return (el - sl, ec - sc)
 
 
+#: ``site_position(document, line, column)``: a Document position as the
+#: emitter wrote it (``line`` 0-indexed, ``column`` in the emitter's unit) ->
+#: ``(line, column)`` with the line 1-indexed and the column in UTF-8 bytes,
+#: the unit of ``meta["callee_token"]``.
+SitePosition = Callable[[str, int, int], Tuple[int, int]]
+
+
 #: One Definition occurrence of a Document: its extent, its symbol and where
 #: its name starts (the record :mod:`.index` places there carries that).
 _Definition = Tuple[Tuple[int, int, int, int], str, DefinedAt]
@@ -303,10 +319,13 @@ def scip_index_to_call_edges(
     resolve_symbol: NodeResolver,
     run_id: str,
     resolve_external_dst: Optional[ExternalDstResolver] = None,
+    site_position: Optional[SitePosition] = None,
 ) -> List[Edge]:
     """Emit hypergumbo ``Edge`` objects for SCIP non-Definition Occurrences.
 
-    See the module docstring for enclosure semantics and edge shape.
+    See the module docstring for enclosure semantics and edge shape;
+    ``site_position``, when given, stamps ``meta["callee_token"]`` on the
+    ``calls`` edges.
     """
     out: List[Edge] = []
     declared_kinds = _declared_kinds(index)
@@ -370,6 +389,14 @@ def scip_index_to_call_edges(
                 continue
 
             edge_type = _edge_type_for(occ.symbol, declared_kinds)
+            meta: "dict[str, Any]" = {
+                "scip_src_symbol": enclosing,
+                "scip_dst_symbol": occ.symbol,
+                "symbol_roles": int(occ.symbol_roles),
+            }
+            if site_position is not None and edge_type == "calls":
+                meta["callee_token"] = list(
+                    site_position(doc.relative_path, ref_span[0], ref_span[1]))
             out.append(Edge.create(
                 src=src_resolved,
                 dst=dst_resolved,
@@ -378,11 +405,7 @@ def scip_index_to_call_edges(
                 origin="scip",
                 evidence_type=_EVIDENCE_TYPE,
                 confidence=_CONFIDENCE,
-                meta={
-                    "scip_src_symbol": enclosing,
-                    "scip_dst_symbol": occ.symbol,
-                    "symbol_roles": int(occ.symbol_roles),
-                },
+                meta=meta,
                 origin_run_id=run_id,
                 # The indexer's own binding chose the target. A target outside
                 # the repository loses the mark at finalize.
