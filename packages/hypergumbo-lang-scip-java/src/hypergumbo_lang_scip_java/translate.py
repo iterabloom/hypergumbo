@@ -17,10 +17,14 @@ the other SCIP producers do not.
    what the schema says they are equivalent to. An occurrence that still has
    no range afterwards is dropped (:func:`drop_unplaced_occurrences`).
 
-2. **Parameters are global symbols in Kotlin** (``Circle#`<init>`().(radius)``).
-   The syntax arms never model them; their records and Definitions are
-   removed before anything else reads the Document, as the TypeScript
-   translation drops its parameters.
+2. **Parameters are global symbols in Kotlin** (``Circle#`<init>`().(radius)``),
+   **and so is a try-with-resources variable in Java** (``A#f().c.``, a term
+   under a method: jedis has 561). The syntax arms never model either; their
+   records and Definitions are removed before anything else reads the
+   Document, as the TypeScript translation drops its parameters. Left in, a
+   resource variable becomes a declaration whose enclosing range holds the
+   try block, so the calls in that block are attributed to the variable
+   instead of the method.
 
 3. **Members the compiler generates share a declaration's position**
    (:func:`collapse_generated_members`). The Kotlin compiler gives a
@@ -154,20 +158,31 @@ def drop_unplaced_occurrences(index: Any) -> int:
     return dropped
 
 
-def _leaf_kind(symbol: str) -> Optional[DescriptorKind]:
+def _declared_in_a_method(symbol: str) -> bool:
+    """Whether ``symbol`` is a parameter, a type parameter or a term a method owns."""
     try:
-        return parse_scip_symbol(symbol).descriptors[-1].kind
+        descriptors = parse_scip_symbol(symbol).descriptors
+        leaf = descriptors[-1].kind
     except (ValueError, IndexError):
-        return None
+        return False
+    if leaf in _NEVER_DECLARED:
+        return True
+    return (leaf is DescriptorKind.TERM and len(descriptors) >= 2
+            and descriptors[-2].kind is DescriptorKind.METHOD)
 
 
-def drop_parameters(index: Any) -> int:
-    """Remove the records and Definitions of parameters and type parameters; return how many records."""
+def drop_parameters_and_locals(index: Any) -> int:
+    """Remove the records and Definitions of the names a method declares; return how many records.
+
+    Those are parameters, type parameters and terms whose owner is a method
+    (a try-with-resources variable). References to them stay and resolve to
+    no record, so they yield no edge.
+    """
     removed = 0
     for doc in index.documents:
         gone = {
             info.symbol for info in doc.symbols
-            if not is_local_symbol(info.symbol) and _leaf_kind(info.symbol) in _NEVER_DECLARED
+            if not is_local_symbol(info.symbol) and _declared_in_a_method(info.symbol)
         }
         if not gone:
             continue
@@ -273,7 +288,7 @@ def translate_scip_java_to_hg(
     unplaced = drop_unplaced_occurrences(index)
     if unplaced and log is not None:
         log(f"scip-java: {unplaced} occurrences carried no position and were left out")
-    drop_parameters(index)
+    drop_parameters_and_locals(index)
     collapse_generated_members(index)
     declare_top_level_functions(index)
     symbols = scip_index_to_symbols(index)
