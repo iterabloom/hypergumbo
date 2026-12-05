@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Callable, List
 
 import pytest
 
@@ -30,20 +30,29 @@ from hypergumbo_core.runtime_coherence import (
     load_allowlist,
 )
 
-from recorded_scip_typescript_0_4_0 import corpus_project_index_bytes, corpus_project_root
+from recorded_scip_typescript_0_4_0 import (
+    corpus_project_index_bytes,
+    corpus_project_root,
+    heritage_project_index_bytes,
+    heritage_project_root,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ALLOWLIST = REPO_ROOT / "docs" / "edge-type-runtime-allowlist.yaml"
 
 
-def _survey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str) -> dict[str, Any]:
+def _survey(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str,
+    project: Callable[[], Path] = corpus_project_root,
+    index_bytes: Callable[[], bytes] = corpus_project_index_bytes,
+) -> dict[str, Any]:
     root = tmp_path / "project"
-    shutil.copytree(corpus_project_root(), root, ignore=shutil.ignore_patterns("index.scip"))
+    shutil.copytree(project(), root, ignore=shutil.ignore_patterns("index.scip"))
     asked: List[Path] = []
 
     def recorded_index(repo_root: Path, projects: Any, **_kwargs: Any) -> bytes:
         asked.append(repo_root)
-        return corpus_project_index_bytes()
+        return index_bytes()
 
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", backend)
     monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: True)
@@ -91,3 +100,42 @@ def test_the_control_the_backend_off_survey_runs_no_index(
     assert behavior_map["_asked"] == []
     assert not [e for e in behavior_map["edges"] if e["type"] == "overrides"]
     assert _unadmitted(behavior_map) == []
+
+
+def test_the_heritage_recording_is_coherent_with_an_overriding_method_that_calls_super(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``heritage_project``: ``MyService.run`` overrides ``Base.run`` and calls
+    it (``super.run()``, line 32), and ``type_hierarchy`` dispatches from
+    ``Base.run`` to it: the TypeScript method partition holds ``calls``,
+    ``dispatches_to`` and ``overrides``, each a relationship of its own, and
+    admitted (ADR-0023 section 3 amendment of 2026-12-05). A class extending a
+    class and an interface extending one are ``extends`` only."""
+    behavior_map = _survey(tmp_path, monkeypatch, "1",
+                           heritage_project_root, heritage_project_index_bytes)
+    assert behavior_map["_asked"]
+    by_id = {n["id"]: n for n in behavior_map["nodes"]}
+    partition = {
+        e["type"] for e in behavior_map["edges"]
+        if e["src"] in by_id and e["dst"] in by_id
+        and by_id[e["src"]]["kind"] == by_id[e["dst"]]["kind"] == "method"
+        and by_id[e["src"]]["language"] == "typescript"
+    }
+    assert partition == {"calls", "dispatches_to", "overrides"}
+    between = {
+        (by_id[e["src"]]["name"], by_id[e["dst"]]["name"]): e["type"]
+        for e in behavior_map["edges"] if e["src"] in by_id and e["dst"] in by_id
+        and by_id[e["src"]]["name"] in {"MyService", "IDerived"}
+        and by_id[e["dst"]]["name"] in {"Base", "IBase"}
+        and e.get("line")
+    }
+    assert between == {("MyService", "Base"): "extends", ("IDerived", "IBase"): "extends"}
+    remaining = [(o.partition_key, sorted(o.edge_types)) for o in _unadmitted(behavior_map)]
+    # The one offender left is a known defect, reported and not admitted: a
+    # field's type (``inner: IService``, ``other: IBase``) is credited to the
+    # CLASS, because scip-typescript gives a field's Definition no extent, so
+    # the class is the innermost declaration around the token. When that is
+    # fixed this line goes, and the list is empty.
+    assert remaining == [
+        (("class", "typescript", "interface", "typescript"), ["implements", "references"]),
+    ], remaining
