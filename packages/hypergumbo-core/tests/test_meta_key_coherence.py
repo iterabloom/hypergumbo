@@ -176,6 +176,13 @@ _UNENUMERABLE_META_WRITES: dict[tuple[str, str], str] = {
         "registry-DERIVED '<key>_values' companions (axis_meta_keys."
         "_per_call_site_values_specs); a call that may add keys is an escape."
     ),
+    ("packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/translate.py",
+     "edge.meta"): (
+        "translate.label_extension: an `implements` edge is rebuilt as `extends` "
+        "through Edge.create, which recomputes its id and edge_key, and is "
+        "handed the original edge's meta whole. It adds no key: every key in "
+        "it was written, and enumerated, where the original edge was built."
+    ),
 }
 
 
