@@ -215,3 +215,21 @@ def test_the_self_analysis_skips_what_the_doc_never_reads(mod, monkeypatch, tmp_
     assert args[args.index("-e") + 1] == "vendor"
     assert "tests" not in args  # the doc says "test code included"
 
+
+def test_the_self_analysis_runs_the_tree_sitter_analyzers_alone(mod, monkeypatch, tmp_path):
+    """A backend that is on by default when its binary is installed
+    (scip-typescript) would make the doc's totals depend on the machine that
+    regenerates it. ``--backend tree-sitter`` turns every such backend off."""
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], description: str) -> None:
+        seen.append(args)
+        Path(args[args.index("--out") + 1]).write_text('{"nodes": [], "edges": []}')
+
+    (tmp_path / "packages").mkdir()
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mod, "run_command", fake_run)
+    mod.run_hypergumbo_analysis()
+    (args,) = seen
+    assert args[args.index("--backend") + 1] == "tree-sitter"
+
