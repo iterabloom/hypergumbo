@@ -752,3 +752,18 @@ def test_a_malformed_symbol_is_no_namespace() -> None:
     assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/") is True
     assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/f().") is False
     assert _is_namespace("not a symbol") is False
+
+
+def test_a_declared_namespace_block_is_no_caller_either() -> None:
+    """A TypeScript ``namespace Inner { ... }`` block is a NAMESPACE descriptor
+    nested in the file's: a top-level call inside it sources no edge, while the
+    same index with namespaces allowed to enclose credits the inner block."""
+    index = _top_level_call()
+    inner = "scip-typescript npm p 1.0.0 src/`a.ts`/Inner/"
+    index.documents[0].occurrences.insert(1, scip_pb2.Occurrence(
+        symbol=inner, symbol_roles=DEFINITION_ROLE,
+        range=[8, 10, 15], enclosing_range=[8, 0, 12, 1]))
+    [edge] = scip_index_to_call_edges(index, resolve_symbol=_raw, run_id="test")
+    assert edge.src == inner
+    assert scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", namespaces_enclose=False) == []
