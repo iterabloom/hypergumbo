@@ -155,7 +155,7 @@ def mod() -> types.SimpleNamespace:
     """The panel with the analyzer passed in, so the tests read as the script runs."""
     return types.SimpleNamespace(
         score_file=functools.partial(readability.score_file, symbols_for=_analyzer_symbols),
-        main=functools.partial(readability.main, symbols_for=_analyzer_symbols),
+        main=functools.partial(readability.command_line, symbols_for=_analyzer_symbols),
         Thresholds=readability.Thresholds,
         non_logical_lines=readability.non_logical_lines,
     )
@@ -511,7 +511,7 @@ def test_a_solver_bail_out_reads_as_unmeasured(sample, monkeypatch, capsys) -> N
     monkeypatch.setattr(cfg_mod, "solve_reaching_defs", bail)
     report = readability.score_file(sample, readability.Thresholds())
     assert all(s.dataflow is None and s.reach is None for s in report.functions)
-    assert readability.main([str(sample), "--sort", "name"]) == 0
+    assert readability.command_line([str(sample), "--sort", "name"]) == 0
     rows = capsys.readouterr().out.splitlines()[2:6]
     # Sorted by name; the dataflow cell of an unmeasured function is "-".
     assert [r.split()[1] for r in rows] == ["Widget.deco", "Widget.loop", "plain", "rec"]

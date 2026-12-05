@@ -131,7 +131,7 @@ elsewhere; it waits for a measure, not a recalibration.
 WHERE IT LIVES, AND WHY THE ANALYZER IS PASSED IN. This module is core's, so
 ``hypergumbo jank`` (ADR-0065) can join a band and its flags to churn. Core
 may not import a language package, and ``mccabe`` and ``params`` come from
-the Python analyzer's symbols, so :func:`score_file` and :func:`main` take a
+the Python analyzer's symbols, so :func:`score_file` and :func:`command_line` take a
 ``symbols_for`` callable (path -> function symbols by start line). Without
 one, ``mccabe`` and ``params`` are ``None`` and no ``mccabe`` flag can fire;
 the band then rests on the other measures. ``scripts/score-readability`` is
@@ -780,10 +780,15 @@ def render_text(report: FileScore, sort: str, top: Optional[int]) -> str:
     return "\n".join(out)
 
 
-def main(
+def command_line(
     argv: Optional[list[str]] = None, *, symbols_for: Optional[SymbolsFor] = None,
 ) -> int:
-    """The ``score-readability`` command line; returns its exit status."""
+    """The ``score-readability`` command line; returns its exit status.
+
+    Not named ``main``: run alone it would score without the analyzer's
+    symbols, so the program is ``scripts/score-readability``, which passes
+    them, and ``python -m`` has nothing here to run.
+    """
     parser = argparse.ArgumentParser(
         prog="score-readability",
         description="Per-function reader-load panel for Python files (see the module docstring).",
