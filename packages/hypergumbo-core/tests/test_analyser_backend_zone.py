@@ -113,3 +113,18 @@ def test_the_claim_text_names_every_backend_launch_and_its_enablers() -> None:
                    "HYPERGUMBO_SCIP_TYPESCRIPT", "scip-java index", "HYPERGUMBO_SCIP_JAVA",
                    ".hypergumbo.toml", "trust-backend", "analyser_backend"):
         assert needle in text, needle
+
+
+def test_the_network_claim_states_the_scip_java_exception() -> None:
+    """Owner ruling: no --offline default, so the network claim names the
+    exception instead: the enabled scip-java backend's build tool downloads
+    what the build declares, and hypergumbo itself sends nothing."""
+    claims = yaml.safe_load((_DOCS / "hypergumbo.claims.yaml").read_text())
+    (claim,) = [c for c in claims["claims"] if c["id"] == "runtime-cli-no-network"]
+    text = " ".join(claim["text"].split())
+    for needle in ("scip-java", "HYPERGUMBO_SCIP_JAVA", "trust-backend",
+                   "dependencies, plugins, and the distribution its wrapper names",
+                   "hypergumbo itself sends nothing", "no --offline default"):
+        assert needle in text, needle
+    assert claim["constraint"] == {"taint_flow": {
+        "source_taint": "runtime_cli_entry", "prohibited_sink_zone": "network"}}
