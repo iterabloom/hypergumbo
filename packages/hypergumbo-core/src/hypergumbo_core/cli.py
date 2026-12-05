@@ -8840,8 +8840,11 @@ def cmd_jank(args: argparse.Namespace) -> int:
     )
     # The survey is read first, so a bad --input is refused (exit 2, naming
     # the path) before the history read, and never hidden behind its error.
+    # It is read as every rereading command reads its map, so the map's
+    # declared test inputs decide which files the untested column calls
+    # tests, and the decorator puts the caller's declaration back after.
     survey = Path(args.input) if args.input else _discover_input_file(repo_root)
-    behavior_map = load_substrate(survey) if survey is not None else None
+    behavior_map = _load_command_substrate(survey) if survey is not None else None
     try:
         payload = jank_report.build(repo_root, options)
     except (HistoryError, ValueError) as exc:
@@ -8860,6 +8863,7 @@ def cmd_jank(args: argparse.Namespace) -> int:
     return 0
 
 
+@_restores_declaration
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
 
