@@ -210,3 +210,85 @@ def test_trait_declarations_and_free_functions_are_not_marked(tmp_path: Path) ->
         "pub fn drop(x: u8) {}\n"
     )})
     assert methods == {"Shape::area": None, "Shape::eq": None}
+
+
+# --- "outside the tree" is a positive claim ---------------------------------
+
+
+@pytest.mark.parametrize("prelude, header", [
+    ("use tower::Service;\n", "impl Service<u8> for T"),
+    ("use tower::Service as Svc;\n", "impl Svc<u8> for T"),
+    ("use tower::{Layer, Service};\n", "impl Service<u8> for T"),
+    ("", "impl tower::Service<u8> for T"),
+    ("", "impl ::tower::Service<u8> for T"),
+])
+def test_a_trait_of_another_crate_is_marked(tmp_path: Path, prelude: str, header: str) -> None:
+    methods = _methods(tmp_path, {"lib.rs": (
+        f"{prelude}pub struct T;\n{header} {{ fn call(&mut self, r: u8) {{}} }}\n"
+    )})
+    assert methods == {"T::call": "trait_impl"}
+
+
+@pytest.mark.parametrize("files", [
+    # Rooted in the tree, and the run holds no such trait (a macro declares it).
+    {"lib.rs": "pub struct T;\nimpl crate::svc::Service for T { fn call(&self) {} }\n"},
+    {"lib.rs": "pub struct T;\nimpl self::Service for T { fn call(&self) {} }\n"},
+    {"lib.rs": "use crate::svc::Service;\npub struct T;\nimpl Service for T { fn call(&self) {} }\n"},
+    # A module this file declares.
+    {"lib.rs": "mod svc;\npub struct T;\nimpl svc::Service for T { fn call(&self) {} }\n",
+     "svc.rs": "make_trait!(Service);\n"},
+    {"lib.rs": "mod svc { }\nuse svc::Service;\npub struct T;\nimpl Service for T { fn call(&self) {} }\n"},
+    # A bare name nothing binds: a glob or a prelude may bring it in.
+    {"lib.rs": "use tower::prelude::*;\npub struct T;\nimpl Service for T { fn call(&self) {} }\n"},
+    {"lib.rs": "pub struct T;\nimpl Service for T { fn call(&self) {} }\n"},
+])
+def test_a_trait_not_shown_to_be_outside_is_not_marked(
+    tmp_path: Path, files: dict[str, str],
+) -> None:
+    methods = _methods(tmp_path, files)
+    assert methods["T::call"] is None
+
+
+def test_a_rooted_path_to_a_std_name_is_the_trees(tmp_path: Path) -> None:
+    """``crate::fmt::Display``: the std name does not vouch for a path the
+    tree roots; the bare ``Display`` beside it does."""
+    methods = _methods(tmp_path, {"lib.rs": (
+        "pub struct T;\npub struct U;\n"
+        "impl crate::fmt::Display for T { fn fmt(&self) {} }\n"
+        "impl Display for U { fn fmt(&self) {} }\n"
+    )})
+    assert methods == {"T::fmt": None, "U::fmt": "trait_impl"}
+
+
+def test_an_index_that_cannot_vouch_marks_nothing() -> None:
+    """A caller whose kind index is empty (no symbol was registered): absence
+    of a trait there says nothing, so nothing is marked, std names included.
+    The control runs the same file through the same function with an index
+    that holds the run's declarations. With no analyzer there is no crate
+    layout either, so only the std name is evidence."""
+    import tree_sitter
+    import tree_sitter_rust
+    from hypergumbo_core.analyze.base import symbols_at
+    from hypergumbo_lang_mainstream.rust import (
+        _extract_edges_from_file, _extract_parsed_symbols,
+    )
+
+    source = (
+        b"pub struct T;\n"
+        b"impl Drop for T { fn drop(&mut self) {} }\n"
+        b"impl tower::Service for T { fn call(&mut self) {} }\n"
+    )
+    tree = tree_sitter.Parser(tree_sitter.Language(tree_sitter_rust.language())).parse(source)
+
+    def marks(kind_index: "dict[str, list[object]] | None") -> list[str]:
+        analysis = _extract_parsed_symbols(tree, source, "lib.rs", "run")
+        methods = [s for s in analysis.symbols if s.kind == "method"]
+        _extract_edges_from_file(
+            tree, source, "lib.rs", analysis.symbol_by_name, {}, "run", None, {},
+            span_index=symbols_at(methods), kind_index=kind_index,
+        )
+        return sorted(str((m.meta or {}).get("runs_with_type")) for m in methods)
+
+    assert marks(None) == ["None", "None"]
+    assert marks({}) == ["None", "None"]
+    assert marks({"T": []}) == ["None", "destructor"]
