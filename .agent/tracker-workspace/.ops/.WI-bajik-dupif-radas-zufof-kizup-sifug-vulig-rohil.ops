@@ -69,3 +69,10 @@
   clock: 8  # ec36
   nonce: ec36  # ec36
   message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). constructions are now step 8 of 9 (was 4), after the batch as before. The queue as a whole: LIVE.md section 4 of the lab notebook."  # ec36
+- op: discuss  # 0a85
+  at: '2026-12-05T14:11:16Z'  # 0a85
+  by: agent  # 0a85
+  actor: jgstern_agent  # 0a85
+  clock: 9  # 0a85
+  nonce: 0a85  # 0a85
+  message: "PROGRESS FOR JAVA AND KOTLIN ONLY, through an opt-in backend (PR #2573, 2026-12-05): with `--backend scip-java` a construction reaches the constructor the compiler selects. Measured: call edges to a constructor 0 -> 5,251 on jedis (Java) and 0 -> 1,689 on okhttp (Kotlin); the syntax analyzers' `calls` to the class stay beside them. A class with no declared constructor has no constructor record (`Registry()` stays a reference to the class).\nThis item's own extent (C++, Swift, Scala `new`) is untouched: scip-java is not claimed for Scala, and the default run without the backend is unchanged."  # 0a85

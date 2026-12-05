@@ -1,0 +1,20 @@
+- op: create  # a0f1
+  at: '2026-12-05T14:11:37Z'  # a0f1
+  by: agent  # a0f1
+  actor: jgstern_agent  # a0f1
+  clock: 1  # a0f1
+  nonce: a0f1  # a0f1
+  data:  # a0f1
+    kind: work_item  # a0f1
+    title: "scip-java backend for Scala: no index recorded or measured (sbt route)"  # a0f1
+    status: todo_hard  # a0f1
+    priority: 3  # a0f1
+    parent:  # a0f1
+    tags:  # a0f1
+    - scip  # a0f1
+    isbefore: []  # a0f1
+    duplicate_of: []  # a0f1
+    not_duplicate_of: []  # a0f1
+    pr_ref:  # a0f1
+    description: "The scip-java backend (PR #2573) is built, recorded and measured for Java and Kotlin only. scip-java indexes Scala through sbt or a Scala compiler plugin; no Scala index has been recorded, no Scala repository measured, and the package README says Scala is not claimed.\nWHAT IT WOULD TAKE: a feasibility run of scip-java on one sbt repository (does it write an index here, with what hosts and tools); a recorded sbt sample beside the Maven and Gradle ones; the merge anchor for Scala declarations (the JVM anchor covers Java and Kotlin); a with/without comparison.\nCLOSE WHEN: a recorded Scala sample is held to its recording by the scip-java CI job, and the README states what the backend adds on one Scala repository; or the owner rules Scala out of scope."  # a0f1
+    fields: {}  # a0f1
