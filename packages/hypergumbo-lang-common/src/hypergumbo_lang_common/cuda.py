@@ -83,6 +83,18 @@ a legacy flag kept for external consumers; nothing under packages/*/src
 reads it. Kernel launches are ``calls`` edges marked with
 ``meta["mechanism"] = "kernel_launch"``, decided from the ``<<<...>>>``
 launch syntax at the call site rather than from this flag.
+
+No ``runs_with_type`` fact. The C++ analyzer marks a ``method`` C++ runs by
+itself (a destructor, an operator, a conversion function) with
+``meta["runs_with_type"]`` for the dead-code hop from a constructed type to
+the members it ``contains``. This analyzer emits every definition as a
+``function``, a member's name unqualified in its class body (``~V``,
+``operator+``) and as written out of it (``V::~V``), and emits no class or
+struct symbol, so there is no method to hold the fact and no owner type for
+the hop to start from: a CUDA destructor or operator member stays a dead-code
+candidate when nothing calls it by name. A conversion function
+(``operator bool() const``) has no ``function_declarator`` and gets no
+symbol.
 """
 from __future__ import annotations
 
