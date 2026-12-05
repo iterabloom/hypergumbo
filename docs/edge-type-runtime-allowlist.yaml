@@ -134,3 +134,39 @@ allowlist:
       overriding child's (parent -> child) — distinct relationships running in
       opposite directions over one endpoint shape.
     adr_reference: "ADR-0023 §3 amendment (INV-lapas, 2026-08-21)"
+
+#   - scip-typescript method overrides (2026-12-05). With the scip-typescript
+#     backend on, a TypeScript method implementing an interface's or a base
+#     class's method is `overrides` (child -> parent), beside the
+#     `dispatches_to` type_hierarchy emits parent -> child: the Solidity
+#     entry's shape. A `references` in this partition is NOT admitted: it is a
+#     regression of the fix that stopped reading SCIP's is_reference beside
+#     is_implementation as a reference.
+  - src_kind: method
+    src_language: typescript
+    dst_kind: method
+    dst_language: typescript
+    permitted_edge_types: [dispatches_to, overrides]
+    rationale: >-
+      A TypeScript method overrides the method it implements (child -> parent,
+      from the scip-typescript backend) while type_hierarchy dispatches from
+      that method to the implementing one (parent -> child) — distinct
+      relationships running in opposite directions over one endpoint shape.
+    adr_reference: "ADR-0023 §3 amendment (scip-typescript overrides, Java annotation types, 2026-12-05)"
+
+#   - Java annotation types (2026-12-05). A Java annotation type
+#     (`@interface Ann`) is an interface (JLS 9.6) and the Java analyzer emits
+#     it as kind `interface` deliberately, so a class annotated with one
+#     (`decorated_by`) and implementing another (`implements`) puts both into
+#     the (class/java -> interface/java) partition. Present with every backend
+#     off.
+  - src_kind: class
+    src_language: java
+    dst_kind: interface
+    dst_language: java
+    permitted_edge_types: [decorated_by, implements]
+    rationale: >-
+      A Java class is annotated with an annotation type, which the language
+      makes an interface (JLS 9.6), and implements an interface — distinct
+      relationships with distinct destinations sharing one endpoint shape.
+    adr_reference: "ADR-0023 §3 amendment (scip-typescript overrides, Java annotation types, 2026-12-05)"

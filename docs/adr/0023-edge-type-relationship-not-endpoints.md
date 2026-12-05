@@ -470,6 +470,64 @@ just Rust. So re-anchoring Rust removes this entry rather than relocating it onl
 so long as that broader partition stays un-offending; do not treat "the fix
 deletes an allow-list entry" as unconditional.
 
+*Qualified by the amendment of 2026-12-05 below:* "carries `dispatches_to`
+alone" holds with the scip-typescript backend OFF. With it on, the
+TypeScript method→method partition also carries `overrides`, and is admitted
+there.
+
+**Allow-list amendment — Solidity inheritance-dispatch variance (INV-lapas,
+2026-08-21).** INV-lapas made a Solidity contract member a `method` rather than
+a `function`, and INV-nosoz made `linkers/type_hierarchy` see Solidity's
+`inherits` edge. Together they moved the analyzer's `overrides` edges into the
+`(method, solidity, method, solidity)` partition and gave it `dispatches_to`
+beside them, where the `(function, solidity, function, solidity)` partition
+had carried `overrides` alone. The two relationships run in opposite
+directions: `overrides` child → parent (`Child.ping` overrides `Base.ping`),
+`dispatches_to` parent → child (`Base.ping` dispatches to `Child.ping`). Two
+distinct relationships over one endpoint shape, not a leaked endpoint
+property: admitted rather than folded. (The allow-list entry has cited this
+amendment since 2026-08-21; its text was missing from this ADR until the
+amendment below added it.)
+
+**Allow-list amendment — scip-typescript overrides, and Java annotation types
+(2026-12-05).** A survey of the schema-coverage corpus with the
+scip-typescript backend on showed three un-allow-listed partitions; one was
+a producer defect, fixed, and two are admitted.
+
+* *Fixed, not admitted:* scip-typescript reports a method implementing a
+  method as ONE Relationship flagged `is_implementation` and `is_reference`,
+  and reports the interface named in `class MyService implements IService`
+  both as a Relationship and as an Occurrence inside the class. The SCIP
+  shims turned each into two edge types on one pair (`implements` and
+  `references`). In scip.proto `is_reference` means "include the target in
+  Find references", a navigation hint, so beside `is_implementation` it now
+  yields no edge; and a heritage token is folded into the `implements` edge
+  it states (`hypergumbo_core.scip.edges`). **A `references` edge in the
+  `(method, typescript, method, typescript)` partition, or a `references`
+  beside `implements` from a class to the interface in its own header, is a
+  regression of that fix**, not a variance to admit.
+* *Admitted — `(method, typescript, method, typescript)`: `dispatches_to`,
+  `overrides`.* An implementation between two methods is `overrides` (the
+  registry's method-level relationship; `implements` is type-level and in the
+  class is-a family). `overrides` runs child → parent (`MyService.run`
+  overrides `IService.run`), `type_hierarchy`'s `dispatches_to` parent →
+  child (`IService.run` dispatches to `MyService.run`): the Solidity entry's
+  shape exactly, two relationships in opposite directions over one endpoint
+  shape.
+* *Admitted — `(class, java, interface, java)`: `decorated_by`,
+  `implements`.* Not a backend effect: it shows with the backend off. A Java
+  annotation type (`@interface MyAnnotation`) is an interface (JLS 9.6) and
+  the Java analyzer emits it as kind `interface` on purpose, so a class both
+  annotated with one (`decorated_by`) and implementing another (`implements`)
+  puts two relationships into one partition. Each names a different
+  destination and a different relationship; the kind is the language's own,
+  not an endpoint property leaking into the edge type.
+
+Neither admission extends to an analogue not observed on a corpus run: a
+`calls` in the TypeScript method partition (an overriding method calling
+`super.run()`), or the same shapes in other languages, needs a ruling of its
+own when a run shows it.
+
 **3. Cadence — landed.** Static and runtime checks catch known
 offender shapes; the fundamental-concept audit playbook
 (`.agent/agent_playbooks_protocols_sops_skills/what-if-we-dont-know-what-the-fuck-we-are-talking-about-audit-aka-fundamental-concept-audit.md`)
