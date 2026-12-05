@@ -190,8 +190,8 @@ def test_a_record_keeps_the_gated_files_lines_by_test_file(repo: Path) -> None:
             _LEAF: {_B: [[5, 5]]},
         },
         "at_import": {_HUB: [[1, 2]], _LEAF: [[1, 1]]},
-        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF],
-    }, "no shared-fixture context, and each line under the file whose test ran it"
+        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF], "shared": {}, "users": {},
+    }, "no shared-fixture context (no record of its users), and each line under the file whose test ran it"
 
 
 def test_a_record_keeps_nothing_it_was_not_asked_to(repo: Path) -> None:
@@ -225,7 +225,7 @@ def test_a_stopped_run_keeps_what_its_workers_wrote(repo: Path) -> None:
     assert _kept(repo, _rows(repo)[-1]["kept"]) == {
         "by_test": {_HUB: {_A: [[10, 10]], _B: [[20, 20]]}},
         "at_import": {_HUB: [[1, 2]]},
-        "gated": [_HUB, _LEAF], "measured": [_HUB],
+        "gated": [_HUB, _LEAF], "measured": [_HUB], "shared": {}, "users": {},
     }
 
 
@@ -349,6 +349,137 @@ def test_a_body_run_at_collection_is_not_lent_as_an_import_line(repo: Path) -> N
     _said, skip, plan = _plan(repo)
     assert skip == [_A, _B, _C] and plan is not None
     assert plan["carried"][_LEAF] == [[1, 2], [5, 5]], "the def line runs at import; its body does not"
+
+
+#: A module whose import runs function bodies: a decorator defined and
+#: applied at module level (lines 3, 4 and 6 run when ``g`` is decorated, 5
+#: only when ``g`` is called), a cached function called at top level (12),
+#: and a function no top-level statement calls (15).
+_DECORATED = (
+    "import functools\n"                       # 1
+    "def deco(fn):\n"                          # 2
+    "    @functools.wraps(fn)\n"               # 3
+    "    def wrapper():\n"                     # 4
+    "        return fn()\n"                    # 5
+    "    return wrapper\n"                     # 6
+    "@deco\n"                                  # 7
+    "def g():\n"                               # 8
+    "    return 1\n"                           # 9
+    "@functools.lru_cache(maxsize=None)\n"     # 10
+    "def cached():\n"                          # 11
+    "    return 2\n"                           # 12
+    "C = cached()\n"                           # 13
+    "def build():\n"                           # 14
+    "    return 3\n"                           # 15
+)
+
+
+def test_what_importing_a_skipped_files_module_runs_is_lent(repo: Path) -> None:
+    """The recorded run ran 3, 4, 6 and 12 under no test, as the import
+    did, and 15 under no test too, as a test file did while it was being
+    collected. The text shows none of them to run at import. Imported now,
+    under coverage, the module runs the first four and not 15: those are
+    lent, 15 is not (that file may be the one that changed)."""
+    (repo / _LEAF).write_text(_DECORATED)
+    contexts = {**_COVERAGE, "": {_HUB: [1, 2], _LEAF: [*range(1, 5), 6, 7, 8, *range(10, 16)]},
+                f"{_B}::test_b|run": {_HUB: [20], _LEAF: [5, 9]}}
+    _record(repo, contexts=contexts)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _B, _C] and plan is not None
+    assert plan["carried"][_LEAF] == [[1, 14]], (
+        "the decorator's body and the cached body run at import; build's body does not")
+
+
+def test_nothing_is_imported_for_a_module_no_skipped_file_ran(repo: Path) -> None:
+    """Only test_b ran leaf.py, and it runs again: whether a whole run still
+    imports leaf.py is the run's to show."""
+    (repo / _LEAF).write_text(_DECORATED)
+    contexts = {**_COVERAGE, "": {_HUB: [1, 2], _LEAF: [*range(1, 5), 6, 7, 8, *range(10, 15)]},
+                f"{_B}::test_b|run": {_HUB: [20], _LEAF: [5, 9]}}
+    _record(repo, contexts=contexts)
+    _edit(repo, _B)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _C] and plan is not None
+    assert _LEAF not in plan["carried"]
+
+
+def test_a_module_that_cannot_be_imported_lends_only_what_its_text_shows(repo: Path) -> None:
+    """The import raises: nothing measured is taken from it."""
+    (repo / _LEAF).write_text(_DECORATED + "raise RuntimeError('no')\n")
+    contexts = {**_COVERAGE, "": {_HUB: [1, 2], _LEAF: [*range(1, 5), 6, 7, 8, *range(10, 15)]},
+                f"{_B}::test_b|run": {_HUB: [20], _LEAF: [5, 9]}}
+    _record(repo, contexts=contexts)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _B, _C] and plan is not None
+    assert plan["carried"][_LEAF] == [[1, 2], [5, 5], [7, 11], [13, 14]]
+
+
+#: The coverage context of a cached function in hub.py, and the recorder's
+#: name for it.
+_CACHE_KEY = f"{_SRC}/hub.py::lookup"
+_CACHE = f"|shared|cache|{_CACHE_KEY}"
+
+
+def _reads(repo: Path, users: dict[str, list[str]], *, stale: bool = False) -> Path:
+    """The recorder's directory as a run leaves it: one file naming the
+    cached functions each test called. ``stale`` dates the file before any
+    run of this test began."""
+    from hypergumbo_core.started_programs import RECORDER_VERSION
+
+    reads = repo.parent / "source-reads"
+    reads.mkdir(exist_ok=True)
+    part = reads / "gw0.json"
+    part.write_text(json.dumps({
+        "version": RECORDER_VERSION, "nested": {},
+        "tests": {test: {"fixtures": [], "caches": caches} for test, caches in users.items()},
+    }))
+    if stale:
+        __import__("os").utime(part, (1, 1))
+    return reads
+
+
+def _record_with_reads(repo: Path, users: dict[str, list[str]], contexts: dict, *,
+                       stale: bool = False) -> dict:
+    """Record one run whose recorder named ``users`` (written while it ran)."""
+    _plan(repo)
+    reads = _reads(repo, users, stale=stale)
+    done = _helper(repo, "--junit", str(_junit(repo)), "run-record", "--kind", "selected",
+                   "--exit", "0", "--base-branch", "base",
+                   "--begun", str(repo.parent / "begin.json"),
+                   "--outcome", str(_outcome(repo)),
+                   "--keep-coverage", str(_coverage_db(repo, contexts)),
+                   "--gated", str(_gated(repo)), "--source-reads", str(reads))
+    assert done.returncode == 0, done.stderr
+    return _rows(repo)[-1]
+
+
+def test_a_cached_functions_lines_are_lent_when_every_user_is_skipped(repo: Path) -> None:
+    """Line 50 ran inside a cached function test_b called; nobody else did."""
+    row = _record_with_reads(repo, {f"{_B}::test_b": [_CACHE_KEY]},
+                             {**_COVERAGE, _CACHE: {_HUB: [50]}})
+    assert _kept(repo, row["kept"])["users"] == {_CACHE: [_B]}
+    _said, skip, plan = _plan(repo)
+    assert skip == [_A, _B, _C] and plan is not None
+    assert [50, 50] in plan["carried"][_HUB]
+
+
+def test_a_cached_functions_lines_are_not_lent_when_a_user_runs_again(repo: Path) -> None:
+    """test_a used it too and runs again: what it filled is its run's to show."""
+    _record_with_reads(repo, {f"{_B}::test_b": [_CACHE_KEY], f"{_A}::test_a": [_CACHE_KEY]},
+                       {**_COVERAGE, _CACHE: {_HUB: [50]}})
+    _edit(repo, _A)
+    _said, skip, plan = _plan(repo)
+    assert skip == [_B] and plan is not None
+    assert all(50 not in range(a, b + 1) for a, b in plan["carried"][_HUB])
+
+
+def test_a_recorder_file_older_than_the_run_names_no_user(repo: Path) -> None:
+    """Left by another run: its users are not this run's."""
+    row = _record_with_reads(repo, {f"{_B}::test_b": [_CACHE_KEY]},
+                             {**_COVERAGE, _CACHE: {_HUB: [50]}}, stale=True)
+    assert _kept(repo, row["kept"])["users"] == {}
+    _said, _skip, plan = _plan(repo)
+    assert plan is not None and all(50 not in range(a, b + 1) for a, b in plan["carried"][_HUB])
 
 
 def test_a_record_kept_for_other_files_than_the_gate_reads_is_not_used(repo: Path) -> None:
@@ -521,7 +652,7 @@ def test_a_run_that_skipped_passes_the_skipped_files_on(repo: Path) -> None:
         "by_test": {_HUB: {_A: [[10, 10]], _B: [[20, 20]], _C: [[30, 31]]},
                     _LEAF: {_B: [[5, 5]]}},
         "at_import": {_HUB: [[1, 2]], _LEAF: [[1, 1]]},
-        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF],
+        "gated": [_HUB, _LEAF], "measured": [_HUB, _LEAF], "shared": {}, "users": {},
     }
     (repo.parent / "logs" / "runs.d" / f"{first['kept']}.kept.json.gz").unlink()
     said, skip, _plan_ = _plan(repo)

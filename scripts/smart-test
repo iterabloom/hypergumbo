@@ -429,9 +429,10 @@ RUN_RECORDS=true
 # record of a self-selected run in this checkout shows it passed whole, and
 # the tree since differs only in MODIFIED test files that do not reach it (and
 # in the manifest and tracker data). Any other difference uses no record. The
-# coverage gate is then given the lines the record kept for the skipped files,
-# so it cannot pass on a skip; it can fail on a line the record could not
-# vouch for, and says so. LOCAL RUNS ONLY, below the seam: the manifest, and so
+# coverage gate is then given the lines the record kept for the skipped files
+# (their tests' lines, what importing the modules they ran runs now, and the
+# shared fixtures and cached functions only they used), so it cannot pass on a
+# skip; it can fail on a line the record could not vouch for, and says so. LOCAL RUNS ONLY, below the seam: the manifest, and so
 # CI, runs every selected file. Off with --no-pass-cache or
 # SMART_TEST_PASS_CACHE=0, and for a run given pytest arguments of its own:
 # what they change about a run is not in its record.
@@ -1468,7 +1469,7 @@ pass_cache_gate() {
         return 1
     fi
     COVERAGE_FILE="$merged" scoped_coverage_gate "$files" "" "$@" \
-        "The pass cache skipped test files and lent the gate the lines their recorded run kept. A line run at import by no skipped file, or inside a shared fixture or a cached function, is not among them and reads as missing here: --no-pass-cache gives the whole run's verdict"
+        "The pass cache skipped test files and lent the gate the lines their recorded run kept. A line run under no test that importing a module no skipped file ran does not run, or inside a shared fixture or a cached function that a file running now also used, is not among them and reads as missing here: --no-pass-cache gives the whole run's verdict"
 }
 
 fold_selection_index() {
@@ -1785,6 +1786,7 @@ run_pytest() {
                 ${order_args[@]+"${order_args[@]}"} \
                 ${run_begin:+--begun "$run_begin"} ${run_outcome:+--outcome "$run_outcome"} \
                 ${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" --gated "$PASS_CACHE_GATED"} \
+                ${PASS_CACHE_GATED:+--source-reads "${REPO_ROOT:-$PWD}/.ci/source-reads"} \
                 ${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true
             # THE CYCLE LOG (hypergumbo_core/cycle_log.py) picks up this run, any
             # PR merged since the last run and new transcript mentions. In the
