@@ -619,3 +619,19 @@ module_completeness:
       AddHelpersToExtensions and BuildServices turn a FileDescriptor into
       classes in the generated module's globals: pure construction. The
       generated module calls the first two.
+
+  - module: google.protobuf.unknown_fields
+    completeness: complete
+    retrieved: "2026-12-04"
+    notes: >-
+      Read in protobuf 6.33.6. Exports UnknownFieldSet (the upb C
+      extension's class when loaded, else a pure-Python one) and the
+      api_implementation module it imports. UnknownFieldSet(message) lists
+      the wire fields a message already in memory kept but its schema does
+      not name (field number, wire type, data); its methods are len,
+      indexing and iteration over that list. No path, no socket, no
+      environment read beyond the import-time one stated above. The
+      scip-java translation (hypergumbo_lang_scip_java/translate.py) calls
+      it on Occurrences parsed from an index the backend wrapper already
+      read, to recover the typed range fields 8 to 11 that the generated
+      bindings predate.
