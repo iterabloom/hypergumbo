@@ -47,7 +47,7 @@ from .periods import Period, Tag
 
 SIZE_FLOOR = 200
 RECENT_PERIODS = 4
-SCHEMA_VERSION = "0.1.0"
+JANK_SCHEMA_VERSION = "0.1.0"
 VIEW = "jank"
 
 

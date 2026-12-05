@@ -39,6 +39,7 @@ modules:
     - add-extras
     - remove-extras
     - python -m hypergumbo_core.test_masking
+    - jank (a cached survey's lookup)
     sites:
     - function: suppress_hf_noise
       primitive: os.environ.setdefault
@@ -65,6 +66,7 @@ modules:
     - catalog
     - config
     - trust-backend (a grant or a revoke)
+    - jank (a cached survey's lookup)
     sites:
     - function: RegisteredAnalyzer.get_func
       primitive: importlib.import_module[dynamic]
@@ -97,6 +99,7 @@ modules:
     zone: in_process
     commands:
     - <analysis>
+    - jank (a cached survey's lookup)
     sites:
     - function: _try_import
       primitive: builtins.__import__[dynamic]
@@ -283,6 +286,7 @@ modules:
     commands:
     - verify-claims
     - scripts/score-readability
+    - jank (static reach only; its readability band runs with dataflow off)
     purpose: import / reload the def-use extractor modules (first-party names) so their registrations
       are present; reload recovers a registry a test cleared
     sites:
@@ -425,6 +429,7 @@ modules:
       zone: user_cache
       commands:
       - <analysis>
+      - jank (a cached survey's lookup)
       purpose: 'user_cache wrapper: create a cache directory'
     - function: cache_rename
       primitive: '*.rename'

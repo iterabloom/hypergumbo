@@ -8847,7 +8847,7 @@ def cmd_jank(args: argparse.Namespace) -> int:
     if survey is not None:
         jank_join(payload, load_substrate(survey), survey, repo_root, band_files=args.top)
     document = add_schema_envelope(
-        payload, view=jank_report.VIEW, schema_version=jank_report.SCHEMA_VERSION)
+        payload, view=jank_report.VIEW, schema_version=jank_report.JANK_SCHEMA_VERSION)
     if args.out:
         user_out_write(Path(args.out), json.dumps(document, indent=2) + "\n")
     if args.format == "json":
