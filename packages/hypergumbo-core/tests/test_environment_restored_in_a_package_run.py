@@ -71,3 +71,9 @@ def test_the_fixture_is_this_packages_own() -> None:
     conftest = (os.path.join(os.path.dirname(__file__), "conftest.py"))
     with open(conftest, encoding="utf-8") as handle:
         assert "def _hg_environment_restored_after_test(" in handle.read()
+
+
+def test_the_scip_typescript_backend_is_off_unless_a_test_asks() -> None:
+    """The conftest pins the default-on backend off, so no test's result
+    depends on whether this machine has the binary."""
+    assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"

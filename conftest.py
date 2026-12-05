@@ -84,6 +84,25 @@ def _hg_environment_restored_after_test() -> Iterator[None]:
         os.environ.update(before)
 
 
+@pytest.fixture(autouse=True)
+def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the scip-typescript backend out of every test that does not ask for it.
+
+    The backend is on by default whenever its binary is installed, so a test
+    that surveys a TypeScript or JavaScript fixture would measure the merged
+    map of both arms on a machine that has the binary and the syntax arm
+    alone on one (CI) that does not: whether it passed would depend on what
+    is installed where it ran. Turned off here by its environment variable,
+    the backend's documented off-switch. A test about the backend sets the
+    variable itself (``monkeypatch.setenv(..., "1")``, or ``delenv`` to
+    test the default) or injects its gate; the recorded indexes stand in for
+    the binary. Set up after ``_hg_environment_restored_after_test`` (defined
+    above it), so that fixture's copy is taken before this one writes, and
+    ``monkeypatch`` has undone the write when it compares.
+    """
+    monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+
+
 def _find_venv_dir() -> Path | None:
     """Find the venv directory, checking common names."""
     for candidate in [".venv", "venv", ".env", "env"]:

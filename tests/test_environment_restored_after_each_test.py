@@ -53,3 +53,9 @@ def test_the_backend_flag_called_in_process() -> None:
     with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
         assert main(["--backend", "tree-sitter", "cache-status", "--quiet"]) == 0
     assert os.environ.get("HYPERGUMBO_SCIP_PYTHON") == "0"
+
+
+def test_the_scip_typescript_backend_is_off_unless_a_test_asks() -> None:
+    """The conftest pins the default-on backend off, so no test's result
+    depends on whether this machine has the binary."""
+    assert os.environ.get("HYPERGUMBO_SCIP_TYPESCRIPT") == "0"
