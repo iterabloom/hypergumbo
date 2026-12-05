@@ -12914,7 +12914,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Assign subcommands to groups for help formatting
     # Core analysis commands (group_order=0) - ordered by suborder
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
-                 "catalog", "config", "test-coverage", "dead-code-maybe",
+                 "catalog", "config", "test-coverage", "jank", "dead-code-maybe",
                  "repeat-finder", "symbols", "compact", "io-boundaries",
                  "verify-claims"]
     for i, cmd in enumerate(core_cmds):
