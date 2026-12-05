@@ -122,6 +122,7 @@ from collections import defaultdict
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..ir import Edge, mint_edge_id
 from ._generated import scip_pb2
 from .calls import (
@@ -354,10 +355,6 @@ def _heritage_occurrences(index: Any, lines_of: Optional[LinesOf]) -> _Heritage:
     return found
 
 
-#: The edge types an ``is_implementation`` relationship between types becomes.
-_TYPE_RELATIONSHIPS = frozenset({"implements", "extends"})
-
-
 def absorb_heritage_references(
     index: scip_pb2.Index, edges: List[Edge], *, lines_of: Optional[LinesOf] = None,
 ) -> List[Edge]:
@@ -399,7 +396,9 @@ def absorb_heritage_references(
         (edge.src, edge.dst, (edge.meta or {}).get("scip_src_symbol"),
          (edge.meta or {}).get("scip_dst_symbol")): at
         for at, edge in enumerate(edges)
-        if edge.edge_type in _TYPE_RELATIONSHIPS and edge.evidence_type == _SCIP_EVIDENCE_TYPE
+        # The relationship edges between types, read from the inheritance
+        # family's registry (this importer writes implements and extends).
+        if edge.edge_type in INHERITANCE_EDGE_TYPES and edge.evidence_type == _SCIP_EVIDENCE_TYPE
     }
     absorbed: set[int] = set()
     placed: "dict[int, Tuple[int, Optional[str]]]" = {}
