@@ -151,7 +151,7 @@ class TestWithheldCodeTakesWhatOnlyItReaches:
         out = _run(tmp_path, capsys, [api, seen, helper], [_edge(api, seen)])
         assert out["withheld_reached_from_withheld"] == []
         assert out["summary"]["withheld_reached_from_withheld"] == 0
-        assert out["schema_version"] == DEAD_CODE_MAYBE_SCHEMA_VERSION == "0.6.0"
+        assert out["schema_version"] == DEAD_CODE_MAYBE_SCHEMA_VERSION == "0.7.0"
 
     def test_below_a_group_with_no_call_evidence(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str],
