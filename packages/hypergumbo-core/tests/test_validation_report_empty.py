@@ -56,6 +56,7 @@ import pytest
 
 from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
+    SCIP_JAVA_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
 )
@@ -218,11 +219,12 @@ def _backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     The counts are the corpus's under the tree-sitter analyzers, and must not
     depend on whether ``scip-typescript`` or ``scip-python`` is on ``PATH``,
     a user's ``config.toml`` turns one on, or a trust grant enables
-    rust-analyzer. An environment variable set to anything not truthy is a
+    rust-analyzer or scip-java. An environment variable set to anything not truthy is a
     decision, and the environment tier outranks the config tiers and the
     trust store (``backend_selection._resolve_env_tier``).
     """
-    for variable in (SCIP_TYPESCRIPT_ENV_VAR, SCIP_PYTHON_ENV_VAR, RUST_ANALYZER_ENV_VAR):
+    for variable in (SCIP_TYPESCRIPT_ENV_VAR, SCIP_PYTHON_ENV_VAR, RUST_ANALYZER_ENV_VAR,
+                     SCIP_JAVA_ENV_VAR):
         monkeypatch.setenv(variable, "0")
 
 
@@ -237,6 +239,20 @@ def _run_substrate(substrate: str, out_path: Path) -> dict[str, Any]:
         **SUBSTRATES[substrate],
     )
     return json.loads(out_path.read_text())
+
+
+def test_every_backend_environment_variable_reads_off_here() -> None:
+    """``_backends_off`` covers every opt-in backend ``backend_selection``
+    names, so a backend added there cannot run in this ratchet unasked."""
+    import os
+
+    from hypergumbo_core import backend_selection
+
+    variables = {value for name, value in vars(backend_selection).items()
+                 if name.endswith("_ENV_VAR")}
+    assert len(variables) >= 4, "reach: the backends' variables are found"
+    assert {variable: os.environ.get(variable) for variable in variables} == dict.fromkeys(
+        variables, "0")
 
 
 def test_every_wired_check_declares_its_reach() -> None:
