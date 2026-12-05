@@ -51,15 +51,20 @@ the other SCIP producers do not.
    all three as one constructor key, distinct from the class's own name, so a
    class and its constructor never claim each other's item.
 
-5. **One flag for every supertype** (:func:`label_extension`). SCIP marks
-   ``class B extends A``, ``interface J extends I`` and ``class C
-   implements I`` alike with ``is_implementation``, which the shared
-   importer reads as ``implements``. The java and kotlin analyzers and the
-   inheritance-linker say ``extends`` when the supertype is a class, or an
-   interface extended by an interface; so does this translation. Left as
-   ``implements``, jedis's 462 class-to-class edges stood beside the syntax
-   arm's ``extends`` on the same pairs, and the inheritance-linker, seeing
-   the pair linked, dropped its own ``extends`` for 125 of them.
+5. **One flag for every supertype, typed by the shared importer.** SCIP
+   marks ``class B extends A``, ``interface J extends I``, ``class C
+   implements I`` and a method implementing or overriding another alike
+   with ``is_implementation``. The shared importer
+   (:func:`hypergumbo_core.scip.edges.scip_index_to_edges`) types it from
+   the kinds scip-java declares on every symbol: ``implements`` when a type
+   not declared an interface is related to one declared an interface,
+   ``extends`` for every other pair of types (a class to a class, an
+   interface to an interface), ``overrides`` between two methods. These are
+   the words the java and kotlin analyzers and the inheritance-linker use.
+   Typed ``implements`` throughout, jedis's 462 class-to-class edges stand
+   beside the syntax arm's ``extends`` on the same pairs, and the
+   inheritance-linker, seeing each pair linked, drops its own ``extends``
+   for 125 of them (measured).
 
 Kinds are the producer's own: scip-java declares ``SymbolInformation.kind``
 on every global symbol (Class, Interface, Method, StaticMethod, Constructor,
@@ -278,30 +283,6 @@ def declare_top_level_functions(index: Any) -> int:
     return changed
 
 
-def label_extension(symbols: List[Any], edges: List[Edge]) -> List[Edge]:
-    """Return ``edges`` with ``implements`` relabelled ``extends`` where a type extends its own kind.
-
-    The supertype is a class, or both ends are interfaces. Every other field
-    of a relabelled edge is kept; its identity is recomputed, since the
-    edge type is part of it. An endpoint outside ``symbols`` is left alone.
-    """
-    kind_of = {symbol.id: symbol.kind for symbol in symbols}
-    out: List[Edge] = []
-    for edge in edges:
-        src_kind, dst_kind = kind_of.get(edge.src), kind_of.get(edge.dst)
-        if edge.edge_type == "implements" and (
-            dst_kind == "class" or (src_kind == dst_kind == "interface")
-        ):
-            edge = Edge.create(
-                src=edge.src, dst=edge.dst, edge_type="extends", line=edge.line,
-                origin=edge.origin, origin_run_id=edge.origin_run_id,
-                evidence_type=edge.evidence_type, confidence=edge.confidence,
-                is_resolved=edge.is_resolved, dst_ref=edge.dst_ref, meta=edge.meta,
-            )
-        out.append(edge)
-    return out
-
-
 def translate_scip_java_to_hg(
     scip_bytes: bytes, *, run_id: str,
     log: Optional[Callable[[str], None]] = None,
@@ -330,8 +311,7 @@ def translate_scip_java_to_hg(
         symbol.origin_run_id = run_id
     internal_of = MonikerResolver(symbols)
     edges: List[Edge] = []
-    edges.extend(label_extension(
-        symbols, scip_index_to_edges(index, run_id=run_id, resolve_symbol=internal_of)))
+    edges.extend(scip_index_to_edges(index, run_id=run_id, resolve_symbol=internal_of))
     edges.extend(scip_index_to_call_edges(index, run_id=run_id, resolve_symbol=internal_of))
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:

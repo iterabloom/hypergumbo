@@ -10,13 +10,10 @@ top-level function declared a Method.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
-from types import SimpleNamespace
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, List, Optional
 
 import pytest
 
-from hypergumbo_core.ir import Edge
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.index import symbol_information_kind_values
 from hypergumbo_lang_scip_java.translate import (
@@ -25,7 +22,6 @@ from hypergumbo_lang_scip_java.translate import (
     declare_top_level_functions,
     drop_parameters_and_locals,
     drop_unplaced_occurrences,
-    label_extension,
     translate_scip_java_to_hg,
 )
 
@@ -243,40 +239,59 @@ class TestTopLevelFunctions:
 
 class TestExtension:
     """SCIP has one flag for every supertype; the syntax arms and the
-    inheritance-linker say ``extends`` when a type extends its own kind."""
+    inheritance-linker say ``extends`` when a type extends its own kind, and
+    the translation says what they say: the shared importer types the flag
+    from the kinds scip-java declares."""
 
-    KINDS: ClassVar[Dict[str, str]] = {"C": "class", "B": "class", "I": "interface", "J": "interface",
-             "E": "enum", "O": "object", "m": "method", "n": "method"}
+    #: (name, SCIP kind) of the types and methods, one per line.
+    DECLARED: ClassVar[List[tuple]] = [
+        ("B#", "Class"), ("C#", "Class"), ("I#", "Interface"), ("J#", "Interface"),
+        ("E#", "Enum"), ("O#", "Object"), ("C#m().", "Method"), ("B#m().", "Method"),
+    ]
 
-    @staticmethod
-    def _edge(src: str, dst: str, edge_type: str = "implements") -> Edge:
-        return Edge.create(src=src, dst=dst, edge_type=edge_type, line=0, origin="scip",
-                           evidence_type="scip_relationship", confidence=0.9,
-                           meta={"scip_relationship_flag": "is_implementation"}, origin_run_id="r")
+    @classmethod
+    def _translated(cls, related: List[tuple]) -> List[tuple]:
+        """Translate a document declaring :attr:`DECLARED` whose symbols carry
+        the ``(source, target, flags)`` relationships given; return each
+        edge's ``(source name, target name, type, flag)``."""
+        names = {f"{PKG}{name}": name for name, _ in cls.DECLARED}
+        doc = _document("Types.java", "java", [(f"{PKG}{n}", k) for n, k in cls.DECLARED], [
+            _occurrence(f"{PKG}{name}", [line, 0, 1], roles=1, enclosing=[line, 0, 2])
+            for line, (name, _) in enumerate(cls.DECLARED)])
+        infos = {info.symbol: info for info in doc.symbols}
+        for src, dst, flags in related:
+            infos[f"{PKG}{src}"].relationships.add(
+                symbol=dst if ":" in dst else f"{PKG}{dst}", **dict.fromkeys(flags, True))
+        symbols, edges = translate_scip_java_to_hg(_index(doc).SerializeToString(), run_id="r")
+        scip_of = {s.id: s.meta["scip_symbol"] for s in symbols}
+        return [(names[scip_of[e.src]], names[scip_of[e.dst]], e.edge_type,
+                 (e.meta or {}).get("scip_relationship_flag")) for e in edges]
 
     def test_the_label_follows_the_supertypes_kind(self) -> None:
-        symbols = [SimpleNamespace(id=k, kind=v) for k, v in self.KINDS.items()]
-        pairs = [("C", "B"), ("J", "I"), ("O", "B"), ("C", "I"), ("E", "I"), ("m", "n"),
-                 ("C", "ext:Base"), ("I", "J")]
-        out = label_extension(symbols, [self._edge(s, d) for s, d in pairs])
-        assert [e.edge_type for e in out] == [
-            "extends", "extends", "extends", "implements", "implements", "implements",
-            "implements", "extends"]
-        assert [(e.src, e.dst) for e in out] == pairs
+        implementation = ("is_implementation",)
+        pairs = [("C#", "B#"), ("J#", "I#"), ("O#", "B#"), ("C#", "I#"), ("E#", "I#"),
+                 ("C#m().", "B#m()."), ("I#", "J#")]
+        assert sorted(self._translated([(s, d, implementation) for s, d in pairs])) == sorted([
+            ("C#", "B#", "extends", "is_implementation"),
+            ("J#", "I#", "extends", "is_implementation"),
+            ("O#", "B#", "extends", "is_implementation"),
+            ("C#", "I#", "implements", "is_implementation"),
+            ("E#", "I#", "implements", "is_implementation"),
+            ("C#m().", "B#m().", "overrides", "is_implementation"),
+            ("I#", "J#", "extends", "is_implementation"),
+        ])
 
-    def test_a_relabelled_edge_keeps_everything_but_its_type_and_identity(self) -> None:
-        original = self._edge("C", "B")
-        (relabelled,) = label_extension([SimpleNamespace(id="C", kind="class"),
-                                         SimpleNamespace(id="B", kind="class")], [original])
-        assert relabelled.id != original.id and relabelled.edge_key != original.edge_key
-        kept = {k: v for k, v in asdict(original).items() if k not in ("id", "edge_key", "edge_type")}
-        assert {k: v for k, v in asdict(relabelled).items()
-                if k not in ("id", "edge_key", "edge_type")} == kept
+    def test_a_supertype_outside_the_repository_is_no_edge(self) -> None:
+        assert self._translated([("C#", "scip-java maven jdk 21 java/lang/Thread#",
+                                  ("is_implementation",))]) == []
 
-    def test_another_edge_type_is_left_alone(self) -> None:
-        edge = self._edge("C", "B", "references")
-        assert label_extension([SimpleNamespace(id="C", kind="class"),
-                                SimpleNamespace(id="B", kind="class")], [edge]) == [edge]
+    def test_another_flag_is_left_alone(self) -> None:
+        """A reference flag between two classes stays ``references``; set
+        beside the implementation flag, it adds no edge of its own."""
+        assert self._translated([("C#", "B#", ("is_reference",))]) == [
+            ("C#", "B#", "references", "is_reference")]
+        assert self._translated([("C#", "B#", ("is_implementation", "is_reference"))]) == [
+            ("C#", "B#", "extends", "is_implementation")]
 
 
 class TestTheTranslation:
