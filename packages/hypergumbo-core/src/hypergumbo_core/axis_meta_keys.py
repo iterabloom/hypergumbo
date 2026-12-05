@@ -1308,7 +1308,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``Iterator::next``). Written from the grammar (the node "
                 "type, the trait an ``impl`` header names), never from the "
                 "bare name. A constructor never carries it: it is an "
-                "initializer (``symbol_kinds.is_initializer``).",
+                "initializer (``symbol_kinds.is_initializer``). The "
+                "dead-code walk steps from a constructed type onto each "
+                "member it ``contains`` that carries one of the four values "
+                "(``construction.runs_with_type_hops``); an absent key or "
+                "another value confers nothing.",
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note="Writers partition by language: each "
                 "analyzer stamps only the method Symbols it emits for its own "
