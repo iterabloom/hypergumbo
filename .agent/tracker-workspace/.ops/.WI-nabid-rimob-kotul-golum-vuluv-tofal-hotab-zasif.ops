@@ -1,0 +1,30 @@
+- op: create  # 97be
+  at: '2026-12-05T04:42:09Z'  # 97be
+  by: agent  # 97be
+  actor: jgstern_agent  # 97be
+  clock: 1  # 97be
+  nonce: 97be  # 97be
+  data:  # 97be
+    kind: work_item  # 97be
+    title: "hypergumbo jank: package lineage keeps one row per package through moves, splits, merges and re-roots (fixtures first)"  # 97be
+    status: todo_hard  # 97be
+    priority: 2  # 97be
+    parent:  # 97be
+    tags:  # 97be
+    - jank  # 97be
+    - developer_experience  # 97be
+    isbefore: []  # 97be
+    duplicate_of: []  # 97be
+    not_duplicate_of: []  # 97be
+    pr_ref:  # 97be
+    description: "Package lineage for `hypergumbo jank`: keep one heatmap row per package through moves, splits, merges and re-roots, following the rule the jank ADR sets. This is the plan's top risk (§7.1): rows keyed by today's paths make reorganized history vanish or show as a dead package beside a new one. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1.\n\n- A row is a Python package directory (holds __init__.py), falling back to a directory at configurable depth.\n- When one commit moves most of a package's files from A to B (threshold set from data), record A -> B and join the history into one row labeled with both names.\n- A split or merge shows its lineage in the drill-down; history is never silently attributed to one side.\n\nFixtures first: synthetic git repos for package move, rename-with-edits, split into two, merge of two, re-root of the whole tree (src/ layout change), and a move spread over several commits.\n\nCLOSE WHEN: each fixture yields the lineage the ADR specifies, and on this repo's history the rule's output is listed in the item thread for owner review."  # 97be
+    fields: {}  # 97be
+- op: update  # d100
+  at: '2026-12-05T04:45:34Z'  # d100
+  by: agent  # d100
+  actor: jgstern_agent  # d100
+  clock: 2  # d100
+  nonce: d100  # d100
+  set: {}  # d100
+  add:  # d100
+    isbefore: [WI-fuzad-burat-mizis-punap-saduf-nodih-nanid-sanah]  # d100

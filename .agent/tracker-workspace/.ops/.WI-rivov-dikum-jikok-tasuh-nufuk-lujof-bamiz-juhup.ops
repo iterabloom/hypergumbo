@@ -1,0 +1,23 @@
+- op: create  # bf6e
+  at: '2026-12-05T05:34:24Z'  # bf6e
+  by: agent  # bf6e
+  actor: jgstern_agent  # bf6e
+  clock: 1  # bf6e
+  nonce: bf6e  # bf6e
+  data:  # bf6e
+    kind: work_item  # bf6e
+    title: "hypergumbo-social: `social relays add/remove/list` keep the user's own relay list (onion address + optional mirror URL); no relay addresses ship in the code"  # bf6e
+    status: todo_soft  # bf6e
+    priority: 3  # bf6e
+    parent:  # bf6e
+    tags:  # bf6e
+    - hypergumbo_social  # bf6e
+    - network  # bf6e
+    isbefore:  # bf6e
+    - WI-buhon-radir-zafir-zimip-libal-hutot-hopap-giril  # bf6e
+    - WI-vatoh-mutij-lonij-lokog-vujiv-vadap-momoh-bunuv  # bf6e
+    duplicate_of: []  # bf6e
+    not_duplicate_of: []  # bf6e
+    pr_ref:  # bf6e
+    description: "CONTEXT: hypergumbo-social is an optional package for anonymously sharing hypergumbo catalogue overlays over Tor. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§0 topology revision, §4).\n\nTOPOLOGY RULING (owner, 2026-12-05, in the planning conversation): the network is fully decentralized on the 'relays anyone runs' model (as in Nostr). There is no official server. The MVP ships a relay program (accepts signed envelopes as a Tor onion service, keeps a git mirror readers clone over HTTPS) that anyone can run; clients publish to every relay in their relay list and pull from any of them, merging by content hash. This replaces the earlier one-mailbox/one-mirror MVP, which a single operator could take down or censor. Pure peer-to-peer (every node its own onion service) was considered and not chosen: heavier on Tor (onion-to-onion reads) and feeds go dark when their holders are offline.\n\nTHIS ITEM: `hypergumbo social relays add <onion-address> [--mirror <https-git-url>]`, `relays remove`, `relays list`, stored in $XDG_CONFIG_HOME/hypergumbo/social/relays.toml. publish sends to every listed relay; pull reads from the listed mirrors.\n- No relay addresses ship in the code (supply-chain scanners flag hard-coded .onion strings, and a shipped default list would make whoever wrote it a de facto authority). Bootstrapping is by hand or by invite code (post-MVP discovery item).\n- Validate onion-address format (v3, 56 base32 chars + .onion) and mirror URL scheme (https only for mirrors; file:// allowed in tests).\n- A relay entry without a mirror URL is publish-only.\n\nCLOSE WHEN: tests cover add, duplicate add, remove, unknown remove, malformed onion address, non-https mirror, publish-only entries, and listing."  # bf6e
+    fields: {}  # bf6e

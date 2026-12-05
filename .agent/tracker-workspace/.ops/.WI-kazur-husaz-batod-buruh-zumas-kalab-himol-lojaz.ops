@@ -1,0 +1,20 @@
+- op: create  # e83b
+  at: '2026-12-05T04:29:21Z'  # e83b
+  by: agent  # e83b
+  actor: jgstern_agent  # e83b
+  clock: 1  # e83b
+  nonce: e83b  # e83b
+  data:  # e83b
+    kind: work_item  # e83b
+    title: "JVM merge key: a Java method named like its class keeps both it and the class unfolded, seen on jedis (LCSParams)"  # e83b
+    status: todo_hard  # e83b
+    priority: 3  # e83b
+    parent:  # e83b
+    tags:  # e83b
+    - analysis_quality  # e83b
+    isbefore: []  # e83b
+    duplicate_of: []  # e83b
+    not_duplicate_of: []  # e83b
+    pr_ref:  # e83b
+    description: "REPRO (WI-sopab worker, 2026-12-05): jedis class LCSParams with a static method named LCSParams: with --backend scip-java both the class and the method stay unfolded index-only records (2 of 20,641), and 3 calls + 8 instantiates edges around LCSParams.LCSParams() are gone.\n\nMECHANISM: MergeAnchor.name_key receives the name only, so the key cannot tell a method from a constructor of the same name. Giving the key the record's kind changes the ADR-0057 anchor interface: owner ruling needed.\n\nEXTENT: jedis LCSParams; other repositories not checked.\n\nCLOSE WHEN: on jedis the LCSParams class and method fold into their syntax records and the edges are kept, under an owner-ruled change to the anchor interface."  # e83b
+    fields: {}  # e83b

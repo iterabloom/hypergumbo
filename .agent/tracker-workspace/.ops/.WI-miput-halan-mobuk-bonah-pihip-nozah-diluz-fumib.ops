@@ -1,0 +1,30 @@
+- op: create  # 065a
+  at: '2026-12-05T04:43:58Z'  # 065a
+  by: agent  # 065a
+  actor: jgstern_agent  # 065a
+  clock: 1  # 065a
+  nonce: 065a  # 065a
+  data:  # 065a
+    kind: work_item  # 065a
+    title: "hypergumbo jank: measure the cost of three ways to attribute churn to functions (parse per commit, git log -L, blame)"  # 065a
+    status: todo_soft  # 065a
+    priority: 3  # 065a
+    parent:  # 065a
+    tags:  # 065a
+    - jank  # 065a
+    - developer_experience  # 065a
+    isbefore: []  # 065a
+    duplicate_of: []  # 065a
+    not_duplicate_of: []  # 065a
+    pr_ref:  # 065a
+    description: "Measure the cost of attributing churn to functions for `hypergumbo jank`, before building it. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.3. Three approaches, all unmeasured:\n(a) parse each changed file at each commit with the Python analyzer and intersect diff line ranges (git log -p --unified=0) with symbol spans; exact, includes code later deleted. Cache parses by blob SHA.\n(b) git log -L per function at HEAD; surviving functions only.\n(c) blame at HEAD; cheap but blind to code that churned and was then deleted.\n\nOne-repo mini-trial on this repo for timing (no conclusions from it), then extrapolate to 500k lines. Follow the 8-hour rule: an approach whose extrapolated single run exceeds 8 h is documented, not run.\n\nCLOSE WHEN: wall time and memory for each approach are recorded in a lab notebook entry, with a recommendation."  # 065a
+    fields: {}  # 065a
+- op: update  # 05be
+  at: '2026-12-05T04:45:41Z'  # 05be
+  by: agent  # 05be
+  actor: jgstern_agent  # 05be
+  clock: 2  # 05be
+  nonce: 05be  # 05be
+  set: {}  # 05be
+  add:  # 05be
+    isbefore: [WI-zanor-palos-vutum-fifom-tunud-gubon-mitik-bosip]  # 05be

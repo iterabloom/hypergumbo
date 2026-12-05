@@ -1,0 +1,20 @@
+- op: create  # 4fd9
+  at: '2026-12-05T04:08:01Z'  # 4fd9
+  by: agent  # 4fd9
+  actor: jgstern_agent  # 4fd9
+  clock: 1  # 4fd9
+  nonce: 4fd9  # 4fd9
+  data:  # 4fd9
+    kind: work_item  # 4fd9
+    title: "derived_from: linker edges name derived_from ids absent from the output map, seen on hocuspocus (containment-linker 4,694)"  # 4fd9
+    status: todo_hard  # 4fd9
+    priority: 3  # 4fd9
+    parent:  # 4fd9
+    tags:  # 4fd9
+    - analysis_quality  # 4fd9
+    isbefore: []  # 4fd9
+    duplicate_of: []  # 4fd9
+    not_duplicate_of: []  # 4fd9
+    pr_ref:  # 4fd9
+    description: "REPRO (WI-figag worker, 2026-12-05): survey ~/plazaflow_deep_repos/cohort2_yjs/hocuspocus on dev 69d2ef6e7 with --backend scip-typescript; count derived_from ids naming no edge of the output, by origin of the derived edge: containment-linker 4,694, yjs-crdt 1,543, inherited-calls 630, js-module 462, enclosure 420, single-holder 92.\n\nMECHANISM: not verified. The worker's reading: stub ids re-minted after the linkers ran. Related but not the same: WI-livaz-* (a fold that absorbs a linker's edge drops its derived_from).\n\nEXTENT: hocuspocus counted; nest has some (2 from the new site-resolution linker); other repositories and languages not checked.\n\nCLOSE WHEN: every derived_from id of a surveyed hocuspocus map names an edge or node present in the output, or the ones that cannot are documented as such in the spec with the reason."  # 4fd9
+    fields: {}  # 4fd9

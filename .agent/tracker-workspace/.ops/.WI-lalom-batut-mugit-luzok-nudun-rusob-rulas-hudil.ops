@@ -1,0 +1,34 @@
+- op: create  # 2320
+  at: '2026-12-05T05:04:52Z'  # 2320
+  by: agent  # 2320
+  actor: jgstern_agent  # 2320
+  clock: 1  # 2320
+  nonce: '2320'  # 2320
+  data:  # 2320
+    kind: work_item  # 2320
+    title: "hypergumbo-social: `social publish <overlay.yaml> --family F --to-dir D` validates the overlay, shows the exact payload, and writes a signed envelope"  # 2320
+    status: todo_soft  # 2320
+    priority: 3  # 2320
+    parent:  # 2320
+    tags:  # 2320
+    - hypergumbo_social  # 2320
+    - someday  # 2320
+    - catalogue  # 2320
+    - privacy  # 2320
+    isbefore:  # 2320
+    - WI-buhon-radir-zafir-zimip-libal-hutot-hopap-giril  # 2320
+    duplicate_of: []  # 2320
+    not_duplicate_of: []  # 2320
+    pr_ref:  # 2320
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§4 row 2, §9 step 2).\n\n- Only user-extensible families are accepted (the registry's user_channel answer; see `hypergumbo catalog-inventory`: frameworks, dataflow_patterns, io_primitives, taint_sources, taint_sanitizers, taint_sinks, function_summaries, library_signatures).\n- The YAML must load through that family's own loader/validation, so a malformed overlay never leaves the machine.\n- Before writing, print exactly what will be published and ask for confirmation (--yes to skip). Only the file the user named is ever sent -- nothing derived from the analysed repo. This is the main defense against \"looks like a data thief\" scanner flags and against deanonymization by content.\n- --to-dir writes feeds/<author>/<sha>.json into D (the local stand-in for the mailbox); re-publishing the same payload is a no-op.\n\nCLOSE WHEN: tests cover a valid overlay per accepted family shape, a rejected non-extensible family, a rejected malformed YAML, the confirmation gate, and idempotent re-publish."  # 2320
+    fields: {}  # 2320
+- op: update  # 0492
+  at: '2026-12-05T05:24:00Z'  # 0492
+  by: agent  # 0492
+  actor: jgstern_agent  # 0492
+  clock: 2  # 0492
+  nonce: '0492'  # 0492
+  set:  # 0492
+    priority: 3  # 0492
+  remove:  # 0492
+    tags: [someday]  # 0492

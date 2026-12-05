@@ -1,0 +1,30 @@
+- op: create  # a184
+  at: '2026-12-05T04:42:58Z'  # a184
+  by: agent  # a184
+  actor: jgstern_agent  # a184
+  clock: 1  # a184
+  nonce: a184  # a184
+  data:  # a184
+    kind: work_item  # a184
+    title: "hypergumbo jank subcommand: normalized per-package, per-period churn to jank.json plus a ranked text table for agents"  # a184
+    status: todo_hard  # a184
+    priority: 2  # a184
+    parent:  # a184
+    tags:  # a184
+    - jank  # a184
+    - developer_experience  # a184
+    isbefore: []  # a184
+    duplicate_of: []  # a184
+    not_duplicate_of: []  # a184
+    pr_ref:  # a184
+    description: "Ship the `hypergumbo jank` subcommand: aggregate per package and period, normalize, and write jank.json plus a ranked text table for agents. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1 and §9.2.\n\n- Churn per 1,000 lines of the package's average size over the period (size from the running-size reconstruction).\n- A size floor (set from data): below it the cell carries raw counts and a marker instead of a ratio, so a 40-line package with 60 changed lines does not top the list. Store values so a viewer can use a log color scale.\n- Always keep raw added/deleted lines and the count of commits touching existing files beside the ratio (one big rewrite vs months of steady edits).\n- Mark the period each package first appeared; periods before it existed are empty, not zero.\n- Output: jank.json in the schema the ADR fixes; a text table of the top N packages and files by relative churn per period.\n- Run without a survey, print one line: \"churn only: run `hypergumbo survey` to add complexity, callers and tests\".\n- Add a spec section in docs/hypergumbo-spec.md and a CHANGELOG entry.\n\nProperty tests: cells sum to history totals; normalization never divides by a size below the floor; output is byte-identical across two runs on the same history.\n\nCLOSE WHEN: a dogfood run on this repo produces a table whose top rows the owner can explain, recorded in the item thread."  # a184
+    fields: {}  # a184
+- op: update  # 8a4d
+  at: '2026-12-05T04:45:38Z'  # 8a4d
+  by: agent  # 8a4d
+  actor: jgstern_agent  # 8a4d
+  clock: 2  # 8a4d
+  nonce: 8a4d  # 8a4d
+  set: {}  # 8a4d
+  add:  # 8a4d
+    isbefore: [WI-satoh-dihih-jotoj-lagad-lizad-pavik-fufon-bigob, WI-fibif-gonad-putus-roput-sutib-numub-tosur-dodaz]  # 8a4d

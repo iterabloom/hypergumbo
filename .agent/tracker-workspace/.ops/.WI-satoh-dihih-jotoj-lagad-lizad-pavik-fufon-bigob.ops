@@ -1,0 +1,31 @@
+- op: create  # 9db7
+  at: '2026-12-05T04:43:22Z'  # 9db7
+  by: agent  # 9db7
+  actor: jgstern_agent  # 9db7
+  clock: 1  # 9db7
+  nonce: 9db7  # 9db7
+  data:  # 9db7
+    kind: work_item  # 9db7
+    title: "hypergumbo jank: join churn to complexity, readability band, callers and untested from a HEAD survey, as separate columns"  # 9db7
+    status: todo_hard  # 9db7
+    priority: 2  # 9db7
+    parent:  # 9db7
+    tags:  # 9db7
+    - jank  # 9db7
+    - developer_experience  # 9db7
+    - analysis_quality  # 9db7
+    isbefore: []  # 9db7
+    duplicate_of: []  # 9db7
+    not_duplicate_of: []  # 9db7
+    pr_ref:  # 9db7
+    description: "Join `hypergumbo jank` churn to a survey of HEAD, per file: cyclomatic complexity (Symbol.cyclomatic_complexity, every language), the readability band and flags for Python (e.g. 'cognitive 22>15, nesting 6>4'), in-degree and centrality, and untested (from the test-coverage analysis). Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.2.\n\n- No blended score: keep the columns separate (the score-readability rationale: a blend hides which measure fired).\n- Default order: churn within band, 'split' first.\n- A row reads like: 'churned 400 lines in 2026-Q3, band split: cognitive 22>15, nesting 6>4; 31 callers; untested'.\n\nProperty tests: every joined row's file exists in the survey; a file absent from the survey keeps its churn row with the joined columns empty, never dropped.\n\nCLOSE WHEN: the ranked list for this repo is posted in the item thread and the owner has reviewed it."  # 9db7
+    fields: {}  # 9db7
+- op: update  # 179b
+  at: '2026-12-05T04:45:40Z'  # 179b
+  by: agent  # 179b
+  actor: jgstern_agent  # 179b
+  clock: 2  # 179b
+  nonce: 179b  # 179b
+  set: {}  # 179b
+  add:  # 179b
+    isbefore: [WI-tavuh-vuvas-volih-jikok-kugul-visih-zusug-dojos, WI-zanor-palos-vutum-fifom-tunud-gubon-mitik-bosip, WI-fibif-gonad-putus-roput-sutib-numub-tosur-dodaz]  # 179b

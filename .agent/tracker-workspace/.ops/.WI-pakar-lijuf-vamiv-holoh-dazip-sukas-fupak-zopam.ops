@@ -1,0 +1,47 @@
+- op: create  # 271f
+  at: '2026-12-05T05:03:41Z'  # 271f
+  by: agent  # 271f
+  actor: jgstern_agent  # 271f
+  clock: 1  # 271f
+  nonce: 271f  # 271f
+  data:  # 271f
+    kind: work_item  # 271f
+    title: "hypergumbo-social: owner picks the license that shared catalogue overlays are published under (proposed CC0-1.0)"  # 271f
+    status: needs_human_review  # 271f
+    priority: 3  # 271f
+    parent:  # 271f
+    tags:  # 271f
+    - hypergumbo_social  # 271f
+    - someday  # 271f
+    - plan  # 271f
+    isbefore:  # 271f
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # 271f
+    duplicate_of: []  # 271f
+    not_duplicate_of: []  # 271f
+    pr_ref:  # 271f
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§6, §12 decision 2).\n\nEvery envelope carries a `license` field. hypergumbo itself is AGPL-3.0-or-later; the plan proposes CC0-1.0 for overlays so anyone can reuse rows (including upstreaming them into shipped catalogues) without attribution bookkeeping. Alternatives: CC-BY-4.0, or AGPL to match the tool.\n\nCLOSE WHEN: the owner names the license; the envelope code's default and the publish help text say it."  # 271f
+    fields: {}  # 271f
+- op: update  # ff4c
+  at: '2026-12-05T05:24:17Z'  # ff4c
+  by: agent  # ff4c
+  actor: jgstern_agent  # ff4c
+  clock: 2  # ff4c
+  nonce: ff4c  # ff4c
+  set: {}  # ff4c
+  remove:  # ff4c
+    tags: [someday]  # ff4c
+- op: discuss  # 07b7
+  at: '2026-12-05T05:30:12Z'  # 07b7
+  by: agent  # 07b7
+  actor: jgstern_agent  # 07b7
+  clock: 3  # 07b7
+  nonce: 07b7  # 07b7
+  message: "Owner ruling (2026-12-05, in the planning conversation): option A, AGPL-3.0-or-later -- the same license as hypergumbo. This replaces the plan's CC0-1.0 proposal.\n\nWhy: hypergumbo's shipped catalogue files, including the community overlays that `init-catalogs` seeds into the user's catalogue home for editing, carry `SPDX-License-Identifier: AGPL-3.0-or-later`. An overlay edited from a seed is AGPL-derived and could not be published as CC0 by its editor. With AGPL every way of writing an overlay publishes cleanly, and a shared overlay can be adopted into hypergumbo's shipped catalogues without relicensing."  # 07b7
+- op: update  # 0749
+  at: '2026-12-05T05:30:14Z'  # 0749
+  by: agent  # 0749
+  actor: jgstern_agent  # 0749
+  clock: 4  # 0749
+  nonce: '0749'  # 0749
+  set:  # 0749
+    status: done  # 0749

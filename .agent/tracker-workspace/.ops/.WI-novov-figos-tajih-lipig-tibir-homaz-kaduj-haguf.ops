@@ -1,0 +1,48 @@
+- op: create  # 3735
+  at: '2026-12-05T05:06:26Z'  # 3735
+  by: agent  # 3735
+  actor: jgstern_agent  # 3735
+  clock: 1  # 3735
+  nonce: '3735'  # 3735
+  data:  # 3735
+    kind: work_item  # 3735
+    title: "hypergumbo-social: owner decides where pulled overlays land -- prefixed files in <family>.d/ (no loader change) or a separate social/ tree the loaders also read"  # 3735
+    status: needs_human_review  # 3735
+    priority: 3  # 3735
+    parent:  # 3735
+    tags:  # 3735
+    - hypergumbo_social  # 3735
+    - someday  # 3735
+    - catalogue  # 3735
+    - plan  # 3735
+    isbefore:  # 3735
+    - WI-tujap-bitat-kahim-kuhad-dapiv-luhuk-fajum-supub  # 3735
+    duplicate_of: []  # 3735
+    not_duplicate_of: []  # 3735
+    pr_ref:  # 3735
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§5, §12 decision 3).\n\nToday the loaders read sorted YAML files from $XDG_CONFIG_HOME/hypergumbo/<family>.d/ (catalogue_home.py user_channel_files; WIRED_CHANNELS lists which channels a loader consults). Options:\n(a) `pull` writes social--<author8>--<sha8>.yaml straight into <family>.d/. No loader change; social files mix with the user's own and are told apart only by name prefix and provenance line.\n(b) `pull` writes to $XDG_CONFIG_HOME/hypergumbo/social/<family>.d/, and the loaders + WIRED_CHANNELS + analysis_channel_token learn a second user-tier root. Cleaner unfollow/cleanup, but a core change.\nEither way every pulled file carries provenance: community (ADR-0061 ruling 3) -- that part is not up for decision.\n\nCLOSE WHEN: the owner picks (a) or (b)."  # 3735
+    fields: {}  # 3735
+- op: update  # b724
+  at: '2026-12-05T05:24:19Z'  # b724
+  by: agent  # b724
+  actor: jgstern_agent  # b724
+  clock: 2  # b724
+  nonce: b724  # b724
+  set: {}  # b724
+  remove:  # b724
+    tags: [someday]  # b724
+- op: discuss  # 08b2
+  at: '2026-12-05T05:27:44Z'  # 08b2
+  by: agent  # 08b2
+  actor: jgstern_agent  # 08b2
+  clock: 3  # 08b2
+  nonce: 08b2  # 08b2
+  message: "Owner ruling (2026-12-05, in the planning conversation): option A. `social pull` writes pulled overlays straight into the existing $XDG_CONFIG_HOME/hypergumbo/<family>.d/ folders, named `00-social--<author8>--<sha8>.yaml`, each stamped provenance: community. No change to hypergumbo-core.\n\nWhy the `00-` prefix: user_channel_files() lists `sorted(directory.glob(\"*.yaml\"))`, lowest precedence first, so a name that sorts late can override earlier files on a clash. `00-` sorts pulled files first so the user's own files win. (A `social--` prefix would sort after most user files and let a followed author override the user.) The listing is non-recursive, which is also why a subfolder inside <family>.d/ would not have worked without a loader change."  # 08b2
+- op: update  # fb11
+  at: '2026-12-05T05:27:45Z'  # fb11
+  by: agent  # fb11
+  actor: jgstern_agent  # fb11
+  clock: 4  # fb11
+  nonce: fb11  # fb11
+  set:  # fb11
+    status: done  # fb11

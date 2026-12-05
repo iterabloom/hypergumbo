@@ -1,0 +1,21 @@
+- op: create  # 2987
+  at: '2026-12-05T04:07:37Z'  # 2987
+  by: agent  # 2987
+  actor: jgstern_agent  # 2987
+  clock: 1  # 2987
+  nonce: '2987'  # 2987
+  data:  # 2987
+    kind: work_item  # 2987
+    title: "java/groovy superclass: a dotted (scoped) base type is not read, so the class has no base_classes and no extends edge, seen on a fixture (class R extends java.io.FileInputStream)"  # 2987
+    status: todo_hard  # 2987
+    priority: 2  # 2987
+    parent:  # 2987
+    tags:  # 2987
+    - analysis_quality  # 2987
+    - java  # 2987
+    isbefore: []  # 2987
+    duplicate_of: []  # 2987
+    not_duplicate_of: []  # 2987
+    pr_ref:  # 2987
+    description: "REPRO (fixture by the WI-fivor worker, 2026-12-05, ~/hg_wt_scratch/fivor/xl/C.java, dev 69d2ef6e7): `class R extends java.io.FileInputStream {}` and `class Q extends org.acme.Base implements java.io.Serializable {}` -> both class nodes have base_classes None and no extends edge. Groovy: `class Gr extends groovy.util.Expando` -> base_classes None.\n\nMECHANISM: the Java (and Groovy) analyzer does not read a scoped_type_identifier (a dotted type) in the superclass / interfaces clause; the site in java.py was not located.\n\nEXTENT: Java and Groovy seen on the fixture. Kotlin and Scala record theirs. Other JVM forms (generic qualified bases, `implements` lists with qualified names on real repos) not checked; no real repository counted.\n\nCLOSE WHEN: on the fixture, R and Q carry base_classes with the written qualified names and an extends (and Q an implements) edge, and Gr likewise."  # 2987
+    fields: {}  # 2987

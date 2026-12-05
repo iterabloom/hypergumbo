@@ -1,0 +1,20 @@
+- op: create  # 77d0
+  at: '2026-12-05T04:29:01Z'  # 77d0
+  by: agent  # 77d0
+  actor: jgstern_agent  # 77d0
+  clock: 1  # 77d0
+  nonce: 77d0  # 77d0
+  data:  # 77d0
+    kind: work_item  # 77d0
+    title: "scip-java translation: a Java annotation element becomes a calls edge to the annotation's method, seen on jedis (838 of 11,911 added calls)"  # 77d0
+    status: todo_hard  # 77d0
+    priority: 2  # 77d0
+    parent:  # 77d0
+    tags:  # 77d0
+    - analysis_quality  # 77d0
+    isbefore: []  # 77d0
+    duplicate_of: []  # 77d0
+    not_duplicate_of: []  # 77d0
+    pr_ref:  # 77d0
+    description: "REPRO (WI-sopab worker, 2026-12-05, branch jgstern-agent/feat/scip-java-backend): survey jedis with --backend scip-java; calls edges on lines holding `@ConditionalOnEnv(value = ...)` go to ConditionalOnEnv.value. Maps: ~/hg_wt_scratch/scipjava/build/measure/\n\nMECHANISM: an annotation element's name is a SCIP Reference occurrence to the annotation's method symbol, and the shared rule turns a reference to a method into a call.\n\nEXTENT: jedis 838 of 11,911 added calls (ConditionalOnEnv.value 333, .enabled 333, SinceRedisVersion.value 133, .message 38, EnabledOnCommand.value 1). Kotlin annotations and okhttp not counted; scip-typescript decorators not checked.\n\nCLOSE WHEN: an annotation-element occurrence yields no calls edge, shown by a recorded-index test, with the jedis count re-taken."  # 77d0
+    fields: {}  # 77d0

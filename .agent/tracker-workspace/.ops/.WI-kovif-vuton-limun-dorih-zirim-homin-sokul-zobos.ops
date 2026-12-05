@@ -1,0 +1,53 @@
+- op: create  # 7dca
+  at: '2026-12-05T05:08:19Z'  # 7dca
+  by: agent  # 7dca
+  actor: jgstern_agent  # 7dca
+  clock: 1  # 7dca
+  nonce: 7dca  # 7dca
+  data:  # 7dca
+    kind: work_item  # 7dca
+    title: "hypergumbo-social: scaffold packages/hypergumbo-social (pyproject, ed25519 + SOCKS deps, `hypergumbo social` command group) with core importing none of it"  # 7dca
+    status: todo_soft  # 7dca
+    priority: 3  # 7dca
+    parent:  # 7dca
+    tags:  # 7dca
+    - hypergumbo_social  # 7dca
+    - someday  # 7dca
+    - packaging  # 7dca
+    isbefore:  # 7dca
+    - WI-hadif-gajat-givub-vuvip-lotaz-jalob-vasas-figav  # 7dca
+    - WI-ragot-hitis-duvor-fitak-tazip-kazug-sogit-hunom  # 7dca
+    - WI-dukup-gupat-vulak-puguj-zilab-gataf-mipiv-gilad  # 7dca
+    duplicate_of: []  # 7dca
+    not_duplicate_of: []  # 7dca
+    pr_ref:  # 7dca
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§7, §9 step 1).\n\n- New package packages/hypergumbo-social with its own tests (CI tests packages in isolation; 100% coverage).\n- Dependencies: one ed25519 library (PyNaCl or `cryptography` -- pick one, the standard library has neither) and PySocks (urllib cannot speak SOCKS). No `tor` binary is bundled; a system tor daemon is a runtime prerequisite of the Tor transport only.\n- Register a `hypergumbo social` command group. Find how hypergumbo's CLI can take a subcommand from an optional package (entry point or the metapackage extra) such that hypergumbo-core never imports social code -- core must stay Tor-free for users whose employers ban Tor-touching software.\n- The hypergumbo metapackage may offer it as an extra; not installed by default.\n\nCLOSE WHEN: `pip install -e packages/hypergumbo-social` makes `hypergumbo social --help` work, uninstalling it leaves core working, a test pins that hypergumbo_core imports nothing from hypergumbo_social, and the package's CI job passes at 100%."  # 7dca
+    fields: {}  # 7dca
+- op: update  # d23b
+  at: '2026-12-05T05:09:57Z'  # d23b
+  by: agent  # d23b
+  actor: jgstern_agent  # d23b
+  clock: 2  # d23b
+  nonce: d23b  # d23b
+  set: {}  # d23b
+  add:  # d23b
+    isbefore: [WI-koran-lagos-sonaf-zahov-zobon-dosun-nihoh-vuruz]  # d23b
+- op: update  # 2301
+  at: '2026-12-05T05:23:54Z'  # 2301
+  by: agent  # 2301
+  actor: jgstern_agent  # 2301
+  clock: 3  # 2301
+  nonce: '2301'  # 2301
+  set:  # 2301
+    priority: 3  # 2301
+  remove:  # 2301
+    tags: [someday]  # 2301
+- op: update  # e276
+  at: '2026-12-05T05:34:52Z'  # e276
+  by: agent  # e276
+  actor: jgstern_agent  # e276
+  clock: 4  # e276
+  nonce: e276  # e276
+  set: {}  # e276
+  add:  # e276
+    isbefore: [WI-rivov-dikum-jikok-tasuh-nufuk-lujof-bamiz-juhup]  # e276

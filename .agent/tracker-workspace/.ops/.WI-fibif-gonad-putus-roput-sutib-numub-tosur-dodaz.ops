@@ -1,0 +1,21 @@
+- op: create  # 5ec4
+  at: '2026-12-05T04:45:10Z'  # 5ec4
+  by: agent  # 5ec4
+  actor: jgstern_agent  # 5ec4
+  clock: 1  # 5ec4
+  nonce: 5ec4  # 5ec4
+  data:  # 5ec4
+    kind: work_item  # 5ec4
+    title: "hypergumbo jank Textual heatmap: packages x periods, period switcher, drill-down to files and commits"  # 5ec4
+    status: todo_soft  # 5ec4
+    priority: 3  # 5ec4
+    parent:  # 5ec4
+    tags:  # 5ec4
+    - jank  # 5ec4
+    - developer_experience  # 5ec4
+    isbefore: []  # 5ec4
+    duplicate_of: []  # 5ec4
+    not_duplicate_of: []  # 5ec4
+    pr_ref:  # 5ec4
+    description: "Build the `hypergumbo jank` heatmap screen in the Textual UI package. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.5.\n\n- DataTable: packages as rows, periods as columns, package column pinned.\n- Cell shows the ratio; background colored on a log scale; marker for the period a package first appeared; cells before it existed blank.\n- Keys switch the period view: quarter (default), release, month.\n- Enter opens a drill-down: the files and commits behind the cell, new code and churn apart, flagged mechanical commits, and the complexity, band, caller and untested columns.\n- Data loads from jank.json in a Textual background worker.\n\nThe UI is a view: every value it shows must also be in jank.json or the text table.\n\nTests: snapshot tests; every value shown traces to a jank.json field.\n\nCLOSE WHEN: the owner has used it on a real repo and said so in the item thread."  # 5ec4
+    fields: {}  # 5ec4

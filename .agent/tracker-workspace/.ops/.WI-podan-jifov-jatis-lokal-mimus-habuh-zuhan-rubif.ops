@@ -1,0 +1,21 @@
+- op: create  # 2099
+  at: '2026-12-05T09:13:58Z'  # 2099
+  by: agent  # 2099
+  actor: jgstern_agent  # 2099
+  clock: 1  # 2099
+  nonce: '2099'  # 2099
+  data:  # 2099
+    kind: work_item  # 2099
+    title: "auto-pr tests: tests/test_autopr_tracker_id.py fails in a linked worktree because auto-pr refuses to run there, seen in a worker worktree (3 TestHelperBehavior tests)"  # 2099
+    status: todo_hard  # 2099
+    priority: 3  # 2099
+    parent:  # 2099
+    tags:  # 2099
+    - smart_test  # 2099
+    - developer_experience  # 2099
+    isbefore: []  # 2099
+    duplicate_of: []  # 2099
+    not_duplicate_of: []  # 2099
+    pr_ref:  # 2099
+    description: "REPRO (WI-fuvoh worker, 2026-12-05): a self-selected `scripts/smart-test` in a linked worktree (/home/jgstern_agent/hg_wt/fuvoh, from dev 96d27efce) that selects tests/test_autopr_tracker_id.py: 3 failed (TestHelperBehavior), each with \"auto-pr: ... is a linked worktree\"; 12,522 passed. The same tests pass in the main checkout.\n\nMECHANISM: auto-pr refuses to run in a linked worktree, and these tests drive auto-pr in the checkout the test runs from instead of a throwaway repository of their own.\n\nEXTENT: the 3 TestHelperBehavior tests seen; other tests that drive auto-pr, merge-pr or other scripts with the same refusal not checked. Effect: any worker in a worktree (the multi-package worktree playbook) gets a red self-selected run whenever the selection includes that file, so its pass-cache record is never green.\n\nCLOSE WHEN: tests/test_autopr_tracker_id.py passes in a linked worktree (the tests build their own repository, or the refusal is bypassed for the helper they test), shown by a run in a worktree."  # 2099
+    fields: {}  # 2099

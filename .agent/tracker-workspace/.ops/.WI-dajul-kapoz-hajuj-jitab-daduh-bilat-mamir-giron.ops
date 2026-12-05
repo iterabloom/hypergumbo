@@ -1,0 +1,22 @@
+- op: create  # 49b4
+  at: '2026-12-05T05:03:06Z'  # 49b4
+  by: agent  # 49b4
+  actor: jgstern_agent  # 49b4
+  clock: 1  # 49b4
+  nonce: 49b4  # 49b4
+  data:  # 49b4
+    kind: work_item  # 49b4
+    title: "hypergumbo-social (post-MVP): evaluate embedding Arti (Tor's Rust implementation) to drop the system-tor prerequisite"  # 49b4
+    status: todo_soft  # 49b4
+    priority: 4  # 49b4
+    parent:  # 49b4
+    tags:  # 49b4
+    - hypergumbo_social  # 49b4
+    - someday  # 49b4
+    - network  # 49b4
+    isbefore: []  # 49b4
+    duplicate_of: []  # 49b4
+    not_duplicate_of: []  # 49b4
+    pr_ref:  # 49b4
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 7).\n\nThe MVP requires a system tor daemon. Arti could be embedded, but its onion-service client maturity was not checked when the plan was written. First step is that check; adoption only if it supports what the client needs (connecting to onion services; later, client authorization).\n\nCLOSE WHEN: the maturity check is recorded here with a go/no-go, and if go, the client runs without a system tor."  # 49b4
+    fields: {}  # 49b4

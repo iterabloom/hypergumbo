@@ -1,0 +1,25 @@
+- op: create  # e28c
+  at: '2026-12-05T05:03:26Z'  # e28c
+  by: agent  # e28c
+  actor: jgstern_agent  # e28c
+  clock: 1  # e28c
+  nonce: e28c  # e28c
+  data:  # e28c
+    kind: work_item  # e28c
+    title: "hypergumbo-social (post-MVP): mandatory redaction pass (symbol hashing, route generalization, gitleaks) before any code-derived content can be published"  # e28c
+    status: todo_soft  # e28c
+    priority: 4  # e28c
+    parent:  # e28c
+    tags:  # e28c
+    - hypergumbo_social  # e28c
+    - someday  # e28c
+    - privacy  # e28c
+    - security  # e28c
+    isbefore:  # e28c
+    - WI-dabop-zusol-jamis-sinuz-zivop-punij-rizuh-notod  # e28c
+    - WI-fazot-pugih-mohid-sihoj-dozag-padam-valom-sarar  # e28c
+    duplicate_of: []  # e28c
+    not_duplicate_of: []  # e28c
+    pr_ref:  # e28c
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 2, §13).\n\nThe MVP publishes only hand-written overlays. Any content derived from the user's code (false-positive reports, annotations, slices) can deanonymize the publisher through internal names, routes or secrets, undoing what Tor hides. Before such content types exist, publish must run a redaction pass: hash or generalize internal symbol and route names, run gitleaks, and show the redacted result for confirmation.\n\nCLOSE WHEN: the redaction pass exists, is mandatory for every code-derived kind, and tests show internal names, routes and a planted secret do not survive it."  # e28c
+    fields: {}  # e28c

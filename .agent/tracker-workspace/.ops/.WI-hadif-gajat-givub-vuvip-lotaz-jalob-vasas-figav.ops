@@ -1,0 +1,33 @@
+- op: create  # a2d6
+  at: '2026-12-05T05:06:52Z'  # a2d6
+  by: agent  # a2d6
+  actor: jgstern_agent  # a2d6
+  clock: 1  # a2d6
+  nonce: a2d6  # a2d6
+  data:  # a2d6
+    kind: work_item  # a2d6
+    title: "hypergumbo-social: `hypergumbo social init` creates an ed25519 identity at $XDG_CONFIG_HOME/hypergumbo/social/identity.key (0600) and `whoami` prints its public key"  # a2d6
+    status: todo_soft  # a2d6
+    priority: 3  # a2d6
+    parent:  # a2d6
+    tags:  # a2d6
+    - hypergumbo_social  # a2d6
+    - someday  # a2d6
+    - privacy  # a2d6
+    isbefore:  # a2d6
+    - WI-lalom-batut-mugit-luzok-nudun-rusob-rulas-hudil  # a2d6
+    duplicate_of: []  # a2d6
+    not_duplicate_of: []  # a2d6
+    pr_ref:  # a2d6
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§4 row 1).\n\n- The public key (hex) is the whole identity; there is no account or server registration.\n- Written only by this explicit command (ADR-0047 ruling 4: nothing writes to user config during analysis). Refuses to overwrite an existing key; file mode 0600; directory created if missing.\n- This signing key is deliberately NOT a Tor onion-service key (§6: onion services use blinded keys internally; if identities are ever served as onion addresses, the two keys cross-sign instead).\n\nCLOSE WHEN: tests show init creates a 0600 key, refuses a second init, and whoami prints the public key that verifies signatures made with it."  # a2d6
+    fields: {}  # a2d6
+- op: update  # 5ba6
+  at: '2026-12-05T05:23:56Z'  # 5ba6
+  by: agent  # 5ba6
+  actor: jgstern_agent  # 5ba6
+  clock: 2  # 5ba6
+  nonce: 5ba6  # 5ba6
+  set:  # 5ba6
+    priority: 3  # 5ba6
+  remove:  # 5ba6
+    tags: [someday]  # 5ba6

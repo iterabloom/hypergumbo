@@ -1,0 +1,21 @@
+- op: create  # 3f05
+  at: '2026-12-05T04:43:40Z'  # 3f05
+  by: agent  # 3f05
+  actor: jgstern_agent  # 3f05
+  clock: 1  # 3f05
+  nonce: 3f05  # 3f05
+  data:  # 3f05
+    kind: work_item  # 3f05
+    title: "hypergumbo jank: test whether first-half rankings predict second-half fix: commits, churn alone vs complexity vs callers vs combined"  # 3f05
+    status: todo_soft  # 3f05
+    priority: 3  # 3f05
+    parent:  # 3f05
+    tags:  # 3f05
+    - jank  # 3f05
+    - analysis_quality  # 3f05
+    isbefore: []  # 3f05
+    duplicate_of: []  # 3f05
+    not_duplicate_of: []  # 3f05
+    pr_ref:  # 3f05
+    description: "Test whether `hypergumbo jank` rankings predict defects, so the joins are shown to be more than decoration. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §10.\n\nMethod (relative code churn, Nagappan & Ball 2005, adapted): commits in this repo use conventional prefixes, so fix: commits stand in for defects.\n1. Compute rankings from the first half of history only.\n2. Count fix: commits per file in the second half.\n3. Compare rank correlation for: relative churn alone, cyclomatic complexity alone, callers alone, and the combined columns.\n\nRun on this repo first, then on bakeoff repos that use conventional commits (DEEP mode question: are outputs useful?). Run a one-repo mini-trial for timing first and draw no conclusions from it.\n\nCLOSE WHEN: results for at least this repo plus two other repos are written in a lab notebook entry and linked here, stating which ranking won on each."  # 3f05
+    fields: {}  # 3f05

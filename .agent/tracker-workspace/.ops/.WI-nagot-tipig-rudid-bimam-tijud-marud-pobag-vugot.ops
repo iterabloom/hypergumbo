@@ -1,0 +1,64 @@
+- op: create  # 9779
+  at: '2026-12-05T05:03:34Z'  # 9779
+  by: agent  # 9779
+  actor: jgstern_agent  # 9779
+  clock: 1  # 9779
+  nonce: '9779'  # 9779
+  data:  # 9779
+    kind: work_item  # 9779
+    title: "hypergumbo-social: go live -- deploy the mailbox onion service and the clearnet mirror, and pass one real-Tor publish-to-pull round trip between two users"  # 9779
+    status: todo_soft  # 9779
+    priority: 3  # 9779
+    parent:  # 9779
+    tags:  # 9779
+    - hypergumbo_social  # 9779
+    - someday  # 9779
+    - network  # 9779
+    - privacy  # 9779
+    isbefore:  # 9779
+    - WI-nadug-vubub-ditam-makib-dafih-nikad-sifit-panov  # 9779
+    - WI-zotir-huzad-zopat-sonoh-mihad-binir-sugat-mahad  # 9779
+    - WI-kohud-gitoz-palub-gatut-hibir-nanis-holiz-humog  # 9779
+    - WI-kijul-vabuf-bivah-zigad-guruv-simos-guvun-dadaf  # 9779
+    - WI-gomul-tihas-hajaj-najuh-nivud-tuzap-rigur-nuzod  # 9779
+    - WI-nulaj-torat-huzit-dukip-jisid-zokov-kimoj-nobol  # 9779
+    - WI-sojaf-fofit-zimop-suhik-tanob-zuhis-hutod-gudas  # 9779
+    - WI-dajul-kapoz-hajuj-jitab-daduh-bilat-mamir-giron  # 9779
+    - WI-bibon-kimos-mamap-dupud-budaz-jitad-dafub-gazap  # 9779
+    duplicate_of: []  # 9779
+    not_duplicate_of: []  # 9779
+    pr_ref:  # 9779
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§9 step 5, §10).\n\nPreconditions are encoded as tracker dependencies: go/no-go, license, hosting, live-network governance approval, PyPI policy check, chutney-tested transport, packaging hygiene, mirror pull, and the usefulness bakeoff.\n- Deploy the mailbox (persistent onion key backed up) and the mirror push.\n- Two separate users: A publishes over real Tor, B follows A and pulls from the mirror over HTTPS.\n- Confirm neither the mailbox nor B can see A's IP address, and that B's install is provenance: community.\n- First PyPI release of hypergumbo-social.\n\nCLOSE WHEN: the round trip is done and recorded here with the commands and outcomes, and the package is on PyPI."  # 9779
+    fields: {}  # 9779
+- op: update  # 347e
+  at: '2026-12-05T05:24:16Z'  # 347e
+  by: agent  # 347e
+  actor: jgstern_agent  # 347e
+  clock: 2  # 347e
+  nonce: 347e  # 347e
+  set:  # 347e
+    priority: 3  # 347e
+  remove:  # 347e
+    tags: [someday]  # 347e
+- op: update  # 5f0b
+  at: '2026-12-05T05:35:01Z'  # 5f0b
+  by: agent  # 5f0b
+  actor: jgstern_agent  # 5f0b
+  clock: 3  # 5f0b
+  nonce: 5f0b  # 5f0b
+  set:  # 5f0b
+    title: "hypergumbo-social: go live -- at least two independently run relays up, and a real-Tor round trip: A publishes to both, B pulls the overlay from either one alone"  # 5f0b
+- op: discuss  # 3893
+  at: '2026-12-05T05:35:02Z'  # 3893
+  by: agent  # 3893
+  actor: jgstern_agent  # 3893
+  clock: 4  # 3893
+  nonce: '3893'  # 3893
+  message: "Scope change from the topology ruling: go-live proves decentralization, not just a round trip. Need at least two relays on different machines run by different operators (or, at minimum, different hosts with separate onion keys and mirrors). A publishes over real Tor to both; B pulls successfully with only relay 1's mirror reachable, then with only relay 2's. Plus the earlier checks (no publisher IP visible; B's install is provenance: community) and the first PyPI release."  # 3893
+- op: discuss  # fb68
+  at: '2026-12-05T06:22:21Z'  # fb68
+  by: agent  # fb68
+  actor: jgstern_agent  # fb68
+  clock: 5  # fb68
+  nonce: fb68  # fb68
+  message: "Owner ruling (2026-12-05): agent sessions never use the live Tor network. So this item splits by actor: an agent writes and tests (in chutney) a go-live script that performs the two-relay publish and the pull-from-each-relay-alone checks and prints a pass/fail report; the OWNER runs it against the real relays and pastes the report into this item. An agent must not run it against real Tor."  # fb68

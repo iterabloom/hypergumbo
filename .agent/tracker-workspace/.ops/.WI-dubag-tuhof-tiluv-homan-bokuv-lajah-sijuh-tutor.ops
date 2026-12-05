@@ -1,0 +1,21 @@
+- op: create  # f578
+  at: '2026-12-05T03:08:31Z'  # f578
+  by: agent  # f578
+  actor: jgstern_agent  # f578
+  clock: 1  # f578
+  nonce: f578  # f578
+  data:  # f578
+    kind: work_item  # f578
+    title: "js_ts qualified_name: a method of a class expression assigned to a member has no owner in its qualified name, so different classes' methods read as one callable's overloads, seen on shaka-player lib/device/*.js"  # f578
+    status: todo_hard  # f578
+    priority: 2  # f578
+    parent:  # f578
+    tags:  # f578
+    - analysis_quality  # f578
+    - shared_call_resolution  # f578
+    isbefore: []  # f578
+    duplicate_of: []  # f578
+    not_duplicate_of: []  # f578
+    pr_ref:  # f578
+    description: "REPRO (2026-12-05, map ~/hg_wt_scratch/jatob/fix/js_shaka_lib.json.gz, dev 69d2ef6e7 analysis of ~/whole_bunch_of_repos/shaka-player/lib): lib/device/xbox.js:18 `shaka.device.Xbox = class extends shaka.device.AbstractDevice { getDeviceName() {...} }`. The method node has name `getDeviceName` and qualified_name `getDeviceName`; so do the getDeviceName methods of 11 other device classes. An unresolved call `device.getDeviceName()` lists 8 of them in meta.candidates (candidates_cut 3), and candidates.of_one_callable reads the list as the overloads of ONE callable.\n\nMECHANISM: the JS/TS analyzer gives a method no owner in its qualified name when its class is a class EXPRESSION assigned to a member (`a.b.C = class {..}`) and, by the counts below, for object-literal methods (vite's plugin hooks); every reader that treats one qualified name as one callable then joins different classes' methods: candidates.of_one_callable / tied_callables / every_site_tied, read by cli.tied_overload_hops (reaches all listed, an over-reach for dead-code), linkers method_call_recovery and inherited_calls, and io_boundary (every_site_tied: \"the repository answers each call\", so external_potential is not reported for such a call).\n\nEXTENT (counted on the 12-04 maps, methods of language javascript/typescript with a qualified_name holding no '.' or '#'): shaka lib 3,046 of 3,047; vite 598 of 924; knex 104 of 1,666; workadventure front 97 of 2,979; nest 19 of 3,119. Qualified names held by methods in more than one file: shaka 285, nest 183, vite 57, knex 17, workadventure 19 (nest's are not all bare: not examined). NOT CHECKED: which constructs give vite/knex/nest their bare names beyond the class-expression case read on shaka; other analyzers.\n\nSAME STATEMENT AS WI-kujab-zufoh-gohob-porik-gujut-rusuh-runam-takum (two declarations of one qualified name are one callable), different mechanism (that item: Kotlin object-literal / enum-entry members filed under the outer type). A fold is the owner's call.\n\nFOUND BY: WI-jatob's dead-code narrowing, which read a cut list of this kind as one callable's overloads and made the three cut methods dead candidates on shaka; fixed there by never narrowing on a cut list. That does not touch this mechanism.\n\nCLOSE WHEN: on the shaka repro, each device class's getDeviceName has a qualified name naming its class (shaka.device.Xbox.getDeviceName or the analyzer's owner form), no two methods of different classes share a qualified name on shaka, and the vite/knex/workadventure counts are re-measured with each remaining bare name's construct named."  # f578
+    fields: {}  # f578
