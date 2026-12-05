@@ -828,8 +828,12 @@ class TestDeadCodeMaybe:
         # api/ dir contributes 1, "handler" in name contributes 1 → boost=2
         assert by_name["userHandler"]["path_shape_boost"] == 2
         assert by_name["plainFunc"]["path_shape_boost"] == 0
-        # userHandler should rank first (higher boost)
-        assert output["dead_candidates"][0]["name"] == "userHandler"
+        # The list is shown most confident first (WI-jatob, owner
+        # 2026-12-04): a shape boost is a sign of a missed cross-language
+        # edge, so the boosted candidate comes after the plain one.
+        assert [d["name"] for d in output["dead_candidates"]] == [
+            "plainFunc", "userHandler",
+        ]
 
     def test_seeds_all_includes_tests(self, tmp_path: Path) -> None:
         """--seeds all uses both entrypoints AND test functions as seeds."""
@@ -963,8 +967,9 @@ class TestDeadCodeMaybe:
         by_name = {c["name"]: c for c in candidates}
         assert by_name["py_wrapper"]["ffi_signature"] is True
         assert by_name["plainFn"]["ffi_signature"] is False
-        # FFI candidate ranks first (boost dominates).
-        assert candidates[0]["name"] == "py_wrapper"
+        # Most confident first (WI-jatob, owner 2026-12-04): an FFI shape
+        # is a sign of a caller in another language, so it comes last.
+        assert [c["name"] for c in candidates] == ["plainFn", "py_wrapper"]
 
     def test_ffi_signature_flag_matches_native_modifier(
         self, tmp_path: Path,

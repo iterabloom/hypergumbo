@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **418** Python modules: 148 in the language packages, of which 120 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 154 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **73431** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17010, of which 9746 are functions, methods or classes
-- **297245** edges, test code included, by type:
-  - calls: 166199
-  - contains: 68416
-  - imports: 26594
-  - references: 16341
-  - instantiates: 14606
-  - module_attr_ref: 2983
-  - other: 2106
+- **419** Python modules: 148 in the language packages, of which 120 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 155 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **73594** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17057, of which 9771 are functions, methods or classes
+- **297974** edges, test code included, by type:
+  - calls: 166624
+  - contains: 68564
+  - imports: 26677
+  - references: 16400
+  - instantiates: 14611
+  - module_attr_ref: 2990
+  - other: 2108
 
 ## Package Architecture
 
@@ -660,6 +660,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.dataflow_scope`**: Published data-flow coverage scope for taint output — INV-karud cla...
 - **`hypergumbo_core.datamodels`**: Data model detection for code analysis.
 - **`hypergumbo_core.ddg_build`**: Repo-level DDG construction: walk a repo, build a CFG per function,...
+- **`hypergumbo_core.dead_code_structure`**: The structure of ``dead-code-maybe``'s candidate list: roots, name ...
 - **`hypergumbo_core.declared_test_inputs`**: Test-input directories a repository declares in ``.hypergumbo.toml`...
 - **`hypergumbo_core.discovery`**: File discovery: excludes, installed-dependency detection, locales, ...
 - **`hypergumbo_core.edge_types`**: Canonical registry of edge types in hypergumbo's behavior map.
@@ -1056,8 +1057,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: c0aa346c3313
-  commit_count: 10739
+  commit: 69d2ef6e7ed4
+  commit_count: 10759
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
