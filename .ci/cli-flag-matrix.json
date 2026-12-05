@@ -158,6 +158,22 @@
     "-h",
     "-x"
   ],
+  "jank": [
+    "--depth",
+    "--exclude",
+    "--fiscal-start-month",
+    "--format",
+    "--help",
+    "--include-mechanical",
+    "--input",
+    "--out",
+    "--path",
+    "--period",
+    "--recent",
+    "--tags",
+    "--top",
+    "-h"
+  ],
   "remove-extras": [
     "--help",
     "--quiet",
