@@ -9,6 +9,7 @@ test to prevent state leakage between pytest sessions.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -271,3 +272,66 @@ def build_once(tmp_path_factory):
         return helper.build_once_in(shared, name, build)
 
     return _build_once
+
+
+class GitRepoBuilder:
+    """A throwaway git repository with known history, for ``hypergumbo jank`` tests.
+
+    Commit times are set explicitly (``GIT_COMMITTER_DATE``), so period
+    tests do not depend on when they run.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.clock = 1_767_225_600  # 2026-01-01T00:00:00Z
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "jank@example.invalid")
+        self.git("config", "user.name", "jank")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "tag.gpgsign", "false")
+
+    def git(self, *args: str, time: int | None = None) -> str:
+        env = dict(os.environ)
+        if time is not None:
+            stamp = f"@{time} +0000"
+            env.update(GIT_COMMITTER_DATE=stamp, GIT_AUTHOR_DATE=stamp)
+        git = shutil.which("git") or "git"
+        return subprocess.run(  # nosec B603
+            [git, "-C", str(self.root), *args], check=True, capture_output=True,
+            text=True, env=env,
+        ).stdout
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def write_bytes(self, path: str, data: bytes) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def lines(self, path: str, count: int, tag: str = "x") -> None:
+        """Write ``count`` distinct lines to ``path``."""
+        self.write(path, "".join(f"{tag}{i}\n" for i in range(count)))
+
+    def move(self, src: str, dst: str) -> None:
+        (self.root / dst).parent.mkdir(parents=True, exist_ok=True)
+        self.git("mv", src, dst)
+
+    def remove(self, path: str) -> None:
+        self.git("rm", "-q", path)
+
+    def commit(self, message: str = "change", *, at: int | None = None) -> str:
+        """Commit everything; ``at`` is the commit time (default: one day after the last)."""
+        self.clock = at if at is not None else self.clock + 86_400
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message, time=self.clock)
+        return self.git("rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def git_repo(tmp_path: Path) -> GitRepoBuilder:
+    """A fresh :class:`GitRepoBuilder` in its own directory."""
+    return GitRepoBuilder(tmp_path / "repo")
