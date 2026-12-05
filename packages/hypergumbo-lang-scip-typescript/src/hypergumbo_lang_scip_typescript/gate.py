@@ -13,7 +13,9 @@ The vocabulary and the ordering live in core, shared with the CLI, so the
 two cannot disagree about what ``--backend tree-sitter`` means.
 
 "The binary is there" is :func:`hypergumbo_core.scip_typescript_install
-.is_scip_typescript_available` — ``which`` plus a ``--version`` smoke test.
+.is_scip_typescript_available` — ``which`` plus a ``--version`` smoke test,
+for a binary (and ``node``) outside ``repo_root``, run from a scratch
+directory.
 Opted in but not installed returns False silently here; the CLI's
 ``--backend scip-typescript`` path reports the missing binary at exit 2
 before a run starts, and the analyzer records ``dependency_unavailable`` if
@@ -49,7 +51,7 @@ def should_use_scip_typescript_backend(
     if decision is not True:
         return False
     if is_available is None:
-        from hypergumbo_core.scip_typescript_install import is_scip_typescript_available
+        from hypergumbo_core import scip_typescript_install
 
-        is_available = is_scip_typescript_available
+        return scip_typescript_install.is_scip_typescript_available(repo_root=repo_root)
     return is_available()

@@ -8,9 +8,13 @@ callables so no test touches ``PATH`` or shells out.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
+
+import pytest
 
 from hypergumbo_core.scip_typescript_install import (
     SCIP_TYPESCRIPT_BINARY,
@@ -18,6 +22,7 @@ from hypergumbo_core.scip_typescript_install import (
     SCIP_TYPESCRIPT_PINNED_VERSION,
     is_scip_typescript_available,
     is_scip_typescript_integration_installed,
+    scip_typescript_unavailable_reason,
 )
 
 
@@ -28,7 +33,7 @@ class _Completed:
     stdout: bytes = b""
 
 
-def _found(name: str) -> Optional[str]:
+def _found(name: str, **_: Any) -> Optional[str]:
     return f"/fake/bin/{name}"
 
 
@@ -40,7 +45,7 @@ class TestTheBinaryProbe:
 
     def test_missing_binary_is_unavailable_without_running_anything(self) -> None:
         calls: list[list[str]] = []
-        assert is_scip_typescript_available(which=lambda n: None, runner=lambda argv, **kw: calls.append(argv)) is False
+        assert is_scip_typescript_available(which=lambda n, **_: None, runner=lambda argv, **kw: calls.append(argv)) is False
         assert calls == []
 
     def test_a_working_binary_is_available(self) -> None:
@@ -65,6 +70,78 @@ class TestTheBinaryProbe:
 
         assert is_scip_typescript_available(which=_found, runner=timeout) is False
         assert is_scip_typescript_available(which=_found, runner=oserror) is False
+
+
+class TestTheProbeRunsNothingOfTheRepository:
+    """The probe's binary and ``node`` are found outside the analysed
+    repository, and it runs from a scratch directory with that ``PATH``."""
+
+    def test_the_probe_runs_outside_the_repository_with_an_outside_path(
+        self, tmp_path: Path,
+    ) -> None:
+        repo = tmp_path / "repo"
+        (repo / "node_modules" / ".bin").mkdir(parents=True)
+        asked_paths: list[str] = []
+        seen: dict[str, Any] = {}
+
+        def which(name: str, path: str = "") -> Optional[str]:
+            asked_paths.append(path)
+            return f"/usr/bin/{name}"
+
+        def runner(argv: list[str], **kwargs: Any) -> _Completed:
+            seen.update(kwargs, argv=argv)
+            return _Completed()
+
+        environ = {"PATH": os.pathsep.join(
+            [".", "", "node_modules/.bin", str(repo / "node_modules" / ".bin"), "/usr/bin"])}
+        assert is_scip_typescript_available(
+            repo_root=repo, environ=environ, which=which, runner=runner) is True
+        assert asked_paths == ["/usr/bin", "/usr/bin"]  # scip-typescript, then node
+        assert seen["argv"] == ["/usr/bin/scip-typescript", "--version"]
+        assert seen["env"]["PATH"] == "/usr/bin"
+        assert not Path(seen["cwd"]).resolve().is_relative_to(repo.resolve())
+        assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
+
+    @pytest.mark.parametrize("tool", ["scip-typescript", "node"])
+    def test_a_tool_that_resolves_inside_the_repository_is_refused(
+        self, tmp_path: Path, tool: str,
+    ) -> None:
+        """An absolute ``PATH`` entry outside the repository holding a link
+        into it: the resolved program is the repository's."""
+        repo, bin_dir = tmp_path / "repo", tmp_path / "bin"
+        repo.mkdir()
+        bin_dir.mkdir()
+        (repo / tool).write_text("#!/bin/sh\n")
+        (bin_dir / tool).symlink_to(repo / tool)
+        ran: list[list[str]] = []
+
+        def which(name: str, path: str = "") -> Optional[str]:
+            return str(bin_dir / name) if name == tool else f"/usr/bin/{name}"
+
+        reason = scip_typescript_unavailable_reason(
+            repo_root=repo, environ={"PATH": str(bin_dir)}, which=which,
+            runner=lambda argv, **kw: ran.append(argv))
+        assert reason is not None and "inside the analysed repository" in reason
+        assert ran == []
+
+    def test_a_relative_answer_from_which_is_refused(self) -> None:
+        reason = scip_typescript_unavailable_reason(
+            environ={"PATH": "/usr/bin"}, which=lambda name, **_: f"bin/{name}",
+            runner=lambda argv, **kw: _Completed())
+        assert reason is not None and "relative path" in reason
+
+    def test_the_reasons(self) -> None:
+        """Control: the reason is None exactly when the probe says available."""
+        assert scip_typescript_unavailable_reason(
+            environ={"PATH": "/usr/bin"}, which=lambda n, **_: None) == (
+            "'scip-typescript' is not on PATH")
+        assert scip_typescript_unavailable_reason(
+            environ={"PATH": "/usr/bin"}, which=_found,
+            runner=lambda argv, **kw: _Completed(returncode=3)) == (
+            "'/fake/bin/scip-typescript --version' exited 3")
+        assert scip_typescript_unavailable_reason(
+            environ={"PATH": "/usr/bin"}, which=_found,
+            runner=lambda argv, **kw: _Completed()) is None
 
 
 class TestTheIntegrationProbe:

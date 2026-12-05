@@ -29,6 +29,16 @@ project's index holds are indexed through a project of hypergumbo's own, a
 ``tsconfig.json`` in the scratch directory that names them by absolute path
 with ``allowJs`` on. Paths in the index are relative to ``--cwd`` either way.
 
+WHAT RUNS. The process runs in the scratch directory, never the repository,
+and the binary and the ``node`` its ``#!/usr/bin/env node`` line asks for are
+found over the ``PATH`` entries that are absolute and outside the repository
+(:mod:`hypergumbo_core.tool_path`); the child gets that ``PATH`` too. One
+that resolves inside the repository is refused (:class:`ScipTypescriptRefused`)
+and the backend is skipped with the reason; so is a binary that cannot be
+launched at all. ``NODE_OPTIONS`` and ``NODE_PATH`` pass through: they are
+the user's settings, and a ``--require`` in ``NODE_OPTIONS`` runs what the
+user put there.
+
 PROJECTS MUST BE ABSOLUTE. scip-typescript 0.4.0 reads a relative project
 against its process directory, not against ``--cwd``, and reports "missing
 tsconfig.json" for each.
@@ -52,10 +62,10 @@ shell out.
 from __future__ import annotations
 
 import json
-import shutil
+import os
 import subprocess  # nosec B404 — required for the scip-typescript invocation
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.safety_zones import (
@@ -64,6 +74,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write,
 )
 from hypergumbo_core.scip_typescript_install import SCIP_TYPESCRIPT_BINARY
+from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 #: V8's fatal-error text when the heap limit is reached. The limit is the
 #: user's to set — it is memory on their machine — so the failure names the
@@ -95,6 +106,10 @@ class ScipTypescriptError(Exception):
 
 class ScipTypescriptNotInstalled(ScipTypescriptError):
     """The ``scip-typescript`` binary is not resolvable."""
+
+
+class ScipTypescriptRefused(ScipTypescriptNotInstalled):
+    """The binary, or the ``node`` it needs, resolves inside the analysed repository."""
 
 
 class ScipTypescriptInvocationFailed(ScipTypescriptError):
@@ -165,20 +180,28 @@ def run_scip_typescript_index(
     output_name: str = "index.scip",
     scip_typescript_bin: str = SCIP_TYPESCRIPT_BINARY,
     timeout_sec: float = 900.0,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
+    environ: Optional[Mapping[str, str]] = None,
 ) -> bytes:
     """Run ``scip-typescript index`` over ``projects`` and return the SCIP bytes.
 
     ``cwd`` is a caller-owned scratch directory that receives the index;
     the repository is never written to. The timeout defaults to 15 minutes.
+    The binary and ``node`` are found outside the repository (module
+    docstring, WHAT RUNS).
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(scip_typescript_bin)
+    env = os.environ if environ is None else environ
+    resolved, refused = resolve_outside(scip_typescript_bin, repo_root, env, which=which)
+    if refused is not None:
+        raise ScipTypescriptRefused(refused)
     if resolved is None:
         # The install steps live in the analyzer's warning, not here: this
         # message becomes the pass's skip_reason in the emitted map.
         raise ScipTypescriptNotInstalled(f"'{scip_typescript_bin}' is not on PATH")
+    _node, node_refused = resolve_outside("node", repo_root, env, which=which)
+    if node_refused is not None:
+        raise ScipTypescriptRefused(node_refused)
     output = cwd / output_name
     argv = [
         resolved, "index", "--cwd", str(repo_root.resolve()),
@@ -191,12 +214,17 @@ def run_scip_typescript_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
+            env=outside_environment(repo_root, env),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""
         raise ScipTypescriptInvocationFailed(
             f"scip-typescript index timed out after {timeout_sec:.0f}s on {repo_root}", stderr,
         ) from exc
+    except OSError as exc:
+        # Gone since the probe, not executable, a bad interpreter line: the
+        # backend is skipped with this reason, not a traceback.
+        raise ScipTypescriptNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     stderr = completed.stderr or b""
     if completed.returncode != 0:
         if _NO_FILES in (completed.stdout or b"") and _STACK_FRAME not in stderr:

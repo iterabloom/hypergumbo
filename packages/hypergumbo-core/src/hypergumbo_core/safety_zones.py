@@ -642,8 +642,9 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
     rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
-    scip-typescript's (its index, and the scratch project that names the
-    files no ``tsconfig.json`` of the repository includes).
+    scip-typescript's (its index, the scratch project that names the
+    files no ``tsconfig.json`` of the repository includes, and the working
+    directory of its availability probe).
 
     WHY A WRAPPER. Every fs-write primitive on a claimed entry point must
     route through a wrapper, and ``tempfile.TemporaryDirectory`` creates a
@@ -813,6 +814,14 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     SAFETY ZONE: ``repo_inspection``. Reads nothing -- not the repository, not
     the environment. The narrowest member of the zone.
 
+    WHAT RUNS IS THE CALLER'S RESOLUTION. This wrapper launches ``argv[0]``
+    with the caller's working directory and ``PATH``; from a directory inside
+    the analysed repository a relative ``PATH`` entry or a version-manager
+    shim can make that a program of the repository's. The scip-typescript
+    probe resolves its binary (and ``node``) outside the repository and runs
+    from a scratch directory (``scip_typescript_install``,
+    ``tool_path``). The other probes through this wrapper do not do that yet.
+
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
     when it INDEXES; that is the single most dangerous capability reachable
@@ -871,10 +880,13 @@ def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess
 
     As hypergumbo invokes it, scip-typescript 0.4.0 launches no program and
     writes one file, its index, into a ``tmp_artifact`` scratch directory.
-    Three of its flags would change that and are never passed:
-    ``--yarn-workspaces`` and ``--pnpm-workspaces`` run ``yarn`` and ``pnpm``
-    in the project, and ``--infer-tsconfig`` writes a ``tsconfig.json`` into
-    the project directory.
+    Four of its flags would change that and are never passed:
+    ``--yarn-workspaces`` (and its deprecated alias
+    ``--yarn-berry-workspaces``) and ``--pnpm-workspaces`` run ``yarn`` and
+    ``pnpm`` in the project, and ``--infer-tsconfig`` writes a
+    ``tsconfig.json`` into the project directory. The program launched, and
+    the ``node`` it runs, are the caller's resolution outside the repository
+    (``tool_path``), and the child's ``PATH`` holds no entry inside it.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

@@ -21,6 +21,20 @@ Two probes, the same two the scip-python backend has:
 * :func:`is_scip_typescript_available`: the binary resolves on ``PATH`` and
   answers ``--version``, through the ``repo_inspection`` zone's probe
   wrapper. It reads nothing and indexes nothing.
+  :func:`scip_typescript_unavailable_reason` says why not.
+
+THE PROBE RUNS NOTHING OF THE ANALYSED REPOSITORY. Run with hypergumbo's own
+working directory, which is often inside that repository, ``which`` and the
+kernel read a relative ``PATH`` entry (``.``, an empty entry,
+``node_modules/.bin``) against it, so ``./scip-typescript`` or the
+repository's ``node_modules/.bin/node`` (which the indexer's ``#!/usr/bin/env
+node`` line would run) could answer, and a version-manager shim would pick
+its program from the repository's version file. So the binary and ``node``
+are resolved by :mod:`hypergumbo_core.tool_path` over the absolute ``PATH``
+entries outside the repository, refused when they resolve inside it, and the
+probe runs from a fresh scratch directory with that ``PATH``. Every other
+environment variable passes through, ``NODE_OPTIONS`` and ``NODE_PATH``
+among them: they are the user's settings, not the repository's.
 * :func:`is_scip_typescript_integration_installed`: the Python wrapper
   package imports, so ``--backend scip-typescript`` cannot silently do
   nothing.
@@ -32,11 +46,13 @@ releases require Node.js 22.
 from __future__ import annotations
 
 import importlib.util
-import shutil
+import os
 import subprocess  # nosec B404 — used only for its exception types; the probe runs through the safety-zone wrapper
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
 
-from .safety_zones import repo_inspect_probe
+from .safety_zones import repo_inspect_probe, tmp_artifact_dir
+from .tool_path import Which, outside_environment, resolve_outside
 
 #: The producer binary on ``PATH``.
 SCIP_TYPESCRIPT_BINARY = "scip-typescript"
@@ -48,22 +64,55 @@ SCIP_TYPESCRIPT_PINNED_VERSION = "0.4.0"
 SCIP_TYPESCRIPT_INTEGRATION_MODULE = "hypergumbo_lang_scip_typescript"
 
 
-def is_scip_typescript_available(
+def scip_typescript_unavailable_reason(
     *,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    repo_root: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
-) -> bool:
-    """True when the ``scip-typescript`` binary resolves and answers ``--version``."""
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(SCIP_TYPESCRIPT_BINARY)
-    if resolved is None:
-        return False
+) -> Optional[str]:
+    """``None`` when ``scip-typescript`` resolves and answers ``--version``; else why not.
+
+    The binary, and the ``node`` its ``#!/usr/bin/env node`` line asks for,
+    are found by :func:`hypergumbo_core.tool_path.resolve_outside`: over the
+    ``PATH`` entries that are absolute and outside ``repo_root``, and refused
+    when they resolve inside it. The probe runs from a fresh directory in the
+    ``tmp_artifact`` zone, with that ``PATH``, so neither a relative ``PATH``
+    entry nor a version-manager shim reading the working directory can let
+    the analysed repository choose the program (see the module docstring).
+    """
+    env = os.environ if environ is None else environ
+    binary, refused = resolve_outside(SCIP_TYPESCRIPT_BINARY, repo_root, env, which=which)
+    if binary is None:
+        return refused or f"'{SCIP_TYPESCRIPT_BINARY}' is not on PATH"
+    _node, node_refused = resolve_outside("node", repo_root, env, which=which)
+    if node_refused is not None:
+        return node_refused
     run = runner if runner is not None else repo_inspect_probe
     try:
-        completed = run([resolved, "--version"], capture_output=True, timeout=5.0)
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return bool(completed.returncode == 0)
+        with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-probe-") as neutral:
+            completed = run(
+                [binary, "--version"], capture_output=True, timeout=5.0,
+                cwd=neutral, env=outside_environment(repo_root, env),
+            )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return f"'{binary} --version' did not answer: {exc}"
+    if completed.returncode != 0:
+        return f"'{binary} --version' exited {completed.returncode}"
+    return None
+
+
+def is_scip_typescript_available(
+    *,
+    repo_root: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    which: Optional[Which] = None,
+    runner: Optional[Callable[..., Any]] = None,
+) -> bool:
+    """True when ``scip-typescript`` resolves outside ``repo_root`` and answers ``--version``."""
+    return scip_typescript_unavailable_reason(
+        repo_root=repo_root, environ=environ, which=which, runner=runner,
+    ) is None
 
 
 def is_scip_typescript_integration_installed(
