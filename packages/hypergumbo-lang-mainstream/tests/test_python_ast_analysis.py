@@ -647,7 +647,8 @@ def test_run_extends_dotted_unimported_root_emitted_by_chokepoint(
     """WI-jubag Approach C: a dotted base whose root NO import binds (here a
     module-level variable standing in for a namespace) is still deferred by
     py.py and recovered by the core inheritance-linker chokepoint as an
-    unresolved-external ``extends`` edge on the last segment."""
+    unresolved-external ``extends`` edge on the last segment, with the written
+    qualifier as its module."""
     (tmp_path / "m.py").write_text(
         "vendor = object()\n"
         "class C(vendor.Widget):\n    pass\n"
@@ -661,7 +662,7 @@ def test_run_extends_dotted_unimported_root_emitted_by_chokepoint(
         if e["type"] == "extends" and not e["is_resolved"]
     ]
     assert len(ext) == 1, [e for e in data["edges"] if e["type"] == "extends"]
-    assert ext[0]["dst"] == "python:external:0-0:Widget:external_symbol", ext[0]
+    assert ext[0]["dst"] == "python:vendor:0-0:Widget:external_symbol", ext[0]
 
 
 def test_run_extends_self_referential_base_emits_no_edge(tmp_path: Path) -> None:
