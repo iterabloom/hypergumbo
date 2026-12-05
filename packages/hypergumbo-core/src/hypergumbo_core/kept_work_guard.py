@@ -436,6 +436,8 @@ EXEMPT: dict[str, str] = {
     _EXT1 + "nim.py::_NimScope.resolve_module": _per_run("a _NimScope is made per run"),
     _EXT1 + "verilog.py::VerilogAnalyzer._run_record": _per_run("reset when a run starts and ends"),
     _MAIN + "_pyscope.py::ScopeStack.value_shadowed": _per_run("a ScopeStack is made per scope"),
+    _MAIN + "include_closure.py::IncludeClosure._export_vocabulary":
+        _per_run("an IncludeClosure is made per file or per run; read from its _index"),
     _MAIN + "include_closure.py::IncludeClosure._index":
         _per_run("an IncludeClosure is made per file or per run"),
     _MAIN + "rust.py::RustAnalyzer.in_tree_crates": _per_run("reset when a run starts"),
