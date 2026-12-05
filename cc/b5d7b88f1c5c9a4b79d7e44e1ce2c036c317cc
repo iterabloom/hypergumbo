@@ -1,0 +1,57 @@
+Original commit body from 3e145dd98e48b3a0030c06da051c70cb29d37e03:
+
+Addresses WI-sopab (a Java and Kotlin backend through scip-java).
+
+## What this adds
+
+`hypergumbo-lang-scip-java`, an optional package: a fourth opt-in fidelity backend, for Java and Kotlin, driven by scip-java 0.14.2. It runs beside the tree-sitter `java` and `kotlin` analyzers; the merge pass folds the two producers' records for one declaration into one node.
+
+**It executes the analysed repository's build.** scip-java indexes a project by running its Maven or Gradle build, so the build's scripts and plugins run as the user, and the build downloads what it declares. For that reason:
+- It is off unless asked for (`--backend scip-java`), and it needs a trust grant for the tree.
+- The grant is revoked when any build file of the tree changes.
+- The backend is the stated exception to the claim that the runtime CLI makes no network requests; there is no `--offline` default.
+
+## Measured
+
+Two repositories, each surveyed with and without the backend, same flags, JDK 21, warm build caches (the package README has the full table and method):
+
+| | jedis (Java, Maven) | okhttp (Kotlin and Java, Gradle) |
+|---|---|---|
+| scip-java records | 20,641 | 11,940 |
+| folded into a syntax record | 20,639 | 10,712 |
+| `calls` edges added | 11,911 | 14,142 |
+| edges whose (source, target, type) is gone | 22 | 142 |
+| wall time without / with | 2:46 / 2:15 | 1:23 / 3:47 |
+
+- Constructions now reach a constructor: 0 to 5,251 call edges on jedis, 0 to 1,689 on okhttp.
+- 30 added call edges per repository read against the source: jedis 28 right, 1 wrong, 1 unclear; okhttp 28 right, 2 unclear.
+- Wall times are single runs on a shared machine, not benchmarks.
+
+## Decisions made on the owner's behalf
+
+1. The grant revokes on a change to any build file in the tree, not only the root's.
+2. The network claim gets a stated exception for this backend instead of an offline default.
+3. A corporate truststore stays a manual step; the install steps say how.
+4. Scala is not claimed: no Scala index has been recorded or measured.
+5. A build that fails in part still yields what compiled (joined with `scip-java aggregate`), with the failure as a warning on the run.
+
+## Also in this PR
+
+- A merge anchor shared by the JVM producers, and a backticked Kotlin name keyed without its backticks.
+- Three fixes found while measuring: a variable a method declares is not a declaration; a type extending its own kind is `extends`; `google.protobuf.unknown_fields` vouched for on the I/O allowlist.
+- CI: the package joins the per-package jobs, coverage and release lists; a weekly job holds the real scip-java to the checked-in recording. **The weekly job needs a cron named `scip-java-weekly` added in the CI settings by the owner; until then it runs only on demand.**
+
+## Local test run
+
+- Self-selected run: 48,770 passed, 2 failed. Both were gates over the live tree, each fixed by one commit here and rerun green with the files around them (129 passed):
+  - the list of revoking build files shown on `--show` was named as a pattern list, and the guard over `find_files` patterns took it for one; it is renamed and commented;
+  - the `implements` to `extends` relabel passes an edge's meta whole, which the meta-key gate cannot enumerate; it is listed among the acknowledged writes with why.
+- After the fixes the remaining steps ran in order: claims coverage, the I/O allowlist (331 sites), the manifest, then the final checks. `check-package-coverage --serial`: all nine packages at 100% alone, the new one included. The other test files: 3,145 passed, 3 skipped.
+- Self-analysis with the typed Python index: no new function or method that only tests call (281 functions and 54 methods judged); self-tree validation within its baselines.
+
+## Not covered
+
+- Only what the build compiles on the machine is indexed (no Android variant without an SDK, no module the build skips).
+- Calls into the JDK, the Kotlin standard library or dependencies are not edges.
+- A Kotlin data class's generated `copy`, and a class with no declared constructor, are not modeled (README, "What it does not do").
+- Measured on two repositories; nothing is claimed about others.
