@@ -99,9 +99,19 @@ repository, grant it:
 hypergumbo trust-backend scip-java /path/to/repo
 ```
 
-A change to any of the repository's top-level build files (`pom.xml`, the
-Gradle build and settings scripts, `gradlew` / `mvnw` and their wrapper
-properties, `.mvn/extensions.xml`) revokes the grant. `HYPERGUMBO_SCIP_JAVA=1`
+A change to any build file anywhere in the repository revokes the grant:
+every `pom.xml`, every `*.gradle` / `*.gradle.kts` script (subprojects'
+included), anything under `buildSrc/`, `build-logic/` or a directory a
+settings script names with `includeBuild("...")`, `gradle/*.versions.toml`,
+`gradle.properties`, `gradle/wrapper/*`, `gradlew(.bat)`, `mvnw(.cmd)` and
+anything under `.mvn/`. A file appearing, disappearing or moving counts.
+The walk does not enter `.git`, `build`, `target`, `.gradle`, `.kotlin` or
+`node_modules` at any depth (what a build writes changes on every run) and
+does not follow symlinked directories. It does not apply `.gitignore`: an
+ignored file the build reads still runs. Still unwatched: an included build
+outside the repository or named through a variable, `~/.gradle/init.d` and
+the other build-tool caches, and the dependencies the build downloads.
+`HYPERGUMBO_SCIP_JAVA=1`
 is the environment spelling (for every repository); `--backend tree-sitter`
 turns every opt-in backend off for one run. Precedence: flag > environment
 > grant.

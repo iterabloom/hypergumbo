@@ -317,6 +317,8 @@ Full opt-in precedence: `--backend` flag > `HYPERGUMBO_RUST_ANALYZER` > recorded
 
 A grant records digests of `build.rs` and `Cargo.toml`. **A changed `build.rs` revokes the grant** — the backend stops running for that repository until you grant it again, because `build.rs` is the file that actually executes during indexing. A changed `Cargo.toml` is reported by `--show` and does **not** revoke, since routine dependency bumps would otherwise re-prompt constantly. Only top-level manifests are hashed, so this does not protect against a *dependency's* build script.
 
+The scip-java backend (`hypergumbo trust-backend scip-java [PATH]`) runs a Maven or Gradle build, where what executes is spread over the tree, so its grant records one digest of every build file in the repository (sorted relative paths and contents): every `pom.xml`, `*.gradle` and `*.gradle.kts` script, anything under `buildSrc/`, `build-logic/`, `.mvn/` or an `includeBuild("...")` directory, `gradle/*.versions.toml`, `gradle.properties`, `gradle/wrapper/*`, and the `gradlew` / `mvnw` scripts. **A change to any of them revokes**, as does one appearing, disappearing or moving; nothing is advisory. The walk skips `.git`, `build`, `target`, `.gradle`, `.kotlin` and `node_modules` and does not follow symlinked directories. Unwatched: an included build outside the repository or named through a variable, the build tool's caches (`~/.gradle/init.d` runs too), and the downloaded dependencies.
+
 **Limit, stated plainly:** the store is `0600` and unsynced, but "the human owns it and an automated agent cannot write it" is enforceable only by the OS, and only when the agent runs as a different user. To get that property, `chown` the store to the human account.
 
 ### Configuration files

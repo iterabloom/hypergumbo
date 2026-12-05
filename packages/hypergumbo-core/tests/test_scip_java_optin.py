@@ -28,7 +28,12 @@ from hypergumbo_core.backend_selection import (
     resolve_scip_java_optin,
     resolved_backend_set,
 )
-from hypergumbo_core.backend_trust import manifests_of, read_decision, record_decision
+from hypergumbo_core.backend_trust import (
+    jvm_build_files,
+    manifests_of,
+    read_decision,
+    record_decision,
+)
 from hypergumbo_core.cli import BACKEND_CHOICES, build_parser, main
 from hypergumbo_core.install_steps import (
     COURSIER_REFERENCE,
@@ -116,13 +121,157 @@ class TestTheOptin:
         assert resolve_scip_java_optin(environ=env, repo_root=repo) is None
 
 
+def _write(root: Path, rel: str, text: str = "x\n") -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+#: A multi-project Gradle build and a multi-module Maven build in one tree,
+#: with every kind of file the build executes or reads, and its outputs.
+_TREE = (
+    "settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts", "lib/build.gradle",
+    "lib/publish.gradle", "gradle/plugins.gradle.kts", "gradle.properties",
+    "gradle/libs.versions.toml", "gradle/test.versions.toml",
+    "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar",
+    "gradlew", "gradlew.bat", "buildSrc/build.gradle.kts", "buildSrc/src/main/kotlin/Conv.kt",
+    "build-logic/convention/src/main/kotlin/Lint.kt",
+    "pom.xml", "core/pom.xml", "core/sub/pom.xml", "mvnw", "mvnw.cmd",
+    ".mvn/extensions.xml", ".mvn/jvm.config", ".mvn/maven.config",
+    ".mvn/wrapper/maven-wrapper.properties",
+)
+#: Never part of the build: sources, docs, and what a build writes.
+_NOT_BUILD = (
+    "app/src/main/java/App.java", "README.md", "gradle/README.md",
+    "build/tmp/x.gradle.kts", "app/build/generated/y.gradle", "target/pom.xml",
+    "core/target/classes/pom.xml", "buildSrc/build/kotlin-dsl/z.gradle.kts",
+    ".gradle/8.0/w.gradle", "buildSrc/.gradle/v.gradle",
+    "node_modules/m/pom.xml", ".git/hooks/pom.xml",
+)
+
+
 class TestTheTrustGrant:
-    def test_the_build_files_are_the_revoking_ones(self) -> None:
+    def test_the_named_patterns_are_the_revoking_ones(self) -> None:
         revoking, advisory = manifests_of("scip_java")
-        assert {"pom.xml", "build.gradle.kts", "settings.gradle", "gradlew",
-                "gradle/wrapper/gradle-wrapper.properties", ".mvn/extensions.xml"} <= set(revoking)
+        assert {"pom.xml", "*.gradle", "*.gradle.kts", "gradle.properties", "gradlew",
+                "gradle/wrapper/*", ".mvn/**", "buildSrc/**", "build-logic/**"} <= set(revoking)
         assert advisory == ()
         assert manifests_of("rust_analyzer") == (("build.rs",), ("Cargo.toml",))
+
+    def test_every_build_file_of_the_tree_is_watched_and_nothing_else(self, tmp_path: Path) -> None:
+        for rel in _TREE + _NOT_BUILD:
+            _write(tmp_path, rel)
+        assert jvm_build_files(tmp_path) == sorted(_TREE)
+
+    def test_an_included_build_is_watched_wherever_settings_puts_it(self, tmp_path: Path) -> None:
+        _write(tmp_path, "settings.gradle.kts",
+               'pluginManagement { includeBuild("tools/conventions") }\nincludeBuild(\'../outside\')\n')
+        _write(tmp_path, "tools/conventions/src/main/kotlin/A.kt")
+        _write(tmp_path, "tools/conventions/build/out.kt")
+        _write(tmp_path, "tools/other/B.kt")
+        assert jvm_build_files(tmp_path) == [
+            "settings.gradle.kts", "tools/conventions/src/main/kotlin/A.kt"]
+
+    def test_a_groovy_include_build_is_read_too(self, tmp_path: Path) -> None:
+        _write(tmp_path, "settings.gradle", "includeBuild 'plugins'\n")
+        _write(tmp_path, "plugins/src/P.groovy")
+        assert jvm_build_files(tmp_path) == ["plugins/src/P.groovy", "settings.gradle"]
+
+    def test_a_symlinked_directory_is_named_not_followed(self, tmp_path: Path) -> None:
+        _write(tmp_path / "elsewhere", "pom.xml")
+        repo = tmp_path / "repo"
+        _write(repo, "pom.xml")
+        os.symlink(tmp_path / "elsewhere", repo / "buildSrc")
+        os.symlink(tmp_path / "elsewhere", repo / "docs")
+        assert jvm_build_files(repo) == ["buildSrc", "pom.xml"]
+
+    def test_a_symlink_is_hashed_by_its_target_even_when_dangling(
+        self, tmp_path: Path, a_registered_java_arm: None,
+    ) -> None:
+        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        repo = tmp_path / "repo"
+        _write(repo, "real.xml")
+        _write(repo, "twin.xml")  # the same bytes: only the link's target differs
+        os.symlink("real.xml", repo / "pom.xml")
+        record_decision(repo, "scip_java", True, environ=state)
+        (repo / "pom.xml").unlink()
+        os.symlink("twin.xml", repo / "pom.xml")
+        decision = read_decision(repo, "scip_java", environ=state)
+        assert decision is not None and decision.build_changed and not decision.granted
+        (repo / "pom.xml").unlink()
+        os.symlink("missing.xml", repo / "pom.xml")
+        decision = read_decision(repo, "scip_java", environ=state)
+        assert decision is not None and decision.build_changed
+
+    @pytest.mark.parametrize("changed", [
+        "app/build.gradle.kts",             # a subproject's build script
+        "buildSrc/src/main/kotlin/Conv.kt",  # buildSrc
+        "core/sub/pom.xml",                  # a module of a multi-module pom
+        "build-logic/convention/src/main/kotlin/Lint.kt",
+        "gradle/libs.versions.toml", "gradle.properties", ".mvn/jvm.config", "mvnw.cmd",
+    ])
+    def test_a_change_to_any_build_file_revokes(
+        self, tmp_path: Path, a_registered_java_arm: None, changed: str,
+    ) -> None:
+        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        repo = tmp_path / "repo"
+        for rel in _TREE + _NOT_BUILD:
+            _write(repo, rel)
+        record_decision(repo, "scip_java", True, environ=state)
+        for rel in _NOT_BUILD:  # the control: none of these revokes
+            _write(repo, rel, "changed\n")
+        decision = read_decision(repo, "scip_java", environ=state)
+        assert decision is not None and decision.granted and not decision.build_changed
+        _write(repo, changed, "changed\n")
+        decision = read_decision(repo, "scip_java", environ=state)
+        assert decision is not None and decision.build_changed and not decision.granted
+
+    @pytest.mark.parametrize("change", ["add", "remove", "rename"])
+    def test_a_build_file_appearing_leaving_or_moving_revokes(
+        self, tmp_path: Path, a_registered_java_arm: None, change: str,
+    ) -> None:
+        """Paths are in the digest, and a tree with no build file has a digest
+        too, so a build script that appears later is a change."""
+        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        if change != "add":
+            _write(repo, "a/build.gradle")
+        record_decision(repo, "scip_java", True, environ=state)
+        if change == "add":
+            _write(repo, "a/build.gradle")
+        elif change == "remove":
+            (repo / "a" / "build.gradle").unlink()
+        else:
+            (repo / "a").rename(repo / "b")
+        decision = read_decision(repo, "scip_java", environ=state)
+        assert decision is not None and decision.build_changed and not decision.granted
+
+    def test_the_digest_does_not_depend_on_the_order_files_were_made(
+        self, tmp_path: Path, a_registered_java_arm: None,
+    ) -> None:
+        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        first, second = tmp_path / "one", tmp_path / "two"
+        for rel in _TREE:
+            _write(first, rel, rel)
+        for rel in reversed(_TREE):
+            _write(second, rel, rel)
+        assert (record_decision(first, "scip_java", True, environ=state).build_digest
+                == record_decision(second, "scip_java", True, environ=state).build_digest)
+
+    def test_rust_still_hashes_its_top_level_pair_only(self, tmp_path: Path) -> None:
+        """Unchanged for Rust: a nested build.rs is not watched."""
+        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        repo = tmp_path / "repo"
+        _write(repo, "build.rs")
+        _write(repo, "crates/a/build.rs")
+        record_decision(repo, "rust_analyzer", True, environ=state)
+        _write(repo, "crates/a/build.rs", "changed\n")
+        decision = read_decision(repo, "rust_analyzer", environ=state)
+        assert decision is not None and decision.granted
+        _write(repo, "build.rs", "changed\n")
+        decision = read_decision(repo, "rust_analyzer", environ=state)
+        assert decision is not None and not decision.granted
 
     def test_a_changed_pom_revokes_and_an_untouched_one_does_not(
         self, tmp_path: Path, a_registered_java_arm: None,
@@ -166,7 +315,7 @@ class TestTheTrustGrant:
         (repo / "build.gradle.kts").write_text("plugins { id(\"x\") }\n")
         assert main(["trust-backend", "--show", "scip_java", str(repo)]) == 0
         out = capsys.readouterr().out
-        assert "REVOKED" in out and "One of pom.xml, build.gradle" in out
+        assert "REVOKED" in out and "A build file (pom.xml, *.gradle" in out
 
 
 class TestTheResolvedBackendSet:
