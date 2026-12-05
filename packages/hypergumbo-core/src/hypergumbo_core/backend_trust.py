@@ -51,7 +51,7 @@ and what executes there is spread over the tree: every Gradle script and
 ``pom.xml`` of a multi-project build, ``buildSrc``, the included builds, the
 version catalogs, ``gradle.properties``, the wrappers and ``.mvn``. A change
 to any of them, anywhere in the tree, revokes; none is advisory
-(:func:`jvm_build_files` walks the tree, ``_SCIP_JAVA_REVOKING_PATTERNS``
+(:func:`jvm_build_files` walks the tree, ``_SCIP_JAVA_REVOKING_BUILD_FILES``
 says why ``pom.xml`` is among them). What stays unwatched there: an
 included build OUTSIDE the repository (``includeBuild("../x")``), one named
 through a variable rather than a string literal, the build tool's own
@@ -101,8 +101,11 @@ _ADVISORY_MANIFESTS = ("Cargo.toml",)
 #: (:func:`jvm_build_files` says how the tree is walked). ``pom.xml`` revokes
 #: although it changes with every dependency bump: it is the file that says
 #: what runs, and with the plugin list inside it there is no quieter file to
-#: watch instead. These are patterns, matched anywhere, not top-level names.
-_SCIP_JAVA_REVOKING_PATTERNS = (
+#: watch instead. Each entry is matched anywhere in the tree, not only at the
+#: top. The tuple is what a person reads on ``--show``: it is never handed to
+#: ``find_files`` (:func:`jvm_build_files` does the matching), and its last
+#: entry is prose.
+_SCIP_JAVA_REVOKING_BUILD_FILES = (
     "pom.xml", "*.gradle", "*.gradle.kts", "gradle.properties", "gradle/*.versions.toml",
     "gradle/wrapper/*", "gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", ".mvn/**",
     "buildSrc/**", "build-logic/**", "includeBuild(...) directories",
@@ -111,7 +114,7 @@ _SCIP_JAVA_REVOKING_PATTERNS = (
 #: Per backend: (revoking files, advisory files). A backend not listed here
 #: has the Rust pair, the store's original and only one before scip-java.
 _MANIFESTS_BY_BACKEND: Dict[str, "tuple[tuple[str, ...], tuple[str, ...]]"] = {
-    "scip_java": (_SCIP_JAVA_REVOKING_PATTERNS, ()),
+    "scip_java": (_SCIP_JAVA_REVOKING_BUILD_FILES, ()),
 }
 
 
