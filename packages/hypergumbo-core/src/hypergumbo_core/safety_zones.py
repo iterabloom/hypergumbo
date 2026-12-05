@@ -901,6 +901,10 @@ def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.Compl
     the build tool's caches (``~/.m2``, ``~/.gradle``). scip-java's own
     output, the index and its semanticdb directory, goes into a
     ``tmp_artifact`` scratch directory.
+
+    The same wrapper runs ``scip-java aggregate`` over that scratch
+    directory when a failed build left per-file shards but no index; it
+    reads the shards and writes the index, and runs no build.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

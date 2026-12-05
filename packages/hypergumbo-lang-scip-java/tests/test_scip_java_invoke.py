@@ -57,6 +57,30 @@ class _Fake:
         return _Completed(self.returncode, self.output)
 
 
+class _Shards:
+    """``index`` fails, leaves two shards and no index; ``aggregate`` writes
+    ``aggregate_writes`` at ``--output`` (nothing when None) or times out."""
+
+    def __init__(self, *, aggregate_writes: Optional[bytes], hangs: bool = False) -> None:
+        self.aggregate_writes, self.hangs = aggregate_writes, hangs
+        self.calls: List[Dict[str, Any]] = []
+
+    def __call__(self, argv: List[str], **kwargs: Any) -> _Completed:
+        self.calls.append({"argv": argv, **kwargs})
+        if argv[1] == "index":
+            root = Path(argv[argv.index("--targetroot") + 1])
+            for name in ("app/A.java.scip", "lib/B.kt.scip"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(b"")
+            (root / "lib" / "notes.txt").write_text("")
+            return _Completed(1, b"TASK FAILED")
+        if self.hangs:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        if self.aggregate_writes is not None:
+            Path(argv[argv.index("--output") + 1]).write_bytes(self.aggregate_writes)
+        return _Completed(0, b"Aggregated 2/2 SCIP shards (100%)")
+
+
 def _repo(tmp_path: Path, *files: str) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -200,6 +224,40 @@ class TestTheLaunch:
                  _Fake(index=None, returncode=1, output=b"[ERROR] BUILD FAILURE"))
         assert info.value.returncode == 1 and info.value.output == b"[ERROR] BUILD FAILURE"
         assert "exited 1" in str(info.value) and "BUILD FAILURE" in str(info.value)
+
+    def test_a_failed_build_without_shards_runs_nothing_more(self, tmp_path: Path) -> None:
+        """The control for the aggregation tests below: no shard, no second call."""
+        fake = _Fake(index=None, returncode=1)
+        with pytest.raises(ScipJavaInvocationFailed):
+            _run(tmp_path, _repo(tmp_path, "build.gradle"), fake)
+        assert len(fake.calls) == 1
+
+    def test_a_failed_build_that_left_shards_is_aggregated(self, tmp_path: Path) -> None:
+        """okhttp: ``:okcurl:scipPrintDependencies`` fails, scip-java writes no
+        index, and the 672 shards of what compiled are in the targetroot."""
+        logged: List[str] = []
+        fake = _Shards(aggregate_writes=b"AGGREGATED")
+        index = _run(tmp_path, _repo(tmp_path, "build.gradle"), fake, log=logged)
+        assert index == b"AGGREGATED"
+        scratch = tmp_path / "scratch"
+        assert [c["argv"][1] for c in fake.calls] == ["index", "aggregate"]
+        assert fake.calls[1]["argv"] == [
+            "/bin/scip-java", "aggregate", "--output", str(scratch / "index.scip"),
+            "--targetroot", str(scratch / "targetroot")]
+        assert fake.calls[1]["cwd"] == str(scratch) and fake.calls[1]["timeout"] == 1800.0
+        assert len(logged) == 1 and "exited 1" in logged[0] and "2 SCIP shards" in logged[0]
+        assert "TASK FAILED" in logged[0]
+
+    def test_an_aggregation_that_writes_nothing_raises_the_build_failure(
+        self, tmp_path: Path,
+    ) -> None:
+        with pytest.raises(ScipJavaInvocationFailed, match="exited 1") as info:
+            _run(tmp_path, _repo(tmp_path, "build.gradle"), _Shards(aggregate_writes=None))
+        assert info.value.output == b"TASK FAILED"
+
+    def test_an_aggregation_that_times_out_raises_the_build_failure(self, tmp_path: Path) -> None:
+        with pytest.raises(ScipJavaInvocationFailed, match="exited 1"):
+            _run(tmp_path, _repo(tmp_path, "build.gradle"), _Shards(aggregate_writes=None, hangs=True))
 
     def test_exit_zero_with_no_index_raises(self, tmp_path: Path) -> None:
         with pytest.raises(ScipJavaNoOutput) as info:
