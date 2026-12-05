@@ -142,9 +142,11 @@ claims:
   - id: runtime-cli-no-subprocess
     text: |
       Runtime CLI subcommands shell out ONLY through two declared zones.
-      By default, only through repo_inspection, where every invocation is
+      By default, through repo_inspection, where every invocation is
       local, read-only, and executes no code originating in the analysed
-      repository:
+      repository, and, on a machine where scip-typescript is installed,
+      through analyser_backend for that one indexer, which is on by
+      default (below):
 
         - git, for cache-key fingerprinting and repo identity
           (rev-parse HEAD, rev-list --max-parents=0 HEAD,
@@ -179,12 +181,18 @@ claims:
           .hypergumbo.toml, so a repository can turn it on for itself.
         - scip-typescript index. Static inference by the TypeScript
           compiler; runs none of the project's code and launches no
-          program. Its --yarn-workspaces and --pnpm-workspaces flags
-          (which run yarn and pnpm in the project) and --infer-tsconfig
-          (which writes into the project) are never passed. Enabled by
-          --backend scip-typescript, by HYPERGUMBO_SCIP_TYPESCRIPT, or by
-          [backends] scip_typescript in the user's config.toml or the
-          analysed repository's own .hypergumbo.toml.
+          program. Its --yarn-workspaces (and --yarn-berry-workspaces)
+          and --pnpm-workspaces flags (which run yarn and pnpm in the
+          project) and --infer-tsconfig (which writes into the project)
+          are never passed. The scip-typescript binary and the node it
+          runs are found only on the PATH entries outside the analysed
+          repository, and run from a scratch directory with that PATH,
+          for the --version probe and the index alike. ON BY DEFAULT
+          when the binary is installed; turned off by --backend
+          tree-sitter, by HYPERGUMBO_SCIP_TYPESCRIPT=0, or by
+          [backends] scip_typescript = false in the user's config.toml
+          or the analysed repository's own .hypergumbo.toml, so a
+          repository can turn it on or off for itself.
         - scip-java index. EXECUTES the analysed project's Maven or
           Gradle build with a compiler plugin attached: its build
           scripts, the plugins its build declares and the build tool its

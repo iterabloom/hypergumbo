@@ -32,7 +32,11 @@ trust grant (``backend_trust.read_decision``): rust-analyzer runs the crate's
 build.
 :func:`resolved_backend_set` combines them into the names of the backends
 that will actually run (opted in AND installed), the run configuration the
-results-cache key is built from.
+results-cache key is built from. The built-in default, the tier below all of
+them, is off for rust_analyzer, scip_python and scip_java and ON for
+scip_typescript (``SCIP_TYPESCRIPT_DEFAULT``, read through
+:func:`scip_typescript_enabled`): with nothing said, every run probes for the
+scip-typescript binary.
 
 THE THREE-VALUED RETURN IS THE POINT. :func:`resolve_optin` returns
 ``True`` / ``False`` / ``None``, where ``None`` means *no tier consulted so far
@@ -265,6 +269,30 @@ def resolve_scip_typescript_optin(
     )
 
 
+#: The scip-typescript backend's built-in default, the tier below all the
+#: others: ON. The TypeScript compiler executes nothing of the analysed
+#: repository, and its probe and launch find no program the repository
+#: supplies (``tool_path``), so with the binary installed a run uses it. The
+#: other backends' default stays off. Read through :func:`scip_typescript_enabled`;
+#: :func:`resolve_scip_typescript_optin` keeps answering ``None`` for "no tier
+#: said", which the CLI's flag transport needs (``--backend rust-analyzer``
+#: says nothing about this backend and must not require its binary).
+SCIP_TYPESCRIPT_DEFAULT = True
+
+
+def scip_typescript_enabled(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> bool:
+    """Whether the scip-typescript backend is on: the chain's answer, else the default."""
+    decision = resolve_scip_typescript_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+    return SCIP_TYPESCRIPT_DEFAULT if decision is None else decision
+
+
 def _resolve_trust_optin(
     backend_name: str,
     env_var: str,
@@ -400,9 +428,9 @@ def resolved_backend_set(
             is_scip_python_available = _probe
         if is_scip_python_available():
             names.append("scip_python")
-    if resolve_scip_typescript_optin(
+    if scip_typescript_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
-    ) is True:
+    ):
         if is_scip_typescript_available is not None:
             ts_available = is_scip_typescript_available()
         else:

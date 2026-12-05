@@ -66,6 +66,22 @@ def _repair_wrapper(repo_root: Path) -> bool:
 
 
 @pytest.fixture(autouse=True)
+def _hg_scip_typescript_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the scip-typescript backend out of this package's tests.
+
+    The tests here are about the tree-sitter analyzers. The scip-typescript
+    backend is on by default whenever its binary is installed, so a test
+    that surveys a TypeScript or JavaScript fixture would otherwise measure
+    the merged map of both arms on a machine that has the binary and the
+    syntax arm alone on one (CI) that does not: 21 tests of seven files
+    asserted the syntax arm's own resolution and failed with the binary
+    present. Turned off by its environment variable, the backend's
+    documented off-switch.
+    """
+    monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+
+
+@pytest.fixture(autouse=True)
 def isolate_hypergumbo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Isolate ``~/.cache/hypergumbo/`` per test to prevent state leakage.
 

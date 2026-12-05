@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The scip-typescript backend's opt-in, install steps, CLI arm and launch wrapper.
+"""The scip-typescript backend's selection, install steps, CLI arm and launch wrapper.
 
 The backend is the third opt-in arm and the second whose indexer executes
 nothing of the analysed repository, so everything here is what the
 scip-python backend has: flag > environment > ``[backends] scip_typescript``
-in the config tiers; ``--backend scip-typescript`` gated on the wrapper
+in the config tiers; and then, unlike the others, a built-in default of ON; ``--backend scip-typescript`` gated on the wrapper
 package and the binary with the install steps printed at exit 2;
 ``--backend tree-sitter`` an explicit OFF; and one declared launch wrapper in
 the ``analyser_backend`` zone.
@@ -23,8 +23,10 @@ from hypergumbo_core.backend_selection import (
     SCIP_PYTHON_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
     resolve_scip_python_optin,
+    SCIP_TYPESCRIPT_DEFAULT,
     resolve_scip_typescript_optin,
     resolved_backend_set,
+    scip_typescript_enabled,
 )
 from hypergumbo_core.cli import BACKEND_CHOICES, build_parser, main
 from hypergumbo_core.install_steps import (
@@ -116,6 +118,33 @@ class TestTheOptin:
         assert resolve_scip_python_optin(environ={**env, ENV: "1"}, repo_root=repo) is None
 
 
+class TestOnByDefault:
+    """No tier has an opinion: on. Every tier can still say off."""
+
+    def test_the_default_is_on_and_every_tier_can_turn_it_off(
+        self, tmp_path: Path, a_registered_typescript_arm: None,
+    ) -> None:
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        assert SCIP_TYPESCRIPT_DEFAULT is True
+        assert scip_typescript_enabled(environ=env, repo_root=repo) is True
+        assert scip_typescript_enabled(environ={**env, ENV: "0"}, repo_root=repo) is False
+        assert scip_typescript_enabled(flag_choice="tree-sitter", environ=env, repo_root=repo) is False
+        _write(repo / ".hypergumbo.toml", "[backends]\nscip_typescript = false\n")
+        assert scip_typescript_enabled(environ=env, repo_root=repo) is False
+        _write(tmp_path / "xdg" / "hypergumbo" / "config.toml",
+               "[backends]\nscip_typescript = false\n")
+        (repo / ".hypergumbo.toml").unlink()
+        assert scip_typescript_enabled(environ=env, repo_root=repo) is False
+        assert scip_typescript_enabled(environ={**env, ENV: "1"}, repo_root=repo) is True
+
+    def test_the_chain_itself_still_says_nothing_when_nothing_is_said(self) -> None:
+        """The CLI's flag transport reads the chain, not the default:
+        ``--backend rust-analyzer`` must not require this backend's binary."""
+        assert resolve_scip_typescript_optin(flag_choice="rust-analyzer", environ={}) is None
+
+
 class TestTheResolvedBackendSet:
     def test_it_names_the_arm_when_it_will_run(self, tmp_path: Path) -> None:
         env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", ENV: "1"}
@@ -132,8 +161,27 @@ class TestTheResolvedBackendSet:
             raise AssertionError("probed a backend nobody enabled")
 
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={}, is_available=never,
+            repo_root=tmp_path, environ={ENV: "0"}, is_available=never,
             is_scip_python_available=never, is_scip_typescript_available=never,
+        ) == ()
+
+    def test_with_nothing_said_this_arm_is_on_when_installed(
+        self, tmp_path: Path, a_registered_typescript_arm: None,
+    ) -> None:
+        """The built-in default: on. The others stay off, and are not probed."""
+        def never() -> bool:
+            raise AssertionError("probed a backend nobody enabled")
+
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        assert resolved_backend_set(
+            repo_root=repo, environ=env, is_available=never,
+            is_scip_python_available=never, is_scip_typescript_available=lambda: True,
+        ) == ("scip_typescript",)
+        assert resolved_backend_set(
+            repo_root=repo, environ=env, is_available=never,
+            is_scip_python_available=never, is_scip_typescript_available=lambda: False,
         ) == ()
 
     def test_the_default_probe_is_the_real_one(

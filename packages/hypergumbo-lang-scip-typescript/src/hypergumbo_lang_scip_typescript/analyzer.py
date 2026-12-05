@@ -8,8 +8,8 @@ analyzer (ADR-0057 §10). Its ``Symbol.name`` is the declaration's own name
 TOKEN of the Definition occurrence, so the merge pass tests
 token-inside-item against the syntax arm's item span. No measured authority
 is declared, and ``executes_analysed_code`` is False: the TypeScript compiler
-infers, it does not run the analysed code, which is why the opt-in may live
-in a config file (ADR-0045 ruling 5).
+infers, it does not run the analysed code, which is why it is on by default
+and its switch may live in a config file (ADR-0045 ruling 5).
 
 WHAT IS INDEXED. Two steps (:mod:`.invoke` says why): the repository's own
 projects, then a project of hypergumbo's own, written in the scratch
@@ -17,10 +17,14 @@ directory, for the files of the syntax arm that no project's index holds.
 The two indexes are one byte string to the translation. A file the indexer
 skips (it skips files over one megabyte) is in neither.
 
-When the gate is False (the default) the analyzer returns a skipped result
-with ``backend_disabled``, so the orchestrator records an honest
-``skipped_passes`` entry. When the binary is missing the skip carries
-``dependency_unavailable``. A project that could not be indexed is reported
+The backend is ON by default (``backend_selection.SCIP_TYPESCRIPT_DEFAULT``)
+and runs when the binary is installed. When the gate is False (turned off,
+or on with no usable binary) the analyzer returns a skipped result with
+``backend_disabled``, so the orchestrator records an honest, quiet
+``skipped_passes`` entry whose reason says which. When the binary passed the
+gate and then could not be run (gone since the probe, or refused because it
+resolves inside the repository) the skip carries ``dependency_unavailable``.
+A project that could not be indexed is reported
 as a warning and recorded on the run, and the rest of the repository is
 still indexed. A completed run that produced nothing is NOT a skip: the pass
 ran, and says so, as ``unreported`` when the tree holds TypeScript or
@@ -54,7 +58,9 @@ from hypergumbo_core.analyze.registry import (
     as_emitted,
     register_analyzer,
 )
+from hypergumbo_core.backend_selection import scip_typescript_enabled
 from hypergumbo_core.install_steps import scip_typescript_install_steps
+from hypergumbo_core.scip_typescript_install import scip_typescript_unavailable_reason
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
     BACKEND_DISABLED,
@@ -82,6 +88,22 @@ from hypergumbo_lang_scip_typescript.translate import (
 
 IndexFn = Callable[..., bytes]
 TranslateFn = Callable[..., "tuple[list[Symbol], list[Edge]]"]
+
+
+_NOT_ENABLED = "scip-typescript backend not enabled"
+
+
+def _off_reason(repo_root: Path) -> str:
+    """Why the default gate said no: turned off, or on and not available.
+
+    On by default, the backend is skipped on every machine without the
+    binary. The skip stays ``backend_disabled`` (quiet: the stderr summary
+    counts it as routine, as an off backend's), but its reason says which.
+    """
+    if not scip_typescript_enabled(repo_root=repo_root):
+        return _NOT_ENABLED
+    why = scip_typescript_unavailable_reason(repo_root=repo_root)
+    return f"scip-typescript backend on but not available: {why or 'the probe did not answer'}"
 
 
 def _emit_user_warning(message: str) -> None:
@@ -126,7 +148,7 @@ def analyze_typescript_with_scip_impl(
     if not decide(repo_root=repo_root):
         return AnalysisResult(
             skipped=True,
-            skip_reason="scip-typescript backend not enabled",
+            skip_reason=_off_reason(repo_root) if gate is None else _NOT_ENABLED,
             skip_reason_code=BACKEND_DISABLED,
         )
     run = AnalysisRun.create(  # nosec B106 — a pass NAME, not a password

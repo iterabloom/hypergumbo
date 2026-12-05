@@ -868,11 +868,13 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
 def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``scip-typescript index`` over the analysed repository.
 
-    SAFETY ZONE: ``analyser_backend``. Reached only when the scip-typescript
-    backend is enabled -- ``--backend scip-typescript``,
-    ``HYPERGUMBO_SCIP_TYPESCRIPT``, or ``[backends] scip_typescript`` in the
-    user's config.toml OR the analysed repo's own ``.hypergumbo.toml``, so a
-    repository can turn this launch on for itself. Static inference: the
+    SAFETY ZONE: ``analyser_backend``. Reached whenever the scip-typescript
+    binary is installed and the backend is not turned off: it is ON BY
+    DEFAULT (``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), and
+    ``--backend tree-sitter``, ``HYPERGUMBO_SCIP_TYPESCRIPT=0`` or
+    ``[backends] scip_typescript = false`` in the user's config.toml OR the
+    analysed repo's own ``.hypergumbo.toml`` turns it off, so a repository
+    can turn this launch on or off for itself. Static inference: the
     TypeScript compiler reads the project's ``tsconfig.json`` files and every
     TypeScript and JavaScript file they or hypergumbo's own scratch project
     name, and runs none of the project's code, which is why a preference
