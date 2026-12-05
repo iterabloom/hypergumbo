@@ -245,11 +245,15 @@ def run_hypergumbo_analysis() -> dict:
     # Neither changes the node ids or the (src, dst, type) edges. The tests
     # stay in: leaving them out would roughly halve the run but change what
     # the doc counts ("test code included"). (history: WI-lutok)
+    # --backend tree-sitter: the totals are the tree-sitter analyzers' on
+    # every machine, whether or not a default-on backend's binary
+    # (scip-typescript) is installed where the doc is regenerated.
     packages_dir = REPO_ROOT / "packages"
     run_command(
         [sys.executable, "-m", "hypergumbo_core", "run", str(packages_dir),
          "--out", str(output_file), "--first-party-only",
-         "-e", "vendor", "--no-sketch-fan-out", "--no-handler-slices"],
+         "-e", "vendor", "--no-sketch-fan-out", "--no-handler-slices",
+         "--backend", "tree-sitter"],
         "hypergumbo run",
     )
 
