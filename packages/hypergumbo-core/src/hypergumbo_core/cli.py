@@ -8838,14 +8838,17 @@ def cmd_jank(args: argparse.Namespace) -> int:
         tag_pattern=args.tags, include_mechanical=args.include_mechanical,
         depth=args.depth, recent=args.recent, exclude=tuple(args.exclude),
     )
+    # The survey is read first, so a bad --input is refused (exit 2, naming
+    # the path) before the history read, and never hidden behind its error.
+    survey = Path(args.input) if args.input else _discover_input_file(repo_root)
+    behavior_map = load_substrate(survey) if survey is not None else None
     try:
         payload = jank_report.build(repo_root, options)
     except (HistoryError, ValueError) as exc:
         print(f"hypergumbo jank: {exc}", file=sys.stderr)
         return 2
-    survey = Path(args.input) if args.input else _discover_input_file(repo_root)
-    if survey is not None:
-        jank_join(payload, load_substrate(survey), survey, repo_root, band_files=args.top)
+    if survey is not None and behavior_map is not None:
+        jank_join(payload, behavior_map, survey, repo_root, band_files=args.top)
     document = add_schema_envelope(
         payload, view=jank_report.VIEW, schema_version=jank_report.JANK_SCHEMA_VERSION)
     if args.out:
