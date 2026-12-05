@@ -247,7 +247,11 @@ def import_time_lines(source: str) -> frozenset[int]:
     headers: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            lines.difference_update(range(node.body[0].lineno, (node.end_lineno or 0) + 1))
+            # A decorated first statement's line is its def or class line:
+            # its decorators above it are body too.
+            first = node.body[0]
+            start = min([first.lineno, *(d.lineno for d in getattr(first, "decorator_list", ()))])
+            lines.difference_update(range(start, (node.end_lineno or 0) + 1))
             headers.add(node.lineno)
         elif isinstance(node, ast.Lambda) and node.body.lineno > node.lineno:
             lines.difference_update(range(node.body.lineno, (node.body.end_lineno or 0) + 1))

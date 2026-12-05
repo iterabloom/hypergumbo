@@ -347,6 +347,14 @@ if X:
         assert {1, 2, 4, 5, 6, 10, 11, 12, 16, 17, 19, 20, 21} <= lines
         assert not lines & {7, 8, 13, 14, 15, 18}, "bodies, a nested def, a lambda's body"
 
+    def test_a_decorator_of_a_bodys_first_statement_is_part_of_the_body(self) -> None:
+        """A decorated statement's line number is its ``def`` or ``class``
+        line; its decorators above it run when the body runs."""
+        source = ("def deco(fn):\n    @wraps(fn)\n    def wrapper():\n        return fn()\n"
+                  "    return wrapper\nclass K:\n    def m(self):\n        @staticmethod\n"
+                  "        @other\n        class X: pass\n")
+        assert sorted(import_time_lines(source)) == [1, 6, 7]
+
     def test_text_that_does_not_parse_has_none(self) -> None:
         assert import_time_lines("def broken(:\n") == frozenset()
         assert import_time_lines("x = 1\x00") == frozenset()
