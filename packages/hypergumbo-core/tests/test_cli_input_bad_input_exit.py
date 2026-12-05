@@ -41,13 +41,14 @@ def _argv(command: str, repo: Path, claims: Path, input_path: Path) -> list[str]
         "io-boundaries": ["io-boundaries", t, "--input", x],
         "verify-claims": ["verify-claims", t, "--claims", str(claims), "--input", x],
         "compact": ["compact", "--input", x],
+        "jank": ["jank", t, "--input", x],
     }[command]
 
 
 _COMMANDS = [
     "sketch", "slice", "search", "routes", "explain", "test-coverage",
     "dead-code-maybe", "repeat-finder", "symbols", "io-boundaries",
-    "verify-claims", "compact",
+    "verify-claims", "compact", "jank",
 ]
 
 
