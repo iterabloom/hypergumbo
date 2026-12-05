@@ -149,8 +149,12 @@ SAMPLE_PROJECT_CALLS_NOT_EMITTED = [
     ("tools/report.ts", 4, "describe", "the callee is a field holding a function: a reference"),
 ]
 
-#: Edge counts by type.
-SAMPLE_PROJECT_EDGE_TYPES = {"calls": 10, "references": 15, "implements": 3}
+#: Edge counts by type. ``Square.area`` implementing ``Shape.area`` is the
+#: one ``overrides`` (two METHOD descriptors); its Relationship also carries
+#: ``is_reference``, a Find-references hint that is no edge of its own.
+#: ``Square`` -> ``Shape`` and the field ``name`` -> ``Shape.name`` stay
+#: ``implements``.
+SAMPLE_PROJECT_EDGE_TYPES = {"calls": 10, "references": 13, "implements": 2, "overrides": 1}
 
 #: The syntax arm's records the index's records pair with, under the two
 #: declared anchors: every one of the 25, none ambiguous. The syntax arm

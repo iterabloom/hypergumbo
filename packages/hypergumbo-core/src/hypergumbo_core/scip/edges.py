@@ -42,8 +42,10 @@ matching how most hypergumbo linkers emit ``dispatches_to`` /
 
 SCIP ``Relationship`` → edge type map:
 
-* ``is_implementation=True`` → ``implements``
-* ``is_reference=True`` → ``references``
+* ``is_implementation=True`` → ``implements``, or ``overrides`` when both
+  endpoints are METHOD descriptors (``name().``)
+* ``is_reference=True`` → ``references``, unless ``is_implementation`` is
+  set on the same Relationship
 * ``is_type_definition=True`` → ``references``
 * ``is_definition=True`` → ``references``
 
@@ -67,7 +69,17 @@ Flags on the same Relationship entry fan out to one Edge per DISTINCT
 edge type, in the order of :data:`_RELATION_EDGE_TYPES`: a relationship
 with both ``is_reference`` and ``is_type_definition`` set yields one
 ``references`` edge (flag ``is_reference``), since a second would repeat
-its id (src, dst, type, line). A Relationship with no flag set produces
+its id (src, dst, type, line). Two flags do not fan out. ``is_reference``
+beside ``is_implementation`` yields nothing of its own: scip.proto defines
+``is_reference`` as "include the target in Find references", a navigation
+hint and not a reference the source makes in code, and scip-typescript sets
+it on every method implementation (``MyService#run(). -> IService#run().``),
+so reading it as a reference put ``implements`` and ``references`` on one
+pair from one relationship. And an implementation whose two endpoints are
+both METHOD descriptors is ``overrides``, the registry's method-level
+relationship: ``implements`` is type-level and belongs to the class is-a
+family (``edge_types.INHERITANCE_EDGE_TYPES``) that ancestry walks follow.
+A Relationship with no flag set produces
 nothing (legal but uninformative per the SCIP spec). Self-relationships (``src == dst``)
 are dropped because downstream rank / slice code treats them as noise.
 A Relationship touching a local symbol (``local <id>``) at either end
@@ -106,7 +118,7 @@ from typing import List, Optional
 
 from ..ir import Edge
 from ._generated import scip_pb2
-from .descriptor import is_local_symbol
+from .descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from .index import definition_count, placed_definitions
 from .resolve import (
     ExternalDstResolver, NodeResolver, defined_at, resolve_dst, resolve_node,
@@ -122,6 +134,19 @@ _RELATION_EDGE_TYPES: "list[tuple[str, str]]" = [
 
 _SCIP_EVIDENCE_TYPE = "scip_relationship"
 _SCIP_EDGE_CONFIDENCE = 0.9  # Explicit SCIP relationship from the upstream indexer
+
+
+def _is_method(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a METHOD (``name().``)."""
+    try:
+        return parse_scip_symbol(symbol).descriptors[-1].kind is DescriptorKind.METHOD
+    except ValueError:  # a malformed symbol names no method
+        return False
+
+
+def _both_methods(src: str, dst: str) -> bool:
+    """An implementation between two METHOD descriptors is an override."""
+    return _is_method(src) and _is_method(dst)
 
 
 def scip_index_to_edges(
@@ -176,7 +201,11 @@ def scip_index_to_edges(
                 for flag_name, edge_type in _RELATION_EDGE_TYPES:
                     if not getattr(rel, flag_name, False) or edge_type in emitted:
                         continue
+                    if flag_name == "is_reference" and rel.is_implementation:
+                        continue  # "list it in Find references", not a reference
                     emitted.add(edge_type)
+                    if flag_name == "is_implementation" and _both_methods(src_raw, dst_raw):
+                        edge_type = "overrides"
                     out.append(Edge.create(
                         src=src_resolved,
                         dst=dst_resolved,
@@ -193,4 +222,5 @@ def scip_index_to_edges(
                         origin_run_id=run_id,
                     ))
     return out
+
 

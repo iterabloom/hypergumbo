@@ -51,6 +51,12 @@ def _sym(name: str) -> str:
     return f"scip-python pypi pkg 0.1.0 mod/{name}()."
 
 
+def _type(name: str) -> str:
+    """A TYPE descriptor (``Name#``): an implementation between two types is
+    ``implements``; between two methods it is ``overrides``."""
+    return f"scip-python pypi pkg 0.1.0 mod/{name}#"
+
+
 def _idx_with_relationship(
     *, src_symbol: str, rel_symbol: str, **flags,
 ) -> scip_pb2.Index:
@@ -87,8 +93,8 @@ def test_symbol_without_relationships_emits_no_edges() -> None:
 
 
 def test_is_implementation_produces_implements_edge() -> None:
-    src = _sym("Impl")
-    dst = _sym("Trait")
+    src = _type("Impl")
+    dst = _type("Trait")
     idx = _idx_with_relationship(src_symbol=src, rel_symbol=dst, is_implementation=True)
     [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
     assert isinstance(e, Edge)
@@ -132,8 +138,8 @@ def test_is_definition_produces_references_edge() -> None:
 
 
 def test_multiple_flags_on_one_relationship_fan_out() -> None:
-    src = _sym("Foo")
-    dst = _sym("Bar")
+    src = _type("Foo")
+    dst = _type("Bar")
     idx = _idx_with_relationship(
         src_symbol=src, rel_symbol=dst,
         is_implementation=True,
@@ -142,6 +148,53 @@ def test_multiple_flags_on_one_relationship_fan_out() -> None:
     result = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
     edge_types = sorted(e.edge_type for e in result)
     assert edge_types == ["implements", "references"]
+
+
+def test_an_implementation_flagged_for_find_references_is_not_also_a_reference() -> None:
+    """scip-typescript sets ``is_reference`` beside ``is_implementation`` on
+    one Relationship (``MyService#run(). -> IService#run().``). In scip.proto
+    ``is_reference`` means "include in Find references", not that the source
+    refers to the target in code: the one relationship is one edge."""
+    idx = _idx_with_relationship(
+        src_symbol=_type("Impl"), rel_symbol=_type("Iface"),
+        is_implementation=True, is_reference=True,
+    )
+    edges = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
+    assert [e.edge_type for e in edges] == ["implements"]
+
+
+def test_a_reference_flag_without_implementation_is_still_a_reference() -> None:
+    """Control: only the implementation's ``is_reference`` is dropped."""
+    idx = _idx_with_relationship(
+        src_symbol=_type("Impl"), rel_symbol=_type("Iface"), is_reference=True,
+    )
+    [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
+    assert e.edge_type == "references"
+    assert e.meta is not None and e.meta["scip_relationship_flag"] == "is_reference"
+
+
+def test_a_method_implementing_a_method_overrides_it() -> None:
+    """Both endpoints METHOD descriptors (``().``): the relationship is the
+    method-level ``overrides``, not the type-level ``implements`` (which sits
+    in the class is-a set)."""
+    sub = "scip-typescript npm pkg 1.0.0 src/`main.ts`/MyService#run()."
+    base = "scip-typescript npm pkg 1.0.0 src/`main.ts`/IService#run()."
+    idx = _idx_with_relationship(
+        src_symbol=sub, rel_symbol=base, is_implementation=True, is_reference=True,
+    )
+    [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
+    assert (e.src, e.dst, e.edge_type) == (sub, base, "overrides")
+    assert e.meta is not None and e.meta["scip_relationship_flag"] == "is_implementation"
+
+
+def test_an_implementation_with_one_method_endpoint_stays_implements() -> None:
+    """Control: a type on either end keeps ``implements``."""
+    method = "scip-typescript npm pkg 1.0.0 src/`main.ts`/MyService#run()."
+    iface = "scip-typescript npm pkg 1.0.0 src/`main.ts`/IService#"
+    for src, dst in ((method, iface), (iface, method), (method, "malformed")):
+        idx = _idx_with_relationship(src_symbol=src, rel_symbol=dst, is_implementation=True)
+        [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
+        assert e.edge_type == "implements"
 
 
 def test_flags_sharing_an_edge_type_emit_it_once() -> None:
@@ -194,8 +247,8 @@ def test_multiple_documents_each_contribute() -> None:
     d1 = scip_pb2.Document(
         language="python", relative_path="a.py",
         symbols=[scip_pb2.SymbolInformation(
-            symbol=_sym("A"),
-            relationships=[scip_pb2.Relationship(symbol=_sym("B"), is_implementation=True)],
+            symbol=_type("A"),
+            relationships=[scip_pb2.Relationship(symbol=_type("B"), is_implementation=True)],
         )],
     )
     d2 = scip_pb2.Document(
@@ -357,7 +410,7 @@ def test_the_external_arm_answers_for_a_destination_and_never_for_a_source() -> 
     """WI-gisun: an edge starts at a node. ``resolve_external_dst`` stands in
     for a related symbol the node resolver did not answer for; a carrier it
     did not answer for starts no edge."""
-    impl, base = _sym("impl"), _sym("base")
+    impl, base = _type("impl"), _type("base")
     idx = _idx_with_relationship(src_symbol=impl, rel_symbol=base, is_implementation=True)
     asked: list[str] = []
 

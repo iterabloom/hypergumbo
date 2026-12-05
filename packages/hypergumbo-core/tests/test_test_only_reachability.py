@@ -370,6 +370,24 @@ class TestMethodsOnATypedMap:
         unreached = typed_references(nodes, overrides)
         assert demotion_reason(sub, ProductionReferences(), unreached) is None
 
+    def test_an_overrides_edge_is_an_override_too(self) -> None:
+        """The SCIP shim types an implementation between two methods
+        ``overrides`` (the registry's method-level relationship), not the
+        type-level ``implements``: the demotion reads either. Control: the
+        same pair with no override edge does not demote."""
+        nodes = [
+            _typed_node("base_run", "Base.run", PROD, "method", 2, 3),
+            _typed_node("sub_run", "Sub.run", PROD, "method", 12, 13),
+            _typed_node("user", "user", USE, "function", 1, 20),
+        ]
+        sub = TestOnlySymbol("sub_run", "Sub.run", "method", PROD)
+        reached = [_edge("user", "base_run")]
+        typed = typed_references(nodes, [_edge("sub_run", "base_run", "overrides")] + reached)
+        assert typed.overrides == {"sub_run": {"base_run"}}
+        assert demotion_reason(sub, ProductionReferences(), typed) == DEMOTION_OVERRIDE
+        assert demotion_reason(
+            sub, ProductionReferences(), typed_references(nodes, reached)) is None
+
     def test_a_method_of_a_class_on_an_external_base_demotes(self) -> None:
         """Textual calls ``action_*`` by binding name, ``on_*`` by event, and
         ``render_line`` by override: the caller is the framework, outside the
