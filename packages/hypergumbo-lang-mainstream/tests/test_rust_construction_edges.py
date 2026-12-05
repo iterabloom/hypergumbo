@@ -24,7 +24,8 @@ _CARGO = '[package]\nname = "fx"\nversion = "0.1.0"\nedition = "2021"\n'
 
 def _edges(root: Path, files: dict[str, str]) -> list[tuple[str, str, str, str, str]]:
     """``(type, src name, dst kind:name, evidence, resolved_by)`` of every
-    ``calls`` / ``instantiates`` edge bound to a symbol of the run."""
+    ``calls`` / ``instantiates`` / ``references`` edge bound to a symbol of
+    the run."""
     (root / "Cargo.toml").write_text(_CARGO)
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -33,7 +34,7 @@ def _edges(root: Path, files: dict[str, str]) -> list[tuple[str, str, str, str, 
     by_id = {s.id: s for s in result.symbols}
     out = []
     for e in result.edges:
-        if e.edge_type not in ("calls", "instantiates") or e.dst not in by_id:
+        if e.edge_type not in ("calls", "instantiates", "references") or e.dst not in by_id:
             continue
         src = by_id[e.src].name if e.src in by_id else "<file>"
         dst = by_id[e.dst]
@@ -62,12 +63,18 @@ def test_self_is_the_impls_type(tmp_path: Path) -> None:
     assert edges == [
         ("instantiates", "Point::origin", "struct:Point", "ast_new", "own_type"),
         ("instantiates", "Shape::unit", "enum:Shape", "ast_new", "own_type"),
+        ("references", "Shape::unit", "field:Shape::Circle", "ast_ref", None),
     ]
 
 
 def test_a_variant_struct_expression_instantiates_the_enum(tmp_path: Path) -> None:
+    """The enum is what is built; the variant is what is named, a reference
+    beside it."""
     edges = _edges(tmp_path, {"src/lib.rs": _TYPES + "pub fn f() { let s = Shape::Circle { r: 1 }; }\n"})
-    assert edges == [("instantiates", "f", "enum:Shape", "ast_new", "qualified")]
+    assert edges == [
+        ("instantiates", "f", "enum:Shape", "ast_new", "qualified"),
+        ("references", "f", "field:Shape::Circle", "ast_ref", None),
+    ]
 
 
 def test_a_turbofish_names_its_type(tmp_path: Path) -> None:
@@ -121,6 +128,7 @@ def test_a_call_whose_callee_is_a_type_instantiates_it(tmp_path: Path) -> None:
         ("instantiates", "Point::new", "struct:Point", "ast_new", "same_module"),
         ("instantiates", "f", "enum:Shape", "ast_call", "qualified"),
         ("instantiates", "f", "struct:Wrapper", "ast_call", "same_module"),
+        ("references", "f", "field:Shape::Square", "ast_ref", None),
     ]
 
 
@@ -139,7 +147,9 @@ def test_a_construction_carries_the_constructor_construct(tmp_path: Path) -> Non
 
 def test_a_call_in_a_macro_body_naming_a_variant_instantiates_the_enum(tmp_path: Path) -> None:
     edges = _edges(tmp_path, {"src/lib.rs": _TYPES + "pub fn f() { let v = vec![Shape::Square(1)]; }\n"})
-    assert [e[:3] for e in edges] == [("instantiates", "f", "enum:Shape")]
+    assert [e[:3] for e in edges] == [
+        ("instantiates", "f", "enum:Shape"), ("references", "f", "field:Shape::Square"),
+    ]
 
 
 def _stubs(root: Path, files: dict[str, str]) -> list[tuple[str, str, str, str, object, object]]:
@@ -194,4 +204,17 @@ def test_a_name_nothing_binds_is_no_stub(tmp_path: Path) -> None:
         "}\n"
     )})
     assert stubs == []
+
+
+def test_a_struct_or_a_bare_variant_name_gets_no_variant_reference(tmp_path: Path) -> None:
+    """The control: a struct builds itself and names no variant, and a
+    variant the enum's own impl reaches through ``Self`` is still a
+    variant."""
+    edges = _edges(tmp_path, {"src/lib.rs": _TYPES + (
+        "impl Shape { pub fn unit() -> Shape { Self::Square(1) } }\n"
+        "pub fn f() { let p = Point { x: 0, y: 0 }; let w = Wrapper(1); }\n"
+    )})
+    assert [e for e in edges if e[0] == "references"] == [
+        ("references", "Shape::unit", "field:Shape::Square", "ast_ref", None),
+    ]
 
