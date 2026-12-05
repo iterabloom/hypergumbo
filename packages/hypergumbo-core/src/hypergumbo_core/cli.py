@@ -241,7 +241,7 @@ from .analyze.base import (
     widen_route_stable_ids,
 )
 from .axis_meta_keys import call_family_edge_types
-from .candidates import of_one_callable
+from .candidates import every_site_tied, of_one_callable
 # The construction pairs every walk reads (INV-rolok, WI-satal).
 # ``initializer_hops`` is also bound as ``_construction_initializer_edges``,
 # the name the dead-code tests import.
@@ -394,6 +394,12 @@ from .ranking import (
     compute_symbol_mention_centrality_batch, compute_raw_in_degree,
 )
 from .paths import is_test_node as _is_test_node
+from .dead_code_structure import (
+    call_family as _call_family,
+    candidate_roots,
+    confidence_order,
+    name_mentions,
+)
 from .compact import (
     CompactConfig,
     format_compact_behavior_map,
@@ -9465,21 +9471,6 @@ def tied_overload_hops(
     return hops
 
 
-#: Languages whose source files call each other's declarations with no
-#: foreign-function layer between them, so an unresolved call written in one
-#: may run a declaration of another (a C file calling a function that a C++
-#: header defines). Every language not listed is a family of its own.
-_CALL_COMPATIBLE_LANGUAGES: Final[dict[str, str]] = {
-    "c": "c-family", "cpp": "c-family", "objc": "c-family", "cuda": "c-family",
-    "javascript": "js-family", "typescript": "js-family",
-    "java": "jvm", "kotlin": "jvm", "scala": "jvm", "groovy": "jvm",
-}
-
-
-def _call_family(language: str | None) -> str:
-    return _CALL_COMPATIBLE_LANGUAGES.get(language or "", language or "")
-
-
 def _bare_type_name(written: str | None) -> str:
     """The short name of a type as a call site or a member name writes it:
     no pointer or reference mark, no type arguments, no qualifier."""
@@ -9531,7 +9522,7 @@ def unresolved_call_hops(
 
     A call admits a function or method when all of these hold:
 
-    * the same language family (``_CALL_COMPATIBLE_LANGUAGES``) and the same
+    * the same language family (``dead_code_structure.call_family``) and the same
       short name;
     * an argument count the declaration can take, where the call states one
       and the declaration states its parameters;
@@ -9542,6 +9533,11 @@ def unresolved_call_hops(
       ancestor's. A type the tree does not declare admits nothing: the call
       runs code outside the tree.
 
+    A call left tied among the overloads of ONE callable at every site it
+    stands for (``candidates.every_site_tied``) admits nothing here: the
+    first walk already reaches each of them (``tied_overload_hops``), and the
+    tie says the call runs one of them, not a namesake elsewhere.
+
     These pairs are for a walk that asks what MAY be reached. They are not
     evidence that any one of them is called, they join no emitted edge, and
     a common name (``get``, ``close``) admits every holder of it.
@@ -9550,6 +9546,7 @@ def unresolved_call_hops(
     from .symbol_kinds import type_like_kind_names
 
     by_id = {node["id"]: node for node in nodes}
+    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
     type_kinds = type_like_kind_names()
     callables: dict[tuple[str, str], list[dict[str, Any]]] = {}
     declared_types: set[tuple[str, str]] = set()
@@ -9568,6 +9565,8 @@ def unresolved_call_hops(
         if edge.get("is_resolved") is not False or edge.get("type") not in call_family_types:
             continue
         meta = edge.get("meta") or {}
+        if every_site_tied(meta, qualified.get):
+            continue
         caller = by_id.get(edge.get("src", "")) or {}
         family = _call_family(meta.get("evidence_lang") or caller.get("language"))
         callee = (
@@ -9941,7 +9940,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     callable it holds as a value (``value_reference_hops``), and from a
     caller onto every overload of one callable a call was left tied among
     (``tied_overload_hops``); unvisited
-    production callables are flagged, ranked by cross-language-hit/shape/FFI signal then LOC. Under the
+    production callables are flagged, most confident first (roots before what
+    hangs off them, fewest name mentions first; ``dead_code_structure``,
+    WI-jatob), each naming the roots it hangs off. Under the
     default ``production`` view the summary discloses two cohorts the headline
     folds away: ``entrypoint_only_dead`` (the strict entrypoint-only view) and
     ``test_only_reachable`` (functions reachable only once tests are seeded —
@@ -9971,6 +9972,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     present), counted in ``summary.withheld_unresolved_call``. The first
     walk's figures (``reachable_functions``, the disclosure buckets, each
     candidate's ``reachability``) do not move.
+
+    What only withheld code reaches (a cross-language demotion, an override
+    of a reached method, a group with no call evidence) is withheld with it,
+    listed in ``withheld_reached_from_withheld`` with the rules it hangs from
+    (WI-jatob).
     """
     repo_root = Path(args.path).resolve()
 
@@ -10360,6 +10366,24 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 if n["id"] not in cross_lang_demoted_ids
             ]
 
+    # WI-jatob (owner 2026-12-04): what only withheld code reaches goes with
+    # it. A candidate the walk from the withheld callables reaches (a
+    # cross-language demotion, an override of a reached method, a group with
+    # no call evidence) has no way in but through them: their reasoning
+    # covers it, as the second walk's does for code below an unresolved
+    # call. Listed apart with the reasons it hangs from, never dropped.
+    withheld_by_reason = {
+        "cross_language": cross_lang_demoted_ids,
+        "dispatch_inherited": dispatch_inherited_ids,
+        "no_call_evidence": {n["id"] for n in withheld_no_evidence},
+    }
+    through: dict[str, list[str]] = {}
+    for reason, withheld_ids in sorted(withheld_by_reason.items()):
+        for reached_id in _bfs_reachable(withheld_ids, call_graph):
+            through.setdefault(reached_id, []).append(reason)
+    withheld_from_withheld = [n for n in dead_candidates if n["id"] in through]
+    dead_candidates = [n for n in dead_candidates if n["id"] not in through]
+
     # Path/name shape boost: candidates in cross-language directories
     # (api/, rpc/, proto/, ffi/, native/, bindings/, bridge/) or with
     # cross-language naming conventions (handler, _request, _response,
@@ -10380,7 +10404,6 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # their cross-language string-hits count is low.
     _FFI_RANK_BOOST = 10
 
-    # Sort by (cross-lang hits + shape boost + FFI boost) desc, then LOC desc
     # WI-foliz, after every demoter above so that none of their buckets
     # moves: of what is still a candidate, the callables the second walk
     # reaches are listed apart. Reached once an unresolved call is read as a
@@ -10389,16 +10412,29 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     withheld_unresolved_call = [n for n in dead_candidates if n["id"] in may_reach]
     dead_candidates = [n for n in dead_candidates if n["id"] not in may_reach]
 
+    # WI-jatob (owner 2026-12-04): the list stays whole and is shown most
+    # confident first (dead_code_structure). Ties fall to the signals of a
+    # missed cross-language edge, fewest first, then the larger function.
+    hangs_off = candidate_roots(call_graph, {n["id"] for n in dead_candidates})
+    mentions = name_mentions(dead_candidates, nodes, repo_root)
     dead_candidates.sort(
         key=lambda n: (
-            -(
-                cross_lang_hits.get(n["id"], 0)
-                + shape_boosts.get(n["id"], 0)
-                + (_FFI_RANK_BOOST if ffi_flags.get(n["id"]) else 0)
-            ),
+            cross_lang_hits.get(n["id"], 0)
+            + shape_boosts.get(n["id"], 0)
+            + (_FFI_RANK_BOOST if ffi_flags.get(n["id"]) else 0),
+            config_name_hits.get(n["id"], 0),
             -(n.get("line_span") or 1),
+            n["id"],
         ),
     )
+    by_candidate_id = {n["id"]: n for n in dead_candidates}
+    dead_candidates = [
+        by_candidate_id[r["id"]] for r in confidence_order([
+            {"id": n["id"], "hangs_off": hangs_off[n["id"]],
+             "name_mentions": mentions[n["id"]]}
+            for n in dead_candidates
+        ])
+    ]
 
     def _reachability_of(symbol_id: str) -> str | None:
         """Which cohort a dead candidate is in — the per-item label (WI-jozah).
@@ -10506,6 +10542,13 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # facts admit does reach them. Not in dead_candidates or
                 # dead_percent.
                 "withheld_unresolved_call": len(withheld_unresolved_call),
+                # WI-jatob: candidates no other candidate alone calls, and
+                # unreached callables withheld because only withheld code
+                # reaches them (not in dead_candidates or dead_percent).
+                "candidate_roots": sum(
+                    1 for n in dead_candidates if not hangs_off[n["id"]]
+                ),
+                "withheld_reached_from_withheld": len(withheld_from_withheld),
             },
             "dead_candidates": [
                 {
@@ -10525,6 +10568,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     # The cohort the summary counts, attached to the record
                     # so it can be selected on (WI-jozah).
                     "reachability": _reachability_of(n["id"]),
+                    # WI-jatob: the roots it hangs off ([] for a root), and
+                    # how often its name is written elsewhere (never demotes;
+                    # null where the count was not taken).
+                    "hangs_off": hangs_off[n["id"]],
+                    "name_mentions": mentions[n["id"]],
                 }
                 for n in dead_candidates
             ],
@@ -10577,6 +10625,22 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_unresolved_call
             ],
+            # WI-jatob. ALWAYS PRESENT, empty when no candidate is reached
+            # only through withheld code; ``through`` names the withholding
+            # rules whose callables reach it.
+            "withheld_reached_from_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                    "through": through[n["id"]],
+                }
+                for n in withheld_from_withheld
+            ],
         }
         print(json.dumps(
             add_schema_envelope(
@@ -10618,15 +10682,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             "  withheld, reached only through an unresolved call: "
             f"{len(withheld_unresolved_call)}"
         )
+        print(
+            "  withheld, reached only from withheld code: "
+            f"{len(withheld_from_withheld)}"
+        )
         print()
 
         if dead_candidates:
-            print("Potentially dead functions (by LOC, largest first):")
+            print(
+                "Potentially dead functions, most confident first; under each, "
+                "what only it reaches:"
+            )
             print(f"{'─' * 70}")
-            for n in dead_candidates[:50]:
-                name = n.get("name", "?")
-                path = n.get("path", "?")
-                loc = n.get("line_span") or "?"
+
+            def _line(n: dict[str, Any], indent: str, width: int) -> str:
+                count = mentions[n["id"]]
                 # The cohort on the line itself (WI-jozah). A disclosure that
                 # exists only under --json is half shipped, and "test-only" is
                 # the annotation with an action attached — it says the function
@@ -10635,10 +10705,29 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     "  [test-only]"
                     if _reachability_of(n["id"]) == "test_only" else ""
                 )
-                print(f"  {name:<30} {path:<30} {loc:>5} LOC{cohort}")
+                return (
+                    f"{indent}{n.get('name', '?'):<{width}} {n.get('path', '?'):<30} "
+                    f"{n.get('line_span') or '?':>5} LOC  "
+                    f"named elsewhere {'?' if count is None else count}{cohort}"
+                )
 
-            if len(dead_candidates) > 50:  # pragma: no cover
-                print(f"  ... and {len(dead_candidates) - 50} more")
+            roots = [n for n in dead_candidates if not hangs_off[n["id"]]]
+            root_position = {n["id"]: i for i, n in enumerate(roots)}
+            below: dict[str, list[dict[str, Any]]] = {}
+            for n in dead_candidates:
+                if hangs_off[n["id"]]:
+                    first = min(hangs_off[n["id"]], key=root_position.__getitem__)
+                    below.setdefault(first, []).append(n)
+            for root in roots[:50]:
+                print(_line(root, "  ", 30))
+                members = below.get(root["id"], [])
+                for n in members[:5]:
+                    print(_line(n, "      ", 26))
+                if len(members) > 5:  # pragma: no cover
+                    print(f"      ... and {len(members) - 5} more")
+
+            if len(roots) > 50:  # pragma: no cover
+                print(f"  ... and {len(roots) - 50} more roots")
         else:
             print("No potentially dead functions found.")
 
