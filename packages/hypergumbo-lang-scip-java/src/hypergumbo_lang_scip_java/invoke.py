@@ -231,6 +231,12 @@ def run_scip_java_index(
     ``scratch`` is a caller-owned directory that receives the index and the
     semanticdb files. The timeout defaults to 30 minutes: a cold build
     downloads its dependencies first.
+
+    scip-java writes no index when the build exits non-zero, even when most
+    modules compiled (okhttp: one Gradle task fails, 672 per-file shards are
+    left). Then, when the targetroot holds any ``.scip`` shard, ``scip-java
+    aggregate`` (which runs no build) joins them into the index, and the run
+    says so; when it writes nothing, the build's failure is raised.
     """
     import os
 
@@ -243,9 +249,10 @@ def run_scip_java_index(
     env_in = os.environ if environ is None else environ
     tool = build_tool_of(repo_root, log=log)
     output = scratch / "index.scip"
+    targetroot = scratch / "targetroot"
     argv = [
         resolved, "index", "--build-tool", tool,
-        "--output", str(output), "--targetroot", str(scratch / "targetroot"),
+        "--output", str(output), "--targetroot", str(targetroot),
         "--", *build_arguments(tool, scratch, env_in),
     ]
     # The default launcher is the declared ``analyser_backend`` zone wrapper,
@@ -262,6 +269,24 @@ def run_scip_java_index(
             f"scip-java index timed out after {timeout_sec:.0f}s on {repo_root}", captured,
         ) from exc
     captured = completed.stdout or b""
+    if not output.is_file() and completed.returncode != 0:
+        shards = sum(1 for _ in targetroot.rglob("*.scip")) if targetroot.is_dir() else 0
+        if shards:
+            log(
+                f"scip-java index ({tool}) exited {completed.returncode} on {repo_root} and wrote "
+                f"no index; aggregating the {shards} SCIP shards the modules that compiled left. "
+                f"The build's last lines:\n{_tail(captured)}",
+            )
+            try:
+                run(  # nosec B603 — argv is built here from a resolved binary
+                    [resolved, "aggregate", "--output", str(output), "--targetroot", str(targetroot)],
+                    cwd=str(scratch), env=build_environment(env_in), stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, timeout=timeout_sec, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                pass
+            if output.is_file():
+                return output.read_bytes()
     if not output.is_file():
         if completed.returncode != 0:
             raise ScipJavaInvocationFailed(

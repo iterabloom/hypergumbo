@@ -429,7 +429,9 @@ modules:
       zone: analyser_backend
       target: scip-java index --output <tmp>/index.scip --targetroot <tmp>/targetroot -- <build
         goals> (RUNS the project's Maven or Gradle build, which executes its build scripts and
-        declared plugins and downloads what the build declares)
+        declared plugins and downloads what the build declares); after a build that fails and
+        leaves per-file shards but no index, scip-java aggregate --output <tmp>/index.scip
+        --targetroot <tmp>/targetroot (runs no build)
       commands:
       - <analysis> with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a trust-backend scip-java
         grant for the repository
