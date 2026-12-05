@@ -1,0 +1,50 @@
+- op: create  # 3887
+  at: '2026-12-05T05:01:56Z'  # 3887
+  by: agent  # 3887
+  actor: jgstern_agent  # 3887
+  clock: 1  # 3887
+  nonce: '3887'  # 3887
+  data:  # 3887
+    kind: work_item  # 3887
+    title: "hypergumbo-social: owner decides whether to contact the Tor Project about the design before a public launch"  # 3887
+    status: needs_human_review  # 3887
+    priority: 4  # 3887
+    parent:  # 3887
+    tags:  # 3887
+    - hypergumbo_social  # 3887
+    - someday  # 3887
+    - network  # 3887
+    - plan  # 3887
+    isbefore: []  # 3887
+    duplicate_of: []  # 3887
+    not_duplicate_of: []  # 3887
+    pr_ref:  # 3887
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 6, §12 decision 6).\n\nThe design is meant to stay light on Tor (no per-user onion services, no reads over Tor, batched sync, per-identity caps). Tor Project has dealt with apps that grew large on the network and generally prefers to see designs early. Recommended, not required, so this item does not gate the launch.\n\nCLOSE WHEN: the owner rules yes (and the contact happens, outcome noted here) or no."  # 3887
+    fields: {}  # 3887
+- op: update  # 69a0
+  at: '2026-12-05T05:24:28Z'  # 69a0
+  by: agent  # 69a0
+  actor: jgstern_agent  # 69a0
+  clock: 2  # 69a0
+  nonce: 69a0  # 69a0
+  set: {}  # 69a0
+  remove:  # 69a0
+    tags: [someday]  # 69a0
+- op: discuss  # b744
+  at: '2026-12-05T06:25:51Z'  # b744
+  by: agent  # b744
+  actor: jgstern_agent  # b744
+  clock: 3  # b744
+  nonce: b744  # b744
+  message: "Owner ruling (2026-12-05, planning conversation): YES, after the chutney step. Once the Tor transport works in chutney (the design is concrete and nothing is public), an agent drafts a short design summary (topology: relays anyone runs; Tor carries writes only; whole-mirror reads over HTTPS; no per-user onion services; batched sync; per-key caps; the load estimate and its assumptions; specific questions about relay/HSDir-side costs) and the OWNER sends it to the Tor Project (e.g. the tor-dev mailing list). Sequenced after the Tor-transport item and before go-live. CLOSE WHEN: the summary has been sent (not when a reply arrives, so a slow reply cannot block the launch); any feedback that later arrives is filed as its own items."  # b744
+- op: update  # e8f0
+  at: '2026-12-05T06:25:52Z'  # e8f0
+  by: agent  # e8f0
+  actor: jgstern_agent  # e8f0
+  clock: 4  # e8f0
+  nonce: e8f0  # e8f0
+  set:  # e8f0
+    status: todo_soft  # e8f0
+    priority: 3  # e8f0
+  add:  # e8f0
+    isbefore: [WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot]  # e8f0

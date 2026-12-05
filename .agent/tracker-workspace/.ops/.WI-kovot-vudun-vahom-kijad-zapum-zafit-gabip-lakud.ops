@@ -1,0 +1,20 @@
+- op: create  # 9b74
+  at: '2026-12-05T04:29:43Z'  # 9b74
+  by: agent  # 9b74
+  actor: jgstern_agent  # 9b74
+  clock: 1  # 9b74
+  nonce: 9b74  # 9b74
+  data:  # 9b74
+    kind: work_item  # 9b74
+    title: "kotlin analyzer: declarations in large test files get no record or lose their class, seen on okhttp (623 methods; URLConnectionTest.authenticateWithPost)"  # 9b74
+    status: todo_hard  # 9b74
+    priority: 2  # 9b74
+    parent:  # 9b74
+    tags:  # 9b74
+    - analysis_quality  # 9b74
+    isbefore: []  # 9b74
+    duplicate_of: []  # 9b74
+    not_duplicate_of: []  # 9b74
+    pr_ref:  # 9b74
+    description: "REPRO (WI-sopab worker, 2026-12-05): survey okhttp without any backend. URLConnectionTest.authenticateWithPost (URLConnectionTest.kt:2118) has no record; proxyWithConnectionReuse is a top-level `function` instead of a method.\n\nMECHANISM: not investigated (suspected tree-sitter-kotlin error recovery in large files).\n\nEXTENT: 623 methods the scip-java index declares at lines with no syntax record: 191 in URLConnectionTest.kt, 134 in CacheTest.kt. Other repositories not checked.\n\nCLOSE WHEN: the Kotlin analyzer records those declarations (with their class owner) on okhttp, counted against the index."  # 9b74
+    fields: {}  # 9b74

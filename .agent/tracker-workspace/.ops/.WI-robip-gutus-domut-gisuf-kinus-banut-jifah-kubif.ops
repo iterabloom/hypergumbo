@@ -1,0 +1,20 @@
+- op: create  # 82d1
+  at: '2026-12-05T04:24:54Z'  # 82d1
+  by: agent  # 82d1
+  actor: jgstern_agent  # 82d1
+  clock: 1  # 82d1
+  nonce: 82d1  # 82d1
+  data:  # 82d1
+    kind: work_item  # 82d1
+    title: "git launches outside discovery: sketch runs git without GIT_NO_LAZY_FETCH, so a shipped partial-clone .git runs its configured upload-pack, seen on sketch (repo-planted uploadpack ran 12 times)"  # 82d1
+    status: todo_hard  # 82d1
+    priority: 1  # 82d1
+    parent:  # 82d1
+    tags:  # 82d1
+    - security  # 82d1
+    isbefore: []  # 82d1
+    duplicate_of: []  # 82d1
+    not_duplicate_of: []  # 82d1
+    pr_ref:  # 82d1
+    description: "REPRO (verification workflow, 2026-12-05; artifacts ~/hg_wt_scratch/scipts_exec/refute_*/): an analysed tree that ships its own .git (copied or unpacked, not freshly cloned) configured as a partial clone (extensions.partialClone, remote.origin.promisor=true, remote.origin.uploadpack=<repo script>) with the HEAD commit object missing. `hypergumbo sketch .` (with --backend tree-sitter too) runs the repo script: 12 times per sketch.\n\nMECHANISM: sketch_embeddings._get_repo_fingerprint (sketch_embeddings.py:1301; git at :1325, :1332 through _run_git_command :1273) runs `git rev-list` without GIT_NO_LAZY_FETCH=1 and without stripping GIT_* variables, unlike discovery.py:1520-1549, so git lazy-fetches and runs the configured upload-pack.\n\nEXTENT: sketch_embeddings reproduced. Not audited: in_repo_catalogues._git (in_repo_catalogues.py:116-131, ls-files/status read the index so core.fsmonitor could fire), repo_fingerprint._run_git (repo_fingerprint.py:142-163), and git calls in verify-claims, slice, search.\n\nCLOSE WHEN: every git process hypergumbo starts goes through one helper with discovery's environment (GIT_NO_LAZY_FETCH=1, GIT_* stripped) and options that keep fsmonitor/hooks off (e.g. -c core.fsmonitor=false), and a trap .git test (promisor uploadpack, fsmonitor, hooks) shows no marker for survey, sketch and the other subcommands that run git."  # 82d1
+    fields: {}  # 82d1

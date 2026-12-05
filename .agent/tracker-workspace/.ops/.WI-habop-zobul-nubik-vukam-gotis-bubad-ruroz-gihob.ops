@@ -1,0 +1,55 @@
+- op: create  # e816
+  at: '2026-12-05T05:08:49Z'  # e816
+  by: agent  # e816
+  actor: jgstern_agent  # e816
+  clock: 1  # e816
+  nonce: e816  # e816
+  data:  # e816
+    kind: work_item  # e816
+    title: "hypergumbo-social: owner go/no-go and priority for the anonymous overlay-sharing MVP (Tor for writes, clearnet mirror for reads)"  # e816
+    status: needs_human_review  # e816
+    priority: 2  # e816
+    parent:  # e816
+    tags:  # e816
+    - hypergumbo_social  # e816
+    - someday  # e816
+    - plan  # e816
+    isbefore:  # e816
+    - WI-kovif-vuton-limun-dorih-zirim-homin-sokul-zobos  # e816
+    duplicate_of: []  # e816
+    not_duplicate_of: []  # e816
+    pr_ref:  # e816
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§1-§4, §12 decision 1).\n\nDECISION NEEDED: whether to build the MVP at all, and at what priority relative to current BROAD/DEEP analysis work. Nothing is built; every build item tagged hypergumbo_social is sequenced after this one, so none appears in `tracker ready` until this resolves.\n\nMVP in one paragraph: `hypergumbo social init` makes an ed25519 identity; `publish` signs one catalogue overlay into a content-addressed envelope and uploads it over Tor to one mailbox; the mailbox checks signature + caps and appends to a git repo in batches; that repo is mirrored on a clearnet git host; `follow <pubkey>` + `pull` fetch the whole mirror, verify, and install followed authors' overlays as provenance: community files in the user's catalogue home.\n\nCLOSE WHEN: the owner rules go (set this done; set the build items' priority to the chosen level and drop the someday tag) or no-go (set this and every hypergumbo_social item wont_do with the reason)."  # e816
+    fields: {}  # e816
+- op: discuss  # 37ae
+  at: '2026-12-05T05:22:19Z'  # 37ae
+  by: human  # 37ae
+  actor: jgstern  # 37ae
+  clock: 2  # 37ae
+  nonce: 37ae  # 37ae
+  message: "go, P3"  # 37ae
+- op: discuss  # bfef
+  at: '2026-12-05T05:23:51Z'  # bfef
+  by: agent  # bfef
+  actor: jgstern_agent  # bfef
+  clock: 3  # bfef
+  nonce: bfef  # bfef
+  message: "Owner ruling applied (go, P3). Done: this item closed; the 12 MVP build items (scaffold, init, envelope, publish --to-dir, follow, pull --from-dir, pull --from-git, mailbox, Tor transport, packaging hygiene, usefulness bakeoff, go-live) set to P3 with the someday tag removed -- the usefulness bakeoff moves from the P2 it was filed at to the ruled P3. The 7 remaining decision items keep their priorities and lose someday. The 11 post-MVP items stay P4/someday. With this item resolved, the scaffold (WI-kovif-vuton-limun-dorih-zirim-homin-sokul-zobos) is the first item that becomes ready; everything else stays sequenced behind it and behind the open decision items. Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md section 14."  # bfef
+- op: update  # 4d81
+  at: '2026-12-05T05:23:52Z'  # 4d81
+  by: agent  # 4d81
+  actor: jgstern_agent  # 4d81
+  clock: 4  # 4d81
+  nonce: 4d81  # 4d81
+  set:  # 4d81
+    status: done  # 4d81
+    priority: 3  # 4d81
+  remove:  # 4d81
+    tags: [someday]  # 4d81
+- op: discuss  # 91af
+  at: '2026-12-05T05:35:13Z'  # 91af
+  by: agent  # 91af
+  actor: jgstern_agent  # 91af
+  clock: 5  # 91af
+  nonce: 91af  # 91af
+  message: "TOPOLOGY RULING (owner, 2026-12-05, in the planning conversation): the network is fully decentralized on the 'relays anyone runs' model (as in Nostr). There is no official server. The MVP ships a relay program (accepts signed envelopes as a Tor onion service, keeps a git mirror readers clone over HTTPS) that anyone can run; clients publish to every relay in their relay list and pull from any of them, merging by content hash. This replaces the earlier one-mailbox/one-mirror MVP, which a single operator could take down or censor. Pure peer-to-peer (every node its own onion service) was considered and not chosen: heavier on Tor (onion-to-onion reads) and feeds go dark when their holders are offline. Tracker changes: relay item retitled; publish/pull go to/from every relay in the user's list; new `social relays` item; go-live needs two independently run relays; post-MVP 'several mailboxes' narrowed to relay-to-relay replication; hosting decision reframed as 'run a reference relay?'."  # 91af

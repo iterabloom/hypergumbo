@@ -1,0 +1,20 @@
+- op: create  # f40f
+  at: '2026-12-05T04:24:46Z'  # f40f
+  by: agent  # f40f
+  actor: jgstern_agent  # f40f
+  clock: 1  # f40f
+  nonce: f40f  # f40f
+  data:  # f40f
+    kind: work_item  # f40f
+    title: "availability probes: a tool's --version probe runs with hypergumbo's cwd, so a toolchain proxy reading the analysed repository's config executes repository code, seen with rustup (rust-toolchain.toml path) on every survey"  # f40f
+    status: todo_hard  # f40f
+    priority: 1  # f40f
+    parent:  # f40f
+    tags:  # f40f
+    - security  # f40f
+    isbefore: []  # f40f
+    duplicate_of: []  # f40f
+    not_duplicate_of: []  # f40f
+    pr_ref:  # f40f
+    description: "REPRO (verification workflow, 2026-12-05; artifacts ~/hg_wt_scratch/scipts_exec/refute_*/, figag worktree code, same on dev): rust-analyzer is the rustup proxy (~/.cargo/bin, rustup 1.29.0). The analysed repository holds rust-toolchain.toml with `[toolchain] path = \"/proc/self/cwd/evil\"` and an executable evil/bin/rust-analyzer that writes a marker. `hypergumbo survey .` run from the repository root (any --backend, including the default) execs <repo>/evil/bin/rust-analyzer: marker written, execve seen under strace.\n\nMECHANISM: partial_install_warnings.py:637 calls is_rust_analyzer_available() on every survey; it runs `rust-analyzer --version` through repo_inspect_probe (safety_zones.py:807-822) with hypergumbo's own cwd and environment, so a toolchain proxy that reads per-directory config (rustup's rust-toolchain.toml) resolves into the repository. The repo_inspect_probe docstring (safety_zones.py:811-819) and, per it, SECURITY.md say a default run executes no repository code; under these conditions that is false.\n\nEXTENT: the rust-analyzer probe reproduced. The same shape (a `--version` probe with inherited cwd) exists for scip-typescript (being fixed with its default-on change). Other `--version`/availability probes, other version managers (asdf, mise, volta, nvm, fnm) and other toolchain proxies not swept.\n\nCLOSE WHEN: every availability probe hypergumbo runs on a default survey runs with a neutral cwd (outside the analysed repository) and refuses a resolved binary under the repository or a non-absolute PATH result, and a trap-repository test (rust-toolchain.toml path, relative PATH entry) shows no marker; the docstring and SECURITY.md claim match."  # f40f
+    fields: {}  # f40f

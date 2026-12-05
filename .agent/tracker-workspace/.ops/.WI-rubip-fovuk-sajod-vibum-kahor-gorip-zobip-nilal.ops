@@ -1,0 +1,48 @@
+- op: create  # 850a
+  at: '2026-12-05T05:04:03Z'  # 850a
+  by: agent  # 850a
+  actor: jgstern_agent  # 850a
+  clock: 1  # 850a
+  nonce: 850a  # 850a
+  data:  # 850a
+    kind: work_item  # 850a
+    title: "hypergumbo-social: read PyPI's acceptable-use policy (policies.python.org, not allowlisted) and confirm the plan's packaging assumptions"  # 850a
+    status: needs_human_review  # 850a
+    priority: 3  # 850a
+    parent:  # 850a
+    tags:  # 850a
+    - hypergumbo_social  # 850a
+    - someday  # 850a
+    - packaging  # 850a
+    - governance  # 850a
+    isbefore:  # 850a
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # 850a
+    duplicate_of: []  # 850a
+    not_duplicate_of: []  # 850a
+    pr_ref:  # 850a
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§7).\n\npypi.org/policy/acceptable-use-policy/ redirects to policies.python.org, which is not in ALLOWED_WEBSITES.md, so the plan's PyPI section rests on precedent (stem, txtorcon, onionshare-cli are on PyPI), not the policy text. Needs owner approval to allowlist policies.python.org (governance file). Then check: (1) nothing forbids a client that contacts third-party services over Tor at the user's command; (2) the file-hosting prohibition does not reach a client that downloads from a non-PyPI mirror; (3) what the malware report / quarantine process says, so the README disclosure answers it.\n\nCLOSE WHEN: the policy text has been read and each of (1)-(3) is answered with a quote in a discussion entry here; any assumption it breaks is filed as its own item."  # 850a
+    fields: {}  # 850a
+- op: update  # 951f
+  at: '2026-12-05T05:24:26Z'  # 951f
+  by: agent  # 951f
+  actor: jgstern_agent  # 951f
+  clock: 2  # 951f
+  nonce: 951f  # 951f
+  set: {}  # 951f
+  remove:  # 951f
+    tags: [someday]  # 951f
+- op: discuss  # 063a
+  at: '2026-12-05T06:23:34Z'  # 063a
+  by: agent  # 063a
+  actor: jgstern_agent  # 063a
+  clock: 3  # 063a
+  nonce: 063a  # 063a
+  message: "Owner APPROVAL (2026-12-05, planning conversation): add `policies.python.org` to ALLOWED_WEBSITES.md. Rationale line for the file: PyPI's acceptable-use policy and terms (pypi.org/policy/* redirects there); read-only.\n\nNext steps, in order:\n1. On a fresh branch (in a worktree -- other agent sessions share ~/hypergumbo), add the one domain line with a short rationale comment, and open the PR with auto-pr --detach. It is a governance file: the owner merges it; do NOT self-merge.\n2. After merge: read https://policies.python.org/pypi.org/Acceptable-Use-Policy/ (and the Terms of Use if it links there), and answer here, each with a short quote: (1) does anything forbid a client that contacts third-party services over Tor at the user's command; (2) does the file-hosting prohibition reach a client that downloads from non-PyPI mirrors; (3) what is the malware-report / quarantine process, so the package README can answer it up front.\n3. File any broken assumption as its own item."  # 063a
+- op: update  # 7c97
+  at: '2026-12-05T06:23:35Z'  # 7c97
+  by: agent  # 7c97
+  actor: jgstern_agent  # 7c97
+  clock: 4  # 7c97
+  nonce: 7c97  # 7c97
+  set:  # 7c97
+    status: todo_soft  # 7c97

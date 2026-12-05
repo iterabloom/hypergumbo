@@ -43,3 +43,18 @@
   clock: 4  # fb33
   nonce: fb33  # fb33
   message: "QUEUED (owner 2026-12-03, in session: 'please add ... to the queue'). Place, chosen by the agent and reported to the owner: step 9 of 9 (last): independent of the call-resolution work; can move up if the owner wants the Rails database result sooner. The queue as a whole: LIVE.md section 4 of the lab notebook."  # fb33
+- op: update  # 2fa5
+  at: '2026-12-05T08:41:17Z'  # 2fa5
+  by: agent  # 2fa5
+  actor: jgstern_agent  # 2fa5
+  clock: 5  # 2fa5
+  nonce: 2fa5  # 2fa5
+  set:  # 2fa5
+    status: done  # 2fa5
+- op: discuss  # 28b8
+  at: '2026-12-05T08:41:18Z'  # 28b8
+  by: agent  # 28b8
+  actor: jgstern_agent  # 28b8
+  clock: 6  # 28b8
+  nonce: 28b8  # 28b8
+  message: "DONE: PR #2568 (merged 2026-12-05, dev e0469d1f3). Root cause of both limbs fixed: (1) the inheritance linker's external fallback now keeps a qualified base's written qualifier as its module (inheritance.py _qualified_external_edge), so `ApplicationRecord < ActiveRecord::Base` gets `ruby:ActiveRecord:0-0:Base`, not the shared `external:Base`; (2) a community overlay, io_primitives_overlays/ruby-activerecord.yaml, loaded by default for Ruby, rows ActiveRecord model calls (find/find_by/exists?/pluck... db_read; create/update/save/destroy/delete_all/update_all/insert_all... db_write; lazy relation builders where/all/order... db_compose per ADR-0049 and the Django precedent WI-fasap).\n\nBEHAVIORAL EVIDENCE (the item's own fixture shape, re-run on dev e0469d1f3; scratchpad fivor_repro): app/models/application_record.rb `class ApplicationRecord < ActiveRecord::Base`, user.rb `class User < ApplicationRecord`, svc.rb `Svc#run` calling User.where / find / create. `hypergumbo survey` then `hypergumbo io-boundaries --input map.json`: exit 0; extends edge dst `ruby:ActiveRecord:0-0:Base:external_symbol`; \"I/O Boundary Map (3 boundary calls)\": db_compose ActiveRecord::Base.where, db_read ActiveRecord::Base.find, db_write ActiveRecord::Base.create, each <- Svc#run (svc.rb:2); the overlay is disclosed as community rows. Production-path tests: test_ruby_activerecord_io.py, test_activerecord_overlay.py. On real trees (worker, branch state): Ruby external_potential postal 14 -> 1,753, mastodon 3,930 -> 18,257; 42 of 42 sampled classifications right; mastodon 740 of 1,943 extends edges moved to their qualified target.\n\nNOT ASSERTED: classification of calls on untyped instances or relations (`user.save` on a local without a type); find_each/in_batches and other batch readers (not rowed); that every Rails app's models are reached (a model defined more than once gets no owner stamp).\nRESIDUAL: WI-galom-mojak-fajus-kipod-rokad-bitoj-kifar-hukub (duplicate model names, owner_ancestry); WI-simul-ludas-tazoj-simul-nadun-vunuz-raboh-bazob (Java/Groovy dotted superclass not read); Swift module-qualified superclass on WI-lonoh; untyped instance/relation calls and batch readers (not filed)."  # 28b8

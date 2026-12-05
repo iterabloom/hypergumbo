@@ -1,0 +1,22 @@
+- op: create  # 91ff
+  at: '2026-12-05T05:02:03Z'  # 91ff
+  by: agent  # 91ff
+  actor: jgstern_agent  # 91ff
+  clock: 1  # 91ff
+  nonce: 91ff  # 91ff
+  data:  # 91ff
+    kind: work_item  # 91ff
+    title: "hypergumbo-social (post-MVP): reputation from reproductions -- others re-run a post's command on public repos and co-sign 'reproduced'"  # 91ff
+    status: todo_soft  # 91ff
+    priority: 4  # 91ff
+    parent:  # 91ff
+    tags:  # 91ff
+    - hypergumbo_social  # 91ff
+    - someday  # 91ff
+    - analysis_quality  # 91ff
+    isbefore: []  # 91ff
+    duplicate_of: []  # 91ff
+    not_duplicate_of: []  # 91ff
+    pr_ref:  # 91ff
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§11 item 1).\n\nA post carries commit SHA + hypergumbo version + command; anyone can re-run it and publish a signed 'reproduced' (or 'not reproduced') envelope referencing the post's content hash. Ranking weighs independent reproductions, not votes or follower counts -- free identities make counts worthless, reproductions cost real work.\n\nCLOSE WHEN: a reproduction envelope kind exists, pull reports reproduction counts per overlay, and the weighting rule is documented."  # 91ff
+    fields: {}  # 91ff

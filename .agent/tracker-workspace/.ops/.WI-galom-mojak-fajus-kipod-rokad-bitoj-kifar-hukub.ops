@@ -1,0 +1,21 @@
+- op: create  # 7f25
+  at: '2026-12-05T04:07:45Z'  # 7f25
+  by: agent  # 7f25
+  actor: jgstern_agent  # 7f25
+  clock: 1  # 7f25
+  nonce: 7f25  # 7f25
+  data:  # 7f25
+    kind: work_item  # 7f25
+    title: "owner_ancestry: a class name defined more than once gets no owner stamp even when every definition has the same external ancestors, so its calls reach no catalogue row, seen on mastodon (Account)"  # 7f25
+    status: todo_hard  # 7f25
+    priority: 2  # 7f25
+    parent:  # 7f25
+    tags:  # 7f25
+    - io_boundary  # 7f25
+    - ruby  # 7f25
+    isbefore: []  # 7f25
+    duplicate_of: []  # 7f25
+    not_duplicate_of: []  # 7f25
+    pr_ref:  # 7f25
+    description: "REPRO (WI-fivor worker, 2026-12-05, mastodon 4bae3da, branch jgstern-agent/fix/ruby-activerecord-io): `class Account < ApplicationRecord` is defined in app/models/account.rb and again in 10 migration / CLI files. 66 `ruby:Account:0-0:find` and 60 `where` edges carry no external_owner_ancestors, so no catalogue row (the new ActiveRecord overlay) classifies them and they fall into io-boundaries external_potential.\n\nMECHANISM: owner_ancestry `_Index.owner_by_name` returns None when more than one same-named owner exists, even when every candidate has the same ancestry.\n\nEXTENT: only Account on mastodon checked; other redefined models and other languages not counted.\n\nCLOSE WHEN: on mastodon, the Account.find / where edges carry external_owner_ancestors naming ActiveRecord::Base (by stamping same-named owners whose external ancestors agree, or by not reading migration-local redefinitions as owners), with the count of edges that changed stated."  # 7f25
+    fields: {}  # 7f25

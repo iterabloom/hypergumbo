@@ -1,0 +1,41 @@
+- op: create  # 5055
+  at: '2026-12-05T05:07:20Z'  # 5055
+  by: agent  # 5055
+  actor: jgstern_agent  # 5055
+  clock: 1  # 5055
+  nonce: '5055'  # 5055
+  data:  # 5055
+    kind: work_item  # 5055
+    title: "hypergumbo-social: signed, content-addressed overlay envelope (v1 JSON, canonical serialization, ed25519 sign/verify) with property tests"  # 5055
+    status: todo_soft  # 5055
+    priority: 3  # 5055
+    parent:  # 5055
+    tags:  # 5055
+    - hypergumbo_social  # 5055
+    - someday  # 5055
+    isbefore:  # 5055
+    - WI-lalom-batut-mugit-luzok-nudun-rusob-rulas-hudil  # 5055
+    - WI-tujap-bitat-kahim-kuhad-dapiv-luhuk-fajum-supub  # 5055
+    - WI-jojuk-rifop-gazap-bohob-nafiv-halus-zuriz-nozim  # 5055
+    duplicate_of: []  # 5055
+    not_duplicate_of: []  # 5055
+    pr_ref:  # 5055
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§6).\n\nEnvelope fields: v (1), kind (\"catalogue-overlay\"), family, author (pubkey hex), created_utc, license, payload_sha256, payload (overlay YAML text), sig. sig = ed25519 over the canonical JSON (sorted keys, no whitespace, UTF-8) of every other field. File name / content address = payload_sha256; mirror path feeds/<author>/<payload_sha256>.json.\n\nProperty tests (no golden files): sign->verify round-trips for arbitrary payloads; changing any single field breaks verification; payload_sha256 always equals the hash of payload; re-serialization is byte-stable; unknown `v` or `kind` is rejected, not guessed.\n\nCLOSE WHEN: the envelope module and those property tests are merged at 100% coverage."  # 5055
+    fields: {}  # 5055
+- op: update  # cd04
+  at: '2026-12-05T05:23:58Z'  # cd04
+  by: agent  # cd04
+  actor: jgstern_agent  # cd04
+  clock: 2  # cd04
+  nonce: cd04  # cd04
+  set:  # cd04
+    priority: 3  # cd04
+  remove:  # cd04
+    tags: [someday]  # cd04
+- op: discuss  # 50b9
+  at: '2026-12-05T05:30:15Z'  # 50b9
+  by: agent  # 50b9
+  actor: jgstern_agent  # 50b9
+  clock: 3  # 50b9
+  nonce: 50b9  # 50b9
+  message: "License decided (owner, 2026-12-05): the envelope's `license` field is \"AGPL-3.0-or-later\" (SPDX id). For the MVP it's the only accepted value: publish writes it and pull/mailbox reject any other, so there is no per-author choice to get wrong. The plan's CC0 example in §6 is superseded."  # 50b9

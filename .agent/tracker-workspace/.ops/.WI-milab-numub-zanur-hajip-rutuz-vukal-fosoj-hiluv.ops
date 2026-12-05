@@ -1,0 +1,30 @@
+- op: create  # 5a04
+  at: '2026-12-05T04:43:10Z'  # 5a04
+  by: agent  # 5a04
+  actor: jgstern_agent  # 5a04
+  clock: 1  # 5a04
+  nonce: 5a04  # 5a04
+  data:  # 5a04
+    kind: work_item  # 5a04
+    title: "Move score-readability's measures into an importable core module; the script becomes a byte-identical wrapper"  # 5a04
+    status: todo_hard  # 5a04
+    priority: 2  # 5a04
+    parent:  # 5a04
+    tags:  # 5a04
+    - jank  # 5a04
+    - developer_experience  # 5a04
+    isbefore: []  # 5a04
+    duplicate_of: []  # 5a04
+    not_duplicate_of: []  # 5a04
+    pr_ref:  # 5a04
+    description: "Move the measures of scripts/score-readability into an importable hypergumbo-core module, and leave the script as a thin wrapper. Needed because `hypergumbo jank` joins the readability band and flags (plan ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.2) and per-period complexity (§5.4), and a script in scripts/ cannot be imported from a package.\n\nThe script scores each Python function on loc, mccabe, cognitive, nesting, dataflow, reach and gloc, flags each against its threshold, and assigns a band (ok / watch / split). Keep its no-blended-score design.\n\nMeasured 2026-12-04 on this repo (447 files, 372,186 lines, 8,940 functions): 52.7 s without dataflow, 61.0 s with (+16%), 148 MB peak; dataflow produced a value for every function.\n\nCLOSE WHEN: the module is under core's 100% coverage, and the script's --json output on the same 45-file sample (every 10th file by size under packages/*/src) is byte-identical before and after the move."  # 5a04
+    fields: {}  # 5a04
+- op: update  # a82f
+  at: '2026-12-05T04:45:39Z'  # a82f
+  by: agent  # a82f
+  actor: jgstern_agent  # a82f
+  clock: 2  # a82f
+  nonce: a82f  # a82f
+  set: {}  # a82f
+  add:  # a82f
+    isbefore: [WI-satoh-dihih-jotoj-lagad-lizad-pavik-fufon-bigob, WI-zabil-vabal-zadap-dofig-nigol-sorid-hazob-bosub]  # a82f

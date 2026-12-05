@@ -1,0 +1,48 @@
+- op: create  # 9ff2
+  at: '2026-12-05T05:05:51Z'  # 9ff2
+  by: agent  # 9ff2
+  actor: jgstern_agent  # 9ff2
+  clock: 1  # 9ff2
+  nonce: 9ff2  # 9ff2
+  data:  # 9ff2
+    kind: work_item  # 9ff2
+    title: "hypergumbo-social: mailbox server accepts signed envelopes over HTTP, enforces size and per-key daily caps, and commits to its git repo in hourly batches"  # 9ff2
+    status: todo_soft  # 9ff2
+    priority: 3  # 9ff2
+    parent:  # 9ff2
+    tags:  # 9ff2
+    - hypergumbo_social  # 9ff2
+    - someday  # 9ff2
+    - security  # 9ff2
+    isbefore:  # 9ff2
+    - WI-buhon-radir-zafir-zimip-libal-hutot-hopap-giril  # 9ff2
+    duplicate_of: []  # 9ff2
+    not_duplicate_of: []  # 9ff2
+    pr_ref:  # 9ff2
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§4 row 3, §9 step 3).\n\nSmall standalone program (about 100-200 lines; standard-library HTTP server is enough for the MVP), run behind a Tor onion service in production and on localhost in tests.\n- Accept: valid signature; size <= 64 KiB (proposed); per-key cap 20/day (proposed; stands in for proof-of-work in the MVP); family is user-extensible; payload YAML parses.\n- Store accepted envelopes at feeds/<author>/<sha>.json; duplicates are no-ops.\n- Commit in batches (proposed hourly) so commit times do not reveal upload times.\n- Log no client addresses (behind Tor there are none, but the code must not record any it is given).\n- Push the repo to the configured mirror remote after each batch.\n\nCLOSE WHEN: tests cover each rejection reason, the cap reset, duplicate handling, batching (no commit per upload), and that no client address is written anywhere."  # 9ff2
+    fields: {}  # 9ff2
+- op: update  # b1ca
+  at: '2026-12-05T05:24:07Z'  # b1ca
+  by: agent  # b1ca
+  actor: jgstern_agent  # b1ca
+  clock: 2  # b1ca
+  nonce: b1ca  # b1ca
+  set:  # b1ca
+    priority: 3  # b1ca
+  remove:  # b1ca
+    tags: [someday]  # b1ca
+- op: update  # e4f6
+  at: '2026-12-05T05:34:54Z'  # e4f6
+  by: agent  # e4f6
+  actor: jgstern_agent  # e4f6
+  clock: 3  # e4f6
+  nonce: e4f6  # e4f6
+  set:  # e4f6
+    title: "hypergumbo-social: relay program anyone can run -- accepts signed envelopes as an onion service, enforces size and per-key caps, commits in hourly batches, pushes its own git mirror"  # e4f6
+- op: discuss  # 463b
+  at: '2026-12-05T05:34:55Z'  # 463b
+  by: agent  # 463b
+  actor: jgstern_agent  # 463b
+  clock: 4  # 463b
+  nonce: 463b  # 463b
+  message: "Retitled from 'mailbox server': per the topology ruling this is the relay program anyone can run, not a single official mailbox. Scope otherwise unchanged (validation, caps, batched commits, no client addresses, push to its mirror). Additions: (1) relay operators configure their own onion key and mirror remote; nothing in the program names a particular operator; (2) a relay accepts any valid envelope, so the same overlay may arrive at many relays -- storage stays content-addressed so duplicates are no-ops; (3) ship a short operator README (run tor, back up the onion key, set the mirror remote)."  # 463b

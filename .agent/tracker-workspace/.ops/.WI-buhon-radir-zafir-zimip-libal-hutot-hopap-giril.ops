@@ -1,0 +1,65 @@
+- op: create  # b63f
+  at: '2026-12-05T05:04:18Z'  # b63f
+  by: agent  # b63f
+  actor: jgstern_agent  # b63f
+  clock: 1  # b63f
+  nonce: b63f  # b63f
+  data:  # b63f
+    kind: work_item  # b63f
+    title: "hypergumbo-social: `social publish --via-tor` uploads to the mailbox through tor's SOCKS5h proxy, tested end to end inside chutney"  # b63f
+    status: todo_soft  # b63f
+    priority: 3  # b63f
+    parent:  # b63f
+    tags:  # b63f
+    - hypergumbo_social  # b63f
+    - someday  # b63f
+    - network  # b63f
+    - privacy  # b63f
+    isbefore:  # b63f
+    - WI-nagot-tipig-rudid-bimam-tijud-marud-pobag-vugot  # b63f
+    duplicate_of: []  # b63f
+    not_duplicate_of: []  # b63f
+    pr_ref:  # b63f
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§9 step 4).\n\n- Client: send the envelope to the mailbox onion address over SOCKS5h (so DNS also goes through Tor) via a locally running tor daemon. The mailbox address comes from user config or a fetched directory file -- never a constant in the code (scanner flags, §7).\n- One circuit per publish session; no persistent connections, no polling.\n- Integration test: chutney private network on localhost, mailbox as an onion service inside it, publish succeeds, mailbox stores the envelope and records no client address. This is a subprocess test, so the client code also needs in-process unit tests for coverage.\n- No contact with the real Tor network.\n\nCLOSE WHEN: the chutney end-to-end test passes in CI or a documented local job, and the unit tests bring the package to 100%."  # b63f
+    fields: {}  # b63f
+- op: update  # f9cb
+  at: '2026-12-05T05:24:10Z'  # f9cb
+  by: agent  # f9cb
+  actor: jgstern_agent  # f9cb
+  clock: 2  # f9cb
+  nonce: f9cb  # f9cb
+  set:  # f9cb
+    priority: 3  # f9cb
+  remove:  # f9cb
+    tags: [someday]  # f9cb
+- op: discuss  # fc45
+  at: '2026-12-05T05:29:03Z'  # fc45
+  by: agent  # fc45
+  actor: jgstern_agent  # fc45
+  clock: 3  # fc45
+  nonce: fc45  # fc45
+  message: "chutney source decided (owner, 2026-12-05): clone github.com/torproject/chutney pinned to a recorded commit -- NOT `pip install chutney`, which is an unrelated pickle-parser project on PyPI. tor is not installed on the dev machine as of 2026-12-05; ask the owner to run `sudo apt install tor` when this item starts. The chutney test is a documented local job first (script + README section); wiring it into CI is a follow-up."  # fc45
+- op: update  # 2c01
+  at: '2026-12-05T05:34:56Z'  # 2c01
+  by: agent  # 2c01
+  actor: jgstern_agent  # 2c01
+  clock: 4  # 2c01
+  nonce: 2c01  # 2c01
+  set:  # 2c01
+    title: "hypergumbo-social: `social publish --via-tor` sends the envelope to every relay in the user's relay list through tor's SOCKS5h proxy, tested end to end inside chutney with two relays"  # 2c01
+- op: discuss  # 8c69
+  at: '2026-12-05T05:34:57Z'  # 8c69
+  by: agent  # 8c69
+  actor: jgstern_agent  # 8c69
+  clock: 5  # 8c69
+  nonce: 8c69  # 8c69
+  message: "Scope change from the topology ruling: publish goes to EVERY relay in the user's relay list (from `social relays`), not one mailbox. One Tor circuit per relay per publish session. Partial success is reported per relay and is not an error unless zero relays accepted. The chutney test runs two relays and checks both stored the envelope."  # 8c69
+- op: update  # 9cfb
+  at: '2026-12-05T06:25:52Z'  # 9cfb
+  by: agent  # 9cfb
+  actor: jgstern_agent  # 9cfb
+  clock: 6  # 9cfb
+  nonce: 9cfb  # 9cfb
+  set: {}  # 9cfb
+  add:  # 9cfb
+    isbefore: [WI-mudor-dirig-pakiz-zobod-bihut-givog-kuful-fidub]  # 9cfb

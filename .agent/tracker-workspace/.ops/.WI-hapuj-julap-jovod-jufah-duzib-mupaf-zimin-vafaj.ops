@@ -1,0 +1,48 @@
+- op: create  # 0bc9
+  at: '2026-12-05T05:04:41Z'  # 0bc9
+  by: agent  # 0bc9
+  actor: jgstern_agent  # 0bc9
+  clock: 1  # 0bc9
+  nonce: 0bc9  # 0bc9
+  data:  # 0bc9
+    kind: work_item  # 0bc9
+    title: "hypergumbo-social: governance approval to obtain chutney (Tor's local private-network tool) for offline Tor integration tests"  # 0bc9
+    status: needs_human_review  # 0bc9
+    priority: 3  # 0bc9
+    parent:  # 0bc9
+    tags:  # 0bc9
+    - hypergumbo_social  # 0bc9
+    - someday  # 0bc9
+    - governance  # 0bc9
+    - network  # 0bc9
+    isbefore:  # 0bc9
+    - WI-buhon-radir-zafir-zimip-libal-hutot-hopap-giril  # 0bc9
+    duplicate_of: []  # 0bc9
+    not_duplicate_of: []  # 0bc9
+    pr_ref:  # 0bc9
+    description: "CONTEXT: hypergumbo-social is a proposed optional package (packages/hypergumbo-social, NOT core) for anonymously sharing hypergumbo catalogue overlays between users over Tor. Design rule: Tor carries only writes (clients upload signed envelopes over ordinary 3-hop circuits to one mailbox onion service); all reads come from a clearnet git mirror that readers fetch whole, so Tor load grows with writers, not readers. Full plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2354.md (§8).\n\nThe Tor transport is to be tested only against chutney, which runs a private Tor network on localhost, so tests never touch the real Tor network. Getting chutney (and a `tor` binary for it) needs a download from its upstream host. Check whether that host is already in ALLOWED_WEBSITES.md; if not, adding it is a governance-file change (needs human approval, no self-merge). Per AGENTS.md's approval workflow, no PR is opened until the owner approves here.\n\nCLOSE WHEN: chutney's source host is allowlisted (or confirmed already allowed) by an owner-approved change, and the tor binary's install route is agreed."  # 0bc9
+    fields: {}  # 0bc9
+- op: update  # b8b6
+  at: '2026-12-05T05:24:22Z'  # b8b6
+  by: agent  # b8b6
+  actor: jgstern_agent  # b8b6
+  clock: 2  # b8b6
+  nonce: b8b6  # b8b6
+  set: {}  # b8b6
+  remove:  # b8b6
+    tags: [someday]  # b8b6
+- op: discuss  # 0984
+  at: '2026-12-05T05:29:00Z'  # 0984
+  by: agent  # 0984
+  actor: jgstern_agent  # 0984
+  clock: 3  # 0984
+  nonce: '0984'  # 0984
+  message: "Owner ruling (2026-12-05, in the planning conversation): option A. Get chutney by cloning github.com/torproject/chutney (already allowlisted; the Tor Project org's own copy, described there as \"unofficial git repo\"; last push 2026-03-23, not archived), pinned to one commit. The tor daemon comes from Ubuntu's packages, installed by the owner (`sudo apt install tor`), because it needs sudo. The chutney end-to-end test starts as a documented local job; CI comes later. No governance-file change.\n\nTRAP: `pip install chutney` installs an unrelated PyPI project (a pickle parser by a different author, github.com/anmcn/chutney). Never install chutney from PyPI."  # 0984
+- op: update  # 2ba6
+  at: '2026-12-05T05:29:02Z'  # 2ba6
+  by: agent  # 2ba6
+  actor: jgstern_agent  # 2ba6
+  clock: 4  # 2ba6
+  nonce: 2ba6  # 2ba6
+  set:  # 2ba6
+    status: done  # 2ba6

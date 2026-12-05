@@ -1,0 +1,30 @@
+- op: create  # b73a
+  at: '2026-12-05T04:42:28Z'  # b73a
+  by: agent  # b73a
+  actor: jgstern_agent  # b73a
+  clock: 1  # b73a
+  nonce: b73a  # b73a
+  data:  # b73a
+    kind: work_item  # b73a
+    title: "hypergumbo jank: bucket first-parent commits into quarter (default), month and release periods"  # b73a
+    status: todo_hard  # b73a
+    priority: 2  # b73a
+    parent:  # b73a
+    tags:  # b73a
+    - jank  # b73a
+    - developer_experience  # b73a
+    isbefore: []  # b73a
+    duplicate_of: []  # b73a
+    not_duplicate_of: []  # b73a
+    pr_ref:  # b73a
+    description: "Period bucketing for `hypergumbo jank`: assign each first-parent commit to a calendar quarter (the default), a month, and a release. Pure functions over (timestamp, first-parent order, tags). Plan: ~/hypergumbo_lab_notebook/notebookjournal_12042026_2310.md §5.1.\n\n- Quarter: calendar quarters; one setting for a fiscal-year start month.\n- Month: calendar months.\n- Release: tag to tag along the first-parent line, tags selected by a pattern. A boundary that comes only from a changelog date is marked approximate. Each release period carries its date range and duration so a long cycle is visible.\n- Deferred (do not build): ISO weeks and 4-4-5 fiscal calendars.\n\nProperty tests: every commit lands in exactly one period per view; per-period totals sum to the history total; bucketing is deterministic; a tag not on the first-parent line is reported, not silently used.\n\nCLOSE WHEN: the property tests pass, and the release view on this repo's tags is shown in the item thread."  # b73a
+    fields: {}  # b73a
+- op: update  # ab15
+  at: '2026-12-05T04:45:35Z'  # ab15
+  by: agent  # ab15
+  actor: jgstern_agent  # ab15
+  clock: 2  # ab15
+  nonce: ab15  # ab15
+  set: {}  # ab15
+  add:  # ab15
+    isbefore: [WI-fuzad-burat-mizis-punap-saduf-nodih-nanid-sanah, WI-zabil-vabal-zadap-dofig-nigol-sorid-hazob-bosub]  # ab15

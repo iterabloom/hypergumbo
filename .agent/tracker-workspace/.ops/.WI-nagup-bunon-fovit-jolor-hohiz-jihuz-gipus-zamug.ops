@@ -1,0 +1,20 @@
+- op: create  # 9963
+  at: '2026-12-05T04:29:11Z'  # 9963
+  by: agent  # 9963
+  actor: jgstern_agent  # 9963
+  clock: 1  # 9963
+  nonce: '9963'  # 9963
+  data:  # 9963
+    kind: work_item  # 9963
+    title: "scip-java translation: explicit Kotlin accessors, companion objects and data-class copy() stay index-only records, seen on okhttp (244 accessors, 129 companions)"  # 9963
+    status: todo_hard  # 9963
+    priority: 3  # 9963
+    parent:  # 9963
+    tags:  # 9963
+    - analysis_quality  # 9963
+    isbefore: []  # 9963
+    duplicate_of: []  # 9963
+    not_duplicate_of: []  # 9963
+    pr_ref:  # 9963
+    description: "REPRO (WI-sopab worker, 2026-12-05): survey okhttp with --backend scip-java. Index-only records (no syntax-side record to fold into): explicit Kotlin accessors (`get() = ...`, `private set`) 244, companion objects 129 (gradle_sample 1), data-class copy() (within the 90 \"same line, other name\" records). Property reads and writes become calls to the accessor method. Maps: ~/hg_wt_scratch/scipjava/build/measure/\n\nMECHANISM: the JVM merge key (jvm_merge_key.py) has no anchor for compiler-shaped Kotlin declarations (accessor -> its property, companion -> its owner, generated copy).\n\nEXTENT: okhttp and the recorded gradle_sample; other Kotlin generated members (componentN, equals/hashCode of data classes) not counted.\n\nCLOSE WHEN: each of the three kinds either folds into its syntax record or is kept index-only by a stated rule, on okhttp, counts re-taken."  # 9963
+    fields: {}  # 9963
