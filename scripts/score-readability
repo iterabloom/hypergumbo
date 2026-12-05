@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from hypergumbo_core.readability import main as _main
+from hypergumbo_core.readability import command_line
 
 
 def analyzer_symbols(path: Path) -> dict[int, Any]:
@@ -41,7 +41,7 @@ def analyzer_symbols(path: Path) -> dict[int, Any]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    return _main(argv, symbols_for=analyzer_symbols)
+    return command_line(argv, symbols_for=analyzer_symbols)
 
 
 if __name__ == "__main__":
