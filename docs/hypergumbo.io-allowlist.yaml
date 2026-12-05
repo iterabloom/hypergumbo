@@ -628,9 +628,12 @@ modules:
       - build-grammars
       - add-extras
       - <analysis>
+      - <any> with --backend scip-typescript (main's pre-scan)
       purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks scan
         working directory; the grammar build directory; rust-analyzer graceful-degrade probe;
-        scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
+        scip-python index scratch; scip-typescript index scratch; scip-java index scratch;
+        the empty directory the scip-typescript version probe runs in, so that nothing of
+        the analysed repository is its working directory)
     - function: tmp_artifact_extract
       primitive: '*.extractall'
       family: fs_write
