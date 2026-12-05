@@ -1,0 +1,21 @@
+- op: create  # 2bfd
+  at: '2026-12-05T23:29:50Z'  # 2bfd
+  by: agent  # 2bfd
+  actor: jgstern_agent  # 2bfd
+  clock: 1  # 2bfd
+  nonce: 2bfd  # 2bfd
+  data:  # 2bfd
+    kind: work_item  # 2bfd
+    title: "rust analyzer: a unit struct or unit variant used as a value is no construction, seen on reqwest/src"  # 2bfd
+    status: todo_hard  # 2bfd
+    priority: 3  # 2bfd
+    parent:  # 2bfd
+    tags:  # 2bfd
+    - rust  # 2bfd
+    - jatob_followup  # 2bfd
+    isbefore: []  # 2bfd
+    duplicate_of: []  # 2bfd
+    not_duplicate_of: []  # 2bfd
+    pr_ref:  # 2bfd
+    description: "REPRO: `pub enum Level { Debug, Info }` + `impl fmt::Display for Level`, used only as `Level::Info`: no `instantiates` edge onto `Level`, so `Level::fmt` stays a dead candidate although it carries runs_with_type. Counted by an AST scan: unit-variant expressions 12 (3 enums) on mini-redis, 46 (12 enums) on reqwest/src; unit-struct identifiers 31 (8 structs) on reqwest/src.\nMECHANISM: rust.py reads a struct expression and a call that binds to a tuple struct or variant as constructions; a path or identifier expression that names a unit struct or unit variant produces no edge. A tuple struct passed as a function value (`.map_err(Wrapper)`) and a struct expression inside a macro token tree (`vec![Point { .. }]`) produce none either.\nEXTENT: Rust. On reqwest/src 13 keyed dead candidates sit on structs with no construction edge (unit structs NoVerifier x4, Abort, TimedOut, BadScheme, TooManyRedirects; tuple structs CookieParseError x2, Cookie, ConnectingLock; InvalidNameError), not each read.\nCLOSE WHEN: a unit struct or unit variant named in expression position (not a pattern) is an `instantiates` edge onto the struct or enum, with a control that a pattern is not.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 2bfd
+    fields: {}  # 2bfd

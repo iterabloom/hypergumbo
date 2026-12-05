@@ -1,0 +1,21 @@
+- op: create  # bd44
+  at: '2026-12-05T23:29:32Z'  # bd44
+  by: agent  # bd44
+  actor: jgstern_agent  # bd44
+  clock: 1  # bd44
+  nonce: bd44  # bd44
+  data:  # bd44
+    kind: work_item  # bd44
+    title: "rust analyzer: the macro-body scan emits `calls` onto a struct field, seen on mini-redis tests/client.rs:58 `&message.content[..]` inside assert_eq!"  # bd44
+    status: todo_hard  # bd44
+    priority: 3  # bd44
+    parent:  # bd44
+    tags:  # bd44
+    - rust  # bd44
+    - jatob_followup  # bd44
+    isbefore: []  # bd44
+    duplicate_of: []  # bd44
+    not_duplicate_of: []  # bd44
+    pr_ref:  # bd44
+    description: "REPRO: survey mini-redis and reqwest/src: `assert_eq!(b\"world\", &message.content[..])` gives `calls` onto `Message::content` (resolved_by name); `trace!(.., thread::current().id())` gives `calls` onto `Verbose::id` (same_file). 2 on mini-redis, 4 on reqwest; on the recorded aardvark-dns fixture `CtrEntry::id` and `DNSBackend::ip_mappings` (the two tree-sitter-only in-repo calls of docs/audits/0019).\nMECHANISM: not read; the name-only token scan of a macro token tree takes a field read (or a method call whose name equals a field's) for a call and binds it to a `field` symbol.\nEXTENT: Rust macro bodies. 8 edges across the three trees.\nCLOSE WHEN: the macro scan emits no `calls` edge whose dst kind is field.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # bd44
+    fields: {}  # bd44

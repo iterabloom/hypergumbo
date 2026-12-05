@@ -1,0 +1,21 @@
+- op: create  # 7e04
+  at: '2026-12-05T23:29:15Z'  # 7e04
+  by: agent  # 7e04
+  actor: jgstern_agent  # 7e04
+  clock: 1  # 7e04
+  nonce: '7e04'  # 7e04
+  data:  # 7e04
+    kind: work_item  # 7e04
+    title: "construction targets: a C++ `union` is no construction target although the analyzer emits union symbols, seen on libzmq"  # 7e04
+    status: todo_hard  # 7e04
+    priority: 3  # 7e04
+    parent:  # 7e04
+    tags:  # 7e04
+    - cpp  # 7e04
+    - jatob_followup  # 7e04
+    isbefore: []  # 7e04
+    duplicate_of: []  # 7e04
+    not_duplicate_of: []  # 7e04
+    pr_ref:  # 7e04
+    description: "REPRO: cpp.py maps `union_specifier` to kind `union`; the libzmq map holds 6 cpp `union` nodes and 7 methods contained by a union. `construction._CONSTRUCTED_TYPES_BY_LANGUAGE[\"cpp\"] == {\"class\", \"struct\"}`.\nMECHANISM: `_is_constructed_type` rejects kind `union`, so an `instantiates` edge landing on a union would reach neither its constructors (`initializer_hops`, `construction_calls`) nor its runs_with_type members.\nEXTENT: cpp only. libzmq has 0 instantiates edges onto a union, so the measured effect there is zero. Not checked: whether the inherited-calls linker ever lands a construction on a union; other trees.\nCLOSE WHEN: either `union` is in the cpp row with a test of a constructed union reaching its constructor and destructor, or the owner rules it out and the docstring says why.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 7e04
+    fields: {}  # 7e04

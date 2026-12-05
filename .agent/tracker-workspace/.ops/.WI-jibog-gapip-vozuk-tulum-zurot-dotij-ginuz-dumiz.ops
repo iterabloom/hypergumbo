@@ -1,0 +1,21 @@
+- op: create  # 644b
+  at: '2026-12-05T23:28:47Z'  # 644b
+  by: agent  # 644b
+  actor: jgstern_agent  # 644b
+  clock: 1  # 644b
+  nonce: 644b  # 644b
+  data:  # 644b
+    kind: work_item  # 644b
+    title: "cpp analyzer: a class declared with a trailing macro gets no class node, seen on libzmq src/dish.hpp:20 `class dish_t ZMQ_FINAL : public socket_base_t`"  # 644b
+    status: todo_hard  # 644b
+    priority: 3  # 644b
+    parent:  # 644b
+    tags:  # 644b
+    - cpp  # 644b
+    - jatob_followup  # 644b
+    isbefore: []  # 644b
+    duplicate_of: []  # 644b
+    not_duplicate_of: []  # 644b
+    pr_ref:  # 644b
+    description: "REPRO: survey libzmq; `dish_t`, `radio_t` and `req_t` exist only as external_symbol nodes. Also `dish_session_t` has a class node (dish.hpp:66), yet only the file contains its out-of-class `~dish_session_t`.\nMECHANISM: not diagnosed; probably the parse recovery around `ZMQ_FINAL` / `ZMQ_NON_COPYABLE_NOR_MOVABLE(X)`.\nEXTENT: 6 destructors on libzmq are file-contained for this reason (dish_t, dish_session_t, radio_t, radio_session_t, req_t, req_session_t). Other trees not checked.\nCLOSE WHEN: each of those classes has a class node that contains its members.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 644b
+    fields: {}  # 644b

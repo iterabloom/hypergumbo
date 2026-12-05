@@ -1,0 +1,21 @@
+- op: create  # cb1a
+  at: '2026-12-05T23:29:06Z'  # cb1a
+  by: agent  # cb1a
+  actor: jgstern_agent  # cb1a
+  clock: 1  # cb1a
+  nonce: cb1a  # cb1a
+  data:  # cb1a
+    kind: work_item  # cb1a
+    title: "cuda analyzer: a conversion function gets no symbol, and every definition is kind function with no class or struct symbol, seen on `__device__ operator bool() const {}`"  # cb1a
+    status: todo_hard  # cb1a
+    priority: 3  # cb1a
+    parent:  # cb1a
+    tags:  # cb1a
+    - cuda  # cb1a
+    - jatob_followup  # cb1a
+    isbefore: []  # cb1a
+    duplicate_of: []  # cb1a
+    not_duplicate_of: []  # cb1a
+    pr_ref:  # cb1a
+    description: "REPRO: a CUDA file with `struct V { ~V() {} __device__ operator bool() const { return true; } V operator+(const V&) const; };`: `~V` and `operator+` are kind function, `operator bool` has no symbol, and no struct symbol `V` exists.\nMECHANISM: cuda.py has its own extraction (`_get_function_name` / `_extract_cuda_symbols`): it folds every definition to `function` (the ADR-0027 fold), emits no type symbols, and names only declarators with a `function_declarator` (an operator_cast has none).\nEXTENT: all CUDA files. Consequence for dead-code-maybe: no member can carry runs_with_type and no owner type exists, so CUDA destructors and operators stay candidates (pytorch aten cuda directory: 24 operators still listed after PR #2576; whisper ggml-cuda: 15 by name).\nCLOSE WHEN: the CUDA analyzer emits class/struct symbols with their members as methods (or shares the C++ extraction), and a conversion function gets a symbol.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # cb1a
+    fields: {}  # cb1a

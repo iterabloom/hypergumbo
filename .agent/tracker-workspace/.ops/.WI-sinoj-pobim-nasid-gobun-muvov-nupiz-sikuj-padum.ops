@@ -1,0 +1,21 @@
+- op: create  # 79b4
+  at: '2026-12-05T23:30:27Z'  # 79b4
+  by: agent  # 79b4
+  actor: jgstern_agent  # 79b4
+  clock: 1  # 79b4
+  nonce: 79b4  # 79b4
+  data:  # 79b4
+    kind: work_item  # 79b4
+    title: "pre-commit producer-axis gate: an unregistered symbol meta key written by subscript in cpp.py was not reported, seen on branch jgstern-agent/feat/jatob-typehop-cpp at 3d7606af0"  # 79b4
+    status: todo_hard  # 79b4
+    priority: 2  # 79b4
+    parent:  # 79b4
+    tags:  # 79b4
+    - gates  # 79b4
+    - jatob_followup  # 79b4
+    isbefore: []  # 79b4
+    duplicate_of: []  # 79b4
+    not_duplicate_of: []  # 79b4
+    pr_ref:  # 79b4
+    description: "REPRO: on that commit (worktree ~/hg_wt/jatob3_cpp) cpp.py writes `fn_meta[\"runs_with_type\"] = \"destructor\"` while `runs_with_type` is not in `axis_meta_keys`; the commit passed every pre-commit hook, and `test_meta_key_coherence`, `test_axis_meta_keys`, `test_producer_coherence`, `test_meta_write_discipline` passed (the worker's report: 276 + 51 passed). The same key written in rust.py as `method.meta = {**(method.meta or {}), \"runs_with_type\": \"destructor\"}` was refused by the hook \"Producer-side axis coherence (L3)\" and by `test_producer_coherence::test_live_tree_producer_axis_ratchet`.\nMECHANISM: not read; the producer-axis scan appears to recognise a dict-literal meta write and not a subscript assignment on a local dict later passed as `meta=`.\nEXTENT: unknown: every analyzer that builds a meta dict by subscript. An unregistered key could ship unnoticed.\nCLOSE WHEN: the gate reports an unregistered symbol meta key however it is written (subscript on a local later passed as meta included), shown by a test with that shape.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 79b4
+    fields: {}  # 79b4

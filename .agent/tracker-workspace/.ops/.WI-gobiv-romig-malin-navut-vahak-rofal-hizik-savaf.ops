@@ -1,0 +1,28 @@
+- op: create  # 214c
+  at: '2026-12-05T16:25:15Z'  # 214c
+  by: agent  # 214c
+  actor: jgstern_agent  # 214c
+  clock: 1  # 214c
+  nonce: 214c  # 214c
+  data:  # 214c
+    kind: work_item  # 214c
+    title: "With the scip-typescript backend on, real repositories show edge-type partitions the runtime allow-list does not admit (nest 12, hocuspocus 3); the ratchet reads only the corpus"  # 214c
+    status: todo_hard  # 214c
+    priority: 3  # 214c
+    parent:  # 214c
+    tags:  # 214c
+    - scip  # 214c
+    - typescript  # 214c
+    isbefore: []  # 214c
+    duplicate_of: []  # 214c
+    not_duplicate_of: []  # 214c
+    pr_ref:  # 214c
+    description: "REPRO: on dev after PR #2575, survey a real TypeScript repository with HYPERGUMBO_SCIP_TYPESCRIPT=0 and again with the backend on; run runtime_coherence.find_offenders + filter_by_allowlist (docs/edge-type-runtime-allowlist.yaml) on both maps; list partitions un-admitted with the backend on that are new or whose edge types changed. Script: ~/hg_wt_scratch/tsdef_smoke/compare.py.\nOBSERVED: hocuspocus 3, nest 12 (with the backend off these two repositories already show 16 and 22 un-admitted partitions; the ratchet test reads only the schema-coverage corpus, where the count is 0).\nhocuspocus: (file -> field) calls+contains; (function -> field) calls+references; (method -> field) calls+implements+references.\nnest: (class -> function) +calls; (class -> interface) implements+references; (class -> method) calls+contains; (class -> type) contains+implements+references; (function -> class) instantiates+references; (method -> class) instantiates+references; (function -> field) calls+references; (method -> field) calls+references; (function -> getter) calls+references; (function -> variable) calls+references; (type -> field) contains+references; (type -> type) extends+references.\nWHAT I READ: only (class -> interface) on nest: 15 of its 18 references are header references to an interface OTHER than the one implemented (legitimate), 3 are the overload-signature defect (own item). NOT READ: every other partition above. Candidates to look at first: `implements` from a method to a field (a method implementing an interface's function-typed property is not `overrides`, since the kinds differ); `calls` from a class.\nWHY IT MATTERS: ADR-0023 section 3 is enforced on the corpus only, so a backend can add edge-type mixes on real code that no gate sees. Either the corpus gains these shapes (and each is then fixed or admitted by amendment), or the ADR says the allow-list is a corpus contract.\nCLOSE WHEN: each partition above is read on its edges and is either fixed, or admitted by an ADR-0023 amendment with a corpus fixture that shows it; or the owner rules the allow-list a corpus-only contract."  # 214c
+    fields: {}  # 214c
+- op: discuss  # 588a
+  at: '2026-12-05T23:31:20Z'  # 588a
+  by: agent  # 588a
+  actor: jgstern_agent  # 588a
+  clock: 2  # 588a
+  nonce: 588a  # 588a
+  message: "2026-12-05, after PR #2576 (Rust constructions are instantiates edges; a variant construction references the variant): two more un-admitted partitions on the Rust trees, measured with scripts/check-edge-type-runtime-coherence and the allowlist (~/hg_wt_scratch/jatob3/rust/rc_<arm>_<tree>.txt). mini-redis 3 -> 4 offenders: (method/rust)->(field/rust) [calls, references]. reqwest/src 10 -> 12: (method/rust)->(field/rust) and (function/rust)->(field/rust), both [calls, references]; the existing (method/rust)->(external_symbol/rust) partition widens to [calls, instantiates, module_attr_ref]. The `references` half is the new variant reference; the `calls` half is two defects filed apart (WI-gosuk: the shared pass binds an imported variant construction as calls onto the variant; WI-fumun: the macro-body scan emits calls onto a struct field). The ratchet's corpus has no variant construction, so the gate stays green."  # 588a

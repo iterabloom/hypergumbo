@@ -1,0 +1,21 @@
+- op: create  # 0faa
+  at: '2026-12-05T23:30:10Z'  # 0faa
+  by: agent  # 0faa
+  actor: jgstern_agent  # 0faa
+  clock: 1  # 0faa
+  nonce: 0faa  # 0faa
+  data:  # 0faa
+    kind: work_item  # 0faa
+    title: "shared call pass: an unresolved `instantiates` stub of a file-module language is never resolved, seen on Rust `use`-bound struct expressions"  # 0faa
+    status: todo_hard  # 0faa
+    priority: 3  # 0faa
+    parent:  # 0faa
+    tags:  # 0faa
+    - call_graph  # 0faa
+    - jatob_followup  # 0faa
+    isbefore: []  # 0faa
+    duplicate_of: []  # 0faa
+    not_duplicate_of: []  # 0faa
+    pr_ref:  # 0faa
+    description: "REPRO: a Rust struct expression `T { .. }` whose type the file binds by `use other::T;` is emitted as an unresolved `instantiates` stub with its name and qualifier (ADR-0064 ruling 2: the shared pass owns the lookup). `inherited_calls.answer` returns nothing for it: the construction arm runs only when `table.module_kind != MODULES_ARE_FILES`.\nMECHANISM: the construction arm of the shared pass was built for namespace/package languages (`named_declaration`); for file-module languages it is skipped.\nEXTENT: every file-module language that emits `instantiates` stubs (Rust since PR #2576; others not surveyed). On mini-redis 0 stubs and on reqwest/src 8 (all of the macro-declared types of the item above), so the measured loss on those two trees is zero; trees with cross-file struct expressions not measured.\nCLOSE WHEN: a Rust struct expression of a type bound by `use` (named, namespace, `pub use` chain) resolves to `instantiates` onto the in-tree struct through the shared pass, with a refusal when two candidates tie.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 0faa
+    fields: {}  # 0faa

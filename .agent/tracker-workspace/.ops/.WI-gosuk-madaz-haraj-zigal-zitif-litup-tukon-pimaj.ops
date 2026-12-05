@@ -1,0 +1,21 @@
+- op: create  # 535f
+  at: '2026-12-05T23:29:24Z'  # 535f
+  by: agent  # 535f
+  actor: jgstern_agent  # 535f
+  clock: 1  # 535f
+  nonce: 535f  # 535f
+  data:  # 535f
+    kind: work_item  # 535f
+    title: "shared call pass: a Rust construction through an imported enum is a `calls` edge onto the variant, seen on mini-redis src/cmd/get.rs:69 `Frame::Bulk(value)`"  # 535f
+    status: todo_hard  # 535f
+    priority: 2  # 535f
+    parent:  # 535f
+    tags:  # 535f
+    - rust  # 535f
+    - jatob_followup  # 535f
+    isbefore: []  # 535f
+    duplicate_of: []  # 535f
+    not_duplicate_of: []  # 535f
+    pr_ref:  # 535f
+    description: "REPRO: survey mini-redis; src/cmd/get.rs:69 `Frame::Bulk(value)` with `use crate::{.., Frame, ..}` gives `calls`, origin inherited-calls-linker, resolved_by qualified, dst `Frame::Bulk` (kind field). 6 such edges on mini-redis, 0 on reqwest/src.\nMECHANISM: inherited_calls resolves the Rust stub (qualifier `Frame`) to the variant symbol and emits `calls` whatever the target's kind. The Rust analyzer, where it binds the same shape itself (own module, rooted path), emits `instantiates` onto the enum plus `references` onto the variant. An imported tuple-struct call stays unresolved (`_imported_callees` asks only functions and macros).\nEXTENT: Rust tuple-variant and tuple-struct calls whose type is bound by a `use`. The enum is then not a construction target, so the runs_with_type hop does not fire for it. Together with the macro-scan item this is the `calls` half of the (function|method -> field) [calls, references] runtime-coherence partitions on mini-redis and reqwest.\nCLOSE WHEN: such a site yields `instantiates` onto the struct or the variant's enum (plus the variant reference) and no `calls` edge lands on a field.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 535f
+    fields: {}  # 535f

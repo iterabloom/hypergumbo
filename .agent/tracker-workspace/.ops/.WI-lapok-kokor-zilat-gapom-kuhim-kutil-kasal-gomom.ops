@@ -1,0 +1,21 @@
+- op: create  # 9da7
+  at: '2026-12-05T23:28:29Z'  # 9da7
+  by: agent  # 9da7
+  actor: jgstern_agent  # 9da7
+  clock: 1  # 9da7
+  nonce: 9da7  # 9da7
+  data:  # 9da7
+    kind: work_item  # 9da7
+    title: "cpp analyzer: a pure virtual operator or conversion function gets no symbol, seen on `virtual bool operator<(const I&) const = 0;`"  # 9da7
+    status: todo_hard  # 9da7
+    priority: 3  # 9da7
+    parent:  # 9da7
+    tags:  # 9da7
+    - cpp  # 9da7
+    - jatob_followup  # 9da7
+    isbefore: []  # 9da7
+    duplicate_of: []  # 9da7
+    not_duplicate_of: []  # 9da7
+    pr_ref:  # 9da7
+    description: "REPRO: `struct I { virtual bool operator<(const I&) const = 0; virtual operator long() const = 0; };` gives no method symbol for either (`virtual bool lt(..) const = 0` does get one).\nMECHANISM: cpp.py `_cpp_pure_virtual_name` names only identifier / field_identifier and misses `operator_name`; the conversion is a `declaration` node, not a `field_declaration`.\nEXTENT: pure virtual operators and conversions. `_cpp_has_pure_virtual` uses the same lookup, so the class's abstractness reading may be affected (not checked).\nCLOSE WHEN: both emit an abstract method symbol, and a class whose only pure virtual member is an operator reads abstract.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 9da7
+    fields: {}  # 9da7
