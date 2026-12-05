@@ -518,6 +518,16 @@ a producer defect, fixed, and two are admitted.
   is read; an interface's heritage token is that keyword's edge.
   **`implements` between two classes, or `references` beside `extends`
   between two types named in a header, is a regression of that fix.**
+* *Fixed, not admitted (follow-up, same date):* scip-typescript gives a
+  field, an accessor, a signature and an enum member no extent, so the type
+  of `inner: IService | null` was credited to the class as `references`,
+  beside its `implements` (a `(class, typescript, interface, typescript)`
+  partition of `[implements, references]`, on the recorded
+  `heritage_project`). A reference in a type's body that no member's extent
+  contains is now credited to none (`scip.calls`, `types_enclose_members`);
+  the class keeps the tokens of its header. **`references` from a class to
+  a type named in one of its members' declarations is a regression of that
+  fix.**
 * *Admitted — `(method, typescript, method, typescript)`: `calls`,
   `dispatches_to`, `overrides`.* An implementation between two methods is
   `overrides` (the registry's method-level relationship; `implements` is
