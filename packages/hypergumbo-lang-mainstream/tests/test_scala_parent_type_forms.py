@@ -130,14 +130,15 @@ def test_dotted_parent_binds_the_nested_type(tmp_path: Path, package: str) -> No
 
 
 def test_dotted_parent_with_no_in_repo_type_is_external(tmp_path: Path) -> None:
-    """No in-repo ``Simple``: the linker's external stand-in, as for a bare
-    external base; an in-repo ``Simple`` whose qualified name does not fit
-    ``IOApp.Simple`` is not bound, and the qualifier becomes the module."""
+    """The written qualifier is the module of the external target whether or
+    not the tree has an unrelated ``Simple``: with none, and with an in-repo
+    ``Simple`` whose qualified name does not fit ``IOApp.Simple`` (not bound),
+    the target is the same."""
     (tmp_path / "Main.scala").write_text(
         "package app\nobject Main extends IOApp.Simple\n"
     )
     assert _inheritance_edges(tmp_path) == [
-        ("Main", "scala:external:0-0:Simple:unresolved"),
+        ("Main", "scala:IOApp:0-0:Simple:unresolved"),
     ]
     (tmp_path / "Simple.scala").write_text("package other\ntrait Simple\n")
     assert _inheritance_edges(tmp_path) == [
