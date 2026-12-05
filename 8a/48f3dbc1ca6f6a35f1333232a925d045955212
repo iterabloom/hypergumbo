@@ -1,0 +1,58 @@
+Original commit body from 53827e6090b9ad0e9c3d1f321d5bab9204e709c2:
+
+## What this does
+
+`hypergumbo dead-code-maybe` listed as dead candidates many members that the language runs by itself: a C++ destructor or operator, a Rust `impl Drop` or `impl Debug` method. No call expression names them, so no call edge lands on them.
+
+Three pieces:
+
+- **The fact.** Analyzers record `meta["runs_with_type"]` on such a member, from the grammar, never from the bare name. Values: `destructor`, `operator`, `conversion`, `trait_impl`. `SCHEMA_VERSION` 0.26.4.
+  - C++: a destructor, an operator or a conversion function that is a member. A deleted member, a constructor and a free operator function carry none.
+  - Rust: a method that takes `self` in an `impl Trait for Type` whose trait is shown to be outside the tree (a standard-library trait name the run does not redeclare, or a path or `use` binding that names another crate). `From::from`, `Default::default` and other trait functions without a receiver carry none.
+  - CUDA: none. Its analyzer emits every definition as a function and no class or struct symbol, so there is no member and no owner type.
+- **The hop.** `construction.runs_with_type_hops` yields `(type, member)` for a type that is the target of an `instantiates` edge and a member it contains that carries the fact. `dead-code-maybe` adds the pairs to its own walk graph, as it does for initializers; no emitted edge changes. `DEAD_CODE_MAYBE_SCHEMA_VERSION` 0.7.0.
+- **Rust construction edges.** The Rust analyzer emitted no `instantiates` edge. A struct expression (`Point { .. }`, `Self { .. }`, `Shape::Circle { .. }`) and a call that binds to a tuple struct or an enum variant are now `instantiates` onto the struct or enum; the tuple-struct and variant calls were `calls` edges. A variant construction also has a `references` edge onto the variant, so a reverse slice from the variant still finds it. A struct expression of an imported type is left as an unresolved stub for the shared resolution pass (ADR-0064 ruling 2: the shared pass owns the lookup).
+
+## What it costs
+
+- An unused `operator=` on a type that is constructed is no longer reported. A destructor or operator of a type nothing constructs still is.
+- Slicing does not follow the new hop.
+
+## Measured
+
+Dev (121319284) against this branch, fresh maps in both arms, nine trees (`~/hg_wt_scratch/jatob3/ab/`). Node ids are identical on every tree except reqwest (two external stub nodes added). Edges are identical on the C++ and CUDA trees. No candidate was added on any tree.
+
+| Tree | Candidates before | After | Left |
+|---|---|---|---|
+| binaryen/src | 2,993 | 2,668 | 325 |
+| rocksdb/db | 970 | 796 | 174 |
+| sherpa-onnx csrc | 444 | 272 | 172 |
+| libzmq | 461 | 354 | 107 |
+| zstd | 671 | 663 | 8 |
+| pytorch CUDA directory (its C++ files) | 1,900 | 1,896 | 4 |
+| whisper CUDA directory | 664 | 664 | 0 |
+| mini-redis | 17 | 11 | 6 |
+| reqwest/src | 144 | 56 | 88 |
+
+Of the 884 that left, 816 carry the fact; the rest are code only those members reach. Seven licensing construction sites were read against source; six are plain constructions and one could not be confirmed from its line.
+
+Rust edges: mini-redis `calls` 676 to 657, `instantiates` 0 to 38, `references` 0 to 19; reqwest/src `calls` 3,464 to 3,386, `instantiates` 0 to 215 (8 of them unresolved stubs), `references` 50 to 116. Every `calls` edge that went is an `instantiates` from the same caller.
+
+The recorded two-backend fixture (aardvark-dns, tree-sitter against rust-analyzer) moves with the Rust edges: the five variant references are the edges rust-analyzer emits and are now corroborated (60 corroborated, was 55); tree-sitter-only in-repo `calls` 7 to 2; 12 tree-sitter-only `instantiates`. `docs/audits/0019` is regenerated.
+
+The Rust entry list (top 50 by rank) changes near the cut on both Rust trees, because the rank counts in- and out-edges.
+
+## Checks
+
+The self-selected run: 48,956 passed and 6 failed, all six in the rust-analyzer recorded-fixture file (the tallies above), fixed and re-run. Then every package alone at 100% coverage, the root tests (3,147 passed), the typed self-map gates (test-only reachability, self-tree validation), claims coverage and the I/O allowlist. An independent review of the built code led to five changes in the Rust part before the measurement.
+
+## Not asserted
+
+- Any precision figure for the list. The validation on frozen rules and fresh repositories is the next step of the item.
+- Trees other than these nine.
+
+## Left out, to be filed
+
+Free C++ operator functions; Swift (no construction edge); Rust unit structs and unit variants; Rust types declared inside macros; constructions the shared pass binds to a variant as `calls`; the containment linker's first-match choice between same-named types across files, which the hop inherits as the initializer hop does.
+
+Addresses WI-jatob-vugip-ragaj-gigub-rihog-fogor-libis-nojut
