@@ -1,0 +1,57 @@
+Original commit body from 60029b61047b9c73b3176a4ab91e865d05e54a6b:
+
+Addresses WI-figag (the TypeScript backend: coherent edges, then on by default).
+
+## What changes for a user
+
+**The scip-typescript backend is on by default when it is installed** (owner ruling 2026-12-05: fine as long as it executes no code from the analysed repository).
+- With the wrapper package and the `scip-typescript` binary installed, it runs on every survey. Without the binary it is skipped with nothing printed; the map's `skipped_passes` says why.
+- Off switches: `HYPERGUMBO_SCIP_TYPESCRIPT=0`, `[backends] scip_typescript = false`, or `--backend tree-sitter`.
+- `--backend scip-typescript` still requires the binary and prints the install steps without it.
+- scip-java, scip-python and rust-analyzer are unchanged: off unless asked for.
+
+## Why default-on is safe: the probe and the launch run nothing the repository supplies
+
+The index launch already ran from a scratch directory with a fixed argument list. The version probe did not: it ran from hypergumbo's working directory, where a relative PATH entry (`.`, an empty entry, `node_modules/.bin`) or a version-manager shim could have answered with a program from the repository.
+
+Now a shared helper (`hypergumbo_core.tool_path`) finds `scip-typescript` and `node` only on PATH entries that are absolute and outside the repository, refuses an answer that resolves (symlinks followed) inside it, and hands the child that PATH. The probe runs from an empty temporary directory. A trap test ships a repository holding its own `scip-typescript` and `node` binaries, each leaving a marker when run, and asserts no marker appears.
+
+The rust-analyzer probe and sketch's git launches have the same exposure today; they are filed separately and are not changed here.
+
+## Edges made coherent (ADR-0023 section 3)
+
+With the backend on, a survey of the schema-coverage corpus showed three edge-type partitions the runtime allow-list did not admit. Fixed or admitted:
+
+- **One implementation relationship is one edge.** A method implementing or overriding another is `overrides` (it was `implements` plus a `references`). A type extending a type of its own kind is `extends`. This is in the importer shared by scip-python, scip-typescript and scip-java.
+- **A heritage token is part of its edge.** `class A implements I` gave `implements` and a second `references` at the token; the token's reference is now folded into the `implements` or `extends` edge (scip-typescript and scip-python).
+- **A field's type is not the class's reference.** scip-typescript gives a field, an accessor, a signature and an enum member no extent, so whatever sat in one was credited to the class around it. Such a reference is now credited to no declaration: the index does not say where the member ends, and unresolved beats a guess. On the four recordings exactly six edges go, none are added (two field types, a getter's and a setter's reads, two class-field arrow calls; the syntax analyzer still records those calls).
+- **ADR-0023 amended**: `dispatches_to`, `overrides` and `calls` are admitted between TypeScript methods; `decorated_by` beside `implements` from a Java class to an interface (an annotation type is an interface, with every backend off). A `references` beside a class's `implements` is named as a regression, not a variance.
+- The coherence ratchet now pins all four backends off (baseline 1 to 0), and a recorded backend-on survey is held coherent in CI with no binary.
+
+## scip-java under the shared importer
+
+The scip-java backend merged earlier today was recorded without these changes. On its two recordings: `implements` 6 to 2, `overrides` 0 to 4, `references` down by the four duplicates; calls unchanged. Its own `implements` to `extends` relabel changed none of the edges it was given and agrees with the shared rule for every kind pair, so it is removed. The README's jedis and okhttp `implements` and `references` counts were measured with the old importer and say so.
+
+## Also here
+
+- The binary is probed once per process.
+- `generate-architecture` runs its self-analysis with `--backend tree-sitter`, so the doc's totals do not depend on what is installed where it is regenerated.
+- The probe's scratch directory is listed on the I/O allowlist.
+
+## Local test run
+
+- Self-selected run: 48,838 passed, 1 failed (the guard against hand-written inheritance vocabularies, on a `{implements, extends}` set in the heritage absorption; it now reads the registry and selects the same edges). Rerun green with the SCIP edge tests of all three backends (128 passed).
+- Two more gates stopped the run before or after it, each fixed by one commit:
+  - the allowlist-commands gate: the probe's scratch directory was unlisted for seventeen commands;
+  - claims coverage: `os.pathsep`, which the PATH helper calls `.join` on, had no entry in the I/O catalogue, which would have withheld the self-claims verdicts on the next scheduled run.
+- Then, in order, all green: claims coverage, the I/O allowlist (331 sites), the manifest, and the final checks. `check-package-coverage --serial`: all nine packages at 100% alone. The other test files: 3,147 passed, 3 skipped.
+- Self-analysis with the typed Python index and scip-typescript off, as on CI where there is no binary: no new function or method that only tests call (281 functions and 54 methods judged); self-tree validation within its baselines.
+- The self-selected run was not repeated after the three one-commit fixes; the per-package run retested every package after them.
+
+## Not covered
+
+- **No real repository was run with the changed backend**: the owner holds that check. Everything above rests on fixtures and the checked-in recordings. There is no new wall time, memory or edge count for hocuspocus or nest.
+- A decorator on a class's first member, when that member has no extent, is still credited to the class.
+- References inside a getter's or setter's body are credited to nothing by this backend; the syntax analyzer still credits them to the accessor.
+- scip-java defects found while reconciling, filed and not fixed here: an implementation relationship is read in both directions (an interface method gets edges to its implementations), and its heritage tokens are not folded.
+- With scip-java on, Java methods will carry `overrides` beside `calls`; the allow-list row for it is left for the owner, after the direction defect.
