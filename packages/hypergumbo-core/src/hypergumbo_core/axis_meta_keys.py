@@ -1291,6 +1291,28 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "True on virtual / abstract method Symbols. "
                 "Distinct from ``override`` (a virtual method may "
                 "or may not also override)."),
+    MetaKeySpec("runs_with_type", AXIS_SYMBOL_META,
+                "On a method Symbol the language runs by itself on values of "
+                "its owner type, with no call expression naming it: how it "
+                "runs. One of four values (``construction."
+                "RUNS_WITH_TYPE_VALUES``): 'destructor' (when a value is "
+                "destroyed: C++ ``~T``, Rust ``Drop::drop``), 'operator' (for "
+                "an operator expression on a value: C++ ``operator==``, "
+                "``operator()``, ``operator=``, ``operator new``; Rust "
+                "``core::ops`` and ``core::cmp`` trait methods), 'conversion' "
+                "(for a conversion of a value: C++ ``operator T()``; Rust "
+                "``From`` / ``Into`` / ``TryFrom`` / ``TryInto`` / ``AsRef`` "
+                "/ ``AsMut`` methods), 'trait_impl' (implements a contract "
+                "declared outside the tree that code outside the tree calls "
+                "on a value: Rust ``Debug::fmt``, ``Clone::clone``, "
+                "``Iterator::next``). Written from the grammar (the node "
+                "type, the trait an ``impl`` header names), never from the "
+                "bare name. A constructor never carries it: it is an "
+                "initializer (``symbol_kinds.is_initializer``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Writers partition by language: each "
+                "analyzer stamps only the method Symbols it emits for its own "
+                "language, once per Symbol, so one writer reaches a record."),
     MetaKeySpec("abstract", AXIS_SYMBOL_META,
                 "True on abstract class / method Symbols. "
                 "Distinguishes interface-like classes from "

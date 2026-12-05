@@ -1116,7 +1116,7 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.26.3",
+  "schema_version": "0.26.4",
   "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v21",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
@@ -1340,6 +1340,7 @@ Field semantics (`id`, `stable_id`, `shape_id`, `fingerprint`, `origin`, `qualit
 - `export_scope` (optional, since `SCHEMA_VERSION` 0.26.2): whom a symbol that is not public is exported to, the producer's positive claim that it is API all the same. `library` on a Solidity library's `internal` function (exported to the library's users; `visibility` stays `internal`). The finalize visibility pass keeps `supply_chain.is_exported` at a non-public `visibility` only where this key is set; the key keeps a flag and never sets one.
 - `export_source` (optional): originating source for re-exported symbols (resolves ES re-export chains).
 - `override` / `virtual` / `abstract` / `static` (optional, bool): method/class modifiers (`static` affects call resolution — no implicit receiver).
+- `runs_with_type` (optional, since `SCHEMA_VERSION` 0.26.4): on a method the language runs by itself on values of its owner type, with no call expression naming it, how it runs — `destructor` (a value is destroyed: C++ `~T`, Rust `Drop::drop`), `operator` (an operator expression on a value: C++ `operator==`, `operator=`; Rust `core::ops` / `core::cmp` trait methods), `conversion` (a conversion of a value: C++ `operator T()`; Rust `From` / `Into` / `TryFrom` / `TryInto` / `AsRef` / `AsMut`), or `trait_impl` (implements a contract declared outside the tree that code outside the tree calls on a value: Rust `Debug::fmt`, `Clone::clone`, `Iterator::next`). Written by the analyzer from the grammar, never from the bare name; a constructor never carries it. The value set is `construction.RUNS_WITH_TYPE_VALUES`.
 - `is_local` / `is_recursive` / `is_native` (optional, bool): locally-scoped / recursive / native-bridge (JNI, N-API) markers.
 - `ffi_import` (optional, map): on a Rust function declared in an `extern` block, the binding the source states — `abi` (`C` when unwritten) and, only when written, `js_namespace` / `js_module` / `foreign_name` (wasm_bindgen) and `link` (`#[link(name)]`). Records the binding; it does not classify the call (INV-lopus).
 
@@ -2722,7 +2723,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.26.3`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.26.4`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`, `repeat-finder`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and `dead-code-maybe` already has: it carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.6.0`), not the shared placeholder.
