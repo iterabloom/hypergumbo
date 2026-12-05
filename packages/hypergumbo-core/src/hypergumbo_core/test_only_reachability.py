@@ -364,8 +364,9 @@ class TypedReferences:
     #: ``{(encloser id, member name): {dst id}}`` over the typed producer's
     #: call-family and ``references`` edges.
     resolved: dict[tuple[str, str], set[str]] = field(default_factory=dict)
-    #: ``{method id: {the method ids it overrides}}`` (inheritance edges
-    #: between methods: scip's ``implements``).
+    #: ``{method id: {the method ids it overrides}}``: ``overrides`` edges
+    #: (scip's implementation between two methods) and inheritance edges
+    #: whose source is a method.
     overrides: dict[str, set[str]] = field(default_factory=dict)
     #: ``{class id: {in-repo base class ids}}`` and ``{class id: {external
     #: base ids}}`` (every other inheritance edge, per the registry).
@@ -407,9 +408,10 @@ def typed_references(
     """Index what the typed producer ``origin`` says about methods in a map.
 
     An edge or node is the typed producer's when ``origin`` is among its
-    producers. ``overrides`` and the class bases take any producer's
-    inheritance edge (``edge_types.is_inheritance_edge_record``): an override
-    or a base is declared in the source, not inferred from a receiver.
+    producers. ``overrides`` takes any producer's ``overrides`` edge, and it
+    and the class bases take any producer's inheritance edge
+    (``edge_types.is_inheritance_edge_record``): an override or a base is
+    declared in the source, not inferred from a receiver.
     """
     by_id = {n["id"]: n for n in nodes if n.get("id")}
     typed = TypedReferences()
@@ -427,7 +429,9 @@ def typed_references(
         etype, src, dst = edge.get("type"), edge.get("src"), edge.get("dst")
         if not src or not dst:
             continue
-        if is_inheritance_edge_record(edge):
+        if etype == "overrides":
+            typed.overrides.setdefault(src, set()).add(dst)
+        elif is_inheritance_edge_record(edge):
             # The family comes from the registry; which slot is decided by
             # the endpoints: a method over a method is an override, anything
             # else is a class on its base, in the repo or outside it.
