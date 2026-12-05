@@ -462,7 +462,7 @@ class TestFormatSilenceSummary:
         assert "unreported=5" in line
         # Routine reasons are counted, not named (WI-vadom).
         assert "no_candidate_files" not in line
-        assert "52 more routine" in line
+        assert "52 more routine (nothing to find, or a backend off or not installed)" in line
         assert "silence_reason" in line    # tells the reader where to look
         assert "\n" not in line            # one line, like the [warn] convention
 

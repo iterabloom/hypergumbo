@@ -120,7 +120,7 @@ Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF
 [ 8m03s] Pre-computing sketch data: file mentions (8s) | main: … > cli.cmd_sketch > sketch.generate_sketch > sketch._discover_or_survey > cli.run_survey:13353
 [warn] 2 axis_conformance validation violation(s); see validation_report in artifact
 [warn] 2 id_format validation violation(s); see validation_report in artifact
-[passes] 8 of 102 emitted nothing: unreported=5, candidates_unresolved=3; 52 more routine (nothing to find, or opt-in backend off) (per-pass detail in analysis_runs[].silence_reason)
+[passes] 8 of 102 emitted nothing: unreported=5, candidates_unresolved=3; 52 more routine (nothing to find, or a backend off or not installed) (per-pass detail in analysis_runs[].silence_reason)
 [ 8m33s] Sketch: Loading cached analysis (7s) | main: … > sketch._TreeLoc._measure.<genexpr> > sketch._TreeLoc.__call__ > sketch._TreeLoc._measure > sketch._file_sloc:3060
 [ 9m03s] Sketch: Embedding additional files (28s) | main: … > sketch._generate_sketch_impl > sketch._format_additional_files > sketch._select_additional_files > sketch_embeddings.batch_embed_files:1945
 [ 9m33s] Sketch: Embedding additional files (58s) · Embedding files 64/427 | main: … > sketch._generate_sketch_impl > sketch._format_additional_files > sketch._select_additional_files > sketch_embeddings.batch_embed_files:1945

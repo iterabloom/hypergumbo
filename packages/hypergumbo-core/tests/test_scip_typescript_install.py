@@ -158,3 +158,46 @@ class TestTheIntegrationProbe:
 
         is_scip_typescript_integration_installed(find_spec=find_spec)
         assert asked == ["hypergumbo_lang_scip_typescript"]
+
+
+class TestOneProbePerProcess:
+    """The default runner's answer is kept per (binary, node, PATH): a run
+    asks twice (the resolved backend set, then the gate) and probes once."""
+
+    def _tools(self, tmp_path: Path, answer: int) -> "tuple[Path, Path]":
+        tools, count = tmp_path / "tools", tmp_path / "count"
+        tools.mkdir()
+        binary = tools / SCIP_TYPESCRIPT_BINARY
+        binary.write_text(f'#!/bin/sh\necho x >> "{count}"\nexit {answer}\n')
+        binary.chmod(0o755)
+        return tools, count
+
+    def test_the_same_binary_and_path_are_probed_once(self, tmp_path: Path) -> None:
+        tools, count = self._tools(tmp_path, 0)
+        environ = {"PATH": os.pathsep.join([str(tools), "/usr/bin", "/bin"])}
+        for _ in range(3):
+            assert scip_typescript_unavailable_reason(repo_root=tmp_path / "repo", environ=environ) is None
+        assert count.read_text().count("x") == 1
+        # Another PATH is another key, the binary and node the same: probed again.
+        other = {"PATH": os.pathsep.join([str(tools), "/usr/bin", "/bin", str(tmp_path / "x")])}
+        assert scip_typescript_unavailable_reason(environ=other) is None
+        assert count.read_text().count("x") == 2
+
+    def test_a_failed_answer_is_kept_too(self, tmp_path: Path) -> None:
+        tools, count = self._tools(tmp_path, 4)
+        environ = {"PATH": os.pathsep.join([str(tools), "/usr/bin", "/bin"])}
+        first = scip_typescript_unavailable_reason(environ=environ)
+        assert first is not None and first.endswith("exited 4")
+        assert scip_typescript_unavailable_reason(environ=environ) == first
+        assert count.read_text().count("x") == 1
+
+    def test_an_injected_runner_is_never_kept(self) -> None:
+        ran: list[Any] = []
+
+        def runner(argv: Any, **_kw: Any) -> _Completed:
+            ran.append(argv)
+            return _Completed()
+
+        for _ in range(2):
+            assert scip_typescript_unavailable_reason(which=_found, runner=runner) is None
+        assert len(ran) == 2

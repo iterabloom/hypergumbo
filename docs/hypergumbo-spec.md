@@ -1187,7 +1187,7 @@ Why the field exists: `analysis_runs[]` records that a pass emitted zero edges b
 **Surfaced, not only recorded.** At the end of a run the CLI writes one line to stderr summarising the population, beside the validator's `[warn]` lines and under the same discipline — silent when nothing is worth a look. It names only the reasons outside `ROUTINE_SILENCE_REASONS` (`no_candidate_files`, `no_candidate_construct`, `backend_disabled`: nothing to find, or an opt-in backend left off — each spec's declared `routine` flag) and counts the routine passes at the end, so the share of each named reason among all silent passes can still be read off it (WI-vadom, owner ruling 2026-10-15; on hypergumbo's own tree the routine reasons were 122 of the 128 passes the two lines reported). A sibling line summarises `limits.skipped_passes` the same way (`... did not run: ...`):
 
 ```
-[passes] 5 of 78 emitted nothing: unreported=5; 52 more routine (nothing to find, or opt-in backend off) (per-pass detail in analysis_runs[].silence_reason)
+[passes] 5 of 78 emitted nothing: unreported=5; 52 more routine (nothing to find, or a backend off or not installed) (per-pass detail in analysis_runs[].silence_reason)
 ```
 
 Reasons are ordered most-common-first with ties broken alphabetically, so the line is deterministic and two surveys can be diffed without spurious churn. A value outside the declared vocabulary is reported under its own name rather than dropped or folded into a neighbour: a drifted producer must not read as a clean run. The reusable consumer API is `summarize_silence` / `format_silence_summary` / `emit_silence_summary` in `hypergumbo_core.pass_silence`.
