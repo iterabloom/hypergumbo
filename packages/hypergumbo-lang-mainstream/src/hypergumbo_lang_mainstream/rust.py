@@ -45,8 +45,12 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   ``AsRef`` / ``AsMut``, ``trait_impl`` for any other (``Debug``,
   ``Iterator``, ``tower::Service``). The language or code outside the tree
   runs these on values of the type, and no call expression of the tree names
-  them. Read from the impl header, never the method's name: an inherent
-  ``fn eq`` is not marked, and an impl of a trait of the tree is reached
+  them. Only a method that takes ``self`` is marked: a trait function with no
+  receiver (``Default::default``, ``From::from``, ``FromStr::from_str``)
+  builds a value rather than running on one, so it stays a dead-code
+  candidate unless something calls it. Read from the impl header, never the
+  method's name: an inherent ``fn eq`` is not marked, and an impl of a trait
+  of the tree is reached
   through that trait (``dispatches_to``). A trait declared only inside a
   macro expansion is no declaration the run sees, so an impl of one is
   marked too
@@ -4974,7 +4978,8 @@ def _extract_edges_from_file(
                         for member in body.named_children if body is not None else ():
                             method_sym = (
                                 symbol_declared_by(member, span_index)
-                                if member.type == "function_item" else None
+                                if member.type == "function_item"
+                                and _rust_takes_self(member) else None
                             )
                             if method_sym is not None:
                                 _rust_mark_runs_with_type(method_sym, trait_name)
@@ -5790,6 +5795,27 @@ _RUST_OPERATOR_TRAITS: frozenset[str] = frozenset({
 _RUST_CONVERSION_TRAITS: frozenset[str] = frozenset({
     "From", "Into", "TryFrom", "TryInto", "AsRef", "AsMut",
 })
+
+
+def _rust_takes_self(function: "tree_sitter.Node") -> bool:
+    """Whether ``function`` takes its receiver: a ``self`` parameter in any
+    form (``self``, ``&self``, ``&mut self``, ``mut self``, ``&'a self``, which
+    tree-sitter-rust parses as a ``self_parameter``, or the typed
+    ``self: Pin<&mut Self>`` / ``self: Box<Self>``, a ``parameter`` whose
+    pattern is ``self``).
+
+    A trait function without one (``Default::default``, ``From::from``,
+    ``FromStr::from_str``) builds a value instead of running on one, so the
+    type being constructed somewhere is no evidence that it runs.
+    """
+    params = function.child_by_field_name("parameters")
+    for param in params.named_children if params is not None else ():
+        if param.type == "self_parameter":
+            return True
+        pattern = param.child_by_field_name("pattern") if param.type == "parameter" else None
+        if pattern is not None and pattern.type == "self":
+            return True
+    return False
 
 
 def _rust_mark_runs_with_type(method: Symbol, trait: str) -> None:

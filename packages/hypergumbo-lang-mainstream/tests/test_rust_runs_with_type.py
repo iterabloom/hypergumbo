@@ -63,9 +63,7 @@ def test_operator_traits(tmp_path: Path, header: str, body: str) -> None:
 
 
 @pytest.mark.parametrize("header, body", [
-    ("impl From<u8> for T", "fn from(v: u8) -> T { T(v) }"),
     ("impl Into<u8> for T", "fn into(self) -> u8 { self.0 }"),
-    ("impl std::convert::TryFrom<u16> for T", "type Error = (); fn try_from(v: u16) -> Result<T, ()> { Err(()) }"),
     ("impl TryInto<u16> for T", "type Error = (); fn try_into(self) -> Result<u16, ()> { Err(()) }"),
     ("impl AsRef<u8> for T", "fn as_ref(&self) -> &u8 { &self.0 }"),
     ("impl AsMut<u8> for T", "fn as_mut(&mut self) -> &mut u8 { &mut self.0 }"),
@@ -81,7 +79,6 @@ def test_conversion_traits(tmp_path: Path, header: str, body: str) -> None:
     ("impl std::fmt::Display for T", "fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { Ok(()) }"),
     ("impl Clone for T", "fn clone(&self) -> T { T(self.0) }"),
     ("impl Hash for T", "fn hash<H: Hasher>(&self, h: &mut H) {}"),
-    ("impl Default for T", "fn default() -> T { T(0) }"),
     ("impl Iterator for T", "type Item = u8; fn next(&mut self) -> Option<u8> { None }"),
     ("impl Future for T", "type Output = (); fn poll(self: Pin<&mut Self>, c: &mut Context<'_>) -> Poll<()> { Poll::Ready(()) }"),
     ("impl Write for T", "fn write(&mut self, b: &[u8]) -> io::Result<usize> { Ok(0) }"),
@@ -98,6 +95,50 @@ def test_every_other_trait_the_run_does_not_declare(
     methods = _one_impl(tmp_path, header, body)
     assert len(methods) == 1
     assert set(methods.values()) == {"trait_impl"}
+
+
+@pytest.mark.parametrize("header, body", [
+    ("impl Default for T", "fn default() -> T { T(0) }"),
+    ("impl From<u8> for T", "fn from(v: u8) -> T { T(v) }"),
+    ("impl TryFrom<u16> for T", "type Error = (); fn try_from(v: u16) -> Result<T, ()> { Err(()) }"),
+    ("impl FromStr for T", "type Err = (); fn from_str(s: &str) -> Result<T, ()> { Err(()) }"),
+    ("impl FromIterator<u8> for T", "fn from_iter<I: IntoIterator<Item = u8>>(i: I) -> T { T(0) }"),
+    ("impl<'de> serde::Deserialize<'de> for T",
+     "fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> { todo!() }"),
+])
+def test_a_trait_function_without_self_is_not_marked(
+    tmp_path: Path, header: str, body: str,
+) -> None:
+    """It builds a value instead of running on one: that the type is
+    constructed somewhere says nothing about whether it runs."""
+    methods = _one_impl(tmp_path, header, body)
+    assert len(methods) == 1
+    assert set(methods.values()) == {None}
+
+
+@pytest.mark.parametrize("header, body, value", [
+    ("impl Into<u8> for T", "fn into(self) -> u8 { self.0 }", "conversion"),
+    ("impl AsRef<u8> for T", "fn as_ref(&self) -> &u8 { &self.0 }", "conversion"),
+    ("impl Future for T",
+     "type Output = (); fn poll(self: Pin<&mut Self>, c: &mut Context<'_>) -> Poll<()> { Poll::Ready(()) }",
+     "trait_impl"),
+    ("impl Wake for T", "fn wake(self: Arc<Self>) {}", "trait_impl"),
+    ("impl Iterator for T", "type Item = u8; fn next(mut self: &mut Self) -> Option<u8> { None }", "trait_impl"),
+])
+def test_every_form_of_self_is_a_receiver(
+    tmp_path: Path, header: str, body: str, value: str,
+) -> None:
+    methods = _one_impl(tmp_path, header, body)
+    assert set(methods.values()) == {value}
+
+
+def test_only_the_receiving_functions_of_a_block_are_marked(tmp_path: Path) -> None:
+    methods = _one_impl(
+        tmp_path, "impl Iterator for T",
+        "type Item = u8; fn next(&mut self) -> Option<u8> { None } "
+        "fn helper() -> u8 { 0 }",
+    )
+    assert methods == {"T::next": "trait_impl", "T::helper": None}
 
 
 def test_every_method_of_the_impl_block_is_marked(tmp_path: Path) -> None:
