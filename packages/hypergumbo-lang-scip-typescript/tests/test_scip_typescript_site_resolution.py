@@ -18,7 +18,8 @@ from typing import Any, List, Tuple
 from hypergumbo_core.analyze.base import populate_kind_stable_ids
 from hypergumbo_core.analyze.merge_producers import merge_producer_records
 from hypergumbo_core.ir import AnalysisRun, Edge, Symbol
-from hypergumbo_core.linkers.registry import LinkerResult
+from hypergumbo_core.finalize import demote_superseded_stubs
+from hypergumbo_core.linkers.registry import LinkerResult, stamp_consumed
 from hypergumbo_core.linkers.site_resolution import resolve_at_sites
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.sites import SiteTable
@@ -138,6 +139,36 @@ class TestOnTheRecording:
         assert column == 32
         (target,) = sites["src/app.ts"][(38, column)]
         assert target is not None and target.moniker.endswith("Store#load().")
+
+
+class TestTheGrant:
+    def test_every_stub_the_linker_answered_or_consumed_is_demoted_beside_it(self) -> None:
+        symbols, edges, _, result = _linked(site_project_index_bytes())
+        stamp_consumed(result, "site-resolution-linker", edges)
+        graph = edges + result.edges
+        demote_superseded_stubs(symbols, graph)
+        by_id = {e.id: e for e in graph}
+        answered = {ref: edge for edge in result.edges for ref in edge.derived_from}
+        assert answered and result.consumed, "the reach: both channels carry stubs"
+        for stub_id, edge in answered.items():
+            assert by_id[stub_id].meta["superseded_by"] == edge.id
+            assert by_id[stub_id].meta["superseded_by_origin"] == ["site-resolution-linker"]
+        for stub_id, target in result.consumed:
+            held = by_id[by_id[stub_id].meta["superseded_by"]]
+            assert (held.src, held.dst, held.is_resolved) == (by_id[stub_id].src, target, True)
+
+    def test_the_control_no_stub_the_linker_left_is_demoted_by_it(self) -> None:
+        """The same-site rule may still demote one beside the backend's own
+        edge (``run`` on the union, line 26); this pass may not."""
+        symbols, edges, _, result = _linked(site_project_index_bytes())
+        stamp_consumed(result, "site-resolution-linker", edges)
+        graph = edges + result.edges
+        demote_superseded_stubs(symbols, graph)
+        for line, callee, _why in SITE_PROJECT_UNANSWERED:
+            (stub,) = [e for e in graph if e.line == line and not e.is_resolved
+                       and e.dst.endswith(f":{callee}:unresolved")]
+            origin = (stub.meta or {}).get("superseded_by_origin", [])
+            assert "site-resolution-linker" not in origin, (line, callee)
 
 
 class TestTheNegativeControl:

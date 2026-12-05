@@ -168,7 +168,7 @@ class TestTheRegistration:
         (linker,) = [lk for lk in get_all_linkers() if lk.name == "site-resolution-linker"]
         assert linker.priority == 17
         assert linker.depends_on == [["javascript"], ["scip_typescript"]]
-        assert linker.supersedes_consumed_stub is False
+        assert linker.supersedes_consumed_stub is True
 
 
 class TestTheChannel:
