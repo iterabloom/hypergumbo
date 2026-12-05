@@ -141,9 +141,11 @@ claims:
           directory, so it reads no .gitleaks.toml or .gitleaksignore from
           the analysed repository. Runs only when the optional binary is
           installed.
-        - rust-analyzer --version, scip-python --version and
-          scip-typescript --version, capability
-          probes that read nothing. NOT indexing requests: rust-analyzer
+        - rust-analyzer --version, scip-python --version,
+          scip-typescript --version and scip-java --version, capability
+          probes that read nothing (scip-java's launcher, run for the
+          first time, fetches its own jars into Coursier's cache; its
+          install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
           executes a project's build.rs and proc macros when it indexes,
           and a default run never asks it to.
 
@@ -170,6 +172,13 @@ claims:
           --backend scip-typescript, by HYPERGUMBO_SCIP_TYPESCRIPT, or by
           [backends] scip_typescript in the user's config.toml or the
           analysed repository's own .hypergumbo.toml.
+        - scip-java index. EXECUTES the analysed project's Maven or
+          Gradle build with a compiler plugin attached: its build
+          scripts, the plugins its build declares and the build tool its
+          wrapper names all run, and the build tool downloads what the
+          build declares. Enabled by --backend scip-java, by
+          HYPERGUMBO_SCIP_JAVA=1, or by a trust-backend grant for the
+          repository; never by a config file.
 
       Anything else — curl, pip, rustup, or an unwrapped subprocess call —
       is prohibited. The previous wording of this claim ("Runtime CLI

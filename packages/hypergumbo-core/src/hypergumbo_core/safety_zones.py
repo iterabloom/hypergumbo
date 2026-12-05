@@ -73,10 +73,11 @@ How to use — the full wrapper inventory, by zone:
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
   python from ``PATH``), :func:`backend_index_scip_typescript` (static
-  inference: launches nothing) and
+  inference: launches nothing),
   :func:`backend_index_rust_analyzer`, which EXECUTES the project's
-  ``build.rs`` and proc macros. One wrapper each, so a claim can permit one
-  and prohibit another (INV-tusos).
+  ``build.rs`` and proc macros, and :func:`backend_index_scip_java`, which
+  EXECUTES the project's Maven or Gradle build. One wrapper each, so a claim
+  can permit one and prohibit another (INV-tusos).
 
 What this pattern does NOT do:
 - It does NOT prevent misuse for the NON-enforced wrappers — a
@@ -874,6 +875,32 @@ def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess
     ``--yarn-workspaces`` and ``--pnpm-workspaces`` run ``yarn`` and ``pnpm``
     in the project, and ``--infer-tsconfig`` writes a ``tsconfig.json`` into
     the project directory.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
+
+
+def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run ``scip-java index`` over the analysed repository.
+
+    SAFETY ZONE: ``analyser_backend``. Like rust-analyzer's, THIS LAUNCH
+    EXECUTES THE ANALYSED REPOSITORY'S CODE: scip-java runs the project's own
+    Maven or Gradle build with a compiler plugin attached, and the build runs
+    the repository's build scripts (``build.gradle(.kts)``,
+    ``settings.gradle(.kts)``), the plugins its ``pom.xml`` binds, and the
+    build tool its wrapper names (``gradlew`` / ``mvnw`` download and run a
+    distribution). The build tool downloads the dependencies and plugins the
+    build declares: that network access is the build's, made by the build
+    tool's own process, not by hypergumbo. It is reached only when the
+    scip-java backend is selected -- ``--backend scip-java``,
+    ``HYPERGUMBO_SCIP_JAVA=1``, or a ``trust-backend scip-java`` grant for the
+    repository (ADR-0045); never by a config file.
+
+    The build writes where a build writes: ``target/`` or ``build/`` in the
+    repository (cleaned first: the default goals begin with ``clean``), and
+    the build tool's caches (``~/.m2``, ``~/.gradle``). scip-java's own
+    output, the index and its semanticdb directory, goes into a
+    ``tmp_artifact`` scratch directory.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

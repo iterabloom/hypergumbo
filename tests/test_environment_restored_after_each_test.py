@@ -30,7 +30,7 @@ import pytest
 from hypergumbo_core.cli import main
 
 _SET_HERE = ("HG_LEAK_PROBE_SET", "HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON",
-             "HYPERGUMBO_SCIP_TYPESCRIPT")
+             "HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_JAVA")
 _BEFORE = {name: os.environ.get(name) for name in _SET_HERE}
 
 

@@ -60,8 +60,9 @@ this order:
    repo-relative (``_relativize_ir_paths``).
 2. **Producer merge** (ADR-0057 §3, ``merge_producer_records``): when two
    producers analyzed the same declarations (tree-sitter ``rust`` with the
-   SCIP ``rust_analyzer`` arm, ``python`` with ``scip_python``, or
-   ``javascript`` with ``scip_typescript``), their
+   SCIP ``rust_analyzer`` arm, ``python`` with ``scip_python``,
+   ``javascript`` with ``scip_typescript``, or ``java`` and ``kotlin`` with
+   ``scip_java``), their
    records fold into one symbol per declaration. A producer with no merge
    declaration is refused, not passed through.
 3. **Framework enrichment** (ADR-3aaa): ``refine_frameworks`` checks
@@ -108,8 +109,8 @@ After a survey, ``cmd_run`` evicts stale cache entries
 (``_maybe_evict_cache``, never the entry just written) before reporting the
 cache footprint.
 
-``--backend {tree-sitter,rust-analyzer,scip-python,scip-typescript}`` is a
-global flag.
+``--backend {tree-sitter,rust-analyzer,scip-python,scip-typescript,scip-java}``
+is a global flag.
 ``main`` accepts it in any position relative to the subcommand, in both the
 ``--backend X`` and ``--backend=X`` forms, strips it from argv
 (``_strip_backend_flag``, which rejects a missing or unknown value with exit
@@ -3661,7 +3662,7 @@ def cmd_uninstall_gitleaks(args: argparse.Namespace) -> int:
 
 
 BACKEND_CHOICES: tuple[str, ...] = (
-    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript",
+    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript", "scip-java",
 )
 """The values ``--backend`` accepts: the root parser's ``choices=`` and the
 pre-scan's validation read this one tuple, so they cannot drift apart."""
@@ -3762,6 +3763,17 @@ def _apply_backend_choice(choice: str) -> None:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
     elif ts_decision is False:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
+    # And the scip-java backend. Its indexing runs the project's build, so
+    # the flag is the per-run form of a trust grant, like rust-analyzer's.
+    from .backend_selection import SCIP_JAVA_ENV_VAR, resolve_scip_java_optin
+
+    java_decision = resolve_scip_java_optin(flag_choice=choice, environ={})
+    if java_decision is True:
+        _ensure_scip_java_integration_or_exit()
+        _ensure_scip_java_binary_or_exit()
+        os.environ[SCIP_JAVA_ENV_VAR] = "1"
+    elif java_decision is False:
+        os.environ[SCIP_JAVA_ENV_VAR] = "0"
 
 
 def _exit_integration_missing(backend: str) -> None:
@@ -3779,6 +3791,34 @@ def _exit_integration_missing(backend: str) -> None:
         f"  pipx install 'hypergumbo[{backend}]' --force\n"
         f"(or 'pipx inject hypergumbo hypergumbo-lang-{backend}' to add it "
         "to an existing install).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def _ensure_scip_java_integration_or_exit() -> None:
+    """Exit 2 naming the missing Python wrapper package for scip-java."""
+    from .scip_java_install import is_scip_java_integration_installed
+
+    if not is_scip_java_integration_installed():
+        _exit_integration_missing("scip-java")
+
+
+def _ensure_scip_java_binary_or_exit() -> None:
+    """Exit 2 when the ``scip-java`` launcher is missing or does not answer ``--version``."""
+    from .install_steps import scip_java_install_steps
+    from .scip_java_install import is_scip_java_available
+
+    if is_scip_java_available():
+        return
+    print(
+        "hypergumbo: error: --backend scip-java needs the 'scip-java' "
+        "launcher.\n"
+        "\n"
+        f"{scip_java_install_steps()}\n"
+        "\n"
+        "(scip-java runs the repository's Maven or Gradle build: indexing "
+        "executes its build scripts and the plugins its build declares.)",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -3959,10 +3999,12 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
     store to the human account, exactly as ``tracker init`` does for its
     config. Documented rather than pretended.
     """
-    from .backend_trust import read_decision, record_decision, trust_store_root
+    from .backend_trust import manifests_of, read_decision, record_decision, trust_store_root
 
     repo_root = Path(args.path).resolve()
     backend = args.backend_name
+    revoking, advisory = manifests_of(backend)
+    revoking_names = ", ".join(revoking)
 
     if args.show:
         decision = read_decision(repo_root, backend)
@@ -3975,18 +4017,19 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
             # here would be true of the effective answer and misleading about
             # what happened.
             print(f"{backend}: REVOKED for {decision.repo_path}")
+            changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
             print(
-                "  build.rs has changed since you granted this. The grant no "
-                "longer applies (ADR-0045 ruling 7) — review the new build "
-                "script, then re-run this command to grant it again.",
+                f"  {changed} has changed since you granted this. The grant no "
+                "longer applies (ADR-0045 ruling 7) — review the change, then "
+                "re-run this command to grant it again.",
             )
             return 0
         state = "GRANTED" if decision.granted else "DECLINED"
         print(f"{backend}: {state} for {decision.repo_path}")
         if decision.advisory_changed:
             print(
-                "  NOTE: Cargo.toml has changed since this decision was "
-                "recorded. That does not revoke the grant — only build.rs "
+                f"  NOTE: {', '.join(advisory)} has changed since this decision was "
+                f"recorded. That does not revoke the grant — only {revoking_names} "
                 "does. Mentioned so the change is not invisible.",
             )
         return 0
@@ -4001,10 +4044,11 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
     print(f"{verb} {backend} for {repo_root}")
     print(f"  recorded in {trust_store_root()}")
     if granted:
-        print(
-            "  Indexing this repository will run its build scripts (build.rs) "
-            "and proc macros as you.",
+        what = (
+            "its Maven or Gradle build, and every build script and plugin it declares,"
+            if backend == "scip_java" else "its build scripts (build.rs) and proc macros"
         )
+        print(f"  Indexing this repository will run {what} as you.")
     return 0
 
 
@@ -11023,10 +11067,14 @@ For help on ALL commands:   hypergumbo --help --all"""
             "'scip-typescript' activates the SCIP-backed TypeScript and "
             "JavaScript analyzer (the TypeScript compiler via scip-typescript; "
             "executes nothing; needs the scip-typescript npm package, and "
-            "prints its install steps when it is missing). 'tree-sitter' turns every opt-in "
+            "prints its install steps when it is missing). 'scip-java' "
+            "activates the SCIP-backed Java and Kotlin analyzer (the compilers "
+            "via scip-java; RUNS THE REPOSITORY'S MAVEN OR GRADLE BUILD, so it "
+            "executes the build's scripts and plugins; needs a JDK and the "
+            "scip-java launcher). 'tree-sitter' turns every opt-in "
             "backend off for this run. Default: the environment "
             "(HYPERGUMBO_RUST_ANALYZER / HYPERGUMBO_SCIP_PYTHON / "
-            "HYPERGUMBO_SCIP_TYPESCRIPT), then the "
+            "HYPERGUMBO_SCIP_TYPESCRIPT / HYPERGUMBO_SCIP_JAVA), then the "
             "per-repository trust grant or the config tiers."
         ),
     )
@@ -11891,8 +11939,8 @@ The output begins with passes suggested for your current directory."""
         "backend_name",
         metavar="BACKEND",
         type=_backend_trust_name,
-        help=("Backend to decide about (currently: rust-analyzer; the "
-              "rust_analyzer spelling is accepted too)"),
+        help=("Backend to decide about (rust-analyzer or scip-java; the "
+              "rust_analyzer and scip_java spellings are accepted too)"),
     )
     p_trust.add_argument(
         "path", nargs="?", default=".", help="Repository root (default: .)",

@@ -44,6 +44,12 @@ had to remember the check would eventually forget, and forgetting fails OPEN.
 HONEST LIMIT: only TOP-LEVEL manifests are hashed, so no form of this
 protects against a *dependency's* build script.
 It catches tampering with this project's own build script, and nothing else.
+
+THE FILES ARE THE BACKEND'S (:func:`manifests_of`). The paragraphs above are
+the Rust backend's pair. The scip-java backend runs a Maven or Gradle build,
+where the build scripts, ``pom.xml`` and the wrapper files are what executes;
+all of them revoke, none is advisory (``_SCIP_JAVA_REVOKING_MANIFESTS`` says
+why ``pom.xml`` is among them).
 """
 
 from __future__ import annotations
@@ -74,6 +80,38 @@ _REVOKING_MANIFESTS = ("build.rs",)
 #: Hashed and reported, but never revoking — a changed ``Cargo.toml`` is worth
 #: seeing on ``--show`` and is not worth interrupting a run for.
 _ADVISORY_MANIFESTS = ("Cargo.toml",)
+
+#: The scip-java backend runs the project's Maven or Gradle build. What
+#: EXECUTES there is wider than Rust's one file: a Gradle build script and
+#: settings script are programs; ``pom.xml`` names the plugins that run (an
+#: ``exec`` plugin bound to the compile phase runs any command); the wrapper
+#: scripts and their properties choose which build tool is downloaded and
+#: run; ``.mvn/extensions.xml`` loads code into Maven itself. Every one of
+#: them revokes. ``pom.xml`` revokes although it changes with every
+#: dependency bump: it is the file that says what runs, and with the plugin
+#: list inside it there is no quieter file to watch instead.
+#:
+#: HONEST LIMIT, the same as Rust's: only these TOP-LEVEL files are hashed.
+#: A subproject's build script, ``buildSrc`` and an included build
+#: (``build-logic``) execute too and are not watched.
+_SCIP_JAVA_REVOKING_MANIFESTS = (
+    "pom.xml",
+    "build.gradle", "build.gradle.kts",
+    "settings.gradle", "settings.gradle.kts",
+    "gradlew", "gradle/wrapper/gradle-wrapper.properties",
+    "mvnw", ".mvn/wrapper/maven-wrapper.properties", ".mvn/extensions.xml",
+)
+
+#: Per backend: (revoking files, advisory files). A backend not listed here
+#: has the Rust pair, the store's original and only one before scip-java.
+_MANIFESTS_BY_BACKEND: Dict[str, "tuple[tuple[str, ...], tuple[str, ...]]"] = {
+    "scip_java": (_SCIP_JAVA_REVOKING_MANIFESTS, ()),
+}
+
+
+def manifests_of(backend: str) -> "tuple[tuple[str, ...], tuple[str, ...]]":
+    """``(revoking, advisory)`` file names for ``backend``'s grant."""
+    return _MANIFESTS_BY_BACKEND.get(backend, (_REVOKING_MANIFESTS, _ADVISORY_MANIFESTS))
 
 _STORE_DIRNAME = "trust.d"
 
@@ -179,13 +217,14 @@ def record_decision(
             f"executes_analysed_code: {accepted}).",
         )
     resolved = Path(repo_root).resolve()
+    revoking, advisory = manifests_of(backend)
     decision = TrustDecision(
         backend=backend,
         granted=granted,
         recorded_grant=granted,
         repo_path=str(resolved),
-        build_digest=_digest_of(resolved, _REVOKING_MANIFESTS),
-        advisory_digest=_digest_of(resolved, _ADVISORY_MANIFESTS),
+        build_digest=_digest_of(resolved, revoking),
+        advisory_digest=_digest_of(resolved, advisory),
     )
     path = _record_path(resolved, environ)
     existing = _load_record(path)
@@ -231,8 +270,9 @@ def read_decision(
         return None
     recorded_build = str(entry.get("build_digest", ""))
     recorded_adv = str(entry.get("advisory_digest", ""))
+    revoking, advisory = manifests_of(backend)
     build_changed = bool(recorded_build) and recorded_build != _digest_of(
-        resolved, _REVOKING_MANIFESTS,
+        resolved, revoking,
     )
     recorded_grant = bool(entry.get("granted", False))
     return TrustDecision(
@@ -249,6 +289,6 @@ def read_decision(
         advisory_digest=recorded_adv,
         build_changed=build_changed,
         advisory_changed=bool(recorded_adv) and recorded_adv != _digest_of(
-            resolved, _ADVISORY_MANIFESTS,
+            resolved, advisory,
         ),
     )

@@ -30,7 +30,7 @@ import yaml
 from hypergumbo_core import safety_zones
 
 _WRAPPERS = ["backend_index_rust_analyzer", "backend_index_scip_python",
-             "backend_index_scip_typescript"]
+             "backend_index_scip_typescript", "backend_index_scip_java"]
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 
 
@@ -110,6 +110,6 @@ def test_the_claim_text_names_every_backend_launch_and_its_enablers() -> None:
     for needle in ("rust-analyzer scip", "scip-python index", "scip-python --version",
                    "scip-typescript index", "scip-typescript --version",
                    "HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON",
-                   "HYPERGUMBO_SCIP_TYPESCRIPT",
+                   "HYPERGUMBO_SCIP_TYPESCRIPT", "scip-java index", "HYPERGUMBO_SCIP_JAVA",
                    ".hypergumbo.toml", "trust-backend", "analyser_backend"):
         assert needle in text, needle
