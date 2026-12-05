@@ -92,7 +92,7 @@ from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
-from hypergumbo_core.scip.edges import scip_index_to_edges
+from hypergumbo_core.scip.edges import absorb_heritage_references, scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols, symbol_information_kind_values
 from hypergumbo_core.scip.resolve import MonikerResolver
 from hypergumbo_core.scip.sites import SiteTable, site_references
@@ -396,6 +396,7 @@ def translate_scip_typescript_to_hg(
         index, run_id=run_id, resolve_symbol=internal_of, site_position=columns,
         namespaces_enclose=False,
     ))
+    edges = absorb_heritage_references(index, edges)
     if sites is not None:
         # A resolver of its own: the edges' resolver counts what it refused,
         # and the report says how many edge endpoints that was.
