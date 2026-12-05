@@ -22,7 +22,13 @@ What it reads into a name: a Java constructor is the one member whose last
 two segments are equal. A Java METHOD named like its class (legal, and rare)
 reads as a constructor too; its key then matches nothing of scip-java's, and
 both records stay unfolded, which is the merge pass's answer for any
-disagreement.
+disagreement. (On jedis, ``LCSParams.LCSParams()``: the static method and
+its class both stay unfolded, since scip-java's bare method name then keys
+as the class does.)
+
+A Kotlin name in backticks (``fun `happy path`()``) keys without them: the
+Kotlin syntax arm keeps the backticks, scip-java does not (221 records on
+okhttp stayed unfolded on that alone).
 """
 from __future__ import annotations
 
@@ -37,6 +43,8 @@ def jvm_member_key(name: str) -> str:
     """The backend-neutral declaration name of a JVM producer's record."""
     segments = name.split(".")
     last = segments[-1]
+    if len(last) > 2 and last[0] == last[-1] == "`":
+        last = last[1:-1]
     if last == CONSTRUCTOR_KEY:
         return CONSTRUCTOR_KEY
     if len(segments) >= 2 and (last == _KOTLIN_CONSTRUCTOR or last == segments[-2]):
