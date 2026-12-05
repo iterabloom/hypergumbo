@@ -32,6 +32,12 @@ Maven and Gradle caches.
 | edges whose (source, target, type) is gone | 22 | 142 |
 | wall time without / with | 2:46 / 2:15 | 1:23 / 3:47 |
 
+The `implements` and `references` rows were taken with a shared SCIP
+importer that typed a method implementing another as `implements` and
+emitted a `references` edge beside it from the same relationship. Each such
+relationship is now one `overrides` edge; these two rows have not been
+measured again.
+
 Most other removed edges are the same edge on another line: the syntax
 arm's call edge sits on the statement's first line, scip-java's on the
 callee's name. Wall times are single runs on a shared machine, not
