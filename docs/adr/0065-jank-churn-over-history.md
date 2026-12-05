@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0065: `hypergumbo jank` — Churn Over History, Joined To Complexity, Callers And Tests
 
-Status: Proposed
+Status: Accepted (2026-12-05, owner approval)
 Date: 2026-12-04
 Related: [ADR-0010](0010-modular-packages-and-smart-testing.md) (packages are
 tested in isolation, which is why the terminal UI is a package of its own),
