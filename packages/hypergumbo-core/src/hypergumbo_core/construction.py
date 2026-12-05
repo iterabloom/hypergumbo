@@ -88,6 +88,17 @@ _CONSTRUCTED_TYPES_BY_LANGUAGE: dict[str, frozenset[str]] = {
     "cpp": _CPP_CONSTRUCTED_KINDS,
 }
 
+#: The values of the symbol meta key ``runs_with_type`` (``axis_meta_keys``):
+#: how the language runs a member on values of its owner type with no call
+#: expression naming it. ``destructor``: when a value is destroyed;
+#: ``operator``: for an operator expression on a value; ``conversion``: for a
+#: conversion of a value; ``trait_impl``: it implements a contract declared
+#: outside the tree, which code outside the tree calls on a value. A closed
+#: set: another value confers nothing.
+RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
+    "destructor", "operator", "conversion", "trait_impl",
+})
+
 #: Languages in which a construction whose argument count admits exactly one
 #: declared constructor is drawn a second ``instantiates`` edge straight to it
 #: (C++ ``C x(1)`` -> ``C::C(int)``, at the same caller and line) by the
