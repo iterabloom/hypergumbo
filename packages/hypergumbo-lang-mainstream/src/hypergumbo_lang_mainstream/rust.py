@@ -37,6 +37,19 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   type the tree does not declare gets no edge. A unit struct or unit variant
   (``Unit``, ``Shape::Empty``) is no construction this pass reads
 - ``implements`` edges for ``impl Trait for Struct``
+- ``meta["runs_with_type"]`` on each method of an ``impl Trait for Type``
+  whose trait the run does not declare (the lookup that decides the
+  ``implements`` edge, over every file's declarations): ``destructor`` for
+  ``Drop``, ``operator`` for a ``core::ops`` / ``core::cmp`` trait,
+  ``conversion`` for ``From`` / ``Into`` / ``TryFrom`` / ``TryInto`` /
+  ``AsRef`` / ``AsMut``, ``trait_impl`` for any other (``Debug``,
+  ``Iterator``, ``tower::Service``). The language or code outside the tree
+  runs these on values of the type, and no call expression of the tree names
+  them. Read from the impl header, never the method's name: an inherent
+  ``fn eq`` is not marked, and an impl of a trait of the tree is reached
+  through that trait (``dispatches_to``). A trait declared only inside a
+  macro expansion is no declaration the run sees, so an impl of one is
+  marked too
 - ``module_attr_ref`` edges for bare path-attribute reads
 - Import relationships (use statements). A ``use`` path that starts inside
   the tree (``crate``, ``self``, ``super``, or an in-tree package's name)
@@ -4952,6 +4965,19 @@ def _extract_edges_from_file(
                     if not trait_sym and "::" in trait_name:
                         short_trait = trait_name.rsplit("::", 1)[-1]
                         trait_sym = _lookup_trait(short_trait)
+                    if trait_sym is None and span_index is not None:
+                        # No trait of this name in the run (every declaration
+                        # of every file is in the kind index by now): the
+                        # language, or code outside the tree, runs this
+                        # block's methods on values of the type.
+                        body = node.child_by_field_name("body")
+                        for member in body.named_children if body is not None else ():
+                            method_sym = (
+                                symbol_declared_by(member, span_index)
+                                if member.type == "function_item" else None
+                            )
+                            if method_sym is not None:
+                                _rust_mark_runs_with_type(method_sym, trait_name)
                     impl_sym = local_symbols.get(impl_type_name) or global_symbols.get(impl_type_name)
                     if trait_sym and impl_sym:
                         edges.append(Edge.create(
@@ -5741,6 +5767,51 @@ _RUST_STD_TRAIT_NAMES: frozenset[str] = frozenset({
     # std::borrow
     "Borrow", "BorrowMut", "ToOwned",
 })
+
+
+#: The ``core::ops`` and ``core::cmp`` traits whose methods the language calls
+#: for an operator expression on a value (``a + b``, ``a[i]``, ``*a``, ``a ==
+#: b``, ``a < b``, ``f(x)`` on a value): ``runs_with_type="operator"``. A
+#: language fact, read off the trait an ``impl`` header names (``Drop``, also in
+#: ``core::ops``, is the destructor and is read on its own).
+_RUST_OPERATOR_TRAITS: frozenset[str] = frozenset({
+    "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not",
+    "BitAnd", "BitOr", "BitXor", "Shl", "Shr",
+    "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign",
+    "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign",
+    "Index", "IndexMut", "Deref", "DerefMut",
+    "Fn", "FnMut", "FnOnce",
+    "PartialEq", "Eq", "PartialOrd", "Ord",
+})
+
+#: The ``core::convert`` traits whose methods run for a conversion of a value
+#: (``T::from(x)``, ``x.into()``, ``x.as_ref()``):
+#: ``runs_with_type="conversion"``.
+_RUST_CONVERSION_TRAITS: frozenset[str] = frozenset({
+    "From", "Into", "TryFrom", "TryInto", "AsRef", "AsMut",
+})
+
+
+def _rust_mark_runs_with_type(method: Symbol, trait: str) -> None:
+    """Record on ``method`` that the language runs it on values of its type.
+
+    ``method`` is declared in ``impl <trait> for <Type>`` and the run declares
+    no trait of that name (the caller's lookup), so code outside the tree
+    calls it: the destructor (``Drop``), an operator, a conversion, or any
+    other trait's method (``Debug::fmt``, ``Iterator::next``,
+    ``tower::Service::call``). The value is chosen by the trait the header
+    names, never by the method's own name, and is written as a literal at each
+    write so the meta-key gates can read it.
+    """
+    short = trait.rsplit("::", 1)[-1]
+    if short == "Drop":
+        method.meta = {**(method.meta or {}), "runs_with_type": "destructor"}
+    elif short in _RUST_OPERATOR_TRAITS:
+        method.meta = {**(method.meta or {}), "runs_with_type": "operator"}
+    elif short in _RUST_CONVERSION_TRAITS:
+        method.meta = {**(method.meta or {}), "runs_with_type": "conversion"}
+    else:
+        method.meta = {**(method.meta or {}), "runs_with_type": "trait_impl"}
 
 
 def _extract_attribute_edges(
