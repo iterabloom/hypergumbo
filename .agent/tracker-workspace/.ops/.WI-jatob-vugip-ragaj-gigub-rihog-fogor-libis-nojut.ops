@@ -40,3 +40,73 @@
   clock: 4  # 11d4
   nonce: 11d4  # 11d4
   message: "DESIGN REVIEW DONE, NOTHING BUILT, AWAITING THE OWNER'S RULINGS (2026-12-04). The build I proposed in the measurement note (a headline narrowed to \"no use found in this tree\", the rest in buckets) was put to an independent review in light of the ADRs, the spec and the code: ~/hypergumbo_lab_notebook/demo_prep_12022026/JATOB_DESIGN_REVIEW.md. Measurement: JATOB_MEASUREMENT_12042026.md beside it.\n\nTHE REVIEW'S RECOMMENDATION: do not narrow dead_candidates and do not rename the headline. Add structure as labels, and fix causes where the data is produced.\nIts reasons, each checked by it against the prototypes or the code:\n- The proposal raises precision by shrinking the list and does not measure what leaves it: the proposed headline holds 0 of the 2,150 candidates labelled test-only (which this item counts as right); 2,763 candidates fall in no named bucket and were never sampled.\n- The tier figures are per-item rates from a draw capped per tree. Weighted by each tree's population the refined headline's 42% becomes about 9.5%, which is today's level.\n- Each item had one judge; the rules were fitted on the sample they are scored on.\n- Existing mechanisms the proposal would duplicate: a lexical scan is already in the command (_compute_cross_language_hits demotes at 3 hits; config_name_hits is published and cannot demote); \"members the language runs\" has a home in initializer_hops and should come from analyzer facts, not a name list in the consumer.\n- The largest single cause by count is an export-flag gap: one C API file of rocksdb holds 1,049 of the 2,529 items of the refined headline.\n\nORDER IT PROPOSES: (1) an unresolved stub tied among one callable's overloads is a mention of that callable only (unresolved_call_hops does not read meta.candidates); (2) a label on each candidate, root or reached only from candidates, nothing removed, and the existing demoters passed on to code only a demoted function calls; (3) a re-measurement with a frozen rule set, fresh trees, a sample from every bucket, figures weighted per repository and pooled, and a double-judged subset; (4) cause fixes filed in order: export flags for C/C++ APIs, a \"runs with its type\" hop with the Rust std-trait facts, entry-detection gaps, missed direct calls and template bindings, naming bugs, test-file detection; stated limits for the rest.\n\nTHE OWNER'S QUESTIONS are the eight at the end of the review file. Put to the owner in session on 2026-12-04."  # 11d4
+- op: discuss  # 6a29
+  at: '2026-12-04T18:02:15Z'  # 6a29
+  by: agent  # 6a29
+  actor: jgstern_agent  # 6a29
+  clock: 5  # 6a29
+  nonce: 6a29  # 6a29
+  message: "OWNER RULING 2026-12-04 on question 1 of the design review (what the headline list is for): the list stays the list of everything the map could not reach (it is not narrowed), \"as long as we show the short list of safe things first, i.e. sort in descending order of confidence\". So: no candidate leaves dead_candidates for precision's sake; the output is ordered most-confident first. Questions 2 to 8 of the review are not ruled; nothing is built until they are."  # 6a29
+- op: discuss  # 71df
+  at: '2026-12-04T18:02:38Z'  # 71df
+  by: agent  # 71df
+  actor: jgstern_agent  # 71df
+  clock: 6  # 71df
+  nonce: 71df  # 71df
+  message: "OWNER RULING 2026-12-04 on question 2 of the design review (may a lexical name count reach the user): \"agreed\" to the recommendation as quoted back: the count is shown beside each candidate and never removes one. MY READING, stated to the owner just before the ruling and not objected to (not itself ruled): the count may also be a key of the confidence ordering from the question 1 ruling. Questions 3 to 8 are not ruled; nothing is built until they are."  # 71df
+- op: discuss  # 62a9
+  at: '2026-12-04T18:03:32Z'  # 62a9
+  by: agent  # 62a9
+  actor: jgstern_agent  # 62a9
+  clock: 7  # 62a9
+  nonce: 62a9  # 62a9
+  message: "OWNER RULING 2026-12-04 on question 3 of the design review (a candidate called only by other candidates): \"agreed\" to the recommendation as quoted back: it is labelled, naming the root it hangs off, and is not removed. NOT RULED: the review's sub-question under 3 (whether the existing cross-language and no-evidence demotions pass on to everything that hangs only off the demoted item); the owner's message quoted the label recommendation only. Questions 4 to 8 are not ruled; nothing is built until they are."  # 62a9
+- op: discuss  # 0281
+  at: '2026-12-04T18:03:53Z'  # 0281
+  by: agent  # 0281
+  actor: jgstern_agent  # 0281
+  clock: 8  # 0281
+  nonce: '0281'  # 0281
+  message: "OWNER RULING 2026-12-04 on the sub-question under question 3 of the design review: \"agreed\" that the existing cross-language and no-evidence demotions also pass down to everything that hangs only off the demoted item (the review's recommendation: yes, with the lists published). This supersedes the \"NOT RULED\" line of the previous note. Question 3 is now ruled in full. Questions 4 to 8 are not ruled; nothing is built until they are."  # 0281
+- op: discuss  # 83e4
+  at: '2026-12-04T18:04:26Z'  # 83e4
+  by: agent  # 83e4
+  actor: jgstern_agent  # 83e4
+  clock: 9  # 83e4
+  nonce: '83e4'  # 83e4
+  message: "OWNER RULING 2026-12-04 on question 4 of the design review (members the language itself runs): \"agreed\" to the recommendation as quoted back: a fact each analyzer records, plus a \"runs when its type is used\" hop (the review: extending initializer_hops), and no name list in the dead-code reader. Questions 5 to 8 are not ruled; nothing is built until they are."  # 83e4
+- op: discuss  # 9897
+  at: '2026-12-04T18:04:59Z'  # 9897
+  by: agent  # 9897
+  actor: jgstern_agent  # 9897
+  clock: 10  # 9897
+  nonce: '9897'  # 9897
+  message: "OWNER RULING 2026-12-04 on question 5 of the design review (the export flag): \"agreed\" to the recommendation as quoted back: yes, the export flag also covers C extern \"C\" blocks and API-macro headers, Solidity libraries and published Scala members, and it is the first of the cause fixes to be built. Questions 6 to 8 are not ruled; nothing is built until they are."  # 9897
+- op: discuss  # dce1
+  at: '2026-12-04T18:05:27Z'  # dce1
+  by: agent  # dce1
+  actor: jgstern_agent  # dce1
+  clock: 11  # dce1
+  nonce: dce1  # dce1
+  message: "OWNER RULING 2026-12-04 on question 6 of the design review (a call tied among several candidates): \"agreed\" to the recommendation as quoted back: only ties among one callable's overloads count as reached, for now. Widening to every uncut candidate list waits on a per-analyzer check that the lookup considered every in-tree namesake before refusing (the review's condition; not scheduled). Questions 7 and 8 are not ruled; nothing is built until they are."  # dce1
+- op: discuss  # 1462
+  at: '2026-12-04T18:06:04Z'  # 1462
+  by: agent  # 1462
+  actor: jgstern_agent  # 1462
+  clock: 12  # 1462
+  nonce: '1462'  # 1462
+  message: "OWNER RULING 2026-12-04 on question 7 of the design review (the validation standard for the \"after\" figure): \"agreed\" to the recommendation as quoted back: the rules are frozen first; then a fresh sample is drawn from repositories outside the 27 used so far; every bucket is sampled (what was lost as well as what was kept); per-repository and pooled figures are reported with intervals; a subset is judged twice. Question 8 (the envelope version) is not ruled."  # 1462
+- op: discuss  # b7d5
+  at: '2026-12-04T18:06:22Z'  # b7d5
+  by: agent  # b7d5
+  actor: jgstern_agent  # b7d5
+  clock: 13  # b7d5
+  nonce: b7d5  # b7d5
+  message: "AGENT DECISION 2026-12-04 on question 8 of the design review (the envelope version), NOT an owner ruling. The owner's standing ruling of 2026-12-03 makes a version bump the agent's to decide in the spirit of the changelog, the spec and the ADRs; and the question 1 ruling (no candidate leaves dead_candidates for precision's sake) removes the case question 8 was about. Decision: the build adds labels, counts and an ordering, and removes a candidate only on positive evidence it is reached (the export flag, the type-used hop, one callable's overloads, demotions passed down), which is the precedent's MINOR bump. No MAJOR bump and no new key. With questions 1 to 7 ruled, the item is unblocked. Build order from the rulings: export flag first; labels with roots and passed-down demotions; the analyzer facts and the type-used hop; the ordering; then the validation on frozen rules."  # b7d5
+- op: discuss  # 6a9c
+  at: '2026-12-04T18:06:56Z'  # 6a9c
+  by: agent  # 6a9c
+  actor: jgstern_agent  # 6a9c
+  clock: 14  # 6a9c
+  nonce: 6a9c  # 6a9c
+  message: "OWNER RULING 2026-12-04 on question 8 of the design review (the envelope version): \"agreed\" to the recommendation as quoted back: avoid the question. A candidate is removed only on positive evidence (a MINOR bump, as before) and everything else is a label, because other tools read the key. This makes the previous note's agent decision an owner ruling, with the same content. All eight questions are now ruled; the item is unblocked."  # 6a9c

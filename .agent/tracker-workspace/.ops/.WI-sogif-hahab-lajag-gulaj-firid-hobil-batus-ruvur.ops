@@ -1,0 +1,23 @@
+- op: create  # 78f8
+  at: '2026-12-04T23:12:46Z'  # 78f8
+  by: agent  # 78f8
+  actor: jgstern_agent  # 78f8
+  clock: 1  # 78f8
+  nonce: 78f8  # 78f8
+  data:  # 78f8
+    kind: work_item  # 78f8
+    title: "check-package-coverage takes about twice the wall time its test-seconds predict (25 min for ~4,200 test-seconds on 6 CPUs): its pytest workers run without smart-test's OpenMP cap; measure per package and fix"  # 78f8
+    status: todo_hard  # 78f8
+    priority: 2  # 78f8
+    parent:  # 78f8
+    tags:  # 78f8
+    - smart_test  # 78f8
+    - test_infrastructure  # 78f8
+    - performance  # 78f8
+    - developer_experience  # 78f8
+    isbefore: []  # 78f8
+    duplicate_of: []  # 78f8
+    not_duplicate_of: []  # 78f8
+    pr_ref:  # 78f8
+    description: "PROBLEM\nscripts/check-package-coverage (step 9 of scripts/prepr under PREPR_FINAL=1, called as `check-package-coverage --serial`) took 25 minutes in the one run timed (2026-12-03, branch jgstern-agent/feat/tied-calls-keep-candidates, pre-PR run 6: 18:27:04 to 18:52:05 local). The packages' test files sum to about 4,200 test-seconds in smart-test's timing store. On this machine (6 CPUs, `-n auto` gives 6 workers) that is about 700 s if the workers were kept busy: the step ran about 2.1 times that. The owner's guess (2026-12-04): contention may be costing about 2x in wall-clock time.\n\nWHAT THE CODE DOES (read 2026-12-04, dev 72f75fc0c)\n- `run_package` runs `pytest <package tests> -n auto --cov=<package src> --cov-fail-under=100 ...` once per package, 8 packages (core, mainstream, common, extended, tracker, rust-analyzer, scip-python, scip-typescript). `pytest` there is .venv/bin/pytest, called directly with SMART_TEST_ACTIVE=1; smart-test is not in the path.\n- prepr passes --serial, so the packages run one after another, each with 6 workers. Without --serial the script starts all 8 at once, each with `-n auto`: up to 48 workers on 6 CPUs.\n- smart-test caps OpenMP for a run with more than one xdist worker (`omp_threads_for_run`, OMP_NUM_THREADS=1; the mechanism and its measurement are on WI-zuzoz-gopaf-sugur-nusuv-tomum-judih-nahaz-rabik: each worker's torch inference sizes its pool to every core, six workers put up to 36 compute threads on six cores; full suite 45:49 uncapped, 35:16 capped; one test file 401 s against 61 s). check-package-coverage sets no OMP_NUM_THREADS, and `grep OMP_NUM_THREADS` over scripts/ finds it in smart-test only.\n\nLEADING CANDIDATE, NOT MEASURED\nThe step's workers run uncapped, so the pipeline-running tests (core's most of all) are slowed by the same oversubscription smart-test was cured of. The 4,200 test-seconds were recorded by smart-test, i.e. capped, which would by itself explain a step slower than that sum predicts.\n\nOTHER CANDIDATES, NOT EXAMINED\n- coverage tracing (WI-zuzoz measured 1.6x on 17 pipeline runs);\n- start-up and collection paid 8 times, and the embedding model loaded per worker per package;\n- xdist's distribution leaving workers idle behind a few long test files, and the tail of each package run on fewer than 6 workers;\n- whatever else the machine was running during the one timed run (not recorded).\n\nWHAT TO DO\n1. Time the step per package, capped and uncapped, on one commit and an otherwise idle machine: wall seconds and CPU seconds per package, `--serial`. One number each for the packages; core and mainstream are 53% and 30% of the test time.\n2. If the cap accounts for it: apply the same rule smart-test applies (a caller's own OMP_NUM_THREADS is left alone), from one shared place and not a second copy of the rule.\n3. If it does not: say per package where the wall time goes (collection, tests, coverage report), and name the next candidate with its number.\n4. Decide whether the non-serial mode should cap its total workers at the CPU count (8 packages times `-n auto` today).\n\nNOT IN SCOPE: answering per-package coverage from kept records (WI-fomoh-niraz-kuvil-bojun-miguh-sivub-bipad-pojor, owner ruled wont_do 2026-12-04: the records clear 0 of 7 packages).\n\nCLOSE WHEN: a note on this item gives, for one commit, the step's wall time before and after with the per-package split, the cause named with its measurement, and either the fix merged with a test that pins it or the measured reason no fix is worth making."  # 78f8
+    fields: {}  # 78f8

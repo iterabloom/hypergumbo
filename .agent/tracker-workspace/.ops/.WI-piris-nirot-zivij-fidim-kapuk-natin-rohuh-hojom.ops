@@ -1,0 +1,21 @@
+- op: create  # dcb5
+  at: '2026-12-04T18:23:23Z'  # dcb5
+  by: agent  # dcb5
+  actor: jgstern_agent  # dcb5
+  clock: 1  # dcb5
+  nonce: dcb5  # dcb5
+  data:  # dcb5
+    kind: work_item  # dcb5
+    title: "smart-test writes each self-selected run's selection over the committed manifest: a test run leaves .ci/affected-tests.txt modified, seen at the start of the 2026-12-04 session"  # dcb5
+    status: todo_soft  # dcb5
+    priority: 3  # dcb5
+    parent:  # dcb5
+    tags:  # dcb5
+    - smart_test  # dcb5
+    - dev_tooling  # dcb5
+    isbefore: []  # dcb5
+    duplicate_of: []  # dcb5
+    not_duplicate_of: []  # dcb5
+    pr_ref:  # dcb5
+    description: "A local test run that selects its own tests overwrites `.ci/affected-tests.txt`, a tracked file. After it, the working tree is modified by the act of testing.\n\nREPRO (read from the code on 2026-12-04; not re-run that day, because a pre-PR run was in flight and a second smart-test instance cannot run beside it):\n  1. On a feature branch with a committed manifest and one changed `packages/*/src` file: `scripts/smart-test` (no test files given).\n  2. `git status --short .ci/affected-tests.txt` prints ` M .ci/affected-tests.txt`.\n  Same after `scripts/smart-test --full` (the file then says `# Mode: full-suite`).\n  Seen, not staged: the session of 2026-12-04 opened with ` M .ci/affected-tests.txt` as the only modified file of a branch whose work was committed.\n  NOT the case for a run given test files: that path leaves the manifest untouched (smart-test, the `HAS_EXPLICIT_TESTS` branch; WI-duson).\n\nMECHANISM: one path holds two different things.\n  (a) The committed artifact pull-request CI selects its tests from: a statement about the branch's diff, wanted once, when the branch is ready.\n  (b) The selection of each local self-selected run: a statement about the working tree at that moment.\n  smart-test writes (b) over (a) at four sites, none conditional on `--manifest` having been asked: the full-suite write, the \"no Python source changed\" write, the \"version only\" write and the normal-selection write (`} > \"$MANIFEST_FILE\"`, four occurrences in scripts/smart-test).\n\nEXTENT, what already works around it (found by grep on 2026-12-04):\n  - scripts/prepr: `restore_manifest` (`git checkout -- .ci/affected-tests.txt`), defined once and called five times, after each test step.\n  - scripts/auto-pr: regenerates the manifest itself unless AUTO_PR_SKIP_MANIFEST=1, and checks the file out again when it says `# Mode: full-suite`.\n  - AGENTS.md, \"NEVER commit directly to dev or main\": the rule to check the file out before restoring a stash, \"smart-test regenerates this tracked file on every test run\". That sentence is also wrong as written: a run given test files does not.\n  - smart-test playbook, \"Stash hazard\".\n  - An agent habit of `git checkout -- .ci/affected-tests.txt` after every run.\n  Hazards the workarounds exist for: a stash that will not restore; `git add -A` or `commit -a` committing a manifest computed from a half-finished tree; a `--full` run's manifest committed, so CI runs everything.\n  NOT CHECKED: whether anything reads the working-tree manifest after a self-selected run has ended (another script, a hook, a test that pins the write); what the pre-commit \"Test manifest\" check does with a staged manifest that does not match the branch.\n\nCANDIDATE FIX (not decided): only a caller that asks for the artifact writes the tracked path (`smart-test --manifest`, which prepr's manifest step and auto-pr already call). A run that selects for itself keeps its selection somewhere git does not track. The restores, the stash rule and the habit can then go. The fix touches scripts/auto-pr and AGENTS.md, which are governance files.\n\nCLOSE WHEN: on a branch with a committed manifest, `git status --short .ci/affected-tests.txt` prints nothing after a bare `scripts/smart-test` and after `scripts/smart-test --full`; `scripts/smart-test --manifest` still writes the file; prepr and auto-pr still commit the manifest CI reads; each workaround listed under EXTENT is removed or shown to be still needed; the AGENTS.md sentence says what is true."  # dcb5
+    fields: {}  # dcb5
