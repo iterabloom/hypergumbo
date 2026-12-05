@@ -20,7 +20,7 @@ from hypergumbo_lang_scip_java.translate import (
     adopt_typed_ranges,
     collapse_generated_members,
     declare_top_level_functions,
-    drop_parameters,
+    drop_parameters_and_locals,
     drop_unplaced_occurrences,
     translate_scip_java_to_hg,
 )
@@ -149,23 +149,41 @@ class TestParametersAndGeneratedMembers:
 
     def test_parameters_lose_their_records_and_definitions(self) -> None:
         index = self._prepared()
-        assert drop_parameters(index) == 1
+        assert drop_parameters_and_locals(index) == 1
         doc = index.documents[0]
         assert not any(s.symbol.endswith("(radius)") for s in doc.symbols)
         assert not any(o.symbol.endswith("(radius)") for o in doc.occurrences)
-        assert drop_parameters(index) == 0
+        assert drop_parameters_and_locals(index) == 0
 
     def test_a_symbol_string_that_does_not_parse_is_not_a_parameter(self) -> None:
         doc = _gen.Document(relative_path="a.kt")
         doc.symbols.add(symbol="not a scip symbol", kind=KIND["Method"])
         doc.symbols.add(symbol=f"{PKG}A#f().(x)", kind=KIND["Parameter"])
         index = _index(doc)
-        assert drop_parameters(index) == 1
+        assert drop_parameters_and_locals(index) == 1
         assert [s.symbol for s in index.documents[0].symbols] == ["not a scip symbol"]
+
+    def test_a_variable_a_method_declares_is_dropped_like_a_parameter(self) -> None:
+        """javac gives a try-with-resources variable a global symbol under its
+        method (``A#f().c.``); jedis has 561 of them. A field is a term under a
+        TYPE and stays (the control)."""
+        doc = _gen.Document(relative_path="A.java")
+        method, local, field = f"{PKG}A#f().", f"{PKG}A#f().c.", f"{PKG}A#c."
+        doc.symbols.add(symbol=method, kind=KIND["Method"])
+        doc.symbols.add(symbol=local, kind=KIND["Variable"])
+        doc.symbols.add(symbol=field, kind=KIND["Field"])
+        doc.occurrences.add(symbol=local, symbol_roles=1)
+        doc.occurrences.add(symbol=local, symbol_roles=0)
+        doc.occurrences.add(symbol=field, symbol_roles=1)
+        index = _index(doc)
+        assert drop_parameters_and_locals(index) == 1
+        assert [s.symbol for s in index.documents[0].symbols] == [method, field]
+        assert [(o.symbol, o.symbol_roles) for o in index.documents[0].occurrences] == [
+            (local, 0), (field, 1)]
 
     def test_generated_members_fold_into_the_declaration_at_their_name(self) -> None:
         index = self._prepared()
-        drop_parameters(index)
+        drop_parameters_and_locals(index)
         rewrite = collapse_generated_members(index)
         assert rewrite == {
             f"{PKG}sample/Circle#getRadius().": f"{PKG}sample/Circle#radius.",
