@@ -1939,6 +1939,11 @@ module_completeness:
     retrieved: "2026-08-15"
     notes: >-
       All fs queries rowed; join/basename/dirname/split are pure string work.
+  - module: os.pathsep
+    completeness: complete
+    retrieved: "2026-12-05"
+    notes: >-
+      A str constant, the separator of PATH entries. A call on it (os.pathsep.join) is str's own method: pure string work, no I/O.
   - module: posixpath
     completeness: complete
     retrieved: "2026-08-15"
