@@ -23,10 +23,13 @@ GENERATED AND VENDORED PATHS are judged by
 path-only rule (no file read): tier ``DERIVED`` is ``generated``, tier
 ``EXTERNAL_DEP`` is ``vendored``. The report keeps their lines as their own
 count, so the exclusion is visible. A file the full classifier would catch
-only by reading it (a minified bundle with an ordinary name) is not caught.
+only by reading it (a minified bundle with an ordinary name) is not caught;
+nor is a machine-written file with an ordinary name, which the user names
+with ``--exclude`` (reported as ``pattern``).
 """
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -73,8 +76,17 @@ def mechanical_reason(commit: Commit, ignored: Iterable[str] = ()) -> Optional[s
     return "wide-symmetric" if symmetric >= SYMMETRIC_SHARE * len(edited) else None
 
 
-def excluded_reason(path: str) -> Optional[str]:
-    """``generated`` or ``vendored`` for a path the tiers place there by path alone, else ``None``."""
+def excluded_reason(path: str, patterns: Iterable[str] = ()) -> Optional[str]:
+    """Why ``path`` is left out of the cells, else ``None``.
+
+    ``generated`` or ``vendored`` for a path the tiers place there by path
+    alone; ``pattern`` for a path matching one of the user's ``--exclude``
+    patterns (``fnmatchcase``, where ``*`` also crosses ``/``), for files a path
+    rule cannot know are machine-written, such as a manifest a tool rewrites
+    on every change.
+    """
+    if any(fnmatchcase(path, pattern) for pattern in patterns):
+        return "pattern"
     tier = tier_by_path(path)
     if tier is Tier.DERIVED:
         return "generated"

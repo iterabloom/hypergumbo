@@ -565,12 +565,14 @@ modules:
       target: git (rev-parse HEAD, rev-list --max-parents=0 HEAD, config --get remote.origin.url;
         ls-tree HEAD for discovery's submodule and HEAD-tree checks; check-ignore --no-index --stdin
         for discovery's ignored-and-untracked rule; ls-files --error-unmatch and
-        status --porcelain for an in-repo catalogue's committed / modified state)
+        status --porcelain for an in-repo catalogue's committed / modified state; log --first-parent
+        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's history)
       commands:
       - <analysis>
       - catalog (it profiles the current directory; ls-tree when that holds a submodule)
+      - jank
       purpose: 'repo_inspection wrapper: local read-only git plumbing for cache keys, repo identity,
-        file discovery and in-repo catalogue state'
+        file discovery, in-repo catalogue state and the jank history read'
     - function: repo_inspect_probe
       primitive: subprocess.run
       family: process
@@ -734,6 +736,7 @@ modules:
       commands:
       - <analysis>
       - backend-agreement
+      - jank (--out)
       purpose: 'user_out wrapper: write a file at a path the user named (-o/--out)'
     - function: user_state_write
       primitive: '*.chmod'

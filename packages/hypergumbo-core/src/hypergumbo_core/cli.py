@@ -391,7 +391,7 @@ from .supply_chain import (
 )
 from .ranking import (
     STATIC_TEST_REACH_BLIND_SPOT,
-    rank_symbols, compute_transitive_test_coverage,
+    rank_symbols,
     compute_symbol_mention_centrality_batch, compute_raw_in_degree,
 )
 from .paths import is_test_node as _is_test_node
@@ -8823,6 +8823,43 @@ def _test_coverage_caveats(detected_languages: set[str]) -> dict[str, object]:
 
 
 @_restores_declaration
+def cmd_jank(args: argparse.Namespace) -> int:
+    """``hypergumbo jank``: churn over the history, joined to complexity, callers and tests.
+
+    ADR-0065. The work is in :mod:`hypergumbo_core.jank`; this reads the
+    options, joins a survey when one is given or cached (never running one:
+    churn needs none, and says so in one line), and prints the text table or
+    the ``jank.json`` document. ``--out`` also writes the document.
+    """
+    from .jank import report as jank_report
+    from .jank.history import HistoryError
+    from .jank.joins import join as jank_join
+
+    repo_root = Path(args.path).resolve()
+    options = jank_report.Options(
+        period=args.period, fiscal_start_month=args.fiscal_start_month,
+        tag_pattern=args.tags, include_mechanical=args.include_mechanical,
+        depth=args.depth, recent=args.recent, exclude=tuple(args.exclude),
+    )
+    try:
+        payload = jank_report.build(repo_root, options)
+    except (HistoryError, ValueError) as exc:
+        print(f"hypergumbo jank: {exc}", file=sys.stderr)
+        return 2
+    survey = Path(args.input) if args.input else _discover_input_file(repo_root)
+    if survey is not None:
+        jank_join(payload, load_substrate(survey), survey, repo_root, band_files=args.top)
+    document = add_schema_envelope(
+        payload, view=jank_report.VIEW, schema_version=jank_report.SCHEMA_VERSION)
+    if args.out:
+        user_out_write(Path(args.out), json.dumps(document, indent=2) + "\n")
+    if args.format == "json":
+        print(json.dumps(document, indent=2))
+    else:
+        print(jank_report.text_table(payload, top=args.top))
+    return 0
+
+
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
 
@@ -8848,69 +8885,14 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
     # Build lookup tables
     nodes_by_id = {n["id"]: n for n in nodes}
 
-    # A symbol counts as a test (WI-dulav) when EITHER its path matches
-    # a known test-path heuristic OR the framework-pattern enrichment
-    # layer tagged it with a ``test_*`` concept. The second clause
-    # catches the Template-Haskell / QuickCheck pattern where ``prop_*``
-    # functions live in the same module as the production code they
-    # test and get discovered at compile time via ``$forAllProperties``.
-    # Framework concepts recognised as test: anything with
-    # ``concept`` starting with ``test`` — covers ``test_function``,
-    # ``test_suite``, ``test_lifecycle``, ``test_fixture``, and
-    # language-specific variants emitted by the per-framework YAMLs.
-    def _has_test_concept(node: dict) -> bool:
-        meta = node.get("meta") or {}
-        for c in meta.get("concepts", ()) or ():
-            name = c.get("concept") if isinstance(c, dict) else None
-            if isinstance(name, str) and name.startswith("test"):
-                return True
-        return False
+    # Tests, targets, and the tests that reach each target: one rule, shared
+    # with ``hypergumbo jank``'s untested column (reach_by_tests).
+    from .reach_by_tests import tests_reaching
 
-    # Identify test symbols (functions/methods in test files OR
-    # framework-tagged as tests).
-    test_symbols: set[str] = set()
-    for node in nodes:
-        path = node.get("path", "")
-        kind = node.get("kind", "")
-        if kind not in ("function", "method"):
-            continue
-        if _is_test_node(path, node.get("meta")) or _has_test_concept(node):
-            test_symbols.add(node["id"])
-
-    # Identify non-test callable symbols (coverage targets).
-    # Tests (by path OR by concept) are never targets — a function
-    # cannot simultaneously be the test and the thing-under-test.
-    target_symbols: dict[str, dict] = {}
-    for node in nodes:
-        path = node.get("path", "")
-        kind = node.get("kind", "")
-        if kind not in ("function", "method"):
-            continue
-        if _is_test_node(path, node.get("meta")) or _has_test_concept(node):
-            continue
-        target_symbols[node["id"]] = node
-
+    test_symbols, target_symbols, tests_per_target = tests_reaching(nodes, edges)
     if not target_symbols:
         print("No functions found to analyze.", file=sys.stderr)
         return 0
-
-    # Extract call edges for transitive BFS, plus the walk-only anchor
-    # edges (WI-fakuh): module-level code and class bodies run with their
-    # container, so a test reaches its own test module's and class's.
-    from .anchor_execution import anchor_execution_edges
-
-    call_edges = [
-        (edge.get("src", ""), edge.get("dst", ""))
-        for edge in edges
-        if edge.get("type") == "calls"
-    ] + anchor_execution_edges(nodes, edges)
-
-    # Compute transitive test coverage using shared helper
-    tests_per_target = compute_transitive_test_coverage(
-        test_ids=test_symbols,
-        target_ids=set(target_symbols.keys()),
-        call_edges=call_edges,
-    )
 
     # Compute metrics
     # test_dense: (test_density, test_count, loc, target, test_names)
@@ -12221,6 +12203,51 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
     )
     _add_minimal_argument(p_test_cov)
     p_test_cov.set_defaults(func=cmd_test_coverage)
+
+    # hypergumbo jank (ADR-0065)
+    p_jank = sub.add_parser(
+        "jank",
+        help="Churn over the commit history, joined to complexity, callers and tests",
+        description=(
+            "Where in the code, and when, did the work go into reworking existing\n"
+            "code rather than writing new code? Reads the first-parent history once\n"
+            "and splits every commit, file by file, into new code, churn (lines\n"
+            "added and deleted in a file that already existed) and whole-file\n"
+            "deletions; normalises churn per package by the package's size at the\n"
+            "time. With a survey (--input, or one cached by 'hypergumbo survey'),\n"
+            "each file also gets its complexity, readability band, callers and\n"
+            "untested functions, as separate columns. Never runs a survey itself.\n"
+            "No author names or emails are read."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_path_argument(p_jank)
+    _add_input_argument(p_jank)
+    p_jank.add_argument("--period", choices=["quarter", "month", "release"],
+                        default="quarter", help="Columns of time (default: quarter)")
+    p_jank.add_argument("--fiscal-start-month", type=int, default=1, metavar="N",
+                        help="First month of the year for quarters, 1-12 (default: 1)")
+    p_jank.add_argument("--tags", default="*", metavar="PATTERN",
+                        help="Tags that end a release, for --period release (default: all)")
+    p_jank.add_argument("--include-mechanical", action="store_true",
+                        help="Count flagged mechanical commits (formatter-shaped, or in "
+                             ".git-blame-ignore-revs) in the cells; they are listed either way")
+    p_jank.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+                        help="Leave paths matching PATTERN (fnmatch; * crosses /) out of "
+                             "the cells, as for generated and vendored paths; repeatable. "
+                             "Excluded lines are reported")
+    p_jank.add_argument("--depth", type=int, default=2, metavar="N",
+                        help="Directory depth that names a package for files under no "
+                             "Python package (default: 2)")
+    p_jank.add_argument("--recent", type=int, default=4, metavar="N",
+                        help="How many of the latest periods count as recent (default: 4)")
+    p_jank.add_argument("--top", type=int, default=15, metavar="N",
+                        help="Rows per section of the text table (default: 15)")
+    p_jank.add_argument("--format", choices=["text", "json"], default="text",
+                        help="Output format (default: text)")
+    p_jank.add_argument("--out", metavar="FILE", default=None,
+                        help="Also write the jank.json document to FILE")
+    p_jank.set_defaults(func=cmd_jank)
 
     # hypergumbo dead-code-maybe
     p_dead_code = sub.add_parser(
