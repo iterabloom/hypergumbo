@@ -1,0 +1,53 @@
+Original commit body from 118af84a8c15c9fc56f9df6e94d1df2e2fcafff0:
+
+Addresses WI-jatob (the export-flag step; the item stays open for its later steps).
+
+`dead-code-maybe` seeds its walk from entry points and exported symbols. Four kinds of function that are API were not marked exported, so they and everything only they reach were listed as dead.
+
+## What is marked exported now
+
+- **Scala**: a `def` is exported unless it or a type around it is `private` or `protected` (qualified or not), or it is local to a block. Members of an anonymous class are not exported.
+- **Solidity**: `external` and `public` functions; a library's `internal` function, which keeps `visibility: internal` and carries `meta.export_scope: library`. A contract's `internal` and any `private` function is not exported. A free function stays unobserved.
+- **C++ and CUDA**: a function DEFINED with C linkage (`extern "C"` prefix or block, the `#ifdef __cplusplus` guard included). Refused: `static`, an unnamed namespace, `inline`, anything in a class body, a template, a nearer `extern "C++"`, and a definition with a macro among its specifiers (the macro may stand for `static`).
+- **C and C++**: a function its library declares with an export macro, an object-like macro one of whose bodies holds `dllexport`, `dllimport` or `visibility("default")`, or names another such macro. The definition is exported when its own file or a header it reaches declares its name behind the macro.
+
+The finalize visibility pass clears `is_exported` at a non-public visibility, as before, except where the producer set `meta.export_scope`. The key keeps a flag and never sets one.
+
+`SCHEMA_VERSION` 0.26.1 → 0.26.2 (PATCH, an addition: `meta.export_scope` is emitted). No stable id moves.
+
+## Measured
+
+27 trees, dev against this branch. On every tree the node ids, the edges and every node field other than the flag and `meta.export_scope` are identical. 21 trees of untouched languages are unchanged. No tree gains a candidate.
+
+| tree | candidates before | after | left the list | of those, reachable from tests only |
+|---|---|---|---|---|
+| cats core (Scala) | 4,074 | 1,113 | 2,961 | 0 |
+| openzeppelin (Solidity) | 792 | 123 | 669 | 330 |
+| zstd (C) | 805 | 676 | 129 | 76 |
+| libzmq (C++) | 552 | 461 | 91 | 70 |
+| binaryen (C++) | 4,558 | 3,171 | 1,387 | 0 |
+| rocksdb db (C++) | 2,108 | 978 | 1,130 | 18 |
+| all 27 | 37,235 | 30,868 | 6,367 | 494 |
+
+sherpa (C++) and the two CUDA trees are unchanged: no flag changes on them.
+
+Random samples of what left were read against the source on all six trees (28 Scala, 30 Solidity, 26 zstd, 14 libzmq, 30 + 30 binaryen, 30 + 30 rocksdb): each one read is public API or reached from it. The zstd and libzmq samples were read on the first build; after the tightening commit the four C and C++ trees were re-run, and those two were checked by listing every newly exported symbol by file. On binaryen and rocksdb every newly exported symbol is a plain function of the C API file (`binaryen-c.cpp` 1,306; `c.cc` 1,048, plus one `extern "C"` function in a test). No method, constructor or qualified name is flagged on the four C and C++ trees.
+
+A function exported and called only by the repository's tests leaves the list (494 of the 6,367). The list is for code nothing can call; an exported function can be called by the library's users.
+
+## Not covered
+
+- Scala: members of an anonymous class (about 1,630 defs in cats core) stay not exported.
+- Solidity: free functions stay unobserved.
+- An export macro defined outside the tree, or empty on every build (`SQLITE_API`); JNIEXPORT-style macros from system headers; function-like export macros; an attribute written after the declarator; `#pragma GCC visibility`.
+- A class exported as a whole, and member functions.
+- A prototype in a header the defining file does not reach.
+- The match is by name: a second non-static definition of an exported name is marked too.
+- A macro that is an export attribute on one build and `static` on another (`XXH_PUBLIC_API` in zstd's `xxhash.h`) is read as an export macro. Only 10 of that header's definitions are marked; why the others are not was not examined.
+- `extern "C"` declared in a header and not written at the definition.
+- A friend function defined in a class is refused.
+- libzmq's `external/unity/unity.h` defines four weak hooks inside an `extern "C"` guard; they are marked exported by the rule.
+
+## Governance
+
+One commit changes a hook summary under `.agent/hooks/` (a governance file). The owner asked for it and approved it going through `auto-pr`.
