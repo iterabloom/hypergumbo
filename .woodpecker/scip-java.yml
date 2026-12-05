@@ -27,7 +27,8 @@
 #
 # VALIDATION: NEW authoring. The commands were run on the agent's machine
 # with the same versions (JDK 21, Maven 3.9, Gradle 9.6.1, scip-java 0.14.2);
-# the file itself has NOT yet run under Woodpecker.
+# the file's first run under Woodpecker (the pull request that added it)
+# stopped at the pip install for want of a C compiler; see the apt-get line.
 
 when:
   - event: cron
@@ -52,7 +53,10 @@ steps:
     image: gradle:9.6.1-jdk21
     depends_on: []
     commands:
-      - apt-get update && apt-get install -y --no-install-recommends maven python3 python3-venv
+      # gcc and the Python headers: on the job's first run pip built
+      # tree-sitter-cmake from source on this image's Python (3.14) and found
+      # no compiler.
+      - apt-get update && apt-get install -y --no-install-recommends maven python3 python3-venv python3-dev gcc libc6-dev
       - python3 -m venv /tmp/venv
       - /tmp/venv/bin/pip install --upgrade pip
       - /tmp/venv/bin/pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-scip-java
