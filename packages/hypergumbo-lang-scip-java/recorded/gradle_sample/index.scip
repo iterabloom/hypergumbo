@@ -1,0 +1,146 @@
+
+.
+	scip-java0.14.2file:///gradle_sample Ç	
+'src/main/java/sample/legacy/Legacy.java%scip-java maven . . sample/B,"scip-java maven . . sample/Circle#B=)scip-java maven . . sample/legacy/Legacy#BZ B.scip-java maven . . sample/legacy/Legacy#size.BRJ4scip-java maven . . sample/legacy/Legacy#`<init>`().BZ
+ local 0BR8.scip-java maven . . sample/legacy/Legacy#size.B	local 0B	H2scip-java maven . . sample/legacy/Legacy#weight().BZ 7-scip-java maven . . sample/Circle#`<init>`().B8.scip-java maven . . sample/legacy/Legacy#size.B3)scip-java maven . . sample/Circle#area().B $R
+)scip-java maven . . sample/legacy/Legacy#(2Legacy:"java*public class Legacy[
+.scip-java maven . . sample/legacy/Legacy#size.(2size:!"java*private final double sized
+4scip-java maven . . sample/legacy/Legacy#`<init>`().(	2<init>:""java*public Legacy(double size)Z
+local 02size:"java*double sizeB4scip-java maven . . sample/legacy/Legacy#`<init>`().^
+2scip-java maven . . sample/legacy/Legacy#weight().(2weight:"java*public double weight()"javaû
+
+"src/test/kotlin/sample/RunCheck.kt%scip-java maven . . sample/B8$scip-java maven . . sample/RunCheck#BZ C/scip-java maven . . sample/RunCheck#`<init>`().BZ A-scip-java maven . . sample/RunCheck#INSTANCE.BZ @,scip-java maven . . sample/RunCheck#check().BR2-#scip-java maven . . kotlin/Boolean#B+!scip-java maven . . sample/run().B:0scip-java maven . . kotlin/Double#compareTo(+5).B!"9/scip-java maven . . sample/Circle#`<init>`(+1).B#)3)scip-java maven . . sample/Circle#area().B,0}
+$scip-java maven . . sample/RunCheck#(2RunCheck:,"kotlin*"public final object RunCheck : AnyBscip-java maven . . sample/é
+/scip-java maven . . sample/RunCheck#`<init>`().(	2RunCheck:)"kotlin*private constructor(): RunCheckB$scip-java maven . . sample/RunCheck#ó
+-scip-java maven . . sample/RunCheck#INSTANCE.(O2INSTANCE:4"kotlin**public final static val INSTANCE: RunCheckB$scip-java maven . . sample/RunCheck#ä
+,scip-java maven . . sample/RunCheck#check().(2check:+"kotlin*!public final fun check(): BooleanB$scip-java maven . . sample/RunCheck#"kotlin*Ö// SPDX-License-Identifier: AGPL-3.0-or-later
+package sample
+
+object RunCheck {
+    fun check(): Boolean = run() > Circle().area()
+}
+Ù'
+ src/main/kotlin/sample/Client.kt%scip-java maven . . sample/B4 scip-java maven . . sample/Call#B
+Z ?+scip-java maven . . sample/Call#`<init>`().B
+R$F2scip-java maven . . sample/Call#`<init>`().(shape)BR#:&scip-java maven . . sample/Call#shape.BR#<2scip-java maven . . sample/Call#`<init>`().(shape)B?+scip-java maven . . sample/Call#getShape().BR#+!scip-java maven . . sample/Shape#B#>*scip-java maven . . sample/Call#execute().BR(,"scip-java maven . . kotlin/Double#B0&scip-java maven . . sample/Call#shape.B!5+scip-java maven . . sample/Call#getShape().B!2(scip-java maven . . sample/Shape#area().B"&6"scip-java maven . . sample/Client#BZ	 A-scip-java maven . . sample/Client#`<init>`().BZ	 @,scip-java maven . . sample/Client#newCall().BR1G3scip-java maven . . sample/Client#newCall().(shape)BR+!scip-java maven . . sample/Shape#B* scip-java maven . . sample/Call#B#5+scip-java maven . . sample/Call#`<init>`().B&*=3scip-java maven . . sample/Client#newCall().(shape)B+05!scip-java maven . . sample/run().BZ ,"scip-java maven . . kotlin/Double#Blocal 0BR7-scip-java maven . . sample/Client#`<init>`().Blocal 1BR*local 0B6,scip-java maven . . sample/Client#newCall().B7-scip-java maven . . sample/Circle#`<init>`().B$local 2BRlocal 1B4*scip-java maven . . sample/Call#execute().Blocal 3BR',"scip-java maven . . sample/Circle#B=3scip-java maven . . sample/Circle#Companion#unit().B4*scip-java maven . . sample/Circle#scale().B$local 4BR#local 3B6,scip-java maven . . sample/Circle#scale(+1).Blocal 5BR*%scip-java maven . . sample/B,"scip-java maven . . sample/legacy/B>4scip-java maven . . sample/legacy/Legacy#`<init>`().B%local 2B5+scip-java maven . . kotlin/Double#plus(+5).B1'scip-java maven . . sample/totalArea().B<2scip-java maven . . kotlin/collections/listOf(+1).B#local 3B$*local 4B,37-scip-java maven . . sample/Square#`<init>`().B5;5+scip-java maven . . kotlin/Double#plus(+5).BCDlocal 5BEK<2scip-java maven . . sample/legacy/Legacy#weight().BLRp
+ scip-java maven . . sample/Call#(2Call:'"kotlin*public final class Call : AnyBscip-java maven . . sample/â
++scip-java maven . . sample/Call#`<init>`().(	2Call:0"kotlin*&public constructor(shape: Shape): CallB scip-java maven . . sample/Call#Ç
+2scip-java maven . . sample/Call#`<init>`().(shape)(%2shape:"kotlin*shape: ShapeB+scip-java maven . . sample/Call#`<init>`().}
+&scip-java maven . . sample/Call#shape.()2shape:("kotlin*private final val shape: ShapeB scip-java maven . . sample/Call#~
++scip-java maven . . sample/Call#getShape().(2shape:"kotlin*private get(): ShapeB&scip-java maven . . sample/Call#shape.á
+*scip-java maven . . sample/Call#execute().(2execute:,"kotlin*"public final fun execute(): DoubleB scip-java maven . . sample/Call#v
+"scip-java maven . . sample/Client#(2Client:)"kotlin*public final class Client : AnyBscip-java maven . . sample/Ö
+-scip-java maven . . sample/Client#`<init>`().(	2Client:&"kotlin*public constructor(): ClientB"scip-java maven . . sample/Client#ï
+,scip-java maven . . sample/Client#newCall().(2newCall:6"kotlin*,public final fun newCall(shape: Shape): CallB"scip-java maven . . sample/Client#Ñ
+3scip-java maven . . sample/Client#newCall().(shape)(%2shape:"kotlin*shape: ShapeB,scip-java maven . . sample/Client#newCall().q
+!scip-java maven . . sample/run().(2run:("kotlin*public final fun run(): DoubleBscip-java maven . . sample/Z
+local 0()2client:""kotlin*local val client: ClientB!scip-java maven . . sample/run().T
+local 1()2call:"kotlin*local val call: CallB!scip-java maven . . sample/run().X
+local 2()2first:!"kotlin*local val first: DoubleB!scip-java maven . . sample/run().Z
+local 3()2bigger:""kotlin*local val bigger: CircleB!scip-java maven . . sample/run().\
+local 4()2smaller:#"kotlin*local val smaller: CircleB!scip-java maven . . sample/run().Z
+local 5()2legacy:""kotlin*local val legacy: LegacyB!scip-java maven . . sample/run()."kotlin*õ// SPDX-License-Identifier: AGPL-3.0-or-later
+package sample
+
+class Call(private val shape: Shape) {
+    fun execute(): Double = shape.area()
+}
+
+class Client {
+    fun newCall(shape: Shape): Call = Call(shape)
+}
+
+fun run(): Double {
+    val client = Client()
+    val call = client.newCall(Circle(2.0))
+    val first = call.execute()
+    val bigger = Circle.unit().scale(3)
+    val smaller = bigger.scale(0.5)
+    val legacy = sample.legacy.Legacy(4.0)
+    return first + totalArea(listOf(bigger, smaller, Square(1.0))) + legacy.weight()
+}
+ÓP
+ src/main/kotlin/sample/Shapes.kt%scip-java maven . . sample/B5!scip-java maven . . sample/Shape#B
+Z <(scip-java maven . . sample/Shape#area().BR,"scip-java maven . . kotlin/Double#B6"scip-java maven . . sample/Circle#BZ A-scip-java maven . . sample/Circle#`<init>`().BR(I5scip-java maven . . sample/Circle#`<init>`().(radius)BR'=)scip-java maven . . sample/Circle#radius.BR'?5scip-java maven . . sample/Circle#`<init>`().(radius)BB.scip-java maven . . sample/Circle#getRadius().BR',"scip-java maven . . kotlin/Double#B!'+!scip-java maven . . sample/Shape#B+0C/scip-java maven . . sample/Circle#`<init>`(+1).BR=)scip-java maven . . sample/Circle#area().B
+R
+;,"scip-java maven . . kotlin/Double#B
+0&scip-java maven jdk 21 java/lang/Math#B
+"&3)scip-java maven jdk 21 java/lang/Math#PI.B
+')6,scip-java maven . . kotlin/Double#times(+5).B
+*+3)scip-java maven . . sample/Circle#radius.B
+,28.scip-java maven . . sample/Circle#getRadius().B
+,26,scip-java maven . . kotlin/Double#times(+5).B
+343)scip-java maven . . sample/Circle#radius.B
+5;8.scip-java maven . . sample/Circle#getRadius().B
+5;>*scip-java maven . . sample/Circle#scale().BR<F2scip-java maven . . sample/Circle#scale().(factor)BR)scip-java maven . . kotlin/Int#B,"scip-java maven . . sample/Circle#B"7-scip-java maven . . sample/Circle#`<init>`().B%+3)scip-java maven . . sample/Circle#radius.B,28.scip-java maven . . sample/Circle#getRadius().B,26,scip-java maven . . kotlin/Double#times(+2).B34<2scip-java maven . . sample/Circle#scale().(factor)B5;@,scip-java maven . . sample/Circle#scale(+1).BR?H4scip-java maven . . sample/Circle#scale(+1).(factor)BR,"scip-java maven . . kotlin/Double#B,"scip-java maven . . sample/Circle#B%7-scip-java maven . . sample/Circle#`<init>`().B(.3)scip-java maven . . sample/Circle#radius.B/58.scip-java maven . . sample/Circle#getRadius().B/56,scip-java maven . . kotlin/Double#times(+5).B67>4scip-java maven . . sample/Circle#scale(+1).(factor)B8>B,scip-java maven . . sample/Circle#Companion#BZ M7scip-java maven . . sample/Circle#Companion#`<init>`().BZ B,scip-java maven . . sample/Circle#Companion.BZ G3scip-java maven . . sample/Circle#Companion#unit().BR%,"scip-java maven . . sample/Circle#B9/scip-java maven . . sample/Circle#`<init>`(+1).B#6"scip-java maven . . sample/Square#BZ A-scip-java maven . . sample/Square#`<init>`().BR#?+scip-java maven . . sample/Square#equals().BZ F2scip-java maven . . sample/Square#equals().(other)BZ A-scip-java maven . . sample/Square#hashCode().BZ A-scip-java maven . . sample/Square#toString().BZ =)scip-java maven . . sample/Square#copy().B#R#G3scip-java maven . . sample/Square#`<init>`().(side)BR";'scip-java maven . . sample/Square#side.BR"=3scip-java maven . . sample/Square#`<init>`().(side)B@,scip-java maven . . sample/Square#getSide().BR"C/scip-java maven . . sample/Square#component1().BR"C/scip-java maven . . sample/Square#copy().(side)BR"1'scip-java maven . . sample/Square#side.B6,scip-java maven . . sample/Square#getSide().B,"scip-java maven . . kotlin/Double#B"+!scip-java maven . . sample/Shape#B&+=)scip-java maven . . sample/Square#area().BR-,"scip-java maven . . kotlin/Double#B1'scip-java maven . . sample/Square#side.B"&6,scip-java maven . . sample/Square#getSide().B"&6,scip-java maven . . kotlin/Double#times(+5).B'(1'scip-java maven . . sample/Square#side.B)-6,scip-java maven . . sample/Square#getSide().B)-9'scip-java maven . . sample/totalArea().BRGC/scip-java maven . . sample/totalArea().(shapes)BR!6,scip-java maven . . kotlin/collections/List#B+!scip-java maven . . sample/Shape#B ,"scip-java maven . . kotlin/Double#B$*9/scip-java maven . . sample/totalArea().(shapes)B-3D:scip-java maven . . kotlin/collections/Iterable#sumOf(+2).B49local 0B:GR:Glocal 0B<>2(scip-java maven . . sample/Shape#area().B?Cz
+!scip-java maven . . sample/Shape#(2Shape:/"kotlin*%public abstract interface Shape : AnyBscip-java maven . . sample/Ê
+(scip-java maven . . sample/Shape#area()."/
+)scip-java maven . . sample/Circle#area()."/
+)scip-java maven . . sample/Square#area().(2area:-"kotlin*#public abstract fun area(): Double
+B!scip-java maven . . sample/Shape#ü
+"scip-java maven . . sample/Circle#"%
+!scip-java maven . . sample/Shape#(2Circle:+"kotlin*!public final class Circle : ShapeBscip-java maven . . sample/ì
+-scip-java maven . . sample/Circle#`<init>`().(	2Circle:4"kotlin**public constructor(radius: Double): CircleB"scip-java maven . . sample/Circle#ä
+5scip-java maven . . sample/Circle#`<init>`().(radius)(%2radius:"kotlin*radius: DoubleB-scip-java maven . . sample/Circle#`<init>`().Ö
+)scip-java maven . . sample/Circle#radius.()2radius:*"kotlin* private final val radius: DoubleB"scip-java maven . . sample/Circle#Ü
+.scip-java maven . . sample/Circle#getRadius().(2radius:"kotlin*private get(): DoubleB)scip-java maven . . sample/Circle#radius.á
+/scip-java maven . . sample/Circle#`<init>`(+1).(	2Circle:&"kotlin*public constructor(): CircleB"scip-java maven . . sample/Circle#∏
+)scip-java maven . . sample/Circle#area().",
+(scip-java maven . . sample/Shape#area().(2area:1"kotlin*'public open override fun area(): DoubleB"scip-java maven . . sample/Circle#ê
+*scip-java maven . . sample/Circle#scale().(2scale:5"kotlin*+public final fun scale(factor: Int): CircleB"scip-java maven . . sample/Circle#Å
+2scip-java maven . . sample/Circle#scale().(factor)(%2factor:"kotlin*factor: IntB*scip-java maven . . sample/Circle#scale().ï
+,scip-java maven . . sample/Circle#scale(+1).(2scale:8"kotlin*.public final fun scale(factor: Double): CircleB"scip-java maven . . sample/Circle#à
+4scip-java maven . . sample/Circle#scale(+1).(factor)(%2factor:"kotlin*factor: DoubleB,scip-java maven . . sample/Circle#scale(+1).ò
+,scip-java maven . . sample/Circle#Companion#(2	Companion:7"kotlin*-public final companion object Companion : AnyB"scip-java maven . . sample/Circle#ß
+7scip-java maven . . sample/Circle#Companion#`<init>`().(	2	Companion:1"kotlin*'private constructor(): Circle.CompanionB,scip-java maven . . sample/Circle#Companion#û
+,scip-java maven . . sample/Circle#Companion.(O2	Companion:="kotlin*3public final static val Companion: Circle.CompanionB"scip-java maven . . sample/Circle#ñ
+3scip-java maven . . sample/Circle#Companion#unit().(2unit:)"kotlin*public final fun unit(): CircleB,scip-java maven . . sample/Circle#Companion#§
+"scip-java maven . . sample/Square#"%
+!scip-java maven . . sample/Shape#(2Square:0"kotlin*&public final data class Square : ShapeBscip-java maven . . sample/ë
+-scip-java maven . . sample/Square#`<init>`().(	2Square:2"kotlin*(public constructor(side: Double): SquareB"scip-java maven . . sample/Square#ï
+)scip-java maven . . sample/Square#copy().(2copy:<"kotlin*2public final fun copy(side: Double = ...): Square
+B"scip-java maven . . sample/Square#”
++scip-java maven . . sample/Square#equals().",
+(scip-java maven . . kotlin/Any#equals().(2equals:H"kotlin*>public open override operator fun equals(other: Any?): BooleanB"scip-java maven . . sample/Square#Å
+2scip-java maven . . sample/Square#equals().(other)(%2other:"kotlin*other: Any?B+scip-java maven . . sample/Square#equals().√
+-scip-java maven . . sample/Square#hashCode().".
+*scip-java maven . . kotlin/Any#hashCode().(2hashCode:2"kotlin*(public open override fun hashCode(): IntB"scip-java maven . . sample/Square#∆
+-scip-java maven . . sample/Square#toString().".
+*scip-java maven . . kotlin/Any#toString().(2toString:5"kotlin*+public open override fun toString(): StringB"scip-java maven . . sample/Square#Ñ
+3scip-java maven . . sample/Square#`<init>`().(side)(%2side:"kotlin*side: DoubleB-scip-java maven . . sample/Square#`<init>`().~
+'scip-java maven . . sample/Square#side.()2side:'"kotlin*public final val side: DoubleB"scip-java maven . . sample/Square#
+,scip-java maven . . sample/Square#getSide().(2side:"kotlin*public get(): DoubleB'scip-java maven . . sample/Square#side.û
+/scip-java maven . . sample/Square#component1().(2
+component1:9"kotlin*/public final operator fun component1(): Double
+B"scip-java maven . . sample/Square#Ç
+/scip-java maven . . sample/Square#copy().(side)(%2side:"kotlin*side: Double = ...B)scip-java maven . . sample/Square#copy().∏
+)scip-java maven . . sample/Square#area().",
+(scip-java maven . . sample/Shape#area().(2area:1"kotlin*'public open override fun area(): DoubleB"scip-java maven . . sample/Square#ñ
+'scip-java maven . . sample/totalArea().(2	totalArea:A"kotlin*7public final fun totalArea(shapes: List<Shape>): DoubleBscip-java maven . . sample/É
+/scip-java maven . . sample/totalArea().(shapes)(%2shapes:"kotlin*shapes: List<Shape>B'scip-java maven . . sample/totalArea().$
+local 0(%2it:"kotlin*	it: Shape"kotlin*Â// SPDX-License-Identifier: AGPL-3.0-or-later
+package sample
+
+interface Shape {
+    fun area(): Double
+}
+
+class Circle(private val radius: Double) : Shape {
+    constructor() : this(1.0)
+
+    override fun area(): Double = Math.PI * radius * radius
+
+    fun scale(factor: Int): Circle = Circle(radius * factor)
+
+    fun scale(factor: Double): Circle = Circle(radius * factor)
+
+    companion object {
+        fun unit(): Circle = Circle()
+    }
+}
+
+data class Square(val side: Double) : Shape {
+    override fun area(): Double = side * side
+}
+
+fun totalArea(shapes: List<Shape>): Double = shapes.sumOf { it.area() }

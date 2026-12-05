@@ -950,7 +950,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         [
             "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
             "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
-            "scip_python", "scip_typescript", "twig", "vhdl",
+            "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
         ],
     ],
 )

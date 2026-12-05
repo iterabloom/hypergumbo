@@ -35,6 +35,7 @@ pythonpath = [
     "packages/hypergumbo-lang-rust-analyzer/recorded",
     "packages/hypergumbo-lang-scip-python/recorded",
     "packages/hypergumbo-lang-scip-typescript/recorded",
+    "packages/hypergumbo-lang-scip-java/recorded",
 ]
 # Filter expected warnings from tests
 filterwarnings = [
