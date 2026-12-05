@@ -113,6 +113,16 @@ class TestTiedCallsAreNotNamesakes:
         admitted = {dst for _src, dst in unresolved_call_hops(nodes, [stub])}
         assert nodes[3]["id"] in admitted
 
+    def test_a_cut_list_admits_every_namesake(self) -> None:
+        """The ids cut from the list are not named, so they may be other
+        callables (seen on shaka: eleven classes' methods shared one bare
+        qualified name, and the three cut from the list read dead)."""
+        nodes, stub = self._overloads()
+        stub["meta"]["candidates"] = [nodes[1]["id"], nodes[2]["id"]]
+        stub["meta"]["candidates_cut"] = 1
+        admitted = {dst for _src, dst in unresolved_call_hops(nodes, [stub])}
+        assert nodes[3]["id"] in admitted
+
     def test_control_a_list_of_different_callables_still_admits_every_namesake(
         self,
     ) -> None:
@@ -312,6 +322,20 @@ class TestNameMentions:
         method = _fn("java", "k.java", 1, "K.go", "method")
         method["span"] = {"start_line": 1, "end_line": 1}
         assert name_mentions([method], [method], tmp_path) == {method["id"]: 1}
+
+    def test_a_name_is_read_as_its_language_writes_it(self, tmp_path: Path) -> None:
+        (tmp_path / "s.erl").write_text("start() -> ok.\nx() -> start().\n")
+        (tmp_path / "b.clj").write_text("(defn build-it! [])\n(build-it!)\n")
+        (tmp_path / "m.rb").write_text("def ready?; end\nready?\n")
+        erl = _fn("erlang", "s.erl", 1, "start/0")
+        clj = _fn("clojure", "b.clj", 1, "build-it!")
+        rb = _fn("ruby", "m.rb", 1, "M#ready?", "method")
+        for node in (erl, clj, rb):
+            node["span"] = {"start_line": 1, "end_line": 1}
+        nodes = [erl, clj, rb]
+        assert name_mentions(nodes, nodes, tmp_path) == {
+            erl["id"]: 1, clj["id"]: 1, rb["id"]: 1,
+        }
 
     def test_a_name_that_is_not_an_identifier_is_not_counted(
         self, tmp_path: Path,

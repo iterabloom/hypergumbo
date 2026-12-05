@@ -25,7 +25,10 @@ name may be a call the analyzer missed, or a comment, a declaration or a
 namesake: the count says which candidates to read with care and never
 removes one (the owner's ruling, like ``config_name_hits``). ``None``, not
 0, where the count was not taken: a name that is not an identifier
-(``operator+``) or a language none of whose files could be read.
+(``operator+``, a destructor) or a language none of whose files could be
+read. A token is what the language writes as a name (``_TOKEN_BY_LANGUAGE``,
+the C-like identifier elsewhere); an Erlang or Elixir ``name/arity`` is
+counted as ``name``.
 
 ORDER. :func:`confidence_order` puts the roots first, fewest mentions first
 (an uncounted one after the counted), and then what hangs off them, in the
@@ -59,6 +62,26 @@ CALL_COMPATIBLE_LANGUAGES: Final[dict[str, str]] = {
 }
 
 _IDENTIFIER: Final = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+
+#: A name token where a language writes names differently from the C-like
+#: default: a Lisp symbol may hold ``-``, ``!``, ``?``, ``*`` and the like;
+#: a Ruby or Elixir name may end in ``?`` or ``!``. Scoped per language.
+_LISP_TOKEN: Final = re.compile(r"[A-Za-z0-9_\-*+!?<>=$%&]+")
+_SUFFIXED_TOKEN: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[?!]?")
+_TOKEN_BY_LANGUAGE: Final[dict[str, re.Pattern[str]]] = {
+    **dict.fromkeys(
+        ("clojure", "commonlisp", "scheme", "racket", "fennel", "janet"), _LISP_TOKEN,
+    ),
+    **dict.fromkeys(("ruby", "elixir"), _SUFFIXED_TOKEN),
+}
+
+#: Erlang and Elixir analyzers name a function ``name/arity``; the source
+#: writes ``name``.
+_ARITY_SUFFIX: Final = re.compile(r"/[0-9]+$")
+
+
+def _token_pattern(language: str | None) -> re.Pattern[str]:
+    return _TOKEN_BY_LANGUAGE.get(language or "", _IDENTIFIER)
 
 
 def call_family(language: str | None) -> str:
@@ -150,19 +173,21 @@ def name_mentions(
     result: dict[str, int | None] = {}
     wanted: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for candidate in candidates:
-        short = member_short_name(candidate.get("name") or "")
-        if not _IDENTIFIER.fullmatch(short):
+        short = _ARITY_SUFFIX.sub("", member_short_name(candidate.get("name") or ""))
+        if not _token_pattern(candidate.get("language")).fullmatch(short):
             result[candidate["id"]] = None
             continue
         family = call_family(candidate.get("language"))
         wanted.setdefault(family, {}).setdefault(short, []).append(candidate)
 
     files: dict[str, set[str]] = {}
+    pattern_of: dict[str, re.Pattern[str]] = {}
     for node in nodes:
         path = node.get("path")
         family = call_family(node.get("language"))
         if path and family in wanted and not is_test_file(path):
             files.setdefault(family, set()).add(path)
+            pattern_of.setdefault(family, _token_pattern(node.get("language")))
     own_files = {
         (str(c.get("path") or ""), short)
         for names in wanted.values() for short, group in names.items() for c in group
@@ -180,7 +205,7 @@ def name_mentions(
                 continue
             read.add(family)
             newlines: list[int] | None = None
-            for match in _IDENTIFIER.finditer(text):
+            for match in pattern_of[family].finditer(text):
                 token = match.group()
                 if token not in names:
                     continue

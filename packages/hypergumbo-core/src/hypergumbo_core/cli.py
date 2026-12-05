@@ -9534,9 +9534,11 @@ def unresolved_call_hops(
       runs code outside the tree.
 
     A call left tied among the overloads of ONE callable at every site it
-    stands for (``candidates.every_site_tied``) admits nothing here: the
-    first walk already reaches each of them (``tied_overload_hops``), and the
-    tie says the call runs one of them, not a namesake elsewhere.
+    stands for (``candidates.every_site_tied``), with no list cut, admits
+    nothing here: the first walk already reaches each of them
+    (``tied_overload_hops``), and the tie says the call runs one of them, not
+    a namesake elsewhere. A cut list (``candidates_cut``) does not name the
+    declarations left out, which may be other callables: it admits as before.
 
     These pairs are for a walk that asks what MAY be reached. They are not
     evidence that any one of them is called, they join no emitted edge, and
@@ -9565,7 +9567,9 @@ def unresolved_call_hops(
         if edge.get("is_resolved") is not False or edge.get("type") not in call_family_types:
             continue
         meta = edge.get("meta") or {}
-        if every_site_tied(meta, qualified.get):
+        if every_site_tied(meta, qualified.get) and not any(
+            _call_fact_values(meta, "candidates_cut")
+        ):
             continue
         caller = by_id.get(edge.get("src", "")) or {}
         family = _call_family(meta.get("evidence_lang") or caller.get("language"))
