@@ -30,6 +30,9 @@ def test_every_spelling_of_a_constructor_is_one_key(name: str) -> None:
     ("area", "area"),                 # scip-java's bare member name
     ("constructor", "constructor"),   # a bare name is not a Kotlin constructor
     ("Outer.Inner", "Inner"),
+    ("T.`happy path`", "happy path"),  # the Kotlin syntax arm keeps the backticks
+    ("happy path", "happy path"),      # scip-java does not
+    ("`when`", "when"),
 ])
 def test_everything_else_is_its_last_segment(name: str, key: str) -> None:
     assert jvm_member_key(name) == key
@@ -62,3 +65,11 @@ def test_the_syntax_arms_constructor_names_map_to_the_key(tmp_path: Path) -> Non
     constructors = sorted(name for _, kind, name in names if kind == "constructor")
     assert constructors == ["Circle.Circle", "Shape.constructor"]
     assert {jvm_member_key(name) for name in constructors} == {CONSTRUCTOR_KEY}
+
+
+def test_a_backticked_kotlin_name_keys_as_scip_java_names_it(tmp_path: Path) -> None:
+    """Reach: on okhttp 221 records stayed unfolded on the backticks alone."""
+    (tmp_path / "T.kt").write_text("class T {\n  fun `happy path`() {}\n}\n")
+    (name,) = [s.name for s in analyze_kotlin(tmp_path).symbols if s.kind in ("method", "function")]
+    assert name == "T.`happy path`"
+    assert jvm_member_key(name) == jvm_member_key("happy path") == "happy path"
