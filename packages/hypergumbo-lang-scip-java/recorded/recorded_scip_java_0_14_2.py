@@ -232,10 +232,16 @@ CALLS_NOT_EMITTED: Dict[str, List[Tuple[str, int, str, str]]] = {
     ],
 }
 
-#: Edge counts by type.
+#: Edge counts by type. ``implements``: Circle and Square to the interface
+#: Shape. ``overrides``: each ``area`` to ``Shape.area`` (right), AND
+#: ``Shape.area`` to each ``area`` (WRONG: the interface method overrides
+#: nothing). scip-java writes an implementation relationship on the interface
+#: method too, pointing at its implementations, and the shared importer reads
+#: every relationship as source-implements-target. Pinned as it is, so that a
+#: fix of the reverse direction shows here.
 EDGE_COUNTS: Dict[str, Dict[str, int]] = {
-    "maven_sample": {"calls": 19, "references": 31, "implements": 6},
-    "gradle_sample": {"calls": 21, "references": 29, "implements": 6},
+    "maven_sample": {"calls": 19, "references": 27, "implements": 2, "overrides": 4},
+    "gradle_sample": {"calls": 21, "references": 27, "implements": 2, "overrides": 4},
 }
 
 #: Under the declared anchors, against the live syntax arms (``java`` for
