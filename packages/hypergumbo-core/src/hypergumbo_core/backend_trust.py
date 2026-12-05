@@ -47,9 +47,16 @@ It catches tampering with this project's own build script, and nothing else.
 
 THE FILES ARE THE BACKEND'S (:func:`manifests_of`). The paragraphs above are
 the Rust backend's pair. The scip-java backend runs a Maven or Gradle build,
-where the build scripts, ``pom.xml`` and the wrapper files are what executes;
-all of them revoke, none is advisory (``_SCIP_JAVA_REVOKING_MANIFESTS`` says
-why ``pom.xml`` is among them).
+and what executes there is spread over the tree: every Gradle script and
+``pom.xml`` of a multi-project build, ``buildSrc``, the included builds, the
+version catalogs, ``gradle.properties``, the wrappers and ``.mvn``. A change
+to any of them, anywhere in the tree, revokes; none is advisory
+(:func:`jvm_build_files` walks the tree, ``_SCIP_JAVA_REVOKING_PATTERNS``
+says why ``pom.xml`` is among them). What stays unwatched there: an
+included build OUTSIDE the repository (``includeBuild("../x")``), one named
+through a variable rather than a string literal, the build tool's own
+caches (``~/.m2``, ``~/.gradle``: an init script in ``~/.gradle/init.d``
+runs too), and the dependencies the build downloads.
 """
 
 from __future__ import annotations
@@ -57,6 +64,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -82,36 +90,141 @@ _REVOKING_MANIFESTS = ("build.rs",)
 _ADVISORY_MANIFESTS = ("Cargo.toml",)
 
 #: The scip-java backend runs the project's Maven or Gradle build. What
-#: EXECUTES there is wider than Rust's one file: a Gradle build script and
-#: settings script are programs; ``pom.xml`` names the plugins that run (an
-#: ``exec`` plugin bound to the compile phase runs any command); the wrapper
-#: scripts and their properties choose which build tool is downloaded and
-#: run; ``.mvn/extensions.xml`` loads code into Maven itself. Every one of
-#: them revokes. ``pom.xml`` revokes although it changes with every
-#: dependency bump: it is the file that says what runs, and with the plugin
-#: list inside it there is no quieter file to watch instead.
-#:
-#: HONEST LIMIT, the same as Rust's: only these TOP-LEVEL files are hashed.
-#: A subproject's build script, ``buildSrc`` and an included build
-#: (``build-logic``) execute too and are not watched.
-_SCIP_JAVA_REVOKING_MANIFESTS = (
-    "pom.xml",
-    "build.gradle", "build.gradle.kts",
-    "settings.gradle", "settings.gradle.kts",
-    "gradlew", "gradle/wrapper/gradle-wrapper.properties",
-    "mvnw", ".mvn/wrapper/maven-wrapper.properties", ".mvn/extensions.xml",
+#: EXECUTES there is spread over the whole tree: every Gradle script of a
+#: multi-project build, ``buildSrc`` and the included builds
+#: (``build-logic``) are programs; every ``pom.xml`` of a multi-module build
+#: names plugins that run (an ``exec`` plugin bound to the compile phase runs
+#: any command); version catalogs and ``gradle.properties`` choose what is
+#: downloaded and how the JVM starts; the wrappers choose which build tool
+#: is downloaded and run; ``.mvn`` loads extensions into Maven and sets its
+#: JVM. So a change to ANY such file, anywhere in the tree, revokes
+#: (:func:`jvm_build_files` says how the tree is walked). ``pom.xml`` revokes
+#: although it changes with every dependency bump: it is the file that says
+#: what runs, and with the plugin list inside it there is no quieter file to
+#: watch instead. These are patterns, matched anywhere, not top-level names.
+_SCIP_JAVA_REVOKING_PATTERNS = (
+    "pom.xml", "*.gradle", "*.gradle.kts", "gradle.properties", "gradle/*.versions.toml",
+    "gradle/wrapper/*", "gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", ".mvn/**",
+    "buildSrc/**", "build-logic/**", "includeBuild(...) directories",
 )
 
 #: Per backend: (revoking files, advisory files). A backend not listed here
 #: has the Rust pair, the store's original and only one before scip-java.
 _MANIFESTS_BY_BACKEND: Dict[str, "tuple[tuple[str, ...], tuple[str, ...]]"] = {
-    "scip_java": (_SCIP_JAVA_REVOKING_MANIFESTS, ()),
+    "scip_java": (_SCIP_JAVA_REVOKING_PATTERNS, ()),
 }
 
 
 def manifests_of(backend: str) -> "tuple[tuple[str, ...], tuple[str, ...]]":
-    """``(revoking, advisory)`` file names for ``backend``'s grant."""
+    """``(revoking, advisory)`` for ``backend``'s grant, as a person reads them.
+
+    For Rust these are the top-level files hashed; for scip-java the
+    patterns :func:`jvm_build_files` matches anywhere in the tree.
+    """
     return _MANIFESTS_BY_BACKEND.get(backend, (_REVOKING_MANIFESTS, _ADVISORY_MANIFESTS))
+
+
+#: A JVM build file wherever it sits.
+_JVM_BUILD_NAMES = frozenset({
+    "pom.xml", "gradle.properties", "gradlew", "gradlew.bat", "mvnw", "mvnw.cmd",
+})
+_JVM_BUILD_SUFFIXES = (".gradle", ".gradle.kts")
+#: Directories every file under which belongs to the build.
+_JVM_BUILD_DIRS = frozenset({"buildSrc", "build-logic", ".mvn"})
+#: Directories never walked: version control, and what a build or a package
+#: manager writes. A build rewrites its outputs on every run (the backend's
+#: own goals begin with ``clean``), so watching them would revoke the grant
+#: each time it was used.
+_JVM_PRUNED_DIRS = frozenset({
+    ".git", ".hg", ".svn", "build", "target", ".gradle", ".kotlin", "node_modules",
+})
+#: ``includeBuild("path")`` / ``includeBuild 'path'`` in a settings script.
+_INCLUDE_BUILD = re.compile(r"""includeBuild\s*\(?\s*["']([^"'\n]+)["']""")
+
+
+def _included_builds(root: Path, settings: "list[Path]") -> "set[Path]":
+    """The directories inside ``root`` that ``settings`` scripts include as builds."""
+    found = set()
+    for script in settings:
+        text = script.read_text(encoding="utf-8", errors="replace")
+        for target in _INCLUDE_BUILD.findall(text):
+            directory = Path(os.path.normpath(script.parent / target))
+            if directory == root or root in directory.parents:
+                found.add(directory)
+    return found
+
+
+def jvm_build_files(repo_root: Path) -> "list[str]":
+    """Sorted POSIX paths, relative to ``repo_root``, of every file the build reads as build.
+
+    One ``os.walk`` from the root, symlinks NOT followed. A file is a build
+    file when its name is in ``_JVM_BUILD_NAMES``, ends in ``.gradle`` or
+    ``.gradle.kts``, is a ``*.versions.toml`` in a ``gradle`` directory, sits
+    in a ``gradle/wrapper`` directory, or lies anywhere under ``buildSrc``,
+    ``build-logic``, ``.mvn`` or a directory a settings script includes with
+    ``includeBuild``. A symlinked directory is listed by its own path (its
+    target string goes into the digest) and not entered. Directories in
+    ``_JVM_PRUNED_DIRS`` are not entered at any depth, so outputs under
+    ``buildSrc/build`` are skipped too.
+
+    The repository's ignore rules are NOT applied: an ignored file in the
+    working tree (a local ``gradle.properties``) is still read by the build,
+    so excluding it would leave a file that runs unwatched. Pruning the
+    output directories by name is what keeps the walk off what builds write.
+    """
+    root = Path(repo_root).resolve()
+    walked: "list[tuple[Path, list[str], list[str]]]" = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _JVM_PRUNED_DIRS]
+        walked.append((Path(current), list(dirs), files))
+    settings = [
+        here / name for here, _, files in walked for name in files
+        if name in ("settings.gradle", "settings.gradle.kts")
+    ]
+    included = _included_builds(root, settings)
+    chosen = []
+    for here, dirs, files in walked:
+        rel_dir = here.relative_to(root)
+        parts = rel_dir.parts
+        whole = any(part in _JVM_BUILD_DIRS for part in parts) or any(
+            here == d or d in here.parents for d in included)
+        in_gradle = bool(parts) and parts[-1] == "gradle"
+        in_wrapper = parts[-2:] == ("gradle", "wrapper")
+        for name in files:
+            if (whole or in_wrapper or name in _JVM_BUILD_NAMES
+                    or name.endswith(_JVM_BUILD_SUFFIXES)
+                    or (in_gradle and name.endswith(".versions.toml"))):
+                chosen.append((rel_dir / name).as_posix())
+        for name in dirs:
+            if (here / name).is_symlink() and (whole or name in _JVM_BUILD_DIRS):
+                chosen.append((rel_dir / name).as_posix())
+    return sorted(chosen)
+
+
+def _jvm_build_digest(repo_root: Path) -> str:
+    """Digest of every JVM build file's relative path and content, in sorted order.
+
+    Never empty, unlike :func:`_digest_of`: a tree with no build file has a
+    digest too, so a build script that appears after the grant revokes it.
+    A symlink contributes its target string, and, when it reaches a file,
+    that file's bytes; a dangling one contributes its target string alone.
+    """
+    root = Path(repo_root).resolve()
+    hasher = hashlib.sha256(b"jvm-build-files:1\0")
+    for rel in jvm_build_files(root):
+        path = root / rel
+        body = b"link:" + os.readlink(path).encode("utf-8") + b"\0" if path.is_symlink() else b""
+        if path.is_file():
+            body += path.read_bytes()
+        hasher.update(rel.encode("utf-8") + b"\0" + str(len(body)).encode() + b"\0" + body)
+    return hasher.hexdigest()
+
+
+def _build_digest(repo_root: Path, backend: str) -> str:
+    """The revoking digest for ``backend``: the JVM tree walk, or the Rust top-level files."""
+    if backend == "scip_java":
+        return _jvm_build_digest(repo_root)
+    return _digest_of(repo_root, manifests_of(backend)[0])
 
 _STORE_DIRNAME = "trust.d"
 
@@ -217,13 +330,13 @@ def record_decision(
             f"executes_analysed_code: {accepted}).",
         )
     resolved = Path(repo_root).resolve()
-    revoking, advisory = manifests_of(backend)
+    advisory = manifests_of(backend)[1]
     decision = TrustDecision(
         backend=backend,
         granted=granted,
         recorded_grant=granted,
         repo_path=str(resolved),
-        build_digest=_digest_of(resolved, revoking),
+        build_digest=_build_digest(resolved, backend),
         advisory_digest=_digest_of(resolved, advisory),
     )
     path = _record_path(resolved, environ)
@@ -270,10 +383,8 @@ def read_decision(
         return None
     recorded_build = str(entry.get("build_digest", ""))
     recorded_adv = str(entry.get("advisory_digest", ""))
-    revoking, advisory = manifests_of(backend)
-    build_changed = bool(recorded_build) and recorded_build != _digest_of(
-        resolved, revoking,
-    )
+    advisory = manifests_of(backend)[1]
+    build_changed = bool(recorded_build) and recorded_build != _build_digest(resolved, backend)
     recorded_grant = bool(entry.get("granted", False))
     return TrustDecision(
         backend=backend,

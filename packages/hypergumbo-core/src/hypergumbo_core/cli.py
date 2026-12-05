@@ -4017,7 +4017,10 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
             # here would be true of the effective answer and misleading about
             # what happened.
             print(f"{backend}: REVOKED for {decision.repo_path}")
-            changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
+            if backend == "scip_java":
+                changed = f"A build file ({revoking_names}, anywhere in the tree)"
+            else:
+                changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
             print(
                 f"  {changed} has changed since you granted this. The grant no "
                 "longer applies (ADR-0045 ruling 7) — review the change, then "

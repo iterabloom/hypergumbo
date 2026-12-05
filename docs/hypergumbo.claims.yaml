@@ -178,7 +178,10 @@ claims:
           wrapper names all run, and the build tool downloads what the
           build declares. Enabled by --backend scip-java, by
           HYPERGUMBO_SCIP_JAVA=1, or by a trust-backend grant for the
-          repository; never by a config file.
+          repository; never by a config file. A change to any build
+          file anywhere in the repository (every pom.xml and Gradle
+          script, buildSrc, included builds, version catalogs,
+          gradle.properties, the wrappers, .mvn) revokes the grant.
 
       Anything else — curl, pip, rustup, or an unwrapped subprocess call —
       is prohibited. The previous wording of this claim ("Runtime CLI
