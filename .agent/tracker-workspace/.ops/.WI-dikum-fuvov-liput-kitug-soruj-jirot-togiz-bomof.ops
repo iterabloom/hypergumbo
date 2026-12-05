@@ -51,3 +51,10 @@
   clock: 5  # d4e8
   nonce: d4e8  # d4e8
   message: "Re-scoped 2026-12-04 at the owner's request: 'DELETE export_scope' is withdrawn and removed from the title. The key now has a producer (solidity.py: 'library' on a library's internal function) and a reader (finalize keeps is_exported at a non-public visibility only where it is set), on branch jgstern-agent/feat/dead-code-export-flags, commit b59ca06b0, not merged at this writing. The other four parts of the item are unchanged and open. docs/audits/0023-reader-census.md line 70 still names export_scope beside this item; an audit is a dated record and was left as written."  # d4e8
+- op: discuss  # c47b
+  at: '2026-12-05T01:57:57Z'  # c47b
+  by: agent  # c47b
+  actor: jgstern_agent  # c47b
+  clock: 6  # c47b
+  nonce: c47b  # c47b
+  message: "The export-flag PR merged as #2564 (2026-12-05): meta.export_scope now has a producer (solidity.py, \"library\" on a library's internal function) and a reader (finalize keeps is_exported at a non-public visibility only where it is set). The withdrawn \"DELETE export_scope\" bullet stays withdrawn."  # c47b

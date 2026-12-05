@@ -1,0 +1,23 @@
+- op: create  # 3d92
+  at: '2026-12-05T02:11:25Z'  # 3d92
+  by: agent  # 3d92
+  actor: jgstern_agent  # 3d92
+  clock: 1  # 3d92
+  nonce: 3d92  # 3d92
+  data:  # 3d92
+    kind: work_item  # 3d92
+    title: "Measure what share of the repository files our tests read a static path resolver would resolve, mark unresolved, or miss (audit-hook ground truth vs an ast stand-in)"  # 3d92
+    status: todo_hard  # 3d92
+    priority: 3  # 3d92
+    parent:  # 3d92
+    tags:  # 3d92
+    - test_selection  # 3d92
+    - dataflow  # 3d92
+    - smart_test  # 3d92
+    isbefore:  # 3d92
+    - WI-suzib-mahim-nufur-jifuf-dipug-paroh-dohuf-sujil  # 3d92
+    duplicate_of: []  # 3d92
+    not_duplicate_of: []  # 3d92
+    pr_ref:  # 3d92
+    description: "GOAL\nBefore building file-read resolution (the item this one is before), measure what share of the repository-file reads our tests actually make a static resolver would (a) resolve to a path, (b) mark unresolved, or (c) miss entirely. Only (c) is unsafe for test selection: a resolved read gives an edge, an unresolved one makes its test always rerun.\n\nWHY\nsmart-test does not know which tests read a non-Python repository file (WI-topaz: a CHANGELOG.md change selects 0 tests although tests/test_prepare_release_version_history.py reads the live file through `(REPO_ROOT / \"CHANGELOG.md\").read_text()`, REPO_ROOT = `Path(__file__).resolve().parent.parent`). The pass cache cannot judge a docs-only change for the same reason (WI-safah, point 1: +5.0 points of test time on a sound replay, blocked on knowing readers). The pieces for a static answer exist and are not composed: io_primitives/<lang>.yaml rows every fs_read call; ddg_build.py computes reaching definitions; value_flow.py resolves an expression to the string literals it can evaluate to (used by registry gates only); none evaluates path arithmetic.\n\nMETHOD (scripts outside the tree; no hypergumbo change)\n1. Ground truth: run the suite once with `sys.addaudithook` recording each `open` event as (test nodeid, repo-relative path) for paths inside the repository. In-process reads only; note which tests start a child process (their children's reads are not seen: count them, do not estimate them).\n2. Stand-in resolver: an `ast` script over the test files and the helpers they import: find each read call (open, Path.read_text / read_bytes / open, json.load(open(..)), yaml.safe_load(open(..)), glob/iterdir/rglob as directory reads), follow the path argument through module-level and local assignments, fold `__file__`, `.parent`, `.parents[n]`, `.resolve()`, `/`, `os.path.join` and string literals; anything else is \"unresolved\".\n3. Compare each ground-truth read: resolved to the right path / marked unresolved / call not found. Report counts and shares by test package, and the kinds of path behind (b) and (c) (glob, parameter, fixture value, child process, other).\n4. Calibrate the stand-in: on 10 or more of its answers, compare against what ddg_build reports for the same functions, so the error of an ast stand-in against the DFG it imitates is bounded.\n\nOUTPUT\nA lab-notebook directory with both scripts, the raw (test, path) table, the comparison table, and a note stating what was not measured.\n\nCLOSE WHEN\nThe comparison table exists for the whole suite with (a)/(b)/(c) counts, the stand-in's calibration against ddg_build on at least 10 functions is reported, and the note names what the audit hook could not see. The owner decides from it whether to build."  # 3d92
+    fields: {}  # 3d92
