@@ -160,11 +160,12 @@ is inconclusive and none violated; 70 and 141 come from ``main``.
 helpers ``production_callables``, ``_bfs_reachable`` and
 ``_compute_cross_language_hits``): production callables minus a BFS over
 ``_REACHABILITY_EDGE_TYPES`` edges plus five walk-only hops (class to
-initializer for each constructed class, container to the code anchored
-on it, ``anchor_execution_edges``, holder to a callable it holds as a
-value, ``value_reference_hops``, and caller to every overload of one
-callable an unresolved call tied among, ``tied_overload_hops``), from the ``--seeds`` set (plus ``view_func``
-dispatch handlers), after which three false-positive demoters drop symbols in
+initializer for each constructed class, constructed type to each member
+the language runs on its values, ``runs_with_type_hops``, container to the
+code anchored on it, ``anchor_execution_edges``, holder to a callable it
+holds as a value, ``value_reference_hops``, and caller to every overload of
+one callable an unresolved call tied among, ``tied_overload_hops``), from
+the ``--seeds`` set (plus ``view_func`` dispatch handlers), after which three false-positive demoters drop symbols in
 generated files, methods reached by inheritance dispatch, and candidates
 whose name appears in at least ``--cross-lang-threshold`` other-language
 files. A second walk also steps from the caller of each unresolved call onto
@@ -243,10 +244,10 @@ from .analyze.base import (
 )
 from .axis_meta_keys import call_family_edge_types
 from .candidates import every_site_tied, of_one_callable
-# The construction pairs every walk reads (INV-rolok, WI-satal).
+# The construction pairs the walks read (INV-rolok, WI-satal, WI-jatob).
 # ``initializer_hops`` is also bound as ``_construction_initializer_edges``,
 # the name the dead-code tests import.
-from .construction import construction_calls
+from .construction import construction_calls, runs_with_type_hops
 from .construction import initializer_hops as _construction_initializer_edges
 from .survey_io import (
     CANONICAL_SURVEY_FILENAME,
@@ -9979,10 +9980,19 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     - ``all``: entrypoints + tests + exports.
 
     ``view_func`` framework-dispatch handlers (WI-vuton) seed every mode. Uses
-    BFS over call/dispatches_to/wraps edges, from a reached holder onto a
-    callable it holds as a value (``value_reference_hops``), and from a
-    caller onto every overload of one callable a call was left tied among
-    (``tied_overload_hops``); unvisited
+    BFS over call/dispatches_to/wraps edges, from a constructed class onto
+    its initializer (``construction.initializer_hops``), from a constructed
+    type onto each member it contains whose ``runs_with_type`` fact says the
+    language runs it on the type's values (a destructor, an operator, a
+    conversion, an external trait's method;
+    ``construction.runs_with_type_hops``), from a reached container onto the
+    code anchored on it (``anchor_execution_edges``), from a reached holder
+    onto a callable it holds as a value (``value_reference_hops``), and from
+    a caller onto every overload of one callable a call was left tied among
+    (``tied_overload_hops``). A member carrying ``runs_with_type`` on a
+    constructed type is reached whether or not code uses it, so a dead
+    ``operator=`` on a constructed class is not listed (a false all-clear);
+    one on a type nothing constructs is. Unvisited
     production callables are flagged, most confident first (roots before what
     hangs off them, fewest name mentions first; ``dead_code_structure``,
     WI-jatob), each naming the roots it hangs off. Under the
@@ -10148,6 +10158,12 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # after seed detection, so no emitted edge and no other consumer moves.
     for _owner, _init in _construction_initializer_edges(nodes, edges):
         call_graph.setdefault(_owner, []).append(_init)
+    # And a constructed type reaches the members the language runs on its
+    # values with no call naming them (a destructor, an operator, a
+    # conversion, an external trait's method: ``runs_with_type``), walk-only
+    # as well. A dead one of those on a constructed type is not listed.
+    for _owner, _member in runs_with_type_hops(nodes, edges):
+        call_graph.setdefault(_owner, []).append(_member)
     # And code anchored on a file or class runs when its container does
     # (anchor_execution's contract; WI-fakuh), walk-only like the edges above.
     from .anchor_execution import anchor_execution_edges

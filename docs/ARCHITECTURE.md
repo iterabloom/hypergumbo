@@ -16,14 +16,14 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **436** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 166 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **74819** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17618, of which 10042 are functions, methods or classes
-- **302748** edges, test code included, by type:
-  - calls: 168971
-  - contains: 69629
-  - imports: 27330
-  - references: 16844
-  - instantiates: 14762
-  - module_attr_ref: 3046
+- **74868** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17623, of which 10047 are functions, methods or classes
+- **302917** edges, test code included, by type:
+  - calls: 169046
+  - contains: 69676
+  - imports: 27354
+  - references: 16861
+  - instantiates: 14766
+  - module_attr_ref: 3048
   - other: 2166
 
 ## Package Architecture
@@ -656,7 +656,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.compact`**: Compact output mode: budget-aware symbol selection + residual summa...
 - **`hypergumbo_core.confidence`**: Evidence -> confidence derivation (the ADR-0039 detection-reliabili...
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
-- **`hypergumbo_core.construction`**: A construction reaches the code that runs on construction (INV-rolo...
+- **`hypergumbo_core.construction`**: What a construction runs: its initializer, and the members the lang...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
 - **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
 - **`hypergumbo_core.cycle_mentions`**: Item rows of the cycle log: when a tracker item was mentioned after...
@@ -1078,8 +1078,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: debec426f5af
-  commit_count: 10842
+  commit: 579bffa74e05
+  commit_count: 10847
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
