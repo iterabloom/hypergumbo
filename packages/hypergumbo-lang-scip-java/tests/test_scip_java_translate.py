@@ -10,10 +10,13 @@ top-level function declared a Method.
 """
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from dataclasses import asdict
+from types import SimpleNamespace
+from typing import Any, ClassVar, Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.ir import Edge
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.index import symbol_information_kind_values
 from hypergumbo_lang_scip_java.translate import (
@@ -22,6 +25,7 @@ from hypergumbo_lang_scip_java.translate import (
     declare_top_level_functions,
     drop_parameters_and_locals,
     drop_unplaced_occurrences,
+    label_extension,
     translate_scip_java_to_hg,
 )
 
@@ -235,6 +239,44 @@ class TestTopLevelFunctions:
         kinds = [s.kind for s in index.documents[0].symbols]
         assert kinds == [KIND["Function"], KIND["Method"], KIND["Function"], KIND["Method"],
                          KIND["Method"]]
+
+
+class TestExtension:
+    """SCIP has one flag for every supertype; the syntax arms and the
+    inheritance-linker say ``extends`` when a type extends its own kind."""
+
+    KINDS: ClassVar[Dict[str, str]] = {"C": "class", "B": "class", "I": "interface", "J": "interface",
+             "E": "enum", "O": "object", "m": "method", "n": "method"}
+
+    @staticmethod
+    def _edge(src: str, dst: str, edge_type: str = "implements") -> Edge:
+        return Edge.create(src=src, dst=dst, edge_type=edge_type, line=0, origin="scip",
+                           evidence_type="scip_relationship", confidence=0.9,
+                           meta={"scip_relationship_flag": "is_implementation"}, origin_run_id="r")
+
+    def test_the_label_follows_the_supertypes_kind(self) -> None:
+        symbols = [SimpleNamespace(id=k, kind=v) for k, v in self.KINDS.items()]
+        pairs = [("C", "B"), ("J", "I"), ("O", "B"), ("C", "I"), ("E", "I"), ("m", "n"),
+                 ("C", "ext:Base"), ("I", "J")]
+        out = label_extension(symbols, [self._edge(s, d) for s, d in pairs])
+        assert [e.edge_type for e in out] == [
+            "extends", "extends", "extends", "implements", "implements", "implements",
+            "implements", "extends"]
+        assert [(e.src, e.dst) for e in out] == pairs
+
+    def test_a_relabelled_edge_keeps_everything_but_its_type_and_identity(self) -> None:
+        original = self._edge("C", "B")
+        (relabelled,) = label_extension([SimpleNamespace(id="C", kind="class"),
+                                         SimpleNamespace(id="B", kind="class")], [original])
+        assert relabelled.id != original.id and relabelled.edge_key != original.edge_key
+        kept = {k: v for k, v in asdict(original).items() if k not in ("id", "edge_key", "edge_type")}
+        assert {k: v for k, v in asdict(relabelled).items()
+                if k not in ("id", "edge_key", "edge_type")} == kept
+
+    def test_another_edge_type_is_left_alone(self) -> None:
+        edge = self._edge("C", "B", "references")
+        assert label_extension([SimpleNamespace(id="C", kind="class"),
+                                SimpleNamespace(id="B", kind="class")], [edge]) == [edge]
 
 
 class TestTheTranslation:
