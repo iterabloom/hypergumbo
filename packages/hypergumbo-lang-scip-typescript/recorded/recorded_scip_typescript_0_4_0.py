@@ -276,12 +276,20 @@ def heritage_project_index_bytes() -> bytes:
 #: The class ``extends Base`` is ``implements`` too: the indexer does not
 #: tell a base class from an interface.
 HERITAGE_PROJECT_IMPLEMENTS = [
-    ("MyService", "implements", "Base", 25),
     ("MyService", "implements", "IBase", 0),
     ("MyService", "implements", "IDerived", 25),
     ("MyService", "implements", "IService", 25),
     ("Single", "implements", "IService", 19),
     ("Tiny", "implements", "IBase", 40),
+]
+
+#: A class extending a class (an ``is_implementation`` Relationship the
+#: compiler also writes for ``extends``) and an interface extending an
+#: interface (no Relationship: the heritage token itself): ``extends``, on the
+#: type's name line, where the syntax arm puts it.
+HERITAGE_PROJECT_EXTENDS = [
+    ("IDerived", "extends", "IBase", 9),
+    ("MyService", "extends", "Base", 25),
 ]
 
 #: Each method implementing a method: ``overrides``, child to parent, line 0.
@@ -295,12 +303,10 @@ HERITAGE_PROJECT_OVERRIDES = [
 ]
 
 #: References to a type that stay references, each for its reason: (src,
-#: dst, line). The interface's ``extends`` token, which has no Relationship
-#: to fold into; a field's type (a field has no extent, so its type is the
+#: dst, line). A field's type (a field has no extent, so its type is the
 #: class's own reference) on its own line and on the header's line; a
 #: method naming the interface in its body.
 HERITAGE_PROJECT_REFERENCES = [
-    ("IDerived", "IBase", 9),
     ("MyService", "IService", 28),
     ("MyService.run", "IService", 31),
     ("Tiny", "IBase", 40),
