@@ -37,7 +37,11 @@ Choices the steps make, and why:
 * scip-java comes as a launcher Coursier writes into ``~/.local/bin``
   (``coursier bootstrap``, never ``--standalone``: :mod:`.scip_java_install`
   says why). A missing JDK is named, not installed: which JDK a machine
-  should carry is the user's call, and the reference says how.
+  should carry is the user's call, and the reference says how. Behind a
+  proxy (``https_proxy`` or ``http_proxy`` set) the steps end with making a
+  truststore that holds the proxy's CA and naming it in
+  ``JAVA_TOOL_OPTIONS``: by owner ruling that stays the user's to run,
+  since which certificate to trust is theirs to decide.
 
 The commands are POSIX-shell; on Windows the renderers say so and point at
 the references instead of pretending.
@@ -289,4 +293,18 @@ def scip_java_install_steps(
         "# check: this prints a version (the first run fetches scip-java's jars)",
         f"{SCIP_JAVA_BINARY} --version",
     ]
+    if any(env.get(name) for name in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY")):
+        # Owner ruling: the truststore stays manual. A JVM reads no system CA
+        # bundle, so a proxy that re-signs HTTPS fails every download the
+        # build makes until its certificate is in a truststore the user names.
+        store = '"$HOME/.local/share/hypergumbo-cacerts"'
+        commands += [
+            "# behind a proxy that re-signs HTTPS, the JVM must trust its certificate;",
+            "# hypergumbo does not set this up. With the proxy's CA certificate in PROXY-CA.pem:",
+            f'cp "$JAVA_HOME/lib/security/cacerts" {store}',
+            "keytool -importcert -noprompt -alias proxy-ca -file PROXY-CA.pem "
+            f"-keystore {store} -storepass changeit",
+            'export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$HOME/.local/share/'
+            'hypergumbo-cacerts -Djavax.net.ssl.trustStorePassword=changeit"',
+        ]
     return _render(intro, commands, references, platform if platform is not None else sys.platform)

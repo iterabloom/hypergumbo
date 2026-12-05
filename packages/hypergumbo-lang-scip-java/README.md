@@ -130,6 +130,20 @@ directory hypergumbo owns.
 
 A JVM does not read `https_proxy`: when it is set, the proxy is passed to
 every JVM of the build as `JAVA_TOOL_OPTIONS` system properties and, for
-Maven, as a global settings file in the scratch directory. A proxy that
-re-signs HTTPS needs its certificate in a truststore you name yourself in
-`JAVA_TOOL_OPTIONS` (`-Djavax.net.ssl.trustStore=...`).
+Maven, as a global settings file in the scratch directory.
+
+A proxy that re-signs HTTPS also needs its certificate in a truststore,
+and that stays manual: hypergumbo does not make or name one. A JVM reads
+no system CA bundle, so copy the JDK's, add the proxy's CA, and name the
+copy in `JAVA_TOOL_OPTIONS` (the install steps print this when a proxy is
+set):
+
+```
+cp "$JAVA_HOME/lib/security/cacerts" "$HOME/.local/share/hypergumbo-cacerts"
+keytool -importcert -noprompt -alias proxy-ca -file PROXY-CA.pem \
+  -keystore "$HOME/.local/share/hypergumbo-cacerts" -storepass changeit
+export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$HOME/.local/share/hypergumbo-cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+```
+
+The proxy properties hypergumbo adds are appended to the `JAVA_TOOL_OPTIONS`
+you set.
