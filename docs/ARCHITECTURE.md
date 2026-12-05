@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **419** Python modules: 148 in the language packages, of which 120 register an analyzer; 64 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 10); 155 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **73594** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17057, of which 9771 are functions, methods or classes
-- **297974** edges, test code included, by type:
-  - calls: 166624
-  - contains: 68564
-  - imports: 26677
-  - references: 16400
-  - instantiates: 14611
-  - module_attr_ref: 2990
-  - other: 2108
+- **421** Python modules: 148 in the language packages, of which 120 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 156 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **73787** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17131, of which 9811 are functions, methods or classes
+- **298723** edges, test code included, by type:
+  - calls: 166994
+  - contains: 68732
+  - imports: 26787
+  - references: 16463
+  - instantiates: 14638
+  - module_attr_ref: 2992
+  - other: 2117
 
 ## Package Architecture
 
@@ -51,7 +51,7 @@ separate install:
 
 | Package | Role |
 |---------|------|
-| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 64 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
+| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 65 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
 | **hypergumbo-lang-mainstream** | 38 analyzers for widely-used languages (Python, JS/TS, Java, Go, Rust, C/C++, Ruby, PHP, C#, Kotlin, Swift, Scala, etc.) |
 | **hypergumbo-lang-common** | 38 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
 | **hypergumbo-lang-extended1** | 41 analyzers for specialized languages (Zig, Odin, Solidity, Verilog, VHDL, Agda, Lean, Wolfram, etc.) |
@@ -80,7 +80,7 @@ Source files
   4. ENRICH    YAML patterns add meta.concepts (ADR-3aaa):
   │            12 files always loaded, 105 more when their framework
   │            is detected; route symbols materialized
-  5. LINK      64 linkers (P11 / B11 / F32 / I10) recover cross-file and
+  5. LINK      65 linkers (P11 / B11 / F32 / I11) recover cross-file and
   │            cross-language edges; synthetic identities reconciled;
   │            edges deduplicated
   6. CLASSIFY  fingerprints stamped; supply chain tier assigned per file;
@@ -279,18 +279,18 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2291.6 | hypergumbo_core/ir.py |
-| `node_text` | function | 1776.1 | hypergumbo_core/analyze/base.py |
+| `Symbol` | class | 2301.2 | hypergumbo_core/ir.py |
+| `node_text` | function | 1777.8 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1324.2 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1104.9 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1108.8 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 911.6 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 895.3 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 850.6 | hypergumbo_core/ir.py |
+| `Edge` | class | 899.7 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 854.9 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 715.6 | hypergumbo_core/analyze/base.py |
+| `AnalysisResult` | class | 606.4 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
-| `AnalysisResult` | class | 591.2 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 575.1 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 531.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
@@ -362,14 +362,14 @@ patterns:
 
 ## YAML Catalogs (auto)
 
-The `hypergumbo-core` package ships 196 YAML catalog files across 12 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
+The `hypergumbo-core` package ships 197 YAML catalog files across 12 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
 
 | Directory | Files | User channel | ADR | Loader | Purpose |
 |---|---:|---|---|---|---|
 | `frameworks/` | 117 | `frameworks.d` | ADR-3aaa | `hypergumbo_core.framework_patterns` | Framework + convention patterns for symbol enrichment (decorators, annotations, naming conventions). |
 | `dataflow_patterns/` | 21 | `dataflow_patterns.d` (`library_patterns` only) | ADR-0015 | `hypergumbo_core.dataflow` | Per-language dataflow access-mode classification rules. |
 | `io_primitives/` | 15 | `io_primitives.d` | ADR-0016 | `hypergumbo_core.io_boundary` | Per-language I/O primitive catalog (filesystem, network, subprocess, env, IPC, browser storage). |
-| `io_primitives_overlays/` | 10 | internal | ADR-0047 | `hypergumbo_core.io_boundary` | Community I/O primitive overlays that ship in the wheel and load by default, disclosed as unvouched (ADR-0047). |
+| `io_primitives_overlays/` | 11 | internal | ADR-0047 | `hypergumbo_core.io_boundary` | Community I/O primitive overlays that ship in the wheel and load by default, disclosed as unvouched (ADR-0047). |
 | `cfg_nodes/` | 6 | internal | ADR-0017 | `hypergumbo_core.cfg` | Per-language tree-sitter node mappings for the CFG builder. |
 | `taint_sources/` | 4 | `taint_sources.d` | ADR-0017 | `hypergumbo_core.taint` | Trust-zone source declarations for taint-flow analysis. |
 | `taint_sanitizers/` | 2 | `taint_sanitizers.d` | ADR-0017 | `hypergumbo_core.taint` | Sanitizer declarations for taint-flow analysis. |
@@ -740,6 +740,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.scip.edges`**: SCIP ``Index`` → hypergumbo ``Edge`` translation shim (WI-mafut Pha...
 - **`hypergumbo_core.scip.index`**: SCIP ``Index`` → hypergumbo ``Symbol`` translation shim.
 - **`hypergumbo_core.scip.resolve`**: Resolve a SCIP symbol to the record it names, in the Document that ...
+- **`hypergumbo_core.scip.sites`**: Every occurrence of a SCIP index, by the token it sits on: the site...
 - **`hypergumbo_core.scip_python_install`**: Availability probes for the scip-python backend (WI-nanom).
 - **`hypergumbo_core.scip_typescript_install`**: Availability probes for the scip-typescript backend.
 - **`hypergumbo_core.selection.filters`**: Path classification and symbol kind filtering for selection.
@@ -990,6 +991,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.ruby_ffi`**: Bridge linker: Ruby FFI gem calls and C-extension registrations to ...
 - **`hypergumbo_core.linkers.rust_trait_dispatch`**: Framework linker: Rust trait-impl method dispatch (WI-kivut).
 - **`hypergumbo_core.linkers.single_holder_name`**: Infrastructure linker: the last resort, a call bound by its name al...
+- **`hypergumbo_core.linkers.site_resolution`**: Infrastructure linker: a call stub answered by a semantic index at ...
 - **`hypergumbo_core.linkers.solidity_abi`**: Bridge linker: Solidity ABI bridge for connecting TS/JS contract ca...
 - **`hypergumbo_core.linkers.subprocess_cli`**: Protocol linker: subprocess-to-CLI for detecting cross-process CLI ...
 - **`hypergumbo_core.linkers.swift_objc`**: Bridge linker: Swift/Objective-C bridging.
@@ -1057,8 +1059,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 69d2ef6e7ed4
-  commit_count: 10759
+  commit: 0224105aa89b
+  commit_count: 10773
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
