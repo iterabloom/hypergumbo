@@ -32,13 +32,14 @@ import pytest
 
 from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
+    SCIP_JAVA_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
 )
 from hypergumbo_core.cli import main
 
 _SET_HERE = ("HG_PACKAGE_LEAK_PROBE_SET", RUST_ANALYZER_ENV_VAR, SCIP_PYTHON_ENV_VAR,
-             SCIP_TYPESCRIPT_ENV_VAR)
+             SCIP_TYPESCRIPT_ENV_VAR, SCIP_JAVA_ENV_VAR)
 _BEFORE = {name: os.environ.get(name) for name in _SET_HERE}
 
 
@@ -61,6 +62,7 @@ def test_the_backend_flag_called_in_process() -> None:
     with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
         assert main(["--backend", "tree-sitter", "cache-status", "--quiet"]) == 0
     assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"
+    assert os.environ.get(SCIP_JAVA_ENV_VAR) == "0"
 
 
 def test_the_fixture_is_this_packages_own() -> None:

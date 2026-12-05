@@ -2,8 +2,8 @@
 """Copy-paste install steps for the opt-in backends' external binaries.
 
 The SCIP backends run programs hypergumbo does not ship: ``scip-python``
-and ``scip-typescript`` (npm packages) and ``rust-analyzer`` (a rustup
-component). hypergumbo does not install any of them for the user — a global npm prefix and a Rust toolchain
+and ``scip-typescript`` (npm packages), ``rust-analyzer`` (a rustup
+component) and ``scip-java`` (a Coursier launcher). hypergumbo does not install any of them for the user — a global npm prefix and a Rust toolchain
 are machine-level choices — so when one is missing, the next best thing is
 the exact commands that install it, in order, ready to paste into a
 terminal, plus a reference page for the reader who wants the background.
@@ -34,6 +34,11 @@ Choices the steps make, and why:
 * rustup comes from its official installer one-liner, as the Rust book
   gives it.
 
+* scip-java comes as a launcher Coursier writes into ``~/.local/bin``
+  (``coursier bootstrap``, never ``--standalone``: :mod:`.scip_java_install`
+  says why). A missing JDK is named, not installed: which JDK a machine
+  should carry is the user's call, and the reference says how.
+
 The commands are POSIX-shell; on Windows the renderers say so and point at
 the references instead of pretending.
 """
@@ -50,6 +55,12 @@ from .scip_python_install import (
     SCIP_PYTHON_NPM_PACKAGE,
     SCIP_PYTHON_PINNED_VERSION,
 )
+from .scip_java_install import (
+    SCIP_JAVA_ARTIFACT,
+    SCIP_JAVA_BINARY,
+    SCIP_JAVA_MAIN_CLASS,
+    SCIP_JAVA_PINNED_VERSION,
+)
 from .scip_typescript_install import (
     SCIP_TYPESCRIPT_BINARY,
     SCIP_TYPESCRIPT_NPM_PACKAGE,
@@ -63,6 +74,12 @@ SCIP_PYTHON_REFERENCE = "https://github.com/sourcegraph/scip-python#readme"
 SCIP_TYPESCRIPT_REFERENCE = "https://github.com/sourcegraph/scip-typescript#readme"
 NVM_REFERENCE = "https://github.com/nvm-sh/nvm#install--update-script"
 RUSTUP_REFERENCE = "https://doc.rust-lang.org/book/ch01-01-installation.html"
+SCIP_JAVA_REFERENCE = "https://github.com/scip-code/scip-java#readme"
+COURSIER_REFERENCE = "https://get-coursier.io/docs/cli-installation"
+JDK_REFERENCE = "https://adoptium.net/installation/"
+
+#: The Coursier launcher's download (its own install page's Linux line).
+COURSIER_LAUNCHER_URL = "https://github.com/coursier/launchers/raw/master/coursier"
 
 Which = Callable[[str], Optional[str]]
 
@@ -217,3 +234,59 @@ def rust_analyzer_install_steps(
         "rust-analyzer --version",
     ]
     return _render(intro, commands, [RUSTUP_REFERENCE], platform if platform is not None else sys.platform)
+
+
+def scip_java_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-java`` launcher onto ``PATH`` on this machine."""
+    resolve = which if which is not None else shutil.which
+    env = environ if environ is not None else os.environ
+    home_dir = home if home is not None else Path.home()
+    found = resolve(SCIP_JAVA_BINARY)
+
+    if found is None:
+        intro = f"{SCIP_JAVA_BINARY} {SCIP_JAVA_PINNED_VERSION} is not installed, or not on PATH."
+    else:
+        intro = (f"{found} was found, but `{SCIP_JAVA_BINARY} --version` failed. It "
+                 "starts a JVM: a missing or broken `java` does this.")
+    commands: list[str] = []
+    references = [SCIP_JAVA_REFERENCE]
+    if resolve("java") is None and not env.get("JAVA_HOME"):
+        commands += [
+            "# a JDK, 17 or newer, is needed and was not found (no java on PATH, no",
+            "# JAVA_HOME): install one with your package manager or from the reference.",
+        ]
+        references.append(JDK_REFERENCE)
+    coursier = "coursier"
+    if resolve("coursier") is None and resolve("cs") is None:
+        coursier = "~/.local/bin/coursier"
+        commands += [
+            "# Coursier, the launcher that fetches scip-java (no root needed):",
+            'mkdir -p "$HOME/.local/bin"',
+            f'curl -fL {COURSIER_LAUNCHER_URL} -o "$HOME/.local/bin/coursier"',
+            'chmod +x "$HOME/.local/bin/coursier"',
+        ]
+        references.append(COURSIER_REFERENCE)
+    elif resolve("coursier") is None:
+        coursier = "cs"
+    commands += [
+        f"# {SCIP_JAVA_BINARY}, into ~/.local/bin (never --standalone: it breaks Kotlin):",
+        f"{coursier} bootstrap {SCIP_JAVA_ARTIFACT}:{SCIP_JAVA_PINNED_VERSION} "
+        f'--main {SCIP_JAVA_MAIN_CLASS} -o "$HOME/.local/bin/{SCIP_JAVA_BINARY}"',
+    ]
+    if not _on_path(home_dir / ".local" / "bin", env):
+        commands += [
+            "# put ~/.local/bin on PATH, in this terminal and in new ones:",
+            'export PATH="$HOME/.local/bin:$PATH"',
+            f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {_profile(env)}",
+        ]
+    commands += [
+        "# check: this prints a version (the first run fetches scip-java's jars)",
+        f"{SCIP_JAVA_BINARY} --version",
+    ]
+    return _render(intro, commands, references, platform if platform is not None else sys.platform)

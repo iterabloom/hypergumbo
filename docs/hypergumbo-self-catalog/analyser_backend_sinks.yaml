@@ -27,6 +27,11 @@
 #                                     the analysed repo's own .hypergumbo.toml. Static
 #                                     inference by the TypeScript compiler; runs none of
 #                                     the project's code and launches no program.
+#   scip-java index ...               --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
+#                                     `trust-backend scip-java` grant for the repository.
+#                                     EXECUTES the project's Maven or Gradle build: its
+#                                     build scripts, the plugins it declares, the build
+#                                     tool its wrapper names.
 #
 # One sink per backend, as repo_inspection keeps one per activity, so a future
 # claim can permit the static indexer while prohibiting the one that executes code.
@@ -39,4 +44,5 @@ sinks:
       functions:
         - backend_index_scip_python
         - backend_index_scip_typescript
+        - backend_index_scip_java
         - backend_index_rust_analyzer

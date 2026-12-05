@@ -139,12 +139,12 @@ modules:
     - function: _apply_backend_choice
       primitive: os.environ.__setitem__
       family: env_write
-      count: 6
+      count: 8
       zone: in_process
       commands:
       - <any> (--backend; main's pre-scan)
       purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER,
-        HYPERGUMBO_SCIP_PYTHON and HYPERGUMBO_SCIP_TYPESCRIPT (1 or 0); written only from the
+        HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT and HYPERGUMBO_SCIP_JAVA (1 or 0); written only from the
         flag, which outranks the variable, never from config
     - function: _fetch_embedding_models
       primitive: subprocess.run
@@ -422,6 +422,18 @@ modules:
       - <analysis> with --backend scip-typescript, HYPERGUMBO_SCIP_TYPESCRIPT, or [backends]
         scip_typescript in config.toml / the analysed repo's .hypergumbo.toml
       purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-typescript backend'
+    - function: backend_index_scip_java
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-java index --output <tmp>/index.scip --targetroot <tmp>/targetroot -- <build
+        goals> (RUNS the project's Maven or Gradle build, which executes its build scripts and
+        declared plugins and downloads what the build declares)
+      commands:
+      - <analysis> with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a trust-backend scip-java
+        grant for the repository
+      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-java backend'
     - function: cache_mkdir
       primitive: '*.mkdir'
       family: fs_write
@@ -583,13 +595,15 @@ modules:
       family: process
       count: 1
       zone: repo_inspection
-      target: rust-analyzer --version / scip-python --version / scip-typescript --version
+      target: rust-analyzer --version / scip-python --version / scip-typescript --version /
+        scip-java --version
       commands:
       - <analysis>
       - install-rust-analyzer
       - add-extras
       - remove-extras
-      - <any> with --backend rust-analyzer, scip-python or scip-typescript (main's pre-scan)
+      - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main's
+        pre-scan)
       purpose: 'repo_inspection wrapper: installed-and-version probe that reads nothing (add-extras
         and remove-extras ask it whether rust-analyzer is installed; main''s --backend pre-scan asks
         whether the chosen backend''s binary runs)'
@@ -614,7 +628,7 @@ modules:
       - <analysis>
       purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks scan
         working directory; the grammar build directory; rust-analyzer graceful-degrade probe;
-        scip-python index scratch; scip-typescript index scratch)
+        scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
     - function: tmp_artifact_extract
       primitive: '*.extractall'
       family: fs_write
