@@ -32,6 +32,12 @@ not). A call made in top-level code, or inside a function the index gives no
 symbol (an anonymous callback), is credited to the innermost declaration the
 index does model, or to none: the shared ingest's rule. A reference to a
 library or a dependency is not an edge.
+
+WHAT IT HANDS OVER BESIDES RECORDS. The site table
+(``AnalysisResult.site_references``): what the index references at each
+token. The site-resolution linker answers the syntax arm's unresolved calls
+from it, at the callee token each call records, with the syntax arm's
+caller.
 """
 from __future__ import annotations
 
@@ -58,6 +64,7 @@ from hypergumbo_core.pass_silence import (
     silence_reason_for_candidates,
 )
 from hypergumbo_core.safety_zones import tmp_artifact_dir
+from hypergumbo_core.scip.sites import SiteTable
 from hypergumbo_lang_mainstream.js_ts import find_js_ts_files
 
 from hypergumbo_lang_scip_typescript.gate import should_use_scip_typescript_backend
@@ -132,8 +139,10 @@ def analyze_typescript_with_scip_impl(
         # ``tempfile.TemporaryDirectory`` outside every zone.
         with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-") as scratch:
             scip_bytes = index_repository(repo_root, Path(scratch), log=recorded, index=index)
+        sites: SiteTable = {}
         symbols, edges = do_translate(
             scip_bytes, run_id=run.execution_id, log=recorded, repo_root=repo_root,
+            sites=sites,
         )
     except (ScipTypescriptNotInstalled, DecodeError) as exc:
         # A backend switched on by config never meets the CLI's exit-2 gate,
@@ -154,7 +163,7 @@ def analyze_typescript_with_scip_impl(
         run.silence_reason = UNREPORTED
     else:
         run.silence_reason = silence_reason_for_candidates(symbols)
-    return AnalysisResult(run=run, symbols=symbols, edges=edges)
+    return AnalysisResult(run=run, symbols=symbols, edges=edges, site_references=sites)
 
 
 @register_analyzer(

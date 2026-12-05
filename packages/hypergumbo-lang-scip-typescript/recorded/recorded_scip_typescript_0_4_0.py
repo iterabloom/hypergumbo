@@ -10,7 +10,7 @@ scip-typescript package's ``recorded/`` directory (owned by the producer's
 package, not shipped in its wheel) and is on pytest's ``pythonpath`` so
 tests import it by its bare name.
 
-ONE RECORDING: ``sample_project/``, beside the ``index.scip`` that
+TWO RECORDINGS. The first is ``sample_project/``, beside the ``index.scip`` that
 ``hypergumbo_lang_scip_typescript.analyzer.index_repository`` produced for it
 with scip-typescript 0.4.0 on node 20 (2026-12-04). That is the two runs the
 analyzer makes, concatenated: the repository's projects (``tsconfig.json``
@@ -42,7 +42,11 @@ What the sample holds, and why each is there:
   The repository's ``.gitignore`` ignores the name ``package.json``; this
   one is committed with ``git add -f``.
 
-What the recording pins about the producer, read off the bytes:
+The second, ``site_project/``, holds a call of each construct the
+site-resolution linker is checked on; it is described where its expectations
+are, at the end of this module.
+
+What the first recording pins about the producer, read off the bytes:
 
 * ``src/shapes.ts`` has TWO Documents, one per project that includes it.
 * ``Document.language`` is empty and ``SymbolInformation.kind`` is 0 on
@@ -157,3 +161,70 @@ SAMPLE_PROJECT_PAIRING = {"scip_symbols": 25, "paired": 25, "ambiguous": 0, "syn
 #: Kinds on which the two arms differ among the paired records: the two
 #: constructors, which the syntax arm calls methods.
 SAMPLE_PROJECT_KIND_DIFFERENCES = [("constructor", "method"), ("constructor", "method")]
+
+
+# ---------------------------------------------------------------------------
+# SECOND RECORDING: ``site_project/`` (2026-12-05), the same producer and the
+# same procedure, with ``metadata.project_root`` rewritten to
+# ``file:///site_project``. It holds the constructs of the WI-figag design
+# review, each a call the syntax arm leaves as an unresolved stub, so the
+# site-resolution linker can be checked against the source:
+#
+# * ``src/app.ts`` line 3: a decorator call ``@Track()``, which the syntax arm
+#   credits to the file;
+# * line 8: ``this.foo.foo()`` through a parameter property;
+# * line 11: a call in a class-field arrow, credited to the file;
+# * lines 14-17: a fluent chain of library calls over several lines, a
+#   callback calling a ``const double = () =>`` function, and a call of a
+#   repository method inside a library call's argument;
+# * lines 21-22: ``store`` on one line, ``.load("key")`` on the next;
+# * line 26: ``side.run()`` on a ``Left | Right``: two references at one
+#   token; and ``callback()``, a parameter;
+# * lines 30-33: an object-literal method calling two functions;
+# * lines 37-39: a callback, a call after ``"é😀"`` (the indexer's column and
+#   the byte column differ), and a call of the object-literal method.
+# ---------------------------------------------------------------------------
+
+
+def site_project_root() -> Path:
+    """The second committed project (``site_project/``)."""
+    return _HERE / "site_project"
+
+
+def site_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``site_project/``."""
+    return (_HERE / "site_project" / "index.scip").read_bytes()
+
+
+#: The site-resolution linker's edges on ``site_project``, written from the
+#: SOURCE: (caller's file, caller as the syntax arm names it, callee's file,
+#: callee, the stub's line). The caller is the syntax arm's: the file for the
+#: decorator and the class-field arrow, the callback, the object-literal method.
+SITE_PROJECT_RESOLVED = [
+    ("src/app.ts", "src/app.ts", "src/service.ts", "Track", 3),
+    ("src/app.ts", "src/app.ts", "src/service.ts", "helper", 11),
+    ("src/app.ts", "_cb_map", "src/service.ts", "double", 15),
+    ("src/app.ts", "twice", "src/service.ts", "double", 32),
+    ("src/app.ts", "twice", "src/service.ts", "helper", 32),
+    ("src/app.ts", "_cb_forEach", "src/service.ts", "helper", 37),
+]
+
+#: Stubs the linker answers to a target their caller already reaches by the
+#: backend's own edge (the caller is a declaration the index models), so it
+#: states them consumed and makes no edge: (stub's line, caller, callee).
+SITE_PROJECT_CONSUMED = [
+    (8, "Bar.run", "FooService.foo"),
+    (17, "Bar.chain", "Store.load"),
+    (21, "Bar.fetch", "Store.load"),
+    (38, "main", "Store.load"),
+]
+
+#: Stubs answered by nothing, and why: (stub's line, callee, why).
+SITE_PROJECT_UNANSWERED = [
+    (14, "map", "a library method"),
+    (14, "filter", "a library method"),
+    (14, "join", "a library method"),
+    (26, "run", "two references at the token: Left#run and Right#run"),
+    (37, "forEach", "a library method"),
+    (39, "twice", "an object-literal member: a local of the index"),
+]

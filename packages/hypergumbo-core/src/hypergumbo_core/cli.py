@@ -343,6 +343,7 @@ import hypergumbo_core.linkers._third_party_bases as _third_party_bases_linker  
 import hypergumbo_core.linkers.rust_trait_dispatch as _rust_trait_dispatch_linker  # noqa: F401
 import hypergumbo_core.linkers.receiver_type_dispatch as _receiver_type_dispatch_linker  # noqa: F401
 import hypergumbo_core.linkers.single_holder_name as _single_holder_name_linker  # noqa: F401
+import hypergumbo_core.linkers.site_resolution as _site_resolution_linker  # noqa: F401
 from .entrypoints import (
     PROGRAM_START_KINDS, apply_rank_floor_and_cap, builds_go_module_binary,
     detect_entrypoint_candidates, detect_entrypoints, go_build_ignored,
@@ -453,6 +454,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .ddg_build import ReturnStatement
     from .discovery import TraceDeps
     from .io_boundary import IoChain
+    from .scip.sites import SiteTable
     from .taint import TaintSanitizer, TaintSink, TaintSource
 
 # One row of the explain edge table: (depth, src_id, dst_id, line,
@@ -13844,6 +13846,9 @@ def run_survey(
     # What each file's imports bind, filled by the analyzers and read by the
     # linkers (ADR-0064 piece b): the one per-file table that crosses over.
     import_scopes: dict[str, ImportScope] = {}
+    # What a semantic backend's index references at each token, filled by
+    # that backend and read by the site-resolution linker (scip/sites.py).
+    site_references: "SiteTable" = {}
     # Pass profile through so the dispatcher can short-circuit analyzers
     # whose languages have 0 files in this repo (file-presence pre-filter;
     # WI-jadig, INV-manov).
@@ -13857,7 +13862,7 @@ def run_survey(
         dependency_manifest,
     ) = run_all_analyzers(
         repo_root, max_files=max_files, profile=behavior_map["profile"],
-        import_scopes=import_scopes,
+        import_scopes=import_scopes, site_references=site_references,
     )
     _log_memory("after analyzers")
 
@@ -14009,6 +14014,7 @@ def run_survey(
         edges=all_edges,
         captured_symbols=captured_symbols,
         import_scopes=import_scopes,
+        site_references=site_references,
         detected_frameworks=set(profile.frameworks),
         detected_languages=set(profile.languages.keys()),
     )
@@ -14100,7 +14106,7 @@ def run_survey(
         profile, linker_ctx, emit_warnings=True, repo_root=repo_root,
     )
 
-    del linker_ctx, captured_symbols, import_scopes  # Free linker data structures
+    del linker_ctx, captured_symbols, import_scopes, site_references  # Free linker data structures
 
     # Now that Symbol.is_test_file is set, strip naming-convention framework
     # concepts (service_by_name / controller_by_name / handler_by_name) from
