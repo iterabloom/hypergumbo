@@ -50,6 +50,17 @@ when no backend handed over a table (the backend is off, or did not run):
 the run says why through its ``depends_on``. It does not move the backend's
 own coarse edges. It never chooses among several references.
 
+Supersession
+------------
+The pass holds the ADR-0057 §14.1 grant: finalize demotes the stub each edge
+names in ``derived_from``, and each stub the pass states consumed, beside
+the resolved edge. Granted on measurement (``docs/audits/0032``): on
+hocuspocus and nest 200 of 200 edges read against the source are right and
+every callee token but one spells its target's name (the other an aliased
+import, also right). A share of the targets are bodiless declarations (an
+interface or abstract member), the one the receiver's declared type has;
+the stub is ranked below that declaration, not below an implementer's body.
+
 Order
 -----
 Priority 17: before the call resolvers that read the syntax arm's stubs
@@ -187,6 +198,9 @@ def resolve_at_sites(
     activation=LinkerActivation(always=True),
     # The stubs are the syntax arm's; the table is the backend's.
     depends_on=[["javascript"], ["scip_typescript"]],
+    # ADR-0057 §14.1, granted on audited evidence (docs/audits/0032): 200 of
+    # 200 read correct on two repositories, every token naming its target.
+    supersedes_consumed_stub=True,
 )
 def link_site_resolution(ctx: LinkerContext) -> LinkerResult:
     """See the module docstring for the rule."""
