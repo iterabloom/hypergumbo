@@ -1,62 +1,74 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""A construction reaches the code that runs on construction (INV-rolok, WI-satal).
+"""What a construction runs: its initializer, and the members the language runs
+on the constructed type (INV-rolok, WI-satal, WI-jatob).
 
 THE GRAPH SHAPE. ruby resolves ``Klass.new`` to ``Klass#initialize``, and
 csharp lands a construction on a ``constructor`` symbol, so a walk over their
-``instantiates`` edges enters the initializer. py / js_ts / java / dart land the
-edge on the CLASS node, and every edge leaving a class node (``contains``,
-``extends``, ``decorated_by``) is correctly non-traversable, so a walk arrives
-at the class and stops. Whatever the initializer does -- open a file, launch a
-program, send a request with the constructor's arguments -- is then unreachable
-from the code that constructed the object.
+``instantiates`` edges enters the initializer. py / js_ts / java / dart / cpp /
+rust land the edge on the TYPE node, and every edge leaving a type node
+(``contains``, ``extends``, ``decorated_by``) is non-traversable, so a walk
+arrives at the type and stops. What the initializer does (open a file, launch
+a program, send a request with the constructor's arguments) is unreachable
+from the code that constructed the object unless the walk is handed the step
+from the type to it. The gap is in the graph shape, not in one consumer's
+edge-type set, so every walk that treats ``instantiates`` as reachability
+reads its steps from here.
 
-INV-rolok fixed this in the dead-code walk only, and the gap was never in one
-consumer's edge-type set: it is in the graph shape, so every walk that treats
-``instantiates`` as reachability has it. WI-satal measured the taint arm: a
-host_secret flow into a subprocess sink through a function was ``violated``;
-the same flow through a constructor was ``confirmed_with_caveats`` with no
-evidence, in python and in javascript.
-
-WHY THE GRAPH IS NOT RE-POINTED. Re-pointing the emitted ``instantiates`` dst at
-the initializer is WI-fagit's shape for csharp, but
-``linkers/method_call_recovery`` keys its class hint on ``e.dst in class_ids``,
-and minting real edges perturbs ``detect_entrypoints`` (measured on pretix: 5
-route seeds). So each walk reads the SAME pairs from here, in its own terms,
-after the graph is built, and no emitted edge changes:
+WHY THE GRAPH IS NOT RE-POINTED. Re-pointing the emitted ``instantiates`` dst
+at the initializer (csharp's shape) would take the class hint away from
+``linkers/method_call_recovery``, which keys it on ``e.dst in class_ids``, and
+minting real edges changes the seeds ``detect_entrypoints`` finds. So each walk
+reads pairs from here, in its own terms, after the graph is built, and no
+emitted edge changes:
 
 * :func:`initializer_hops` -- ``(class, initializer)`` pairs, for a walk that
   has already arrived at the class (dead code, slice);
 * :func:`construction_calls` -- ``(caller, initializer, line)`` triples, for a
   walk that reads calls (taint, io_boundary), because ``Runner(cmd)`` IS a call
-  of ``Runner.__init__``.
+  of ``Runner.__init__``;
+* :func:`runs_with_type_hops` -- ``(type, member)`` pairs onto the members the
+  language runs on values of the type with no call naming them, for the
+  dead-code walk alone. Slicing does not read them, in either direction:
+  :func:`initializer_hops` is the only pair ``slice.py`` follows.
 
-THE LICENCE IS THE CONJUNCTION. ``contains`` alone confers nothing -- making it
+THE LICENCE IS THE CONJUNCTION. ``contains`` alone confers nothing: making it
 traversable would make every method of every class reachable. A pair is minted
-only where the class is the dst of a construction edge AND the member is its
-initializer (:func:`symbol_kinds.is_initializer`), read off a ``contains`` edge
-from the class. java and dart emit their initializers as ``constructor``
-symbols, which the predicate accepts, but the containment linker does not root
-a ``constructor`` at its class, so java and dart get no pairs yet.
+only where the type is the dst of a construction edge AND the member, read off
+a ``contains`` edge from the type, qualifies:
 
-C++ (``cpp``) lands ``C x(1);`` on the class too, and constructs a ``struct``
-the same way, so for it both kinds are construction targets (its analyzer
-emits no symbol for a ``union``, so there is no ``union`` to land on)
-(``_CONSTRUCTED_TYPES_BY_LANGUAGE``); its constructor is the member named
-after its class (``is_initializer``). When the argument count admits one
+* for :func:`initializer_hops`, the member is an initializer
+  (:func:`symbol_kinds.is_initializer`). java and dart emit their initializers
+  as ``constructor`` symbols, which the predicate accepts, but the containment
+  linker does not root a ``constructor`` at its class, so java and dart get no
+  pairs. Rust has no initializer (``T::new`` is an ordinary associated
+  function), so it gets none either;
+* for :func:`runs_with_type_hops`, the member carries the symbol meta key
+  ``runs_with_type`` with a value of ``RUNS_WITH_TYPE_VALUES`` (``destructor``,
+  ``operator``, ``conversion``, ``trait_impl``), which each analyzer writes
+  from the grammar. A destructor of a type nothing constructs stays unreached.
+  The cost runs the other way: a member that carries the fact on a constructed
+  type is reached whether or not any code uses it, so a dead ``operator=`` on
+  a constructed class is not listed as dead (a false all-clear).
+
+Which kinds a construction lands on is per language
+(``_CONSTRUCTED_TYPES_BY_LANGUAGE``): C++ constructs a ``class`` or a
+``struct`` (its analyzer emits no symbol for a ``union``), Rust a ``struct`` or
+an ``enum``, every other language a ``class``. A C++ constructor is the member
+named after its class (``is_initializer``). When the argument count admits one
 constructor the inherited-calls linker also draws an ``instantiates`` edge
 straight to it at the same caller and line, and that construction reaches it
-alone (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
-Every other language keeps ``class`` alone and every initializer, so its
-pairs are what they were. A destructor is no initializer.
+alone (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every
+constructor. A destructor is no initializer.
 
 Edges and nodes arrive in three shapes across the consumers (behavior-map
 dicts, ``Edge`` objects, ``Symbol`` objects), read through one accessor each so
-the rule has one home.
+the rule has one home, and the constructed types are found once
+(``_constructed_types``) for both kinds of pair.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Optional
 
 from .symbol_kinds import is_initializer
@@ -80,12 +92,13 @@ def _node(node: Any, key: str) -> Any:
 
 #: The type kinds a construction can land on, by the constructed type's
 #: language. C++ constructs a ``struct`` exactly as it does a ``class`` (a
-#: ``union`` has no symbol to land on); every other language keeps ``class`` alone, so this table changes
-#: nothing for it.
+#: ``union`` has no symbol to land on). Rust constructs a ``struct`` with a
+#: struct expression and an ``enum`` with a variant; it has no ``class``, and a
+#: ``trait`` is never constructed. Every other language keeps ``class`` alone.
 _CONSTRUCTED_KINDS: frozenset[str] = frozenset({"class"})
-_CPP_CONSTRUCTED_KINDS: frozenset[str] = frozenset({"class", "struct"})
 _CONSTRUCTED_TYPES_BY_LANGUAGE: dict[str, frozenset[str]] = {
-    "cpp": _CPP_CONSTRUCTED_KINDS,
+    "cpp": frozenset({"class", "struct"}),
+    "rust": frozenset({"struct", "enum"}),
 }
 
 #: The values of the symbol meta key ``runs_with_type`` (``axis_meta_keys``):
@@ -157,11 +170,8 @@ def _edge_lines(edge: Any) -> list[Optional[int]]:
     return list(lines) if lines else [_edge(edge, "line")]
 
 
-def _initializers_of_constructed_classes(
-    nodes: Iterable[Any], edges: list[Any],
-) -> dict[str, list[str]]:
-    """``class id -> [initializer ids]`` for every class some edge constructs."""
-    by_id = {_node(n, "id"): n for n in nodes}
+def _constructed_types(by_id: Mapping[Any, Any], edges: list[Any]) -> set[str]:
+    """The ids of the types some ``instantiates`` edge lands on."""
     constructed: set[str] = set()
     for edge in edges:
         if _edge(edge, "type") != "instantiates":
@@ -171,9 +181,19 @@ def _initializers_of_constructed_classes(
         # ALREADY a callable is the ruby/csharp shape and needs no hop.
         if target is not None and _is_constructed_type(target):
             constructed.add(_node(target, "id"))
+    return constructed
+
+
+def _members_of_constructed_types(
+    nodes: Iterable[Any], edges: list[Any], accept: Callable[[Any], bool],
+) -> dict[str, list[str]]:
+    """``type id -> [member ids]``: for every type some edge constructs, the
+    members it ``contains`` that ``accept`` takes."""
+    by_id = {_node(n, "id"): n for n in nodes}
+    constructed = _constructed_types(by_id, edges)
     if not constructed:
         return {}
-    inits: dict[str, list[str]] = {}
+    members: dict[str, list[str]] = {}
     for edge in edges:
         if _edge(edge, "type") != "contains":
             continue
@@ -181,14 +201,31 @@ def _initializers_of_constructed_classes(
         if owner not in constructed:
             continue
         member = by_id.get(_edge(edge, "dst") or "")
-        if member is None:
-            continue
-        if is_initializer(
-            _node(member, "kind") or "", _node(member, "name") or "",
-            _node(member, "language") or "",
-        ):
-            inits.setdefault(owner, []).append(_node(member, "id"))
-    return inits
+        if member is not None and accept(member):
+            members.setdefault(owner, []).append(_node(member, "id"))
+    return members
+
+
+def _is_initializer_node(node: Any) -> bool:
+    """:func:`symbol_kinds.is_initializer` on a node of any shape."""
+    return is_initializer(
+        _node(node, "kind") or "", _node(node, "name") or "",
+        _node(node, "language") or "",
+    )
+
+
+def _runs_with_type(node: Any) -> bool:
+    """Whether the node's ``runs_with_type`` fact is a value of
+    ``RUNS_WITH_TYPE_VALUES``. An absent key, or any other value, is not."""
+    value = (_node(node, "meta") or {}).get("runs_with_type")
+    return isinstance(value, str) and value in RUNS_WITH_TYPE_VALUES
+
+
+def _initializers_of_constructed_classes(
+    nodes: Iterable[Any], edges: list[Any],
+) -> dict[str, list[str]]:
+    """``class id -> [initializer ids]`` for every class some edge constructs."""
+    return _members_of_constructed_types(nodes, edges, _is_initializer_node)
 
 
 def _constructions(
@@ -252,3 +289,17 @@ def construction_calls(
         for init in members
     }
     return sorted(calls, key=lambda c: (c[0], c[1], c[2] or 0))
+
+
+def runs_with_type_hops(nodes: Iterable[Any], edges: list[Any]) -> list[tuple[str, str]]:
+    """``(type, member)`` for every constructed type and every member it
+    ``contains`` that carries a ``runs_with_type`` value of
+    ``RUNS_WITH_TYPE_VALUES``: a member the language runs on values of the type
+    with no call naming it. Sorted for a stable A/B."""
+    return sorted(
+        (owner, member)
+        for owner, members in _members_of_constructed_types(
+            nodes, edges, _runs_with_type,
+        ).items()
+        for member in members
+    )
