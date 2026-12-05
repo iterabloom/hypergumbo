@@ -288,6 +288,21 @@ class TestWhatIsDropped:
         symbols, edges = translate_scip_typescript_to_hg(_index(doc).SerializeToString(), run_id="r")
         assert [s.name for s in symbols] == ["f"] and edges == []
 
+    def test_no_edge_is_sourced_at_a_file_even_with_its_record_kept(
+            self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The rule is the encloser's, not the dropped record's: with the
+        namespace record kept, top-level code still has no caller."""
+        import hypergumbo_lang_scip_typescript.translate as translate
+
+        monkeypatch.setattr(translate, "DROPPED_KINDS", frozenset({"parameter"}))
+        doc = _doc("a.ts")
+        _file(doc, "a.ts")
+        _define(doc, PKG + "`a.ts`/f().", 1, extent=[1, 0, 3, 1], hover="function f(): void")
+        _refer(doc, PKG + "`a.ts`/f().", 9)
+        symbols, edges = translate_scip_typescript_to_hg(_index(doc).SerializeToString(), run_id="r")
+        assert {s.kind for s in symbols} == {"namespace", "function"}
+        assert edges == []
+
     def test_a_reference_to_a_library_is_no_edge(self) -> None:
         doc = _doc("a.ts")
         _file(doc, "a.ts")

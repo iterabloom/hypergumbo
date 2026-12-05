@@ -52,6 +52,15 @@ Enclosure resolution:
   document order — would introduce false edges that slice / rank code
   cannot distinguish from genuine call graph.
 
+* A producer that asks (``namespaces_enclose=False``) has no NAMESPACE
+  Definition (a descriptor ending ``/``: a file, a module, a TypeScript
+  ``namespace``) taken as an encloser. scip-typescript gives each file's
+  namespace an extent over the whole file, so it is the innermost encloser
+  of every reference in top-level code; a namespace is no caller, and the
+  reference is skipped as it is where nothing encloses it (scip-python's
+  module symbol has no extent, so its module-level references were never
+  attributed). Producers that do not ask keep their attribution.
+
 * Definition occurrences themselves do not emit edges. A Definition is
   the introduction of a symbol, not a reference to it.
 
@@ -195,6 +204,16 @@ def _descriptor_says_callable(symbol: str) -> bool:
     return leaf.kind is DescriptorKind.METHOD
 
 
+@lru_cache(maxsize=None)
+def _is_namespace(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a NAMESPACE (``name/``)."""
+    try:
+        leaf = parse_scip_symbol(symbol).descriptors[-1]
+    except (ValueError, IndexError):
+        return False
+    return leaf.kind is DescriptorKind.NAMESPACE
+
+
 def _edge_type_for(target_symbol: str, declared_kinds: "dict[str, int]") -> str:
     declared = declared_kinds.get(target_symbol)
     if declared is not None:
@@ -320,12 +339,14 @@ def scip_index_to_call_edges(
     run_id: str,
     resolve_external_dst: Optional[ExternalDstResolver] = None,
     site_position: Optional[SitePosition] = None,
+    namespaces_enclose: bool = True,
 ) -> List[Edge]:
     """Emit hypergumbo ``Edge`` objects for SCIP non-Definition Occurrences.
 
     See the module docstring for enclosure semantics and edge shape;
     ``site_position``, when given, stamps ``meta["callee_token"]`` on the
-    ``calls`` edges.
+    ``calls`` edges; ``namespaces_enclose=False`` takes no namespace
+    Definition as a caller.
     """
     out: List[Edge] = []
     declared_kinds = _declared_kinds(index)
@@ -338,6 +359,8 @@ def scip_index_to_call_edges(
             if not (occ.symbol_roles & _ROLE_DEFINITION):
                 continue
             if is_local_symbol(occ.symbol):
+                continue
+            if not namespaces_enclose and _is_namespace(occ.symbol):
                 continue
             span = _definition_extent(occ)
             if span is None:

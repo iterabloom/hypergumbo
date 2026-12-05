@@ -705,3 +705,50 @@ def test_without_site_position_no_token_is_stamped() -> None:
     keep exactly the meta they had."""
     [edge] = scip_index_to_call_edges(_call_site(_sym("callee")), resolve_symbol=_raw, run_id="test")
     assert set(edge.meta) == {"scip_src_symbol", "scip_dst_symbol", "symbol_roles"}
+
+
+# ---------------------------------------------------------------------------
+# ``namespaces_enclose=False``: a namespace Definition (``name/``) is no
+# caller. scip-typescript gives each file's namespace an extent over the file.
+# ---------------------------------------------------------------------------
+
+
+def _top_level_call() -> scip_pb2.Index:
+    namespace = "scip-typescript npm p 1.0.0 src/`a.ts`/"
+    function = "scip-typescript npm p 1.0.0 src/`a.ts`/f()."
+    return _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=namespace, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 0, 0], enclosing_range=[0, 0, 40, 0]),
+        scip_pb2.Occurrence(symbol=function, symbol_roles=DEFINITION_ROLE,
+                            range=[1, 9, 10], enclosing_range=[1, 0, 3, 1]),
+        scip_pb2.Occurrence(symbol=function, symbol_roles=0, range=[10, 0, 1]),
+    ]))
+
+
+def test_by_default_a_namespace_encloses_top_level_code() -> None:
+    """The control: the Rust and Python arms keep what they had."""
+    [edge] = scip_index_to_call_edges(_top_level_call(), resolve_symbol=_raw, run_id="test")
+    assert edge.src.endswith("src/`a.ts`/")
+
+
+def test_a_namespace_that_may_not_enclose_sources_no_edge() -> None:
+    assert scip_index_to_call_edges(
+        _top_level_call(), resolve_symbol=_raw, run_id="test", namespaces_enclose=False) == []
+
+
+def test_inside_a_function_the_call_is_still_the_functions() -> None:
+    index = _top_level_call()
+    index.documents[0].occurrences[2].range[:] = [2, 4, 5]
+    target = "scip-typescript npm p 1.0.0 src/`a.ts`/g()."
+    index.documents[0].occurrences[2].symbol = target
+    [edge] = scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", namespaces_enclose=False)
+    assert (edge.src, edge.dst) == ("scip-typescript npm p 1.0.0 src/`a.ts`/f().", target)
+
+
+def test_a_malformed_symbol_is_no_namespace() -> None:
+    from hypergumbo_core.scip.calls import _is_namespace
+
+    assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/") is True
+    assert _is_namespace("scip-typescript npm p 1.0.0 src/`a.ts`/f().") is False
+    assert _is_namespace("not a symbol") is False

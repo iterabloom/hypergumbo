@@ -39,10 +39,12 @@ scip-typescript 0.4.0 does that the other SCIP producers do not.
 4. **Symbols the syntax arm never models** (:data:`DROPPED_KINDS`): one per
    parameter, per type parameter and per property of an object literal
    (``name0:``), and one namespace per file. They could pair with nothing.
-   The file is already the syntax arm's file node, and with the namespace
-   gone no edge is sourced at one: a reference in top-level code has no
-   enclosing declaration in the index, and the shared rule is to skip it
-   rather than name a caller that is not one.
+   The file is already the syntax arm's file node. No edge is sourced at a
+   namespace, and not only because its record is gone: the shared ingest is
+   asked to take no namespace as an encloser (``namespaces_enclose=False``),
+   so a reference in top-level code has no enclosing declaration in the
+   index, and the shared rule is to skip it rather than name a caller that
+   is not one.
 
 5. **Names in angle brackets** (:func:`_declared_name`): ``<constructor>``,
    ``<get>size``, ``<set>size``. The declaration is ``constructor`` and
@@ -392,6 +394,7 @@ def translate_scip_typescript_to_hg(
     columns = ByteColumns(repo_root)
     edges.extend(scip_index_to_call_edges(
         index, run_id=run_id, resolve_symbol=internal_of, site_position=columns,
+        namespaces_enclose=False,
     ))
     if sites is not None:
         # A resolver of its own: the edges' resolver counts what it refused,
