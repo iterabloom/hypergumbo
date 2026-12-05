@@ -154,9 +154,31 @@ class TestTheGateOff:
         result = analyze_typescript_with_scip_impl(tmp_path, gate=lambda **kw: False)
         assert result.skipped is True and result.skip_reason_code == BACKEND_DISABLED
 
-    def test_the_registered_entry_point_uses_the_real_gate(self, tmp_path: Path) -> None:
-        result = analyze_typescript_with_scip(tmp_path)  # no env, no config: off
+    def test_the_registered_entry_point_uses_the_real_gate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Pinned off by the environment: the default is on, and whether this
+        machine has the binary must not decide the test."""
+        monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+        result = analyze_typescript_with_scip(tmp_path)
         assert result.skipped is True and result.skip_reason_code == BACKEND_DISABLED
+        assert result.skip_reason == "scip-typescript backend not enabled"
+
+    def test_on_by_default_without_the_binary_is_a_quiet_skip_that_says_so(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """What a user without scip-typescript sees: nothing on stderr (the
+        skip is ``backend_disabled``, routine), and a reason in the map."""
+        monkeypatch.delenv("HYPERGUMBO_SCIP_TYPESCRIPT", raising=False)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+        logged: List[str] = []
+        result = analyze_typescript_with_scip_impl(tmp_path, log=logged.append)
+        assert result.skipped is True and result.skip_reason_code == BACKEND_DISABLED
+        assert result.skip_reason == (
+            "scip-typescript backend on but not available: "
+            "'scip-typescript' is not on PATH")
+        assert logged == []
 
 
 def _raising(exc: Exception) -> Any:

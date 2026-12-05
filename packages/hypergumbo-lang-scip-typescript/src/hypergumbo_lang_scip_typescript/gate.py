@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Opt-in gate for the scip-typescript backend.
+"""Gate for the scip-typescript backend: on by default, when installed.
 
-Two conditions, both required: the user asked, and the binary is there.
+Two conditions, both required: the backend is on, and the binary is there.
 
-"The user asked" is :func:`hypergumbo_core.backend_selection
-.resolve_scip_typescript_optin` — the ADR-0045 ruling 4 chain, flag >
-environment > CONFIG tiers. The config tiers are open to this backend for
-the reason they are open to scip-python: the indexer executes nothing of the
-analysed repository, so ``[backends] scip_typescript = true`` in
-``config.toml`` or ``.hypergumbo.toml`` is an ordinary preference (ruling 5).
+"The backend is on" is :func:`hypergumbo_core.backend_selection
+.scip_typescript_enabled` — the ADR-0045 ruling 4 chain, flag > environment >
+CONFIG tiers, and then the built-in default, which for this backend is ON
+(``SCIP_TYPESCRIPT_DEFAULT``): the compiler executes nothing of the analysed
+repository and the probe and launch find no program it supplies. The config
+tiers are open to this backend for the reason they are open to scip-python,
+so ``[backends] scip_typescript = false`` in ``config.toml`` or
+``.hypergumbo.toml`` is an ordinary preference (ruling 5), as is
+``HYPERGUMBO_SCIP_TYPESCRIPT=0``.
 The vocabulary and the ordering live in core, shared with the CLI, so the
 two cannot disagree about what ``--backend tree-sitter`` means.
 
@@ -16,7 +19,8 @@ two cannot disagree about what ``--backend tree-sitter`` means.
 .is_scip_typescript_available` — ``which`` plus a ``--version`` smoke test,
 for a binary (and ``node``) outside ``repo_root``, run from a scratch
 directory.
-Opted in but not installed returns False silently here; the CLI's
+On but not installed returns False silently here (the analyzer's skip says
+why); the CLI's
 ``--backend scip-typescript`` path reports the missing binary at exit 2
 before a run starts, and the analyzer records ``dependency_unavailable`` if
 the binary vanishes between the gate and the invocation.
@@ -29,7 +33,7 @@ from typing import Callable, Mapping, Optional
 
 from hypergumbo_core.backend_selection import (
     SCIP_TYPESCRIPT_ENV_VAR,
-    resolve_scip_typescript_optin,
+    scip_typescript_enabled,
 )
 
 #: Re-exported so callers and tests import the variable name from here.
@@ -45,10 +49,7 @@ def should_use_scip_typescript_backend(
 ) -> bool:
     """True iff the scip-typescript backend should run for ``repo_root``."""
     env = environ if environ is not None else os.environ
-    decision = resolve_scip_typescript_optin(
-        flag_choice=backend_flag, environ=env, repo_root=repo_root,
-    )
-    if decision is not True:
+    if not scip_typescript_enabled(flag_choice=backend_flag, environ=env, repo_root=repo_root):
         return False
     if is_available is None:
         from hypergumbo_core import scip_typescript_install

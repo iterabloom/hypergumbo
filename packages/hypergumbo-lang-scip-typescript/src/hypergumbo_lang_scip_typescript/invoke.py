@@ -5,8 +5,8 @@
 <project>...`` runs the TypeScript compiler over each project and writes one
 SCIP index. A project is a directory holding a ``tsconfig.json``, or the path
 of a config file itself. The compiler reads source and config files and runs
-none of the repository's code, which is why this backend's opt-in is a
-preference and not a trust grant.
+none of the repository's code, which is why this backend is on by default
+and its switch is a preference, not a trust grant.
 
 WHAT IS NEVER PASSED. ``--yarn-workspaces`` and ``--pnpm-workspaces`` make
 the indexer run ``yarn`` and ``pnpm`` inside the project, and a repository

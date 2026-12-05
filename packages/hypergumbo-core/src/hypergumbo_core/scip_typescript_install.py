@@ -6,8 +6,11 @@ drives the TypeScript compiler) is the SCIP producer behind
 ``hypergumbo-lang-scip-typescript``, the type-checker backend for
 TypeScript and JavaScript. Like scip-python it executes NOTHING from the
 analysed repository: the compiler reads source files and ``tsconfig.json``
-files and infers. So its opt-in is an ordinary preference (ADR-0045 ruling
-5, ``[backends] scip_typescript = true``) and not a trust grant.
+files and infers. So it is ON by default when installed, and its switch is
+an ordinary preference (ADR-0045 ruling 5, ``[backends] scip_typescript =
+false`` or ``HYPERGUMBO_SCIP_TYPESCRIPT=0``), not a trust grant. On by
+default, the probe runs on every run that nothing turned the backend off
+for, whatever the repository's languages.
 
 That holds for the invocation hypergumbo makes, and the two flags that
 would break it are never passed: ``--yarn-workspaces`` and
