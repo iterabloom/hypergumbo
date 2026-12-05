@@ -37,9 +37,14 @@ from __future__ import annotations
 import pytest
 
 from hypergumbo_core.edge_types import all_edge_type_names
-from hypergumbo_core.ir import Edge
+from hypergumbo_core.ir import Edge, mint_edge_id
 from hypergumbo_core.scip._generated import scip_pb2
-from hypergumbo_core.scip.edges import _RELATION_EDGE_TYPES, scip_index_to_edges
+from hypergumbo_core.scip.calls import scip_index_to_call_edges
+from hypergumbo_core.scip.edges import (
+    _RELATION_EDGE_TYPES,
+    absorb_heritage_references,
+    scip_index_to_edges,
+)
 
 
 def _raw(symbol: str, _document: str) -> str:
@@ -436,3 +441,95 @@ def test_the_external_arm_answers_for_a_destination_and_never_for_a_source() -> 
     assert asked == []
     [e] = scip_index_to_edges(idx, resolve_symbol=_raw, resolve_external_dst=external, run_id="test")
     assert e.dst == base and asked == []
+
+
+# ---------------------------------------------------------------------------
+# A type's heritage token is its implementation relationship, not a reference
+# ---------------------------------------------------------------------------
+
+_TS = "scip-typescript npm pkg 1.0.0 src/`main.ts`/"
+
+
+def _occ(symbol: str, span: list[int], extent: "list[int] | None" = None,
+         definition: bool = False) -> scip_pb2.Occurrence:
+    return scip_pb2.Occurrence(
+        symbol=symbol, range=span, enclosing_range=extent or [],
+        symbol_roles=1 if definition else 0,
+    )
+
+
+def _heritage_index() -> scip_pb2.Index:
+    """``class Impl implements Iface {`` (line 3), a field ``x: Iface`` with no
+    extent (line 4), a method ``run`` naming ``Iface`` in its body (line 6),
+    and ``class Empty`` / ``implements Iface {}`` over two lines (9 and 10).
+    0-indexed SCIP lines."""
+    iface, impl, empty = _TS + "Iface#", _TS + "Impl#", _TS + "Empty#"
+    doc = scip_pb2.Document(
+        language="typescript", relative_path="src/main.ts",
+        occurrences=[
+            _occ(iface, [0, 17, 22], [0, 0, 2, 1], definition=True),
+            _occ(impl, [3, 13, 17], [3, 0, 8, 1], definition=True),
+            _occ(iface, [3, 29, 34]),
+            _occ(impl + "x.", [4, 2, 3], definition=True),
+            _occ(iface, [4, 5, 10]),
+            _occ(impl + "run().", [5, 2, 5], [5, 2, 7, 3], definition=True),
+            _occ(iface, [6, 16, 21]),
+            _occ(_TS + "broken#", [7, 0], definition=True),
+            _occ(empty, [9, 13, 18], [9, 0, 10, 40], definition=True),
+            _occ(iface, [10, 30, 35]),
+        ],
+        symbols=[
+            scip_pb2.SymbolInformation(symbol=iface),
+            scip_pb2.SymbolInformation(symbol=impl, relationships=[
+                scip_pb2.Relationship(symbol=iface, is_implementation=True)]),
+            scip_pb2.SymbolInformation(symbol=empty, relationships=[
+                scip_pb2.Relationship(symbol=iface, is_implementation=True)]),
+            scip_pb2.SymbolInformation(symbol=_TS + "Other#", relationships=[
+                scip_pb2.Relationship(symbol=iface, is_implementation=True)]),
+        ],
+    )
+    return scip_pb2.Index(documents=[doc])
+
+
+def _both(index: scip_pb2.Index) -> list[Edge]:
+    return (scip_index_to_edges(index, resolve_symbol=_raw, run_id="t")
+            + scip_index_to_call_edges(index, resolve_symbol=_raw, run_id="t"))
+
+
+def _short(edges: list[Edge]) -> list[tuple[str, str, str, int]]:
+    return sorted((e.src[len(_TS):], e.edge_type, e.dst[len(_TS):], e.line) for e in edges)
+
+
+def test_the_heritage_token_and_the_relationship_are_one_implements_edge() -> None:
+    index = _heritage_index()
+    before = _short(_both(index))
+    # Reach: the shims report the heritage token twice, once with no line.
+    assert ("Impl#", "implements", "Iface#", 0) in before
+    assert ("Impl#", "references", "Iface#", 4) in before
+    after = absorb_heritage_references(index, _both(index))
+    assert _short(after) == sorted([
+        # A header over two lines: the edge is on the NAME's line, where the
+        # syntax arm puts it, so the merge pass reads one site.
+        ("Empty#", "implements", "Iface#", 10),
+        ("Impl#", "implements", "Iface#", 4),
+        # The field's type sits after the first member: the class's own
+        # reference, not its heritage (a field has no extent of its own).
+        ("Impl#", "references", "Iface#", 5),
+        # A relationship no token states keeps line 0.
+        ("Other#", "implements", "Iface#", 0),
+        # A member naming the interface is another relationship.
+        ("Impl#run().", "references", "Iface#", 7),
+    ])
+    [moved] = [e for e in after if e.src == _TS + "Impl#" and e.edge_type == "implements"]
+    assert moved.id == mint_edge_id(moved.src, moved.dst, "implements", 4)
+
+
+def test_without_a_relationship_a_heritage_token_stays_a_reference() -> None:
+    """Control: ``interface IDerived extends IBase`` has no Relationship in
+    scip-typescript's index; nothing is there to absorb the token into."""
+    index = _heritage_index()
+    for info in index.documents[0].symbols:
+        del info.relationships[:]
+    after = absorb_heritage_references(index, _both(index))
+    assert ("Impl#", "references", "Iface#", 4) in _short(after)
+    assert not [e for e in after if e.edge_type == "implements"]

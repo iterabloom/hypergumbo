@@ -114,10 +114,13 @@ DESTINATION the resolver returned ``None`` for and never about a source.
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from collections import Counter
+from dataclasses import replace
+from typing import Any, List, Optional, Tuple
 
-from ..ir import Edge
+from ..ir import Edge, mint_edge_id
 from ._generated import scip_pb2
+from .calls import _ROLE_DEFINITION, _definition_extent, _parse_range
 from .descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from .index import definition_count, placed_definitions
 from .resolve import (
@@ -224,3 +227,105 @@ def scip_index_to_edges(
     return out
 
 
+
+def _is_type(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a TYPE (``Name#``)."""
+    try:
+        return parse_scip_symbol(symbol).descriptors[-1].kind is DescriptorKind.TYPE
+    except ValueError:  # pragma: no cover - a Definition's own symbol parses
+        return False
+
+
+def _heritage_occurrences(
+    index: Any,
+) -> "Tuple[Counter[Tuple[str, str, int]], dict[Tuple[str, str, int], int]]":
+    """The references a type's HERITAGE makes: those after the type's name
+    and before its first member's Definition (``class A extends B implements
+    C {``). Keyed ``(type symbol, named symbol, 1-indexed line)``: how many,
+    and the 1-indexed line of the type's name."""
+    found: "Counter[Tuple[str, str, int]]" = Counter()
+    declared_at: "dict[Tuple[str, str, int], int]" = {}
+    for doc in index.documents:
+        defs: "list[Tuple[str, Tuple[int, int], Tuple[int, int, int, int]]]" = []
+        for occ in doc.occurrences:
+            if not occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
+                continue
+            name = _parse_range(list(occ.range))
+            extent = _definition_extent(occ)
+            if name is None or extent is None:
+                continue
+            defs.append((occ.symbol, (name[0], name[1]), extent))
+        for owner, start, extent in defs:
+            if not _is_type(owner):
+                continue
+            members = [at for sym, at, _ in defs if sym != owner and sym.startswith(owner)]
+            end = min(members) if members else (extent[2], extent[3])
+            for occ in doc.occurrences:
+                if occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
+                    continue
+                ref = _parse_range(list(occ.range))
+                if ref is not None and start <= (ref[0], ref[1]) < end:
+                    found[(owner, occ.symbol, ref[0] + 1)] += 1
+                    declared_at[(owner, occ.symbol, ref[0] + 1)] = start[0] + 1
+    return found, declared_at
+
+
+def absorb_heritage_references(index: scip_pb2.Index, edges: List[Edge]) -> List[Edge]:
+    """Fold a type's heritage token into its ``implements`` relationship edge.
+
+    ``class MyService implements IService`` names ``IService`` once, and SCIP
+    reports it twice: as the Relationship :func:`scip_index_to_edges` turns
+    into ``implements`` (with no position: ``line`` 0), and as an Occurrence
+    :func:`.calls.scip_index_to_call_edges` attributes to the class as
+    ``references`` (the class is the innermost Definition around it). One
+    token is one edge. A ``references`` occurrence edge is absorbed into the
+    ``implements`` edge on the same endpoints (an ``is_implementation``
+    Relationship) ONLY when its source is the type itself, not a member, and
+    its token lies in the type's heritage (after the type's name, before its
+    first member's Definition). The 0 becomes the line of the TYPE'S NAME, and
+    the id is re-minted by the producer's rule. The name's line, not the
+    token's: the TypeScript syntax arm puts a heritage edge on the
+    declaration's line,
+    and the merge pass reads two producers' edges as one site only on one
+    line. On a header written over several lines (``class MyService`` /
+    ``extends Base`` / ``implements IService {``) the token's line would be a
+    second site of one declaration; the name's line is the syntax arm's on
+    every shape measured (one line, several lines, decorated, documented,
+    one-liner). A reference to the same interface
+    from a member (a field typed ``IService``, a ``super.run()`` call) is
+    another relationship and stays. Runs on the two shims' combined output,
+    after both; returns the edges kept, in order.
+    """
+    heritage, declared_at = _heritage_occurrences(index)
+    implementations = {
+        (edge.src, edge.dst, (edge.meta or {}).get("scip_src_symbol"),
+         (edge.meta or {}).get("scip_dst_symbol")): at
+        for at, edge in enumerate(edges)
+        if edge.edge_type == "implements" and edge.evidence_type == _SCIP_EVIDENCE_TYPE
+    }
+    absorbed: set[int] = set()
+    line_of: "dict[int, int]" = {}
+    for at, edge in enumerate(edges):
+        if edge.edge_type != "references" or edge.evidence_type == _SCIP_EVIDENCE_TYPE:
+            continue
+        meta = edge.meta or {}
+        owner, named = meta.get("scip_src_symbol"), meta.get("scip_dst_symbol")
+        target = implementations.get((edge.src, edge.dst, owner, named))
+        site = (str(owner), str(named), edge.line)
+        if target is None or heritage[site] <= 0:
+            continue
+        heritage[site] -= 1
+        absorbed.add(at)
+        line_of.setdefault(target, declared_at[site])
+    kept: List[Edge] = []
+    for at, edge in enumerate(edges):
+        if at in absorbed:
+            continue
+        line = line_of.get(at)
+        if line is not None:
+            edge = replace(
+                edge, line=line,
+                id=mint_edge_id(edge.src, edge.dst, edge.edge_type, line),
+            )
+        kept.append(edge)
+    return kept

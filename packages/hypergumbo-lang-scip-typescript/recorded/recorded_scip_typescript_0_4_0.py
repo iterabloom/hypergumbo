@@ -10,7 +10,7 @@ scip-typescript package's ``recorded/`` directory (owned by the producer's
 package, not shipped in its wheel) and is on pytest's ``pythonpath`` so
 tests import it by its bare name.
 
-TWO RECORDINGS. The first is ``sample_project/``, beside the ``index.scip`` that
+SEVERAL RECORDINGS. The first is ``sample_project/``, beside the ``index.scip`` that
 ``hypergumbo_lang_scip_typescript.analyzer.index_repository`` produced for it
 with scip-typescript 0.4.0 on node 20 (2026-12-04). That is the two runs the
 analyzer makes, concatenated: the repository's projects (``tsconfig.json``
@@ -43,8 +43,8 @@ What the sample holds, and why each is there:
   one is committed with ``git add -f``.
 
 The second, ``site_project/``, holds a call of each construct the
-site-resolution linker is checked on; it is described where its expectations
-are, at the end of this module.
+site-resolution linker is checked on; it and each later recording are
+described where their expectations are, after the first's.
 
 What the first recording pins about the producer, read off the bytes:
 
@@ -153,8 +153,9 @@ SAMPLE_PROJECT_CALLS_NOT_EMITTED = [
 #: one ``overrides`` (two METHOD descriptors); its Relationship also carries
 #: ``is_reference``, a Find-references hint that is no edge of its own.
 #: ``Square`` -> ``Shape`` and the field ``name`` -> ``Shape.name`` stay
-#: ``implements``.
-SAMPLE_PROJECT_EDGE_TYPES = {"calls": 10, "references": 13, "implements": 2, "overrides": 1}
+#: ``implements``; the ``Shape`` token of ``class Square implements Shape`` is
+#: that ``implements`` edge, not a ``references`` of its own.
+SAMPLE_PROJECT_EDGE_TYPES = {"calls": 10, "references": 12, "implements": 2, "overrides": 1}
 
 #: The syntax arm's records the index's records pair with, under the two
 #: declared anchors: every one of the 25, none ambiguous. The syntax arm
@@ -232,3 +233,76 @@ SITE_PROJECT_UNANSWERED = [
     (37, "forEach", "a library method"),
     (39, "twice", "an object-literal member: a local of the index"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# THIRD RECORDING: ``heritage_project/`` (2026-12-05), the same producer and
+# procedure, ``metadata.project_root`` rewritten to ``file:///heritage_project``.
+# It holds the type headers the relationship and occurrence shims both report,
+# in ``src/main.ts``:
+#
+# * line 9: ``interface IDerived extends IBase``: the indexer gives an
+#   interface's ``extends`` no Relationship, only the token;
+# * line 19: ``class Single implements IService {``, the header on one line
+#   (the schema-coverage corpus's shape);
+# * lines 25-27: ``class MyService`` / ``extends Base`` / ``implements
+#   IService, IDerived {``, a header over three lines; a field typed
+#   ``IService`` (line 28); ``run`` naming ``IService`` in its body (31),
+#   calling ``super.run()`` (32) and ``this.inner.run()`` (33);
+# * line 40: ``class Tiny implements IBase { other: IBase ...; ping() }``, a
+#   header and a member's type on one line.
+#
+# Read off the bytes: every class's base, interface or class, is a
+# Relationship with ``is_implementation`` alone (``MyService`` also to
+# ``IBase``, through ``IDerived``: no token names it); every method's is
+# ``is_implementation`` with ``is_reference``.
+# ---------------------------------------------------------------------------
+
+
+def heritage_project_root() -> Path:
+    """The third committed project (``heritage_project/``)."""
+    return _HERE / "heritage_project"
+
+
+def heritage_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``heritage_project/``."""
+    return (_HERE / "heritage_project" / "index.scip").read_bytes()
+
+
+#: The heritage edges the translation emits, written from the SOURCE: (src,
+#: type, dst, line). A class's heritage is one ``implements`` edge on the
+#: line of the class's name, its token no ``references`` of its own; a
+#: relationship no token states (``MyService`` -> ``IBase``) keeps line 0.
+#: The class ``extends Base`` is ``implements`` too: the indexer does not
+#: tell a base class from an interface.
+HERITAGE_PROJECT_IMPLEMENTS = [
+    ("MyService", "implements", "Base", 25),
+    ("MyService", "implements", "IBase", 0),
+    ("MyService", "implements", "IDerived", 25),
+    ("MyService", "implements", "IService", 25),
+    ("Single", "implements", "IService", 19),
+    ("Tiny", "implements", "IBase", 40),
+]
+
+#: Each method implementing a method: ``overrides``, child to parent, line 0.
+HERITAGE_PROJECT_OVERRIDES = [
+    ("MyService.ping", "IBase.ping"),
+    ("MyService.pong", "IDerived.pong"),
+    ("MyService.run", "Base.run"),
+    ("MyService.run", "IService.run"),
+    ("Single.run", "IService.run"),
+    ("Tiny.ping", "IBase.ping"),
+]
+
+#: References to a type that stay references, each for its reason: (src,
+#: dst, line). The interface's ``extends`` token, which has no Relationship
+#: to fold into; a field's type (a field has no extent, so its type is the
+#: class's own reference) on its own line and on the header's line; a
+#: method naming the interface in its body.
+HERITAGE_PROJECT_REFERENCES = [
+    ("IDerived", "IBase", 9),
+    ("MyService", "IService", 28),
+    ("MyService.run", "IService", 31),
+    ("Tiny", "IBase", 40),
+]
+

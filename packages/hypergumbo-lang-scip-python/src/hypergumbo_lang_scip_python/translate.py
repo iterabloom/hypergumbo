@@ -37,7 +37,7 @@ from hypergumbo_core.ir import Edge, ExternalRef, Symbol, format_legacy_dst
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, parse_scip_symbol
-from hypergumbo_core.scip.edges import scip_index_to_edges
+from hypergumbo_core.scip.edges import absorb_heritage_references, scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols
 from hypergumbo_core.scip.resolve import MonikerResolver
 
@@ -121,6 +121,7 @@ def translate_scip_python_to_hg(
     edges.extend(scip_index_to_call_edges(
         index, run_id=run_id, resolve_symbol=internal_of, resolve_external_dst=_external_dst,
     ))
+    edges = absorb_heritage_references(index, edges)
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)
