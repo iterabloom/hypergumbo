@@ -30,12 +30,14 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   callee is a type (the tuple struct ``Wrapper(x)``, the variant
   ``Shape::Square(2)``; evidence ``ast_call``), both with
   ``call_construct="constructor"``. A struct expression's name is read as a
-  call's in the same position, and also followed through the file's import
-  table and on through a file that passes the name on (``pub use``): the
-  shared pass follows a call that way but reads no construction of a
-  language whose modules are files (``_rust_struct_expression_target``). A
-  type the tree does not declare gets no edge. A unit struct or unit variant
-  (``Unit``, ``Shape::Empty``) is no construction this pass reads
+  call's in the same position (``_rust_struct_expression_target``). One that
+  does not settle, but whose name or path head the file's import table binds
+  to a file of the tree, is reported as an unresolved ``instantiates`` stub
+  with the name and qualifier as written, for the shared pass, which owns
+  that lookup (ADR-0064) and today reads no construction of a language whose
+  modules are files. Any other (a library's type, a glob's) gets no edge. A
+  unit struct or unit variant (``Unit``, ``Shape::Empty``) is no
+  construction this pass reads
 - ``implements`` edges for ``impl Trait for Struct``
 - ``meta["runs_with_type"]`` on each method of an ``impl Trait for Type``
   whose trait is shown to be declared outside the tree: the run declares no
@@ -3756,41 +3758,6 @@ def _rust_call_or_construction(
     )
 
 
-#: How many files a type name may be passed on through (``pub use``) before
-#: the lookup gives up; a cycle stops it sooner.
-_RUST_REEXPORT_HOPS = 8
-
-
-def _rust_type_through_tables(
-    file: str,
-    qname: str,
-    decls_by_path: "dict[tuple[str, str], list[Symbol]]",
-    table_of: "Callable[[str], ImportScope]",
-) -> "Symbol | None":
-    """The struct or enum variant ``qname`` names in ``file``, following the
-    file's own import table when the file does not declare it (``lib.rs``'s
-    ``pub use frame::Frame``), as the shared pass follows a call's binding.
-    One declaration or ``None``."""
-    for _ in range(_RUST_REEXPORT_HOPS):
-        found = [
-            s for s in decls_by_path.get((file, qname), ())
-            if s.kind in ("struct", "field")
-        ]
-        if found:
-            return found[0] if len(found) == 1 else None
-        head, _, rest = qname.partition("::")
-        table = table_of(file)
-        bound = table.named(head)
-        if bound is not None:
-            file, qname = bound.module, "::".join(p for p in (bound.name, rest) if p)
-            continue
-        module = table.namespace(head)
-        if module is None or not rest:
-            return None
-        file, qname = module, rest
-    return None
-
-
 def _rust_struct_expression_target(
     node: "tree_sitter.Node",
     source: bytes,
@@ -3801,25 +3768,23 @@ def _rust_struct_expression_target(
     import_scope: ImportScope,
     decls_by_path: "dict[tuple[str, str], list[Symbol]]",
     crates: "_InTreeCrates | None",
-    table_of: "Callable[[str], ImportScope] | None",
-) -> "tuple[Symbol, str] | None":
-    """The struct or enum a struct expression ``T { .. }`` builds, and the mark.
+) -> "tuple[Symbol | None, str, str]":
+    """What a struct expression ``T { .. }`` builds: ``(type, mark, path)``.
 
-    The name is read as a call in the same position is: ``Self`` is the
-    enclosing impl's type (``own_type``); a bare name is the item of the
+    The name is read exactly as a call in the same position is: ``Self`` is
+    the enclosing impl's type (``own_type``); a bare name is the item of the
     expression's own module (``same_module``, or ``import`` through a
-    wildcard of this file); a path is the item this file declares under it
-    (``qualified``), or the one a path rooted at ``crate`` / ``self`` /
-    ``super`` / an in-tree crate reaches (``qualified``). A name or path head
-    the file's import table binds is followed into the file it names, and on
-    through that file's own bindings when it passes the name on (``import``):
-    the shared pass does that for a call, and reads no construction of a
-    language whose modules are files. A name nothing here binds -- a
-    library's type, a type parameter, a macro's -- gets no edge.
+    wildcard of this file); a path is the item this file declares under it,
+    or the one a path rooted at ``crate`` / ``self`` / ``super`` / an
+    in-tree crate reaches (``qualified``). The type is the struct, or the
+    enum of a variant (``_rust_constructed_type``), or ``None`` when that
+    does not settle it; ``path`` is the name as written (``Self`` replaced by
+    the impl's type), for the caller to report. A name the import table
+    binds is the shared pass's to look up, as it is for a call (ADR-0064).
     """
     name_node = node.child_by_field_name("name")
     if name_node is None:
-        return None  # pragma: no cover - a struct expression always names its type
+        return None, "", ""  # pragma: no cover - a struct expression always names its type
     if name_node.type == "generic_type_with_turbofish":
         # ``Gen::<u8> { .. }``: the type is the part before the arguments.
         name_node = name_node.child_by_field_name("type") or name_node
@@ -3830,7 +3795,7 @@ def _rust_struct_expression_target(
         if impl_type is None:
             # ``Self { .. }`` outside an impl (a trait's default body) does
             # not compile: ``Self`` is not known to be a struct there.
-            return None  # pragma: no cover - not valid Rust
+            return None, "", ""  # pragma: no cover - not valid Rust
         path = impl_type + path[len("Self"):]
         by = resolved_by.OWN_TYPE
     target: "Symbol | None" = None
@@ -3843,21 +3808,8 @@ def _rust_struct_expression_target(
             path, file_path, _get_rust_mod_path(node, source),
             import_scope, decls_by_path, crates,
         )
-    if target is None and table_of is not None:
-        head, _, rest = path.partition("::")
-        bound = import_scope.named(head)
-        module = import_scope.namespace(head) if bound is None else None
-        if bound is not None:
-            target = _rust_type_through_tables(
-                bound.module, "::".join(p for p in (bound.name, rest) if p),
-                decls_by_path, table_of,
-            )
-        elif module is not None and rest:
-            target = _rust_type_through_tables(module, rest, decls_by_path, table_of)
-        if by != resolved_by.OWN_TYPE:
-            by = resolved_by.IMPORT
     built = _rust_constructed_type(target, decls_by_path) if target is not None else None
-    return (built, by) if built is not None else None
+    return built, by, (path if target is None else "")
 
 
 def _rust_path_module(
@@ -4811,7 +4763,6 @@ def _extract_edges_from_file(
     decls_by_path: "dict[tuple[str, str], list[Symbol]] | None" = None,
     file_structs: "list[Symbol] | None" = None,
     in_file_globs: "dict[tuple[str, ...], list[tuple[str, ...]]] | None" = None,
-    table_of: "Callable[[str], ImportScope] | None" = None,
 ) -> list[Edge]:
     """Extract call, construction and import edges from a file.
 
@@ -4857,9 +4808,6 @@ def _extract_edges_from_file(
             the tuple struct its own module declares.
         in_file_globs: The wildcard imports of this file that open a module
             of this file (``_rust_in_file_globs``).
-        table_of: Any file's import table, for a construction whose type
-            this file imports from a file that passes it on
-            (``_rust_struct_expression_target``).
     """
     _caller_path = str(file_path)
     edges: list[Edge] = []
@@ -5531,26 +5479,44 @@ def _extract_edges_from_file(
         # ``instantiates`` edge onto the struct or enum, from the callable it
         # is written in (the file for a ``static`` / ``const`` initialiser).
         elif node.type == "struct_expression":
-            built = _rust_struct_expression_target(
+            built, built_by, unsettled = _rust_struct_expression_target(
                 node, source, _caller_path, local_symbols, _items_by_qname,
-                in_file_globs, import_scope, decls_by_path or {}, crates, table_of,
+                in_file_globs, import_scope, decls_by_path or {}, crates,
             )
-            if built is not None:
+            head = unsettled.split("::", 1)[0]
+            # Unsettled here, but the import table binds the name (or the
+            # path's head) to a file of the tree: the shared pass's to look up.
+            reported = bool(head) and (
+                import_scope.named(head) is not None
+                or import_scope.namespace(head) is not None
+            )
+            if built is not None or reported:
                 current_function = (
                     _get_enclosing_function(node, source, local_symbols, span_index)
                     or file_anchor
                 )
-                edges.append(Edge.create(
-                    src=current_function.id,
-                    dst=built[0].id,
-                    edge_type="instantiates",
-                    line=node.start_point[0] + 1,
-                    evidence_type="ast_new",
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
-                    meta={"call_construct": "constructor"},
-                    resolved_by=built[1],
-                ))
+                if built is not None:
+                    edges.append(Edge.create(
+                        src=current_function.id,
+                        dst=built.id,
+                        edge_type="instantiates",
+                        line=node.start_point[0] + 1,
+                        evidence_type="ast_new",
+                        origin=PASS_ID,
+                        origin_run_id=run_id,
+                        meta={"call_construct": "constructor"},
+                        resolved_by=built_by,
+                    ))
+                else:
+                    # The facts a call stub in the same position carries:
+                    # the name and the qualifier as written.
+                    edges.append(make_unresolved_edge(
+                        "rust", current_function.id, unsettled.rpartition("::")[2],
+                        node.start_point[0] + 1, PASS_ID, run_id,
+                        call_construct="constructor",
+                        qualifier=unsettled.rpartition("::")[0] or None,
+                        instantiates=True,
+                    ))
 
         elif node.type == "macro_invocation":
             # INV-bamij: a call in no function (a static / const initialiser, a
@@ -6257,19 +6223,6 @@ class RustAnalyzer(TreeSitterAnalyzer):
         )
         if self._import_scopes is not None:
             self._import_scopes[rel_path] = import_scope
-        # Another file's table, built from its bindings when a construction
-        # follows a type this file imports through it; kept for this file only.
-        tables: dict[str, ImportScope] = {rel_path: import_scope}
-
-        def table_of(file: str) -> ImportScope:
-            if file not in tables:
-                tables[file] = _rust_import_scope(
-                    seen_bindings.get(file, []), file, self.in_tree_crates(),
-                    lambda other: seen_bindings.get(other, []),
-                    lambda other, name: any(s.path == other for s in kind_index.get(name, ())),
-                )
-            return tables[file]
-
         return _extract_edges_from_file(
             tree, source, rel_path,
             local_symbols, global_symbols,
@@ -6290,7 +6243,6 @@ class RustAnalyzer(TreeSitterAnalyzer):
                 if s.path == rel_path and s.kind == "struct"
             ],
             in_file_globs=_rust_in_file_globs(use_bindings, rel_path, self.in_tree_crates()),
-            table_of=table_of,
         )
 
     def extract_usage_contexts_from_file(
