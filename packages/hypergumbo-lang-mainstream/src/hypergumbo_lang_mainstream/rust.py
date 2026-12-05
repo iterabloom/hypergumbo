@@ -29,7 +29,10 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   }``, ``Shape::Circle { r }``; evidence ``ast_new``) and a bound call whose
   callee is a type (the tuple struct ``Wrapper(x)``, the variant
   ``Shape::Square(2)``; evidence ``ast_call``), both with
-  ``call_construct="constructor"``. A struct expression's name is read as a
+  ``call_construct="constructor"``. A variant construction also gets a
+  ``references`` edge (evidence ``ast_ref``) onto the variant's ``field``
+  symbol, so the edges say which variant is built, not only which enum
+  (``_rust_variant_reference``). A struct expression's name is read as a
   call's in the same position (``_rust_struct_expression_target``). One that
   does not settle, but whose name or path head the file's import table binds
   to a file of the tree, is reported as an unresolved ``instantiates`` stub
@@ -235,7 +238,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyzer_disclosure import SUPPRESSED_METHOD_NAMES
 from hypergumbo_core.ir import (
-    Edge, ExternalRef, NodeId, Span, Symbol, UsageContext, make_pass_id,
+    Edge, ExternalRef, Span, Symbol, UsageContext, make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import (
     QUALIFIED_NAME_SEPARATORS,
@@ -3729,7 +3732,7 @@ def _rust_constructed_type(
 
 
 def _rust_call_or_construction(
-    src: NodeId,
+    caller: Symbol,
     target: Symbol,
     line: int,
     by: str,
@@ -3737,25 +3740,45 @@ def _rust_call_or_construction(
     decls_by_path: "dict[tuple[str, str], list[Symbol]]",
     call_meta: "dict[str, object] | None",
     construct_meta: "dict[str, object] | None",
-) -> Edge:
-    """The edge of a call bound to ``target``: ``calls``, or, when the call
+) -> list[Edge]:
+    """The edges of a call bound to ``target``: ``calls``, or, when the call
     names a type (the tuple struct ``Wrapper(x)``, the variant
     ``Shape::Square(2)``), ``instantiates`` onto the struct or enum it builds
-    (``_rust_constructed_type``). A call whose callee is a type is a
+    (``_rust_constructed_type``), and for a variant the reference onto it
+    (``_rust_variant_reference``). A call whose callee is a type is a
     construction, and the construction hop reads ``instantiates`` onto a type.
     """
     built = _rust_constructed_type(target, decls_by_path)
     if built is not None:
-        return Edge.create(
-            src=src, dst=built.id, edge_type="instantiates", line=line,
+        return [Edge.create(
+            src=caller.id, dst=built.id, edge_type="instantiates", line=line,
             evidence_type="ast_call", origin=PASS_ID, origin_run_id=run_id,
             meta=construct_meta, resolved_by=by,
-        )
-    return Edge.create(
-        src=src, dst=target.id, edge_type="calls", line=line,
+        ), *_rust_variant_reference(caller, target, built, line, run_id)]
+    return [Edge.create(
+        src=caller.id, dst=target.id, edge_type="calls", line=line,
         evidence_type="ast_call", origin=PASS_ID, origin_run_id=run_id,
         meta=call_meta, resolved_by=by,
-    )
+    )]
+
+
+def _rust_variant_reference(
+    caller: Symbol, target: Symbol, built: Symbol, line: int, run_id: str,
+) -> list[Edge]:
+    """The ``references`` edge onto the variant a construction names, beside
+    its ``instantiates`` onto the enum: ``Shape::Square(2)`` and
+    ``Shape::Circle { r }`` use the variant ``Shape::Square`` /
+    ``Shape::Circle`` (a ``field`` symbol), which the edge onto the enum
+    alone does not say. A name reference (evidence ``ast_ref``); no
+    ``resolved_by``, which marks the call family only. None for a struct,
+    which builds itself.
+    """
+    if built is target:
+        return []
+    return [Edge.create(
+        src=caller.id, dst=target.id, edge_type="references", line=line,
+        evidence_type="ast_ref", origin=PASS_ID, origin_run_id=run_id,
+    )]
 
 
 def _rust_struct_expression_target(
@@ -3769,16 +3792,17 @@ def _rust_struct_expression_target(
     decls_by_path: "dict[tuple[str, str], list[Symbol]]",
     crates: "_InTreeCrates | None",
 ) -> "tuple[Symbol | None, str, str]":
-    """What a struct expression ``T { .. }`` builds: ``(type, mark, path)``.
+    """What a struct expression ``T { .. }`` names: ``(symbol, mark, path)``.
 
     The name is read exactly as a call in the same position is: ``Self`` is
     the enclosing impl's type (``own_type``); a bare name is the item of the
     expression's own module (``same_module``, or ``import`` through a
     wildcard of this file); a path is the item this file declares under it,
     or the one a path rooted at ``crate`` / ``self`` / ``super`` / an
-    in-tree crate reaches (``qualified``). The type is the struct, or the
-    enum of a variant (``_rust_constructed_type``), or ``None`` when that
-    does not settle it; ``path`` is the name as written (``Self`` replaced by
+    in-tree crate reaches (``qualified``). The symbol is the one the name
+    settles on (the struct, or the variant ``field``, whose enum the caller
+    reads with ``_rust_constructed_type``), or ``None`` when that does not
+    settle it; ``path``, when nothing settles, is the name as written (``Self`` replaced by
     the impl's type), for the caller to report. A name the import table
     binds is the shared pass's to look up, as it is for a call (ADR-0064).
     """
@@ -3808,8 +3832,7 @@ def _rust_struct_expression_target(
             path, file_path, _get_rust_mod_path(node, source),
             import_scope, decls_by_path, crates,
         )
-    built = _rust_constructed_type(target, decls_by_path) if target is not None else None
-    return built, by, (path if target is None else "")
+    return target, by, (path if target is None else "")
 
 
 def _rust_path_module(
@@ -5203,8 +5226,8 @@ def _extract_edges_from_file(
                                 )
                                 _by = resolved_by.QUALIFIED
                             if target is not None:
-                                edges.append(_rust_call_or_construction(
-                                    current_function.id, target, _line, _by, run_id,
+                                edges.extend(_rust_call_or_construction(
+                                    current_function, target, _line, _by, run_id,
                                     decls_by_path or {},
                                     {"call_construct": "function", "receiver": "qualified"},
                                     # The path's owner is the type itself: the
@@ -5360,8 +5383,8 @@ def _extract_edges_from_file(
                                 callee_name, node, source, _items_by_qname, in_file_globs,
                             )
                             if own is not None:
-                                edges.append(_rust_call_or_construction(
-                                    current_function.id, own[0], _line, own[1], run_id,
+                                edges.extend(_rust_call_or_construction(
+                                    current_function, own[0], _line, own[1], run_id,
                                     decls_by_path or {},
                                     {"call_construct": "function"},
                                     {"call_construct": "constructor"},
@@ -5479,9 +5502,13 @@ def _extract_edges_from_file(
         # ``instantiates`` edge onto the struct or enum, from the callable it
         # is written in (the file for a ``static`` / ``const`` initialiser).
         elif node.type == "struct_expression":
-            built, built_by, unsettled = _rust_struct_expression_target(
+            named, built_by, unsettled = _rust_struct_expression_target(
                 node, source, _caller_path, local_symbols, _items_by_qname,
                 in_file_globs, import_scope, decls_by_path or {}, crates,
+            )
+            built = (
+                _rust_constructed_type(named, decls_by_path or {})
+                if named is not None else None
             )
             head = unsettled.split("::", 1)[0]
             # Unsettled here, but the import table binds the name (or the
@@ -5495,7 +5522,7 @@ def _extract_edges_from_file(
                     _get_enclosing_function(node, source, local_symbols, span_index)
                     or file_anchor
                 )
-                if built is not None:
+                if named is not None and built is not None:
                     edges.append(Edge.create(
                         src=current_function.id,
                         dst=built.id,
@@ -5506,6 +5533,10 @@ def _extract_edges_from_file(
                         origin_run_id=run_id,
                         meta={"call_construct": "constructor"},
                         resolved_by=built_by,
+                    ))
+                    edges.extend(_rust_variant_reference(
+                        current_function, named, built,
+                        node.start_point[0] + 1, run_id,
                     ))
                 else:
                     # The facts a call stub in the same position carries:
@@ -5573,8 +5604,8 @@ def _extract_edges_from_file(
                             # enters ``unknown_receiver_scope``'s denominator,
                             # while the same call OUTSIDE a macro is stamped
                             # ``function``. Both are WI-pukip.
-                            edges.append(_rust_call_or_construction(
-                                current_function.id, target, call_line, _by, run_id,
+                            edges.extend(_rust_call_or_construction(
+                                current_function, target, call_line, _by, run_id,
                                 decls_by_path or {}, None, None,
                             ))
 
