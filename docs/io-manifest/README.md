@@ -53,7 +53,7 @@ has `rust-analyzer` on `PATH` (a rustup proxy), so the manifest also records
 hypergumbo's version probe of it and the proxy's creation of `$HOME/.rustup`.
 
 Not covered, and not claimed: the `install-*` commands, the rust-analyzer,
-scip-python and scip-typescript backends, embeddings, the tracker, an interactive terminal
+scip-python, scip-typescript and scip-java backends, embeddings, the tracker, an interactive terminal
 (the `~/hypergumbo` examples offer only fires on a TTY), and any repository
 outside the corpus. Reads are not recorded at all: the CLI reads the whole
 analysed repository by design.

@@ -316,6 +316,7 @@ def _package_roots() -> list[tuple[str, Path]]:
             "hypergumbo_lang_rust_analyzer",
             "hypergumbo_lang_scip_python",
             "hypergumbo_lang_scip_typescript",
+            "hypergumbo_lang_scip_java",
             "hypergumbo_tracker",
         )
     ]
@@ -1023,12 +1024,14 @@ def generate_architecture_md() -> str:
         count_lines[3],
         "",
         "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`"
-        " / `'hypergumbo[scip-typescript]'`",
+        " / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`",
         f" hypergumbo-lang-rust-analyzer     {lang_counts['rust_analyzer']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-python       {lang_counts['scip_python']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-typescript   {lang_counts['scip_typescript']} SCIP backend  "
+        "-> core, lang-mainstream",
+        f" hypergumbo-lang-scip-java         {lang_counts['scip_java']} SCIP backend  "
         "-> core, lang-mainstream",
         "",
         "separate install:",
@@ -1053,8 +1056,10 @@ def generate_architecture_md() -> str:
         "(pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |",
         "| **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer "
         "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-typescript` or `[backends] scip_typescript = true`) |",
+        "| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer "
+        "(javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |",
         "| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 "
-        "language packages; the three SCIP backends are extras |",
+        "language packages; the four SCIP backends are extras |",
         "| **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, "
         "Lamport-clock ordering, and optional embedding-based dedup |",
         "",

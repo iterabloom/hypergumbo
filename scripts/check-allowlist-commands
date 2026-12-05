@@ -758,12 +758,29 @@ __version__ = "5.7.0"
 #: that variant and add-extras to exit 1 and reported both NOT CHECKED.
 #: ``npm``: install_steps looks it up only to choose which install steps to
 #: print and never runs it; the stand-in keeps that text the same on runners
-#: with and without npm.
+#: with and without npm. ``java``, ``coursier`` and ``cs`` are the same for the
+#: scip-java install steps. ``scip-java``: the runner has no JDK, and the
+#: question is whether hypergumbo's launch line runs, not what a build
+#: compiles, so the stand-in answers ``--version`` and writes an empty index
+#: where ``--output`` says.
+_STAND_IN_SCIP_JAVA = """#!/bin/sh
+if [ "$1" = "--version" ]; then echo "0.0.0-SNAPSHOT (stand-in)"; exit 0; fi
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--output" ]; then out="$2"; fi
+  shift
+done
+if [ -n "$out" ]; then : > "$out"; fi
+"""
 _STAND_IN_SCRIPTS = {
     "rust-analyzer": '#!/bin/sh\necho "rust-analyzer 0.0.0 (stand-in)"\n',
     "gitleaks": '#!/bin/sh\ncat > /dev/null\necho "[]"\n',
     "rustup": '#!/bin/sh\nexit 0\n',
     "npm": '#!/bin/sh\nexit 0\n',
+    "java": '#!/bin/sh\nexit 0\n',
+    "coursier": '#!/bin/sh\nexit 0\n',
+    "cs": '#!/bin/sh\nexit 0\n',
+    "scip-java": _STAND_IN_SCIP_JAVA,
 }
 #: Every tool a stand-in exists for, the Python module included.
 STAND_IN_TOOLS = (*_STAND_IN_SCRIPTS, "sentence_transformers")
@@ -850,6 +867,7 @@ def _variants(scratch: str) -> list[tuple]:
         ("survey-ra", ["survey", ".", "--backend", "rust-analyzer", "--out", f"{S}/o/ra.json"], "cold", {}, ""),
         ("survey-scip", ["survey", ".", "--backend", "scip-python", "--out", f"{S}/o/sp.json"], "cold", {}, ""),
         ("survey-scip-ts", ["survey", ".", "--backend", "scip-typescript", "--out", f"{S}/o/st.json"], "cold", {}, ""),
+        ("survey-scip-java", ["survey", ".", "--backend", "scip-java", "--out", f"{S}/o/sj.json"], "cold", {}, ""),
         ("survey-evict", ["survey", "."], "evict", tiny, ""),
         ("search-evict", ["search", "foo", "."], "evict", tiny, ""),
         ("slice-files", ["slice", "--files", f"{S}/changed.txt", "--output", f"{S}/o/files.txt", "."], "cold", {}, ""),
@@ -870,6 +888,7 @@ def _variants(scratch: str) -> list[tuple]:
         ("cache-clear-repo", ["cache-clear", "--repo", "{FP}", "--keep-latest", "0"], "warm", {}, ""),
         ("trust-backend", ["trust-backend", "rust_analyzer", "."], "cold", {}, ""),
         ("trust-backend-show", ["trust-backend", "--show", "rust_analyzer", "."], "cold", {}, ""),
+        ("trust-backend-scip-java", ["trust-backend", "scip_java", "."], "cold", {}, ""),
         ("trust-catalogues", ["trust-catalogues", "."], "cold", {}, ""),
         ("any-backend-scip", ["cache-status", "--backend", "scip-python"], "cold", {}, ""),
         ("any-backend-ra", ["config", "python", "--backend", "rust-analyzer"], "cold", {}, ""),
@@ -911,6 +930,11 @@ _FIXTURE = {
     "README.md": "# fx\n\nA tiny fixture service that runs commands over HTTP and adds numbers in Rust.\n",
     # No tsconfig.json: the scip-typescript variant indexes it through its scratch project.
     "web/util.js": "function double(x) {\n  return x * 2;\n}\n\nmodule.exports = { quad: (x) => double(double(x)) };\n",
+    # A Maven build, so the scip-java variant reaches its launch line (the
+    # stand-in builds nothing).
+    "pom.xml": ("<project><modelVersion>4.0.0</modelVersion><groupId>fx</groupId>"
+                "<artifactId>fx</artifactId><version>0.1</version></project>\n"),
+    "src/main/java/fx/Fx.java": "package fx;\n\npublic class Fx {\n  int twice(int x) { return x * 2; }\n}\n",
 }
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
@@ -954,7 +978,8 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         base = dict(os.environ)
         base["PATH"] = f"{stand['bin']}{os.pathsep}{base.get('PATH', '')}"
         base["PYTHONPATH"] = os.pathsep.join(filter(None, [str(stand["py"]), base.get("PYTHONPATH")]))
-        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT"):
+        for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
+                  "HYPERGUMBO_SCIP_JAVA"):
             base.pop(k, None)
 
         def xdg(dirpath: Path) -> dict:

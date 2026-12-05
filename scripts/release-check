@@ -68,6 +68,7 @@ PACKAGES=(
     "packages/hypergumbo-lang-rust-analyzer"
     "packages/hypergumbo-lang-scip-python"
     "packages/hypergumbo-lang-scip-typescript"
+    "packages/hypergumbo-lang-scip-java"
     "packages/hypergumbo"
 )
 
@@ -488,6 +489,7 @@ OTHER_PACKAGES=(
     "hypergumbo-lang-rust-analyzer"
     "hypergumbo-lang-scip-python"
     "hypergumbo-lang-scip-typescript"
+    "hypergumbo-lang-scip-java"
     "hypergumbo-tracker"
 )
 DEFAULT_WHEELS=()

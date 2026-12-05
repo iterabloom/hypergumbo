@@ -132,6 +132,7 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 **Before you point it at code you don't trust:**
 
 - `--backend rust-analyzer` **runs the analysed repository's `build.rs` and proc macros as you.** It is off unless you turn it on, and nothing inside the repository can turn it on. Exporting `HYPERGUMBO_RUST_ANALYZER=1` turns it on for every repository.
+- `--backend scip-java` **runs the analysed repository's Maven or Gradle build as you** (its build scripts, the plugins it declares, the build tool its wrapper names), and the build downloads what it declares. The same rules hold: off unless you turn it on, nothing inside the repository can turn it on, and `hypergumbo trust-backend scip-java <repo>` is a grant for one repository that a change to its build files revokes.
 - The analysed repository's own `.hypergumbo.toml` *can* switch on the scip-python and scip-typescript backends, which analyse statically and execute nothing from the repository.
 - It *can* also declare its own directories as test input (`test_input_dirs`). Code there is then treated as test code: it leaves the entry points, the dead-code candidates and the sources `verify-claims` checks. Every run that applies the declaration names it.
 - hypergumbo has no sandbox of its own: a file crafted to exploit a parser bug would run with your permissions.
@@ -251,6 +252,7 @@ packages/
 ├── hypergumbo-lang-rust-analyzer/ # SCIP-backed Rust backend (extra: hypergumbo[rust-analyzer])
 ├── hypergumbo-lang-scip-python/   # SCIP-backed Python backend (extra: hypergumbo[scip-python])
 ├── hypergumbo-lang-scip-typescript/ # SCIP-backed TypeScript and JavaScript backend (extra: hypergumbo[scip-typescript])
+├── hypergumbo-lang-scip-java/      # SCIP-backed Java and Kotlin backend; runs the build (extra: hypergumbo[scip-java])
 ├── hypergumbo-tracker/           # Structured work tracker for agent governance (MPL-2.0)
 └── hypergumbo/                  # Meta-package (installs core + the three language packs; not the tracker or the SCIP backends)
 ```
