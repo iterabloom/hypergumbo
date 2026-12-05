@@ -355,11 +355,12 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.registry import SPAN_ROLE_ITEM, MergeAnchor, register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
 from hypergumbo_core.arguments import LAMBDA, NULL, argument_entry
 from hypergumbo_core.receiver_origin import CALL, DEPTH_CAP, builtin_value_origin, call_origin
 from hypergumbo_lang_mainstream.import_bound_bases import external_base_edge, external_import_fqn
+from hypergumbo_lang_mainstream.jvm_merge_key import jvm_member_key
 from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     JAVA_LANG_SYSTEM_FIELDS,
     KOTLIN_SHADOWED_JAVA_LANG,
@@ -4252,7 +4253,13 @@ def is_kotlin_tree_sitter_available() -> bool:
     return _analyzer._check_grammar_available()
 
 
-@register_analyzer("kotlin")
+# Second producer for Kotlin: the scip-java backend (``scip_java``), anchored
+# on the identifier token. This arm's records are items; its constructor,
+# ``Circle.constructor``, keys as a constructor (:mod:`.jvm_merge_key`).
+@register_analyzer(
+    "kotlin",
+    merge=MergeAnchor(name_key=jvm_member_key, span_role=SPAN_ROLE_ITEM, observes=()),
+)
 def analyze_kotlin(repo_root: Path) -> AnalysisResult:
     """Analyze all Kotlin files in a repository (wrapper)."""
     return _analyzer.analyze(repo_root)

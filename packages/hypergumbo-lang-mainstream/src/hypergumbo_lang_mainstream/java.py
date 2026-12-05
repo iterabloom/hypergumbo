@@ -288,6 +288,7 @@ from hypergumbo_core.overload_arity import (
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_lang_mainstream.import_bound_bases import external_base_edge, external_import_fqn
+from hypergumbo_lang_mainstream.jvm_merge_key import jvm_member_key
 from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     IMPLICIT_IMPORT_PACKAGE,
     JAVA_LANG_TYPES,
@@ -297,7 +298,7 @@ from hypergumbo_lang_mainstream.jvm_implicit_imports import (
     is_std_output_receiver,
     java_lang_default_spellings,
 )
-from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.registry import SPAN_ROLE_ITEM, MergeAnchor, register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
 from hypergumbo_core.receiver_origin import DEPTH_CAP, builtin_value_origin, call_origin
 from hypergumbo_core.arguments import LAMBDA, NULL, argument_entry
@@ -5224,7 +5225,15 @@ def _analyze_java_file(
     return symbols, edges, True
 
 
-@register_analyzer("java", capture_symbols_as="java")
+# Second producer for Java: the scip-java backend (``scip_java``), anchored on
+# the identifier token. This arm's records are items, and a constructor named
+# ``Circle.Circle`` keys as a constructor, not as its class
+# (:mod:`.jvm_merge_key`); ``test_registry_merge_contract`` pins the shape.
+@register_analyzer(
+    "java",
+    capture_symbols_as="java",
+    merge=MergeAnchor(name_key=jvm_member_key, span_role=SPAN_ROLE_ITEM, observes=()),
+)
 def analyze_java(repo_root: Path) -> JavaAnalysisResult:
     """Analyze all Java files in a repository.
 
