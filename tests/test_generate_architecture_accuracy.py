@@ -63,6 +63,7 @@ def test_analyzer_counts_are_registered_analyzers(mod):
         ("rust_analyzer", "hypergumbo-lang-rust-analyzer"),
         ("scip_python", "hypergumbo-lang-scip-python"),
         ("scip_typescript", "hypergumbo-lang-scip-typescript"),
+        ("scip_java", "hypergumbo-lang-scip-java"),
     ]:
         expected = _decorated_modules(REPO_ROOT / "packages" / pkg / "src", "register_analyzer")
         assert expected > 0, pkg  # reach: the package has analyzers to count

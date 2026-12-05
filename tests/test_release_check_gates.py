@@ -141,7 +141,7 @@ WHEEL_BLOCK = ("# >>> wheel install", "# <<< wheel install")
 DEFAULT = ["hypergumbo_core", "hypergumbo_lang_mainstream", "hypergumbo_lang_common",
            "hypergumbo_lang_extended1", "hypergumbo"]
 OTHERS = ["hypergumbo_lang_rust_analyzer", "hypergumbo_lang_scip_python",
-          "hypergumbo_lang_scip_typescript", "hypergumbo_tracker"]
+          "hypergumbo_lang_scip_typescript", "hypergumbo_lang_scip_java", "hypergumbo_tracker"]
 
 
 def _wheels(tmp_path: Path, names: list[str]) -> None:
@@ -178,7 +178,7 @@ def test_the_wheels_install_from_dist_and_the_rest_resolve_against_them(tmp_path
     out = _wheel_run(tmp_path).stdout
     assert "PASS:   The default package set installs from the built wheels" in out
     for name in ("hypergumbo-lang-rust-analyzer", "hypergumbo-lang-scip-python",
-                 "hypergumbo-lang-scip-typescript", "hypergumbo-tracker"):
+                 "hypergumbo-lang-scip-typescript", "hypergumbo-lang-scip-java", "hypergumbo-tracker"):
         assert f"PASS:   {name} can be installed" in out
     assert "FAIL" not in out and "VENV: " in out and "VENV: none" not in out
     calls = (tmp_path / "pip.calls").read_text().splitlines()

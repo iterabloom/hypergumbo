@@ -62,6 +62,15 @@ scip-python = [
 scip-typescript = [
   "hypergumbo-lang-scip-typescript==10.0.0",
 ]
+# SCIP-backed Java and Kotlin analysis via scip-java (javac and kotlinc).
+# EXECUTES the analysed repository's Maven or Gradle build, so it runs only
+# with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1 or a trust-backend grant.
+# The producer needs a JDK and a launcher built with Coursier:
+#   coursier bootstrap org.scip-code:scip-java:0.14.2 \
+#     --main org.scip_code.scip_java.ScipJava -o ~/.local/bin/scip-java
+scip-java = [
+  "hypergumbo-lang-scip-java==10.0.0",
+]
 
 [project.scripts]
 hypergumbo = "hypergumbo_core.cli:main"
