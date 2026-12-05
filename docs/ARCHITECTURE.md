@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **429** Python modules: 148 in the language packages, of which 120 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 164 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **74185** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17362, of which 9923 are functions, methods or classes
-- **300339** edges, test code included, by type:
-  - calls: 167859
-  - contains: 69090
-  - imports: 26935
-  - references: 16630
-  - instantiates: 14692
-  - module_attr_ref: 3009
-  - other: 2124
+- **435** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 165 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **74620** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17542, of which 10001 are functions, methods or classes
+- **301924** edges, test code included, by type:
+  - calls: 168574
+  - contains: 69448
+  - imports: 27216
+  - references: 16755
+  - instantiates: 14751
+  - module_attr_ref: 3032
+  - other: 2148
 
 ## Package Architecture
 
@@ -40,10 +40,11 @@ hypergumbo (meta-package: `pip install hypergumbo`)
  ├── hypergumbo-lang-common        38 analyzers   -> core
  └── hypergumbo-lang-extended1     41 analyzers   -> core
 
-extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'` / `'hypergumbo[scip-typescript]'`
+extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'` / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`
  hypergumbo-lang-rust-analyzer     1 SCIP backend  -> core, lang-mainstream
  hypergumbo-lang-scip-python       1 SCIP backend  -> core, lang-mainstream
  hypergumbo-lang-scip-typescript   1 SCIP backend  -> core, lang-mainstream
+ hypergumbo-lang-scip-java         1 SCIP backend  -> core, lang-mainstream
 
 separate install:
  hypergumbo-tracker                governance tool, no hypergumbo dependency
@@ -58,7 +59,8 @@ separate install:
 | **hypergumbo-lang-rust-analyzer** | SCIP-backed Rust analyzer (alternative to the tree-sitter Rust analyzer in `lang-mainstream`; activates with `--backend rust-analyzer`) |
 | **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer (pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |
 | **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer (the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-typescript` or `[backends] scip_typescript = true`) |
-| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 language packages; the three SCIP backends are extras |
+| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer (javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |
+| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 language packages; the four SCIP backends are extras |
 | **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, Lamport-clock ordering, and optional embedding-based dedup |
 
 ## Analysis Pipeline
@@ -279,19 +281,19 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2301.2 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2310.8 | hypergumbo_core/ir.py |
 | `node_text` | function | 1777.8 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1324.2 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1108.8 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1112.6 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 911.6 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 899.7 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 854.9 | hypergumbo_core/ir.py |
+| `Edge` | class | 908.4 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 715.6 | hypergumbo_core/analyze/base.py |
-| `AnalysisResult` | class | 606.4 | hypergumbo_core/analyze/base.py |
+| `AnalysisResult` | class | 613.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
-| `register_analyzer` | function | 575.1 | hypergumbo_core/analyze/registry.py |
+| `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 531.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
 
@@ -503,6 +505,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-recorded-producer-input` | CI / on-demand lint: a cross-backend test runs on RECORDED producer input, |
 | `check-resolved-by-sites` | Static check of the resolution mark (audit-findings 0030, WI-hirol). |
 | `check-schema-coverage` | Corpus-driven schema-coverage gate (WI-luzuh). |
+| `check-scip-java-recording` | Re-index the scip-java samples with the REAL tool and hold the result to the recording. |
 | `check-self-claims` | Run hypergumbo against its OWN security claims and fail if the result drifts |
 | `check-self-claims-drift` | Compare a verify-claims JSON run against the checked-in self-claim snapshot. |
 | `check-self-tree-validation` | Full-suite self-tree validation ratchet gate (WI-jigup). |
@@ -749,6 +752,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.scip.index`**: SCIP ``Index`` → hypergumbo ``Symbol`` translation shim.
 - **`hypergumbo_core.scip.resolve`**: Resolve a SCIP symbol to the record it names, in the Document that ...
 - **`hypergumbo_core.scip.sites`**: Every occurrence of a SCIP index, by the token it sits on: the site...
+- **`hypergumbo_core.scip_java_install`**: Availability probes for the scip-java backend.
 - **`hypergumbo_core.scip_python_install`**: Availability probes for the scip-python backend (WI-nanom).
 - **`hypergumbo_core.scip_typescript_install`**: Availability probes for the scip-typescript backend.
 - **`hypergumbo_core.selection.filters`**: Path classification and symbol kind filtering for selection.
@@ -823,6 +827,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.jupyter`**: Jupyter notebook (.ipynb) analyzer.
 - **`hypergumbo_lang_mainstream.jvm_deps`**: JVM dependency manifest parsing for Gradle and Maven projects.
 - **`hypergumbo_lang_mainstream.jvm_implicit_imports`**: The owner a JVM static call names, when the source wrote only a sim...
+- **`hypergumbo_lang_mainstream.jvm_merge_key`**: The merge key the JVM languages' producers share (ADR-0057 §10).
 - **`hypergumbo_lang_mainstream.kotlin`**: Kotlin analysis pass using tree-sitter-kotlin.
 - **`hypergumbo_lang_mainstream.lua`**: Lua analysis pass using tree-sitter-lua.
 - **`hypergumbo_lang_mainstream.make`**: Makefile analysis pass using tree-sitter-make.
@@ -947,6 +952,10 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_scip_typescript.gate`**: Opt-in gate for the scip-typescript backend.
 - **`hypergumbo_lang_scip_typescript.invoke`**: Shell-out wrapper for ``scip-typescript index``, and what it is ask...
 - **`hypergumbo_lang_scip_typescript.translate`**: SCIP → hypergumbo IR for scip-typescript output.
+- **`hypergumbo_lang_scip_java.analyzer`**: Registered analyzer entry point for the scip-java backend.
+- **`hypergumbo_lang_scip_java.gate`**: Opt-in gate for the scip-java backend.
+- **`hypergumbo_lang_scip_java.invoke`**: Shell-out wrapper for ``scip-java index``: which build, which goals...
+- **`hypergumbo_lang_scip_java.translate`**: SCIP → hypergumbo IR for scip-java output.
 
 ### Linkers
 
@@ -1067,8 +1076,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 9e5d4880a970
-  commit_count: 10795
+  commit: 4f42dc8c2385
+  commit_count: 10816
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
