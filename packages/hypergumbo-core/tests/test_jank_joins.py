@@ -113,6 +113,20 @@ def test_the_band_is_computed_only_for_ranked_python_files(git_repo, tmp_path) -
     assert joins.band_rank({"join": {"band": {"counts": {"ok": 4}}}}) == 2
 
 
+def test_a_ranked_file_that_is_not_python_has_no_band(git_repo, tmp_path) -> None:
+    behavior_map = _repo_and_map(git_repo)
+    git_repo.lines("notes.txt", 2, tag="y")  # both lines rewritten: churn
+    git_repo.commit(at=_t(3))
+    behavior_map["nodes"].append(_node("notes.txt", "weird", 1, 1))
+    payload = report.build(git_repo.root, Options())
+    joins.join(payload, behavior_map, tmp_path / "s.json", git_repo.root)
+    files = {f["path"]: f for f in payload["files"]}
+    assert files["notes.txt"]["recent_churn"] > 0  # ranked, as app/core.py is
+    assert files["app/core.py"]["join"]["band"] is not None
+    assert files["notes.txt"]["join"]["band"] is None
+    assert joins.band_rank(files["notes.txt"]) == 3
+
+
 def test_the_joined_table_orders_by_band_then_churn(git_repo, tmp_path) -> None:
     behavior_map = _repo_and_map(git_repo)
     git_repo.lines("app/other.py", 40)  # more recent churn than core.py

@@ -149,6 +149,44 @@ def test_a_move_names_the_row_and_records_its_lineage(git_repo) -> None:
                                "joined": True}]
 
 
+def test_a_split_is_recorded_on_both_rows_and_joins_neither(git_repo) -> None:
+    git_repo.write("whole/__init__.py", "")
+    for i in range(4):
+        git_repo.lines(f"whole/m{i}.py", 60, tag=f"m{i}_")
+    git_repo.commit(at=_t(2026, 1, 1))
+    for i, side in enumerate(("left", "left", "right", "right")):
+        git_repo.move(f"whole/m{i}.py", f"{side}/m{i}.py")
+    git_repo.write("left/__init__.py", "")
+    git_repo.write("right/__init__.py", "")
+    git_repo.remove("whole/__init__.py")
+    sha = git_repo.commit(at=_t(2026, 2, 1))
+    payload = report.build(git_repo.root, Options())
+    rows = {row["key"]: row for row in payload["packages"]}
+    to_left, to_right = ({"from": "whole", "to": side, "commit": sha, "share": 0.5,
+                          "joined": False} for side in ("left", "right"))
+    # The source row lists both edges; each target row lists its own; no
+    # row takes the other's name, since a split joins nothing.
+    assert sorted(rows["whole"]["lineage"], key=lambda e: e["to"]) == [to_left, to_right]
+    assert rows["left"]["lineage"] == [to_left] and rows["right"]["lineage"] == [to_right]
+    assert all(row["names"] == [] for row in rows.values())
+
+
+def test_a_binary_file_is_no_file_row_and_adds_no_lines(git_repo) -> None:
+    git_repo.write("app/__init__.py", "")
+    git_repo.lines("app/core.py", 10, tag="a")
+    git_repo.write_bytes("app/blob.bin", b"\x00\x01\x02binary")
+    git_repo.commit(at=_t(2026, 1, 10))
+    git_repo.lines("app/core.py", 10, tag="b")
+    git_repo.write_bytes("app/blob.bin", b"\x00\x09\x09changed")
+    git_repo.commit(at=_t(2026, 2, 10))
+    commits = history.read_history(git_repo.root)
+    assert sum(f.binary for c in commits for f in c.files) == 2  # both commits carry it
+    payload = report.build(git_repo.root, Options())
+    paths = {f["path"] for f in payload["files"]}
+    assert "app/core.py" in paths and "app/blob.bin" not in paths
+    assert _totals(payload["cells"]) == _totals(payload["files"]) > 0
+
+
 def test_no_commits_is_a_history_error(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(history, "read_history", lambda repo: [])
     with pytest.raises(HistoryError, match="no commits"):
