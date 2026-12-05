@@ -685,7 +685,7 @@ def test_every_command_that_installs_a_maps_declaration_restores_it() -> None:
                 isinstance(d, ast.Name) and d.id == "_restores_declaration"
                 for d in fn.decorator_list
             )
-    assert len(callers) == 12, sorted(callers)
+    assert len(callers) == 13, sorted(callers)
     assert [name for name, ok in callers.items() if not ok] == []
 
 
