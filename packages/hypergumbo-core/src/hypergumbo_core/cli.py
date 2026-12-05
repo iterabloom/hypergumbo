@@ -1775,10 +1775,11 @@ def _warn_in_progress_catalogs(languages: Iterable[str]) -> List[str]:
 
 
 def _warn_overlay_only_catalogs(catalogs: Mapping[str, Any]) -> List[str]:
-    """Say when a language's ONLY I/O rows are the user's overlay (WI-guhuv).
+    """Say when a language's ONLY I/O rows are overlay rows (WI-guhuv).
 
-    A language with no shipped catalogue takes its project-local overlay
-    rows, which classify its calls. What they cannot do is stand for the
+    A language with no shipped catalogue takes its overlay rows -- the
+    user's project-local ones, and a shipped community default such as
+    Ruby's ActiveRecord overlay (WI-fivor) -- which classify its calls. What they cannot do is stand for the
     language's stdlib: they cite no provenance and date no module the user did
     not date, so a call they do not name stays unclassified and withholds a
     clean verdict. Said on stderr beside the in-progress notice so that an
