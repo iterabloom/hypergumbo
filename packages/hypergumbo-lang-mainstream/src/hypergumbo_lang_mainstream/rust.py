@@ -5603,10 +5603,13 @@ def _extract_edges_from_file(
                             # stamping it is not inert: a ``method`` stamp here
                             # enters ``unknown_receiver_scope``'s denominator,
                             # while the same call OUTSIDE a macro is stamped
-                            # ``function``. Both are WI-pukip.
+                            # ``function``. Both are WI-pukip. A construction
+                            # is the exception: whatever the site's spelling,
+                            # the construct is a constructor, as it is outside
+                            # a macro.
                             edges.extend(_rust_call_or_construction(
                                 current_function, target, call_line, _by, run_id,
-                                decls_by_path or {}, None, None,
+                                decls_by_path or {}, None, {"call_construct": "constructor"},
                             ))
 
     # Emit module_attr_ref edges for scoped attribute reads

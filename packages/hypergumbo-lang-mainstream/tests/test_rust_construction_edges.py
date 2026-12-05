@@ -136,13 +136,26 @@ def test_a_construction_carries_the_constructor_construct(tmp_path: Path) -> Non
     (tmp_path / "Cargo.toml").write_text(_CARGO)
     (tmp_path / "src").mkdir()
     (tmp_path / "src/lib.rs").write_text(
-        _TYPES + "pub fn f() { let w = Wrapper(3); let s = Shape::Square(2); let p = Point { x: 0, y: 0 }; }\n",
+        _TYPES + (
+            "pub fn f() { let w = Wrapper(3); let s = Shape::Square(2); let p = Point { x: 0, y: 0 }; }\n"
+            "pub fn g() -> Vec<Wrapper> { vec![Wrapper(1)] }\n"
+            "fn helper() {}\n"
+            "pub fn h() { assert!(helper() == ()); }\n"
+        ),
     )
     result = analyze_rust(tmp_path)
     metas = sorted(
         sorted((e.meta or {}).items()) for e in result.edges if e.edge_type == "instantiates"
     )
-    assert metas == [[("call_construct", "constructor")]] * 3
+    # Four constructions, the one in ``vec![..]`` included; the call in
+    # ``assert!(..)`` carries no construct (WI-dapap).
+    assert metas == [[("call_construct", "constructor")]] * 4
+    by_id = {s.id: s for s in result.symbols}
+    macro_calls = [
+        e.meta for e in result.edges
+        if e.edge_type == "calls" and by_id.get(e.dst) is not None and by_id[e.dst].name == "helper"
+    ]
+    assert macro_calls == [None]
 
 
 def test_a_call_in_a_macro_body_naming_a_variant_instantiates_the_enum(tmp_path: Path) -> None:
