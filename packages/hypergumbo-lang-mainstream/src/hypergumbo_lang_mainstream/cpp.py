@@ -28,6 +28,27 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   ``modifiers``
 - Enum declarations
 - Function definitions (standalone and class methods)
+- A member the language runs by itself on values of its class carries
+  ``meta["runs_with_type"]``, read from the grammar's name leaf
+  (``_cpp_language_run_leaf``): a destructor (``destructor_name``, ``~C``)
+  ``"destructor"``, an operator (``operator_name``: ``operator==``,
+  ``operator=``, ``operator()``, ``operator[]``, ``operator<<``, ``operator
+  new``) ``"operator"``, a conversion function (``operator_cast``:
+  ``operator bool``, ``operator T``) ``"conversion"``. No call expression
+  names these, so no ``calls`` edge reaches them; the dead-code reader's
+  hop from a constructed type to the members it ``contains`` reads the
+  fact. It is written on a ``method`` alone, defined in the class body or
+  out of it (``D::~D() {}``, ``bool D::operator==(..) const {}``), of a
+  class template too, and on a ``= default`` or pure virtual (``virtual
+  ~I() = 0;``) definition. Not on: a constructor (the construction hop
+  reaches it), a member ``= delete`` (it never runs), a declaration without
+  a body (no symbol is emitted for it; the fact sits on its definition).
+  LIMITS: a free operator function (``bool operator==(const E&, const
+  E&)``, a ``friend`` defined in the body) is a ``function`` and has no
+  owner type for the hop to start from, so it carries no fact although the
+  language runs it too; a free operator defined under a namespace
+  qualifier (``bool ns::operator==(..)``) is read as a ``method`` by its
+  qualified name and carries the fact with no class containing it
 - Pure-virtual methods, which carry ``modifiers=[visibility, "virtual",
   "abstract"]``; the enclosing class is marked ``abstract`` in turn
   (``_emit_cpp_pure_virtual`` / ``_cpp_has_pure_virtual``). Each records its
@@ -1336,6 +1357,27 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
     return (name, "method" if _cpp_in_class_body(node) else "function")
 
 
+#: The name leaves of a member C++ runs by itself on values of its class: a
+#: destructor (``~C``), an operator (``operator==``, ``operator()``,
+#: ``operator new``) and a conversion function (``operator bool``).
+_CPP_LANGUAGE_RUN_LEAVES = frozenset({"destructor_name", "operator_name", "operator_cast"})
+
+
+def _cpp_language_run_leaf(node: "tree_sitter.Node") -> Optional[str]:
+    """The grammar type of a ``function_definition``'s name leaf when it is
+    one of ``_CPP_LANGUAGE_RUN_LEAVES``, else None. A qualified name
+    (``ns::D::~D``, ``D::operator int``) is read through to its last part. A
+    definition ``= delete`` never runs and gives None."""
+    if any(c.type == "delete_method_clause" for c in node.children):
+        return None
+    leaf = c_family_declarator(node).name
+    while leaf is not None and leaf.type == "qualified_identifier":
+        leaf = leaf.child_by_field_name("name")
+    if leaf is not None and leaf.type in _CPP_LANGUAGE_RUN_LEAVES:
+        return leaf.type
+    return None
+
+
 # WI-jusus: node-type sets for field/variable (data-member) emission.
 # A declarator chain wraps the declared name; a function_declarator inside one
 # marks the declaration as a FUNCTION (member fn / prototype), never a data
@@ -1958,10 +2000,21 @@ def _extract_file_symbols(
                 # overload selection in Pass 2. Written for every definition,
                 # ``[]`` included: absent would mean UNKNOWN.
                 param_list = c_family_parameter_list(node)
-                fn_meta = (
+                fn_meta: Optional[dict[str, Any]] = (
                     {PARAMETERS_KEY: c_family_parameters(param_list, source)}
                     if param_list is not None else None
                 )
+                # A member the language runs by itself on values of its
+                # class, read from the name leaf (``_cpp_language_run_leaf``).
+                run_leaf = _cpp_language_run_leaf(node) if kind == "method" else None
+                if run_leaf is not None:
+                    fn_meta = fn_meta if fn_meta is not None else {}
+                    if run_leaf == "destructor_name":
+                        fn_meta["runs_with_type"] = "destructor"
+                    elif run_leaf == "operator_cast":
+                        fn_meta["runs_with_type"] = "conversion"
+                    else:
+                        fn_meta["runs_with_type"] = "operator"
 
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
