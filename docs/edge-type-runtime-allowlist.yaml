@@ -139,19 +139,22 @@ allowlist:
 #     backend on, a TypeScript method implementing an interface's or a base
 #     class's method is `overrides` (child -> parent), beside the
 #     `dispatches_to` type_hierarchy emits parent -> child: the Solidity
-#     entry's shape. A `references` in this partition is NOT admitted: it is a
+#     entry's shape. Widened the same day to `calls`: an overriding method
+#     calling the one it overrides (`super.run()`) is a call between the same
+#     two methods. A `references` in this partition is NOT admitted: it is a
 #     regression of the fix that stopped reading SCIP's is_reference beside
 #     is_implementation as a reference.
   - src_kind: method
     src_language: typescript
     dst_kind: method
     dst_language: typescript
-    permitted_edge_types: [dispatches_to, overrides]
+    permitted_edge_types: [calls, dispatches_to, overrides]
     rationale: >-
       A TypeScript method overrides the method it implements (child -> parent,
       from the scip-typescript backend) while type_hierarchy dispatches from
-      that method to the implementing one (parent -> child) — distinct
-      relationships running in opposite directions over one endpoint shape.
+      that method to the implementing one (parent -> child), and an overriding
+      method may call the one it overrides (super.run()) — distinct
+      relationships over one endpoint shape.
     adr_reference: "ADR-0023 §3 amendment (scip-typescript overrides, Java annotation types, 2026-12-05)"
 
 #   - Java annotation types (2026-12-05). A Java annotation type
