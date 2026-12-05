@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# COMMUNITY I/O primitive overlay — Rails ActiveRecord models.
+#
+# THIS FILE SHIPS IN THE WHEEL AND IS LOADED BY DEFAULT for Ruby, and every
+# run that loads it says so on stderr (ADR-0047 rulings 1, 5 and 6).
+#
+# HYPERGUMBO DOES NOT VOUCH FOR THESE ROWS: `provenance: community` below.
+# By ADR-0061 ruling 2 a community row may ADD a finding and never make a
+# verdict cleaner. Copy this file into $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/
+# and delete the provenance line to vouch for it yourself.
+#
+# RUBY SHIPS NO I/O CATALOGUE OF ITS OWN (there is no io_primitives/ruby.yaml),
+# so with this file loaded Ruby's catalogue is OVERLAY-ONLY (WI-guhuv): these
+# rows classify the calls they name, the run says on stderr that they are all
+# Ruby has, and every call they do not name (File, Net::HTTP, IO, ...) stays
+# unclassified and keeps withholding a clean verdict. Nothing here declares a
+# stdlib module or grants completeness. `--no-default-overlays` turns it off,
+# and Ruby is then unsupported, as before.
+#
+# HOW A CALL REACHES THESE ROWS (WI-fivor). A Rails application declares
+# `class ApplicationRecord < ActiveRecord::Base` and `class User <
+# ApplicationRecord`, and calls `User.where(...)`, `User.find(id)`,
+# `User.create(...)`. None of those is a member of User, so the call stays
+# unresolved, and finalize's owner_ancestry step stamps the edge with User's
+# external ancestor as the inheritance linker named it, qualified:
+# `ActiveRecord.Base` (the linker keeps the written qualifier). The io-boundary
+# matcher retries the call with that ancestor as its module, and module
+# matching folds `::` and `.`, so it reaches `ActiveRecord::Base` below. A
+# direct `ActiveRecord::Base.transaction` call names the module itself. The
+# matcher does not walk the library's own hierarchy, so the rows name every
+# method a model CLASS answers through ActiveRecord::Querying (delegated to
+# `all`), Persistence::ClassMethods and Transactions::ClassMethods, and the
+# Persistence instance methods a model calls on itself (`save` inside a model
+# method, whose owner is the model).
+#
+# THE LAZY RELATION, ADR-0049. `where`, `order`, `joins`, `all` and the other
+# QueryMethods return an ActiveRecord::Relation and run nothing: the SELECT
+# runs when the relation is enumerated (`each`, `to_a`, `map`) or asked a
+# question (`count`, `first`), in a scope this call does not name. That is
+# ruling 4's Lazy shape, applied the way WI-fasap applied it to Django's
+# QuerySet combinators: `db_compose`, a disclosure boundary that mints no taint
+# and shadows `db_read` (a clean db_read verdict is withheld while one is
+# present). Ecto.Query's combinators were removed from elixir-web-and-db.yaml
+# before `db_compose` existed (INV-nular); Django's rows are the database
+# family's ruling as it now stands, so they are the shape copied here.
+#
+# WHAT THESE ROWS DO NOT COVER.
+# - A call on a model INSTANCE whose type the analyzer does not know
+#   (`u = User.find(id); u.save`): the edge names no owner, so no ancestor is
+#   stamped, and a `methods` row does not match an untyped receiver.
+# - A call on a relation (`User.where(...).count`, `user.posts.create(...)`):
+#   the relation's type is not propagated, so nothing classifies it, and the
+#   enumeration that would run a composed relation has no call site (the
+#   python analyzer emits one for a Django QuerySet; the ruby analyzer does not).
+# - `find_each`, `find_in_batches`, `in_batches` (records delivered to a block
+#   or a batch enumerator: ADR-0049's Callback-delivered shape, not decided
+#   here) and the `async_*` forms (a Promise, read later).
+# - Dynamic finders (`find_by_email`) and scopes the model declares: they are
+#   not fixed names, or they are the model's own members.
+# - Connection-level SQL (`connection.execute`, `select_all`).
+#
+# Method lists read on 2026-12-05 from rails/rails main
+# 196f12c31fd3bbb1c5961083a526bd5ddf488af7, activerecord/lib/active_record/
+# querying.rb (QUERYING_METHODS, find_by_sql, count_by_sql), persistence.rb
+# (ClassMethods and instance methods), transactions.rb, scoping/named.rb
+# (`all`), scoping/default.rb (`unscoped`), relation/query_methods.rb
+# (`extract_associated` runs `preload(...).collect`).
+provenance: community
+language: ruby
+retrieved: "2026-12-05"
+
+db_compose:
+  - module: ActiveRecord::Base
+    methods: [all, unscoped, where, rewhere, invert_where, select, reselect,
+              order, reorder, in_order_of, fallback_order, group, regroup,
+              limit, offset, joins, left_joins, left_outer_joins, preload,
+              eager_load, includes, references, from, lock, readonly, and, or,
+              annotate, optimizer_hints, extending, having, create_with,
+              distinct, none, unscope, merge, except, only, strict_loading,
+              excluding, without, with, with_recursive]
+    notes: >-
+      Relation builders: each returns an ActiveRecord::Relation and reads
+      nothing (ADR-0049 ruling 4, Lazy). `select` with a block is
+      Enumerable#select and does load the records; the row cannot tell the
+      two forms apart, and the disclosure is the side that mints nothing.
+
+db_read:
+  - module: ActiveRecord::Base
+    methods: [find, find_by, "find_by!", take, "take!", sole, find_sole_by,
+              first, "first!", last, "last!", second, "second!", third,
+              "third!", fourth, "fourth!", fifth, "fifth!", forty_two,
+              "forty_two!", third_to_last, "third_to_last!", second_to_last,
+              "second_to_last!", "exists?", "any?", "many?", "none?", "one?",
+              first_or_initialize, find_or_initialize_by,
+              count, average, minimum, maximum, sum, calculate, pluck, pick,
+              ids, extract_associated, find_by_sql, count_by_sql, reload]
+    notes: >-
+      Each runs its SELECT at the call and returns rows, a row, or a value the
+      database chose. `first_or_initialize` / `find_or_initialize_by` return
+      the found record or an unsaved new one. `reload` is the instance method
+      that re-reads the record.
+
+db_write:
+  - module: ActiveRecord::Base
+    methods: [create, "create!", insert, "insert!", insert_all, "insert_all!",
+              upsert, upsert_all, update, "update!", update_all,
+              update_attribute, "update_attribute!", update_column,
+              update_columns, save, "save!", destroy, "destroy!", destroy_all,
+              destroy_by, delete, delete_all, delete_by, touch, touch_all,
+              "increment!", "decrement!", "toggle!",
+              first_or_create, "first_or_create!", find_or_create_by,
+              "find_or_create_by!", create_or_find_by, "create_or_find_by!",
+              transaction]
+    notes: >-
+      Class-level writes (create, insert_all, upsert_all, update_all,
+      delete_all, destroy_all, ...) and the Persistence instance writes (save,
+      update, destroy, touch, ...). The find_or_create / create_or_find forms
+      also read, and return the record; they are rowed where the write is.
+      `transaction` is rowed like Ecto.Repo.transaction.
