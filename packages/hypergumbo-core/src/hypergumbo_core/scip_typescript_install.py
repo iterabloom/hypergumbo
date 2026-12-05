@@ -42,6 +42,15 @@ among them: they are the user's settings, not the repository's.
   package imports, so ``--backend scip-typescript`` cannot silently do
   nothing.
 
+ONE PROBE PER PROCESS. On by default, the backend is asked about twice in
+every run (the resolved backend set the results cache keys on, then the
+gate), and each ``--version`` starts node. The answer is kept in
+``_PROBED`` for the life of the process, keyed on what decides it: the
+resolved binary, the resolved ``node`` and the ``PATH`` the probe runs with.
+A binary installed or removed mid-process is not seen until the next
+process; a different ``PATH`` (or a repository whose entries it drops) is a
+new key and a new probe. An injected ``runner`` (tests) is never cached.
+
 The pinned version is the one the recorded fixtures were produced with
 (ADR-0057 §12). It is also the newest that runs on Node.js 20; later
 releases require Node.js 22.
@@ -52,10 +61,11 @@ import importlib.util
 import os
 import subprocess  # nosec B404 — used only for its exception types; the probe runs through the safety-zone wrapper
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
+from . import kept_work
 from .safety_zones import repo_inspect_probe, tmp_artifact_dir
-from .tool_path import Which, outside_environment, resolve_outside
+from .tool_path import Which, outside_environment, outside_path, resolve_outside
 
 #: The producer binary on ``PATH``.
 SCIP_TYPESCRIPT_BINARY = "scip-typescript"
@@ -88,10 +98,28 @@ def scip_typescript_unavailable_reason(
     binary, refused = resolve_outside(SCIP_TYPESCRIPT_BINARY, repo_root, env, which=which)
     if binary is None:
         return refused or f"'{SCIP_TYPESCRIPT_BINARY}' is not on PATH"
-    _node, node_refused = resolve_outside("node", repo_root, env, which=which)
+    node, node_refused = resolve_outside("node", repo_root, env, which=which)
     if node_refused is not None:
         return node_refused
-    run = runner if runner is not None else repo_inspect_probe
+    if runner is not None:
+        return _version_answer(binary, repo_root, env, runner)
+    key = (binary, node or "", outside_path(repo_root, env))
+    kept_work.used(scip_typescript_unavailable_reason, key)
+    if key not in _PROBED:
+        with kept_work.filling(scip_typescript_unavailable_reason, key):
+            _PROBED[key] = _version_answer(binary, repo_root, env, repo_inspect_probe)
+    return _PROBED[key]
+
+
+#: ``--version`` answers kept for the process (module docstring, ONE PROBE PER
+#: PROCESS): (binary, node, PATH) -> the reason, ``None`` when it answered.
+_PROBED: Dict[Tuple[str, str, str], Optional[str]] = {}
+
+
+def _version_answer(
+    binary: str, repo_root: Optional[Path], env: Mapping[str, str], run: Callable[..., Any],
+) -> Optional[str]:
+    """Run ``binary --version`` from a scratch directory with the outside ``PATH``."""
     try:
         with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-probe-") as neutral:
             completed = run(

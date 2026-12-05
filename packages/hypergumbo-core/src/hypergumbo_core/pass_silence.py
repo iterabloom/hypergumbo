@@ -181,7 +181,10 @@ class SilenceReasonSpec:
 
     ``routine`` is declared, not computed from ``states``: an opt-in backend
     left off may be State C (it did not run, and the files may be there) yet
-    asks nothing of anyone, because the user chose it (WI-vadom)."""
+    asks nothing of anyone, because the user chose it (WI-vadom). The same
+    code, and the same quiet, covers a backend on by default (scip-typescript)
+    whose binary is not installed: the user asked for nothing, and the entry's
+    prose reason says which of the two it was."""
 
     name: str
     states: frozenset[str]
@@ -279,7 +282,7 @@ def _routine_clause(routine: int) -> str:
     """The trailing count of routine passes; empty when there are none."""
     if not routine:
         return ""
-    return f"; {routine} more routine (nothing to find, or opt-in backend off)"
+    return f"; {routine} more routine (nothing to find, or a backend off or not installed)"
 
 
 def all_pass_silence_reason_names() -> frozenset[str]:
