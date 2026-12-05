@@ -137,7 +137,7 @@ def test_the_command_prints_writes_and_joins(git_repo, tmp_path, capsys) -> None
     assert text.startswith("jank: 2 commits (first-parent), by quarter;")
     assert "churn only: run `hypergumbo survey`" in text
     written = json.loads(out.read_text())
-    assert (written["view"], written["schema_version"]) == ("jank", report.SCHEMA_VERSION)
+    assert (written["view"], written["schema_version"]) == ("jank", report.JANK_SCHEMA_VERSION)
     assert main(["jank", str(git_repo.root), "--input", str(survey), "--format", "json",
                  "--period", "month", "--exclude", "notes.*", "--include-mechanical"]) == 0
     document = json.loads(capsys.readouterr().out)
