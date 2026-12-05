@@ -1,0 +1,59 @@
+Original commit body from e4105987c72c3cdbfefc58b684f0ed7f9f09fb55:
+
+Addresses the jank core items: the ADR, the history extract, package lineage, periods, mechanical commits, the command and the survey joins.
+
+## `hypergumbo jank`: churn over history, joined to complexity, callers and tests (ADR-0065)
+
+The core PR of the plan in the lab notebook entry of 2026-12-04. One commit per piece:
+
+1. **ADR-0065**, accepted by the owner on 2026-12-05.
+2. **`score-readability` measures move into core** (`hypergumbo_core.readability`). The script is a thin wrapper that passes the Python analyzer. Its output is byte-identical to before in 5 modes over 5 files.
+3. **History reader** (`jank/history.py`): one `git log --first-parent -M --raw --numstat -z` pass. Each file record splits into new code, churn or a whole-file deletion, and the three parts sum to numstat's total by construction.
+4. **Replay** (`jank/space.py`): sizes rebuilt without checkouts, package keys (nearest `__init__.py`, else directory depth) and lineage. A whole-package move joins rows. A split or a merge records edges and joins nothing.
+5. **Periods** (`jank/periods.py`): quarter (fiscal start month), month, release (tag to tag; a tag off the first-parent line is marked approximate).
+6. **Mechanical commits and exclusions** (`jank/mechanical.py`): flags commits in `.git-blame-ignore-revs` and commits that are wide and symmetric. Generated and vendored paths are excluded by the supply-chain tiers' path rule.
+7. **The command, report and joins** (`jank/report.py`, `jank/joins.py`, `cmd_jank`). The test-reach rule is extracted into `reach_by_tests.py`, so `test-coverage` and jank share it.
+
+### Evidence
+
+- The existing `test-coverage` tests pass on the extraction (150). Coverage of the new code: see the local test run below.
+- Dogfood on this repository (9,153 commits): 10.8 s wall, 253 MB peak.
+  - Sizes at HEAD equal every tracked text file's line count (7,276 tracked, 4 binary, 0 mismatches).
+  - The 2026-01-31 monorepo split reads as moves for `src/hypergumbo` (and its `linkers` and `selection` subpackages) and as unjoined splits for `analyze` and `tests`.
+  - 13 commits are flagged mechanical (0.7% of churn), and all 13 are renames or sweeps by subject.
+- Dogfooding found one bug: removals were keyed after an `__init__.py` had re-keyed its siblings. It is fixed, with a regression test.
+
+8. **Gate fixes found by the pre-PR run**, one commit each:
+   - jank's view version is named `JANK_SCHEMA_VERSION`;
+   - jank is listed in the `--help` groups, the CLI flag matrix, the runtime CLI sources catalogue and the allowlist entries it reaches;
+   - `readability.main` is renamed `command_line`, so `python -m` finds no false entry point;
+   - a bad `--input` is refused with exit 2 before the history read;
+   - **`test-coverage` gets back its `@_restores_declaration`**: inserting `cmd_jank` above it had moved the decorator onto jank. jank now reads its map through `_load_command_substrate`, also decorated.
+
+9. **Four tests for lines nothing reached**, found by the coverage gates on this branch:
+   - a binary file in a commit is no file row and adds no lines;
+   - a split lists its edges on the source row and on each target row, and joins neither;
+   - a file ranked for the readability band that is not Python gets no band;
+   - the `mccabe` flag is tested in core. Only the wrapper script's test under `tests/` reached it, and a core-alone run does not load that test.
+
+### Local test run
+
+The 14 code commits were cherry-picked onto current `dev` with no conflict; `ARCHITECTURE.md` and the test manifest were regenerated here.
+
+- Self-selected run: 37,506 passed, 8 skipped, 29 xfailed. Its coverage gate was red on three untested lines (item 9); the two test files were rerun with the new tests and are at 100%.
+- Per-package check (`check-package-coverage --serial`): seven packages passed; core was red on one line (item 9, the `mccabe` flag) and was rerun alone after the test was added: passed, 100%.
+- The other test files (`tests/`, `packages/hypergumbo/tests`): 3,144 passed, 3 skipped.
+- Self-analysis with the typed Python index: no new function or method that only tests call (281 functions and 54 methods judged), and self-tree validation is within its baselines.
+- Claims coverage and the I/O allowlist pass.
+
+### Not in this PR (later tracker items)
+
+- The per-commit cache of ADR-0065 §10. The git read is 9.8 s on this repository.
+- Per-function churn, complexity over time, the `hypergumbo-tui` package and the evaluation against `fix:` commits.
+- `jank/space.py::replay` scores `split` on its own readability panel (cognitive 44, mccabe 28); a refactor is a follow-up.
+
+### Not yet known
+
+- The joins have been tested on hand-written behavior maps only, not looked at on a real survey.
+- The thresholds (lineage 25% and 50%, size floor 200, mechanical 20 files / 90% / 80%) are first settings from fixtures and one repository.
+- No real data yet: no `.git-blame-ignore-revs` file and no formatter adoption.
