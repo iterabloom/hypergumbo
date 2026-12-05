@@ -6,6 +6,7 @@ these isolate each rule so a failure names it.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, List, Optional, Sequence
 
 import pytest
@@ -14,6 +15,7 @@ from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.index import symbol_information_kind_values
 from hypergumbo_lang_scip_typescript.translate import (
     DROPPED_KINDS,
+    ByteColumns,
     _declared_name,
     declare_kinds,
     indexed_paths,
@@ -21,6 +23,7 @@ from hypergumbo_lang_scip_typescript.translate import (
     keep_last_definition_per_symbol,
     package_roots,
     translate_scip_typescript_to_hg,
+    utf16_to_byte_column,
 )
 
 PKG = "scip-typescript npm sample 1.0.0 "
@@ -292,6 +295,47 @@ class TestWhatIsDropped:
         _refer(doc, "scip-typescript npm typescript 5.9.3 lib/`lib.es5.d.ts`/Array#map().", 2)
         _, edges = translate_scip_typescript_to_hg(_index(doc).SerializeToString(), run_id="r")
         assert edges == []
+
+
+class TestTheCalleeToken:
+    """``meta["callee_token"]`` on a call: the reference's token, its column in
+    UTF-8 bytes as the syntax arm counts it."""
+
+    def _call_at(self, col: int) -> Any:
+        doc = _doc("a.ts")
+        _define(doc, PKG + "`a.ts`/g().", 0, extent=[0, 0, 3, 1], hover="function g(): void")
+        _define(doc, PKG + "`a.ts`/f().", 5, extent=[5, 0, 6, 1], hover="function f(): void")
+        _refer(doc, PKG + "`a.ts`/f().", 1, col=col)
+        return _index(doc).SerializeToString()
+
+    def test_a_call_carries_its_token(self) -> None:
+        _, edges = translate_scip_typescript_to_hg(self._call_at(20), run_id="r")
+        (call,) = edges
+        assert (call.edge_type, call.line, call.meta["callee_token"]) == ("calls", 2, [2, 20])
+
+    def test_the_column_is_read_in_bytes_from_the_file(self, tmp_path: Path) -> None:
+        """``"é😀" + f()``: 13 characters before ``f``, 14 UTF-16 code units
+        (the indexer's column), 17 bytes."""
+        line = '  x = "é😀" + f();'
+        (tmp_path / "a.ts").write_text(f"function g() {{\n{line}\n}}\n", encoding="utf-8")
+        assert line.index("f()") == 13
+        _, edges = translate_scip_typescript_to_hg(self._call_at(14), run_id="r", repo_root=tmp_path)
+        (call,) = edges
+        assert call.meta["callee_token"] == [2, len(line[:13].encode("utf-8"))] == [2, 17]
+
+    @pytest.mark.parametrize(("line", "utf16", "byte"), [
+        ("plain();", 0, 0), ("plain();", 5, 5),
+        ("é + f()", 4, 5), ("😀 f()", 3, 5), ("😀 f()", 2, 4), ("é", 9, 10),
+    ])
+    def test_utf16_to_bytes(self, line: str, utf16: int, byte: int) -> None:
+        assert utf16_to_byte_column(line, utf16) == byte
+
+    def test_a_file_that_cannot_be_read_keeps_the_indexers_column(self, tmp_path: Path) -> None:
+        columns = ByteColumns(tmp_path)
+        assert columns("missing.ts", 0, 7) == (1, 7)
+        assert ByteColumns(None)("a.ts", 3, 7) == (4, 7)
+        (tmp_path / "short.ts").write_text("é\n", encoding="utf-8")
+        assert ByteColumns(tmp_path)("short.ts", 5, 7) == (6, 7), "a line past the file's end"
 
 
 class TestPackages:

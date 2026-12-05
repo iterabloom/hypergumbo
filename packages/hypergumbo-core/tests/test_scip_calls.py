@@ -670,3 +670,38 @@ def test_the_resolver_is_required() -> None:
     edges whose src is a SCIP symbol string that names no node."""
     with pytest.raises(TypeError):
         scip_index_to_call_edges(scip_pb2.Index(), run_id="test")  # type: ignore[call-arg]
+
+
+# ---------------------------------------------------------------------------
+# ``meta["callee_token"]``: stamped only when the producer's translation
+# passes ``site_position``, the function that says what a column is in bytes.
+# ---------------------------------------------------------------------------
+
+
+def test_site_position_stamps_the_token_on_a_call() -> None:
+    asked: list[tuple[str, int, int]] = []
+
+    def position(document: str, line: int, column: int) -> tuple[int, int]:
+        asked.append((document, line, column))
+        return line + 1, column + 100
+
+    [edge] = scip_index_to_call_edges(
+        _call_site(_sym("callee")), resolve_symbol=_raw, run_id="test", site_position=position)
+    assert edge.edge_type == "calls"
+    assert asked == [("mod.py", 5, 4)]
+    assert edge.meta["callee_token"] == [6, 104]
+
+
+def test_site_position_leaves_a_reference_unstamped() -> None:
+    [edge] = scip_index_to_call_edges(
+        _call_site(_term("value")), resolve_symbol=_raw, run_id="test",
+        site_position=lambda document, line, column: (line + 1, column))
+    assert edge.edge_type == "references"
+    assert "callee_token" not in edge.meta
+
+
+def test_without_site_position_no_token_is_stamped() -> None:
+    """The control: the Rust and Python arms pass none, and their edges
+    keep exactly the meta they had."""
+    [edge] = scip_index_to_call_edges(_call_site(_sym("callee")), resolve_symbol=_raw, run_id="test")
+    assert set(edge.meta) == {"scip_src_symbol", "scip_dst_symbol", "symbol_roles"}

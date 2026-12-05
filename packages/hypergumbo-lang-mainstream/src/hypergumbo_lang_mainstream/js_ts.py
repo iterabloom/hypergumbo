@@ -367,7 +367,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, Symbol, UsageContext,
-    make_pass_id,
+    callee_name_of, make_pass_id,
 )
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.supply_chain import own_package_name
@@ -7561,6 +7561,51 @@ def _stamp_listener_event_crossing(
         write_meta_key(edge.meta, "io_target_kind", kind)
 
 
+def _callee_name_token(func_node: "tree_sitter.Node | None") -> "tree_sitter.Node | None":
+    """The token that NAMES the callee of a call whose function part is ``func_node``.
+
+    The identifier of a bare call (``helper(x)``), the property of a member
+    call (``load`` in ``store.load(k)``, the second ``foo`` in
+    ``this.foo.foo()``). A computed member (``obj['m']()``) writes no name
+    token, and neither does any other callee form: ``None``.
+    """
+    if func_node is None:
+        return None
+    if func_node.type == "identifier":
+        return func_node
+    if func_node.type == "member_expression":
+        return func_node.child_by_field_name("property")
+    return None
+
+
+def _stamp_callee_token(
+    edges: list[Edge], first_new: int, func_node: "tree_sitter.Node | None",
+    source: bytes, line_offset: int,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``f.call(this)`` reaches ``f`` through the
+    token ``call``, and that position does not name ``f``. The meta dict is
+    replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _callee_name_token(func_node)
+    if token is None:
+        return
+    text = _node_text(token, source)
+    position = [token.start_point[0] + 1 + line_offset, token.start_point[1]]
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
+
+
 def _get_enclosing_function(
     node: "tree_sitter.Node",
     source: bytes,
@@ -9168,6 +9213,7 @@ def _extract_edges(
                 edges, _edges_before_call, node, source, lang,
             )
             _stamp_listener_event_crossing(edges, _edges_before_call, node, source)
+            _stamp_callee_token(edges, _edges_before_call, func_node, source, line_offset)
 
         # new ClassName() or new namespace.ClassName()
         elif node.type == "new_expression":

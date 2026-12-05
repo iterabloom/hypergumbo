@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.26.2"
+      "const": "0.26.3"
     },
     "confidence_model": {
       "type": "string",
@@ -1755,6 +1755,12 @@
             },
             "callee_name": {
               "description": "The callee's name at FULL FIDELITY, as the producer saw it at the call site -- the lossless home ADR-0036 Ruling 1 designates. The id's name slot is deliberately LOSSY (names containing ':' fold to '.') because the id is a location-addressed key, not a fidelity surface, and Ruling 1 says in as many words that consumers needing the exact name MUST read it from elsewhere and never re-derive it from the id. Until this key existed there was no elsewhere for an unresolved external: an Objective-C selector (writeToFile:atomically:) ENDS in a colon, so the id's second-to-last token was the EMPTY STRING, the boundary node synthesised from that id had name='', and the selector existed nowhere in the output (INV-divuf / WI-nakut). Stamped on EVERY edge make_unresolved_edge builds, including the cell where WI-huzuv correctly withholds dst_ref because the module is unknown -- carrying the name in dst_ref sometimes and here otherwise would give one fact two homes."
+            },
+            "callee_token": {
+              "description": "Where the callee's NAME is written at this call site: ``[line, column]``, the line 1-indexed like ``Edge.line`` and the column 0-indexed in UTF-8 bytes from the start of the line (the unit tree-sitter reports). The token is the called name itself: ``load`` in ``store.load(k)``, the second ``foo`` in ``this.foo.foo()``, ``Track`` in ``@Track()``. ``Edge.line`` is where the call EXPRESSION starts, which for a call written over several lines (``store`` on one line, ``.load(k)`` on the next) is not the token's line. Two producers' accounts of one call agree on it exactly, which is what lets a pass ask a semantic backend about the very token the syntax arm saw, with no name and no line-only match in between. Written by the JavaScript / TypeScript analyzer on each ``calls`` edge of a call expression whose callee the token names (not on an edge reached through another name, ``const h = f; h()``, and not for a computed member ``obj['m']()``), by the shared SCIP ingest on its ``calls`` edges for a producer that asks for it (scip-typescript). PER CALL SITE: two calls of one name from one caller leave ``callee_token_values``."
+            },
+            "callee_token_values": {
+              "description": "Every distinct ``callee_token`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written by ``ir._absorb_call_site`` ONLY when the sites disagreed, in which case the singular ``callee_token`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``callee_token`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
             "candidates": {
               "description": "On an UNRESOLVED call-family edge: the node ids of the in-repository declarations a lookup refused to choose among (INV-jutog; ADR-0064 ruling 3), sorted, at most eight (``candidates.CANDIDATES_CAP``). Absent when no lookup refused a choice at the site. ``dead-code-maybe`` reaches every candidate of a list whose candidates are all one qualified name (a tie among one callable's overloads, ADR-0064 ruling 4; ``cli.tied_overload_hops``); a list of different qualified names is no reach. PER CALL SITE."

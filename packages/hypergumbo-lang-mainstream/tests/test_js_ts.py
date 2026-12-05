@@ -2303,7 +2303,9 @@ function main(logger) {
         call_edges = [e for e in result.edges if e.edge_type == "calls"]
         (stub,) = [e for e in call_edges if "writeMessage" in e.dst]
         assert not stub.is_resolved
-        assert stub.meta == {"callee_name": "writeMessage", "call_construct": "method"}
+        # ``callee_token``: ``writeMessage`` on line 9, after ``    logger.``.
+        assert stub.meta == {"callee_name": "writeMessage", "call_construct": "method",
+                             "callee_token": [9, 11]}
 
     def test_inferred_method_no_fanout(self, tmp_path: Path) -> None:
         """Bare name fallback emits at most one edge, not N edges for N candidates.
@@ -11130,7 +11132,7 @@ class TestJsTsBareMethodMagnetGate:
         assert len(deferred) == 1, [
             e.dst for e in result.edges if "boot" in e.src
         ]
-        assert deferred[0].meta == {"callee_name": "persist"}
+        assert deferred[0].meta == {"callee_name": "persist", "callee_token": [3, 4]}
 
     def test_bare_function_call_same_class_method_still_resolves(
         self, tmp_path: Path
@@ -11196,7 +11198,8 @@ class TestJsTsBareMethodMagnetGate:
             e.dst for e in result.edges if "process" in e.src
         ]
         # The receiver is an untyped parameter: nothing names its type.
-        assert deferred[0].meta == {"callee_name": "compute", "call_construct": "method"}
+        assert deferred[0].meta == {"callee_name": "compute", "call_construct": "method",
+                                    "callee_token": [9, 6]}
 
     def test_bare_call_tie_among_methods_is_deferred(self, tmp_path: Path) -> None:
         """A bare ``compute()`` that two OTHER classes' methods could answer is
@@ -11215,7 +11218,7 @@ class TestJsTsBareMethodMagnetGate:
         assert not [e for e in calls if e.is_resolved], calls
         deferred = [e for e in calls if e.dst.endswith(":compute:unresolved")]
         assert len(deferred) == 1, [e.dst for e in calls]
-        assert deferred[0].meta == {"callee_name": "compute"}
+        assert deferred[0].meta == {"callee_name": "compute", "callee_token": [3, 4]}
 
     def test_untyped_receiver_single_class_method_still_resolves(
         self, tmp_path: Path

@@ -59,11 +59,22 @@ scip-typescript 0.4.0 does that the other SCIP producers do not.
 
 Only edges between two in-repository records are kept: a reference to a
 library or dependency declaration names no node here.
+
+WHERE A CALL'S NAME IS. Each ``calls`` edge carries ``meta["callee_token"]``,
+the position of the referencing token, in the unit the syntax arm uses
+(UTF-8 bytes from the start of the line), so the two arms' accounts of one
+call name one token. The indexer counts columns in UTF-16 code units (the
+TypeScript compiler's unit; ``Document.position_encoding`` is left unset),
+which differs from bytes on a line with a character outside ASCII before
+the token: :class:`ByteColumns` reads the line from the file and converts.
+Without the repository root, or for a file it cannot read, the column is
+the indexer's as it stands.
 """
 from __future__ import annotations
 
 import dataclasses
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from hypergumbo_core.analyze.base import make_symbol_id
@@ -284,9 +295,56 @@ def _placed(symbol: Symbol) -> Symbol:
     ))
 
 
+def utf16_to_byte_column(line: str, column: int) -> int:
+    """The UTF-8 byte offset in ``line`` of the UTF-16 code unit offset ``column``.
+
+    A character outside the Basic Multilingual Plane is two code units and
+    four bytes. An offset past the line's end is counted past it as ASCII.
+    """
+    if line.isascii():
+        return column
+    units = 0
+    for index, char in enumerate(line):
+        if units >= column:
+            return len(line[:index].encode("utf-8"))
+        units += 2 if ord(char) > 0xFFFF else 1
+    return len(line.encode("utf-8")) + (column - units)
+
+
+class ByteColumns:
+    """``(document, line, UTF-16 column) -> (1-indexed line, UTF-8 byte column)``.
+
+    Reads each Document's file under ``repo_root`` once, on the first position
+    asked of it; lines are split at ``\\n`` as the syntax arm counts them.
+    """
+
+    def __init__(self, repo_root: Optional[Path]) -> None:
+        self._root = repo_root
+        self._lines: Dict[str, Optional[List[str]]] = {}
+
+    def _read(self, document: str) -> Optional[List[str]]:
+        if document not in self._lines:
+            lines: Optional[List[str]] = None
+            if self._root is not None:
+                try:
+                    lines = (self._root / document).read_text(
+                        encoding="utf-8", errors="replace").split("\n")
+                except OSError:
+                    lines = None
+            self._lines[document] = lines
+        return self._lines[document]
+
+    def __call__(self, document: str, line: int, column: int) -> Tuple[int, int]:
+        lines = self._read(document)
+        if lines is not None and 0 <= line < len(lines):
+            column = utf16_to_byte_column(lines[line], column)
+        return line + 1, column
+
+
 def translate_scip_typescript_to_hg(
     scip_bytes: bytes, *, run_id: str,
     log: Optional[Callable[[str], None]] = None,
+    repo_root: Optional[Path] = None,
 ) -> Tuple[List[Symbol], List[Edge]]:
     """Parse ``scip_bytes`` and return ``(symbols, edges)``.
 
@@ -296,7 +354,9 @@ def translate_scip_typescript_to_hg(
     records resolves in the referencing Document or not at all).
 
     ``run_id`` is the analyzer's own run: every Symbol and Edge names it, so
-    the artifact's provenance resolves to a serialized run.
+    the artifact's provenance resolves to a serialized run. ``repo_root`` is
+    where the indexed files are read to give a token's column in bytes
+    (module docstring).
     """
     index = _generated.Index()
     index.ParseFromString(scip_bytes)
@@ -319,7 +379,10 @@ def translate_scip_typescript_to_hg(
     internal_of = MonikerResolver(symbols, same_unit=same_package)
     edges: List[Edge] = []
     edges.extend(scip_index_to_edges(index, run_id=run_id, resolve_symbol=internal_of))
-    edges.extend(scip_index_to_call_edges(index, run_id=run_id, resolve_symbol=internal_of))
+    edges.extend(scip_index_to_call_edges(
+        index, run_id=run_id, resolve_symbol=internal_of,
+        site_position=ByteColumns(repo_root),
+    ))
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)
