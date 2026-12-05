@@ -51,10 +51,12 @@ a ``contains`` edge from the type, qualifies:
   a constructed class is not listed as dead (a false all-clear).
 
 Which kinds a construction lands on is per language
-(``_CONSTRUCTED_TYPES_BY_LANGUAGE``): C++ constructs a ``class`` or a
-``struct`` (its analyzer emits no symbol for a ``union``), Rust a ``struct`` or
-an ``enum``, every other language a ``class``. A C++ constructor is the member
-named after its class (``is_initializer``). When the argument count admits one
+(``_CONSTRUCTED_TYPES_BY_LANGUAGE``): a ``class`` or a ``struct`` in C++, a
+``struct`` or an ``enum`` in Rust, a ``class`` in every other language. The C++
+analyzer also emits ``union`` symbols, and a ``union`` is not in the table, so
+a construction landing on one reaches neither its constructors nor its
+members. A C++ constructor is the member named after its class
+(``is_initializer``). When the argument count admits one
 constructor the inherited-calls linker also draws an ``instantiates`` edge
 straight to it at the same caller and line, and that construction reaches it
 alone (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every
@@ -91,10 +93,11 @@ def _node(node: Any, key: str) -> Any:
 
 
 #: The type kinds a construction can land on, by the constructed type's
-#: language. C++ constructs a ``struct`` exactly as it does a ``class`` (a
-#: ``union`` has no symbol to land on). Rust constructs a ``struct`` with a
-#: struct expression and an ``enum`` with a variant; it has no ``class``, and a
-#: ``trait`` is never constructed. Every other language keeps ``class`` alone.
+#: language. C++ constructs a ``struct`` exactly as it does a ``class``; a
+#: ``union`` (a symbol the C++ analyzer emits) is not listed. Rust constructs
+#: a ``struct`` with a struct expression and an ``enum`` with a variant; it
+#: has no ``class``, and a ``trait`` is never constructed. Every other
+#: language keeps ``class`` alone.
 _CONSTRUCTED_KINDS: frozenset[str] = frozenset({"class"})
 _CONSTRUCTED_TYPES_BY_LANGUAGE: dict[str, frozenset[str]] = {
     "cpp": frozenset({"class", "struct"}),
