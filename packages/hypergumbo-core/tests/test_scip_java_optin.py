@@ -383,6 +383,27 @@ class TestTheProbes:
 
 
 class TestTheInstallSteps:
+    @pytest.mark.parametrize("proxy", ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"])
+    def test_behind_a_proxy_the_steps_name_the_truststore_the_user_makes(self, proxy: str) -> None:
+        """Owner ruling: the truststore stays manual; the steps say how."""
+        text = scip_java_install_steps(
+            which=_which("java", "coursier"), environ={**LOCAL_BIN_ON_PATH, proxy: "http://p:1"},
+            home=HOME, platform="linux")
+        commands = [line.strip() for line in text.splitlines() if line.startswith("  ")]
+        assert commands[-3:] == [
+            'cp "$JAVA_HOME/lib/security/cacerts" "$HOME/.local/share/hypergumbo-cacerts"',
+            "keytool -importcert -noprompt -alias proxy-ca -file PROXY-CA.pem "
+            '-keystore "$HOME/.local/share/hypergumbo-cacerts" -storepass changeit',
+            'export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$HOME/.local/share/'
+            'hypergumbo-cacerts -Djavax.net.ssl.trustStorePassword=changeit"',
+        ]
+        assert "re-signs HTTPS" in text
+
+    def test_without_a_proxy_there_is_no_truststore_step(self) -> None:
+        text = scip_java_install_steps(
+            which=_which("java", "coursier"), environ=LOCAL_BIN_ON_PATH, home=HOME, platform="linux")
+        assert "keytool" not in text and "trustStore" not in text
+
     def test_with_java_and_coursier_present_the_steps_are_the_bootstrap_and_the_check(self) -> None:
         text = scip_java_install_steps(
             which=_which("java", "coursier"), environ=LOCAL_BIN_ON_PATH, home=HOME,
