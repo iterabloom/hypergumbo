@@ -28,3 +28,10 @@
   set: {}  # 21fe
   add:  # 21fe
     isbefore: [WI-nabid-rimob-kotul-golum-vuluv-tofal-hotab-zasif, WI-tobub-tojag-supoh-sapud-junin-pozon-vagor-tujid, WI-miput-halan-mobuk-bonah-pihip-nozah-diluz-fumib]  # 21fe
+- op: discuss  # f165
+  at: '2026-12-05T11:58:19Z'  # f165
+  by: agent  # f165
+  actor: jgstern_agent  # f165
+  clock: 3  # f165
+  nonce: f165  # f165
+  message: "PROGRESS, NOT CLOSED. Merged in PR #2571 (jank/history.py, jank/space.py): one `git log --first-parent -M --raw --numstat -z` pass; every file record split into new code, churn and whole-file deletion; sizes rebuilt by replay.\nSecond half of the close condition, re-run on dev after the merge: sizes at HEAD equal the line count of every tracked text file. 7,365 tracked, 5 binary, 7,360 text files checked, 0 without a size, 0 mismatches.\nNOT DONE: the per-commit cache (ADR-0065 section 10) and so the property \"a re-run from the cache gives identical records\". The git read takes about 10 s here without it.\nLEFT TO CLOSE: the cache, covered by cache-status and cache-clear, with that property test."  # f165
