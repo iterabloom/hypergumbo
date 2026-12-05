@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **421** Python modules: 148 in the language packages, of which 120 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 156 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **73787** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17131, of which 9811 are functions, methods or classes
-- **298723** edges, test code included, by type:
-  - calls: 166994
-  - contains: 68732
-  - imports: 26787
-  - references: 16463
-  - instantiates: 14638
-  - module_attr_ref: 2992
-  - other: 2117
+- **429** Python modules: 148 in the language packages, of which 120 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 164 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **74185** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17362, of which 9923 are functions, methods or classes
+- **300339** edges, test code included, by type:
+  - calls: 167859
+  - contains: 69090
+  - imports: 26935
+  - references: 16630
+  - instantiates: 14692
+  - module_attr_ref: 3009
+  - other: 2124
 
 ## Package Architecture
 
@@ -684,6 +684,12 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.io_boundary_types`**: Canonical registry of I/O-boundary values — the io-boundary axis (A...
 - **`hypergumbo_core.io_primitive_kinds`**: Canonical registry of I/O-primitive kinds — the io-primitive-kind a...
 - **`hypergumbo_core.ir`**: Internal Representation (IR) for code analysis.
+- **`hypergumbo_core.jank.history`**: Read a repository's history along the first parent, one record per ...
+- **`hypergumbo_core.jank.joins`**: Join a survey's columns to the ``jank`` file rows, beside churn and...
+- **`hypergumbo_core.jank.mechanical`**: Flag mechanical commits and exclude generated or vendored paths (AD...
+- **`hypergumbo_core.jank.periods`**: Cut a history's time into periods: quarters, months or releases (AD...
+- **`hypergumbo_core.jank.report`**: Build the ``jank`` report: cells per package row and period, file t...
+- **`hypergumbo_core.jank.space`**: Replay the history to know every file's size and package at every c...
 - **`hypergumbo_core.js_package_entry`**: The file a bare npm specifier names inside an in-tree package: Node...
 - **`hypergumbo_core.kept_work`**: Work a function keeps for later calls, shown to the test recorder.
 - **`hypergumbo_core.kept_work_guard`**: The guard over work kept by hand: every function of the repository ...
@@ -719,6 +725,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.python_stdlib_versions`**: Top-level modules that are stdlib on some supported Python but not ...
 - **`hypergumbo_core.qualified_name_axis`**: Per-language separator policy for ``Symbol.qualified_name`` (ADR-00...
 - **`hypergumbo_core.ranking`**: Symbol and file ranking utilities for hypergumbo output.
+- **`hypergumbo_core.reach_by_tests`**: Which tests reach which functions, by the static call graph.
+- **`hypergumbo_core.readability`**: The reader-load panel: score Python functions one at a time.
 - **`hypergumbo_core.readme_prose`**: Which README text can be a project's description, stated once.
 - **`hypergumbo_core.receiver_blind_magnets`**: INV-fahub receiver-blind method-magnet detector (language-agnostic).
 - **`hypergumbo_core.receiver_origin`**: Where a receiver nobody could type came from: ``meta["receiver_orig...
@@ -1059,8 +1067,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 0224105aa89b
-  commit_count: 10773
+  commit: 9e5d4880a970
+  commit_count: 10795
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
