@@ -38,9 +38,15 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   (``Unit``, ``Shape::Empty``) is no construction this pass reads
 - ``implements`` edges for ``impl Trait for Struct``
 - ``meta["runs_with_type"]`` on each method of an ``impl Trait for Type``
-  whose trait the run does not declare (the lookup that decides the
-  ``implements`` edge, over every file's declarations): ``destructor`` for
-  ``Drop``, ``operator`` for a ``core::ops`` / ``core::cmp`` trait,
+  whose trait is shown to be declared outside the tree: the run declares no
+  trait of the name (the lookup that decides the ``implements`` edge, over
+  every file's declarations; an empty index vouches for nothing), AND the
+  header names a standard-library trait not through a ``crate`` / ``self`` /
+  ``super`` path, or its path or its name's ``use`` binding starts at a crate
+  that is not the tree's (``_rust_trait_is_outside``). A bare name no ``use``
+  binds that is no std trait (a glob's, a prelude's) is not marked, nor is
+  an impl of a trait a ``macro_rules!`` of the tree declares under a path
+  the tree roots. Values: ``destructor`` for ``Drop``, ``operator`` for a ``core::ops`` / ``core::cmp`` trait,
   ``conversion`` for ``From`` / ``Into`` / ``TryFrom`` / ``TryInto`` /
   ``AsRef`` / ``AsMut``, ``trait_impl`` for any other (``Debug``,
   ``Iterator``, ``tower::Service``). The language or code outside the tree
@@ -50,10 +56,7 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   builds a value rather than running on one, so it stays a dead-code
   candidate unless something calls it. Read from the impl header, never the
   method's name: an inherent ``fn eq`` is not marked, and an impl of a trait
-  of the tree is reached
-  through that trait (``dispatches_to``). A trait declared only inside a
-  macro expansion is no declaration the run sees, so an impl of one is
-  marked too
+  of the tree is reached through that trait (``dispatches_to``)
 - ``module_attr_ref`` edges for bare path-attribute reads
 - Import relationships (use statements). A ``use`` path that starts inside
   the tree (``crate``, ``self``, ``super``, or an in-tree package's name)
@@ -4920,6 +4923,19 @@ def _extract_edges_from_file(
             _owner_paths.setdefault(record[0], set()).add(record[1])
         return record is not None
 
+    _modules_declared: list[frozenset[str]] = []
+
+    def _own_modules() -> frozenset[str]:
+        """The modules this file declares (``mod m;``, ``mod m { .. }``), read
+        once, on first need."""
+        if not _modules_declared:
+            _modules_declared.append(frozenset(
+                node_text(name, source)
+                for item in iter_tree(tree.root_node) if item.type == "mod_item"
+                for name in (item.child_by_field_name("name"),) if name is not None
+            ))
+        return _modules_declared[0]
+
     for node in iter_tree(tree.root_node):
         # Detect trait implementations: impl Trait for Struct → implements edge
         if node.type == "impl_item":
@@ -4969,11 +4985,21 @@ def _extract_edges_from_file(
                     if not trait_sym and "::" in trait_name:
                         short_trait = trait_name.rsplit("::", 1)[-1]
                         trait_sym = _lookup_trait(short_trait)
-                    if trait_sym is None and span_index is not None:
+                    if (
+                        trait_sym is None and span_index is not None
+                        # An empty kind index (a caller that registered no
+                        # symbol) cannot say the run declares no such trait.
+                        and _trait_kind_index
+                        and _rust_trait_is_outside(
+                            trait_name, _aliases_at(use_aliases, node), crates,
+                            _own_modules,
+                        )
+                    ):
                         # No trait of this name in the run (every declaration
-                        # of every file is in the kind index by now): the
-                        # language, or code outside the tree, runs this
-                        # block's methods on values of the type.
+                        # of every file is in the kind index by now), and the
+                        # header names the standard library's or another
+                        # crate's: the language, or code outside the tree,
+                        # runs this block's methods on values of the type.
                         body = node.child_by_field_name("body")
                         for member in body.named_children if body is not None else ():
                             method_sym = (
@@ -5797,6 +5823,78 @@ _RUST_CONVERSION_TRAITS: frozenset[str] = frozenset({
 })
 
 
+#: The traits of the standard library (``core``, ``alloc``, ``std``) by short
+#: name: the operator and conversion families, the std names of
+#: ``_RUST_STD_TRAIT_NAMES`` (which also lists serde's, not std), and the std
+#: traits neither lists. A language fact: an ``impl`` header naming one of
+#: these, in a run that declares no trait of the name, implements the
+#: library's trait (``_rust_trait_is_outside``).
+_RUST_STD_LIBRARY_TRAITS: frozenset[str] = (
+    (_RUST_STD_TRAIT_NAMES - {"Serialize", "Deserialize", "Serializer", "Deserializer"})
+    | _RUST_OPERATOR_TRAITS
+    | _RUST_CONVERSION_TRAITS
+    | frozenset({
+        # core::fmt
+        "Write", "Pointer", "Binary", "Octal", "LowerHex", "UpperHex",
+        "LowerExp", "UpperExp",
+        # core::str, core::iter
+        "FromStr", "Extend", "Sum", "Product", "FusedIterator",
+        # core::hash, core::any, core::ops
+        "Hasher", "BuildHasher", "Any", "RangeBounds",
+        # core::future, alloc::task, std::process, std::panic, std::net
+        "IntoFuture", "Wake", "Termination", "UnwindSafe", "RefUnwindSafe",
+        "ToSocketAddrs",
+    })
+)
+
+
+def _rust_trait_is_outside(
+    trait_text: str,
+    use_aliases: dict[str, str],
+    crates: "_InTreeCrates | None",
+    own_modules: "Callable[[], frozenset[str]]",
+) -> bool:
+    """Positive evidence that the trait an ``impl`` header names is declared
+    outside the tree. The caller has already found no trait of the name among
+    the run's declarations; that absence alone proves nothing (a file the
+    run did not parse, a trait a ``macro_rules!`` declares), so one of two
+    facts is required:
+
+    - the short name is a standard-library trait
+      (``_RUST_STD_LIBRARY_TRAITS``) and a qualified path is not rooted in
+      the tree (``crate::`` / ``self::`` / ``super::``); or
+    - the path's first segment, or the ``use`` path its bare name is bound
+      by in this file, starts at a crate that is not one of the tree's
+      (``_InTreeCrates.by_name``), nor ``crate`` / ``self`` / ``super``, nor
+      a module this file declares (``own_modules``):
+      ``impl hyper::body::Body``, ``use tower::Service; impl Service``.
+
+    A bare name no ``use`` binds and that is no std trait (one a glob or a
+    prelude brings in) is not evidence, and neither is anything when the run
+    has no crate layout to read.
+    """
+    path = trait_text.split("<", 1)[0].strip()
+    rooted_in_tree = ("crate", "self", "super", "Self")
+
+    def foreign(text: str) -> bool:
+        head = text.lstrip(":").split("::", 1)[0]
+        return (
+            crates is not None
+            and head not in rooted_in_tree
+            and head not in crates.by_name
+            and head not in own_modules()
+        )
+
+    if "::" not in path:
+        if path in _RUST_STD_LIBRARY_TRAITS:
+            return True
+        imported = use_aliases.get(path)
+        return imported is not None and "::" in imported and foreign(imported)
+    if path.lstrip(":").split("::", 1)[0] in rooted_in_tree:
+        return False
+    return path.rsplit("::", 1)[-1] in _RUST_STD_LIBRARY_TRAITS or foreign(path)
+
+
 def _rust_takes_self(function: "tree_sitter.Node") -> bool:
     """Whether ``function`` takes its receiver: a ``self`` parameter in any
     form (``self``, ``&self``, ``&mut self``, ``mut self``, ``&'a self``, which
@@ -5821,8 +5919,9 @@ def _rust_takes_self(function: "tree_sitter.Node") -> bool:
 def _rust_mark_runs_with_type(method: Symbol, trait: str) -> None:
     """Record on ``method`` that the language runs it on values of its type.
 
-    ``method`` is declared in ``impl <trait> for <Type>`` and the run declares
-    no trait of that name (the caller's lookup), so code outside the tree
+    ``method`` takes ``self`` and is declared in ``impl <trait> for <Type>``,
+    a trait the caller showed is declared outside the tree
+    (``_rust_trait_is_outside``), so the language or code outside the tree
     calls it: the destructor (``Drop``), an operator, a conversion, or any
     other trait's method (``Debug::fmt``, ``Iterator::next``,
     ``tower::Service::call``). The value is chosen by the trait the header
