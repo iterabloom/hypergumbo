@@ -306,3 +306,24 @@ HERITAGE_PROJECT_REFERENCES = [
     ("Tiny", "IBase", 40),
 ]
 
+
+# ---------------------------------------------------------------------------
+# FOURTH RECORDING: ``corpus_project/`` (2026-12-05), the same producer and
+# procedure, ``metadata.project_root`` rewritten to ``file:///corpus_project``.
+# ``src/main.ts`` is a copy of the schema-coverage corpus's
+# ``typescript/main.ts`` (``tests/fixtures/schema-coverage-corpus``): an
+# interface with a method, a class implementing both (line 23), and the
+# corpus's other TypeScript constructs. It lets a survey run with the backend
+# ON in CI, where scip-typescript is not installed, and be checked for edge-type
+# coherence (ADR-0023 section 3).
+# ---------------------------------------------------------------------------
+
+
+def corpus_project_root() -> Path:
+    """The fourth committed project (``corpus_project/``)."""
+    return _HERE / "corpus_project"
+
+
+def corpus_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``corpus_project/``."""
+    return (_HERE / "corpus_project" / "index.scip").read_bytes()

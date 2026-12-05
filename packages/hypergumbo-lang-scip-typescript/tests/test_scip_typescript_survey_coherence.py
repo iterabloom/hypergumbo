@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""ADR-0023 section 3 with the scip-typescript backend ON, in CI, with no binary.
+
+CI does not install scip-typescript, so the backend-on coherence of a survey
+is checked on a RECORDING (ADR-0057 section 12): ``corpus_project`` is the
+schema-coverage corpus's ``typescript/main.ts`` (a class implementing an
+interface and its method) indexed by the real scip-typescript 0.4.0. The
+survey is the real one, in process, with the backend switched on by its
+environment variable; the two things that would need the binary are stood
+in for at their module seams: the availability probe answers yes, and
+``index_projects`` returns the recorded bytes. Everything after the index
+(translation, merge pass, linkers, finalize) is the production path.
+"""
+# covers: packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/analyzer.py
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any, List
+
+import pytest
+
+import hypergumbo_core.scip_typescript_install as install
+import hypergumbo_lang_scip_typescript.analyzer as analyzer
+from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_core.runtime_coherence import (
+    filter_by_allowlist,
+    find_offenders,
+    load_allowlist,
+)
+
+from recorded_scip_typescript_0_4_0 import corpus_project_index_bytes, corpus_project_root
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ALLOWLIST = REPO_ROOT / "docs" / "edge-type-runtime-allowlist.yaml"
+
+
+def _survey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str) -> dict[str, Any]:
+    root = tmp_path / "project"
+    shutil.copytree(corpus_project_root(), root, ignore=shutil.ignore_patterns("index.scip"))
+    asked: List[Path] = []
+
+    def recorded_index(repo_root: Path, projects: Any, **_kwargs: Any) -> bytes:
+        asked.append(repo_root)
+        return corpus_project_index_bytes()
+
+    monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", backend)
+    monkeypatch.setattr(install, "is_scip_typescript_available", lambda: True)
+    monkeypatch.setattr(analyzer, "index_projects", recorded_index)
+    out = tmp_path / f"{backend}.json"
+    run_behavior_map(
+        repo_root=root, out_path=out, include_sketch_precomputed=False, progress=False,
+    )
+    behavior_map: dict[str, Any] = json.loads(out.read_text())
+    behavior_map["_asked"] = asked
+    return behavior_map
+
+
+def _unadmitted(behavior_map: dict[str, Any]) -> list[Any]:
+    remaining, _admitted = filter_by_allowlist(
+        find_offenders(behavior_map), load_allowlist(ALLOWLIST),
+    )
+    return remaining
+
+
+def test_the_backend_on_survey_has_no_unadmitted_offender(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    behavior_map = _survey(tmp_path, monkeypatch, "1")
+    # Reach: the backend ran on the recording, and its edges are in the map.
+    assert behavior_map["_asked"]
+    by_id = {n["id"]: n for n in behavior_map["nodes"]}
+    shapes = {
+        (by_id[e["src"]]["name"], e["type"], by_id[e["dst"]]["name"], e.get("line"))
+        for e in behavior_map["edges"] if e["src"] in by_id and e["dst"] in by_id
+    }
+    assert ("MyService.run", "overrides", "IService.run", 0) in shapes
+    assert ("MyService", "implements", "IService", 23) in shapes
+    assert not [s for s in shapes if s[0] == "MyService" and s[2] == "IService"
+                and s[1] != "implements"]
+    assert _unadmitted(behavior_map) == []
+
+
+def test_the_control_the_backend_off_survey_runs_no_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Control: the same seams with the backend off index nothing and emit no
+    ``overrides``; the partition check is clean there too."""
+    behavior_map = _survey(tmp_path, monkeypatch, "0")
+    assert behavior_map["_asked"] == []
+    assert not [e for e in behavior_map["edges"] if e["type"] == "overrides"]
+    assert _unadmitted(behavior_map) == []
