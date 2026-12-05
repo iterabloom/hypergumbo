@@ -367,6 +367,15 @@ def test_flags_and_bands_follow_the_thresholds(mod, sample) -> None:
     assert report.summary["flag_counts"] == {"dataflow": 2}
 
 
+def test_a_mccabe_over_its_threshold_is_flagged_and_one_at_it_is_not(mod, sample) -> None:
+    report = mod.score_file(sample, mod.Thresholds(mccabe=1), dataflow=False)
+    over = [s for s in report.functions if s.mccabe > 1]
+    at = [s for s in report.functions if s.mccabe == 1]
+    assert over and at  # the sample holds both sides of the threshold
+    assert all(f"mccabe {s.mccabe}>1" in s.flags for s in over)
+    assert all(not any(f.startswith("mccabe") for f in s.flags) for s in at)
+
+
 def test_cli_text_sorts_by_cognitive_and_strict_gates(mod, sample, capsys) -> None:
     assert mod.main([str(sample)]) == 0
     out = capsys.readouterr().out.splitlines()
