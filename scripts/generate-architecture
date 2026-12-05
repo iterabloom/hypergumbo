@@ -1011,10 +1011,11 @@ def generate_architecture_md() -> str:
         "",
         "## Package Architecture",
         "",
-        "The codebase is a Python monorepo with eight packages. Every language",
-        "package depends on `hypergumbo-core`; the two SCIP backends also depend",
+        "The codebase is a Python monorepo with ten packages. Every language",
+        "package depends on `hypergumbo-core`; the four SCIP backends also depend",
         "on `hypergumbo-lang-mainstream` (rust-analyzer imports its `rust_scip`",
-        "module). `hypergumbo-tracker` depends on no other hypergumbo package.",
+        "module, scip-java its JVM merge key). `hypergumbo-tracker` depends on no",
+        "other hypergumbo package.",
         "",
         "```",
         "hypergumbo (meta-package: `pip install hypergumbo`)",
@@ -1055,7 +1056,7 @@ def generate_architecture_md() -> str:
         "| **hypergumbo-lang-scip-python** | SCIP-backed Python analyzer "
         "(pyright via scip-python, beside the ast Python analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-python` or `[backends] scip_python = true`) |",
         "| **hypergumbo-lang-scip-typescript** | SCIP-backed TypeScript and JavaScript analyzer "
-        "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; activates with `--backend scip-typescript` or `[backends] scip_typescript = true`) |",
+        "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; on by default when its binary is installed, off with `HYPERGUMBO_SCIP_TYPESCRIPT=0`, `[backends] scip_typescript = false` or `--backend tree-sitter`) |",
         "| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer "
         "(javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |",
         "| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 "
@@ -1157,7 +1158,7 @@ def generate_architecture_md() -> str:
         "",
         "Some do not: the Python analyzer uses the standard-library `ast`; a few",
         "(handlebars, just, qml, blade, gnuplot, mermaid, …) use regular expressions;",
-        "and the two SCIP backends translate an index that an external indexer wrote.",
+        "and the four SCIP backends translate an index that an external indexer wrote.",
         "",
         "Tree-sitter grammars come from three sources:",
         "- **Per-language PyPI packages**: `tree-sitter-<lang>` dependencies",
