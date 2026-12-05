@@ -22,7 +22,9 @@ from hypergumbo_core.pass_cache import (
     passed_whole,
     refusal,
     skippable,
+    to_import,
     to_json,
+    users_by_context,
 )
 from hypergumbo_core.run_state import TreeState
 
@@ -363,6 +365,94 @@ if X:
         assert import_time_lines("") == frozenset()
 
 
+#: The shared contexts of ``_ROWS``-like data and the test files recorded
+#: using each. ``|shared|cache|...::g`` is used by test_a alone, the fixture
+#: by test_a and test_b.
+_FIXTURE, _CACHE = "|shared|fixture|t::big", "|shared|cache|src/hub.py::g"
+_SHARED_ROWS = [*_ROWS, ("src/hub.py", _CACHE, [40, 41]), ("src/leaf.py", _CACHE, [8])]
+_USERS = {_FIXTURE: {"t/test_a.py", "t/test_b.py"}, _CACHE: {"t/test_a.py"}}
+
+
+class TestUsersByContext:
+    def test_each_context_names_the_test_files_whose_tests_used_it(self) -> None:
+        used = {"t/test_a.py::test_one": [_FIXTURE, _CACHE],
+                "t/test_a.py::TestK::test_two[x::y]": [_CACHE],
+                "t/test_b.py::test_p": [_FIXTURE], "t/test_c.py::test_n": []}
+        assert users_by_context(used) == _USERS
+
+
+class TestSharedWork:
+    """Lines run inside a shared fixture or a cached function belong to every
+    test recorded using it. They are lent only when every one of those tests
+    is in a skipped file: a context is one per fixture or function, not per
+    argument, so a user that runs again may have filled lines no skipped
+    file would."""
+
+    def test_a_record_keeps_shared_lines_by_context_with_their_users(self) -> None:
+        kept = keep(_SHARED_ROWS, _GATED, _USERS)
+        assert kept.shared == {"src/hub.py": {_FIXTURE: {30, 31}, _CACHE: {40, 41}},
+                               "src/leaf.py": {_CACHE: {8}}}
+        assert kept.users == _USERS
+        assert all(40 not in lines for lines in kept.by_test["src/hub.py"].values())
+
+    def test_a_context_nobody_is_recorded_using_is_not_kept(self) -> None:
+        kept = keep(_SHARED_ROWS, _GATED, {_CACHE: {"t/test_a.py"}})
+        assert kept.shared == {"src/hub.py": {_CACHE: {40, 41}}, "src/leaf.py": {_CACHE: {8}}}
+        assert keep(_SHARED_ROWS, _GATED).shared == {}, "no record of users: nothing kept"
+
+    def test_lent_when_every_user_is_skipped(self) -> None:
+        kept = keep(_SHARED_ROWS, _GATED, _USERS)
+        assert carried(kept, {"t/test_a.py", "t/test_b.py"}, _TOP) == {
+            "src/hub.py": {1, 2, 3, 10, 11, 12, 20, 30, 31, 40, 41},
+            "src/leaf.py": {1, 5, 8}}
+
+    def test_not_lent_when_a_user_runs_again(self) -> None:
+        """test_b runs: the fixture's lines are its run's to show; the cache,
+        used by test_a alone, is still lent."""
+        kept = keep(_SHARED_ROWS, _GATED, _USERS)
+        assert carried(kept, {"t/test_a.py"}, _TOP) == {
+            "src/hub.py": {1, 2, 3, 10, 11, 12, 40, 41}, "src/leaf.py": {8}}
+
+    def test_a_module_only_shared_work_ran_is_lent_its_lines_alone(self) -> None:
+        """No skipped file ran a line of leaf.py in its own tests: its shared
+        lines come, its import lines do not."""
+        kept = keep(_SHARED_ROWS, _GATED, _USERS)
+        assert carried(kept, {"t/test_a.py"}, _TOP)["src/leaf.py"] == {8}
+
+    def test_the_next_record_keeps_old_shared_work_only_if_it_was_lendable(self) -> None:
+        old = keep(_SHARED_ROWS, _GATED, _USERS)
+        fresh = keep([("src/hub.py", "t/test_b.py::test_p|run", [20]),
+                      ("src/hub.py", _FIXTURE, [30])], _GATED, {_FIXTURE: {"t/test_b.py"}})
+        both = merged(fresh, old, skipped={"t/test_a.py"})
+        assert both.shared == {"src/hub.py": {_FIXTURE: {30}, _CACHE: {40, 41}},
+                               "src/leaf.py": {_CACHE: {8}}}, (
+            "the fixture's old line 31 was filled with test_b as a user, and test_b ran again")
+        assert both.users == {_FIXTURE: {"t/test_b.py"}, _CACHE: {"t/test_a.py"}}
+
+    def test_a_round_trip_keeps_shared_work(self) -> None:
+        kept = keep(_SHARED_ROWS, _GATED, _USERS)
+        assert from_json(to_json(kept)) == kept
+        assert to_json(kept)["users"] == {_CACHE: ["t/test_a.py"],
+                                          _FIXTURE: ["t/test_a.py", "t/test_b.py"]}
+
+
+class TestToImport:
+    """A line run under no test that the module's text does not show to run
+    at import (a decorator's body, a cached function called at top level) is
+    lent only if importing the module now runs it. The modules to import are
+    those a skipped file ran a line of, and only when one of them holds such
+    a line."""
+
+    def test_every_module_a_skipped_file_ran_when_one_has_more_than_its_text_shows(self) -> None:
+        rows = [*_ROWS, ("src/leaf.py", "", [1, 3])]
+        kept = keep(rows, _GATED)
+        assert to_import(kept, {"t/test_b.py"}, _TOP) == ["src/hub.py", "src/leaf.py"]
+        assert to_import(kept, {"t/test_a.py"}, _TOP) == [], "nothing skipped ran leaf.py"
+
+    def test_nothing_when_the_text_shows_every_such_line(self) -> None:
+        assert to_import(keep(_ROWS, _GATED), {"t/test_a.py", "t/test_b.py"}, _TOP) == []
+
+
 class TestGateRefusal:
     def test_a_record_kept_for_every_file_the_gate_reads_is_used(self) -> None:
         kept = keep(_ROWS, _GATED)
@@ -419,7 +509,7 @@ class TestJson:
         assert to_json(kept) == {
             "by_test": {"s.py": {"t.py": [[1, 3], [7, 7], [9, 10]]}},
             "at_import": {"s.py": [[4, 4]]},
-            "gated": [], "measured": [],
+            "gated": [], "measured": [], "shared": {}, "users": {},
         }
         full = to_json(keep(_ROWS, _GATED))
         assert full["gated"] == ["src/hub.py", "src/leaf.py"] == full["measured"]

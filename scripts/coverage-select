@@ -73,13 +73,14 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                       / "packages" / "hypergumbo-core" / "src"))
 
 from hypergumbo_core import graph_rows, graph_select
 from hypergumbo_core import budget_report, pass_cache
-from hypergumbo_core.import_closure import build as build_import_graph
+from hypergumbo_core.import_closure import build as build_import_graph, module_name
 from hypergumbo_core.prose_only import (
     fold_run, global_refusal, select_for_prose, shared_work_used, tests_reading,
     unwrapped_caches,
@@ -1587,8 +1588,9 @@ def _kept_part(
         return None, None
     store = Path(args.runs).with_suffix(".d")
     gated = set(_lines(args.gated))
+    users = _shared_users(Path(args.source_reads), began) if args.source_reads else None
     kept = pass_cache.keep(
-        [row for db in files for row in _coverage_rows(db, root, gated)], gated)
+        [row for db in files for row in _coverage_rows(db, root, gated)], gated, users)
     plan = _json_file(args.plan)
     skipped: dict[str, object] | None = None
     if plan is not None and plan.get("skipped"):
@@ -1602,6 +1604,70 @@ def _kept_part(
         kept = pass_cache.merged(kept, old, set(names))
         skipped = {"files": names, "state": plan.get("from_state"), "at": plan.get("from_at")}
     return store_kept(store, pass_cache.to_json(kept)), skipped
+
+
+def _shared_users(reads: Path, since: float) -> dict[str, frozenset[str]] | None:
+    """``shared context -> test files`` from the recorder's files of THIS run
+    (``pytest_source_reads``), or None when there are none or one of them is
+    older than the run (``since``, seconds): a file another run left names
+    users that are not this run's, and too few users would lend a line."""
+    parts = sorted(reads.glob("*.json")) if reads.is_dir() else []
+    if not parts or any(part.stat().st_mtime < since for part in parts):
+        return None
+    return pass_cache.users_by_context(shared_work_used(reads))
+
+
+#: Run by :func:`_lines_run_by_import` in a fresh interpreter: import the
+#: modules under coverage, print the lines each measured file ran. An import
+#: that raises ends it non-zero and nothing is taken from it.
+_IMPORT_PROBE = """
+import importlib, json, sys
+import coverage
+spec = json.loads(sys.argv[1])
+if sys.path and sys.path[0] == "":
+    del sys.path[0]
+sys.path[:0] = spec["paths"]
+cov = coverage.Coverage(data_file=None, include=spec["include"], config_file=False)
+cov.start()
+try:
+    for name in spec["modules"]:
+        importlib.import_module(name)
+finally:
+    cov.stop()
+data = cov.get_data()
+print(json.dumps({path: sorted(data.lines(path) or []) for path in spec["include"]}))
+"""
+
+#: Seconds an import probe may take before it is given up (nothing is lent).
+_IMPORT_PROBE_TIMEOUT = 300
+
+
+def _lines_run_by_import(
+    root: Path, sources: list[str], measured: Iterable[str],
+) -> dict[str, frozenset[int]]:
+    """The lines of the ``measured`` files that importing ``sources`` runs in
+    the tree as it stands, in this interpreter's environment: a fresh
+    interpreter imports each (by the dotted name its source root gives it)
+    under coverage. Empty when none of them has such a name, or the probe
+    fails or overruns: then only what the text shows is lent."""
+    named = [(source, module_name(source)) for source in sources]
+    modules = [name for _source, name in named if name]
+    if not modules:
+        return {}
+    paths = sorted({str(root.joinpath(*Path(source).parts[:3])) for source, name in named if name})
+    include = {str(root / source): source for source in measured}
+    spec = {"paths": paths, "modules": modules, "include": sorted(include)}
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _IMPORT_PROBE, json.dumps(spec)], cwd=str(root),
+            capture_output=True, text=True, timeout=_IMPORT_PROBE_TIMEOUT)
+        if done.returncode != 0:
+            return {}
+        found = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return {include[path]: frozenset(int(n) for n in lines)
+            for path, lines in found.items() if path in include and lines}
 
 
 def _token_at(root: Path, commit: str, path: str) -> str | None:
@@ -1703,10 +1769,16 @@ def cmd_pass_plan(args: argparse.Namespace) -> int:
     if not skip:
         return 0
     # The sources are as the record's run saw them: the delta holds test
-    # files only.
-    top_level = {source: pass_cache.import_time_lines(_text(root / source))
+    # files only. What their text shows to run at import is lent without a
+    # run; a line run under no test beyond that (a decorator's body, a cached
+    # function called at top level) only if importing the module now runs it.
+    at_import = {source: pass_cache.import_time_lines(_text(root / source))
                  for source in kept.at_import}
-    lines = pass_cache.carried(kept, set(skip), top_level)
+    wanted = pass_cache.to_import(kept, set(skip), at_import)
+    imported = _lines_run_by_import(root, wanted, kept.at_import) if wanted else {}
+    for source, ran in imported.items():
+        at_import[source] = at_import.get(source, frozenset()) | ran
+    lines = pass_cache.carried(kept, set(skip), at_import)
     Path(args.out_plan).write_text(json.dumps({
         "state": begun["state"], "from_state": row["state"], "from_at": row["at"],
         "kept": row["kept"], "skipped": skip,
@@ -1989,6 +2061,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="a file naming the source files the coverage gate reads")
     rr.add_argument("--plan", default=None,
                     help="the plan pass-plan wrote for this run, when it skipped files")
+    rr.add_argument("--source-reads", default=None,
+                    help="the recorder's directory (pytest_source_reads): which tests "
+                         "used each shared fixture or cached function")
 
     pp = sub.add_parser("pass-plan")
     pp.add_argument("--run-set", required=True, help="the selected test files, one per line")

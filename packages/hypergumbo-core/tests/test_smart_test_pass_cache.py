@@ -347,3 +347,7 @@ class TestWhereItSits:
         assert ('${PASS_CACHE_GATED:+--keep-coverage "${REPO_ROOT:-$PWD}/.coverage" '
                 '--gated "$PASS_CACHE_GATED"}') in body
         assert '${PASS_CACHE_PLAN:+--plan "$PASS_CACHE_PLAN"} || true' in body
+        # Which tests used each shared fixture or cached function: without it
+        # no shared line is ever lent.
+        assert ('${PASS_CACHE_GATED:+--source-reads "${REPO_ROOT:-$PWD}/.ci/source-reads"}'
+                in body)
