@@ -196,6 +196,19 @@ the local cache only, and when they are absent it runs without
 embeddings rather than fetching them (INV-gujus). Installing the
 embeddings extra with pip installs the library, not the weights.
 
+The one stated exception is the scip-java backend, and only when it
+is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
+trust-backend grant for the repository). Its index runs the analysed
+project's own Maven or Gradle build, and that build tool downloads
+what the build declares: dependencies, plugins, and the distribution
+its wrapper names. The scip-java launcher, run for the first time,
+fetches its own jars into Coursier's cache, as its probe may. Those
+sends are made by the launched programs' own processes, through the
+analyser_backend and repo_inspection zones of runtime-cli-no-subprocess;
+hypergumbo itself sends nothing. There is no --offline default: a
+cold dependency cache would fail every first run. A run without the
+backend enabled starts none of these programs.
+
 **runtime-cli-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Runtime CLI subcommands shell out ONLY through two declared zones.
 By default, only through repo_inspection, where every invocation is
 local, read-only, and executes no code originating in the analysed
