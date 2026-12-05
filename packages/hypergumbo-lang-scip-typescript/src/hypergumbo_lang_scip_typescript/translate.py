@@ -69,6 +69,14 @@ which differs from bytes on a line with a character outside ASCII before
 the token: :class:`ByteColumns` reads the line from the file and converts.
 Without the repository root, or for a file it cannot read, the column is
 the indexer's as it stands.
+
+WHAT THE INDEX REFERENCES AT EACH TOKEN. Given ``sites``, the translation
+also fills the site table (:mod:`hypergumbo_core.scip.sites`): every
+occurrence at every token, with the record it references when it references
+one of this arm's records. The analyzer hands it over
+(``AnalysisResult.site_references``) for the site-resolution linker, which
+answers the syntax arm's unresolved calls from it. Its positions are in the
+same unit as ``callee_token``.
 """
 from __future__ import annotations
 
@@ -85,6 +93,7 @@ from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, par
 from hypergumbo_core.scip.edges import scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols, symbol_information_kind_values
 from hypergumbo_core.scip.resolve import MonikerResolver
+from hypergumbo_core.scip.sites import SiteTable, site_references
 
 #: Symbol kinds the importer mints for descriptors the syntax arm never models.
 DROPPED_KINDS = frozenset({"parameter", "type_parameter", "declaration", "namespace"})
@@ -345,6 +354,7 @@ def translate_scip_typescript_to_hg(
     scip_bytes: bytes, *, run_id: str,
     log: Optional[Callable[[str], None]] = None,
     repo_root: Optional[Path] = None,
+    sites: Optional[SiteTable] = None,
 ) -> Tuple[List[Symbol], List[Edge]]:
     """Parse ``scip_bytes`` and return ``(symbols, edges)``.
 
@@ -379,10 +389,21 @@ def translate_scip_typescript_to_hg(
     internal_of = MonikerResolver(symbols, same_unit=same_package)
     edges: List[Edge] = []
     edges.extend(scip_index_to_edges(index, run_id=run_id, resolve_symbol=internal_of))
+    columns = ByteColumns(repo_root)
     edges.extend(scip_index_to_call_edges(
-        index, run_id=run_id, resolve_symbol=internal_of,
-        site_position=ByteColumns(repo_root),
+        index, run_id=run_id, resolve_symbol=internal_of, site_position=columns,
     ))
+    if sites is not None:
+        # A resolver of its own: the edges' resolver counts what it refused,
+        # and the report says how many edge endpoints that was.
+        record_by_id = {symbol.id: symbol for symbol in symbols}
+        record_id = MonikerResolver(symbols, same_unit=same_package)
+
+        def record_of(moniker: str, document: str) -> Optional[Symbol]:
+            found = record_id(moniker, document)
+            return record_by_id.get(found) if found is not None else None
+
+        sites.update(site_references(index, record_of=record_of, site_position=columns))
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)

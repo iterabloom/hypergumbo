@@ -260,6 +260,7 @@ if TYPE_CHECKING:
     import tree_sitter
 
     from ..import_scope import ImportScope
+    from ..scip.sites import SiteTable
 
 
 @dataclass
@@ -305,10 +306,17 @@ class AnalysisResult:
     """What each file's imports bind, by the file's path (ADR-0064, piece b).
 
     The table an analyzer hands to the shared call-resolution pass: local name
-    to the module and name it stands for. It is the only per-file data that
-    outlives the analyzer; everything else a linker knows comes from symbols
-    and edges. ``collect_import_scopes`` gathers the tables of every analyzer
+    to the module and name it stands for. It and ``site_references`` are the
+    per-file data that outlive the analyzer; everything else a linker knows
+    comes from symbols and edges. ``collect_import_scopes`` gathers the tables of every analyzer
     and ``LinkerContext.import_scopes`` is where a linker reads them.
+    """
+    site_references: "SiteTable" = field(default_factory=dict)
+    """What a semantic backend's index references at each token, by file
+    (:mod:`hypergumbo_core.scip.sites`). Handed over by the scip-typescript
+    backend; ``collect_site_references`` gathers it and
+    ``LinkerContext.site_references`` is where the site-resolution linker
+    reads it. Empty for every other analyzer.
     """
 
 

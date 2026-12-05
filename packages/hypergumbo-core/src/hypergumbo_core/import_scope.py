@@ -26,8 +26,9 @@ then constructs an ``ExternalRef`` for the emitted ``Edge.dst_ref``.
 ADR-0064 (shared call resolution, piece b) settles WI-tihup's open
 decision: an analyzer fills one ``ImportScope`` per file and returns
 them in ``AnalysisResult.import_scopes``; the linkers read them from
-``LinkerContext.import_scopes``. It is the only per-file data that
-crosses from an analyzer to a linker. What a linker asks of it is
+``LinkerContext.import_scopes``. It and a semantic backend's site table
+(``AnalysisResult.site_references``, :mod:`hypergumbo_core.scip.sites`) are
+the per-file data that cross from an analyzer to a linker. What a linker asks of it is
 "what does this name mean in this file", which needs two things the
 first version did not have: a wildcard whose exports the analyzer does
 not know (``using System.Text;``: ``add_open_wildcard``), and the two

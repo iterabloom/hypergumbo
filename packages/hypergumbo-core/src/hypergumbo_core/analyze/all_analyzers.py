@@ -68,6 +68,7 @@ from .edge_target import stamp_non_id_edge_endpoints
 from .file_records import repoint_file_references
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
+    from ..scip.sites import SiteTable
 
 from .registry import (
     RegisteredAnalyzer,
@@ -147,6 +148,23 @@ def collect_import_scopes(
         if normed.startswith(root_prefix):
             normed = normed[len(root_prefix):]
         into.setdefault(normed, scope)
+
+
+def collect_site_references(
+    result: Any, into: "SiteTable", repo_root: Path,
+) -> None:
+    """Gather one analyzer's site table (``AnalysisResult.site_references``)
+    under repo-relative paths, normalised as :func:`collect_import_scopes`
+    normalises its keys; the first table for a path is kept, and a skipped
+    result hands over nothing."""
+    if getattr(result, "skipped", False):
+        return
+    root_prefix = normalize_path(str(repo_root)).rstrip("/") + "/"
+    for path, sites in getattr(result, "site_references", {}).items():
+        normed = normalize_path(path)
+        if normed.startswith(root_prefix):
+            normed = normed[len(root_prefix):]
+        into.setdefault(normed, sites)
 
 
 def collect_analyzer_result(
@@ -436,6 +454,7 @@ def run_all_analyzers(
     max_files: int | None = None,
     profile: dict | None = None,
     import_scopes: dict[str, "ImportScope"] | None = None,
+    site_references: "SiteTable | None" = None,
 ) -> tuple[
     list[dict],  # analysis_runs
     list[Symbol],  # all_symbols
@@ -465,6 +484,8 @@ def run_all_analyzers(
             analyzer's per-file import tables (``collect_import_scopes``) for
             the caller to hand to the linkers. An out-parameter, so the
             returned tuple keeps its shape.
+        site_references: Optional dict the caller owns; filled the same way
+            with every analyzer's site table (``collect_site_references``).
 
     Returns:
         Tuple of (analysis_runs, all_symbols, all_edges, all_usage_contexts,
@@ -548,6 +569,8 @@ def run_all_analyzers(
 
             if import_scopes is not None:
                 collect_import_scopes(result, import_scopes, repo_root)
+            if site_references is not None:
+                collect_site_references(result, site_references, repo_root)
 
             # Capture symbols for linkers (e.g., JNI needs c_symbols and java_symbols)
             if analyzer.capture_symbols_as and not result.skipped:
