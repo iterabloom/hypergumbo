@@ -208,3 +208,28 @@ def run_git(repo: Path, *args: str) -> bytes:
 def read_history(repo: Path) -> list[Commit]:
     """Every commit on HEAD's first-parent line, oldest first."""
     return parse_log(run_git(repo, *LOG_ARGS))
+
+
+# Peeled values (``*``) are an annotated tag's commit; a lightweight tag
+# names its commit directly and leaves them empty.
+_TAG_FORMAT = (
+    "--format=%(refname:short)%00%(objectname)%00%(*objectname)"
+    "%00%(committerdate:unix)%00%(*committerdate:unix)"
+)
+
+
+def read_tags(repo: Path, pattern: str, line: set[str]) -> list[tuple[str, int, bool]]:
+    """``(name, commit time, on the line)`` for each tag reachable from HEAD matching ``pattern``.
+
+    ``pattern`` is a ``git for-each-ref`` pattern under ``refs/tags/``
+    (``v*``). ``line`` is the set of first-parent SHAs; a tag whose commit
+    is not in it is not on the line.
+    """
+    out = run_git(repo, "for-each-ref", "--merged", "HEAD", _TAG_FORMAT,
+                  f"refs/tags/{pattern}")
+    tags = []
+    for row in out.decode("utf-8", errors="surrogateescape").splitlines():
+        name, sha, peeled_sha, time, peeled_time = row.split("\x00")
+        commit, when = (peeled_sha, peeled_time) if peeled_sha else (sha, time)
+        tags.append((name, int(when), commit in line))
+    return tags
