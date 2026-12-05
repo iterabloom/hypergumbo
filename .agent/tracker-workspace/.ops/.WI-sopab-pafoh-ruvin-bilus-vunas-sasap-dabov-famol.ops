@@ -70,3 +70,26 @@
   clock: 8  # d2b5
   nonce: d2b5  # d2b5
   message: "OWNER RULING 2026-12-04 (in session), on how the backend is tested in CI. Proposed by the agent, owner: \"sounds good\".\n- Every PR: no JDK and no scip-java. Translation and merge are tested on a recorded index (a small Maven sample and a small Gradle sample indexed once by the real tool, bytes committed, as the scip-typescript package does); the launch code with the tool absent and with a fake.\n- The job with the real JDK and scip-java runs only when a PR changes the backend package's files or the pinned tool versions, and once a week on a timer.\n- The sample projects have zero dependencies, so that job downloads the JDK, scip-java and the build tool's own plugins and nothing else.\nNOT CHECKED: whether the scheduled allowlist-commands-trace step (.woodpecker/full-suite.yml; it fails BY NAME on a launch variant it cannot run) can take a variant traced on a slower cadence; if not, that gate needs a \"traced weekly\" notion, built as part of this item. Cold-start time of the real job (the 19 s jedis figure had everything cached).\nWHAT THE RECORDED INDEX CANNOT CATCH: the build-tool interaction (the skip-tests override, a pinned JDK vendor, the Gradle plugin failing on one module); only the real job sees it."  # d2b5
+- op: update  # b06a
+  at: '2026-12-05T14:11:15Z'  # b06a
+  by: agent  # b06a
+  actor: jgstern_agent  # b06a
+  clock: 9  # b06a
+  nonce: b06a  # b06a
+  set:  # b06a
+    status: done  # b06a
+- op: discuss  # a3a2
+  at: '2026-12-05T14:11:15Z'  # a3a2
+  by: agent  # a3a2
+  actor: jgstern_agent  # a3a2
+  clock: 10  # a3a2
+  nonce: a3a2  # a3a2
+  message: "Built and merged in PR #2573 (2026-12-05): packages/hypergumbo-lang-scip-java, an opt-in backend for Java and Kotlin through scip-java 0.14.2, under the owner's ruling of 2026-12-03 (feasibility passed, so build opt-in, then measure by comparing maps with and without it) and the CI ruling of 2026-12-04.\nBEHAVIORAL EVIDENCE: (1) CI job ci/woodpecker/pr/scip-java on PR #2573 ran the real JDK, Maven, Gradle and scip-java over the two recorded samples and `scripts/check-scip-java-recording` passed (its first run failed at pip install for want of a C compiler; fixed in the PR). (2) Measured by the worker on jedis (Maven) and okhttp (Gradle), each surveyed with and without `--backend scip-java`: calls edges added 11,911 and 14,142; constructions reaching a constructor 0 -> 5,251 and 0 -> 1,689; edges into Call.execute on okhttp 263 -> 504; 30 added calls per repository read against the source: 28 right on each. Full table: the package README. (3) Locally: all nine packages at 100% coverage alone; 48,770 tests passed after two gate fixes.\nDECISIONS MADE ON THE OWNER'S BEHALF (in the PR body): the grant revokes on a change to any build file in the tree; the backend is the stated exception to the no-network claim; a corporate truststore stays manual; a build failing in part yields what compiled, with a warning; Scala is not claimed.\nNOT ASSERTED: Scala (no index recorded or measured; the title is narrowed to Java and Kotlin). Any repository beyond jedis and okhttp. The residual counts of WI-hugir and WI-tosut with the backend on, as numbers against those items' own repros. That the edges are coherent with the backend on: the runtime-coherence ratchet runs with it off.\nRESIDUAL: filed separately: an implementation relationship read in both directions (an interface method gets edges to its implementations); heritage tokens not folded into the implements/extends edge; Scala. FOR THE OWNER: the Woodpecker cron `scip-java-weekly` must be added in the repository's CI settings; until then the real-tools job runs only when the backend's files change."  # a3a2
+- op: update  # 5847
+  at: '2026-12-05T14:11:16Z'  # 5847
+  by: agent  # 5847
+  actor: jgstern_agent  # 5847
+  clock: 11  # 5847
+  nonce: '5847'  # 5847
+  set:  # 5847
+    title: "Java and Kotlin type-checker backend through scip-java, opt-in (built; Scala not claimed)"  # 5847

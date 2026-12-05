@@ -1,0 +1,21 @@
+- op: create  # 4163
+  at: '2026-12-05T14:11:16Z'  # 4163
+  by: agent  # 4163
+  actor: jgstern_agent  # 4163
+  clock: 1  # 4163
+  nonce: '4163'  # 4163
+  data:  # 4163
+    kind: work_item  # 4163
+    title: "scip-java implementation relationship read in both directions: an interface method gets edges to its implementations, seen on the recordings' Shape.area"  # 4163
+    status: todo_hard  # 4163
+    priority: 2  # 4163
+    parent:  # 4163
+    tags:  # 4163
+    - scip  # 4163
+    - java  # 4163
+    isbefore: []  # 4163
+    duplicate_of: []  # 4163
+    not_duplicate_of: []  # 4163
+    pr_ref:  # 4163
+    description: "REPRO: on dev after PR #2573, translate either recording (packages/hypergumbo-lang-scip-java/recorded/maven_sample or gradle_sample, index.scip) with translate_scip_java_to_hg and list the edges between `Shape.area` and its implementations.\nOBSERVED: per sample, four `implements` edges between methods: two from Circle.area / Square.area to Shape.area (right) and two from Shape.area to Circle.area / Square.area (wrong direction). Once the SCIP importer's method relationship is `overrides` (the scip-typescript coherence change, not yet merged), the same four are `overrides`.\nEXPECTED: no edge from an interface or base method to a method implementing it.\nMECHANISM (the worker's reading of the recordings; verify on the bytes): scip-java writes an `is_implementation` relationship on the interface method's SymbolInformation too, naming the implementing methods. hypergumbo_core/scip/edges.py reads every relationship as \"this symbol implements that one\".\nEXTENT: checked: both recordings, 2 wrong of 4 each. NOT CHECKED: abstract class methods overridden by a subclass; Kotlin; jedis and okhttp (the measured `implements` counts there include whatever share is reversed); whether scip-python or scip-typescript ever write the reverse relationship (their recordings showed none in the coherence work).\nALSO WAITING ON THIS: with scip-java on, the (method, java) -> (method, java) partition will carry `overrides` beside `calls`; admitting it in docs/edge-type-runtime-allowlist.yaml is an ADR-0023 amendment for the owner, best taken once the direction is right.\nCLOSE WHEN: both recordings yield no edge from an interface or base method to its implementation (two method-to-method relationship edges per sample, not four), pinned by the recorded-fixtures test."  # 4163
+    fields: {}  # 4163
