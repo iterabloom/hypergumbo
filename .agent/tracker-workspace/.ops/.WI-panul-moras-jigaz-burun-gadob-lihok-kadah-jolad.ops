@@ -1,0 +1,21 @@
+- op: create  # 1b65
+  at: '2026-12-05T23:28:57Z'  # 1b65
+  by: agent  # 1b65
+  actor: jgstern_agent  # 1b65
+  clock: 1  # 1b65
+  nonce: 1b65  # 1b65
+  data:  # 1b65
+    kind: work_item  # 1b65
+    title: "dead-code-maybe: a C++ member declared `= delete` is listed as a dead candidate, seen on sherpa-onnx ascend/utils.h:22 `Acl::operator=`"  # 1b65
+    status: todo_hard  # 1b65
+    priority: 3  # 1b65
+    parent:  # 1b65
+    tags:  # 1b65
+    - dead_code  # 1b65
+    - jatob_followup  # 1b65
+    isbefore: []  # 1b65
+    duplicate_of: []  # 1b65
+    not_duplicate_of: []  # 1b65
+    pr_ref:  # 1b65
+    description: "REPRO: `hypergumbo dead-code-maybe` on sherpa-onnx/sherpa-onnx/csrc lists 28 deleted members (e.g. ascend/utils.h:22 and :25 `Acl::operator=`, parse-options.h:61 `ParseOptions::operator=`); libzmq lists 1 (blob.hpp:144 `blob_t::operator=`).\nMECHANISM: the C++ analyzer emits a symbol for a `= delete` definition with nothing that says it is deleted; the dead-code reader sees an uncalled method. A deleted member forbids a use and has no body to remove.\nEXTENT: C++ (29 on the two trees read). CUDA and other languages with deleted or unavailable members (Swift `@available(*, unavailable)`) not checked.\nCLOSE WHEN: OWNER RULING FIRST on whether the analyzer records `= delete` as a fact and the reader drops such members; then a deleted member is not a dead candidate.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 1b65
+    fields: {}  # 1b65

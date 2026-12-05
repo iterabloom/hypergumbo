@@ -1,0 +1,21 @@
+- op: create  # ad31
+  at: '2026-12-05T23:30:01Z'  # ad31
+  by: agent  # ad31
+  actor: jgstern_agent  # ad31
+  clock: 1  # ad31
+  nonce: ad31  # ad31
+  data:  # ad31
+    kind: work_item  # ad31
+    title: "rust analyzer: a type declared inside a macro invocation has no symbol, seen on reqwest/src connect.rs `pin_project! { struct NativeTlsConn .. }`"  # ad31
+    status: todo_hard  # ad31
+    priority: 3  # ad31
+    parent:  # ad31
+    tags:  # ad31
+    - rust  # ad31
+    - jatob_followup  # ad31
+    isbefore: []  # ad31
+    duplicate_of: []  # ad31
+    not_duplicate_of: []  # ad31
+    pr_ref:  # ad31
+    description: "REPRO: survey reqwest/src: `NativeTlsConn`, `RustlsTlsConn` and `Conn` have no struct node; their impl methods are contained by the file. 37 dead candidates that carry runs_with_type hang off the file for this reason (NativeTlsConn 12, RustlsTlsConn 12, Conn 7, others on external types), and 8 struct expressions of the first two are unresolved `instantiates` stubs.\nMECHANISM: the analyzer does not read item declarations inside a macro token tree (`pin_project!`, `bitflags!`-style wrappers).\nEXTENT: Rust; reqwest/src measured, other trees not.\nCLOSE WHEN: a struct or enum declared inside `pin_project! { .. }` gets its symbol and contains its impl methods (or the limit is stated in the analyzer's docstring with the owner's agreement).\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # ad31
+    fields: {}  # ad31

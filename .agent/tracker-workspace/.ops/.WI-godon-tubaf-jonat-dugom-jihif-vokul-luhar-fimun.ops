@@ -1,0 +1,21 @@
+- op: create  # 0883
+  at: '2026-12-05T23:30:19Z'  # 0883
+  by: agent  # 0883
+  actor: jgstern_agent  # 0883
+  clock: 1  # 0883
+  nonce: '0883'  # 0883
+  data:  # 0883
+    kind: work_item  # 0883
+    title: "containment linker: a member defined in another file is attached to the first same-named type when several exist, seen by reading containment.py"  # 0883
+    status: todo_hard  # 0883
+    priority: 2  # 0883
+    parent:  # 0883
+    tags:  # 0883
+    - linker_infrastructure  # 0883
+    - jatob_followup  # 0883
+    isbefore: []  # 0883
+    duplicate_of: []  # 0883
+    not_duplicate_of: []  # 0883
+    pr_ref:  # 0883
+    description: "REPRO (by reading, not run): `namespace a { struct W { ~W(); }; } namespace b { struct W { ~W(); }; }` in w.h and `namespace b { W::~W() {} }` in w.cpp: the member's parent name is `W`, two candidates exist, neither in the member's file, and containment.py (\"Multiple same-language candidates: ambiguous, return first\", near line 296) picks the first. Same shape in Rust with `use crate::b::Error; impl fmt::Display for Error` in a third file while `a::Error` and `b::Error` exist.\nMECHANISM: the containment linker guesses on a cross-file tie instead of refusing.\nEXTENT: every consumer of `contains` for cross-file members: `construction.initializer_hops`, `construction_calls`, `runs_with_type_hops` (a construction of the wrong type reaches the member, or the right one never does), class-level annotation propagation. Not measured on any tree.\nCLOSE WHEN: on a cross-file tie the linker uses the member's own scope (namespace, `use` binding) to choose, or draws no `contains` edge, with a test of both shapes.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 0883
+    fields: {}  # 0883

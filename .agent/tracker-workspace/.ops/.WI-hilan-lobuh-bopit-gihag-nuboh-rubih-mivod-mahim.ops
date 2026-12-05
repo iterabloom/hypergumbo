@@ -1,0 +1,21 @@
+- op: create  # 30e1
+  at: '2026-12-05T23:28:37Z'  # 30e1
+  by: agent  # 30e1
+  actor: jgstern_agent  # 30e1
+  clock: 1  # 30e1
+  nonce: '30e1'  # 30e1
+  data:  # 30e1
+    kind: work_item  # 30e1
+    title: "cpp analyzer: an out-of-class conversion function of a class template keeps its template arguments and has no owner, seen on `template <class T> B<T>::operator T*() const {}`"  # 30e1
+    status: todo_hard  # 30e1
+    priority: 3  # 30e1
+    parent:  # 30e1
+    tags:  # 30e1
+    - cpp  # 30e1
+    - jatob_followup  # 30e1
+    isbefore: []  # 30e1
+    duplicate_of: []  # 30e1
+    not_duplicate_of: []  # 30e1
+    pr_ref:  # 30e1
+    description: "REPRO: the symbol is named `B<T>::operator T*` and only the file contains it, not `B`.\nMECHANISM: cpp.py `_extract_function_name`: the operator_cast branch builds the name from the raw prefix and skips `_cpp_template_member_name`.\nEXTENT: out-of-class template conversion functions. runs_with_type is written, but the hop cannot reach the member because the type does not contain it.\nCLOSE WHEN: it is named `B::operator T*` and `B` contains it.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 30e1
+    fields: {}  # 30e1

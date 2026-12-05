@@ -1,0 +1,21 @@
+- op: create  # 6362
+  at: '2026-12-05T23:30:46Z'  # 6362
+  by: agent  # 6362
+  actor: jgstern_agent  # 6362
+  clock: 1  # 6362
+  nonce: '6362'  # 6362
+  data:  # 6362
+    kind: work_item  # 6362
+    title: "dead-code-maybe: 671 Erlang and Elixir functions with OTP callback names are dead candidates, cause not examined, seen on ejabberd"  # 6362
+    status: todo_hard  # 6362
+    priority: 3  # 6362
+    parent:  # 6362
+    tags:  # 6362
+    - dead_code  # 6362
+    - jatob_followup  # 6362
+    isbefore: []  # 6362
+    duplicate_of: []  # 6362
+    not_duplicate_of: []  # 6362
+    pr_ref:  # 6362
+    description: "REPRO: on the stored outputs of the 27-tree set (~/hg_wt_scratch/jatob/consumer/new/), candidates whose short name is an OTP callback name (init, handle_call, handle_cast, handle_info, terminate, code_change, start_link, ..): ejabberd 663 (568 of them roots), livebook 8.\nMECHANISM: not examined. The Erlang analyzer already roots the callbacks of five OTP behaviours from a `-behaviour(X)` attribute; candidates are either in modules whose behaviour is not among the five (gen_mod, ejabberd's own behaviours), in modules with no behaviour attribute, or namesakes that are not callbacks.\nEXTENT: counted by name only; no candidate was read.\nCLOSE WHEN: a sample of at least 30 of the ejabberd candidates is read and sorted by cause, and each cause has a fix item or a stated limit.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 6362
+    fields: {}  # 6362

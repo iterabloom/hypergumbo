@@ -1,0 +1,21 @@
+- op: create  # 22ba
+  at: '2026-12-05T23:30:35Z'  # 22ba
+  by: agent  # 22ba
+  actor: jgstern_agent  # 22ba
+  clock: 1  # 22ba
+  nonce: 22ba  # 22ba
+  data:  # 22ba
+    kind: work_item  # 22ba
+    title: "swift analyzer: no construction edge is emitted, so no member can run with its type, seen on vapor"  # 22ba
+    status: todo_hard  # 22ba
+    priority: 3  # 22ba
+    parent:  # 22ba
+    tags:  # 22ba
+    - swift  # 22ba
+    - jatob_followup  # 22ba
+    isbefore: []  # 22ba
+    duplicate_of: []  # 22ba
+    not_duplicate_of: []  # 22ba
+    pr_ref:  # 22ba
+    description: "REPRO: survey vapor: 0 `instantiates` edges; `Foo()` lands as `calls` onto the class where it binds at all. `ServeCommand.deinit`, `Application.deinit`, `HTTPServer.deinit` and three more are dead candidates (6 deinit, 1 operator).\nMECHANISM: the Swift analyzer writes no runs_with_type fact (deinit, operator functions inside a type) and draws a construction as a call.\nEXTENT: Swift. 7 candidates on vapor; other trees not measured.\nCLOSE WHEN: a Swift construction is an `instantiates` edge onto the type, `deinit` and operator members carry runs_with_type, and vapor's six `deinit` of constructed classes leave the list.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 22ba
+    fields: {}  # 22ba
