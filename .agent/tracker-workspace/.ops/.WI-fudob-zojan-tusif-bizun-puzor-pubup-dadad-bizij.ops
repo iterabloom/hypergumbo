@@ -28,3 +28,18 @@
   set: {}  # 6605
   add:  # 6605
     isbefore: [WI-vinip-zavig-zalab-livab-duhan-sisav-dolof-zotos, WI-nabid-rimob-kotul-golum-vuluv-tofal-hotab-zasif, WI-lofup-totas-jujof-kavos-guzog-posaf-guruf-dihiv]  # 6605
+- op: update  # 76ab
+  at: '2026-12-05T11:58:19Z'  # 76ab
+  by: agent  # 76ab
+  actor: jgstern_agent  # 76ab
+  clock: 3  # 76ab
+  nonce: 76ab  # 76ab
+  set:  # 76ab
+    status: done  # 76ab
+- op: discuss  # 7fce
+  at: '2026-12-05T11:58:19Z'  # 7fce
+  by: agent  # 7fce
+  actor: jgstern_agent  # 7fce
+  clock: 4  # 7fce
+  nonce: 7fce  # 7fce
+  message: "Merged in PR #2571: docs/adr/0065-jank-churn-over-history.md, \"Status: Accepted (2026-12-05, owner approval)\".\nThe six points, by section: (1) jank.json schema, section 6 (per-commit, per-file records; \"No author fields\", section 3); (2) lineage rule, section 5; (3) first-parent default, section 3; (4) calendar quarter default with month and release, section 8; (5) placement, core for data and joins and a separate hypergumbo-tui package for Textual, section 2; (6) plain column names and the one-line \"churn only\" notice, section 1.\nNOT ASSERTED: that the shipped jank.json matches section 6. It does not in two places (no top-level `commits` records; a package's `first_seen` is written `first_period`); filed separately. I read sections 1, 6 and 10 in full and the others by heading and keyword.\nRESIDUAL: the section-6 mismatch item."  # 7fce
