@@ -58,13 +58,20 @@ def _sym(name: str) -> str:
 
 def _type(name: str) -> str:
     """A TYPE descriptor (``Name#``): an implementation between two types is
-    ``implements``; between two methods it is ``overrides``."""
+    ``implements`` when the target is declared an interface, else
+    ``extends``; between two methods it is ``overrides``."""
     return f"scip-python pypi pkg 0.1.0 mod/{name}#"
 
 
+INTERFACE = scip_pb2.SymbolInformation.Kind.Value("Interface")
+CLASS = scip_pb2.SymbolInformation.Kind.Value("Class")
+
+
 def _idx_with_relationship(
-    *, src_symbol: str, rel_symbol: str, **flags,
+    *, src_symbol: str, rel_symbol: str, rel_kind: int = 0, **flags,
 ) -> scip_pb2.Index:
+    """One relationship; ``rel_kind`` declares the target's kind on an
+    external symbol (0: undeclared, as scip-python leaves every kind)."""
     doc = scip_pb2.Document(
         language="python",
         relative_path="mod.py",
@@ -75,7 +82,8 @@ def _idx_with_relationship(
             )
         ],
     )
-    return scip_pb2.Index(documents=[doc])
+    external = [scip_pb2.SymbolInformation(symbol=rel_symbol, kind=rel_kind)] if rel_kind else []
+    return scip_pb2.Index(documents=[doc], external_symbols=external)
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +108,8 @@ def test_symbol_without_relationships_emits_no_edges() -> None:
 def test_is_implementation_produces_implements_edge() -> None:
     src = _type("Impl")
     dst = _type("Trait")
-    idx = _idx_with_relationship(src_symbol=src, rel_symbol=dst, is_implementation=True)
+    idx = _idx_with_relationship(
+        src_symbol=src, rel_symbol=dst, rel_kind=INTERFACE, is_implementation=True)
     [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
     assert isinstance(e, Edge)
     assert e.src == src
@@ -146,7 +155,7 @@ def test_multiple_flags_on_one_relationship_fan_out() -> None:
     src = _type("Foo")
     dst = _type("Bar")
     idx = _idx_with_relationship(
-        src_symbol=src, rel_symbol=dst,
+        src_symbol=src, rel_symbol=dst, rel_kind=INTERFACE,
         is_implementation=True,
         is_type_definition=True,
     )
@@ -161,7 +170,7 @@ def test_an_implementation_flagged_for_find_references_is_not_also_a_reference()
     ``is_reference`` means "include in Find references", not that the source
     refers to the target in code: the one relationship is one edge."""
     idx = _idx_with_relationship(
-        src_symbol=_type("Impl"), rel_symbol=_type("Iface"),
+        src_symbol=_type("Impl"), rel_symbol=_type("Iface"), rel_kind=INTERFACE,
         is_implementation=True, is_reference=True,
     )
     edges = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
@@ -192,11 +201,44 @@ def test_a_method_implementing_a_method_overrides_it() -> None:
     assert e.meta is not None and e.meta["scip_relationship_flag"] == "is_implementation"
 
 
+class TestATypeImplementationIsExtendsUnlessTheTargetIsAnInterface:
+    """SCIP has one flag for ``extends`` and ``implements``: scip-typescript
+    sets ``is_implementation`` on ``class A extends B``, scip-python on every
+    base class. The declared kind decides."""
+
+    def _type_of(self, *, src_kind: int = 0, dst_kind: int = 0) -> str:
+        src, dst = _type("A"), _type("B")
+        doc = scip_pb2.Document(language="typescript", relative_path="mod.ts", symbols=[
+            scip_pb2.SymbolInformation(symbol=src, kind=src_kind, relationships=[
+                scip_pb2.Relationship(symbol=dst, is_implementation=True)]),
+            scip_pb2.SymbolInformation(symbol=dst, kind=dst_kind),
+        ])
+        [edge] = scip_index_to_edges(
+            scip_pb2.Index(documents=[doc]), resolve_symbol=_raw, run_id="t")
+        return edge.edge_type
+
+    def test_a_class_and_an_interface(self) -> None:
+        assert self._type_of(src_kind=CLASS, dst_kind=INTERFACE) == "implements"
+        assert self._type_of(dst_kind=INTERFACE) == "implements"
+
+    def test_two_classes_two_interfaces_and_undeclared_kinds(self) -> None:
+        assert self._type_of(src_kind=CLASS, dst_kind=CLASS) == "extends"
+        assert self._type_of(src_kind=INTERFACE, dst_kind=INTERFACE) == "extends"
+        assert self._type_of() == "extends"  # scip-python: every base class
+
+    def test_an_external_targets_declared_kind_counts(self) -> None:
+        idx = _idx_with_relationship(
+            src_symbol=_type("A"), rel_symbol=_type("B"), rel_kind=INTERFACE,
+            is_implementation=True)
+        [edge] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="t")
+        assert edge.edge_type == "implements"
+
+
 def test_an_implementation_with_one_method_endpoint_stays_implements() -> None:
     """Control: a type on either end keeps ``implements``."""
     method = "scip-typescript npm pkg 1.0.0 src/`main.ts`/MyService#run()."
     iface = "scip-typescript npm pkg 1.0.0 src/`main.ts`/IService#"
-    for src, dst in ((method, iface), (iface, method), (method, "malformed")):
+    for src, dst in ((method, iface), (iface, method), (method, "malformed"), ("malformed", iface)):
         idx = _idx_with_relationship(src_symbol=src, rel_symbol=dst, is_implementation=True)
         [e] = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
         assert e.edge_type == "implements"
@@ -267,7 +309,7 @@ def test_multiple_documents_each_contribute() -> None:
     result = scip_index_to_edges(idx, resolve_symbol=_raw, run_id="test")
     assert len(result) == 2
     types = {e.edge_type for e in result}
-    assert types == {"implements", "references"}
+    assert types == {"extends", "references"}  # no kind declared: a base class
 
 
 # ---------------------------------------------------------------------------
@@ -429,7 +471,7 @@ def test_the_external_arm_answers_for_a_destination_and_never_for_a_source() -> 
         resolve_external_dst=external,
         run_id="test",
     )
-    assert (e.src, e.dst, e.edge_type) == ("impl-node", f"stub:{base}", "implements")
+    assert (e.src, e.dst, e.edge_type) == ("impl-node", f"stub:{base}", "extends")
     assert asked == [base]
     asked.clear()
     assert scip_index_to_edges(
@@ -479,7 +521,7 @@ def _heritage_index() -> scip_pb2.Index:
             _occ(iface, [10, 30, 35]),
         ],
         symbols=[
-            scip_pb2.SymbolInformation(symbol=iface),
+            scip_pb2.SymbolInformation(symbol=iface, kind=INTERFACE),
             scip_pb2.SymbolInformation(symbol=impl, relationships=[
                 scip_pb2.Relationship(symbol=iface, is_implementation=True)]),
             scip_pb2.SymbolInformation(symbol=empty, relationships=[
@@ -533,3 +575,129 @@ def test_without_a_relationship_a_heritage_token_stays_a_reference() -> None:
     after = absorb_heritage_references(index, _both(index))
     assert ("Impl#", "references", "Iface#", 4) in _short(after)
     assert not [e for e in after if e.edge_type == "implements"]
+
+
+# ---------------------------------------------------------------------------
+# With the source text, the heritage keyword names the relationship
+# ---------------------------------------------------------------------------
+
+_SOURCE = [
+    "class Impl extends Shape implements Iface<Arg> {",
+    "  x = 1;",
+    "}",
+    "interface Sub<T extends Arg> extends Iface<(a: Arg) => Arg>, Other {}",
+    "class Mixed extends mixin(Shape) {}",
+    "class Klass implements Shape {}",
+    "class Named extends ns.Deep {}",
+]
+
+
+def _at(line: int, word: str, nth: int = 0) -> list[int]:
+    column = -1
+    for _ in range(nth + 1):
+        column = _SOURCE[line].index(word, column + 1)
+    return [line, column, column + len(word)]
+
+
+def _keyword_index() -> scip_pb2.Index:
+    """``_SOURCE`` as scip-typescript indexes it: a Relationship for each
+    class's heritage, none for the interface's."""
+    impl, shape, iface, arg = _TS + "Impl#", _TS + "Shape#", _TS + "Iface#", _TS + "Arg#"
+    sub, other, mixed, klass = _TS + "Sub#", _TS + "Other#", _TS + "Mixed#", _TS + "Klass#"
+    mixin = _TS + "mixin()."
+    named, namespace, deep = _TS + "Named#", _TS + "ns.", _TS + "ns.Deep#"
+    doc = scip_pb2.Document(
+        language="typescript", relative_path="src/main.ts",
+        occurrences=[
+            _occ(impl, _at(0, "Impl"), [0, 0, 2, 1], definition=True),
+            _occ(shape, _at(0, "Shape")),
+            _occ(iface, _at(0, "Iface")),
+            _occ(arg, _at(0, "Arg")),
+            _occ(impl + "x.", [1, 2, 3], definition=True),
+            _occ(sub, _at(3, "Sub"), [3, 0, 3, len(_SOURCE[3])], definition=True),
+            _occ(arg, _at(3, "Arg")),
+            _occ(iface, _at(3, "Iface")),
+            _occ(arg, _at(3, "Arg", 1)),
+            _occ(arg, _at(3, "Arg", 2)),
+            _occ(other, _at(3, "Other")),
+            _occ(mixed, _at(4, "Mixed"), [4, 0, 4, len(_SOURCE[4])], definition=True),
+            _occ(mixin, _at(4, "mixin")),
+            _occ(shape, _at(4, "Shape")),
+            _occ(klass, _at(5, "Klass"), [5, 0, 5, len(_SOURCE[5])], definition=True),
+            _occ(shape, _at(5, "Shape")),
+            _occ(named, _at(6, "Named"), [6, 0, 6, len(_SOURCE[6])], definition=True),
+            _occ(namespace, _at(6, "ns")),
+            _occ(deep, _at(6, "Deep")),
+        ],
+        symbols=[
+            scip_pb2.SymbolInformation(symbol=shape, kind=CLASS),
+            scip_pb2.SymbolInformation(symbol=iface, kind=INTERFACE),
+            scip_pb2.SymbolInformation(symbol=other, kind=INTERFACE),
+            scip_pb2.SymbolInformation(symbol=sub, kind=INTERFACE),
+            scip_pb2.SymbolInformation(symbol=impl, kind=CLASS, relationships=[
+                scip_pb2.Relationship(symbol=shape, is_implementation=True),
+                scip_pb2.Relationship(symbol=iface, is_implementation=True)]),
+            # TypeScript lets a class implement a class: the kind says
+            # extends, the keyword says implements.
+            scip_pb2.SymbolInformation(symbol=klass, kind=CLASS, relationships=[
+                scip_pb2.Relationship(symbol=shape, is_implementation=True)]),
+            scip_pb2.SymbolInformation(symbol=named, kind=CLASS, relationships=[
+                scip_pb2.Relationship(symbol=deep, is_implementation=True)]),
+        ],
+    )
+    return scip_pb2.Index(documents=[doc])
+
+
+def _lines(document: str) -> "list[str] | None":
+    return list(_SOURCE) if document == "src/main.ts" else None
+
+
+class TestTheHeritageKeyword:
+    def test_the_keyword_types_each_token_and_nested_tokens_stay_references(self) -> None:
+        index = _keyword_index()
+        after = absorb_heritage_references(index, _both(index), lines_of=_lines)
+        shapes = [s for s in _short(after) if s[1] in ("extends", "implements", "references")]
+        assert shapes == sorted([
+            ("Impl#", "extends", "Shape#", 1),
+            ("Impl#", "implements", "Iface#", 1),
+            ("Impl#", "references", "Arg#", 1),          # a type argument
+            ("Klass#", "implements", "Shape#", 6),       # the keyword, not the kind
+            ("Mixed#", "references", "Shape#", 5),       # a call's argument
+            ("Named#", "extends", "ns.Deep#", 7),
+            ("Named#", "references", "ns.", 7),          # a namespace is no type
+            # No Relationship: the interface's own heritage tokens become extends.
+            ("Sub#", "extends", "Iface#", 4),
+            ("Sub#", "extends", "Other#", 4),
+            # A constraint and a function type's parameter and result: one
+            # reference per token, as the occurrence shim writes them.
+            ("Sub#", "references", "Arg#", 4),
+            ("Sub#", "references", "Arg#", 4),
+            ("Sub#", "references", "Arg#", 4),
+        ])
+        [sub_iface] = [e for e in after if e.src == _TS + "Sub#" and e.dst == _TS + "Iface#"]
+        assert sub_iface.id == mint_edge_id(sub_iface.src, sub_iface.dst, "extends", 4)
+        assert not [e for e in after if e.src == _TS + "Mixed#" and e.edge_type == "extends"]
+
+    def test_without_the_text_the_kind_decides_and_the_interface_keeps_references(self) -> None:
+        index = _keyword_index()
+        shapes = _short(absorb_heritage_references(index, _both(index)))
+        assert ("Klass#", "extends", "Shape#", 6) in shapes
+        assert ("Sub#", "references", "Iface#", 4) in shapes
+        assert not [s for s in shapes if s[0] == "Sub#" and s[1] == "extends"]
+
+    def test_an_unreadable_file_is_the_same_as_no_text(self) -> None:
+        index = _keyword_index()
+        shapes = _short(absorb_heritage_references(index, _both(index), lines_of=lambda _d: None))
+        assert ("Sub#", "references", "Iface#", 4) in shapes
+
+
+def test_the_header_text_is_none_past_the_end_of_the_file() -> None:
+    from hypergumbo_core.scip.edges import _header_text, _heritage_keyword
+
+    assert _header_text(["a"], (0, 0), (3, 0)) is None
+    assert _heritage_keyword(None) == ""
+    assert _header_text(["class A", "  extends B {"], (0, 6), (1, 10)) == "A\n  extends "
+    assert _heritage_keyword("A\n  extends ") == "extends"
+    assert _heritage_keyword("A<T") is None
+    # A keyword inside the type parameters is not the header's own.
+    assert _heritage_keyword("Sub<T extends Arg> ") is None

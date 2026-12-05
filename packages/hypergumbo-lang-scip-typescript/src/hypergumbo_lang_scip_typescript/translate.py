@@ -333,6 +333,10 @@ class ByteColumns:
         self._root = repo_root
         self._lines: Dict[str, Optional[List[str]]] = {}
 
+    def lines(self, document: str) -> Optional[List[str]]:
+        """The document's lines, or ``None`` when it cannot be read."""
+        return self._read(document)
+
     def _read(self, document: str) -> Optional[List[str]]:
         if document not in self._lines:
             lines: Optional[List[str]] = None
@@ -396,7 +400,7 @@ def translate_scip_typescript_to_hg(
         index, run_id=run_id, resolve_symbol=internal_of, site_position=columns,
         namespaces_enclose=False,
     ))
-    edges = absorb_heritage_references(index, edges)
+    edges = absorb_heritage_references(index, edges, lines_of=columns.lines)
     if sites is not None:
         # A resolver of its own: the edges' resolver counts what it refused,
         # and the report says how many edge endpoints that was.

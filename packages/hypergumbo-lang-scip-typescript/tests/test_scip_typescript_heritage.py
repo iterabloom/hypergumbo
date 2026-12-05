@@ -3,7 +3,8 @@
 
 scip-typescript reports ``class MyService implements IService`` twice: as a
 Relationship (``implements``, no position) and as an Occurrence of
-``IService`` inside the class (a ``references`` edge). And each method
+``IService`` inside the class (a ``references`` edge). It writes the same
+Relationship for ``extends Base``, and none for an interface's ``extends``. And each method
 implementing a method is one Relationship flagged ``is_implementation`` and
 ``is_reference``. The syntax arm is the live ``javascript`` analyzer, the
 backend the committed scip-typescript 0.4.0 recording through this package's
@@ -23,6 +24,7 @@ from hypergumbo_lang_mainstream.js_ts import analyze_javascript
 from hypergumbo_lang_scip_typescript.translate import translate_scip_typescript_to_hg
 
 from recorded_scip_typescript_0_4_0 import (
+    HERITAGE_PROJECT_EXTENDS,
     HERITAGE_PROJECT_IMPLEMENTS,
     HERITAGE_PROJECT_OVERRIDES,
     HERITAGE_PROJECT_REFERENCES,
@@ -67,6 +69,25 @@ class TestTheHeritageOfATypeIsOneEdge:
             (src, dst, line) for src, _t, dst, line in HERITAGE_PROJECT_IMPLEMENTS
         ]
 
+    def test_a_class_extending_a_class_and_an_interface_extending_one_are_extends(
+        self,
+    ) -> None:
+        """The compiler writes ``is_implementation`` for ``class MyService
+        extends Base`` too, and nothing for ``interface IDerived extends
+        IBase``: both are ``extends``, one edge each with the syntax arm's."""
+        symbols, edges = _merged()
+        assert _named(symbols, edges, "extends") == [
+            (src, dst, line) for src, _t, dst, line in HERITAGE_PROJECT_EXTENDS
+        ]
+        by_id = {s.id: s for s in symbols}
+        for src, _t, dst, _line in HERITAGE_PROJECT_EXTENDS:
+            between = [e for e in edges if by_id.get(e.src) is not None
+                       and by_id[e.src].name == src and by_id.get(e.dst) is not None
+                       and by_id[e.dst].name == dst]
+            assert [e.edge_type for e in between] == ["extends"], (src, dst)
+            assert sorted(between[0].origin) == ["javascript", "scip"]
+            assert "call_lines" not in (between[0].meta or {})
+
     def test_the_header_on_one_line_is_the_corpus_shape(self) -> None:
         """``class Single implements IService {``: exactly one edge between the
         two, ``implements``, at the class's line, the syntax arm's own."""
@@ -89,8 +110,7 @@ class TestTheHeritageOfATypeIsOneEdge:
         assert edge.line == 25 and "call_lines" not in (edge.meta or {})
 
     def test_the_references_that_stay(self) -> None:
-        """A member naming the interface, a field's type, and the interface's
-        own ``extends`` (no Relationship) stay ``references``."""
+        """A member naming the interface and a field's type stay ``references``."""
         symbols, edges = _merged()
         to_types = [(s, d, line) for s, d, line in _named(symbols, edges, "references")
                     if d in {"IBase", "IService", "IDerived", "Base"}]

@@ -42,8 +42,11 @@ matching how most hypergumbo linkers emit ``dispatches_to`` /
 
 SCIP ``Relationship`` → edge type map:
 
-* ``is_implementation=True`` → ``implements``, or ``overrides`` when both
-  endpoints are METHOD descriptors (``name().``)
+* ``is_implementation=True`` → ``overrides`` when both endpoints are METHOD
+  descriptors (``name().``); between two TYPE descriptors (``Name#``),
+  ``implements`` when a type not declared an interface is related to one
+  declared an interface (``SymbolInformation.kind``), else ``extends``; any
+  other pair, ``implements``
 * ``is_reference=True`` → ``references``, unless ``is_implementation`` is
   set on the same Relationship
 * ``is_type_definition=True`` → ``references``
@@ -114,9 +117,10 @@ DESTINATION the resolver returned ``None`` for and never about a source.
 """
 from __future__ import annotations
 
-from collections import Counter
+import re
+from collections import defaultdict
 from dataclasses import replace
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ir import Edge, mint_edge_id
 from ._generated import scip_pb2
@@ -135,6 +139,10 @@ _RELATION_EDGE_TYPES: "list[tuple[str, str]]" = [
     ("is_definition", "references"),
 ]
 
+#: The generated protobuf module carries no type information for its enums.
+_pb: Any = scip_pb2
+_INTERFACE: int = _pb.SymbolInformation.Kind.Value("Interface")
+
 _SCIP_EVIDENCE_TYPE = "scip_relationship"
 _SCIP_EDGE_CONFIDENCE = 0.9  # Explicit SCIP relationship from the upstream indexer
 
@@ -150,6 +158,40 @@ def _is_method(symbol: str) -> bool:
 def _both_methods(src: str, dst: str) -> bool:
     """An implementation between two METHOD descriptors is an override."""
     return _is_method(src) and _is_method(dst)
+
+
+def _declared_kinds(index: Any) -> Dict[str, int]:
+    """Every symbol's declared ``SymbolInformation.kind``, where one is set."""
+    kinds: Dict[str, int] = {}
+    for info in index.external_symbols:
+        if info.kind:
+            kinds[info.symbol] = info.kind
+    for doc in index.documents:
+        for info in doc.symbols:
+            if info.kind:
+                kinds[info.symbol] = info.kind
+    return kinds
+
+
+def _type_relationship(src: str, dst: str, kinds: Dict[str, int]) -> str:
+    """The is-a relationship between two types an implementation states.
+
+    ``implements`` only when a type not declared an interface is related to
+    one declared an interface; every other pair is ``extends``. SCIP has one
+    flag for both: scip-typescript sets ``is_implementation`` on ``class A
+    extends B`` as on ``class A implements I``, and scip-python on every base
+    class. The KIND decides, read from the index, not the syntax arm: the
+    merge pass runs after this translation and the syntax arm's records are
+    not at hand here. scip-typescript declares no kind, and its translation
+    fills each from the hover text the compiler writes (``class B``,
+    ``interface I``) before this runs; scip-python declares none either, and
+    Python has no interfaces, so every base class is ``extends`` -- the
+    word both syntax arms use. A heritage token's own keyword overrides this
+    where the source text is at hand (:func:`absorb_heritage_references`).
+    """
+    if kinds.get(dst) == _INTERFACE and kinds.get(src) != _INTERFACE:
+        return "implements"
+    return "extends"
 
 
 def scip_index_to_edges(
@@ -176,6 +218,7 @@ def scip_index_to_edges(
         about stability should rely on that ordering, not on sets.
     """
     out: List[Edge] = []
+    kinds = _declared_kinds(index)
     for doc in index.documents:
         # A symbol defined here more than once names its record by where
         # :mod:`.index` placed it (resolve.py, rule 2; WI-pukar).
@@ -209,6 +252,8 @@ def scip_index_to_edges(
                     emitted.add(edge_type)
                     if flag_name == "is_implementation" and _both_methods(src_raw, dst_raw):
                         edge_type = "overrides"
+                    elif flag_name == "is_implementation" and _is_type(src_raw) and _is_type(dst_raw):
+                        edge_type = _type_relationship(src_raw, dst_raw, kinds)
                     out.append(Edge.create(
                         src=src_resolved,
                         dst=dst_resolved,
@@ -232,20 +277,63 @@ def _is_type(symbol: str) -> bool:
     """Whether ``symbol``'s leaf descriptor is a TYPE (``Name#``)."""
     try:
         return parse_scip_symbol(symbol).descriptors[-1].kind is DescriptorKind.TYPE
-    except ValueError:  # pragma: no cover - a Definition's own symbol parses
+    except ValueError:  # a malformed symbol names no type
         return False
 
 
-def _heritage_occurrences(
-    index: Any,
-) -> "Tuple[Counter[Tuple[str, str, int]], dict[Tuple[str, str, int], int]]":
+#: A source file's lines, or ``None`` when it cannot be read.
+LinesOf = Callable[[str], Optional[List[str]]]
+
+#: One heritage token: (type symbol, named symbol, 1-indexed token line) ->
+#: the type's 1-indexed NAME line and the token's keyword (see
+#: :func:`_heritage_keyword`), in occurrence order.
+_Heritage = Dict[Tuple[str, str, int], List[Tuple[int, Optional[str]]]]
+
+_HERITAGE_TOKENS = re.compile(r"[<>()\[\]]|\b(?:extends|implements)\b")
+
+
+def _header_text(lines: List[str], start: Tuple[int, int], token: Tuple[int, int]) -> Optional[str]:
+    """The source from a type's name to a heritage token (0-indexed positions)."""
+    if not 0 <= start[0] <= token[0] < len(lines):
+        return None
+    if start[0] == token[0]:
+        return lines[start[0]][start[1]:token[1]]
+    return "\n".join([lines[start[0]][start[1]:], *lines[start[0] + 1:token[0]],
+                      lines[token[0]][:token[1]]])
+
+
+def _heritage_keyword(text: Optional[str]) -> Optional[str]:
+    """The keyword a heritage token follows at the header's own level.
+
+    ``""`` when the text is not at hand; ``None`` when the token is nested
+    (a type argument ``I<K>``, a constraint ``<T extends J>``, a call's
+    argument ``mixin(B)``) or follows no keyword; else ``extends`` or
+    ``implements``. Brackets are counted on the text between the type's
+    name and the token, with ``=>`` set aside (a function type's arrow).
+    Columns are SCIP's UTF-16 units read as code points: a character outside
+    the Basic Multilingual Plane earlier on the token's line moves it by one.
+    """
+    if text is None:
+        return ""
+    depth, keyword = 0, None
+    for found in _HERITAGE_TOKENS.finditer(text.replace("=>", "  ")):
+        token = found.group(0)
+        if token in "<([":
+            depth += 1
+        elif token in ">)]":
+            depth -= 1
+        elif depth == 0:
+            keyword = token
+    return keyword if depth == 0 else None
+
+
+def _heritage_occurrences(index: Any, lines_of: Optional[LinesOf]) -> _Heritage:
     """The references a type's HERITAGE makes: those after the type's name
     and before its first member's Definition (``class A extends B implements
-    C {``). Keyed ``(type symbol, named symbol, 1-indexed line)``: how many,
-    and the 1-indexed line of the type's name."""
-    found: "Counter[Tuple[str, str, int]]" = Counter()
-    declared_at: "dict[Tuple[str, str, int], int]" = {}
+    C {``)."""
+    found: _Heritage = defaultdict(list)
     for doc in index.documents:
+        lines = lines_of(doc.relative_path) if lines_of is not None else None
         defs: "list[Tuple[str, Tuple[int, int], Tuple[int, int, int, int]]]" = []
         for occ in doc.occurrences:
             if not occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
@@ -265,67 +353,87 @@ def _heritage_occurrences(
                     continue
                 ref = _parse_range(list(occ.range))
                 if ref is not None and start <= (ref[0], ref[1]) < end:
-                    found[(owner, occ.symbol, ref[0] + 1)] += 1
-                    declared_at[(owner, occ.symbol, ref[0] + 1)] = start[0] + 1
-    return found, declared_at
+                    keyword = _heritage_keyword(
+                        _header_text(lines, start, (ref[0], ref[1]))
+                        if lines is not None else None)
+                    found[(owner, occ.symbol, ref[0] + 1)].append((start[0] + 1, keyword))
+    return found
 
 
-def absorb_heritage_references(index: scip_pb2.Index, edges: List[Edge]) -> List[Edge]:
-    """Fold a type's heritage token into its ``implements`` relationship edge.
+#: The edge types an ``is_implementation`` relationship between types becomes.
+_TYPE_RELATIONSHIPS = frozenset({"implements", "extends"})
+
+
+def absorb_heritage_references(
+    index: scip_pb2.Index, edges: List[Edge], *, lines_of: Optional[LinesOf] = None,
+) -> List[Edge]:
+    """Make a type's heritage token one edge: its is-a relationship.
 
     ``class MyService implements IService`` names ``IService`` once, and SCIP
     reports it twice: as the Relationship :func:`scip_index_to_edges` turns
-    into ``implements`` (with no position: ``line`` 0), and as an Occurrence
-    :func:`.calls.scip_index_to_call_edges` attributes to the class as
-    ``references`` (the class is the innermost Definition around it). One
-    token is one edge. A ``references`` occurrence edge is absorbed into the
-    ``implements`` edge on the same endpoints (an ``is_implementation``
-    Relationship) ONLY when its source is the type itself, not a member, and
-    its token lies in the type's heritage (after the type's name, before its
-    first member's Definition). The 0 becomes the line of the TYPE'S NAME, and
-    the id is re-minted by the producer's rule. The name's line, not the
-    token's: the TypeScript syntax arm puts a heritage edge on the
-    declaration's line,
-    and the merge pass reads two producers' edges as one site only on one
-    line. On a header written over several lines (``class MyService`` /
-    ``extends Base`` / ``implements IService {``) the token's line would be a
-    second site of one declaration; the name's line is the syntax arm's on
-    every shape measured (one line, several lines, decorated, documented,
-    one-liner). A reference to the same interface
-    from a member (a field typed ``IService``, a ``super.run()`` call) is
-    another relationship and stays. Runs on the two shims' combined output,
-    after both; returns the edges kept, in order.
+    into ``implements`` or ``extends`` (with no position: ``line`` 0), and as
+    an Occurrence :func:`.calls.scip_index_to_call_edges` attributes to the
+    class as ``references`` (the class is the innermost Definition around
+    it). One token is one edge. A ``references`` occurrence edge is absorbed
+    into the relationship edge on the same endpoints ONLY when its source is
+    the type itself, not a member, and its token lies in the type's heritage
+    (after the type's name, before its first member's Definition). The 0
+    becomes the line of the TYPE'S NAME, and the id is re-minted by the
+    producer's rule. The name's line, not the token's: the TypeScript syntax
+    arm puts a heritage edge on the declaration's line, and the merge pass
+    reads two producers' edges as one site only on one line. On a header
+    written over several lines (``class MyService`` / ``extends Base`` /
+    ``implements IService {``) the token's line would be a second site of one
+    declaration; the name's line is the syntax arm's on every shape measured
+    (one line, several lines, decorated, documented, one-liner).
+
+    With ``lines_of`` (the source text), the keyword the token follows names
+    the relationship, over the kind rule of :func:`_type_relationship`: TS
+    lets a class ``implements`` a class. And a heritage token with no
+    Relationship to absorb it -- scip-typescript writes none for ``interface
+    IDerived extends IBase`` -- becomes that keyword's edge itself, at the
+    name's line, when it names a TYPE at the header's own level; a type
+    argument (``extends Base<Arg>``), a constraint (``<T extends Arg>``) or a
+    call's argument stays a reference. Without the text, such a token stays
+    a reference. A reference to the same type from a member (a field typed
+    ``IService``, a ``super.run()`` call) is another relationship and stays.
+    Runs on the two shims' combined output, after both; returns the edges
+    kept, in order.
     """
-    heritage, declared_at = _heritage_occurrences(index)
-    implementations = {
+    heritage = _heritage_occurrences(index, lines_of)
+    relationships = {
         (edge.src, edge.dst, (edge.meta or {}).get("scip_src_symbol"),
          (edge.meta or {}).get("scip_dst_symbol")): at
         for at, edge in enumerate(edges)
-        if edge.edge_type == "implements" and edge.evidence_type == _SCIP_EVIDENCE_TYPE
+        if edge.edge_type in _TYPE_RELATIONSHIPS and edge.evidence_type == _SCIP_EVIDENCE_TYPE
     }
     absorbed: set[int] = set()
-    line_of: "dict[int, int]" = {}
+    placed: "dict[int, Tuple[int, Optional[str]]]" = {}
     for at, edge in enumerate(edges):
         if edge.edge_type != "references" or edge.evidence_type == _SCIP_EVIDENCE_TYPE:
             continue
         meta = edge.meta or {}
         owner, named = meta.get("scip_src_symbol"), meta.get("scip_dst_symbol")
-        target = implementations.get((edge.src, edge.dst, owner, named))
-        site = (str(owner), str(named), edge.line)
-        if target is None or heritage[site] <= 0:
+        tokens = heritage.get((str(owner), str(named), edge.line))
+        if not tokens:
             continue
-        heritage[site] -= 1
-        absorbed.add(at)
-        line_of.setdefault(target, declared_at[site])
+        name_line, keyword = tokens.pop(0)
+        target = relationships.get((edge.src, edge.dst, owner, named))
+        if target is not None:
+            absorbed.add(at)
+            placed.setdefault(target, (name_line, keyword or None))
+        elif keyword and _is_type(str(named)):
+            placed[at] = (name_line, keyword)
     kept: List[Edge] = []
     for at, edge in enumerate(edges):
         if at in absorbed:
             continue
-        line = line_of.get(at)
-        if line is not None:
+        if at in placed:
+            line, keyword = placed[at]
+            edge_type = keyword or edge.edge_type
             edge = replace(
-                edge, line=line,
-                id=mint_edge_id(edge.src, edge.dst, edge.edge_type, line),
+                edge, line=line, edge_type=edge_type,
+                id=mint_edge_id(edge.src, edge.dst, edge_type, line),
             )
         kept.append(edge)
     return kept
