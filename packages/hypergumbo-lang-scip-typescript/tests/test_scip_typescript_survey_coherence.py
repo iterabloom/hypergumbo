@@ -29,6 +29,7 @@ from hypergumbo_core.runtime_coherence import (
     find_offenders,
     load_allowlist,
 )
+from hypergumbo_core.scip._generated import scip_pb2
 
 from recorded_scip_typescript_0_4_0 import (
     corpus_project_index_bytes,
@@ -110,7 +111,9 @@ def test_the_heritage_recording_is_coherent_with_an_overriding_method_that_calls
     ``Base.run`` to it: the TypeScript method partition holds ``calls``,
     ``dispatches_to`` and ``overrides``, each a relationship of its own, and
     admitted (ADR-0023 section 3 amendment of 2026-12-05). A class extending a
-    class and an interface extending one are ``extends`` only."""
+    class and an interface extending one are ``extends`` only. A field's type
+    (``inner: IService``, ``other: IBase``) is no reference of its class: no
+    partition is left un-admitted."""
     behavior_map = _survey(tmp_path, monkeypatch, "1",
                            heritage_project_root, heritage_project_index_bytes)
     assert behavior_map["_asked"]
@@ -130,12 +133,28 @@ def test_the_heritage_recording_is_coherent_with_an_overriding_method_that_calls
         and e.get("line")
     }
     assert between == {("MyService", "Base"): "extends", ("IDerived", "IBase"): "extends"}
-    remaining = [(o.partition_key, sorted(o.edge_types)) for o in _unadmitted(behavior_map)]
-    # The one offender left is a known defect, reported and not admitted: a
-    # field's type (``inner: IService``, ``other: IBase``) is credited to the
-    # CLASS, because scip-typescript gives a field's Definition no extent, so
-    # the class is the innermost declaration around the token. When that is
-    # fixed this line goes, and the list is empty.
-    assert remaining == [
-        (("class", "typescript", "interface", "typescript"), ["implements", "references"]),
-    ], remaining
+    # Reach: the recording holds the two fields, each typed by an interface,
+    # and the index has the type token after each field's name.
+    source = (heritage_project_root() / "src" / "main.ts").read_text().splitlines()
+    assert "inner: IService | null" in source[27] and "other: IBase | null" in source[39]
+    nodes = {(n["name"].rsplit(".", 1)[-1], n["span"]["start_line"])
+             for n in behavior_map["nodes"] if n["language"] == "typescript"}
+    assert {("inner", 28), ("other", 40)} <= nodes
+    index = scip_pb2.Index()
+    index.ParseFromString(heritage_project_index_bytes())
+    occurrences = {(o.symbol.rsplit("/", 1)[-1], tuple(o.range), o.symbol_roles & 1,
+                    len(o.enclosing_range)) for o in index.documents[0].occurrences}
+    assert {("MyService#inner.", (27, 2, 7), 1, 0), ("IService#", (27, 9, 17), 0, 0),
+            ("Tiny#other.", (39, 37, 42), 1, 0), ("IBase#", (39, 44, 49), 0, 0)} <= occurrences
+    references = {
+        (by_id[e["src"]]["name"], by_id[e["dst"]]["name"], e.get("line"))
+        for e in behavior_map["edges"] if e["src"] in by_id and e["dst"] in by_id
+        and e["type"] == "references" and by_id[e["dst"]]["kind"] == "interface"
+    }
+    # A field's type is no reference of its class: the index gives a field
+    # no extent, so the token is in a member the index does not bound, and
+    # it is credited to none. The control: a method naming the interface in
+    # its body keeps that reference.
+    assert ("MyService.run", "IService", 31) in references
+    assert not [r for r in references if r[0] in {"MyService", "Tiny"}], references
+    assert _unadmitted(behavior_map) == []

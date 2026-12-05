@@ -34,8 +34,10 @@ files, not that the files held nothing.
 WHAT THIS ARM DOES NOT DO. It reads no Vue or Svelte file (the compiler does
 not). A call made in top-level code, or inside a function the index gives no
 symbol (an anonymous callback), is credited to the innermost declaration the
-index does model, or to none: the shared ingest's rule. A reference to a
-library or a dependency is not an edge.
+index does model, or to none: the shared ingest's rule. A reference inside a
+class member the index gives no extent (a field's type or initializer, a
+class-field arrow, an accessor's body) is credited to none, not to the
+class. A reference to a library or a dependency is not an edge.
 
 WHAT IT HANDS OVER BESIDES RECORDS. The site table
 (``AnalysisResult.site_references``): what the index references at each

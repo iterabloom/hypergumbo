@@ -767,3 +767,95 @@ def test_a_declared_namespace_block_is_no_caller_either() -> None:
     assert edge.src == inner
     assert scip_index_to_call_edges(
         index, resolve_symbol=_raw, run_id="test", namespaces_enclose=False) == []
+
+
+# ---------------------------------------------------------------------------
+# ``types_enclose_members=False``: a reference in a type's body that no
+# member's extent contains sits in a member the index gives no extent for (a
+# field's type, an accessor's body). It is credited to none, not to the type.
+# scip-typescript gives a field's Definition no ``enclosing_range``.
+# ---------------------------------------------------------------------------
+
+_TS = "scip-typescript npm p 1.0.0 src/`a.ts`/"
+
+
+def _class_with_a_typed_field() -> scip_pb2.Index:
+    """``class C<T> implements I {`` (line 0) / ``inner: I | null;`` (1) /
+    ``run() {`` (3) / ``const x: I = this;`` (4) / ``}`` / ``}`` (6)."""
+    cls, iface = _TS + "C#", _TS + "I#"
+    return _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=DEFINITION_ROLE,
+                            range=[10, 17, 18], enclosing_range=[10, 0, 12, 1]),
+        scip_pb2.Occurrence(symbol=cls, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 6, 7], enclosing_range=[0, 0, 6, 1]),
+        # A type parameter is part of the header, not a member.
+        scip_pb2.Occurrence(symbol=cls + "[T]", symbol_roles=DEFINITION_ROLE, range=[0, 8, 9]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[0, 22, 23]),
+        # The field: a Definition with no extent, and its type after its name.
+        scip_pb2.Occurrence(symbol=cls + "inner.", symbol_roles=DEFINITION_ROLE, range=[1, 2, 7]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[1, 9, 10]),
+        scip_pb2.Occurrence(symbol=cls + "run().", symbol_roles=DEFINITION_ROLE,
+                            range=[3, 2, 5], enclosing_range=[3, 2, 5, 3]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[4, 13, 14]),
+    ]))
+
+
+def _shapes(edges: "list[Edge]") -> "set[tuple[str, str, int]]":
+    return {(e.src.removeprefix(_TS), e.dst.removeprefix(_TS), e.line) for e in edges}
+
+
+def test_reach_the_field_has_no_extent_and_its_type_is_inside_the_class() -> None:
+    occurrences = _class_with_a_typed_field().documents[0].occurrences
+    [field] = [o for o in occurrences if o.symbol == _TS + "C#inner."]
+    assert field.symbol_roles & DEFINITION_ROLE and not len(field.enclosing_range)
+    assert [list(o.range) for o in occurrences
+            if o.symbol == _TS + "I#" and not o.symbol_roles] == [[0, 22, 23], [1, 9, 10], [4, 13, 14]]
+
+
+def test_by_default_the_class_is_credited_with_its_fields_type() -> None:
+    """The control: the Rust and Python arms keep what they had."""
+    assert _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test")) == {
+        ("C#", "I#", 1), ("C#", "I#", 2), ("C#run().", "I#", 5)}
+
+
+def test_a_fields_type_is_no_reference_of_its_class() -> None:
+    assert _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test",
+        types_enclose_members=False)) == {("C#", "I#", 1), ("C#run().", "I#", 5)}
+
+
+def test_a_method_body_keeps_its_reference_and_the_header_its_own() -> None:
+    """The controls: a reference inside a member's extent is the member's,
+    and a header token (after a type parameter, before the first member) is
+    the type's, for the heritage absorption to read."""
+    edges = _shapes(scip_index_to_call_edges(
+        _class_with_a_typed_field(), resolve_symbol=_raw, run_id="test",
+        types_enclose_members=False))
+    assert ("C#run().", "I#", 5) in edges and ("C#", "I#", 1) in edges
+
+
+def test_a_type_with_no_member_keeps_every_reference_in_it() -> None:
+    """``type U = I | J``: no member, so no body; its references are its own."""
+    alias, iface = _TS + "U#", _TS + "I#"
+    index = _idx(_doc_with(path="src/a.ts", occurrences=[
+        scip_pb2.Occurrence(symbol=alias, symbol_roles=DEFINITION_ROLE,
+                            range=[0, 5, 6], enclosing_range=[0, 0, 20]),
+        scip_pb2.Occurrence(symbol=iface, symbol_roles=0, range=[0, 9, 10]),
+    ]))
+    assert _shapes(scip_index_to_call_edges(
+        index, resolve_symbol=_raw, run_id="test", types_enclose_members=False)) == {
+        ("U#", "I#", 1)}
+
+
+def test_a_type_defined_twice_in_a_document_has_a_body_of_each() -> None:
+    """Two Definitions of one type symbol (scip-python names a class nested in
+    two methods alike): each body starts at the member inside ITS extent."""
+    from hypergumbo_core.scip.calls import type_body_starts
+
+    cls = _TS + "Outer#Local#"
+    defs = [
+        (cls, (0, 6), (0, 0, 3, 1)), (cls + "x.", (1, 2), (1, 2, 1, 3)),
+        (cls, (10, 6), (10, 0, 13, 1)), (cls + "y.", (11, 2), (11, 2, 11, 3)),
+    ]
+    assert type_body_starts(defs) == {0: (1, 2), 2: (11, 2)}

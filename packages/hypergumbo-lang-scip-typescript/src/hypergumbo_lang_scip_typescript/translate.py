@@ -44,7 +44,12 @@ scip-typescript 0.4.0 does that the other SCIP producers do not.
    asked to take no namespace as an encloser (``namespaces_enclose=False``),
    so a reference in top-level code has no enclosing declaration in the
    index, and the shared rule is to skip it rather than name a caller that
-   is not one.
+   is not one. Nor is a type the encloser of a reference in its body
+   (``types_enclose_members=False``): the indexer gives a field, an
+   accessor, a signature and an enum member no extent, so the type of a
+   field (``inner: IService``), a getter's body and a class-field arrow
+   would otherwise be the class's own references. They sit in a member whose
+   end the index does not give, and are skipped; the class keeps its header.
 
 5. **Names in angle brackets** (:func:`_declared_name`): ``<constructor>``,
    ``<get>size``, ``<set>size``. The declaration is ``constructor`` and
@@ -398,7 +403,7 @@ def translate_scip_typescript_to_hg(
     columns = ByteColumns(repo_root)
     edges.extend(scip_index_to_call_edges(
         index, run_id=run_id, resolve_symbol=internal_of, site_position=columns,
-        namespaces_enclose=False,
+        namespaces_enclose=False, types_enclose_members=False,
     ))
     edges = absorb_heritage_references(index, edges, lines_of=columns.lines)
     if sites is not None:

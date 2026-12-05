@@ -124,8 +124,7 @@ SAMPLE_PROJECT_SYMBOLS = [
 #: Read against the source, each is a call the caller's own body makes,
 #: except the two the docstring of the analyzer warns of: ``total`` is
 #: credited with the call its ``forEach`` callback makes and ``names`` with
-#: its ``map`` callback's, and the class ``Square`` with the call in its
-#: class-field arrow.
+#: its ``map`` callback's.
 SAMPLE_PROJECT_CALLS = [
     ("src/app.ts", "main", "src/app.ts", "constructor", 28),
     ("src/app.ts", "main", "src/app.ts", "names", 29),
@@ -133,7 +132,6 @@ SAMPLE_PROJECT_CALLS = [
     ("src/app.ts", "main", "src/shapes.ts", "constructor", 28),
     ("src/app.ts", "names", "src/shapes.ts", "label", 16),
     ("src/app.ts", "total", "src/shapes.ts", "area", 9),
-    ("src/shapes.ts", "Square", "src/shapes.ts", "label", 33),
     ("src/shapes.ts", "area", "src/shapes.ts", "scale", 30),
     ("src/shapes.ts", "label", "src/shapes.ts", "area", 44),
     ("tools/report.ts", "report", "src/shapes.ts", "constructor", 4),
@@ -147,6 +145,7 @@ SAMPLE_PROJECT_CALLS_NOT_EMITTED = [
     ("src/app.ts", 33, "main", "top-level code: no enclosing declaration"),
     ("scripts/build.js", 5, "clean", "the caller is an arrow function in an object literal"),
     ("tools/report.ts", 4, "describe", "the callee is a field holding a function: a reference"),
+    ("src/shapes.ts", 33, "label", "the caller is a class-field arrow: a member with no extent"),
 ]
 
 #: Edge counts by type. ``Square.area`` implementing ``Shape.area`` is the
@@ -154,8 +153,10 @@ SAMPLE_PROJECT_CALLS_NOT_EMITTED = [
 #: ``is_reference``, a Find-references hint that is no edge of its own.
 #: ``Square`` -> ``Shape`` and the field ``name`` -> ``Shape.name`` stay
 #: ``implements``; the ``Shape`` token of ``class Square implements Shape`` is
-#: that ``implements`` edge, not a ``references`` of its own.
-SAMPLE_PROJECT_EDGE_TYPES = {"calls": 10, "references": 12, "implements": 2, "overrides": 1}
+#: that ``implements`` edge, not a ``references`` of its own. The getter and
+#: the setter reading ``side`` (lines 22 and 26) are members with no extent:
+#: those references are credited to none, not to ``Square``.
+SAMPLE_PROJECT_EDGE_TYPES = {"calls": 9, "references": 10, "implements": 2, "overrides": 1}
 
 #: The syntax arm's records the index's records pair with, under the two
 #: declared anchors: every one of the 25, none ambiguous. The syntax arm
@@ -302,14 +303,12 @@ HERITAGE_PROJECT_OVERRIDES = [
     ("Tiny.ping", "IBase.ping"),
 ]
 
-#: References to a type that stay references, each for its reason: (src,
-#: dst, line). A field's type (a field has no extent, so its type is the
-#: class's own reference) on its own line and on the header's line; a
-#: method naming the interface in its body.
+#: References to a type that stay references: (src, dst, line). A method
+#: naming the interface in its body. A field's type, on its own line (28)
+#: and on the header's (40), is none: the field has no extent in the index,
+#: and its type is not the class's reference.
 HERITAGE_PROJECT_REFERENCES = [
-    ("MyService", "IService", 28),
     ("MyService.run", "IService", 31),
-    ("Tiny", "IBase", 40),
 ]
 
 
