@@ -124,7 +124,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..ir import Edge, mint_edge_id
 from ._generated import scip_pb2
-from .calls import _ROLE_DEFINITION, _definition_extent, _parse_range
+from .calls import (
+    _ROLE_DEFINITION, _definition_extent, _is_type, _parse_range, type_body_starts,
+)
 from .descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from .index import definition_count, placed_definitions
 from .resolve import (
@@ -273,14 +275,6 @@ def scip_index_to_edges(
 
 
 
-def _is_type(symbol: str) -> bool:
-    """Whether ``symbol``'s leaf descriptor is a TYPE (``Name#``)."""
-    try:
-        return parse_scip_symbol(symbol).descriptors[-1].kind is DescriptorKind.TYPE
-    except ValueError:  # a malformed symbol names no type
-        return False
-
-
 #: A source file's lines, or ``None`` when it cannot be read.
 LinesOf = Callable[[str], Optional[List[str]]]
 
@@ -329,8 +323,8 @@ def _heritage_keyword(text: Optional[str]) -> Optional[str]:
 
 def _heritage_occurrences(index: Any, lines_of: Optional[LinesOf]) -> _Heritage:
     """The references a type's HERITAGE makes: those after the type's name
-    and before its first member's Definition (``class A extends B implements
-    C {``)."""
+    and before its body (``class A extends B implements C {``), which starts
+    at its first member's Definition (:func:`.calls.type_body_starts`)."""
     found: _Heritage = defaultdict(list)
     for doc in index.documents:
         lines = lines_of(doc.relative_path) if lines_of is not None else None
@@ -343,11 +337,11 @@ def _heritage_occurrences(index: Any, lines_of: Optional[LinesOf]) -> _Heritage:
             if name is None or extent is None:
                 continue
             defs.append((occ.symbol, (name[0], name[1]), extent))
-        for owner, start, extent in defs:
+        bodies = type_body_starts(defs)
+        for at, (owner, start, extent) in enumerate(defs):
             if not _is_type(owner):
                 continue
-            members = [at for sym, at, _ in defs if sym != owner and sym.startswith(owner)]
-            end = min(members) if members else (extent[2], extent[3])
+            end = bodies.get(at, (extent[2], extent[3]))
             for occ in doc.occurrences:
                 if occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
                     continue

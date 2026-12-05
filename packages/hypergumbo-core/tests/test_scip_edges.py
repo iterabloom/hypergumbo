@@ -701,3 +701,21 @@ def test_the_header_text_is_none_past_the_end_of_the_file() -> None:
     assert _heritage_keyword("A<T") is None
     # A keyword inside the type parameters is not the header's own.
     assert _heritage_keyword("Sub<T extends Arg> ") is None
+
+
+def test_a_type_parameter_is_part_of_the_header_not_a_member() -> None:
+    """``interface Sub<T extends Arg> extends Iface<...>, Other {}`` with the
+    Definition scip-typescript writes for ``T`` (``Sub#[T]``): the heritage
+    runs to the first MEMBER, and a type parameter is none, so ``Iface`` and
+    ``Other`` stay ``extends``. The control is the same index without ``T``
+    (the class above)."""
+    index = _keyword_index()
+    occurrences = index.documents[0].occurrences
+    sub = _TS + "Sub#"
+    at = next(i for i, o in enumerate(occurrences) if o.symbol == sub) + 1
+    occurrences.insert(at, _occ(sub + "[T]", _at(3, "T"), definition=True))
+    # Reach: the type parameter's Definition precedes the heritage tokens.
+    assert [o.symbol for o in occurrences][at] == sub + "[T]"
+    shapes = _short(absorb_heritage_references(index, _both(index), lines_of=_lines))
+    assert ("Sub#", "extends", "Iface#", 4) in shapes
+    assert ("Sub#", "extends", "Other#", 4) in shapes

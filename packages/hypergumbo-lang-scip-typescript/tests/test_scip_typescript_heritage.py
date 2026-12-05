@@ -110,7 +110,7 @@ class TestTheHeritageOfATypeIsOneEdge:
         assert edge.line == 25 and "call_lines" not in (edge.meta or {})
 
     def test_the_references_that_stay(self) -> None:
-        """A member naming the interface and a field's type stay ``references``."""
+        """A method naming the interface stays a ``references``; a field's type is none."""
         symbols, edges = _merged()
         to_types = [(s, d, line) for s, d, line in _named(symbols, edges, "references")
                     if d in {"IBase", "IService", "IDerived", "Base"}]

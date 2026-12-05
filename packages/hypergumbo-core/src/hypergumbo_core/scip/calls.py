@@ -61,6 +61,23 @@ Enclosure resolution:
   module symbol has no extent, so its module-level references were never
   attributed). Producers that do not ask keep their attribution.
 
+* A producer that asks (``types_enclose_members=False``) has no TYPE
+  Definition (``Name#``: a class, an interface, an enum, a type alias) taken
+  as the encloser of a reference in the type's BODY: at or after its first
+  member's Definition (:func:`type_body_starts`). A reference there sits in a
+  member, and when no member's extent contains it, it sits in a member the
+  index gives no extent for. scip-typescript gives none to a field, an
+  accessor, a signature or an enum member, so the type of ``inner: IService``
+  and the calls in a getter's body or a class-field arrow were the class's
+  own. Where that member ends the index does not say (the next member's
+  decorators and modifiers come before its name), so the reference is not
+  credited to the member either: it is skipped, as one nothing encloses is.
+  The type keeps its header, the tokens before its first member (its
+  heritage, its decorators, its type parameters' constraints), which
+  :func:`.edges.absorb_heritage_references` reads. Only for a producer whose
+  type bodies hold nothing but members: a Python class body holds statements
+  of its own, and a Rust item has an extent for every member.
+
 * Definition occurrences themselves do not emit edges. A Definition is
   the introduction of a symbol, not a reference to it.
 
@@ -134,7 +151,7 @@ optional ``resolve_external_dst`` is consulted for a destination only, as in
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .. import resolved_by
 from ..ir import Edge
@@ -205,13 +222,22 @@ def _descriptor_says_callable(symbol: str) -> bool:
 
 
 @lru_cache(maxsize=None)
+def _leaf_kind(symbol: str) -> Optional[DescriptorKind]:
+    """``symbol``'s leaf descriptor kind, or ``None`` for a malformed symbol."""
+    try:
+        return parse_scip_symbol(symbol).descriptors[-1].kind
+    except (ValueError, IndexError):
+        return None
+
+
 def _is_namespace(symbol: str) -> bool:
     """Whether ``symbol``'s leaf descriptor is a NAMESPACE (``name/``)."""
-    try:
-        leaf = parse_scip_symbol(symbol).descriptors[-1]
-    except (ValueError, IndexError):
-        return False
-    return leaf.kind is DescriptorKind.NAMESPACE
+    return _leaf_kind(symbol) is DescriptorKind.NAMESPACE
+
+
+def _is_type(symbol: str) -> bool:
+    """Whether ``symbol``'s leaf descriptor is a TYPE (``Name#``)."""
+    return _leaf_kind(symbol) is DescriptorKind.TYPE
 
 
 def _edge_type_for(target_symbol: str, declared_kinds: "dict[str, int]") -> str:
@@ -281,6 +307,37 @@ def _area(span: Tuple[int, int, int, int]) -> Tuple[int, int]:
     return (el - sl, ec - sc)
 
 
+#: One Definition as :func:`type_body_starts` reads it: its symbol, where its
+#: name starts (``(line, column)``, 0-indexed) and its extent.
+_Placed = Tuple[str, Tuple[int, int], Tuple[int, int, int, int]]
+
+
+def type_body_starts(defs: "Sequence[_Placed]") -> "Dict[int, Tuple[int, int]]":
+    """Where each TYPE Definition's body starts, by its position in ``defs``.
+
+    A type's body starts at its first MEMBER's Definition: one whose symbol
+    extends the type's (``T#run().``, ``T#inner.``) and whose name lies inside
+    the type's extent. A type parameter (``T#[U]``) is no member: it is in the
+    header. Before that point is the type's header (``class A<T> extends B
+    implements C``). A type with no member has no entry: all of it is header.
+    The one rule both the heritage absorption (:mod:`.edges`) and the
+    attribution of a reference (``types_enclose_members``) read.
+    """
+    starts: "Dict[int, Tuple[int, int]]" = {}
+    for at, (owner, _name, extent) in enumerate(defs):
+        if not _is_type(owner):
+            continue
+        members = [
+            name for symbol, name, _extent in defs
+            if symbol != owner and symbol.startswith(owner)
+            and _leaf_kind(symbol) is not DescriptorKind.TYPE_PARAMETER
+            and _contains(extent, (name[0], name[1], name[0], name[1]))
+        ]
+        if members:
+            starts[at] = min(members)
+    return starts
+
+
 #: ``site_position(document, line, column)``: a Document position as the
 #: emitter wrote it (``line`` 0-indexed, ``column`` in the emitter's unit) ->
 #: ``(line, column)`` with the line 1-indexed and the column in UTF-8 bytes,
@@ -340,13 +397,15 @@ def scip_index_to_call_edges(
     resolve_external_dst: Optional[ExternalDstResolver] = None,
     site_position: Optional[SitePosition] = None,
     namespaces_enclose: bool = True,
+    types_enclose_members: bool = True,
 ) -> List[Edge]:
     """Emit hypergumbo ``Edge`` objects for SCIP non-Definition Occurrences.
 
     See the module docstring for enclosure semantics and edge shape;
     ``site_position``, when given, stamps ``meta["callee_token"]`` on the
     ``calls`` edges; ``namespaces_enclose=False`` takes no namespace
-    Definition as a caller.
+    Definition as a caller; ``types_enclose_members=False`` takes no type
+    as the caller of a reference in its body.
     """
     out: List[Edge] = []
     declared_kinds = _declared_kinds(index)
@@ -369,6 +428,8 @@ def scip_index_to_call_edges(
         # Symbols this Document defines more than once: their endpoints
         # say WHICH Definition they name (resolve.py, rule 2; WI-pukar).
         several = {sym for sym, n in definition_count(doc).items() if n > 1}
+        body_starts = {} if types_enclose_members else type_body_starts(
+            [(sym, (at[0] - 1, at[1]), span) for span, sym, at in defs])
 
         for occ in doc.occurrences:
             if occ.symbol_roles & _ROLE_DEFINITION:
@@ -382,7 +443,8 @@ def scip_index_to_call_edges(
             enclosing: Optional[str] = None
             enclosing_at: Optional[DefinedAt] = None
             enclosing_area: Optional[Tuple[int, int]] = None
-            for d_span, d_sym, d_at in defs:
+            enclosing_index = -1
+            for d_index, (d_span, d_sym, d_at) in enumerate(defs):
                 if not _contains(d_span, ref_span):
                     continue
                 area = _area(d_span)
@@ -390,8 +452,13 @@ def scip_index_to_call_edges(
                     enclosing = d_sym
                     enclosing_at = d_at
                     enclosing_area = area
+                    enclosing_index = d_index
 
             if enclosing is None or enclosing == occ.symbol:
+                continue
+            body = body_starts.get(enclosing_index)
+            if body is not None and (ref_span[0], ref_span[1]) >= body:
+                # In a member the index gives no extent: credited to none.
                 continue
 
             # INV-sipod: both ends are read in this Document. The enclosing
