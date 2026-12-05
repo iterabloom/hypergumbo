@@ -241,6 +241,8 @@ class TestTheCallEdgesAgreeWithTheIncumbentWhereBothSeeTheCall:
             "twins": sum(twins_by_types.values()),
             "twins_calls_calls": twins_by_types[("calls", "calls")],
             "twins_references_calls": twins_by_types[("references", "calls")],
+            "twins_references_references": twins_by_types[("references", "references")],
+            "twins_references_instantiates": twins_by_types[("references", "instantiates")],
         }
         # (the post-fold key is pinned by the merge-pass test below)
         assert measured == {k: AARDVARK_DNS_CALL_SITE_TALLY[k] for k in measured}
@@ -249,7 +251,10 @@ class TestTheCallEdgesAgreeWithTheIncumbentWhereBothSeeTheCall:
         assert all(
             (e.edge_type == "calls") == (kind_of.get(e.dst) in callable_kinds) for e in scip_edges
         )
-        assert set(twins_by_types) == {("calls", "calls"), ("references", "calls")}
+        assert set(twins_by_types) == {
+            ("calls", "calls"), ("references", "calls"),
+            ("references", "references"), ("references", "instantiates"),
+        }
 
 
 def _tree_sitter_arm() -> tuple[list[Symbol], list, dict[str, str]]:
@@ -438,7 +443,7 @@ class TestTheMergePassOnBothArms:
     def test_shared_call_sites_are_folded_and_corroborated(self) -> None:
         """WI-kokiz folds the endpoints; WI-binis folds the agreeing edges in
         the same pass (§11) and combines their confidence (§13): every one of
-        the shared call keys becomes ONE edge, corroborated at 0.95 because
+        the shared call and reference keys becomes ONE edge, corroborated at 0.95 because
         the two arms reached it by distinct pathways, both originals kept."""
         symbols, edges, runs = _both_arms()
         tree_sitter_edges = [e for e in edges if e.origin == ["rust"]]
@@ -450,12 +455,15 @@ class TestTheMergePassOnBothArms:
         # is "nothing dangles on a dropped id", not "every endpoint exists").
         dropped = set(report.id_remap)
         assert not any(e.src in dropped or e.dst in dropped for e in edges)
-        shared = AARDVARK_DNS_CALL_SITE_TALLY["shared_call_keys_after_fold"]
+        shared_calls = AARDVARK_DNS_CALL_SITE_TALLY["shared_call_keys_after_fold"]
+        shared = shared_calls + AARDVARK_DNS_CALL_SITE_TALLY["shared_reference_keys_after_fold"]
         assert report.edges_folded == AARDVARK_DNS_CALL_SITE_TALLY["edges_absorbed_by_fold"]
         assert report.corroborated == shared  # every survivor corroborated
         folded = [e for e in edges if e.origin == ["rust", "scip"]]
         assert len(folded) == shared
-        assert all(e.edge_type == "calls" for e in folded)
+        assert Counter(e.edge_type for e in folded) == {
+            "calls": shared_calls, "references": shared - shared_calls,
+        }
         assert all(e.confidence == 0.95 and e.confidence_source == "corroborated" for e in folded)
         assert all(e.attribution["confidence"] == ["rust", "rust_analyzer"] for e in folded)
         assert all(
@@ -487,7 +495,10 @@ class TestTheAgreementInstrumentOnBothArms:
             a.attribute: (a.agree, a.disagree, a.only["rust"], a.only["rust_analyzer"]) for a in report.attributes
         } == AARDVARK_DNS_ATTRIBUTE_AGREEMENT
         assert {(e.edge_type, e.resolved): (e.both, e.only["rust"], e.only["rust_analyzer"]) for e in report.edges} == AARDVARK_DNS_EDGE_OVERLAP
-        assert report.corroborated_edges == AARDVARK_DNS_CALL_SITE_TALLY["shared_call_keys_after_fold"]
+        assert report.corroborated_edges == (
+            AARDVARK_DNS_CALL_SITE_TALLY["shared_call_keys_after_fold"]
+            + AARDVARK_DNS_CALL_SITE_TALLY["shared_reference_keys_after_fold"]
+        )
         assert report.superseded_edges == AARDVARK_DNS_CALL_SITE_TALLY["superseded_stubs"]
         by_attr = {a.attribute: a for a in report.attributes}
         assert by_attr["kind"].shapes == []
