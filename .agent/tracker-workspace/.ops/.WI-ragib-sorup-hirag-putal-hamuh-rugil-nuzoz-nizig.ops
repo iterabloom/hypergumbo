@@ -1,0 +1,23 @@
+- op: create  # ad03
+  at: '2026-12-06T11:23:02Z'  # ad03
+  by: agent  # ad03
+  actor: jgstern_agent  # ad03
+  clock: 1  # ad03
+  nonce: ad03  # ad03
+  data:  # ad03
+    kind: work_item  # ad03
+    title: "csharp: a property of the enclosing or an inherited type read bare is stated as a qualifier, seen on Dapper connection (629 stubs)"  # ad03
+    status: todo_hard  # ad03
+    priority: 3  # ad03
+    parent:  # ad03
+    tags:  # ad03
+    - csharp  # ad03
+    - batch7_followup  # ad03
+    - call_graph  # ad03
+    - analysis_quality  # ad03
+    isbefore: []  # ad03
+    duplicate_of: []  # ad03
+    not_duplicate_of: []  # ad03
+    pr_ref:  # ad03
+    description: "REPRO (dev ca1a9387b): Dapper tests/Dapper.Tests/TestBase.cs:96 `protected DbConnection connection =>`; tests/Dapper.Tests/MiscTests.cs:119 and ParameterTests.cs:1486 `connection.Query(..)`: the stub states qualifier `connection`, a lowercase name that is no type.\n\nMECHANISM: csharp.py reads a bare receiver name that is no local, parameter or field of the file as a type qualifier; an inherited property (declared in another file) is not looked up.\n\nEXTENT: Dapper 629 stubs with qualifier `connection` and 282 origins carrying it. Whole-population count of typed-but-unread receivers by the batch-7 inventory: Polly 126, serilog 64, Dapper 74 (a bare property of the enclosing type, a field declared after its use). The `!` form was fixed in PR #2580.\n\nCLOSE WHEN: a bare name that is a property or field of the enclosing type or an ancestor states that member's written type as the receiver type, or states nothing; it never states a lowercase qualifier naming no type."  # ad03
+    fields: {}  # ad03

@@ -1,0 +1,23 @@
+- op: create  # 08f6
+  at: '2026-12-06T11:23:16Z'  # 08f6
+  by: agent  # 08f6
+  actor: jgstern_agent  # 08f6
+  clock: 1  # 08f6
+  nonce: 08f6  # 08f6
+  data:  # 08f6
+    kind: work_item  # 08f6
+    title: "csharp: a receiver reached through await of a Task<T> / ValueTask<T> call is untyped, seen on Polly (75 of 302 await receivers)"  # 08f6
+    status: todo_hard  # 08f6
+    priority: 3  # 08f6
+    parent:  # 08f6
+    tags:  # 08f6
+    - csharp  # 08f6
+    - batch7_followup  # 08f6
+    - call_graph  # 08f6
+    - analysis_quality  # 08f6
+    isbefore: []  # 08f6
+    duplicate_of: []  # 08f6
+    not_duplicate_of: []  # 08f6
+    pr_ref:  # 08f6
+    description: "REPRO (dev ca1a9387b; worker scan in ~/hg_wt_scratch/batch7/csharp/): `(await F()).M()` and `var x = await F(); x.M()` where every repository declaration of F returns Task<T> or ValueTask<T> of a repository T: the stub for M states no receiver fact and no origin.\n\nMECHANISM: the analyzer does not unwrap a task type (PR #2580 removed its unwrap where NO await is written, which was wrong), and receiver_origin is not stated through await because the pass does not unwrap either. Python's analog is WI-hudam.\n\nEXTENT: Polly 75 of 302 await receivers, serilog 0, Dapper 10 of 60 (all 10 through ConfigureAwait). Seeing through ConfigureAwait adds 9 on Polly. Not typed before or after PR #2580.\n\nCLOSE WHEN: an awaited call whose callee declares Task<T> / ValueTask<T> types its result as T (in the analyzer or the pass), ConfigureAwait included or listed as not read, and the count above is re-taken."  # 08f6
+    fields: {}  # 08f6

@@ -1,0 +1,23 @@
+- op: create  # c733
+  at: '2026-12-06T11:22:40Z'  # c733
+  by: agent  # c733
+  actor: jgstern_agent  # c733
+  clock: 1  # c733
+  nonce: c733  # c733
+  data:  # c733
+    kind: work_item  # c733
+    title: "rust: a method on the generic-trait-method denylist called on an untyped receiver emits no stub, so it states no origin either, seen on make().clone() and a final .build()"  # c733
+    status: todo_hard  # c733
+    priority: 3  # c733
+    parent:  # c733
+    tags:  # c733
+    - rust  # c733
+    - batch7_followup  # c733
+    - call_graph  # c733
+    - analysis_quality  # c733
+    isbefore: []  # c733
+    duplicate_of: []  # c733
+    not_duplicate_of: []  # c733
+    pr_ref:  # c733
+    description: "REPRO (inventory ~/hg_wt_scratch/batch7/inventory/rust/INVENTORY.md section 8 item 6, rust.py 5432-5452 on dev 01d1dfbb5): `x.clone().m()` has a stub for `m`, but `make().clone()` itself has none; a final `.build()` on a receiver known only by its origin has none.\n\nMECHANISM: names in _RUST_GENERIC_TRAIT_METHODS (new, build, get, clone, into, ...) are dropped before a stub is made when the receiver is untyped.\n\nEXTENT: not counted on the trees. An unresolved call that leaves no record is the ABSENT side of absent / empty for every reader of stubs (dead-code's unresolved-call withholding among them).\n\nCLOSE WHEN: such a call leaves an unresolved stub with its facts (the name step may still refuse to bind it), or the docstring states why none is made and what reader depends on that."  # c733
+    fields: {}  # c733

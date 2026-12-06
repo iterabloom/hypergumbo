@@ -1,0 +1,23 @@
+- op: create  # 8c97
+  at: '2026-12-06T11:22:25Z'  # 8c97
+  by: agent  # 8c97
+  actor: jgstern_agent  # 8c97
+  clock: 1  # 8c97
+  nonce: 8c97  # 8c97
+  data:  # 8c97
+    kind: work_item  # 8c97
+    title: "method index: a type that holds one method name more than once offers one of them, seen on diesel CopyFromQuery::execute (two impls of one trait for different connection types)"  # 8c97
+    status: todo_hard  # 8c97
+    priority: 3  # 8c97
+    parent:  # 8c97
+    tags:  # 8c97
+    - rust  # 8c97
+    - batch7_followup  # 8c97
+    - call_graph  # 8c97
+    - analysis_quality  # 8c97
+    isbefore: []  # 8c97
+    duplicate_of: []  # 8c97
+    not_duplicate_of: []  # 8c97
+    pr_ref:  # 8c97
+    description: "REPRO (dev ca1a9387b): diesel_tests/tests/copy.rs:14, `.execute(conn)` on a CopyFromQuery with a PgConnection binds diesel/src/pg/query_builder/copy/copy_from.rs:541-546 (the impl for the r2d2 PooledConnection); the impl the argument selects is at :526. Judged wrong by a blind reader (packet rust2-020, ~/hg_wt_scratch/batch7/judge/). Same shape: diesel `Project::database_url` exists three times under #[cfg(feature = ..)] (lines 117, 122, 127) and 57 gained pairs go to the sqlite one.\n\nMECHANISM: the method index of the shared pass keeps one member per (type, short name), the last. Rust states no argument facts, so nothing chooses; ADR-0064 ruling 4 would leave such a call unresolved with its candidates.\n\nEXTENT: Rust seen. The per-build (#[cfg]) half is also WI-himud's subject. Other languages with several same-named members on one type that are not overloads: not checked.\n\nCLOSE WHEN: a call whose type holds the name more than once is either bound by a stated fact or left unresolved with the members as candidates, and the copy.rs repro does not bind the :541 impl."  # 8c97
+    fields: {}  # 8c97

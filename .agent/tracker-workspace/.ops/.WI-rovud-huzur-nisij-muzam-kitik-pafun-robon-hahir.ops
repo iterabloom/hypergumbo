@@ -1,0 +1,23 @@
+- op: create  # f95b
+  at: '2026-12-06T11:21:56Z'  # f95b
+  by: agent  # f95b
+  actor: jgstern_agent  # f95b
+  clock: 1  # f95b
+  nonce: f95b  # f95b
+  data:  # f95b
+    kind: work_item  # f95b
+    title: "rust: a return type written as a module path, through a re-export or as an alias types no receiver, seen on ripgrep grep::printer::StandardBuilder and diesel crate::dsl::Set"  # f95b
+    status: todo_hard  # f95b
+    priority: 3  # f95b
+    parent:  # f95b
+    tags:  # f95b
+    - rust  # f95b
+    - batch7_followup  # f95b
+    - call_graph  # f95b
+    - analysis_quality  # f95b
+    isbefore: []  # f95b
+    duplicate_of: []  # f95b
+    not_duplicate_of: []  # f95b
+    pr_ref:  # f95b
+    description: "REPRO (dev ca1a9387b; inputs from the code review ~/hg_wt_scratch/batch7/review/REVIEW_rust_csharp.md and the worker's unbound.txt in ~/hg_wt_scratch/batch7/rust/): a callee in src/m/a.rs declared `-> super::Foo` or `-> self::Foo`, and `-> crate::m::Foo` where the callee's file does not bind `crate::m`: `h.me().get().go()` stays unresolved. `impl Mk for crate::m::a::Baz { fn mk(&self) -> Self }`: `z.mk().go()` binds nothing (`impl Mk for a::Bar` binds). ripgrep crates/core/flags/hiargs.rs:613 `.hyperlink(..)` on a `grep::printer::StandardBuilder` (a facade crate's re-export). diesel update.rs:112: `UpdateStatement::set -> crate::dsl::Set<Self, V>` (a type alias).\n\nMECHANISM: inherited_calls._rust_return_type reads a `::` path as a dotted name and asks which declaration it means from the callee's file; a path head (`super`, `self`, `crate`) is not resolved against the module tree, `Self` is answered with the undotted owner, a `pub use` through another crate is not followed, and an alias is not looked through.\n\nEXTENT: on the three trees of PR #2580, origin stubs left open because the return type names no repository type: diesel 102, ripgrep 57, reqwest 4; refused by visibility or a tie: diesel 3, ripgrep 20 (the re-export). A bind is lost, never wrong. Rust only.\n\nCLOSE WHEN: the four path inputs bind Foo::go / Baz::go, the ripgrep re-export site binds, and an alias either binds its target or is listed in the reader's docstring as not followed."  # f95b
+    fields: {}  # f95b

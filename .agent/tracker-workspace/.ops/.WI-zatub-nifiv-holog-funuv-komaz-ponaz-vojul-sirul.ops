@@ -1,0 +1,23 @@
+- op: create  # 75a3
+  at: '2026-12-06T11:23:09Z'  # 75a3
+  by: agent  # 75a3
+  actor: jgstern_agent  # 75a3
+  clock: 1  # 75a3
+  nonce: 75a3  # 75a3
+  data:  # 75a3
+    kind: work_item  # 75a3
+    title: "shared pass: the return-type reader misreads C# spellings (Outer<int>.Inner, global::A.B, ref Foo, Nullable<Foo>), read from the code"  # 75a3
+    status: todo_hard  # 75a3
+    priority: 3  # 75a3
+    parent:  # 75a3
+    tags:  # 75a3
+    - csharp  # 75a3
+    - batch7_followup  # 75a3
+    - call_graph  # 75a3
+    - analysis_quality  # 75a3
+    isbefore: []  # 75a3
+    duplicate_of: []  # 75a3
+    not_duplicate_of: []  # 75a3
+    pr_ref:  # 75a3
+    description: "REPRO (read from the code by the worker and the review, not run on a tree): inherited_calls._written_return_type answers None for `Outer<int>.Inner`, `global::A.B`, `Alias::Foo`, `ref Foo`, `ref readonly Foo`, `scoped Foo`; it reads `Nullable<Foo>` as a library `Nullable`.\n\nMECHANISM: the reader accepts a dotted name with trailing type arguments only; C# modifiers before the type, the `::` qualifier and type arguments inside a dotted name are not read. Rust got a reader of its own in PR #2580 (_rust_return_type), keyed on the callee's language; C# goes through the common one.\n\nEXTENT: C# only; a bind is lost, never wrong, except Nullable<Foo>. Count on Polly, serilog, Dapper: not taken. Related cleanup: the C# entry of signature_axis.LEGACY_VALUE_PARSERS can retire once _declared_return_type reads meta return_type.\n\nCLOSE WHEN: each spelling above types the receiver as the type it names or is listed in the reader's docstring as not read, with a test."  # 75a3
+    fields: {}  # 75a3
