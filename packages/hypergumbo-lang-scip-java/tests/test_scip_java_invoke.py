@@ -9,6 +9,7 @@ recordings (``recorded_scip_java_0_14_2``).
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,7 @@ from hypergumbo_lang_scip_java.invoke import (
     ScipJavaNoBuild,
     ScipJavaNoOutput,
     ScipJavaNotInstalled,
+    ScipJavaRefused,
     build_arguments,
     build_environment,
     build_tool_of,
@@ -95,7 +97,7 @@ def _run(tmp_path: Path, repo: Path, fake: Any, *, environ: Optional[dict] = Non
     scratch.mkdir(exist_ok=True)
     return run_scip_java_index(
         repo, scratch=scratch, log=(log if log is not None else []).append,
-        environ=environ if environ is not None else {}, which=lambda n: f"/bin/{n}", runner=fake)
+        environ=environ if environ is not None else {}, which=lambda n, **_: f"/bin/{n}", runner=fake)
 
 
 class TestWhichBuild:
@@ -177,7 +179,7 @@ class TestTheLaunch:
         fake = _Fake()
         with pytest.raises(ScipJavaNotInstalled, match="'scip-java' is not on PATH"):
             run_scip_java_index(_repo(tmp_path, "pom.xml"), scratch=tmp_path, log=print,
-                                environ={}, which=lambda n: None, runner=fake)
+                                environ={}, which=lambda n, **_: None, runner=fake)
         assert fake.calls == []
 
     def test_no_build_runs_nothing(self, tmp_path: Path) -> None:
@@ -282,10 +284,97 @@ class TestTheLaunch:
 
         fake = _Fake()
         monkeypatch.setattr(invoke, "backend_index_scip_java", fake)
-        monkeypatch.setattr(invoke.shutil, "which", lambda n: f"/opt/{n}")
+        monkeypatch.setattr("shutil.which", lambda n, **_: f"/opt/{n}")
         monkeypatch.setenv("HG_SCIP_JAVA_PROBE", "seen")
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         run_scip_java_index(_repo(tmp_path, "pom.xml"), scratch=scratch, log=print)
         assert fake.calls[0]["argv"][0] == "/opt/scip-java"
         assert fake.calls[0]["env"]["HG_SCIP_JAVA_PROBE"] == "seen"
+
+
+_NAME = "scip-java"
+_REFUSED = ScipJavaRefused
+
+
+def _REPO_SETUP(repo: Path) -> None:
+    (repo / "pom.xml").write_text("<project/>\n")
+
+
+def _RUN(repo: Path, scratch: Path) -> bytes:
+    scratch.mkdir()
+    return run_scip_java_index(repo, scratch=scratch, log=lambda _m: None)
+
+
+# The index run never starts a program the analysed repository supplies.
+# Each arm puts a trap of the same name in the repository's ``bin`` and a
+# fake that writes an index (and the PATH it was given) outside it.
+
+def _script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def _index_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, Path]:
+    repo = tmp_path / "repo"
+    marker = tmp_path / "marker"
+    seen = tmp_path / "seen-path"
+    _script(repo / "bin" / _NAME, f'echo "in-repo $0" >> {marker}\n')
+    _script(tmp_path / "outside" / _NAME,
+            f'printf "%s" "$PATH" > {seen}\nout=index.scip\n'
+            'while [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done\n'
+            'printf x > "$out"\n')
+    _REPO_SETUP(repo)
+    return {"repo": repo, "marker": marker, "seen": seen, "outside": tmp_path / "outside"}
+
+
+def _child_path_entries(t: Dict[str, Path]) -> List[str]:
+    return t["seen"].read_text().split(":")
+
+
+class TestTheIndexRunNeverStartsTheRepositorysProgram:
+    @pytest.mark.parametrize("relative", [True, False])
+    def test_the_trap_is_real(self, _index_trap: Dict[str, Path],
+                              monkeypatch: pytest.MonkeyPatch, relative: bool) -> None:
+        """Control: a plain PATH lookup answers with the repository's program,
+        and running it writes the marker."""
+        t = _index_trap
+        monkeypatch.chdir(t["repo"])
+        entry = "bin" if relative else str(t["repo"] / "bin")
+        found = shutil.which(_NAME, path=f"{entry}:{t['outside']}:/usr/bin:/bin")
+        assert found is not None and Path(found).resolve() == (t["repo"] / "bin" / _NAME)
+        subprocess.run([found], check=True)
+        assert "in-repo" in t["marker"].read_text()
+
+    @pytest.mark.parametrize("relative", [True, False])
+    def test_a_path_entry_in_the_repository_is_passed_over(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch, relative: bool,
+    ) -> None:
+        """A relative entry (``bin``, read from the repository as cwd) and an
+        absolute entry inside the repository: the run finds the program
+        outside, and the program it starts gets neither entry."""
+        t = _index_trap
+        monkeypatch.chdir(t["repo"])
+        entry = "bin" if relative else str(t["repo"] / "bin")
+        monkeypatch.setenv("PATH", f"{entry}:{t['outside']}:/usr/bin:/bin")
+        assert _RUN(t["repo"], t["repo"].parent / "scratch") == b"x"
+        assert not t["marker"].exists()
+        entries = _child_path_entries(t)
+        assert entry not in entries and str(t["outside"]) in entries
+
+    def test_a_link_into_the_repository_is_refused(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An entry outside holding a link to the repository's program: refused,
+        and the reason says where it resolves."""
+        t = _index_trap
+        link = t["repo"].parent / "linked" / _NAME
+        link.parent.mkdir()
+        link.symlink_to(t["repo"] / "bin" / _NAME)
+        monkeypatch.setenv("PATH", f"{link.parent}:/usr/bin:/bin")
+        with pytest.raises(_REFUSED, match="inside the analysed repository"):
+            _RUN(t["repo"], t["repo"].parent / "scratch")
+        assert not t["marker"].exists()

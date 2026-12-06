@@ -1066,9 +1066,13 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     directory and runs ``pip3`` (else ``pip``) ``list --format=json``, then
     ``python3`` (else ``python``) on a package-metadata script it writes under
     the system temp directory and removes, falling back to ``pip show -f``.
-    Each is resolved on ``PATH``, so a relative ``PATH`` entry would resolve
-    inside the analysed repository. It writes its index into a
-    ``tmp_artifact`` scratch directory.
+    scip-python itself is the caller's resolution outside the repository
+    (``tool_path``), and the child's ``PATH`` holds no relative entry and no
+    entry inside the repository, so pip and python are not found there
+    through ``PATH``. NOT CLOSED: they run with the project as working
+    directory, so a version manager's shim for python or pip (asdf, mise
+    and the like) picks its program from the project's own version file.
+    It writes its index into a ``tmp_artifact`` scratch directory.
 
     The launch always carries ``PIP_DISABLE_PIP_VERSION_CHECK=1``, over any
     value the user set. pip without the exemption that spares ``list`` its
@@ -1137,6 +1141,10 @@ def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.Compl
     The same wrapper runs ``scip-java aggregate`` over that scratch
     directory when a failed build left per-file shards but no index; it
     reads the shards and writes the index, and runs no build.
+
+    The launcher is the caller's resolution outside the repository
+    (``tool_path``), and the build's ``PATH`` holds no entry inside it; a
+    wrapper the build names (``gradlew``, ``mvnw``) is the grant's.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
@@ -1151,7 +1159,10 @@ def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.C
     ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, or by a
     ``trust-backend`` grant for the repository (ADR-0045); those are
     ALTERNATIVES, so the flag or the variable alone launches it. A default run
-    only probes ``--version`` through :func:`repo_inspect_probe`.
+    only probes ``--version`` through :func:`repo_inspect_probe`. The program
+    launched is the caller's resolution outside the workspace (``tool_path``),
+    and the child's ``PATH`` holds no entry inside it; what cargo runs from
+    there is the grant's.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

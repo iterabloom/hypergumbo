@@ -117,6 +117,20 @@ class TestSuccess:
         assert len(logged) == 1
         assert "did not run" in logged[0] and "scip-python --version" in logged[0]
 
+    def test_a_refused_binary_says_why_and_carries_no_install_steps(self, tmp_path: Path) -> None:
+        """Installing does not help when the answer is the repository's own."""
+        from hypergumbo_lang_scip_python.invoke import ScipPythonRefused
+
+        logged: list[str] = []
+        result = analyze_python_with_scip_impl(
+            tmp_path, gate=lambda **kw: True, log=logged.append,
+            invoke=lambda p, *, cwd, project_name: (_ for _ in ()).throw(
+                ScipPythonRefused("'scip-python' resolves inside the analysed repository (x)")),
+        )
+        assert result.skip_reason_code == DEPENDENCY_UNAVAILABLE
+        assert len(logged) == 1 and "inside the analysed repository" in logged[0]
+        assert "--version" not in logged[0]
+
     def test_other_failures_carry_no_install_steps(self, tmp_path: Path) -> None:
         logged: list[str] = []
         analyze_python_with_scip_impl(

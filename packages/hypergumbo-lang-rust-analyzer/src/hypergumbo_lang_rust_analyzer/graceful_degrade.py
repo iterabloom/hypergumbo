@@ -78,6 +78,7 @@ from .invoke import (
     RustAnalyzerInvocationFailed,
     RustAnalyzerNoOutput,
     RustAnalyzerNotInstalled,
+    RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
 from .translate import SourceReader, translate_scip_to_hg
@@ -312,7 +313,9 @@ def try_analyze_with_rust_analyzer(
                     # The steps describe the machine, not the workspace: print
                     # them with the first workspace that finds the binary missing.
                     steps = ""
-                    if isinstance(exc, RustAnalyzerNotInstalled) and "install-steps" not in _LOGGED_FALLBACK:
+                    if (isinstance(exc, RustAnalyzerNotInstalled)
+                            and not isinstance(exc, RustAnalyzerRefused)
+                            and "install-steps" not in _LOGGED_FALLBACK):
                         _LOGGED_FALLBACK.add("install-steps")
                         steps = f"\n\n{rust_analyzer_install_steps()}"
                     emit(

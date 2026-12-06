@@ -66,6 +66,7 @@ from hypergumbo_lang_scip_java.invoke import (
     ScipJavaError,
     ScipJavaNoBuild,
     ScipJavaNotInstalled,
+    ScipJavaRefused,
     run_scip_java_index,
 )
 from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
@@ -119,7 +120,11 @@ def analyze_jvm_with_scip_impl(
         # exit-2 gate, so this warning is where that user learns how to
         # install the launcher.
         missing = isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild))
-        steps = f"\n\n{scip_java_install_steps()}" if isinstance(exc, ScipJavaNotInstalled) else ""
+        steps = (
+            f"\n\n{scip_java_install_steps()}"
+            if isinstance(exc, ScipJavaNotInstalled) and not isinstance(exc, ScipJavaRefused)
+            else ""
+        )
         emit(f"scip-java backend did not run on {repo_root}: {exc}{steps}")
         return AnalysisResult(
             skipped=True,

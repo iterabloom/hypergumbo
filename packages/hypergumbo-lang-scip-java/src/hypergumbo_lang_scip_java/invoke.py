@@ -55,12 +55,20 @@ where it always writes (``target/``, ``build/``, ``.gradle/``, ``.kotlin/``
 in the repository; ``~/.m2``, ``~/.gradle``). scip-java's temporary javac
 wrapper and init script go to the system temp directory and are removed.
 
+WHICH LAUNCHER. ``scip-java`` is found over the ``PATH`` entries outside the
+repository (``hypergumbo_core.tool_path.resolve_outside``: no relative
+entry, no entry inside the repository), an answer that resolves inside it
+is refused (:class:`ScipJavaRefused`, with the reason), and the build gets
+that same ``PATH`` (``outside_environment``), so the ``java``, ``mvn`` or
+``gradle`` it starts from ``PATH`` is not found in the repository either. A
+wrapper the build itself names (``./gradlew``, ``./mvnw``) is the
+repository's and runs under the trust grant.
+
 ``which`` and ``runner`` are injectable so tests never touch ``PATH`` or
 shell out.
 """
 from __future__ import annotations
 
-import shutil
 import subprocess  # nosec B404 — required for the scip-java invocation
 from html import escape
 from pathlib import Path
@@ -69,6 +77,7 @@ from urllib.parse import urlsplit
 
 from hypergumbo_core.safety_zones import backend_index_scip_java, tmp_artifact_write
 from hypergumbo_core.scip_java_install import SCIP_JAVA_BINARY
+from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 MAVEN = "maven"
 GRADLE = "gradle"
@@ -94,6 +103,10 @@ class ScipJavaError(Exception):
 
 class ScipJavaNotInstalled(ScipJavaError):
     """The ``scip-java`` launcher is not resolvable."""
+
+
+class ScipJavaRefused(ScipJavaNotInstalled):
+    """The launcher resolves inside the analysed repository; the message says where."""
 
 
 class ScipJavaNoBuild(ScipJavaError):
@@ -223,7 +236,7 @@ def run_scip_java_index(
     environ: Optional[Mapping[str, str]] = None,
     scip_java_bin: str = SCIP_JAVA_BINARY,
     timeout_sec: float = 1800.0,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
 ) -> bytes:
     """Run ``scip-java index`` in ``repo_root`` and return the SCIP bytes.
@@ -240,13 +253,15 @@ def run_scip_java_index(
     """
     import os
 
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(scip_java_bin)
+    env_in = os.environ if environ is None else environ
+    resolved, refused = resolve_outside(scip_java_bin, repo_root, env_in, which=which)
+    if refused is not None:
+        raise ScipJavaRefused(refused)
     if resolved is None:
         # The install steps live in the analyzer's warning, not here: this
         # message becomes the pass's skip_reason in the emitted map.
         raise ScipJavaNotInstalled(f"'{scip_java_bin}' is not on PATH")
-    env_in = os.environ if environ is None else environ
+    child_env = build_environment(outside_environment(repo_root, env_in))
     tool = build_tool_of(repo_root, log=log)
     output = scratch / "index.scip"
     targetroot = scratch / "targetroot"
@@ -260,7 +275,7 @@ def run_scip_java_index(
     run = runner if runner is not None else backend_index_scip_java
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
-            argv, cwd=str(repo_root), env=build_environment(env_in),
+            argv, cwd=str(repo_root), env=child_env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout_sec, check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -280,7 +295,7 @@ def run_scip_java_index(
             try:
                 run(  # nosec B603 — argv is built here from a resolved binary
                     [resolved, "aggregate", "--output", str(output), "--targetroot", str(targetroot)],
-                    cwd=str(scratch), env=build_environment(env_in), stdout=subprocess.PIPE,
+                    cwd=str(scratch), env=child_env, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, timeout=timeout_sec, check=False,
                 )
             except subprocess.TimeoutExpired:
