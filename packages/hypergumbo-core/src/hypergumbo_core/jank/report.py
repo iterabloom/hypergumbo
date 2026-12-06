@@ -42,6 +42,7 @@ from typing import Any, Optional
 
 from . import history, mechanical, periods, space
 from .history import Commit, HistoryError
+from ..terminal_text import visible
 from .joins import band_rank
 from .periods import Period, Tag
 
@@ -301,7 +302,10 @@ def text_table(payload: dict[str, Any], top: int = 15) -> str:
                    + (" ..." if len(payload["mechanical"]) > 5 else ""))
     if payload["excluded"]:
         out.append("excluded lines: " + ", ".join(f"{k} {v}" for k, v in payload["excluded"].items()))
-    return "\n".join(out)
+    # Paths, packages and release tags are the repository's text: each line
+    # is one line of the table, so a newline or ESC inside one is shown, not
+    # obeyed (``terminal_text``).
+    return "\n".join(visible(line) for line in out)
 
 
 def _file_line(f: dict[str, Any]) -> str:

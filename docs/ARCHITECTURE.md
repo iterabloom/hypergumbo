@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **436** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 166 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **75164** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17679, of which 10083 are functions, methods or classes
-- **304043** edges, test code included, by type:
-  - calls: 169600
-  - contains: 69963
-  - imports: 27434
-  - references: 17031
-  - instantiates: 14799
-  - module_attr_ref: 3048
-  - other: 2168
+- **438** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 168 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
+- **75150** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17664, of which 10071 are functions, methods or classes
+- **304374** edges, test code included, by type:
+  - calls: 169869
+  - contains: 69946
+  - imports: 27497
+  - references: 16993
+  - instantiates: 14808
+  - module_attr_ref: 3075
+  - other: 2186
 
 ## Package Architecture
 
@@ -283,11 +283,11 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2310.8 | hypergumbo_core/ir.py |
-| `node_text` | function | 1798.1 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1781.2 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1324.2 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1116.5 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 918.7 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 914.0 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 715.6 | hypergumbo_core/analyze/base.py |
@@ -778,11 +778,13 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.taint`**: Taint catalog loading and taint-flow propagation (ADR-0017).
 - **`hypergumbo_core.taint_refine`**: Post-DDG IR refinement pass: resolve unresolved-external method-cal...
 - **`hypergumbo_core.taxonomy`**: File taxonomy classification (ADR-0004).
+- **`hypergumbo_core.terminal_text`**: Text the analysed repository wrote, made visible before it reaches ...
 - **`hypergumbo_core.test_masking`**: Slow test masking for smart-test.
 - **`hypergumbo_core.test_only_reachability`**: Find production functions whose only callers live in test modules.
 - **`hypergumbo_core.tier_filter`**: The supply-chain tier filter: ONE function for ``run_survey`` and t...
 - **`hypergumbo_core.tier_projection`**: What a budget tier carries of each part of a survey (WI-lavum).
 - **`hypergumbo_core.tool_path`**: Find an external tool on ``PATH`` without finding one the analysed ...
+- **`hypergumbo_core.tool_probe`**: Availability probes: ask a backend's tool ``--version`` where the a...
 - **`hypergumbo_core.type_visibility`**: Which type a name means, as seen from one place in one file (ADR-00...
 - **`hypergumbo_core.user_config`**: User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ...
 - **`hypergumbo_core.validation_ratchet`**: Shrink-only ratchet comparison for validation-report violation matr...
@@ -1078,7 +1080,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 4980f7554c79
+  commit: f7f5a7f082c3
   commit_count: 10881
   hypergumbo: 10.0.0
   python: 3.12.3
