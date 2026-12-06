@@ -332,7 +332,7 @@ LEGACY_VALUE_PARSERS: Final[tuple[LegacyValueParser, ...]] = (
             "packages/hypergumbo-lang-mainstream/src/"
             "hypergumbo_lang_mainstream/csharp.py"
         ),
-        line=916,
+        line=945,
         anchor="_extract_csharp_return_type_name(method.signature)",
         fact="return_type",
         note=(
