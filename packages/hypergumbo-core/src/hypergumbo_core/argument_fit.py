@@ -385,6 +385,11 @@ def _function_type(text: str) -> bool:
     arguments (``List<() -> Unit>``) is the element's."""
     while text.startswith("(") and _group_end(text) == len(text) - 1:
         text = text[1:-1].strip()
+    return _top_arrow(text) >= 0
+
+
+def _top_arrow(text: str) -> int:
+    """Where the ``->`` outside every bracket of ``text`` starts; -1 if none."""
     depth = 0
     for i, ch in enumerate(text):
         if ch in "(<[":
@@ -392,8 +397,8 @@ def _function_type(text: str) -> bool:
         elif ch in ")>]" and not (ch == ">" and text[i - 1:i] == "-"):
             depth -= 1
         elif ch == "-" and text[i + 1:i + 2] == ">" and depth == 0:
-            return True
-    return False
+            return i
+    return -1
 
 
 def _classify(
@@ -701,11 +706,13 @@ def takes_closure(written: Optional[str], language: str = "swift") -> Optional[b
     ``any P``, ``P & Q``: a closure conforms to no protocol, ``Any`` and
     ``Sendable`` aside); ``None`` (not known) for a name the spelling does
     not settle -- a type parameter, a type alias, a repository type -- and
-    for no type at all."""
+    for no type at all. An ``@autoclosure () -> R`` parameter takes an
+    expression of type ``R`` (:func:`_argument_side`), so it is ``R`` that
+    is asked."""
     table = TABLES.get(language)
-    if not written or table is None:
+    text = _argument_side(written)
+    if not text or table is None:
         return None
-    text = written.strip()
     while text.startswith("@"):
         text = text.split(None, 1)[1] if " " in text else ""
     text = _without_nullable(text)[0]
@@ -901,4 +908,24 @@ def _bound_type(parameter: Any) -> Optional[str]:
     """The type an argument bound to ``parameter`` is judged against (a
     variadic parameter's is written as its element's)."""
     written = parameter.get("type") if isinstance(parameter, dict) else None
-    return written if isinstance(written, str) and written else None
+    return _argument_side(written if isinstance(written, str) else None)
+
+
+#: The attribute by which a Swift parameter takes an expression and wraps it
+#: in a closure itself (``f(_ s: @autoclosure () -> String)`` called
+#: ``f("text")``); swift.py keeps it at the head of the parameter's type.
+AUTOCLOSURE: Final[str] = "@autoclosure"
+
+
+def _argument_side(written: Optional[str]) -> Optional[str]:
+    """The type an argument passed to a parameter written ``written`` must
+    have: ``written`` itself, but for an ``@autoclosure () -> R`` parameter
+    ``R`` (the argument is the expression the compiler wraps, not a
+    closure); ``None`` for no type, or an autoclosure whose result the
+    spelling does not show."""
+    text = (written or "").strip()
+    if not text.startswith(AUTOCLOSURE):
+        return text or None
+    function = text[len(AUTOCLOSURE):].strip()
+    arrow = _top_arrow(function)
+    return (function[arrow + 2:].strip() or None) if arrow >= 0 else None

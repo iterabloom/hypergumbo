@@ -260,7 +260,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.argument_fit import binds
+from hypergumbo_core.argument_fit import AUTOCLOSURE, binds
 from hypergumbo_core.arguments import LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
@@ -1731,6 +1731,12 @@ def _swift_parameter_entries(
     for ``T...``. The construction chooser reads ``default`` and ``variadic``,
     which ``arg_labels`` cannot carry: a defaulted parameter may be omitted, a
     variadic one takes any number of unlabelled arguments.
+
+    The type is written without its attributes, but for ``@autoclosure``,
+    kept at its head (``@autoclosure () -> S``) wherever it was written: it
+    alone changes what an argument is (an expression of the result type,
+    which the compiler wraps; ``argument_fit._argument_side``), where
+    ``@escaping`` / ``@Sendable`` change nothing an argument is judged by.
     """
     entries: list[dict[str, Any]] = []
     kids = node.children
@@ -1745,9 +1751,15 @@ def _swift_parameter_entries(
             if kids[j].type in (",", ")", "parameter"):
                 break
             default = default or node.field_name_for_child(j) == "default_value"
+        written = node_text(ptype, source) if ptype is not None else None
+        if written is not None and any(
+            AUTOCLOSURE in node_text(c, source).split()
+            for c in child.children if c.type in ("parameter_modifiers", "type_modifiers")
+        ):
+            written = f"{AUTOCLOSURE} {written}"
         entries.append(parameter_entry(
             _swift_name(ids[-1], source) if ids else "_",
-            node_text(ptype, source) if ptype is not None else None,
+            written,
             default=default,
             variadic=any(c.type == "..." for c in child.children),
         ))
