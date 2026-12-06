@@ -237,6 +237,7 @@ binds, or the file declares, is hashed as written.
 """
 from __future__ import annotations
 
+import dataclasses
 from collections import Counter
 from collections.abc import Callable, Container, Sequence
 from pathlib import Path
@@ -274,7 +275,9 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.overload_arity import narrow_by_arity, parameter_entry, scoped_table_stable_id
+from hypergumbo_core.overload_arity import (
+    PARAMETERS_KEY, narrow_by_arity, parameter_entry, scoped_table_stable_id,
+)
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
@@ -1361,6 +1364,8 @@ class _ScalaCallable(NamedTuple):
     clauses: int
     in_object: bool
     returns: "str | None"
+    parameters: "list[dict[str, object]] | None" = None
+    synthesised: bool = False
 
     def takes(self, written: int) -> bool:
         """Whether a call writing ``written`` argument clauses applies every
@@ -1383,6 +1388,23 @@ def _scala_callable(
         body is not None and body.type == "template_body"
         and body.parent is not None and body.parent.type == "object_definition")
     return _ScalaCallable(explicit, len(clauses), in_object, returns)
+
+
+def _scala_case_apply(
+    node: "tree_sitter.Node", source: bytes, returns: str,
+) -> _ScalaCallable:
+    """The ``apply`` a ``case class`` node's companion is given by the
+    compiler, as a :class:`_ScalaCallable` kept under the CLASS's id: its
+    clauses are the class's parameter clauses (its ``parameters`` the first
+    one's entries, :func:`_scala_clause_entries`, ``None`` when it is
+    ``implicit``; none written is one empty clause), and it returns the
+    class. It has no symbol of its own: a call
+    it may be names the class."""
+    clauses = [c for c in node.children if c.type == "class_parameters"]
+    explicit = sum(
+        1 for c in clauses if not any(k.type in _SCALA_CLAUSE_KEYWORDS for k in c.children))
+    first = _scala_clause_entries(clauses[0], "class_parameter", source) if clauses else []
+    return _ScalaCallable(max(explicit, 1), max(len(clauses), 1), True, returns, first, True)
 
 
 
@@ -2030,14 +2052,23 @@ def _scala_parameters_meta(
     is ``implicit`` / ``using`` (filled by the compiler, written by no
     caller), or a clause that does not parse.
     """
-    clause = find_child_by_type(node, "parameters")
+    return _scala_clause_entries(find_child_by_type(node, "parameters"), "parameter", source)
+
+
+def _scala_clause_entries(
+    clause: "tree_sitter.Node | None", parameter_type: str, source: bytes,
+) -> "list[dict[str, object]] | None":
+    """``overload_arity.parameter_entry`` per ``parameter_type`` node of one
+    parameter clause (a ``def`` 's ``parameters``, a class's
+    ``class_parameters``), or ``None`` for a clause that is absent, does not
+    parse, or is ``implicit`` / ``using`` (:func:`_scala_parameters_meta`)."""
     if clause is None or clause.has_error or any(
         c.type in _SCALA_CLAUSE_KEYWORDS for c in clause.children
     ):
         return None
     entries: list[dict[str, object]] = []
     for param in clause.named_children:
-        if param.type != "parameter":
+        if param.type != parameter_type:
             continue
         name = param.child_by_field_name("name")
         ptype = param.child_by_field_name("type")
@@ -2578,6 +2609,8 @@ def _extract_parsed_symbols(
                     modifiers=_extract_modifiers_scala(node),
                 )
                 analysis.add_symbol(symbol, node)
+                if callables is not None and "case" in symbol.modifiers:
+                    callables[symbol.id] = _scala_case_apply(node, source, _qualified(type_name))
                 analysis.symbol_by_name[type_name] = symbol
 
         elif node.type == "object_definition":
@@ -3186,7 +3219,15 @@ class _ScalaReceiverTyper:
     A COMPANION'S ``apply``. A bare ``Foo(..)`` is what the ``apply`` of
     ``object Foo`` that the call can be returns: of several, the ones its
     argument count fits (:func:`_scala_taking`), and two that fit and return
-    different types say nothing. When the companion
+    different types say nothing. A ``case class Foo`` 's synthesised ``apply``
+    is one of them (:func:`_scala_case_apply`, counted on the class's first
+    parameter clause): ``Foo(1)`` that it and a declared ``apply(s: String):
+    Bar`` both take is a tie, typed nothing, and the call's stub lists both
+    as ``candidates`` (:meth:`companion_tie`). A declared ``apply`` with the
+    case class's own parameters replaces the synthesised one in the compiler
+    (Scala 2.12.2 on, and Scala 3); whether two parameter lists are one is a
+    judgment of types, not made here, so it too is a tie, whose two members
+    return the class. When the companion
     declares no ``apply`` the call can be, a class ``Foo`` is the answer (a
     case class's synthesised ``apply`` constructs it); an ``object Foo`` with
     no class and no ``apply`` of its own is asked for an inherited one, and
@@ -3671,8 +3712,10 @@ class _ScalaReceiverTyper:
         one-per-name table holds whichever of a class and its companion was
         written last, which is the object when it follows the class."""
         applies = self._declared(name, "apply", in_object=True)
-        fitting = self._fitting(applies, 1, _scala_argument_count(call, self._source))
-        if fitting:
+        fitting = self._fitting(
+            applies + self._case_applies(name) if applies else [], 1,
+            _scala_argument_count(call, self._source))
+        if fitting and not all(c.synthesised for _, c in fitting):
             return self._one_return(fitting)
         path = self._full_name(name)
         if any(
@@ -3684,6 +3727,31 @@ class _ScalaReceiverTyper:
         ):
             return name  # a case class's synthesised ``apply``
         return None if applies else self._member(name, "apply", self._registry)
+
+    def _case_applies(self, name: str) -> "list[tuple[Symbol, _ScalaCallable]]":
+        """The synthesised ``apply`` of each ``case class`` ``name`` names
+        (:func:`_scala_case_apply`; the one this file places,
+        :meth:`_full_name`, when it places one), each as the class symbol
+        with the ``apply`` 's first clause as its ``meta["parameters"]``, so
+        that it is counted (:func:`_scala_taking`) beside the declared
+        ``apply`` s and stands for the class in a tie's ``candidates``."""
+        path = self._full_name(name)
+        return [
+            (dataclasses.replace(s, meta={PARAMETERS_KEY: c.parameters}), c)
+            for s in self._symbols_by_name.get(name, ())
+            if s.kind == "class" and (path is None or s.qualified_name == path)
+            and (c := self._callables.get(s.id)) is not None and c.synthesised
+        ]
+
+    def companion_tie(self, call: "tree_sitter.Node", name: str) -> "list[Symbol]":
+        """``Name(..)`` that a case class's synthesised ``apply`` and an
+        ``apply`` its companion declares can both be (by argument count): all
+        of them, the class standing for its own; else empty."""
+        applies = self._declared(name, "apply", in_object=True)
+        cases = self._case_applies(name) if applies else []
+        fitting = self._fitting(applies + cases, 1, _scala_argument_count(call, self._source))
+        kinds = {c.synthesised for _, c in fitting}
+        return [s for s, _ in fitting] if kinds == {True, False} else []
 
     def _full_name(self, owner: str) -> "str | None":
         """The full name of the type ``owner`` means in this file: as written
@@ -4256,6 +4324,9 @@ def _extract_edges_from_file(
         # The module slot: the file's import of the name, where it is in force
         # (an import in another block does not name this call's module).
         path_hint = import_aliases.get(callee_name) if _applies(callee_name, call) else None
+        # ``Name(..)`` a case class's synthesised ``apply`` and a declared
+        # one can both be: a tie (ADR-0064 ruling 4), its candidates them.
+        tied = typer.companion_tie(call, callee_name) if callee_name[:1].isupper() else []
         edges.append(_class_id_stamped(make_unresolved_edge(
             "scala", caller.id, callee_name, call.start_point[0] + 1, PASS_ID, run_id,
             module_hint=path_hint or "external",
@@ -4265,6 +4336,7 @@ def _extract_edges_from_file(
             ),
             enclosing_class=enclosing_type,
             argument_count=argument_count,
+            candidates=[s.id for s in tied] or None,
         ), _this_owner(call), enclosing_type))
 
     def _receiver_call(
