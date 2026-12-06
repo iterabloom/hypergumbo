@@ -445,10 +445,11 @@ def test_a_variable_or_member_is_no_qualifier(tmp_path: Path) -> None:
 
 def test_a_generic_method_is_called_by_its_name(tmp_path: Path) -> None:
     edges = _calls(tmp_path, {
-        "Main.cs": "class Main { void Run(Conn c) { c.Get<int>(); c?.Skip(); } }\n",
+        "Main.cs": "class Main { void Run(Conn c) { c.Get<int>(); c?.Find<int>(); } }\n",
     }, "Main.Run")
-    assert [(e.meta or {}).get("callee_name") for e in edges] == ["Get"]
+    assert [(e.meta or {}).get("callee_name") for e in edges] == ["Get", "Find"]
     assert _facts(edges[0]) == {"receiver_type_hint": "Conn", "call_construct": "method"}
+    assert _facts(edges[1]) == {"receiver_type_hint": "Conn", "call_construct": "method"}
 
 
 def test_a_field_chain_whose_method_is_elsewhere_carries_the_chain_type(tmp_path: Path) -> None:

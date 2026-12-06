@@ -135,6 +135,13 @@ How It Works
        lookup of the callee's name binds a call (ADR-0064). An unresolved
        call's module slot is the receiver only when that names a type
        (``_csharp_unresolved_module``), else ``external``.
+     - A null-conditional call ``x?.M()`` is a call of ``M`` on ``x``, read
+       as ``x.M()`` is (the same typing of ``x``, the same stub facts), except
+       that ``x`` is never a type (C# refuses ``T?.M()``): no ``qualifier``,
+       no module slot (``_call_parts``; WI-mozub). Left as they were:
+       ``x?.y?.M()`` and ``x?.y.M()`` (a call on the property read ``x?.y``,
+       stating nothing, as ``x.y.M()`` does), ``x?[i].M()`` (an indexer's
+       result), ``x?[i]()`` and ``x?.F()()`` (a delegate's call: no name).
      - A call, object creation or method-group reference is credited to the
        member whose declaration contains it, found by POSITION
        (``_CSHARP_MEMBER_BODY_NODES``, INV-midag): a method, constructor,
@@ -3026,17 +3033,55 @@ def _argument_count(call: "tree_sitter.Node") -> Optional[int]:
     return sum(1 for c in arguments.children if c.type == "argument")
 
 
-def _callee_name_node(call: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
-    """The node naming the method an ``invocation_expression`` calls: the
-    member's name of ``x.M()`` / ``x.M<T>()``, or the callee of a bare
-    ``M()`` / ``M<T>()`` (an ``identifier`` or a ``generic_name``); None for
-    any other callee (``x?.M()``, a delegate's call ``f()()``)."""
+class _CallParts(NamedTuple):
+    """What an ``invocation_expression`` calls (:func:`_call_parts`)."""
+
+    #: The receiver as written (``x`` of ``x.M()`` and of ``x?.M()``), None
+    #: for a bare call.
+    receiver: Optional["tree_sitter.Node"]
+    #: The node naming the method (an ``identifier`` or a ``generic_name``),
+    #: None for a callee that names none.
+    name: Optional["tree_sitter.Node"]
+    #: Written ``x?.M()``: the receiver is a value, never a type.
+    conditional: bool
+
+
+def _call_parts(call: "tree_sitter.Node") -> _CallParts:
+    """The receiver and the method name of an invocation: ``x.M()`` /
+    ``x.M<T>()``; a bare ``M()`` / ``M<T>()``; and the null-conditional
+    ``x?.M()`` (the grammar's ``conditional_access_expression`` whose last
+    part is a member binding: its ``condition`` is the receiver), which
+    calls ``M`` on ``x`` as ``x.M()`` does when ``x`` is not null (WI-mozub).
+    ``x?.y?.M()`` is a call on ``x?.y``, a property read, as ``x.y.M()`` is
+    on ``x.y``. No name for any other callee: a delegate's call ``f()()``,
+    an indexer's ``x?[i]()``."""
     function = call.child_by_field_name("function")
-    if function is not None and function.type == "member_access_expression":
-        return function.child_by_field_name("name")
-    if function is not None and function.type in ("identifier", "generic_name"):
-        return function
-    return None
+    if function is None:
+        return _CallParts(None, None, False)  # pragma: no cover - the grammar requires it
+    if function.type == "member_access_expression":
+        return _CallParts(
+            function.child_by_field_name("expression"),
+            function.child_by_field_name("name"), False,
+        )
+    if function.type == "conditional_access_expression":
+        binding = function.named_children[-1] if function.named_children else None
+        if binding is not None and binding.type == "member_binding_expression":
+            return _CallParts(
+                function.child_by_field_name("condition"),
+                binding.child_by_field_name("name"), True,
+            )
+        return _CallParts(None, None, False)
+    if function.type in ("identifier", "generic_name"):
+        return _CallParts(None, function, False)
+    return _CallParts(None, None, False)
+
+
+def _callee_name_node(call: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The node naming the method an ``invocation_expression`` calls
+    (:func:`_call_parts`): the member's name of ``x.M()``, ``x.M<T>()`` and
+    ``x?.M()``, or the callee of a bare ``M()`` / ``M<T>()``; None for any
+    other callee (a delegate's call ``f()()``)."""
+    return _call_parts(call).name
 
 
 def _type_argument_count(call: "tree_sitter.Node") -> int:
@@ -3391,8 +3436,9 @@ def _extract_edges_from_file(
 
     def get_callee_name(node: "tree_sitter.Node") -> Optional[str]:
         """The name of the method an invocation calls: the member's name of
-        ``x.M()`` (``M`` of ``x.M<T>()`` too), the identifier of ``M()`` and
-        of ``M<T>()``; None for any other callee (``x?.M()``)."""
+        ``x.M()`` and ``x?.M()`` (``M`` of ``x.M<T>()`` too), the identifier
+        of ``M()`` and of ``M<T>()``; None for any other callee
+        (:func:`_call_parts`)."""
         name = _callee_name_node(node)
         if name is not None and name.type == "generic_name":
             name = find_child_by_type(name, "identifier")
@@ -3472,12 +3518,7 @@ def _extract_edges_from_file(
         a call on a receiver of known type to that type's method. (``base.M()``
         never reaches the enclosing type's own ``M``.)"""
         callee = get_callee_name(call)
-        function = call.child_by_field_name("function")
-        receiver = (
-            function.child_by_field_name("expression")
-            if function is not None and function.type == "member_access_expression"
-            else None
-        )
+        receiver = _call_parts(call).receiver
         if callee is None or (receiver is not None and receiver.type == "base"):
             return []
         if receiver is None or receiver.type == "this":
@@ -3569,12 +3610,7 @@ def _extract_edges_from_file(
         callee = get_callee_name(call)
         if callee is None:
             return None
-        function = call.child_by_field_name("function")
-        receiver = (
-            function.child_by_field_name("expression")
-            if function is not None and function.type == "member_access_expression"
-            else None
-        )
+        receiver, _, conditional = _call_parts(call)
         count = _argument_count(call)
         enclosing = _get_enclosing_class(call, source)
         if receiver is None or receiver.type in ("this", "base"):
@@ -3595,7 +3631,7 @@ def _extract_edges_from_file(
                 callee, argument_count=count, receiver_type_hint=_written_type(known),
                 call_construct="method",
             )
-        qualifier = stated_qualifier(receiver, enclosing)
+        qualifier = None if conditional else stated_qualifier(receiver, enclosing)
         if qualifier is not None:
             return call_origin(
                 callee, argument_count=count, qualifier=qualifier, call_construct="method",
@@ -3701,12 +3737,7 @@ def _extract_edges_from_file(
             arguments = stated_arguments(listed) if listed is not None else None
             type_arguments = _type_argument_count(node)
             enclosing_cls = _get_enclosing_class(node, source)
-            function = node.child_by_field_name("function")
-            receiver = (
-                function.child_by_field_name("expression")
-                if function is not None and function.type == "member_access_expression"
-                else None
-            )
+            receiver, _, conditional = _call_parts(node)
 
             # ``base.M()`` calls the BASE type's M, never the enclosing type's
             # own (the override it is usually written in): the linker walks
@@ -3777,7 +3808,9 @@ def _extract_edges_from_file(
                 field_name = receiver.child_by_field_name("name")
                 if owner is not None and owner.type == "this" and field_name is not None:
                     receiver_name = node_text(field_name, source)
-            unresolved_module = _csharp_unresolved_module(
+            # ``x?.M()``: ``x`` is a value (C# refuses ``T?.M()`` for a type
+            # ``T``), so it names no type: no module slot, no qualifier.
+            unresolved_module = "external" if conditional else _csharp_unresolved_module(
                 receiver_name, var_types, local_symbols, enclosing_cls,
             )
 
@@ -3817,7 +3850,7 @@ def _extract_edges_from_file(
             # A receiver that is a call's result, or a ``var`` local bound to
             # one, says where it came from (``receiver_origin``), for the
             # shared pass to resolve that call and read its return type.
-            qualifier = stated_qualifier(receiver, enclosing_cls)
+            qualifier = None if conditional else stated_qualifier(receiver, enclosing_cls)
             edges.append(make_unresolved_edge(
                 "csharp", current_function.id, callee_name, line,
                 PASS_ID, run.execution_id,

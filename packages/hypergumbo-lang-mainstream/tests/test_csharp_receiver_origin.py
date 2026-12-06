@@ -19,7 +19,8 @@ type its declaration returns. For that:
   initialises, a chained call's receiver) from the callee's declared return
   type, a repository type too: the extension-method linker reads only a
   stub's own ``receiver_type_hint``. A ``Task<User>`` is a ``Task<User>``,
-  never a ``User``.
+  never a ``User``;
+* a null-conditional call ``a?.M()`` is a call on ``a``, as ``a.M()`` is.
 """
 from __future__ import annotations
 
@@ -490,3 +491,82 @@ def test_end_to_end_an_extension_of_a_task_is_found_on_the_task(tmp_path: Path) 
     assert "Ext.Cast" in reached
     assert "User.Greet" not in reached
 
+
+# ------------------------------------------------------------ null-conditional calls
+
+
+def test_a_null_conditional_call_is_a_call_on_its_receiver(tmp_path: Path) -> None:
+    """``a?.M()`` reads as ``a.M()``: the same typing of ``a``, the same stub
+    facts (WI-mozub)."""
+    stubs = _stubs(tmp_path, _svc(
+        "        c?.Open();\n"
+        "        c.Open();\n"
+        "        var x = Factory.Create(); x?.Open();\n"
+        "        Factory.Create()?.Open();\n"
+        "        c?.Prepare(\"q\")?.Close();\n"
+        "        c?.Prepare(\"q\").Close();\n"
+    ))
+    # Reach: the plain call is a stub stating its receiver's type.
+    assert _receiver(stubs[("Open", _L + 1)]) == {"receiver_type_hint": "Conn"}
+    assert _receiver(stubs[("Open", _L)]) == {"receiver_type_hint": "Conn"}
+    assert (stubs[("Open", _L)].meta or {}).get("call_construct") == "method"
+    assert _receiver(stubs[("Open", _L + 2)]) == {"receiver_origin": _CREATE}
+    assert _receiver(stubs[("Open", _L + 3)]) == {"receiver_origin": _CREATE}
+    prepared = {"kind": "call", "callee": "Prepare", "argument_count": 1,
+                "receiver_type_hint": "Conn", "call_construct": "method"}
+    assert _receiver(stubs[("Prepare", _L + 4)]) == {"receiver_type_hint": "Conn"}
+    assert _receiver(stubs[("Close", _L + 4)]) == {"receiver_origin": prepared}
+    assert _receiver(stubs[("Close", _L + 5)]) == {"receiver_origin": prepared}
+
+
+def test_a_null_conditional_receiver_is_never_a_type(tmp_path: Path) -> None:
+    """``T?.M()`` does not compile for a type ``T`` (CS0119): a name read
+    there is a value, never a ``qualifier``, never the module slot."""
+    stubs = _stubs(tmp_path, _svc("        Logger?.Info();\n        Logger.Info();\n"))
+    assert _receiver(stubs[("Info", _L)]) == {}
+    assert stubs[("Info", _L)].dst.split(":")[1] == "external"
+    # Control: without ``?.`` the name may be a type.
+    assert _receiver(stubs[("Info", _L + 1)]) == {"qualifier": "Logger"}
+
+
+def test_a_null_conditional_call_of_no_member_names_nothing(tmp_path: Path) -> None:
+    """``f?[0]()`` and ``f?.Invoke()()`` call a delegate an indexer or a
+    call returned: no method name, no stub; the named call beside it is
+    one (reach)."""
+    result = analyze_csharp(_write(tmp_path, {"A.cs": (
+        "using System;\n"
+        "class B { void Run(Func<int>[] f, Func<Func<int>> g) { f?[0](); g?.Invoke()(); } }\n"
+    )}))
+    run = next(s.id for s in result.symbols if s.name == "B.Run")
+    names = [(e.meta or {}).get("callee_name") for e in result.edges
+             if e.edge_type == "calls" and e.src == run]
+    assert names == ["Invoke"]
+
+
+def test_a_null_conditional_link_after_a_member_states_nothing(tmp_path: Path) -> None:
+    """``a?.Prop?.M()``: the receiver is a property read (``a?.Prop``), as
+    in ``a.Prop.M()``."""
+    stubs = _stubs(tmp_path, _svc("        c?.Prop?.Open();\n        c?.Prop.Open();\n"))
+    assert _receiver(stubs[("Open", _L)]) == {}
+    assert _receiver(stubs[("Open", _L + 1)]) == {}
+
+
+def test_end_to_end_a_null_conditional_call_binds(tmp_path: Path) -> None:
+    data = _map(tmp_path, _svc(
+        "        c?.Prepare(\"q\")?.Close();\n"
+        "        var x = Factory.Create(); x?.Open();\n"
+    ))
+    assert _resolved(data, "Prepare") == {("Lib.Conn.Prepare", "receiver_type")}
+    assert _resolved(data, "Close") == {("Lib.Stmt.Close", "receiver_type")}
+    assert _resolved(data, "Open") == {("Lib.Conn.Open", "receiver_type")}
+
+
+def test_a_null_conditional_call_of_the_own_type_binds_here(tmp_path: Path) -> None:
+    result = analyze_csharp(_write(tmp_path, {"A.cs": (
+        "class User { public string Greet() { return \"\"; } }\n"
+        "class B { string Run(User u) { return u?.Greet(); } }\n"
+    )}))
+    run = next(s.id for s in result.symbols if s.name == "B.Run")
+    greet = next(s.id for s in result.symbols if s.name == "User.Greet")
+    calls = [e for e in result.edges if e.edge_type == "calls" and e.src == run]
+    assert [(e.dst, e.is_resolved) for e in calls] == [(greet, True)]
