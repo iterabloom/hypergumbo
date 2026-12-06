@@ -662,9 +662,10 @@ def test_a_shadowing_declaration_wins_inside_its_scope(tmp_path: Path) -> None:
 def test_a_declared_return_type_keeps_its_type_arguments(tmp_path: Path) -> None:
     """``Policy<TResult> Make()``: ``var p = Make()`` and ``Make().M()`` carry
     ``Policy<TResult>``; a qualified and a nullable return as written, ``?``
-    removed; ``Task<T>`` / ``ValueTask<T>`` (qualified too) still mean ``T``,
-    now with ``T``'s own type arguments; an array, a predefined type, a bare
-    ``Task`` and a tuple give nothing."""
+    removed; ``Task<T>`` / ``ValueTask<T>`` (qualified too) are the task, as
+    written (only ``await`` unwraps one); an array, a predefined type and a
+    tuple give nothing. (None of these types is declared in the repository:
+    a repository type is left to the shared pass, ``test_csharp_receiver_origin``.)"""
     hints = _hints(_calls(tmp_path, {
         "Main.cs": (
             "class Main<TResult> {\n"
@@ -691,8 +692,9 @@ def test_a_declared_return_type_keeps_its_type_arguments(tmp_path: Path) -> None
         ),
     }, "Main.Run"))
     assert hints == {
-        "P": "Policy<TResult>", "Direct": "Policy<TResult>", "F": "Acme.Conn", "L": "List<Item>",
-        "N": "Order", "M": None, "S": None, "W": None, "A": None,
+        "P": "Policy<TResult>", "Direct": "Policy<TResult>", "F": "Acme.Conn",
+        "L": "Task<List<Item>>", "N": "System.Threading.Tasks.ValueTask<Order>",
+        "M": None, "S": None, "W": "Task", "A": None,
     }
 
 
