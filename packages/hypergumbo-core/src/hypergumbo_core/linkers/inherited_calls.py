@@ -118,9 +118,15 @@ type read from its own side's place, the inheritance index for ancestors);
 an argument stated by its origin is typed as a receiver's origin is
 (below), only when the stated types leave a tie. The same step narrows the
 overloads the declared-name step and a construction's initializer choose
-among. Overloads still several are a TIE in a language whose overloads are
+among. In Swift the call's labels and the members' modifiers screen the
+candidates BEFORE the count (:class:`_Narrowing`): an overload the labels
+cannot bind (``argument_fit.bindings``) or the call cannot reach
+(``overload_arity.reaches``: a type member from a call on a value, an
+instance member from a call on the type, a ``fileprivate`` member from
+another file) is dropped, so the count never prefers an overload taking it
+exactly with the wrong labels. Overloads still several are a TIE in a language whose overloads are
 chosen by their parameters' types (``argument_fit.judges``: Java, Kotlin,
-C#): the call stays unresolved and the linker reports them
+C#, Swift): the call stays unresolved and the linker reports them
 (``LinkerResult.refused``; the registry states them on the stub as
 ``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). Elsewhere
 the walkers keep the one the index lists last and the declared-name step
@@ -313,7 +319,9 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
-from ..argument_fit import MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, judges, verdicts
+from ..argument_fit import (
+    MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, cannot_bind, judges, verdicts,
+)
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
 from ..construction import chooses_initializer, count_can_choose
@@ -326,7 +334,7 @@ from ..ir import (
 from ..member_names import member_owner
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, by_type_arguments,
-    narrow_by_arity, written_type_arguments,
+    narrow_by_arity, reaches, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1516,7 +1524,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         then of its arguments (``overload_arity.best_by_arguments``); or
         ``None`` when the stub states neither. An argument stated by its
         origin is typed as a receiver's origin is, and only when the stated
-        types leave a tie."""
+        types leave a tie. In a language whose table reads labels or a
+        member's modifiers (Swift), a :class:`_Narrowing` that also screens
+        the candidates before the count."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
         written = written_type_arguments(edge.meta)
@@ -1534,9 +1544,33 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         def typed(origin: Mapping[str, Any]) -> dict[str, Any] | None:
             return argument_typed(dict(origin), caller, edge.line, types)
 
-        return lambda candidates: best_by_arguments(
-            by_type_arguments(candidates, written), arguments, judge, typed_origins=typed,
+        def after(candidates: list[Symbol]) -> list[Symbol]:
+            return best_by_arguments(
+                by_type_arguments(candidates, written), arguments, judge, typed_origins=typed,
+            )
+
+        language = call_language(caller.language or "")
+        table = TABLES.get(language)
+        if table is None or not (table.binds_by_label or table.screens_members):
+            return after
+        meta = edge.meta or {}
+        on_type = (
+            False if meta.get("receiver_type_hint")
+            else True if meta.get("qualifier") else None
         )
+        stated = arguments
+
+        def screen(candidates: list[Symbol]) -> list[Symbol]:
+            return [
+                c for c in candidates
+                if reaches(c, language=language, on_type=on_type, caller_path=caller.path)
+                and not (table.binds_by_label and cannot_bind(
+                    stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
+                    language=language,
+                ))
+            ]
+
+        return _Narrowing(after, screen)
 
     def named_declaration(
         stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
@@ -2157,6 +2191,10 @@ def _declaration_named(
         seen = [s for s in seen or () if s.kind == "method"] or seen
     if not seen or scoped is None:
         return None
+    if isinstance(narrow, _Narrowing):
+        seen = narrow.screen(seen)
+        if not seen:
+            return None
     in_own_file = best_by_arity(
         [s for s in seen if s.path == caller.path], argument_count,
     )
@@ -2679,6 +2717,7 @@ class ArgumentTypes:
             return verdicts(
                 arguments, parameters if isinstance(parameters, list) else [],
                 language=language, world=world, callee=candidate, on_receiver=on_receiver,
+                labels=(candidate.meta or {}).get("arg_labels"),
             )
 
         return judge
@@ -2908,6 +2947,27 @@ def _taking_self(index: _TypeHierarchyIndex, names: set[str]) -> _TypeHierarchyI
     return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
 
 
+@dataclass(frozen=True)
+class _Narrowing:
+    """The step after the count (``after``, what :func:`_admitting` calls
+    ``narrow``) and, for a language whose table reads a call's labels or a
+    member's modifiers (``argument_fit``: ``binds_by_label``,
+    ``screens_members``; Swift), the step BEFORE it (``screen``): the
+    candidates the call's labels cannot bind (``argument_fit.binds``) or its
+    shape cannot reach (``overload_arity.reaches``) are dropped before the
+    count prefers the one needing the least help, so that an overload taking
+    the count exactly with the wrong labels does not stand in for the one
+    the labels name (``bind(host:port:) { }`` is not ``bind(to:_:_:)``).
+    Every candidate dropped leaves the type with none, as a count none takes
+    does: the walk goes on to its ancestors."""
+
+    after: Callable[[list[Symbol]], list[Symbol]]
+    screen: Callable[[list[Symbol]], list[Symbol]]
+
+    def __call__(self, candidates: list[Symbol]) -> list[Symbol]:
+        return self.after(candidates)
+
+
 def _admitting(
     index: _TypeHierarchyIndex, names: set[str], argument_count: int, caller_id: str,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
@@ -2940,6 +3000,8 @@ def _admitting(
             by_class.setdefault(class_id, []).append(method)
         kept: list[tuple[str, Symbol]] = []
         for class_id, methods in by_class.items():
+            if isinstance(narrow, _Narrowing):
+                methods = narrow.screen(methods)
             fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
             if narrow is not None and len(fitting) > 1:
                 fitting = narrow(fitting)

@@ -162,8 +162,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      type's declaration (in an extension, the extended type where this file
      declares it in view), the class's superclass, a ``T`` this file declares
      in view. The init is chosen among that type's inits by argument labels
-     in Swift's order (defaults may be omitted, a variadic absorbs, a
-     trailing closure binds a function-typed parameter), an exact binding
+     in Swift's order (``argument_fit.binds``, the rule the shared pass
+     applies to a method's overloads: defaults may be omitted, a variadic
+     absorbs, a trailing closure binds forward to a parameter that can take
+     one), an exact binding
      before a defaulted one; an init in the body of another same-named type
      is not a candidate, one in an extension is when the extension's module
      can see the type (``_swift_extension_reaches``). A delegating
@@ -258,6 +260,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
+from hypergumbo_core.argument_fit import binds
 from hypergumbo_core.arguments import LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
@@ -1800,19 +1803,20 @@ def _swift_call_arguments(
 def _swift_init_binding(
     init: Symbol, arguments: tuple[list[dict[str, Any]], Optional[int]],
 ) -> Optional[bool]:
-    """How a call passing ``args`` binds to the initialiser ``init``.
+    """How a call passing ``arguments`` (:func:`_swift_call_arguments`: the
+    entries and the trailing closure's index) binds to the initialiser
+    ``init``.
 
-    ``None``: it cannot. ``True``: EXACTLY -- every parameter takes an argument.
-    ``False``: only by leaving a defaulted parameter to its default or a
-    variadic one empty.
+    ``None``: it cannot. ``True``: EXACTLY -- every parameter takes an
+    argument. ``False``: only by leaving a defaulted parameter to its default
+    or a variadic one empty.
 
-    WI-sogof. Swift matches arguments to parameters IN ORDER by label: a
-    parameter may be skipped only when it has a default (or is variadic, which
-    may take none), a variadic parameter absorbs the unlabelled arguments that
-    follow its first, and an unlabelled trailing closure binds the next
-    parameter of function type. Every parameter left over must be skippable.
-    An argument nothing can take refuses. A parameter whose type was not read
-    is assumed able to take a closure.
+    WI-sogof, WI-hinos. Swift's rule (labels in declaration order, defaults
+    and variadics, a trailing closure binding forward to a parameter that can
+    take one) is the shared pass's, written once:
+    ``argument_fit.binds``, which the pass applies to the overloads of a
+    method. A parameter whose type does not say whether it takes a closure
+    (a type parameter, a type alias, no type read) may take it.
 
     The exact/defaulted distinction is Swift's own ranking: given ``init()``
     and ``init(x: Int = 0)``, ``T()`` calls ``init()``. Alamofire relies on it
@@ -1822,46 +1826,10 @@ def _swift_init_binding(
     ``init(dictionaryLiteral:)``.
     """
     meta = init.meta or {}
-    # Both lists come from the same ``parameter`` nodes, so they pair one to
-    # one; ``strict=False`` keeps a hand-built symbol from raising here.
-    params = [
-        (label, bool(entry.get("default")), bool(entry.get("variadic")),
-         entry.get("type") is None or "->" in entry["type"])
-        for label, entry in zip(
-            meta.get("arg_labels", []), meta.get("parameters", []), strict=False,
-        )
-    ]
     entries, trailing = arguments
-    args = [(entry.get("label"), at == trailing) for at, entry in enumerate(entries)]
-    i = 0
-    exact = True
-    absorbing = False
-    for label, closure in args:
-        if absorbing and label is None and not closure:
-            continue
-        if absorbing:
-            i += 1
-            absorbing = False
-        while i < len(params):
-            p_label, p_default, p_variadic, p_function = params[i]
-            if p_function if closure else p_label == label:
-                break
-            if not (p_default or p_variadic):
-                return None
-            exact = False
-            i += 1
-        else:
-            return None
-        if params[i][2]:
-            absorbing = True
-        else:
-            i += 1
-    if absorbing:
-        i += 1
-    rest = params[i:]
-    if not all(p[1] or p[2] for p in rest):
-        return None
-    return exact and not rest
+    return binds(
+        entries, meta.get("arg_labels", []), meta.get("parameters", []), trailing=trailing,
+    )
 
 
 def _no_module(path: str) -> str:

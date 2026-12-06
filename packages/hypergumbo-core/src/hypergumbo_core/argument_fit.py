@@ -80,6 +80,23 @@ there also against the array itself (``f(String... xs)`` called with a
 ``String[]``), the better verdict standing; the parameter marked
 ``receiver`` is skipped for a call written on a receiver.
 
+ARGUMENTS BOUND BY LABEL (:func:`bindings`; Swift, the table's
+``binds_by_label``). A Swift argument meets the parameter its EXTERNAL label
+names, in declaration order (a ``_`` parameter takes an unlabelled one), a
+defaulted or variadic parameter may be passed over, and the unlabelled
+trailing closure binds forward to the next parameter that can take a
+closure (:func:`takes_closure`: a function type yes; a builtin value type,
+an array, a dictionary, a tuple, ``some P`` / ``any P`` no; a name the
+spelling does not settle, either way). A candidate no binding takes is a
+``MISMATCH``; otherwise each argument is judged against the parameter it
+binds. Swift states no argument types (a Swift literal takes the type its
+context expects), so the verdicts it gets are about closures: a closure
+against a function type ``EXACT``, against a builtin or a repository class,
+struct or enum ``MISMATCH``. The fact does not say which closure was written
+trailing; the last unlabelled closure that only labelled closures follow is
+bound both ways. ``swift.py``'s own initializer choice calls the same
+:func:`binds`.
+
 WHAT IS PASSED IN. Which declaration a written name means, and a type's
 ancestors, are the shared pass's answers (``linkers.inherited_calls``:
 ``_type_meant`` from each side's own place, the inheritance index). They
@@ -171,6 +188,15 @@ class LanguageTypes:
     #: a kind has ancestors nothing can walk, so rule (c) cannot say what it
     #: is not (Kotlin ``object Gzip : Interceptor``; C# ``struct S : I``).
     kinds_without_bases: frozenset[str] = frozenset()
+    #: Arguments meet parameters by the declaration's EXTERNAL labels, in
+    #: declaration order, a trailing closure binding forward (Swift:
+    #: :func:`bindings`), not by position and parameter name.
+    binds_by_label: bool = False
+    #: A member's modifiers say which calls can reach it (Swift:
+    #: ``overload_arity.reaches``): a type member (``static`` / ``class``)
+    #: only a call on the type, an instance member only a call on a value,
+    #: a ``private`` / ``fileprivate`` one only a call in its own file.
+    screens_members: bool = False
 
 
 def _all(*names: str) -> frozenset[str]:
@@ -239,6 +265,13 @@ _CSHARP_CONVERTS: Final[dict[str, frozenset[str]]] = {
     "float": _all("double"),
 }
 
+#: Swift's standard value types a closure can never be passed as.
+_SWIFT_BUILTINS: Final[frozenset[str]] = _all(
+    "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32",
+    "UInt64", "Float", "Double", "Bool", "String", "Substring", "Character",
+    "StaticString",
+)
+
 #: The tables, keyed by the call's language (``type_visibility.call_language``).
 TABLES: Final[dict[str, LanguageTypes]] = {
     "java": LanguageTypes(
@@ -274,6 +307,20 @@ TABLES: Final[dict[str, LanguageTypes]] = {
         implicit_operators=True,
         delegates={"Action": 0, "Func": -1, "System.Action": 0, "System.Func": -1},
         kinds_without_bases=_all("struct"),
+    ),
+    # Swift states no argument TYPES (every Swift literal takes the type the
+    # context expects, ``ExpressibleBy...Literal``), only labels and closures:
+    # its table says what a closure can be passed as and how labels bind.
+    "swift": LanguageTypes(
+        builtins=_SWIFT_BUILTINS,
+        primitives=_SWIFT_BUILTINS,
+        top=_all("Any"),
+        converts={},
+        aliases={f"Swift.{name}": name for name in (*_SWIFT_BUILTINS, "Any")},
+        variadic_takes_array=False,
+        function_types=True,
+        binds_by_label=True,
+        screens_members=True,
     ),
 }
 
@@ -589,8 +636,23 @@ def verdicts(
     world: TypeWorld,
     callee: Any = None,
     on_receiver: bool = False,
+    labels: Optional[Sequence[Any]] = None,
 ) -> list[str]:
-    """One verdict per argument against a candidate's ``parameters``."""
+    """One verdict per argument against a candidate's ``parameters``.
+
+    In a language whose arguments bind by label (the table's
+    ``binds_by_label``), ``labels`` are the candidate's external labels
+    (``meta["arg_labels"]``): each argument is judged against the parameter
+    :func:`bindings` gives it, the binding with no ``MISMATCH`` and the most
+    ``EXACT`` verdicts standing. A candidate no binding takes is one
+    ``MISMATCH`` per argument, one at least, so a call of no argument is
+    dropped too; one whose labels are not recorded is ``UNKNOWN`` throughout.
+    """
+    table = TABLES.get(language)
+    if table is not None and table.binds_by_label:
+        return _verdicts_by_label(
+            arguments, parameters, labels, language=language, world=world, callee=callee,
+        )
     judged: list[str] = []
     for argument, types in zip(arguments, parameter_types(
         arguments, parameters, language=language, on_receiver=on_receiver,
@@ -600,3 +662,243 @@ def verdicts(
             key=_RANK.__getitem__, default=UNKNOWN,
         ))
     return judged
+
+
+# ---------------------------------------------------------------------------
+# Arguments bound by label (Swift).
+# ---------------------------------------------------------------------------
+
+#: :func:`bindings`' ``trailing`` when the caller does not say which argument
+#: is the trailing closure: it is read from the list's shape.
+UNSTATED: Final[int] = -1
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One way a call's arguments bind a candidate's parameters:
+    ``positions[i]`` the parameter argument ``i`` takes; ``exact`` when every
+    parameter takes an argument (none left to its default, no variadic one
+    empty)."""
+
+    positions: tuple[int, ...]
+    exact: bool
+
+
+@dataclass(frozen=True)
+class _Param:
+    label: Optional[str]
+    skippable: bool
+    variadic: bool
+    takes_closure: Optional[bool]
+
+
+def takes_closure(written: Optional[str], language: str = "swift") -> Optional[bool]:
+    """Can a parameter written ``written`` take a closure, as far as its
+    spelling says? ``True`` for a function type (attributes and an optional
+    mark looked through: ``@escaping (A) -> B``, ``((A) -> B)?``);
+    ``False`` for a builtin value type of the language, an array, a
+    dictionary, a tuple, an opaque or existential protocol (``some P``,
+    ``any P``, ``P & Q``: a closure conforms to no protocol, ``Any`` and
+    ``Sendable`` aside); ``None`` (not known) for a name the spelling does
+    not settle -- a type parameter, a type alias, a repository type -- and
+    for no type at all."""
+    table = TABLES.get(language)
+    if not written or table is None:
+        return None
+    text = written.strip()
+    while text.startswith("@"):
+        text = text.split(None, 1)[1] if " " in text else ""
+    text = _without_nullable(text)[0]
+    if not text:
+        return None
+    if _function_type(text):
+        return True
+    if text.startswith(("some ", "any ")):
+        return None if text[4:].strip() in ("Any", "Sendable") else False
+    if text.startswith(("[", "(")) or "&" in text:
+        return False
+    head = _head(text)
+    return False if table.aliases.get(head, head) in table.builtins else None
+
+
+def _trailing_of(arguments: Sequence[Mapping[str, Any]]) -> Optional[int]:
+    """The argument that may be an unlabelled trailing closure when the call
+    does not say: the last unlabelled closure that only labelled closures
+    follow (a call's trailing closures come last, the first unlabelled)."""
+    for index in range(len(arguments) - 1, -1, -1):
+        entry = arguments[index]
+        if entry.get("shape") != LAMBDA_SHAPE:
+            return None
+        if entry.get("label") is None:
+            return index
+    return None
+
+
+#: The shape of a closure argument (``arguments.LAMBDA``; read here by value
+#: so this module imports nothing of the fact's writer).
+LAMBDA_SHAPE: Final[str] = "lambda"
+
+
+def bindings(
+    arguments: Sequence[Mapping[str, Any]],
+    labels: Any,
+    parameters: Any,
+    *,
+    trailing: Optional[int] = UNSTATED,
+    language: str = "swift",
+) -> Optional[list[Binding]]:
+    """Every way the arguments bind the parameters by Swift's rule, or
+    ``None`` when the candidate does not record its labels and parameters
+    one to one (nothing can be said).
+
+    THE RULE (SE-0286, forward scan). Arguments are matched in order to
+    parameters in declaration order. An argument matches the next parameter
+    whose external label is its label (``None`` both for an unlabelled
+    argument and for a ``_`` parameter); a parameter passed over must have a
+    default or be variadic, or the binding fails. A variadic parameter takes
+    every unlabelled argument after its first. The unlabelled TRAILING
+    closure (``trailing``, an index) matches the next parameter that can take
+    a closure (:func:`takes_closure`), whatever its label: a parameter that
+    cannot is passed over when it has a default and fails the binding when
+    it does not; one whose spelling does not say is either taken or, when it
+    has a default, passed over (both bindings are returned). Parameters left
+    after the last argument must have defaults or be variadic.
+
+    ``trailing``: the index of the unlabelled trailing closure, ``None`` for
+    a call that writes none, :data:`UNSTATED` when the caller does not know:
+    the call's argument list does not say whether a closure was written in
+    the parentheses or after them, so the candidate argument
+    (:func:`_trailing_of`) is bound both ways. A labelled closure (``} b:
+    { }``) binds by its label either way.
+    """
+    if not isinstance(labels, list) or not isinstance(parameters, list) or len(labels) != len(
+        parameters,
+    ):
+        return None
+    params = []
+    for label, entry in zip(labels, parameters, strict=True):
+        if not isinstance(entry, dict) or not (label is None or isinstance(label, str)):
+            return None
+        params.append(_Param(
+            label, bool(entry.get("default")) or bool(entry.get("variadic")),
+            bool(entry.get("variadic")), takes_closure(entry.get("type"), language),
+        ))
+    found: list[Binding] = []
+    if trailing == UNSTATED:
+        maybe = _trailing_of(arguments)
+        for each in ((maybe, None) if maybe is not None else (None,)):
+            found.extend(b for b in _bound(arguments, params, each) if b not in found)
+        return found
+    return _bound(arguments, params, trailing)
+
+
+def _bound(
+    arguments: Sequence[Mapping[str, Any]], params: Sequence[_Param], trailing: Optional[int],
+) -> list[Binding]:
+    """:func:`bindings` for a known trailing closure."""
+    found: list[Binding] = []
+
+    def step(at: int, next_param: int, absorbing: bool, exact: bool, taken: tuple[int, ...]) -> None:
+        if at == len(arguments):
+            rest = params[next_param + 1 if absorbing else next_param:]
+            if all(p.skippable for p in rest):
+                found.append(Binding(taken, exact and not rest))
+            return
+        label = arguments[at].get("label")
+        closure = at == trailing
+        if absorbing and label is None and not closure:
+            step(at + 1, next_param, True, exact, (*taken, next_param))
+            return
+        start = next_param + 1 if absorbing else next_param
+        for j in range(start, len(params)):
+            p = params[j]
+            if closure:
+                take = p.takes_closure is True or (p.takes_closure is None)
+                passable = p.skippable and p.takes_closure is not True
+                if not take and not passable:
+                    return
+            else:
+                take = p.label == label
+                passable = p.skippable and not take
+                if not take and not passable:
+                    return
+            if take:
+                after = j if p.variadic else j + 1
+                step(at + 1, after, p.variadic, exact and j == start, (*taken, j))
+            if not passable:
+                return
+
+    step(0, 0, False, True, ())
+    return found
+
+
+def binds(
+    arguments: Sequence[Mapping[str, Any]],
+    labels: Any,
+    parameters: Any,
+    *,
+    trailing: Optional[int] = UNSTATED,
+    language: str = "swift",
+) -> Optional[bool]:
+    """How the arguments bind a candidate (:func:`bindings`): ``True`` when
+    some binding is exact, ``False`` when every one leaves a parameter to its
+    default or a variadic one empty, ``None`` when none binds. A candidate
+    whose labels and parameters are not recorded one to one is read as
+    declaring no parameter."""
+    found = bindings(arguments, labels, parameters, trailing=trailing, language=language)
+    if found is None:
+        found = bindings(arguments, [], [], trailing=trailing, language=language) or []
+    if not found:
+        return None
+    return any(b.exact for b in found)
+
+
+def cannot_bind(
+    arguments: Sequence[Mapping[str, Any]],
+    labels: Any,
+    parameters: Any,
+    *,
+    language: str = "swift",
+) -> bool:
+    """A DEFINITE refusal: the candidate records its labels and parameters
+    one to one, and no way of binding the arguments to them exists
+    (:func:`bindings`). A candidate that records neither (a type, a library
+    stand-in) is never refused here."""
+    return bindings(arguments, labels, parameters, language=language) == []
+
+
+def _verdicts_by_label(
+    arguments: Sequence[Mapping[str, Any]],
+    parameters: Sequence[Any],
+    labels: Optional[Sequence[Any]],
+    *,
+    language: str,
+    world: TypeWorld,
+    callee: Any,
+) -> list[str]:
+    """:func:`verdicts` in a language whose arguments bind by label."""
+    found = bindings(arguments, list(labels) if labels is not None else None,
+                     list(parameters), language=language)
+    if found is None:
+        return [UNKNOWN] * len(arguments)
+    if not found:
+        return [MISMATCH] * max(1, len(arguments))
+    best: Optional[tuple[tuple[bool, int, bool], list[str]]] = None
+    for binding in found:
+        judged = [
+            fits(argument, _bound_type(parameters[at]), language=language, world=world,
+                 callee=callee)
+            for argument, at in zip(arguments, binding.positions, strict=True)
+        ]
+        rank = (MISMATCH not in judged, judged.count(EXACT), binding.exact)
+        if best is None or rank > best[0]:
+            best = (rank, judged)
+    assert best is not None
+    return best[1]
+
+
+def _bound_type(parameter: Any) -> Optional[str]:
+    """The type an argument bound to ``parameter`` is judged against (a
+    variadic parameter's is written as its element's)."""
+    written = parameter.get("type") if isinstance(parameter, dict) else None
+    return written if isinstance(written, str) and written else None
