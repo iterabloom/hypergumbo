@@ -736,6 +736,18 @@ class TestADisfavouredOverload:
         assert _calls(result) == []
         assert result.refused == [(stub.id, [plain.id, other.id])]
 
+    def test_not_by_the_caller_itself(self) -> None:
+        """TCA's ``presentation(store:state:action:body:)`` calls the
+        disfavoured overload of its own name with the same types: the pass
+        does not take the caller as its own callee, so the caller sets
+        nothing aside either, and the disfavoured overload is the one left."""
+        plain = _method("View.present", BOOT, 2, [None], [_p("x", "Int")])
+        marked = _method("View.present", BOOT, 6, [None], [_p("x", "Int")],
+                         attributes=["_disfavoredOverload"])
+        stub = _stub("self.present", [{}], hint="View", caller=plain)
+        world = {"view": _type("View", BOOT), "p": plain, "m": marked}
+        assert _calls(_link([stub], world)) == [marked.id]
+
     def test_the_fact_read(self) -> None:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
         assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))
