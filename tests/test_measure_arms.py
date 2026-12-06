@@ -1,0 +1,835 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests for ``scripts/measure-arms``: the before/after instrument for analyzer changes.
+
+Each comparison test builds a small pair of behavior maps by hand, in the
+schema of real survey output (``lang:path:span:name:kind`` node ids, ``calls``
+edges with ``is_resolved``, ``meta.call_lines`` on a merged edge,
+``external_symbol`` stand-ins behind unresolved stubs), so the expected count
+is known without trusting the instrument. Each test first asserts that the
+case reached the code it is about (the planted site is in the arm), then the
+count; the mutation controls are tests that break one rule on purpose
+(monkeypatched) and watch the self-checks refuse to write a row.
+
+``covered`` is tested on a scratch git repository; the import verification on
+stand-in packages and a ``PYTHONPATH`` that leaves one outside the checkout.
+The one real survey of a fixture is ``tests/test_measure_arms_survey.py``: it
+needs the installed packages.
+"""
+# covers: scripts/measure-arms
+from __future__ import annotations
+
+import gzip
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "measure-arms"
+
+
+def _load() -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("measure_arms", str(SCRIPT))
+    spec = importlib.util.spec_from_loader("measure_arms", loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["measure_arms"] = mod  # @dataclass resolves annotations through it
+    loader.exec_module(mod)
+    return mod
+
+
+ma = _load()
+
+SHA_C = "c" * 40
+SHA_B = "b" * 40
+
+
+# ------------------------------------------------------------ map builders ---
+
+def nid(name: str, kind: str = "method", lang: str = "swift", path: str = "A.swift",
+        span: str = "1-2") -> str:
+    return f"{lang}:{path}:{span}:{name}:{kind}"
+
+
+def node(i: str) -> dict[str, Any]:
+    lang, path, span, name, kind = i.split(":")
+    start, end = (int(x) for x in span.split("-"))
+    return {"id": i, "language": lang, "path": path, "name": name, "kind": kind,
+            "span": {"start_line": start, "end_line": end}}
+
+
+def edge(src: str, dst: str, line: int, etype: str = "calls", resolved: bool = True,
+         **meta: Any) -> dict[str, Any]:
+    return {"src": src, "dst": dst, "line": line, "type": etype, "is_resolved": resolved,
+            "meta": meta}
+
+
+def write_map(path: Path, nodes: list[str], edges: list[dict[str, Any]], gz: bool = True) -> Path:
+    data = json.dumps({"nodes": [node(i) for i in nodes], "edges": edges}).encode()
+    path.write_bytes(gzip.compress(data) if gz else data)
+    return path
+
+
+def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *,
+             commit: str = SHA_C, flags: list[str] | None = None, tree_commit: str | None = None,
+             tree_path: str = "/repo", dirty: bool = False, lang: str = "swift",
+             trees_sha: str = "t" * 64, gz: bool = True) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    trees = {}
+    for tree, (nodes, edges) in maps.items():
+        write_map(d / (f"{tree}.json.gz" if gz else f"{tree}.json"), nodes, edges, gz=gz)
+        trees[tree] = {"language": lang, "path": tree_path, "tree_commit": tree_commit,
+                       "commit": commit, "dirty": dirty, "flags": flags or list(ma.SURVEY_FLAGS),
+                       "backend": ma.BACKEND, "analyzer_identity": "i" * 16,
+                       "trees_sha256": trees_sha, "map": f"{tree}.json.gz"}
+    (d / ma.MANIFEST).write_text(json.dumps({
+        "flags": flags or list(ma.SURVEY_FLAGS), "backend": ma.BACKEND, "trees": trees,
+        "trees_sha256": trees_sha}))
+    return d
+
+
+def rows(arm: Path) -> list[dict[str, str]]:
+    return ma.read_rows(arm / ma.MEASURED)
+
+
+S = nid("Caller.run")
+D1, D2, D3, D4, D5 = (nid(f"T{i}.m{i}", path="T.swift", span=f"{10 * i}-{10 * i + 5}")
+                      for i in range(1, 6))
+EXT = nid("m1", kind="external_symbol", path="external", span="0-0")
+NODES = [S, D1, D2, D3, D4, D5, EXT]
+
+
+def _compare(tmp_path: Path, base: list[dict[str, Any]], new: list[dict[str, Any]],
+             base_nodes: list[str] = NODES, new_nodes: list[str] = NODES,
+             **kw: Any) -> dict[str, str]:
+    b = make_arm(tmp_path / "base", {"t": (base_nodes, base)})
+    n = make_arm(tmp_path / "new", {"t": (new_nodes, new)})
+    assert ma.run_compare(b, n, **kw) == 0
+    (row,) = rows(n)
+    return row
+
+
+# ---------------------------------------------------------------- compare ---
+
+def test_identity_moves_nothing(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 21])]
+    row = _compare(tmp_path, es, es)
+    assert row["calls_before"] == row["calls_after"] == "3"  # reach: three sites counted
+    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "0")
+    assert row["state"] == "clean" and row["commit"] == SHA_C
+
+
+def test_one_gained_one_lost_one_repointed(tmp_path: Path) -> None:
+    base = [edge(S, D1, 10), edge(S, D2, 20), edge(S, D3, 30)]
+    new = [edge(S, D1, 10), edge(S, D4, 30), edge(S, D5, 40)]
+    row = _compare(tmp_path, base, new)
+    assert (row["calls_before"], row["calls_after"]) == ("3", "3")
+    assert row["calls_gained"] == "1"      # D5 at 40
+    assert row["calls_lost"] == "1"        # D2 at 20
+    assert row["calls_repointed"] == "1"   # 30: D3 -> D4, once, not a loss plus a gain
+    lists = tmp_path / "new" / "compare_base" / "t"
+    assert json.loads((lists / "calls_repointed.jsonl").read_text()) == [S, 30, D3, D4]
+
+
+def test_a_repoint_to_another_name_is_one_repoint(tmp_path: Path) -> None:
+    """The short-name rule of the hand-made comparers missed this: a type and its constructor."""
+    ty = nid("Box", kind="struct", span="5-9")
+    ctor = nid("Box.init", kind="constructor", span="6-7")
+    row = _compare(tmp_path, [edge(S, ty, 12)], [edge(S, ctor, 12)], NODES + [ty, ctor],
+                   NODES + [ty, ctor])
+    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "1")
+
+
+def test_a_merged_edge_losing_one_call_line_loses_one_site(tmp_path: Path) -> None:
+    base = [edge(S, D1, 10, call_lines=[10, 20, 30])]
+    new = [edge(S, D1, 10, call_lines=[10, 30])]
+    row = _compare(tmp_path, base, new)
+    assert (row["calls_pairs_before"], row["calls_pairs_after"]) == ("1", "1")  # the pair is kept
+    assert (row["calls_before"], row["calls_after"], row["calls_lost"]) == ("3", "2", "1")
+    summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
+    assert summary["within_kept_pairs"]["calls"] == {"lost_pair_kept": 1, "gained_pair_existed": 0}
+
+
+def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path) -> None:
+    """A linker binds a merged stub with ONE edge carrying the stub's first line."""
+    def arm(edge_id: str, first: int) -> list[dict[str, Any]]:
+        stub = edge(S, EXT, first, resolved=False, call_lines=[10, 20, 30], superseded_by=edge_id)
+        other = edge(S, EXT, 40, etype="instantiates", resolved=False, superseded_by=edge_id)
+        return [stub, other, dict(edge(S, D1, first), id=edge_id)]
+    row = _compare(tmp_path, arm("edge:a", 10), arm("edge:b", 20))
+    assert (row["calls_before"], row["calls_after"]) == ("3", "3")  # reach: the stub's three sites
+    assert (row["calls_gained"], row["calls_lost"]) == ("0", "0")   # its first line moved, no site did
+    assert (row["calls_pairs_before"], row["instantiates_before"]) == ("1", "0")
+    lone = [dict(edge(S, D1, 10), id="edge:c"),
+            edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:elsewhere")]
+    units, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": lone}),
+                                 "swift", "calls")
+    assert set(units) == {(S, 10, D1)}  # control: a stub superseded by another edge adds nothing
+    varied = [dict(edge(S, D1, 10), id="edge:v"),
+              edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:v",
+                   qualifier_values=["WithCache", "WithoutCache"])]
+    units, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": varied}),
+                                 "swift", "calls")
+    assert set(units) == {(S, 10, D1)}  # sites that differ are not all answered by one edge
+
+
+def test_resolved_by_values_is_read_beside_resolved_by(tmp_path: Path) -> None:
+    base = [edge(S, D1, 10)]
+    new = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 25],
+                                 resolved_by_values=["own_type", "receiver_origin"])]
+    row = _compare(tmp_path, base, new)
+    assert row["calls_gained"] == "2"
+    summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
+    assert summary["within_kept_pairs"]["calls"] == {"lost_pair_kept": 0, "gained_pair_existed": 0}
+    samples = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text()
+    assert "[own_type|receiver_origin]" in samples
+    one = edge(S, D1, 10, resolved_by="own_type")
+    assert ma.resolved_by(one) == "own_type" and ma.resolved_by(edge(S, D1, 1)) == "-"
+
+
+def test_a_renamed_id_is_a_rename_and_its_edges_match_through_it(tmp_path: Path) -> None:
+    moved_d1 = nid("T1.m1", path="T.swift", span="11-16")  # same file, name and kind; another span
+    moved_s = nid("Caller.run", span="2-3")
+    new_nodes = [moved_s, moved_d1, D2, D3, D4, D5, EXT]
+    base = [edge(S, D1, 10), edge(S, D2, 20)]
+    new = [edge(moved_s, moved_d1, 10), edge(moved_s, D2, 20)]
+    row = _compare(tmp_path, base, new, NODES, new_nodes)
+    assert row["ids_renamed"] == "2"
+    assert (row["ids_gone"], row["ids_new"]) == ("0", "0")
+    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "0")
+    summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
+    assert summary["renamed"] == {S: moved_s, D1: moved_d1}
+
+
+def test_a_declaration_whose_name_changed_in_place_is_a_rename() -> None:
+    """Scala names an anonymous instance's member under the instance: same span, new name."""
+    old = nid("Show.contramap", path="S.scala", span="83-83", lang="scala")
+    new = nid("Show.new Contravariant.contramap", path="S.scala", span="83-83", lang="scala")
+    fn = nid("helper", kind="function", path="S.scala", span="90-91", lang="scala")
+    meth = nid("Show.new X.helper", kind="method", path="S.scala", span="90-91", lang="scala")
+    base = ma.Arm.of({"nodes": [node(old), node(fn)], "edges": []})
+    after = ma.Arm.of({"nodes": [node(new), node(meth)], "edges": []})
+    assert ma.find_renames(base, after) == {old: new}  # the kind change is not a rename
+
+
+def test_an_ambiguous_rename_is_not_guessed() -> None:
+    a1, a2 = nid("T.f", span="1-2"), nid("T.f", span="3-4")
+    b1, b2 = nid("T.f", span="5-6"), nid("T.f", span="7-8")
+    base = ma.Arm.of({"nodes": [node(a1), node(a2)], "edges": []})
+    new = ma.Arm.of({"nodes": [node(b1), node(b2)], "edges": []})
+    assert ma.find_renames(base, new) == {}
+    d = ma.compare_arms(base, new, "swift")
+    assert d.ids_gone == {("swift", "method"): 2} and d.ids_new == {("swift", "method"): 2}
+
+
+def test_external_unresolved_and_superseded_edges_are_left_out(tmp_path: Path) -> None:
+    left_out = [edge(S, EXT, 40, resolved=False),           # an unresolved stub
+                edge(S, EXT, 41),                             # resolved yet at a stand-in
+                edge(S, D3, 42, resolved=False),              # a stub, whatever its dst
+                edge(S, D4, 43, superseded_by="edge:x"),      # superseded
+                edge(S, "swift:gone:1-2:x:method", 44)]       # dst not in the map
+    base = [edge(S, D1, 10)]
+    row = _compare(tmp_path, base, base + left_out)
+    assert row["calls_before"] == "1"
+    assert (row["calls_after"], row["calls_gained"]) == ("1", "0")
+
+
+def test_another_languages_edges_are_left_out(tmp_path: Path) -> None:
+    k = nid("Main.run", lang="kotlin", path="M.kt")
+    no_node = "javascript:x.js:1-2:f:function"
+    base = [edge(S, D1, 10)]
+    new = base + [edge(k, D2, 5), edge(no_node, D2, 6)]
+    row = _compare(tmp_path, base, new, NODES + [k], NODES + [k])
+    assert (row["calls_after"], row["calls_gained"]) == ("1", "0")
+    kotlin = ma.compare_arms(ma.Arm.of({"nodes": [node(i) for i in NODES + [k]], "edges": base}),
+                             ma.Arm.of({"nodes": [node(i) for i in NODES + [k]], "edges": new}),
+                             "kotlin")
+    assert kotlin.types["calls"].after == 1  # control: the kotlin caller is counted for kotlin
+
+
+def test_instantiates_is_counted_apart(tmp_path: Path) -> None:
+    base = [edge(S, D1, 10)]
+    new = [edge(S, D1, 10), edge(S, D2, 11, etype="instantiates")]
+    row = _compare(tmp_path, base, new)
+    assert (row["calls_gained"], row["instantiates_gained"]) == ("0", "1")
+
+
+def test_gz_and_plain_maps_read_alike(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10), edge(S, D2, 20)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)}, gz=True)
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)}, gz=False)
+    assert (n / "t.json").is_file() and not (n / "t.json.gz").exists()
+    assert ma.run_compare(b, n) == 0
+    (row,) = rows(n)
+    assert row["calls_before"] == row["calls_after"] == "2" and row["calls_gained"] == "0"
+    # decided by the bytes: a gzipped map with a plain name, a plain one named .gz
+    (tmp_path / "x.json").write_bytes((b / "t.json.gz").read_bytes())
+    (tmp_path / "y.json.gz").write_bytes((n / "t.json").read_bytes())
+    assert ma.load_map(tmp_path / "x.json") == ma.load_map(tmp_path / "y.json.gz")
+
+
+def test_ties_count_the_sites_of_unresolved_stubs_with_candidates(tmp_path: Path) -> None:
+    tie = edge(S, EXT, 50, resolved=False, candidates=[D1, D2], call_lines=[50, 51])
+    varied = edge(S, EXT, 60, resolved=False, candidates_values=[None, [D1, D2]], call_lines=[60, 61])
+    gone = edge(S, EXT, 70, resolved=False, candidates=[D1, D2], superseded_by="edge:y")
+    row = _compare(tmp_path, [edge(S, D1, 10)], [edge(S, D1, 10), tie, varied, gone])
+    assert (row["calls_ties_before"], row["calls_ties_after"]) == ("0", "3")
+
+
+def test_capped_edges_are_counted(tmp_path: Path) -> None:
+    lines = list(range(100, 150))
+    stub = edge(S, EXT, 100, resolved=False, call_lines=lines, superseded_by="edge:r")
+    row = _compare(tmp_path, [edge(S, D1, 100, call_lines=lines)],
+                   [stub, dict(edge(S, D1, 100), id="edge:r")])
+    assert (row["capped_before"], row["capped_after"], row["calls_before"]) == ("1", "1", "50")
+    assert row["calls_after"] == "50"  # the cap of a superseded stub is the edge's
+
+
+def test_sample_lines_take_the_line_from_the_right_arm(tmp_path: Path) -> None:
+    other = nid("Other.run", path="B.swift", span="1-9")
+    base = [edge(S, D1, 10, call_lines=[10, 20]), edge(other, D3, 7)]
+    new = [edge(S, D1, 10), edge(S, D2, 20), edge(S, D4, 33)]
+    row = _compare(tmp_path, base, new, NODES + [other], NODES + [other])
+    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("1", "1", "1")
+    samples = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text().splitlines()
+    rep = next(s for s in samples if " repointed " in s)
+    # the old edge's own line is 10; the re-pointed site is at 20
+    assert "A.swift:20 " in rep and "old: T1.m1 (T.swift:10)" in rep and "new: T2.m2 (T.swift:20)" in rep
+    gained = next(s for s in samples if " gained " in s)
+    assert "A.swift:33 " in gained and "old: -" in gained
+    lost = next(s for s in samples if " lost " in s)
+    assert "B.swift:7 " in lost and "new: -" in lost
+    assert len(samples) == 3  # one line per site
+
+
+def test_a_sample_line_is_one_line_whatever_the_names(tmp_path: Path) -> None:
+    impl = nid("(\n    Yes,\n    Stmt<T>,\n)..execute", path="I.rs", span="5-9", lang="rust")
+    caller = nid("run", kind="function", path="I.rs", span="1-3", lang="rust")
+    nodes = [impl, caller]
+    b = make_arm(tmp_path / "base", {"t": (nodes, [])}, lang="rust")
+    n = make_arm(tmp_path / "new", {"t": (nodes, [edge(caller, impl, 2)])}, lang="rust")
+    assert ma.run_compare(b, n) == 0
+    samples = (n / "compare_base" / "t" / "samples.txt").read_text().splitlines()
+    assert samples == ["calls gained  I.rs:2  in run  old: -  new: ( Yes, Stmt<T>, )..execute (I.rs:5) [-]"]
+
+
+def test_samples_are_seeded_and_bounded(tmp_path: Path) -> None:
+    new = [edge(S, D1, ln) for ln in range(100, 140)]
+    _compare(tmp_path, [], new, sample=5, seed=3)
+    first = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text()
+    assert len(first.splitlines()) == 5
+    (tmp_path / "new" / ma.MEASURED).unlink()
+    assert ma.run_compare(tmp_path / "base", tmp_path / "new", sample=5, seed=3) == 0
+    assert (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text() == first
+
+
+# ------------------------------------------------------- refusals, checks ---
+
+@pytest.mark.parametrize("field,value", [("flags", ["--backend", "scip"]),
+                                         ("tree_commit", "e" * 40), ("tree_path", "/elsewhere")])
+def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any) -> None:
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)}, **{field: value})
+    with pytest.raises(ma.Refusal, match="differ in"):
+        ma.run_compare(b, n)
+    assert not (n / ma.MEASURED).exists()
+    make_arm(tmp_path / "same", {"t": (NODES, es)})  # control: equal manifests compare
+    assert ma.run_compare(b, tmp_path / "same") == 0
+
+
+def test_an_arm_without_manifest_is_refused_unless_legacy(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10)]
+    (tmp_path / "b").mkdir()
+    (tmp_path / "n").mkdir()
+    write_map(tmp_path / "b" / "t.json.gz", NODES, es)
+    write_map(tmp_path / "n" / "t.json.gz", NODES, es + [edge(S, D2, 20)])
+    with pytest.raises(ma.Refusal, match="no MANIFEST"):
+        ma.run_compare(tmp_path / "b", tmp_path / "n")
+    with pytest.raises(ma.Refusal, match="needs --language"):
+        ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True)
+    assert ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True, language="swift") == 0
+    (row,) = rows(tmp_path / "n")
+    assert (row["state"], row["commit"], row["calls_gained"]) == ("legacy", "-", "1")
+
+
+def test_legacy_trees_file_gives_languages_and_filters(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10)]
+    for arm in ("b", "n"):
+        (tmp_path / arm).mkdir()
+        write_map(tmp_path / arm / "t.json.gz", NODES, es)
+        write_map(tmp_path / arm / "u.json.gz", NODES, es)
+        write_map(tmp_path / arm / "v.json.gz", NODES, es)
+    tf = tmp_path / "trees.txt"
+    tf.write_text("t swift /r/t\n# a comment\n\nu kotlin /r/u\n")
+    assert ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True, trees_file=tf,
+                          language="swift") == 0
+    assert [r["tree"] for r in rows(tmp_path / "n")] == ["t", "v"]
+    with pytest.raises(ma.Refusal, match="v: no language"):
+        ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True, trees_file=tf)
+
+
+def test_the_accounting_check_refuses_a_broken_count(tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    real = ma.diff_sites
+
+    def drops_a_gain(b: Any, n: Any) -> Any:
+        gained, lost, rep = real(b, n)
+        return gained[1:], lost, rep
+
+    monkeypatch.setattr(ma, "diff_sites", drops_a_gain)
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    assert ma.run_compare(b, n) == 1
+    assert not (n / ma.MEASURED).exists()
+
+
+def test_the_accounting_check_names_each_broken_identity() -> None:
+    t = ma.TypeDiff(before=1, after=1, gained=[], lost=[("s", 1, "d")],
+                    repointed=[("s", 2, "a", "b"), ("s", 2, "a", "c")],
+                    base_edges={("s", 1, "d"): {}}, new_edges={("s", 9, "e"): {}})
+    bad = ma.check_accounting(ma.TreeDiff({"calls": t}, {}, ma.Counter(), ma.Counter(), 0))
+    assert any("after 1 != before 1 - lost 1 + gained 0" in b for b in bad)
+    assert any("counted twice" in b for b in bad)
+    assert any("only the base has" in b for b in bad)
+    assert any("only the after arm has" in b for b in bad)
+
+
+def test_the_self_comparison_refuses_an_instrument_that_moves_a_map(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = ma.diff_sites
+
+    def invents(b: Any, n: Any) -> Any:
+        gained, lost, rep = real(b, n)
+        b, n = set(b), set(n)
+        if b == n and b:  # only on a self-comparison: a re-point out of nothing
+            s, ln, d = sorted(b)[0]
+            return gained, lost, rep + [(s, ln, d, d)]
+        return gained, lost, rep
+
+    monkeypatch.setattr(ma, "diff_sites", invents)
+    assert ma.check_self(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": [edge(S, D1, 10)]}),
+                         "swift")
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D2, 20)])})
+    assert ma.run_compare(b, n) == 1
+    assert not (n / ma.MEASURED).exists()
+
+
+def test_self_check_names_moved_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ma, "find_renames", lambda b, n: {S: S + "x"})
+    arm = ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": []})
+    assert "the base against itself moves node ids" in ma.check_self(arm, "swift")
+
+
+def test_a_dirty_arm_makes_a_dirty_row(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)}, dirty=True)
+    assert ma.run_compare(b, n) == 0
+    assert rows(n)[0]["state"] == "dirty"
+
+
+def test_trees_in_one_arm_only_are_not_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es), "only_b": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)})
+    assert ma.run_compare(b, n) == 0
+    assert "only_b: in one arm only" in capsys.readouterr().out
+    assert [r["tree"] for r in rows(n)] == ["t"]
+    with pytest.raises(ma.Refusal, match="no tree to compare"):
+        ma.run_compare(b, n, language="rust")
+
+
+def test_rows_append_under_one_header_and_a_foreign_header_is_refused(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)})
+    assert ma.run_compare(b, n) == 0 and ma.run_compare(b, n) == 0
+    text = (n / ma.MEASURED).read_text().splitlines()
+    assert text[0] == "\t".join(ma.COLUMNS) and len(text) == 3
+    (n / ma.MEASURED).write_text("commit\tother\n")
+    with pytest.raises(ma.Refusal, match="header"):
+        ma.run_compare(b, n)
+
+
+def test_a_missing_map_is_refused(tmp_path: Path) -> None:
+    b = make_arm(tmp_path / "base", {"t": (NODES, [])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [])})
+    (n / "t.json.gz").unlink()
+    with pytest.raises(ma.Refusal, match="no map for t"):
+        ma.run_compare(b, n)
+
+
+# ----------------------------------------------------------------- packet ---
+
+def test_the_packet_is_blind_and_its_plants_are_unreached_namesakes(tmp_path: Path) -> None:
+    twin = nid("Z.m4", path="Z.swift", span="70-75")   # a namesake of D4 the call never reaches
+    base = [edge(S, D2, 20), edge(S, D3, 30)]
+    new = [edge(S, D4, 30), edge(S, D5, 40)]
+    nodes = NODES + [twin]
+    b = make_arm(tmp_path / "base", {"t": (nodes, base)})
+    n = make_arm(tmp_path / "new", {"t": (nodes, new)})
+    assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "keys", plants=1,
+                          packet_name="x") == 0
+    items = [json.loads(x) for x in (tmp_path / "pk" / "packet_x.jsonl").read_text().splitlines()]
+    key = json.loads((tmp_path / "keys" / "key_x.json").read_text())
+    assert len(items) == 4 and set(key) == {i["id"] for i in items}  # gained, lost, re-pointed, plant
+    for item in items:
+        assert not {"kind", "how", "arm", "src", "dst", "_key"} & set(item)
+        assert item["repo"] == "/repo" and item["caller_file"] == "A.swift"
+    plant = next(i for i in items if key[i["id"]]["kind"] == "plant")
+    assert key[plant["id"]]["dst"] == twin and plant["target_file"] == "Z.swift"
+    assert plant["call_lines"] == [30]
+    lost = next(i for i in items if key[i["id"]]["how"] == "lost")
+    assert lost["target_name"] == "T2.m2" and key[lost["id"]]["arm"] == "base"
+    assert (tmp_path / "pk" / "BRIEF.md").read_text() == ma.JUDGE_BRIEF
+    assert not list((tmp_path / "pk").glob("key*"))
+
+
+def test_plants_default_to_one_per_four_items_and_say_when_short(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    b = make_arm(tmp_path / "base", {"t": (NODES, [])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, ln) for ln in range(10, 15)])})
+    assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "k") == 0
+    assert "0 plants of the 2 asked" in capsys.readouterr().out  # D1 has no namesake
+
+
+@pytest.mark.parametrize("key_rel", ["pk", "pk/keys", "."])
+def test_the_key_is_never_beside_the_packet(tmp_path: Path, key_rel: str) -> None:
+    b = make_arm(tmp_path / "base", {"t": (NODES, [])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10)])})
+    with pytest.raises(ma.Refusal, match="key-dir"):
+        ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / key_rel)
+    assert not (n / ma.MEASURED).exists()  # refused before anything is written
+    with pytest.raises(ma.Refusal, match="needs --key-dir"):
+        ma.run_compare(b, n, packet=tmp_path / "pk")
+
+
+def test_a_legacy_packet_needs_repository_paths(tmp_path: Path) -> None:
+    for arm in ("b", "n"):
+        (tmp_path / arm).mkdir()
+    write_map(tmp_path / "b" / "t.json.gz", NODES, [])
+    write_map(tmp_path / "n" / "t.json.gz", NODES, [edge(S, D1, 10)])
+    with pytest.raises(ma.Refusal, match="no repository path"):
+        ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True, language="swift",
+                       packet=tmp_path / "pk", key_dir=tmp_path / "k")
+
+
+# ---------------------------------------------------------------- covered ---
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _commit(repo: Path, rel: str, text: str) -> str:
+    f = repo / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    _git(repo, "add", rel)
+    _git(repo, "commit", "-q", "-m", f"change {rel}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "t@example.invalid")
+    _git(r, "config", "user.name", "t")
+    _commit(r, "README", "base\n")
+    return r
+
+
+def _row(commit: str, tree: str, sha: str, state: str = "clean") -> dict[str, Any]:
+    row: dict[str, Any] = dict.fromkeys(ma.COLUMNS, 0)
+    row.update(commit=commit, tree=tree, trees_sha256=sha, state=state)
+    return row
+
+
+def test_covered_prints_the_measured_prefix_and_stops_at_the_first_unmeasured(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    trees = tmp_path / "trees.txt"
+    trees.write_text("a swift /r/a\nb swift /r/b\n")
+    short = tmp_path / "short.txt"
+    short.write_text("a swift /r/a\n")
+    sha, short_sha = ma.sha256_file(trees), ma.sha256_file(short)
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    c2 = _commit(repo, "docs/x.md", "doc\n")                 # rides along
+    c3 = _commit(repo, "packages/p/src/m.py", "3\n")
+    c4 = _commit(repo, "packages/p/src/m.py", "4\n")
+    c5 = _commit(repo, "packages/p/src/tests/test_m.py", "t\n")  # a test file rides along
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    ma.append_rows(arm / ma.MEASURED, [
+        _row(c1, "a", sha), _row(c1, "b", sha),
+        _row(c3, "a", short_sha), _row(c3, "b", short_sha),   # made with a shorter list
+        _row(c3, "a", sha), _row(c3, "b", sha, state="dirty"),
+        _row(c4, "a", sha), _row(c4, "b", sha)])
+    span = f"{_git(repo, 'rev-parse', 'HEAD~5')}..HEAD"
+    assert ma.run_covered(span, arm, trees, repo=repo) == 1
+    out = capsys.readouterr().out
+    assert f"git cherry-pick {c1} {c2}\n" in out
+    assert f"first unmeasured: {c3} change packages/p/src/m.py  (no clean row for: b)" in out
+    assert f"not covered after it: {c4}" in out and f"not covered after it: {c5}" in out
+    ma.append_rows(arm / ma.MEASURED, [_row(c3, "b", sha)])
+    assert ma.run_covered(span, arm, trees, repo=repo) == 0
+    assert f"git cherry-pick {c1} {c2} {c3} {c4} {c5}" in capsys.readouterr().out
+    # a shorter trees file is satisfied by its own rows only
+    assert ma.run_covered(span, arm, short, repo=repo) == 1
+    assert "nothing to cherry-pick" in capsys.readouterr().out
+
+
+def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Path) -> None:
+    trees = tmp_path / "trees.txt"
+    trees.write_text("a swift /r/a\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    (arm / ma.MANIFEST).write_text(json.dumps({"trees_file": str(trees)}))
+    head = _git(repo, "rev-parse", "HEAD")
+    _commit(repo, "docs/y.md", "y\n")
+    assert ma.run_covered(f"{head}..HEAD", arm, repo=repo) == 0
+    assert ma.read_rows(arm / "absent.tsv") == []
+    with pytest.raises(ma.Refusal, match=r"expected <base>\.\.<branch>"):
+        ma.run_covered("HEAD", arm, repo=repo)
+
+
+@pytest.mark.parametrize("path,measured", [
+    ("packages/hypergumbo-core/src/hypergumbo_core/ir.py", True),
+    ("packages/hypergumbo-core/tests/test_ir.py", False),
+    ("packages/x/src/x/tests/helper.py", False),
+    ("packages/x/src/x/test_mod.py", False),
+    ("packages/x/src/conftest.py", False),
+    ("scripts/measure-arms", False),
+])
+def test_which_files_need_rows(path: str, measured: bool) -> None:
+    assert ma.is_measured_source(path) is measured
+
+
+# ----------------------------------------------------------------- survey ---
+
+def _standin_checkout(root: Path) -> Path:
+    for pkg in ("hypergumbo_fakea", "hypergumbo_fakeb"):
+        d = root / "packages" / pkg / "src" / pkg
+        d.mkdir(parents=True)
+        (d / "__init__.py").write_text("")
+    (root / "packages" / "x" / "src" / "not_ours").mkdir(parents=True)
+    (root / ".gitignore").write_text("__pycache__/\n")  # as in a real checkout
+    return root
+
+
+def test_the_import_probe_refuses_a_package_outside_the_checkout(tmp_path: Path) -> None:
+    root = _standin_checkout(tmp_path / "co")
+    assert set(ma.shipped_modules(root)) == {"hypergumbo_fakea", "hypergumbo_fakeb"}
+    outside = tmp_path / "elsewhere" / "hypergumbo_fakeb"
+    outside.mkdir(parents=True)
+    (outside / "__init__.py").write_text("")
+    env = ma.pinned_env(root, tmp_path / "out")
+    good = ma.verify_interpreter(root, sys.executable, env)  # control: the pinned path passes
+    assert all(not f.startswith("hypergumbo_fake") for f in good["foreign_modules"])
+    partial = dict(env, PYTHONPATH=os.pathsep.join(
+        [str(root / "packages" / "hypergumbo_fakea" / "src"), str(outside.parent)]))
+    with pytest.raises(ma.Refusal, match=r"hypergumbo_fakeb: .*elsewhere"):
+        ma.verify_interpreter(root, sys.executable, partial)
+    missing = dict(env, PYTHONPATH=str(root / "packages" / "hypergumbo_fakea" / "src"))
+    with pytest.raises(ma.Refusal, match="hypergumbo_fakeb: not importable"):
+        ma.verify_interpreter(root, sys.executable, missing)
+
+
+def test_the_import_probe_reports_a_failing_interpreter(tmp_path: Path) -> None:
+    root = _standin_checkout(tmp_path / "co")
+    fake = tmp_path / "python"
+    fake.write_text("#!/bin/sh\necho broken >&2\nexit 3\n")
+    fake.chmod(0o755)
+    with pytest.raises(ma.Refusal, match="import probe failed"):
+        ma.verify_interpreter(root, str(fake), ma.pinned_env(root, tmp_path / "o"))
+
+
+def test_pinned_env_replaces_pythonpath_and_keeps_hf_home(tmp_path: Path) -> None:
+    root = _standin_checkout(tmp_path / "co")
+    env = ma.pinned_env(root, tmp_path / "out", {"PYTHONPATH": "/stale", "XDG_CACHE_HOME": "/real"})
+    assert "/stale" not in env["PYTHONPATH"]
+    assert env["PYTHONPATH"].split(os.pathsep)[0].endswith("packages/hypergumbo_fakea/src")
+    assert env["XDG_CACHE_HOME"] == str(tmp_path / "out" / "xdg")
+    assert env["HF_HOME"] == "/real/huggingface"
+    assert ma.pinned_env(root, tmp_path, {"HF_HOME": "/hf"})["HF_HOME"] == "/hf"
+
+
+def test_wait_for_memory_times_out_naming_the_tree() -> None:
+    clock = iter(range(0, 10_000, 30))
+    slept: list[float] = []
+    with pytest.raises(ma.Refusal, match="nio: MemAvailable stayed under 6 GB"):
+        ma.wait_for_memory("nio", 6, 90, read=lambda: 1, sleep=slept.append,
+                           clock=lambda: next(clock))
+    assert slept == [30, 30]
+    levels = iter([1, 7 * ma._KB_PER_GB])
+    ma.wait_for_memory("nio", 6, 60, read=lambda: next(levels), sleep=lambda s: None)
+    ma.wait_for_memory("nio", 0, 0, read=lambda: 0)
+    assert ma.mem_available_kb() > 0
+
+
+def _scratch_repo(root: Path) -> Path:
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "t@example.invalid")
+    _git(root, "config", "user.name", "t")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+def test_dirty_paths_see_tracked_and_untracked_source_only(tmp_path: Path) -> None:
+    root = _scratch_repo(_standin_checkout(tmp_path / "co"))
+    assert ma.dirty_paths(root) == []
+    (root / "notes.txt").write_text("x")
+    (root / "packages" / "hypergumbo_fakea" / "README").write_text("x")
+    assert ma.dirty_paths(root) == []
+    (root / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "__init__.py").write_text("x=1\n")
+    (root / "packages" / "hypergumbo_fakeb" / "src" / "hypergumbo_fakeb" / "new.py").write_text("")
+    assert ma.dirty_paths(root) == ["packages/hypergumbo_fakea/src/hypergumbo_fakea/__init__.py",
+                                    "packages/hypergumbo_fakeb/src/hypergumbo_fakeb/new.py"]
+
+
+def test_tree_commit_is_the_head_of_a_repository_top_only(tmp_path: Path) -> None:
+    root = _scratch_repo(_standin_checkout(tmp_path / "co"))
+    assert ma.tree_commit(root) == _git(root, "rev-parse", "HEAD")
+    assert ma.tree_commit(root / "packages") is None
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert ma.tree_commit(plain) is None
+
+
+FAKE_SURVEY = (
+    "import json, sys; out = sys.argv[sys.argv.index('--out') + 1]; "
+    "open(out, 'w').write(json.dumps({'nodes': [], 'edges': [], 'argv': sys.argv[1:]}))"
+)
+
+
+@pytest.fixture
+def survey_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """A stand-in checkout, a trees file and a survey command that writes an empty map."""
+    root = _scratch_repo(_standin_checkout(tmp_path / "co"))
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    trees = tmp_path / "trees.txt"
+    trees.write_text(f"one swift {tree}\n")
+    calls: list[list[str]] = []
+
+    def cmd(python: str, path: str, out_json: Path) -> list[str]:
+        argv = [sys.executable, "-c", FAKE_SURVEY, *ma.SURVEY_FLAGS, "--out", str(out_json)]
+        calls.append(argv)
+        return argv
+
+    monkeypatch.setattr(ma, "survey_command", cmd)
+    waits: list[str] = []
+    return {"root": root, "trees": trees, "out": tmp_path / "arm", "calls": calls, "waits": waits,
+            "wait": lambda tree, gb, s: waits.append(tree)}
+
+
+def test_survey_writes_the_manifest_and_skips_a_done_tree(
+        survey_setup: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    s = survey_setup
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
+    assert len(s["calls"]) == 1 and s["waits"] == ["one"]
+    assert json.loads(gzip.decompress((s["out"] / "one.json.gz").read_bytes()))["nodes"] == []
+    assert not (s["out"] / "one.json").exists()
+    m = json.loads((s["out"] / ma.MANIFEST).read_text())
+    entry = m["trees"]["one"]
+    assert entry["commit"] == _git(s["root"], "rev-parse", "HEAD") and entry["dirty"] is False
+    assert entry["flags"] == list(ma.SURVEY_FLAGS) and entry["backend"] == "tree-sitter"
+    assert entry["trees_sha256"] == hashlib.sha256(s["trees"].read_bytes()).hexdigest()
+    assert entry["tree_commit"] is None and entry["language"] == "swift"
+    assert "analyzer_identity" in entry and entry["wall_seconds"] >= 0
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
+    assert len(s["calls"]) == 1 and "already surveyed" in capsys.readouterr().out
+
+
+def test_survey_refuses_dirty_source_and_records_allow_dirty(survey_setup: dict[str, Any]) -> None:
+    s = survey_setup
+    src = s["root"] / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "__init__.py"
+    src.write_text("x = 1\n")
+    with pytest.raises(ma.Refusal, match=r"hypergumbo_fakea/__init__\.py"):
+        ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"])
+    assert s["calls"] == []
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"], allow_dirty=True) == 0
+    assert json.loads((s["out"] / ma.MANIFEST).read_text())["trees"]["one"]["dirty"] is True
+    # a dirty tree is never skipped: its content is not named by the commit
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"], allow_dirty=True) == 0
+    assert len(s["calls"]) == 2
+
+
+def test_survey_refuses_to_mix_arms_in_one_directory(survey_setup: dict[str, Any]) -> None:
+    s = survey_setup
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
+    other = s["trees"].with_name("other.txt")
+    other.write_text(s["trees"].read_text() + "two swift /x\n")
+    with pytest.raises(ma.Refusal, match="trees_sha256"):
+        ma.run_survey(other, s["out"], root=s["root"], wait=s["wait"])
+
+
+@pytest.mark.parametrize("code,said", [("sys.exit(3)", "exited 3"),
+                                       ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)",
+                                        "not restarted")])
+def test_a_failed_survey_stops_and_is_not_restarted(
+        survey_setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], code: str, said: str) -> None:
+    s = survey_setup
+    monkeypatch.setattr(ma, "survey_command",
+                        lambda py, path, out: [sys.executable, "-c", "import sys; " + code])
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 1
+    assert said in capsys.readouterr().out
+    assert "one" not in json.loads((s["out"] / ma.MANIFEST).read_text()
+                                   if (s["out"] / ma.MANIFEST).exists() else '{"trees": {}}')["trees"]
+
+
+def test_survey_command_shape() -> None:
+    cmd = ma.survey_command("/py", "/r/t", Path("/o/t.json"))
+    assert cmd == ["/py", "-m", "hypergumbo_core", "survey", "/r/t", "--backend", "tree-sitter",
+                   "--no-sketch-fan-out", "--no-handler-slices", "--no-progress", "--out", "/o/t.json"]
+    assert ma.checkout_root() == REPO_ROOT
+
+
+def test_read_trees_refuses_malformed_and_duplicate_lines(tmp_path: Path) -> None:
+    f = tmp_path / "t.txt"
+    f.write_text("a swift\n")
+    with pytest.raises(ma.Refusal, match="expected '<tree> <language> <path>'"):
+        ma.read_trees(f)
+    f.write_text("a swift /x\na rust /y\n")
+    with pytest.raises(ma.Refusal, match="named twice"):
+        ma.read_trees(f)
+
+
+def test_git_failure_is_a_refusal(tmp_path: Path) -> None:
+    with pytest.raises(ma.Refusal, match="git rev-parse"):
+        ma._git(tmp_path, "rev-parse", "--verify", "no-such-ref")
+
+
+# ------------------------------------------------------------------- main ---
+
+def test_main_dispatches_and_turns_a_refusal_into_exit_2(
+        tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    assert ma.main(["compare", str(b), str(n), "--sample", "3"]) == 0
+    assert "calls" in capsys.readouterr().out
+    assert ma.main(["compare", str(b), str(tmp_path / "nothing")]) == 2
+    assert "refused: " in capsys.readouterr().err
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /repo\n")
+    monkeypatch.chdir(repo)
+    assert ma.main(["covered", "HEAD..HEAD", str(n), "--trees-file", str(trees)]) == 0
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(ma, "run_survey", lambda tf, out, **kw: seen.update(kw) or 0)
+    assert ma.main(["survey", str(trees), str(tmp_path / "o"), "--allow-dirty",
+                    "--min-available-gb", "2", "--mem-wait-minutes", "1"]) == 0
+    assert seen == {"allow_dirty": True, "min_gb": 2.0, "mem_wait_s": 60.0}

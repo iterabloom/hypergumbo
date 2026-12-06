@@ -1,0 +1,1057 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Before/after measurement of an analyzer change: survey arms, compare their call sites, list measured commits.
+
+An analyzer change is measured on real trees, base arm against after arm:
+resolved call sites gained, lost and re-pointed, ties, node ids moved, a seeded
+sample read in the source and a blind packet for a judge. Each worker used to
+write that comparer by hand, and the hand-made ones disagreed with each other
+(one decided "moved" by the callee's short name, one took a merged edge's call
+line from ``line`` alone, one took a re-pointed pair's line from the OLD edge's
+first line). This is the one committed instrument, so the definition below is
+decided once and every run checks itself.
+
+Three subcommands (run with the venv's interpreter, which the analysis reuses):
+
+``survey <trees-file> <out-dir>``
+    Analyses each tree of ``<tree> <language> <path>`` lines with the code of
+    the checkout this script lives in. ``PYTHONPATH`` is REPLACED by that
+    checkout's ``packages/*/src``, because the editable install points at the
+    main checkout: an after arm surveyed through it is the base analyzer, and
+    the comparison then shows zero difference, a clean-looking row. So before
+    each tree a probe runs in the same interpreter and environment the survey
+    will use, imports every importable ``hypergumbo*`` module, and the survey
+    refuses unless every module the checkout ships resolves inside it. A
+    ``hypergumbo*`` module the checkout does not ship (a native wheel) cannot
+    be "inside" it; it is recorded in the manifest as ``foreign_modules``,
+    not refused, since no checkout code can mean it by that name. The same
+    probe records ``compute_analyzer_identity_hash()`` as that interpreter
+    computes it. A tracked change or an untracked file under
+    ``packages/*/src`` refuses the run (the row would name a commit that is not
+    what was measured); ``--allow-dirty`` records ``dirty: true`` instead, and
+    a dirty row never counts in ``covered``. One tree at a time, each after a
+    bounded wait for ``MemAvailable``; the arm has its own ``XDG_CACHE_HOME``
+    (the results cache otherwise mixes arms) with ``HF_HOME`` kept on the real
+    one. The survey flags are ONE constant, :data:`SURVEY_FLAGS`, and go into
+    ``MANIFEST.json`` with the commit, the identity, the trees file's sha256,
+    the tree's own commit and the wall time. A tree already surveyed at the
+    same commit, identity, flags and tree commit is skipped and said.
+
+``compare <base-dir> <new-dir>``
+    THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)`` for
+    edges of type ``calls`` and, counted apart, ``instantiates``, whose caller
+    is of the language (its node's ``language``, else the id's prefix). An
+    edge is resolved when ``is_resolved`` is true, its destination is a node of
+    the map whose kind is not ``external_symbol`` (the stand-in an unresolved
+    stub points at), and it carries no ``meta.superseded_by``. Its call lines
+    are ``meta.call_lines`` when present (a merged edge stands for every line
+    there) and ``line`` otherwise, which is the product's own reading
+    (``ir._edge_call_lines``), PLUS the call lines of every stub whose
+    ``meta.superseded_by`` names it and whose sites agree on every per-site
+    fact (no ``<key>_values`` on the stub). A linker that resolves a merged
+    stub emits one edge carrying the stub's first line and marks the stub
+    superseded by it, so that edge stands for every site of the stub; read
+    without the stub, a site count sees one site, and a change of which stub
+    line is first reads as a loss plus a gain. A stub whose sites differ
+    (``WithCacheStrategy::default()`` and ``WithoutCacheStrategy::default()``
+    folded into one ``default`` stub, superseded by the first one's edge) is
+    not expanded: the edge answers one of its sites, and the map does not say
+    which others. ``meta.call_lines`` keeps the LOWEST
+    50 lines of a merged edge (``ir._CALL_LINES_CAP``): sites above the 50th
+    are invisible to both arms, and a site that enters or leaves that window
+    counts as gained or lost; ``capped`` in the row counts the edges at the
+    cap. A line carries no column, so two calls of one target on one line are
+    one site. A linker edge that resolves a stub it does NOT supersede states
+    one line only, and the map says nothing about the stub's other sites.
+    Per (caller, line) the destinations of the two arms are diffed: when the
+    base lost ``r`` destinations there and the after arm gained ``a``,
+    ``min(r, a)`` are RE-POINTED (one site, counted once, never as a loss plus
+    a gain), the rest lost or gained. Pairing is by count, not by name, so a
+    re-point from a type to its constructor counts as one; a line holding two
+    different calls, one losing its target and the other gaining one, also
+    counts as one re-point, which puts it in the re-pointed sample to be read.
+    A node id gone from the base whose (path, name, kind) is held by exactly
+    one new id of the after arm is a RENAME, and so is one whose (path, line
+    span, kind, short name) is (a declaration whose qualified name changed:
+    Scala's anonymous members are named under their instance); the base's
+    edges are matched through it. A kind that changed is not a rename. Every run checks the accounting identity (after = before -
+    lost + gained, re-pointed sites each counted once, and both set
+    differences reproduced) and compares the base arm with itself (0 / 0 / 0);
+    when either fails no row is written. Ties are the sites of unresolved,
+    unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
+    whose sites differ, ``candidates_values``, counts once: a lower bound).
+    ``summary.json`` beside the lists says how many lost sites keep their
+    pair and how many gained sites belong to a pair the base had (what a pair
+    count cannot see). Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
+    flags and backend and, per tree, on the path and the tree's commit.
+    Samples take the caller line and file from the NEW edge for gained and
+    re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
+    a blind packet (caller, line, one candidate target; never the arm) with
+    planted namesakes the call does not reach, and the key in ``--key-dir``,
+    which may not be the packet's directory or nest with it. ``--no-manifest``
+    compares maps from before this instrument; such a row is ``legacy`` and
+    never counts in ``covered``.
+
+``covered <base>..<branch> <new-dir>``
+    Walks the range oldest first. A commit that changes a non-test file under
+    ``packages/*/src`` is measured when ``MEASURED.tsv`` holds clean rows at
+    that commit for every tree of the trees file, made with the same trees
+    file (sha256), so a row for a shorter list does not count. Prints the
+    ``git cherry-pick`` of the measured prefix (commits that change no such
+    file ride along) and names the first unmeasured commit and every one
+    after it. The safe path is the printed command; taking an unmeasured
+    commit means typing its sha. Exit 0 when the whole range is covered.
+
+No plotting, no configuration file, standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+#: The survey command's flags, the one place they are written. ``compare``
+#: refuses two arms whose manifests record different flags.
+SURVEY_FLAGS: tuple[str, ...] = (
+    "--backend", "tree-sitter", "--no-sketch-fan-out", "--no-handler-slices", "--no-progress",
+)
+BACKEND = SURVEY_FLAGS[SURVEY_FLAGS.index("--backend") + 1]
+EDGE_TYPES: tuple[str, ...] = ("calls", "instantiates")
+MANIFEST = "MANIFEST.json"
+MEASURED = "MEASURED.tsv"
+CALL_LINES_CAP = 50
+_KB_PER_GB = 1024 * 1024
+
+COLUMNS: tuple[str, ...] = (
+    "commit", "state", "analyzer_identity", "trees_sha256", "base_commit", "tree", "language",
+    *(f"{t}_{c}" for t in EDGE_TYPES for c in (
+        "before", "after", "gained", "lost", "repointed", "ties_before", "ties_after",
+        "pairs_before", "pairs_after")),
+    "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after", "measured_at",
+)
+
+#: Run in the interpreter and environment the survey will use: which file
+#: every importable ``hypergumbo*`` module resolves to, and the identity hash.
+PROBE = r"""
+import importlib, json, pkgutil, sys
+mods = {}
+for info in pkgutil.iter_modules():
+    name = info.name
+    if name in mods or not (name == "hypergumbo" or name.startswith("hypergumbo_")):
+        continue
+    try:
+        mods[name] = getattr(importlib.import_module(name), "__file__", None) or ""
+    except Exception as exc:
+        mods[name] = "!" + repr(exc)
+identity = None
+try:
+    from hypergumbo_core.analyzer_identity import compute_analyzer_identity_hash
+    identity = compute_analyzer_identity_hash()
+except Exception:
+    pass
+print(json.dumps({"modules": mods, "identity": identity}))
+"""
+
+JUDGE_BRIEF = """# Judge brief: does this call run this target?
+
+You are given a packet of items (JSON lines). Each names a call site in a repository on disk and ONE candidate
+target. For each item decide, from the source alone, whether the call at that line runs that target.
+
+Per item: `repo` (the repository root), `caller_file` and `call_lines` (where the call is written), `caller`
+(the enclosing function), `target_name`, `target_file`, `target_lines` (the candidate's declaration).
+
+How to judge:
+1. Open the caller file at the call line. Find the call whose name is the last segment of `target_name` (for a
+   construction, the type's name). If more than one such call is on the line, judge the one whose receiver
+   could be the target's type; say so in the note.
+2. Work out the static type of the receiver from the code you can read: declarations, return types of the
+   calls that produce it, imports / usings / module paths. Follow the chain link by link; do not guess from names.
+3. Open the target's declaration. Verdict:
+   - `right`: the call runs this declaration, or this is the declaration the language's static resolution picks
+     (for an interface, trait or abstract method: the declaration on the receiver's static type is `right`, even
+     though an implementation runs at run time);
+   - `wrong`: the call runs something else (another type's method of the same name, another overload, a
+     library's method), and say what;
+   - `cannot_tell`: the source on disk does not decide it (say what is missing).
+   An overload counts: if the type is right but the arguments select another overload of the same name, the
+   verdict is `wrong`.
+4. You know nothing about how the candidates were produced, how many are right, or what anyone hopes. Some
+   are right and some are wrong. Judge each on its own; do not balance your verdicts.
+
+Do not run any analyzer or tool that resolves calls: read the source. Do not read any file outside the `repo`
+paths and this brief (in particular no key file, and no file whose name contains `compare`, `key`, `MEASURED`
+or `sample`). Never print a process list with arguments. No network.
+
+Output: write `judgments_<packet name>.jsonl` beside the packet, one line per item, in packet order:
+`{"id": ..., "verdict": "right" | "wrong" | "cannot_tell", "note": "<one or two sentences: the receiver's type
+and how you know; for wrong, what it runs instead>"}`. Your final message: the counts of each verdict and the
+path of the file, nothing else.
+"""
+
+
+class Refusal(Exception):
+    """A precondition does not hold; the message says which and nothing was written."""
+
+
+# ---------------------------------------------------------------- shared ---
+
+def checkout_root() -> Path:
+    """The checkout this script lives in: the code a survey measures."""
+    return Path(__file__).resolve().parent.parent
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> str:
+    proc = subprocess.run(["git", "-C", str(cwd), *args],  # noqa: S603, S607 - fixed argv, no shell
+                          capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise Refusal(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
+    # rstrip, not strip: a porcelain status line starts with a space.
+    return proc.stdout.rstrip() if proc.returncode == 0 else ""
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_trees(path: Path) -> list[tuple[str, str, str]]:
+    """``<tree> <language> <path>`` lines; blank lines and ``#`` comments skipped."""
+    trees: list[tuple[str, str, str]] = []
+    for n, raw in enumerate(path.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 3:
+            raise Refusal(f"{path}:{n}: expected '<tree> <language> <path>', got {raw!r}")
+        trees.append((parts[0], parts[1], parts[2]))
+    names = [t[0] for t in trees]
+    if len(set(names)) != len(names):
+        raise Refusal(f"{path}: a tree is named twice")
+    return trees
+
+
+def _write_json(path: Path, data: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
+def load_manifest(arm: Path) -> dict[str, Any]:
+    path = arm / MANIFEST
+    if not path.is_file():
+        raise Refusal(f"{arm}: no {MANIFEST} (an arm made before this instrument needs --no-manifest)")
+    data: dict[str, Any] = json.loads(path.read_text())
+    return data
+
+
+# ---------------------------------------------------------------- survey ---
+
+def shipped_modules(root: Path) -> dict[str, Path]:
+    """The ``hypergumbo*`` packages under ``root/packages/*/src``, by module name."""
+    out: dict[str, Path] = {}
+    for src in sorted(root.glob("packages/*/src")):
+        for pkg in sorted(src.iterdir()):
+            if (pkg / "__init__.py").is_file() and (
+                    pkg.name == "hypergumbo" or pkg.name.startswith("hypergumbo_")):
+                out[pkg.name] = pkg
+    return out
+
+
+def pinned_env(root: Path, out_dir: Path, base: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """The survey's environment: ``PYTHONPATH`` replaced by the checkout's sources,
+    the arm's own ``XDG_CACHE_HOME``, ``HF_HOME`` kept on the real cache."""
+    env = dict(os.environ if base is None else base)
+    real_cache = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    env.setdefault("HF_HOME", str(Path(real_cache) / "huggingface"))
+    env["PYTHONPATH"] = os.pathsep.join(str(p) for p in sorted(root.glob("packages/*/src")))
+    env["XDG_CACHE_HOME"] = str(out_dir / "xdg")
+    return env
+
+
+def verify_interpreter(root: Path, python: str, env: dict[str, str]) -> dict[str, Any]:
+    """Run :data:`PROBE` as the survey will run; refuse unless every module the
+    checkout ships resolves inside it. Returns the identity and foreign modules."""
+    proc = subprocess.run([python, "-c", PROBE],  # noqa: S603 - our interpreter, our probe
+                          capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise Refusal(f"the import probe failed in {python}: {proc.stderr.strip()[-500:]}")
+    probe = json.loads(proc.stdout.strip().splitlines()[-1])
+    modules: dict[str, str] = probe["modules"]
+    shipped = shipped_modules(root)
+    resolved_root = root.resolve()
+    outside = []
+    for name in sorted(shipped):
+        where = modules.get(name)
+        if not where or where.startswith("!"):
+            outside.append(f"{name}: not importable ({where or 'not found'})")
+        elif not Path(where).resolve().is_relative_to(resolved_root):
+            outside.append(f"{name}: {where}")
+    if outside:
+        raise Refusal("these modules do not resolve inside " + str(root)
+                      + " (the analysis would not be this checkout's code):\n  " + "\n  ".join(outside))
+    foreign = sorted(f"{n}: {w}" for n, w in modules.items() if n not in shipped)
+    return {"identity": probe["identity"], "foreign_modules": foreign}
+
+
+def dirty_paths(root: Path) -> list[str]:
+    """Tracked changes and untracked, unignored files under ``packages/*/src``."""
+    out = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "packages")
+    paths = [line[3:] for line in out.splitlines() if line.strip()]
+    return [p for p in paths if re.match(r"packages/[^/]+/src/", p)]
+
+
+def mem_available_kb() -> int:
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1])
+    raise Refusal("no MemAvailable in /proc/meminfo")  # pragma: no cover - every Linux since 3.14
+
+
+def wait_for_memory(tree: str, min_gb: float, timeout_s: float,
+                    read: Callable[[], int] = mem_available_kb,
+                    sleep: Callable[[float], None] = time.sleep,
+                    clock: Callable[[], float] = time.monotonic) -> None:
+    """Return once ``MemAvailable >= min_gb``; refuse, naming the tree, after ``timeout_s``."""
+    deadline = clock() + timeout_s
+    said = False
+    while read() < min_gb * _KB_PER_GB:
+        if clock() >= deadline:
+            raise Refusal(f"{tree}: MemAvailable stayed under {min_gb:g} GB for {timeout_s:g} s; "
+                          "not started")
+        if not said:
+            print(f"{tree}: waiting for {min_gb:g} GB available", flush=True)
+            said = True
+        sleep(30)
+
+
+def tree_commit(path: Path) -> Optional[str]:
+    """The tree's own HEAD when the path is the top of a git repository."""
+    top = _git(path, "rev-parse", "--show-toplevel", check=False)
+    if not top or Path(top).resolve() != path.resolve():
+        return None
+    return _git(path, "rev-parse", "HEAD")
+
+
+def survey_command(python: str, path: str, out_json: Path) -> list[str]:
+    return [python, "-m", "hypergumbo_core", "survey", path, *SURVEY_FLAGS, "--out", str(out_json)]
+
+
+def _gzip_and_remove(src: Path, dst: Path) -> None:
+    with open(src, "rb") as fin, gzip.open(dst, "wb") as fout:
+        shutil.copyfileobj(fin, fout)
+    src.unlink()
+
+
+def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
+               python: Optional[str] = None, allow_dirty: bool = False,
+               min_gb: float = 6.0, mem_wait_s: float = 900.0,
+               wait: Callable[..., None] = wait_for_memory) -> int:
+    root = root or checkout_root()
+    python = python or sys.executable
+    trees = read_trees(trees_file)
+    trees_sha = sha256_file(trees_file)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / MANIFEST
+    manifest: dict[str, Any] = (json.loads(manifest_path.read_text()) if manifest_path.is_file()
+                                else {"trees": {}})
+    for key, want in (("flags", list(SURVEY_FLAGS)), ("backend", BACKEND), ("trees_sha256", trees_sha)):
+        if key in manifest and manifest[key] != want:
+            raise Refusal(f"{manifest_path}: {key} is {manifest[key]!r}, this run's is {want!r}; "
+                          "use another out-dir for another arm")
+    manifest.update({"checkout": str(root), "python": python, "flags": list(SURVEY_FLAGS),
+                     "backend": BACKEND, "trees_file": str(trees_file.resolve()),
+                     "trees_sha256": trees_sha})
+    env = pinned_env(root, out_dir)
+    for tree, language, path in trees:
+        dirty = dirty_paths(root)
+        if dirty and not allow_dirty:
+            raise Refusal("modified or untracked under packages/*/src (commit them, or --allow-dirty "
+                          "for an exploratory arm that never counts):\n  " + "\n  ".join(dirty))
+        commit = _git(root, "rev-parse", "HEAD")
+        probe = verify_interpreter(root, python, env)
+        tcommit = tree_commit(Path(path))
+        gz = out_dir / f"{tree}.json.gz"
+        old = manifest["trees"].get(tree)
+        if (old and gz.is_file() and not old["dirty"] and not dirty and old["commit"] == commit
+                and old["analyzer_identity"] == probe["identity"] and old["flags"] == list(SURVEY_FLAGS)
+                and old["tree_commit"] == tcommit and old["path"] == path):
+            print(f"{tree}: already surveyed at {commit[:12]} with these flags; skipped")
+            continue
+        wait(tree, min_gb, mem_wait_s)
+        out_json = out_dir / f"{tree}.json"
+        log = out_dir / f"{tree}.survey.log"
+        start = time.monotonic()
+        with open(log, "w") as fh:
+            rc = subprocess.run(survey_command(python, path, out_json),  # noqa: S603 - fixed argv
+                                stdout=fh,
+                                stderr=subprocess.STDOUT, env=env).returncode
+        wall = round(time.monotonic() - start, 1)
+        if rc != 0:
+            killed = rc < 0 or rc == 137
+            print(f"{tree}: survey exited {rc} after {wall} s; see {log}"
+                  + ("; killed (low memory?): not restarted, report it" if killed else ""))
+            return 1
+        _gzip_and_remove(out_json, gz)
+        manifest["trees"][tree] = {
+            "language": language, "path": path, "tree_commit": tcommit, "commit": commit,
+            "dirty": bool(dirty), "flags": list(SURVEY_FLAGS), "backend": BACKEND,
+            "analyzer_identity": probe["identity"], "foreign_modules": probe["foreign_modules"],
+            "trees_sha256": trees_sha, "wall_seconds": wall, "map": gz.name, "python": python,
+        }
+        _write_json(manifest_path, manifest)
+        print(f"{tree}: surveyed in {wall} s at {commit[:12]}{' (dirty)' if dirty else ''}")
+    _write_json(manifest_path, manifest)
+    return 0
+
+
+# --------------------------------------------------------------- compare ---
+
+def load_map(path: Path) -> dict[str, Any]:
+    """A behavior map, gzipped or plain (decided by the bytes, not the name)."""
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    data: dict[str, Any] = json.loads(raw)
+    return data
+
+
+def find_map(arm: Path, tree: str) -> Path:
+    for name in (f"{tree}.json.gz", f"{tree}.json"):
+        if (arm / name).is_file():
+            return arm / name
+    raise Refusal(f"{arm}: no map for {tree}")
+
+
+def edge_lines(edge: dict[str, Any]) -> list[Any]:
+    """``meta.call_lines`` when the edge records them, else its one ``line``."""
+    lines = (edge.get("meta") or {}).get("call_lines")
+    return list(lines) if lines else [edge.get("line")]
+
+
+def resolved_by(edge: dict[str, Any]) -> str:
+    meta = edge.get("meta") or {}
+    one = edge.get("resolved_by") or meta.get("resolved_by")
+    if one:
+        return str(one)
+    values = meta.get("resolved_by_values")
+    return "|".join(str(v) for v in values) if values else "-"
+
+
+def short_name(name: str) -> str:
+    return re.split(r"::|\.", name or "")[-1]
+
+
+@dataclass
+class Arm:
+    nodes: dict[str, dict[str, Any]]
+    edges: list[dict[str, Any]]
+
+    @classmethod
+    def of(cls, data: dict[str, Any]) -> "Arm":
+        return cls({n["id"]: n for n in data.get("nodes", [])}, list(data.get("edges", [])))
+
+    def language_of(self, nid: str) -> str:
+        node = self.nodes.get(nid)
+        return str((node or {}).get("language") or nid.split(":", 1)[0])
+
+    def is_repo_node(self, nid: str) -> bool:
+        node = self.nodes.get(nid)
+        return node is not None and node.get("kind") != "external_symbol"
+
+
+Site = tuple[str, Any]          # (caller id, line)
+Unit = tuple[str, Any, str]     # (caller id, line, destination id)
+
+
+@dataclass
+class TypeDiff:
+    before: int = 0
+    after: int = 0
+    gained: list[Unit] = field(default_factory=list)
+    lost: list[Unit] = field(default_factory=list)
+    repointed: list[tuple[str, Any, str, str]] = field(default_factory=list)
+    ties_before: int = 0
+    ties_after: int = 0
+    pairs_before: int = 0
+    pairs_after: int = 0
+    capped_before: int = 0
+    capped_after: int = 0
+    base_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
+    new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
+
+    @property
+    def base_units(self) -> set[Unit]:
+        return set(self.base_edges)
+
+    @property
+    def new_units(self) -> set[Unit]:
+        return set(self.new_edges)
+
+
+@dataclass
+class TreeDiff:
+    types: dict[str, TypeDiff]
+    renamed: dict[str, str]
+    ids_gone: Counter[tuple[str, str]]
+    ids_new: Counter[tuple[str, str]]
+    ids_unchanged: int
+
+
+def _same_name(n: dict[str, Any]) -> tuple[Any, ...]:
+    return (n.get("path"), n.get("name"), n.get("kind"))
+
+
+def _same_place(n: dict[str, Any]) -> tuple[Any, ...]:
+    span = n.get("span") or {}
+    return (n.get("path"), span.get("start_line"), span.get("end_line"), n.get("kind"),
+            short_name(str(n.get("name"))))
+
+
+def find_renames(base: Arm, new: Arm) -> dict[str, str]:
+    """Base id -> after id for a node gone whose (path, name, kind), or else whose
+    (path, span, kind, short name), exactly one new id holds."""
+    gone = [i for i in base.nodes if i not in new.nodes]
+    fresh = [i for i in new.nodes if i not in base.nodes]
+    rename: dict[str, str] = {}
+    for key in (_same_name, _same_place):
+        by_old: dict[Any, list[str]] = defaultdict(list)
+        by_new: dict[Any, list[str]] = defaultdict(list)
+        for i in gone:
+            if i not in rename:
+                by_old[key(base.nodes[i])].append(i)
+        taken = set(rename.values())
+        for i in fresh:
+            if i not in taken:
+                by_new[key(new.nodes[i])].append(i)
+        rename.update({g[0]: by_new[k][0] for k, g in by_old.items()
+                       if len(g) == 1 and len(by_new.get(k, [])) == 1})
+    return rename
+
+
+def resolved_units(arm: Arm, language: str, etype: str,
+                   rename: Optional[dict[str, str]] = None) -> tuple[dict[Unit, dict[str, Any]], int]:
+    """Every resolved site of the type and language, with the edge it is read from,
+    and the number of edges whose ``call_lines`` sit at the cap."""
+    rename = rename or {}
+    answered: dict[str, list[Any]] = defaultdict(list)
+    capped_stub_targets: set[str] = set()
+    for e in arm.edges:
+        meta = e.get("meta") or {}
+        sup = meta.get("superseded_by")
+        if sup and e.get("type") == etype and not any(k.endswith("_values") for k in meta):
+            answered[sup] += edge_lines(e)
+            if len(meta.get("call_lines") or ()) >= CALL_LINES_CAP:
+                capped_stub_targets.add(sup)
+    units: dict[Unit, dict[str, Any]] = {}
+    capped = 0
+    for e in arm.edges:
+        if e.get("type") != etype or not e.get("is_resolved"):
+            continue
+        meta = e.get("meta") or {}
+        if "superseded_by" in meta or not arm.is_repo_node(e["dst"]):
+            continue
+        if arm.language_of(e["src"]) != language:
+            continue
+        if (len(meta.get("call_lines") or ()) >= CALL_LINES_CAP
+                or e.get("id") in capped_stub_targets):
+            capped += 1
+        src, dst = rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])
+        for line in edge_lines(e) + answered.get(e.get("id", ""), []):
+            units.setdefault((src, line, dst), e)
+    return units, capped
+
+
+def tie_sites(arm: Arm, language: str, etype: str) -> int:
+    n = 0
+    for e in arm.edges:
+        if e.get("type") != etype or e.get("is_resolved"):
+            continue
+        meta = e.get("meta") or {}
+        if "superseded_by" in meta or arm.language_of(e["src"]) != language:
+            continue
+        if meta.get("candidates"):
+            n += len(edge_lines(e))
+        elif any(meta.get("candidates_values") or ()):
+            n += 1
+    return n
+
+
+def _id_name(nid: str) -> str:
+    """The name slot of a ``lang:path:span:name:kind`` id (the id itself otherwise)."""
+    parts = nid.rsplit(":", 2)
+    return short_name(parts[-2]) if len(parts) == 3 else nid
+
+
+def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
+               ) -> tuple[list[Unit], list[Unit], list[tuple[str, Any, str, str]]]:
+    """Gained, lost and re-pointed sites; a re-point pairs one destination the base
+    lost at a (caller, line) with one the after arm gained there."""
+    before: dict[Site, set[str]] = defaultdict(set)
+    after: dict[Site, set[str]] = defaultdict(set)
+    for s, ln, d in base_units:
+        before[(s, ln)].add(d)
+    for s, ln, d in new_units:
+        after[(s, ln)].add(d)
+    gained: list[Unit] = []
+    lost: list[Unit] = []
+    repointed: list[tuple[str, Any, str, str]] = []
+    for site in sorted(set(before) | set(after), key=repr):
+        removed = sorted(before.get(site, set()) - after.get(site, set()))
+        added = sorted(after.get(site, set()) - before.get(site, set()))
+        # Which removed goes with which added is presentation only (same name
+        # first, then sorted order); the count is min(len(removed), len(added)).
+        pairs = []
+        for old in list(removed):
+            match = next((n for n in added if _id_name(n) == _id_name(old)), None)
+            if match is not None:
+                pairs.append((old, match))
+                removed.remove(old)
+                added.remove(match)
+        while removed and added:
+            pairs.append((removed.pop(0), added.pop(0)))
+        repointed += [(site[0], site[1], o, n) for o, n in pairs]
+        lost += [(site[0], site[1], d) for d in removed]
+        gained += [(site[0], site[1], d) for d in added]
+    return gained, lost, repointed
+
+
+def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
+    rename = find_renames(base, new)
+    gone = Counter((base.language_of(i), str(n.get("kind"))) for i, n in base.nodes.items()
+                   if i not in new.nodes and i not in rename)
+    renamed_targets = set(rename.values())
+    fresh = Counter((new.language_of(i), str(n.get("kind"))) for i, n in new.nodes.items()
+                    if i not in base.nodes and i not in renamed_targets)
+    result = TreeDiff({}, rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes))
+    for etype in EDGE_TYPES:
+        bu, bcap = resolved_units(base, language, etype, rename)
+        nu, ncap = resolved_units(new, language, etype)
+        gained, lost, repointed = diff_sites(bu, nu)
+        result.types[etype] = TypeDiff(
+            before=len(bu), after=len(nu), gained=gained, lost=lost, repointed=repointed,
+            ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype),
+            pairs_before=len({(s, d) for s, _, d in bu}), pairs_after=len({(s, d) for s, _, d in nu}),
+            capped_before=bcap, capped_after=ncap, base_edges=bu, new_edges=nu)
+    return result
+
+
+def check_accounting(diff: TreeDiff) -> list[str]:
+    """The identities every result must satisfy; the failures, empty when it holds."""
+    bad = []
+    for etype, t in diff.types.items():
+        if t.after != t.before - len(t.lost) + len(t.gained):
+            bad.append(f"{etype}: after {t.after} != before {t.before} - lost {len(t.lost)} "
+                       f"+ gained {len(t.gained)}")
+        olds = [(s, ln, o) for s, ln, o, _ in t.repointed]
+        news = [(s, ln, n) for s, ln, _, n in t.repointed]
+        if len(set(olds)) != len(olds) or len(set(news)) != len(news):
+            bad.append(f"{etype}: a re-pointed site is counted twice")
+        only_base = t.base_units - t.new_units
+        only_new = t.new_units - t.base_units
+        if set(t.lost) | set(olds) != only_base or len(t.lost) + len(olds) != len(only_base):
+            bad.append(f"{etype}: lost {len(t.lost)} + re-pointed {len(olds)} do not make the "
+                       f"{len(only_base)} sites only the base has")
+        if set(t.gained) | set(news) != only_new or len(t.gained) + len(news) != len(only_new):
+            bad.append(f"{etype}: gained {len(t.gained)} + re-pointed {len(news)} do not make the "
+                       f"{len(only_new)} sites only the after arm has")
+    return bad
+
+
+def check_self(base: Arm, language: str) -> list[str]:
+    """The base arm against itself must move nothing."""
+    d = compare_arms(base, base, language)
+    bad = check_accounting(d)
+    for etype, t in d.types.items():
+        if t.gained or t.lost or t.repointed:
+            bad.append(f"{etype}: the base against itself gives {len(t.gained)} / {len(t.lost)} / "
+                       f"{len(t.repointed)}")
+    if d.renamed or d.ids_gone or d.ids_new:
+        bad.append("the base against itself moves node ids")
+    return bad
+
+
+def _one_line(text: Any) -> str:
+    return " ".join(str(text).split())
+
+
+def _where(arm: Arm, nid: str) -> str:
+    n = arm.nodes.get(nid) or {}
+    start = (n.get("span") or {}).get("start_line", "?")
+    return f"{_one_line(n.get('name', nid))} ({n.get('path', '?')}:{start})"
+
+
+def sample_lines(diff: TreeDiff, base: Arm, new: Arm, etype: str, how: str,
+                 items: list[Any]) -> list[str]:
+    """One line per site, ready to read: caller file:line, old and new destination."""
+    inverse = {v: k for k, v in diff.renamed.items()}
+    x = diff.types[etype]
+    out = []
+    for item in items:
+        if how == "repointed":
+            src, line, old, dst = item
+        elif how == "gained":
+            (src, line, dst), old = item, None
+        else:
+            (src, line, old), dst = item, None
+        caller_arm, caller_id = (base, inverse.get(src, src)) if how == "lost" else (new, src)
+        caller = caller_arm.nodes.get(caller_id) or {}
+        old_txt = "-"
+        if old is not None:
+            e = x.base_edges[(src, line, old)]
+            old_txt = f"{_where(base, inverse.get(old, old))} [{resolved_by(e)}]"
+        new_txt = "-"
+        if dst is not None:
+            e = x.new_edges[(src, line, dst)]
+            new_txt = f"{_where(new, dst)} [{resolved_by(e)}]"
+        out.append(f"{etype} {how}  {caller.get('path', '?')}:{line}  in {_one_line(caller.get('name', src))}"
+                   f"  old: {old_txt}  new: {new_txt}")
+    return out
+
+
+def _sample(items: list[Any], k: int, seed: str) -> list[Any]:
+    items = sorted(items, key=repr)
+    return items if len(items) <= k else random.Random(seed).sample(items, k)  # noqa: S311
+
+
+def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manifest: bool,
+               trees_file: Optional[Path]) -> list[dict[str, Any]]:
+    """The trees to compare, each with its language, path and row fields."""
+    if no_manifest:
+        listed = {t: (lang, p) for t, lang, p in read_trees(trees_file)} if trees_file else {}
+        names = sorted({p.name.split(".json")[0] for p in base_dir.glob("*.json*")}
+                       & {p.name.split(".json")[0] for p in new_dir.glob("*.json*")})
+        out = []
+        for name in names:
+            lang = language or listed.get(name, (None, None))[0]
+            if lang is None:
+                raise Refusal(f"{name}: no language (give --language or --trees-file)")
+            if language and name in listed and listed[name][0] != language:
+                continue
+            out.append({"tree": name, "language": lang, "path": listed.get(name, (None, None))[1],
+                        "commit": "-", "base_commit": "-", "state": "legacy",
+                        "analyzer_identity": "-", "trees_sha256": "-"})
+        return out
+    bm, nm = load_manifest(base_dir), load_manifest(new_dir)
+    for key in ("flags", "backend"):
+        if bm.get(key) != nm.get(key):
+            raise Refusal(f"the arms differ in {key}: base {bm.get(key)!r}, after {nm.get(key)!r}")
+    out = []
+    for tree in sorted(set(bm["trees"]) & set(nm["trees"])):
+        b, n = bm["trees"][tree], nm["trees"][tree]
+        for key in ("path", "tree_commit", "language", "flags", "backend"):
+            if b.get(key) != n.get(key):
+                raise Refusal(f"{tree}: the arms differ in {key}: base {b.get(key)!r}, "
+                              f"after {n.get(key)!r}")
+        if language and n["language"] != language:
+            continue
+        out.append({"tree": tree, "language": n["language"], "path": n["path"],
+                    "commit": n["commit"], "base_commit": b["commit"],
+                    "state": "dirty" if (b["dirty"] or n["dirty"]) else "clean",
+                    "analyzer_identity": n["analyzer_identity"], "trees_sha256": n["trees_sha256"]})
+    for tree in sorted(set(nm["trees"]) ^ set(bm["trees"])):
+        print(f"{tree}: in one arm only; not compared")
+    return out
+
+
+def _within_kept_pairs(x: TypeDiff) -> dict[str, int]:
+    """Lost sites whose (caller, destination) pair the after arm still has, and
+    gained sites of a pair the base had: what a pair count cannot see (a merged
+    edge's line gone, or a linker edge that states one site of its stub)."""
+    base_pairs = {(s, d) for s, _, d in x.base_edges}
+    new_pairs = {(s, d) for s, _, d in x.new_edges}
+    return {"lost_pair_kept": sum(1 for s, _, d in x.lost if (s, d) in new_pairs),
+            "gained_pair_existed": sum(1 for s, _, d in x.gained if (s, d) in base_pairs)}
+
+
+def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
+    row: dict[str, Any] = {k: t[k] for k in ("commit", "state", "analyzer_identity", "trees_sha256",
+                                              "base_commit", "tree", "language")}
+    for etype, x in d.types.items():
+        row.update({f"{etype}_before": x.before, f"{etype}_after": x.after,
+                    f"{etype}_gained": len(x.gained), f"{etype}_lost": len(x.lost),
+                    f"{etype}_repointed": len(x.repointed), f"{etype}_ties_before": x.ties_before,
+                    f"{etype}_ties_after": x.ties_after, f"{etype}_pairs_before": x.pairs_before,
+                    f"{etype}_pairs_after": x.pairs_after})
+    row.update({"ids_gone": sum(d.ids_gone.values()), "ids_new": sum(d.ids_new.values()),
+                "ids_renamed": len(d.renamed),
+                "capped_before": sum(x.capped_before for x in d.types.values()),
+                "capped_after": sum(x.capped_after for x in d.types.values()), "measured_at": now})
+    return row
+
+
+def append_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    header = "\t".join(COLUMNS)
+    if path.is_file():
+        first = path.read_text().splitlines()[:1]
+        if first and first[0] != header:
+            raise Refusal(f"{path}: its header is not this instrument's; use another arm directory")
+    with open(path, "a") as fh:
+        if not path.stat().st_size:
+            fh.write(header + "\n")
+        for row in rows:
+            fh.write("\t".join(str(row[c]) for c in COLUMNS) + "\n")
+
+
+def _target_fields(arm: Arm, dst: str) -> dict[str, Any]:
+    target = arm.nodes.get(dst) or {}
+    span = target.get("span") or {}
+    return {"target_name": target.get("name"), "target_file": target.get("path"),
+            "target_lines": [span.get("start_line"), span.get("end_line")]}
+
+
+def _check_key_dir(packet_dir: Path, key_dir: Optional[Path]) -> None:
+    if key_dir is None:
+        raise Refusal("--packet needs --key-dir (the key is never written beside the packet)")
+    pd, kd = packet_dir.resolve(), key_dir.resolve()
+    if pd == kd or pd.is_relative_to(kd) or kd.is_relative_to(pd):
+        raise Refusal("--key-dir must not be the packet's directory, inside it, or contain it")
+
+
+def write_packet(packet_dir: Path, key_dir: Path, name: str, real: list[dict[str, Any]],
+                 plant_pool: list[dict[str, Any]], plants: Optional[int], seed: int) -> tuple[int, int]:
+    """Shuffle real items and planted namesakes into ``packet_<name>.jsonl``; the key apart.
+
+    With no ``plants`` given, one plant per four real items (one control in
+    every five items, the playbook's floor)."""
+    _check_key_dir(packet_dir, key_dir)
+    rng = random.Random(f"{seed}:packet:{name}")  # noqa: S311 - a seeded draw, not a secret
+    want = math.ceil(len(real) / 4) if plants is None else plants
+    planted: list[dict[str, Any]] = []
+    for cand in rng.sample(plant_pool, len(plant_pool)):
+        if len(planted) >= want:
+            break
+        if cand["namesakes"]:
+            dst, fields = rng.choice(cand["namesakes"])
+            planted.append(dict(cand["item"], **fields,
+                                _key=dict(cand["item"]["_key"], kind="plant", dst=dst)))
+    items = [dict(r) for r in real] + planted
+    rng.shuffle(items)
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    key_dir.mkdir(parents=True, exist_ok=True)
+    key = {}
+    with open(packet_dir / f"packet_{name}.jsonl", "w") as fh:
+        for i, item in enumerate(items, 1):
+            iid = f"{name}-{i:03d}"
+            key[iid] = item.pop("_key")
+            fh.write(json.dumps(dict(item, id=iid)) + "\n")
+    (packet_dir / "BRIEF.md").write_text(JUDGE_BRIEF)
+    _write_json(key_dir / f"key_{name}.json", key)
+    if len(planted) < want:
+        print(f"packet: {len(planted)} plants of the {want} asked (no other namesake to plant)")
+    return len(real), len(planted)
+
+
+def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], etype: str, how: str,
+                   picked: list[Any], real: list[dict[str, Any]], pool: list[dict[str, Any]]) -> None:
+    """Packet items for the sampled sites: the NEW destination of a gained or
+    re-pointed site, the OLD one of a lost site; and, for the first two, the
+    repository namesakes the call reaches in neither arm (the plants)."""
+    if t["path"] is None:
+        raise Refusal(f"{t['tree']}: no repository path for the packet (give --trees-file)")
+    inverse = {v: k for k, v in diff.renamed.items()}
+    for it in picked:
+        src, line = it[0], it[1]
+        dst = it[3] if how == "repointed" else it[2]
+        arm, arm_name = (base, "base") if how == "lost" else (new, "after")
+        caller = arm.nodes.get(inverse.get(src, src) if how == "lost" else src) or {}
+        target_id = inverse.get(dst, dst) if how == "lost" else dst
+        item = {"tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
+                "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
+                "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
+                         "edge_type": etype, "src": src, "line": line, "dst": dst}}
+        real.append(item)
+        if how == "lost":
+            continue
+        x = diff.types[etype]
+        reached = {d for (s, ln, d) in x.base_units | x.new_units if s == src and ln == line}
+        want = short_name(str(item["target_name"]))
+        namesakes = [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items())
+                     if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+                     and short_name(str(n.get("name"))) == want]
+        pool.append({"item": item, "namesakes": namesakes})
+
+
+def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None, sample: int = 30,
+                seed: int = 7, packet: Optional[Path] = None, plants: Optional[int] = None,
+                key_dir: Optional[Path] = None, packet_name: str = "arms",
+                no_manifest: bool = False, trees_file: Optional[Path] = None) -> int:
+    if no_manifest and language is None and trees_file is None:
+        raise Refusal("--no-manifest needs --language or --trees-file")
+    if packet is not None:
+        _check_key_dir(packet, key_dir)
+    trees = _arm_trees(base_dir, new_dir, language, no_manifest, trees_file)
+    if not trees:
+        raise Refusal("no tree to compare (none is in both arms and of the language)")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, failures = [], []
+    real: list[dict[str, Any]] = []
+    pool: list[dict[str, Any]] = []
+    out_root = new_dir / f"compare_{base_dir.resolve().name}"
+    for t in trees:
+        base = Arm.of(load_map(find_map(base_dir, t["tree"])))
+        new = Arm.of(load_map(find_map(new_dir, t["tree"])))
+        diff = compare_arms(base, new, t["language"])
+        bad = check_accounting(diff) + check_self(base, t["language"])
+        if bad:
+            failures += [f"{t['tree']}: {b}" for b in bad]
+            continue
+        rows.append(_row(t, diff, now))
+        out = out_root / t["tree"]
+        out.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = []
+        for etype, x in diff.types.items():
+            for how, items in (("gained", x.gained), ("lost", x.lost), ("repointed", x.repointed)):
+                with open(out / f"{etype}_{how}.jsonl", "w") as fh:
+                    for it in items:
+                        fh.write(json.dumps(it) + "\n")
+                picked = _sample(items, sample, f"{seed}:{t['tree']}:{etype}:{how}")
+                lines += sample_lines(diff, base, new, etype, how, picked)
+                if packet is not None:
+                    collect_packet(diff, base, new, t, etype, how, picked, real, pool)
+        (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        _write_json(out / "summary.json", {
+            "row": rows[-1], "renamed": diff.renamed, "ids_unchanged": diff.ids_unchanged,
+            "within_kept_pairs": {etype: _within_kept_pairs(x) for etype, x in diff.types.items()},
+            "ids_gone": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_gone.items())},
+            "ids_new": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_new.items())}})
+    if failures:
+        print("the self-checks failed; no row written:\n  " + "\n  ".join(failures))
+        return 1
+    append_rows(new_dir / MEASURED, rows)
+    _print_table(rows)
+    print(f"rows appended to {new_dir / MEASURED}; samples and lists under {out_root}")
+    if packet is not None and key_dir is not None:
+        n_real, n_plant = write_packet(packet, key_dir, packet_name, real, pool, plants, seed)
+        print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real} items, {n_plant} plants; "
+              f"key in {key_dir}")
+    return 0
+
+
+def _print_table(rows: list[dict[str, Any]]) -> None:
+    head = (f"{'tree':<22} {'lang':<7} {'state':<6} {'type':<6} {'before':>7} {'after':>7} "
+            f"{'gained':>7} {'lost':>6} {'repnt':>6} {'ties':>11} {'ids -/+/r':>12}")
+    print(head)
+    for r in rows:
+        for etype, short in (("calls", "calls"), ("instantiates", "inst")):
+            print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {short:<6} "
+                  f"{r[etype + '_before']:>7} {r[etype + '_after']:>7} {r[etype + '_gained']:>7} "
+                  f"{r[etype + '_lost']:>6} {r[etype + '_repointed']:>6} "
+                  f"{str(r[etype + '_ties_before']) + '->' + str(r[etype + '_ties_after']):>11} "
+                  f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12}")
+
+
+# --------------------------------------------------------------- covered ---
+
+def is_measured_source(path: str) -> bool:
+    """A non-test file under ``packages/*/src``: a change there needs its rows."""
+    if not re.match(r"packages/[^/]+/src/", path):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    return "/tests/" not in path and not name.startswith("test_") and name != "conftest.py"
+
+
+def read_rows(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        return []
+    lines = path.read_text().splitlines()
+    head = lines[0].split("\t") if lines else []
+    return [dict(zip(head, line.split("\t"), strict=False)) for line in lines[1:] if line]
+
+
+def run_covered(span: str, new_dir: Path, trees_file: Optional[Path] = None,
+                repo: Optional[Path] = None) -> int:
+    repo = repo or Path.cwd()
+    if ".." not in span:
+        raise Refusal(f"{span!r}: expected <base>..<branch>")
+    if trees_file is None:
+        manifest = load_manifest(new_dir)
+        trees_file = Path(manifest["trees_file"])
+    sha = sha256_file(trees_file)
+    trees = {t for t, _, _ in read_trees(trees_file)}
+    measured: dict[str, set[str]] = defaultdict(set)
+    for row in read_rows(new_dir / MEASURED):
+        if row.get("state") == "clean" and row.get("trees_sha256") == sha:
+            measured[row["commit"]].add(row["tree"])
+    commits = _git(repo, "rev-list", "--reverse", span).split()
+    prefix: list[str] = []
+    for i, commit in enumerate(commits):
+        files = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).split("\n")
+        if any(is_measured_source(f) for f in files) and not trees <= measured.get(commit, set()):
+            missing = sorted(trees - measured.get(commit, set()))
+            print(f"measured prefix: {len(prefix)} of {len(commits)} commits")
+            print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
+            print(f"first unmeasured: {_subject(repo, commit)}  (no clean row for: {', '.join(missing)})")
+            for later in commits[i + 1:]:
+                print(f"  not covered after it: {_subject(repo, later)}")
+            return 1
+        prefix.append(commit)
+    print(f"covered: all {len(commits)} commits of {span}")
+    print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
+    return 0
+
+
+def _subject(repo: Path, commit: str) -> str:
+    return _git(repo, "log", "-1", "--format=%H %s", commit)
+
+
+# ------------------------------------------------------------------ main ---
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="measure-arms", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("survey", help="survey each tree with this checkout's code")
+    s.add_argument("trees_file", type=Path)
+    s.add_argument("out_dir", type=Path)
+    s.add_argument("--allow-dirty", action="store_true",
+                   help="survey with uncommitted source; the rows are 'dirty' and never count")
+    s.add_argument("--min-available-gb", type=float, default=6.0)
+    s.add_argument("--mem-wait-minutes", type=float, default=15.0)
+    c = sub.add_parser("compare", help="compare two arms' resolved call sites")
+    c.add_argument("base_dir", type=Path)
+    c.add_argument("new_dir", type=Path)
+    c.add_argument("--language")
+    c.add_argument("--sample", type=int, default=30)
+    c.add_argument("--seed", type=int, default=7)
+    c.add_argument("--packet", type=Path)
+    c.add_argument("--plants", type=int, help="planted namesakes (default: one per four items)")
+    c.add_argument("--key-dir", type=Path)
+    c.add_argument("--packet-name", default="arms")
+    c.add_argument("--no-manifest", action="store_true",
+                   help="arms made before this instrument; the rows are 'legacy' and never count")
+    c.add_argument("--trees-file", type=Path, help="with --no-manifest: languages and repository paths")
+    v = sub.add_parser("covered", help="which commits of a range have their rows")
+    v.add_argument("range")
+    v.add_argument("new_dir", type=Path)
+    v.add_argument("--trees-file", type=Path)
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "survey":
+            return run_survey(a.trees_file, a.out_dir, allow_dirty=a.allow_dirty,
+                              min_gb=a.min_available_gb, mem_wait_s=a.mem_wait_minutes * 60)
+        if a.cmd == "compare":
+            return run_compare(a.base_dir, a.new_dir, language=a.language, sample=a.sample,
+                               seed=a.seed, packet=a.packet, plants=a.plants, key_dir=a.key_dir,
+                               packet_name=a.packet_name, no_manifest=a.no_manifest,
+                               trees_file=a.trees_file)
+        return run_covered(a.range, a.new_dir, a.trees_file)
+    except Refusal as exc:
+        print(f"measure-arms: refused: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
