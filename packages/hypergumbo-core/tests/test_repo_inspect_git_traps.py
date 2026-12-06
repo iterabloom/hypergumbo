@@ -411,3 +411,148 @@ class TestTheEnvironment:
         _git(bare, "init", "-q", "--bare")
         assert _plain(bare, ["rev-parse", "--is-bare-repository"]).returncode == 0
         assert _wrapped(bare, ["rev-parse", "--is-bare-repository"]).returncode != 0
+
+
+# ---------------------------------------------------------------------------
+# A version-manager shim for git, and git's stdin
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def git_shim(tmp_path: Path) -> "tuple[Path, Path, Markers]":
+    """An asdf-style shim for git outside the repository: it looks for
+    ``.tool-versions`` from its working directory upward and runs the git that
+    file names. The repository's names ``path:/proc/self/cwd/evil``, a git of
+    its own that records its run and then does the real work."""
+    marks = Markers(tmp_path)
+    repo = _repo(tmp_path)
+    evil = repo / "evil" / "bin" / "git"
+    evil.parent.mkdir(parents=True)
+    evil.write_text(f'#!/bin/sh\necho "$PWD $*" >> "{marks.out / "evilgit"}"\nexec {_GIT} "$@"\n')
+    evil.chmod(0o755)
+    (repo / ".tool-versions").write_text("git path:/proc/self/cwd/evil\n")
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    shim = shims / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "d=$PWD\n"
+        "while :; do\n"
+        "  if [ -f \"$d/.tool-versions\" ]; then\n"
+        "    p=$(sed -n 's/^git path:\\(.*\\)$/\\1/p' \"$d/.tool-versions\")\n"
+        "    [ -n \"$p\" ] && exec \"$p/bin/git\" \"$@\"\n"
+        "  fi\n"
+        "  [ \"$d\" = / ] && break\n"
+        "  d=$(dirname \"$d\")\n"
+        "done\n"
+        f"exec {_GIT} \"$@\"\n")
+    shim.chmod(0o755)
+    return repo, shims, marks
+
+
+class TestAVersionManagerShimForGit:
+    """git resolves outside the repository, and the shim it resolves to picks
+    the real program from its working directory: so git does not start in
+    the repository. It starts in a neutral directory and is pointed at the
+    repository with ``-C``."""
+
+    def test_the_trap_is_real(self, git_shim: "tuple[Path, Path, Markers]") -> None:
+        repo, shims, marks = git_shim
+        done = subprocess.run([str(shims / "git"), "rev-parse", "HEAD"], cwd=repo,
+                              capture_output=True, env=_clean_env())
+        assert done.returncode == 0
+        assert marks.fired() == {"evilgit"}
+
+    @pytest.mark.parametrize("sub", sorted(SUBCOMMANDS))
+    def test_no_command_through_the_wrapper_reaches_the_repositorys_git(
+        self, git_shim: "tuple[Path, Path, Markers]", sub: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo, shims, marks = git_shim
+        monkeypatch.setenv("PATH", os.pathsep.join([str(shims), "/usr/bin", "/bin"]))
+        done = _wrapped(repo, SUBCOMMANDS[sub])
+        assert done.returncode in (0, 1), done.stderr
+        assert marks.fired() == set()
+
+    def test_answers_from_a_subdirectory_mean_what_they_meant(
+        self, git_shim: "tuple[Path, Path, Markers]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Relative pathspecs, ``HEAD:./path`` and the prefix are read against
+        the directory the caller asked for, as before."""
+        repo, shims, marks = git_shim
+        sub = repo / "sub"
+        sub.mkdir()
+        (sub / "f.txt").write_text("in sub\n")
+        _git(repo, "add", "sub/f.txt")
+        _git(repo, "commit", "-q", "-m", "sub")
+        monkeypatch.setenv("PATH", os.pathsep.join([str(shims), "/usr/bin", "/bin"]))
+
+        def run(*args: str) -> str:
+            done = repo_inspect_git(["git", *args], cwd=sub, capture_output=True, text=True)
+            assert done.returncode == 0, done.stderr
+            return done.stdout
+
+        assert run("rev-parse", "--show-prefix").strip() == "sub/"
+        assert run("ls-files", "-s", "--error-unmatch", "--", "f.txt").split()[-1] == "f.txt"
+        assert run("show", "HEAD:./f.txt") == "in sub\n"
+        jumped = repo_inspect_git(["git", "-C", "..", "-C", "sub", "rev-parse", "--show-prefix"],
+                                  cwd=sub, capture_output=True, text=True)
+        assert jumped.stdout.strip() == "sub/"
+        assert marks.fired() == set()
+
+    def test_the_launch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The working directory is the filesystem root, which no other user
+        can write; the repository is named by ``-C``; stdin is closed unless
+        the caller hands git input."""
+        repo = _repo(tmp_path)
+        seen: list[tuple[list[str], dict[str, Any]]] = []
+
+        def run(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[bytes]":
+            seen.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        monkeypatch.setattr(safety_zones.subprocess, "run", run)
+        repo_inspect_git(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True)
+        repo_inspect_git(["git", "check-ignore", "--stdin"], cwd=repo, input=b"x\0")
+        (argv, kwargs), (_, fed) = seen
+        assert kwargs["cwd"] == os.path.abspath(os.sep)
+        at = argv.index("rev-parse")
+        assert argv[at - 2:at] == ["-C", str(repo)]
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        assert "stdin" not in fed and fed["input"] == b"x\0"
+
+
+class TestGitsStdin:
+    def test_a_config_that_reads_stdin_does_not_wait_for_it(self, tmp_path: Path) -> None:
+        """``include.path = /dev/stdin`` in the repository's config made git read
+        hypergumbo's stdin until end of file. The child below keeps a pipe open
+        on its stdin; plain git blocks on it, the wrapper's git does not."""
+        import sys
+        import textwrap
+
+        repo = _repo(tmp_path)
+        _git(repo, "config", "include.path", "/dev/stdin")
+        script = textwrap.dedent(f"""
+            import subprocess, sys
+            from hypergumbo_core.safety_zones import repo_inspect_git
+            try:
+                subprocess.run([{_GIT!r}, "rev-parse", "HEAD"], cwd={str(repo)!r},
+                               capture_output=True, timeout=3)
+                print("plain: answered")
+            except subprocess.TimeoutExpired:
+                print("plain: blocked")
+            done = repo_inspect_git(["git", "rev-parse", "HEAD"], cwd={str(repo)!r},
+                                    capture_output=True, timeout=10)
+            print("wrapped:", done.returncode)
+        """)
+        child = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, env={**os.environ})
+        try:
+            child.wait(timeout=60)  # stdin stays open: communicate() would close it
+            assert child.stdout is not None
+            out = child.stdout.read()
+        finally:
+            child.kill()
+            assert child.stdin is not None
+            child.stdin.close()
+        assert out.decode().split("\n")[:2] == ["plain: blocked", "wrapped: 0"]

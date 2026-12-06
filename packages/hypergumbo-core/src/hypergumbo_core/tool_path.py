@@ -28,9 +28,10 @@ So a launch resolves the tool with :func:`resolve_outside` and runs it with
   for the child, so a ``#!/usr/bin/env node`` line in the tool resolves its
   interpreter by the same rule.
 
-The working directory is the caller's to choose (the scratch directory a
-launch already writes into, or a fresh temporary directory for a probe); a
-shim reading a version file finds none there.
+The working directory is the caller's to choose: the scratch directory a
+launch already writes into, or :func:`neutral_directory` (the filesystem
+root) for a launch that writes nothing (git, an availability probe). A shim
+reading a version file finds none of the repository's there.
 
 WHAT THIS DOES NOT CLOSE. Every other variable of the user's environment
 passes through, ``NODE_OPTIONS`` and ``NODE_PATH`` among them: they are the
@@ -68,6 +69,18 @@ def outside_path(repo_root: Optional[Path], environ: Mapping[str, str]) -> str:
             continue
         kept.append(entry)
     return os.pathsep.join(kept)
+
+
+def neutral_directory() -> str:
+    """The filesystem root: a working directory in no repository.
+
+    A launch that needs no scratch space of its own starts here. A shim
+    looking for a version file from its working directory upward then reads
+    only ``/`` itself, which only the administrator can write, where a
+    directory under the system temp directory would also have ``/tmp``
+    above it, which every local user can.
+    """
+    return os.path.abspath(os.sep)
 
 
 def outside_environment(repo_root: Optional[Path], environ: Mapping[str, str]) -> dict[str, str]:
