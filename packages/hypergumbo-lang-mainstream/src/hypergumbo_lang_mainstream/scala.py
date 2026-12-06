@@ -100,8 +100,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      one-name import of an object THIS file declares around the call brings
      in (``import Companion._`` in a class body: ``import``); ``this.m()``
      the type's own ``def m``; ``this(..)`` in a secondary constructor
-     another ``def this``. Of overloads, the one the argument count fits
-     best; when the count leaves several, none: Scala chooses among them by
+     another ``def this``. Of overloads, the one that can take the argument
+     count (:func:`_scala_taking`: a default or a repeated parameter makes a
+     ``def`` take several counts, and the count prefers none); when several
+     can, none: Scala chooses among them by
      their first clause's parameter types, which nothing here judges, so the
      call is a stub with them as ``candidates`` and the type declaring them
      as ``enclosing_class``, and the shared pass, which judges Scala
@@ -236,7 +238,7 @@ binds, or the file declares, is hashed as written.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, NamedTuple, Optional
 
@@ -272,7 +274,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.overload_arity import best_by_arity, parameter_entry, scoped_table_stable_id
+from hypergumbo_core.overload_arity import narrow_by_arity, parameter_entry, scoped_table_stable_id
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
@@ -1317,6 +1319,24 @@ def _extract_scala_return_type_name(node: "tree_sitter.Node", source: bytes) -> 
             return _get_enclosing_type(node, source)
         return None
     return _registrable_type(_type_node_name(rt, source), node, source)
+
+
+def _scala_taking(declared: "Sequence[Symbol]", count: "int | None") -> "list[Symbol]":
+    """Of ``declared``, the ``def`` s a call writing ``count`` arguments in a
+    clause can be: each whose first clause takes the count
+    (``overload_arity.narrow_by_arity``). A ``def`` takes every count from its
+    required parameters to all of them (a default fills the rest), and with a
+    repeated parameter any count from there up; one whose parameters are not
+    stated (its first clause is ``implicit`` / ``using``, or it has none) can
+    be any. A named argument is one argument (``k(b = 2, a = 1)`` writes two).
+    An unknown count (a sequence passed whole): every one.
+
+    The count prefers none of them (ADR-0064 rulings 3 and 4). Scala drops an
+    alternative that needs a default only when one that needs none is
+    APPLICABLE, and applicability is the argument types', which nothing here
+    reads: ``k(1)`` among ``k(a: Int, b: Int = 0)`` and ``k(a: String)`` may
+    be either. The one question every place that compares a count asks."""
+    return narrow_by_arity(declared, count)
 
 
 class _ScalaCallable(NamedTuple):
@@ -3156,16 +3176,17 @@ class _ScalaReceiverTyper:
     (``def f(a: Int): B => C`` called ``f(1)(b)``); writing fewer is a
     PARTIAL APPLICATION, a function value: neither types anything. That rule
     holds wherever the declarations are read (a curried call, a summoner, a
-    companion's ``apply``); a one-clause call ``f(a)`` of any other ``def``
-    keeps the registry's answer, which reads no clauses, so ``w.f(1)`` of a
-    ``def f(a: Int)(b: Int): T`` is typed ``T`` (compiled Scala 2 rejects
-    such a call written without ``_``; Scala 3 eta-expands it). The ELEMENT
-    of a curried call's result is not read.
+    companion's ``apply``, a one-clause call of a name its owner declares
+    more than once: :meth:`_overloads_return`); a one-clause call ``f(a)`` of
+    a ``def`` declared once keeps the registry's answer, which reads no
+    clauses, so ``w.f(1)`` of a ``def f(a: Int)(b: Int): T`` is typed ``T``
+    (compiled Scala 2 rejects such a call written without ``_``; Scala 3
+    eta-expands it). The ELEMENT of a curried call's result is not read.
 
     A COMPANION'S ``apply``. A bare ``Foo(..)`` is what the ``apply`` of
     ``object Foo`` that the call can be returns: of several, the ones its
-    argument count fits best (``overload_arity.best_by_arity``), and two that
-    fit alike and return different types say nothing. When the companion
+    argument count fits (:func:`_scala_taking`), and two that fit and return
+    different types say nothing. When the companion
     declares no ``apply`` the call can be, a class ``Foo`` is the answer (a
     case class's synthesised ``apply`` constructs it); an ``object Foo`` with
     no class and no ``apply`` of its own is asked for an inherited one, and
@@ -3470,6 +3491,10 @@ class _ScalaReceiverTyper:
             if receiver is None:
                 return self._bare_call_type(expr, member, element=False)
             owner = self._owner(receiver)
+            if owner is not None and kind == "call_expression":
+                overloaded, result = self._overloads_return(owner, member, expr)
+                if overloaded:
+                    return result
             found = self._member(owner, member, self._registry) if owner is not None else None
             if found is None and member in _SCALA_ELEMENT_PROJECTING:
                 found = self.element_type(receiver)
@@ -3612,6 +3637,10 @@ class _ScalaReceiverTyper:
         if self._lexical(name, call) is not None or name in self._var_types:
             return None  # a call of a VALUE (a function, an ``apply``)
         for owner in self._enclosing_owners(call):
+            if not element and call.type == "call_expression":
+                overloaded, result = self._overloads_return(owner, name, call)
+                if overloaded:
+                    return result
             found = self._member(owner, name, registry)
             if found is not None:
                 return found
@@ -3688,18 +3717,36 @@ class _ScalaReceiverTyper:
             return found
         return [(s, c) for s, c in found if s.qualified_name == f"{path}.{member}"]
 
+    def _overloads_return(
+        self, owner: str, member: str, call: "tree_sitter.Node",
+    ) -> "tuple[bool, str | None]":
+        """A one-clause call of ``member`` on ``owner`` (``w.f(1)``, or a bare
+        ``f(1)`` in ``owner``) where ``owner`` declares more than one ``def``
+        of the name (:meth:`_declared_through_bases`): ``(True, type)``, the
+        type every overload that can take the call returns
+        (:meth:`_fitting`, :meth:`_one_return`), ``None`` when they differ or
+        say none. ``(False, None)`` when it declares one or none: the
+        registry answers, as for any other call. The registry keeps one entry
+        per ``<Owner>.<member>``, the first overload's, which is a pick by
+        position among overloads."""
+        declared = self._declared_through_bases(owner, member)
+        if len(declared) < 2:
+            return False, None
+        count = _scala_argument_count(call, self._source)
+        return True, self._one_return(self._fitting(declared, 1, count))
+
     @staticmethod
     def _fitting(
         declared: "list[tuple[Symbol, _ScalaCallable]]", clauses: int, argument_count: "int | None",
     ) -> "list[tuple[Symbol, _ScalaCallable]]":
         """Of ``declared``, the ones a call writing ``clauses`` argument
         clauses applies whole (:meth:`_ScalaCallable.takes`) and, when it
-        writes any, whose first clause its first argument count fits best
-        (``overload_arity.best_by_arity``)."""
+        writes any, whose first clause takes its first argument count
+        (:func:`_scala_taking`)."""
         taking = [(s, c) for s, c in declared if c.takes(clauses)]
         if not clauses or not taking:
             return taking
-        best = {s.id for s in best_by_arity([s for s, _ in taking], argument_count)}
+        best = {s.id for s in _scala_taking([s for s, _ in taking], argument_count)}
         return [(s, c) for s, c in taking if s.id in best]
 
     @staticmethod
@@ -4042,15 +4089,16 @@ def _extract_edges_from_file(
         declared: "list[Symbol]", caller: Symbol, argument_count: "int | None",
     ) -> "list[Symbol]":
         """Which of the ``def`` s of one name that one scope declares a call
-        means, by position: the ones the argument count fits best
-        (``overload_arity.best_by_arity``), the caller itself left out when
-        another remains (none fitting: all of them). One is the callee.
+        means, by position: the ones that can take the argument count
+        (:func:`_scala_taking`), the caller itself left out when another
+        remains (none taking it: all of them). One is the callee.
         Several, with the count known, are a TIE (ADR-0064 ruling 4): Scala
         chooses among overloads by their first clause's parameter types,
         which this analyzer does not judge, so the call is handed over
         (:func:`_tie_stub`). With no count (a sequence passed whole), the one
         declared last."""
-        fitting = best_by_arity(declared, argument_count, caller_id=caller.id) or declared
+        taking = _scala_taking(declared, argument_count) or declared
+        fitting = [s for s in taking if s.id != caller.id] or taking
         if argument_count is None or len(fitting) == 1:
             return [max(fitting, key=_declared_at)]
         return sorted(fitting, key=_declared_at)
@@ -4169,7 +4217,7 @@ def _extract_edges_from_file(
             # else the primary one, which has no symbol.
             others = [s for d in (binding.defs if binding is not None else ())
                       if (s := symbol_declared_by(d, decl_index)) is not None and s != caller]
-            fitting = best_by_arity(others, argument_count)
+            fitting = _scala_taking(others, argument_count)
             meant = _members_meant(fitting, caller, argument_count) if fitting else []
             if len(meant) == 1:
                 edges.append(_resolved(caller, meant[0], call, resolved_by.OWN_TYPE))
