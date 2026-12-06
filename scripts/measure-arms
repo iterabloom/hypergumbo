@@ -102,6 +102,14 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     so a re-point from a type to its constructor counts as one; a line holding two
     different calls, one losing its target and the other gaining one, also
     counts as one re-point, which puts it in the re-pointed sample to be read.
+    GAINED AND LOST SAY WHAT KIND: ``gained_new_site`` (the base resolves no
+    destination at that caller and line: a newly resolved call) and
+    ``gained_extra_dst`` (the base already resolves one there and this is
+    another, as when a build draws a second edge to the initializer at a
+    construction it already resolved: a wrong extra target must be as
+    visible as a right one); ``lost_site`` (the after arm resolves nothing
+    there any more) and ``lost_one_dst`` (it still resolves another).
+    ``gained`` and ``lost`` are their sums.
     THE INSTRUMENT COUNTS AND FLAGS; IT NEVER RECLASSIFIES. Both arms analyse
     the same source (``compare`` refuses arms whose tree state or path
     differ), so a line number names the same line of the same file in both:
@@ -148,8 +156,13 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
     whose sites differ, ``candidates_values``, counts once: a lower bound).
     The lists are ``<kind>.jsonl`` for gained, lost, repointed and retyped
-    (a re-typed entry ends with its old and new types), and ``samples.txt``
-    starts each line with the kind and the type(s), ``a->b`` when they differ.
+    (a gained or lost entry ends with its kind, a re-typed one with its old
+    and new types), and ``samples.txt`` starts each line with the kind
+    (``gained_new_site`` ... ``lost_one_dst``, ``repointed``, ``retyped``) and
+    the type(s), ``a->b`` when they differ. ``--sample N`` reads N re-pointed
+    and N re-typed sites, and 2N gained and lost sites together, STRATIFIED
+    over their four kinds: each kind in proportion to its count, at least one
+    when it has any.
     Rows go to ``MEASURED.tsv`` in ``--out`` (default the after arm; give
     another directory to leave stored arms untouched), the lists to
     ``compare_<base>`` there (``compare_<base>_to_<new>`` under another
@@ -162,7 +175,8 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     Samples take the caller line and file from the NEW edge for gained and
     re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
     a blind packet (caller, line, one candidate target; never the arm), ONE
-    ITEM PER SITE, from the sampled gained, lost and re-pointed sites, and
+    ITEM PER SITE, from the sampled gained, lost and re-pointed sites (so
+    stratified as the samples are), and
     the key in ``--key-dir``, which may not be the packet's directory or nest
     with it. A plant REPLACES the real item at a sampled site (one item in
     five by default): a symbol of the target's call name (a constructor is
@@ -235,7 +249,8 @@ _KB_PER_GB = 1024 * 1024
 COLUMNS: tuple[str, ...] = (
     "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
     "base_analyzer_identity", "tree_commit", "tree", "language",
-    "before", "after", "gained", "lost", "repointed", "repointed_retyped", "repointed_other_name",
+    "before", "after", "gained", "gained_new_site", "gained_extra_dst",
+    "lost", "lost_site", "lost_one_dst", "repointed", "repointed_retyped", "repointed_other_name",
     "retyped", "lost_dst_gained_elsewhere", "gained_dst_lost_elsewhere",
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
@@ -765,6 +780,35 @@ class TreeDiff:
         return set(self.new_edges)
 
     @property
+    def gained_new_site(self) -> list[Unit]:
+        """Gained where the base resolves NO destination at that caller and line."""
+        sites = {(s, ln) for s, ln, _ in self.base_edges}
+        return [u for u in self.gained if (u[0], u[1]) not in sites]
+
+    @property
+    def gained_extra_dst(self) -> list[Unit]:
+        """Gained where the base already resolves a destination there: one more."""
+        sites = {(s, ln) for s, ln, _ in self.base_edges}
+        return [u for u in self.gained if (u[0], u[1]) in sites]
+
+    @property
+    def lost_site(self) -> list[Unit]:
+        """Lost where the after arm resolves nothing at that caller and line."""
+        sites = {(s, ln) for s, ln, _ in self.new_edges}
+        return [u for u in self.lost if (u[0], u[1]) not in sites]
+
+    @property
+    def lost_one_dst(self) -> list[Unit]:
+        """Lost where the after arm still resolves another destination there."""
+        sites = {(s, ln) for s, ln, _ in self.new_edges}
+        return [u for u in self.lost if (u[0], u[1]) in sites]
+
+    def strata(self) -> dict[str, list[Unit]]:
+        """Gained and lost by kind, in :data:`STRATA` order."""
+        return {"gained_new_site": self.gained_new_site, "gained_extra_dst": self.gained_extra_dst,
+                "lost_site": self.lost_site, "lost_one_dst": self.lost_one_dst}
+
+    @property
     def repointed_retyped(self) -> list[Repoint]:
         return [r for r in self.repointed
                 if self.base_types[(r[0], r[1], r[2])] != self.new_types[(r[0], r[1], r[3])]]
@@ -1068,14 +1112,14 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
     for item in items:
         if how == "repointed":
             src, line, old, dst = item
-        elif how == "gained":
+        elif how.startswith("gained"):
             (src, line, dst), old = item, None
-        elif how == "lost":
+        elif how.startswith("lost"):
             (src, line, old), dst = item, None
         else:  # retyped: one destination, two types
             src, line, old = item[0], item[1], item[2]
             dst = old
-        caller_arm, caller_id = (base, inverse.get(src, src)) if how == "lost" else (new, src)
+        caller_arm, caller_id = (base, inverse.get(src, src)) if how.startswith("lost") else (new, src)
         caller = caller_arm.nodes.get(caller_id) or {}
         old_txt = new_txt = "-"
         types = []
@@ -1095,6 +1139,36 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
 def _sample(items: list[Any], k: int, seed: str) -> list[Any]:
     items = sorted(items, key=repr)
     return items if len(items) <= k else random.Random(seed).sample(items, k)  # noqa: S311
+
+
+#: The four kinds of gained and lost sites, sampled together (stratified).
+STRATA: tuple[str, ...] = ("gained_new_site", "gained_extra_dst", "lost_site", "lost_one_dst")
+
+
+def stratify(sizes: dict[str, int], budget: int) -> dict[str, int]:
+    """How many items each kind gets of ``budget``: all of every kind when they
+    fit; else at least one of each kind that has any (in :data:`STRATA` order
+    while the budget lasts), the rest in proportion to the items left (largest
+    remainder, ties in kind order). So 600 extra destinations cannot crowd 9
+    new sites out of what is read."""
+    if sum(sizes.values()) <= budget:
+        return dict(sizes)
+    alloc = dict.fromkeys(sizes, 0)
+    for k in sizes:
+        if sizes[k] and budget > sum(alloc.values()):
+            alloc[k] = 1
+    left = budget - sum(alloc.values())
+    rest = {k: sizes[k] - alloc[k] for k in sizes}
+    total = sum(rest.values())
+    if left <= 0 or total <= 0:
+        return alloc
+    share = {k: left * rest[k] / total for k in sizes}
+    for k in sizes:
+        alloc[k] += int(share[k])
+    order = sorted(sizes, key=lambda k: (-(share[k] - int(share[k])), list(sizes).index(k)))
+    for k in order[:budget - sum(alloc.values())]:
+        alloc[k] += 1
+    return alloc
 
 
 def _map_names(arm: Path) -> set[str]:
@@ -1169,7 +1243,9 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
     row: dict[str, Any] = {k: t[k] for k in (
         "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
         "base_analyzer_identity", "tree_commit", "tree", "language")}
-    row.update({"before": d.before, "after": d.after, "gained": len(d.gained), "lost": len(d.lost),
+    row.update({"before": d.before, "after": d.after, "gained": len(d.gained),
+                "gained_new_site": len(d.gained_new_site), "gained_extra_dst": len(d.gained_extra_dst),
+                "lost": len(d.lost), "lost_site": len(d.lost_site), "lost_one_dst": len(d.lost_one_dst),
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "repointed_other_name": len(d.repointed_other_name),
                 "retyped": len(d.retyped),
@@ -1319,7 +1395,7 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
             continue
         seen.add((t["tree"], src, line))
         which = "new"
-        if how == "lost" or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
+        if how.startswith("lost") or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
                 f"{seed}:{t['tree']}:{src}:{line}:which").random() < 0.5):
             which = "old"
         dst = it[2] if which == "old" else it[3] if how == "repointed" else it[2]
@@ -1393,19 +1469,26 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         out = staging / t["tree"]
         out.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
+        strata = diff.strata()
+        kind_of = {u: k for k, us in strata.items() for u in us}
         lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
                                        "repointed": diff.repointed, "retyped": diff.retyped}
         for how in KINDS:
-            items = lists[how]
             with open(out / f"{how}.jsonl", "w") as fh:
-                for it in items:
+                for it in lists[how]:
                     extra = ([_types_txt(diff.base_types[it]), _types_txt(diff.new_types[it])]
-                             if how == "retyped" else [])
+                             if how == "retyped" else [kind_of[it]] if how in ("gained", "lost")
+                             else [])
                     fh.write(json.dumps([*it, *extra]) + "\n")
-            picked = _sample(items, sample, f"{seed}:{t['tree']}:{how}")
-            lines += sample_lines(diff, base, new, how, picked)
-            if packet is not None and how in KINDS[:3]:
-                collect_packet(diff, base, new, t, how, picked, items_out, seen, seed)
+        # gained and lost: one sample of 2 x --sample, stratified over the four kinds
+        alloc = stratify({k: len(v) for k, v in strata.items()}, 2 * sample)
+        picked_by = {k: _sample(v, alloc[k], f"{seed}:{t['tree']}:{k}") for k, v in strata.items()}
+        picked_by["repointed"] = _sample(diff.repointed, sample, f"{seed}:{t['tree']}:repointed")
+        picked_by["retyped"] = _sample(diff.retyped, sample, f"{seed}:{t['tree']}:retyped")
+        for how in (*STRATA, "repointed", "retyped"):
+            lines += sample_lines(diff, base, new, how, picked_by[how])
+            if packet is not None and how != "retyped":
+                collect_packet(diff, base, new, t, how, picked_by[how], items_out, seen, seed)
         (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
         # a re-point to another name may be two calls on one line, one losing
         # its target and the other gaining one: read apart, by the orchestrator
@@ -1444,13 +1527,14 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
     print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
-          f"{'lost':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'elsew':>7} {'kept/had':>9} {'calls':>13} {'inst':>13} "
+          f"{'g.new':>6} {'g.xtra':>6} {'lost':>6} {'l.site':>6} {'l.one':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'elsew':>7} {'kept/had':>9} {'calls':>13} {'inst':>13} "
           f"{'ties':>11} {'ids -/+/r':>12}")
     for r in rows:
         ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
                 f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
         print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
-              f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['repointed_other_name']:>6} "
+              f"{r['gained']:>7} {r['gained_new_site']:>6} {r['gained_extra_dst']:>6} "
+              f"{r['lost']:>6} {r['lost_site']:>6} {r['lost_one_dst']:>6} {r['repointed']:>6} {r['repointed_other_name']:>6} "
               f"{r['retyped']:>6} "
               f"{str(r['lost_dst_gained_elsewhere']) + '/' + str(r['gained_dst_lost_elsewhere']):>7} "
               f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
@@ -1553,7 +1637,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     c.add_argument("base_dir", type=Path)
     c.add_argument("new_dir", type=Path)
     c.add_argument("--language")
-    c.add_argument("--sample", type=int, default=30)
+    c.add_argument("--sample", type=int, default=30,
+                   help="N re-pointed and N re-typed sites; 2N gained and lost, stratified over "
+                        "their four kinds")
     c.add_argument("--seed", type=int, default=7)
     c.add_argument("--packet", type=Path)
     c.add_argument("--plants", type=int, help="planted namesakes (default: one per four items)")

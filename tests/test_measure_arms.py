@@ -383,6 +383,57 @@ def test_a_retype_to_another_destination_is_one_repoint(tmp_path: Path) -> None:
     assert (row["repointed"], row["repointed_retyped"]) == ("1", "1")
 
 
+WIDGET = nid("Widget", kind="struct", path="W.swift", span="1-30")
+KINDS4 = ("gained_new_site", "gained_extra_dst", "lost_site", "lost_one_dst")
+
+
+def test_a_second_destination_at_a_resolved_site_is_gained_extra_dst(tmp_path: Path) -> None:
+    """Review 2 M1 (`b_type_to_inst_type_plus_init`, `f_b_plus_wrong_second_target`)."""
+    nodes = NODES + [BOX, BOX_INIT, WIDGET]
+    b = _compare(tmp_path, [edge(S, BOX, 10)],
+                 [edge(S, BOX, 10, etype="instantiates"), edge(S, BOX_INIT, 10, etype="instantiates")],
+                 nodes, nodes)
+    assert (b["retyped"], b["gained"], b["gained_extra_dst"], b["gained_new_site"]) == ("1", "1", "1", "0")
+    f = _compare(tmp_path / "f", [edge(S, BOX, 10)],
+                 [edge(S, BOX, 10, etype="instantiates"), edge(S, BOX_INIT, 10, etype="instantiates"),
+                  edge(S, WIDGET, 10, etype="instantiates")], nodes, nodes)
+    assert (f["gained"], f["gained_extra_dst"], f["gained_new_site"]) == ("2", "2", "0")
+    out = tmp_path / "f" / "new" / "compare_base" / "t"
+    assert {tuple(json.loads(x))[2:] for x in (out / "gained.jsonl").read_text().splitlines()} == {
+        (BOX_INIT, "gained_extra_dst"), (WIDGET, "gained_extra_dst")}
+    samples = (out / "samples.txt").read_text()
+    assert samples.count("gained_extra_dst instantiates  A.swift:10 ") == 2
+
+
+def test_lost_says_whether_the_site_still_resolves(tmp_path: Path) -> None:
+    base = [edge(S, D1, 10), edge(S, D2, 10), edge(S, D3, 20), edge(S, D4, 30)]
+    new = [edge(S, D1, 10), edge(S, D5, 40)]
+    row = _compare(tmp_path, base, new)
+    assert tuple(row[k] for k in KINDS4) == ("1", "0", "2", "1")  # 40 new; 20, 30 gone; D2 at 10
+    assert (row["gained"], row["lost"]) == ("1", "3")
+
+
+def test_samples_are_stratified_over_the_four_kinds() -> None:
+    assert ma.stratify({"a": 600, "b": 9, "c": 0, "d": 0}, 10) == {"a": 9, "b": 1, "c": 0, "d": 0}
+    assert ma.stratify({"a": 3, "b": 2, "c": 0, "d": 1}, 10) == {"a": 3, "b": 2, "c": 0, "d": 1}
+    assert ma.stratify({"a": 50, "b": 30, "c": 20, "d": 0}, 10) == {"a": 5, "b": 3, "c": 2, "d": 0}
+    assert ma.stratify({"a": 5, "b": 5, "c": 5, "d": 5}, 2) == {"a": 1, "b": 1, "c": 0, "d": 0}
+    assert sum(ma.stratify({"a": 7, "b": 13, "c": 1, "d": 2}, 10).values()) == 10
+
+
+def test_a_few_new_sites_are_read_beside_many_extra_destinations(tmp_path: Path) -> None:
+    """600 extra destinations must not crowd 9 new sites out of the sample or the packet."""
+    base = [edge(S, D1, ln) for ln in range(100, 140)]
+    new = base + [edge(S, D2, ln) for ln in range(100, 140)] + [edge(S, D3, 500), edge(S, D3, 501)]
+    row = _compare(tmp_path, base, new, sample=3, packet=tmp_path / "pk", key_dir=tmp_path / "keys",
+                   packet_name="x", plants=0)
+    assert (row["gained_extra_dst"], row["gained_new_site"]) == ("40", "2")
+    samples = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text().splitlines()
+    assert len(samples) == 6 and sum(x.startswith("gained_new_site ") for x in samples) == 1
+    key = json.loads((tmp_path / "keys" / "key_x.json").read_text())
+    assert sorted(k["how"] for k in key.values()).count("gained_new_site") == 1
+
+
 def test_a_site_reached_by_both_types_counts_once(tmp_path: Path) -> None:
     both = [edge(S, BOX, 10), edge(S, BOX, 10, etype="instantiates")]
     row = _compare(tmp_path, [edge(S, BOX, 10)], both, NODES + [BOX], NODES + [BOX])
@@ -484,9 +535,9 @@ def test_sample_lines_take_the_line_from_the_right_arm(tmp_path: Path) -> None:
     rep = next(s for s in samples if s.startswith("repointed "))
     # the old edge's own line is 10; the re-pointed site is at 20
     assert "A.swift:20 " in rep and "old: T1.m1 (T.swift:10)" in rep and "new: T2.m2 (T.swift:20)" in rep
-    gained = next(s for s in samples if s.startswith("gained "))
+    gained = next(s for s in samples if s.startswith("gained_new_site "))
     assert "A.swift:33 " in gained and "old: -" in gained
-    lost = next(s for s in samples if s.startswith("lost "))
+    lost = next(s for s in samples if s.startswith("lost_site "))
     assert "B.swift:7 " in lost and "new: -" in lost
     assert len(samples) == 3  # one line per site
 
@@ -499,14 +550,14 @@ def test_a_sample_line_is_one_line_whatever_the_names(tmp_path: Path) -> None:
     n = make_arm(tmp_path / "new", {"t": (nodes, [edge(caller, impl, 2)])}, lang="rust")
     assert ma.run_compare(b, n) == 0
     samples = (n / "compare_base" / "t" / "samples.txt").read_text().splitlines()
-    assert samples == ["gained calls  I.rs:2  in run  old: -  new: ( Yes, Stmt<T>, )..execute (I.rs:5) [-]"]
+    assert samples == ["gained_new_site calls  I.rs:2  in run  old: -  new: ( Yes, Stmt<T>, )..execute (I.rs:5) [-]"]
 
 
 def test_samples_are_seeded_and_bounded(tmp_path: Path) -> None:
     new = [edge(S, D1, ln) for ln in range(100, 140)]
     _compare(tmp_path, [], new, sample=5, seed=3)
     first = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text()
-    assert len(first.splitlines()) == 5
+    assert len(first.splitlines()) == 10  # gained and lost together: twice --sample
     (tmp_path / "new" / ma.MEASURED).unlink()
     assert ma.run_compare(tmp_path / "base", tmp_path / "new", sample=5, seed=3) == 0
     assert (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text() == first
@@ -805,7 +856,7 @@ def test_the_packet_is_blind_and_a_plant_replaces_the_item_at_its_site(tmp_path:
     (plant,) = (i for i in items if key[i["id"]]["kind"] == "plant")
     assert key[plant["id"]]["dst"] == twin and key[plant["id"]]["replaces"] == D4
     assert plant["target_file"] == "Z.swift" and plant["call_lines"] == [30]
-    lost = next(i for i in items if key[i["id"]]["how"] == "lost")
+    lost = next(i for i in items if key[i["id"]]["how"] == "lost_site")
     assert lost["target_name"] == "T2.m2" and key[lost["id"]]["arm"] == "base"
     assert (tmp_path / "pk" / "BRIEF.md").read_text() == ma.JUDGE_BRIEF
     assert not list((tmp_path / "pk").glob("key*"))
