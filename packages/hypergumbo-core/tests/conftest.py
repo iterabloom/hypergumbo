@@ -203,6 +203,21 @@ def _hg_no_declared_test_inputs_after_test() -> Iterator[None]:
     install_declaration(None)
 
 
+@pytest.fixture(autouse=True)
+def _hg_no_analysis_root_after_test() -> Iterator[None]:
+    """Leave no declared analysis root behind (``tool_path.set_analysis_root``).
+
+    ``cli._main`` declares the repository a command analyses and restores the
+    previous value on every exit path; a test that declares one itself and
+    fails before restoring would make every later test of its xdist worker
+    keep that directory's ``PATH`` entries out of every launch.
+    """
+    yield
+    from hypergumbo_core.tool_path import set_analysis_root
+
+    set_analysis_root(None)
+
+
 def pytest_configure(config):
     """Ensure pytest wrapper is intact; repair and re-exec if needed."""
     if os.environ.get("SMART_TEST_ACTIVE"):

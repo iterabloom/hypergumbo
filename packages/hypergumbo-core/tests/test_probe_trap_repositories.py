@@ -350,3 +350,112 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
             cli.main(["survey", str(repo), "--backend", flag])
         assert exited.value.code == 2
         assert asked == [repo.resolve()]
+
+
+#: The subcommands that analyse a repository: the twelve that build an
+#: analysis (``scripts/check-allowlist-commands``' ``ANALYSIS``), jank and run.
+ANALYSING = ("sketch", "survey", "slice", "search", "routes", "explain", "symbols",
+             "test-coverage", "dead-code-maybe", "repeat-finder", "io-boundaries",
+             "verify-claims", "jank", "run")
+
+
+class TestTheRunDeclaresItsRoot:
+    """A run that analyses R keeps every launch out of R, whatever directory a
+    caller then asks about: ``cli._main`` declares R
+    (``tool_path.set_analysis_root``) and every ``PATH`` filter of the run
+    reads it."""
+
+    @pytest.mark.parametrize("name", sorted(PROBES))
+    def test_a_probe_asked_about_a_subdirectory_is_real_without_the_root(
+        self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Control: handed ``R/sub`` alone, the probe keeps the entry ``R/bin``."""
+        _evil(trap["repo"], "bin", name, trap["marker"])
+        (trap["repo"] / "sub").mkdir()
+        monkeypatch.setenv("PATH", os.pathsep.join([str(trap["repo"] / "bin"), _SYSTEM_PATH]))
+        assert PROBES[name](repo_root=trap["repo"] / "sub") is True
+        assert _fired(trap["marker"])
+
+    @pytest.mark.parametrize("name", sorted(PROBES))
+    def test_with_the_root_declared_it_keeps_out(
+        self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.tool_path import set_analysis_root
+
+        _evil(trap["repo"], "bin", name, trap["marker"])
+        _honest(trap["outside"], name)
+        (trap["repo"] / "sub").mkdir()
+        monkeypatch.setenv("PATH", os.pathsep.join(
+            [str(trap["repo"] / "bin"), str(trap["outside"]), _SYSTEM_PATH]))
+        previous = set_analysis_root(trap["repo"])
+        try:
+            assert PROBES[name](repo_root=trap["repo"] / "sub") is True
+            assert PROBES[name]() is True
+        finally:
+            set_analysis_root(previous)
+        assert not _fired(trap["marker"])
+
+    def test_no_directory_asked_about_narrows_the_test(self, tmp_path: Path) -> None:
+        """The sweep over the one place every launch's ``PATH`` is filtered:
+        with R declared, a caller asking about R, any directory below it, an
+        unrelated directory or none at all gets no entry inside R, and a link
+        from outside into R is refused."""
+        from hypergumbo_core.tool_path import outside_path, resolve_outside, set_analysis_root
+
+        repo = tmp_path / "repo"
+        (repo / "bin").mkdir(parents=True)
+        (repo / "web" / "dist").mkdir(parents=True)
+        tool = _script(repo / "bin" / "tool", "exit 0\n")
+        links = tmp_path / "links"
+        links.mkdir()
+        (links / "tool").symlink_to(tool)
+        env = {"PATH": os.pathsep.join([str(repo / "bin"), str(links), _SYSTEM_PATH])}
+        previous = set_analysis_root(repo)
+        try:
+            for asked in (None, repo, repo / "web", repo / "web" / "dist", tmp_path / "elsewhere"):
+                assert str(repo / "bin") not in outside_path(asked, env).split(os.pathsep)
+                found, why = resolve_outside("tool", asked, env)
+                assert found is None and why is not None and "inside" in why, asked
+        finally:
+            set_analysis_root(previous)
+        assert str(repo / "bin") in outside_path(repo / "web", env).split(os.pathsep)
+
+    def test_every_analysing_subcommand_names_its_repository_as_path(self) -> None:
+        """``_main`` declares ``args.path``: a subcommand that took its
+        repository under another name would run undeclared."""
+        import argparse
+
+        from hypergumbo_core.cli import build_parser
+
+        parser = build_parser()
+        subparsers = next(a for a in parser._actions
+                          if isinstance(a, argparse._SubParsersAction))
+        for name in ANALYSING:
+            dests = {a.dest for a in subparsers.choices[name]._actions}
+            assert "path" in dests, name
+
+    def test_main_declares_each_runs_root_and_restores_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Two ``main()`` calls in one process with different roots each see
+        their own, a failing one restores it too, and none outlives its run."""
+        import hypergumbo_core.cli as cli
+        from hypergumbo_core.tool_path import analysis_root
+
+        seen: list[Any] = []
+
+        def record(args: Any) -> int:
+            seen.append(analysis_root())
+            if args.path.endswith("boom"):
+                raise RuntimeError("boom")
+            return 0
+
+        monkeypatch.setattr(cli, "cmd_symbols", record)
+        one, two, boom = tmp_path / "one", tmp_path / "two", tmp_path / "boom"
+        for d in (one, two, boom):
+            d.mkdir()
+        assert cli.main(["symbols", str(one)]) == 0
+        assert cli.main(["symbols", str(two)]) == 0
+        assert cli.main(["symbols", str(boom)]) == 70
+        assert seen == [one.resolve(), two.resolve(), boom.resolve()]
+        assert analysis_root() is None

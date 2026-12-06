@@ -1002,8 +1002,10 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     another user owns, and these commands then fail). ``core.worktree`` in
     the shipped config can point the work tree elsewhere: it changes an
     answer, it starts nothing. A ``PATH`` entry that is absolute and inside
-    the repository but outside the directory git runs in is not detected (a
-    discovery query in a subdirectory knows only that subdirectory). Every
+    the repository the run analyses is left out whatever directory git is
+    asked about (``tool_path.set_analysis_root``: discovery asks about
+    ``web`` when it checks ``web/dist``); that root is the directory the
+    command names, so an entry in the same work tree above it is kept. Every
     other key in the shipped config reaches none of the listed commands on
     the sweep's reading of git's documentation; a new git that wires a new
     program-starting key into one of them would need a new row.
@@ -1053,7 +1055,8 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     scip-typescript, which also checks ``node``, calls its
     ``version_answer``. Every caller that analyses a repository passes its
     root; the ones that name none (``install-* --check``, ``add-extras``'
-    status table) have no repository to keep out. NOT CLOSED: the root is
+    status table) have no repository to keep out; the run's declared root
+    (``tool_path.set_analysis_root``) is kept out as well. NOT CLOSED: the root is
     the directory the command names, so analysing a subdirectory leaves a
     ``PATH`` entry elsewhere in the same repository "outside"; a shim still
     reads a version file at ``/`` and the user's own global one.
