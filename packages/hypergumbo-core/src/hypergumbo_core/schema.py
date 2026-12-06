@@ -146,7 +146,7 @@ from .identity_schemes import (
 from .installed_env import kept_per_environment
 from .reproducible import reproducible_timestamp
 
-SCHEMA_VERSION = "0.26.4"
+SCHEMA_VERSION = "0.26.5"
 # Breaking output changes bump MINOR and additions bump PATCH (spec "Breaking
 # output changes bump minor"; the one exception is noted in the module
 # docstring). The per-version record of what changed is CHANGELOG.md.
