@@ -26,3 +26,10 @@
   clock: 2  # 8363
   nonce: '8363'  # 8363
   message: "2026-11-29, documentation check (docs.swift.org, developer.apple.com; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/swift_cpp.md). The examples were worked out from the code paths, NOT run.\n- private and fileprivate are not applied: another file of the module can bind to a private function (this item's first part, confirmed against The Swift Programming Language, Access Control).\n- import Other brings in Other's internal declarations too; Swift brings in its public and open ones.\n- an extension's init is reachable when \"the extension's module can see the type\"; Swift asks whether the CALLER can see the extension (a module B extension init beats module A's own init for a call in A).\n- is_exported: enum cases and protocol requirements take their enum's or protocol's access level but are always marked exported; members of a public extension are public but not marked exported.\n- the init choice reads inout and @autoclosure () -> Bool parameters as function types.\nMATCHES: bare name looks at locals, then the type's members through its bases, then globals; superclass chain before protocol extensions; kind imports."  # 8363
+- op: discuss  # fc5c
+  at: '2026-12-06T19:15:41Z'  # fc5c
+  by: agent  # fc5c
+  actor: jgstern_agent  # fc5c
+  clock: 3  # fc5c
+  nonce: fc5c  # fc5c
+  message: "PARTLY ADDRESSED 2026-12-06 (Swift and Scala branch): the shared pass now screens out a `private` or `fileprivate` Swift member for a call written in another file (overload_arity.reaches), and the recovery linker asks the same screen. Not addressed: typealiases are still not followed, the DocC snapshot duplicates stand, and Scala has no such screen (WI-gifut)."  # fc5c

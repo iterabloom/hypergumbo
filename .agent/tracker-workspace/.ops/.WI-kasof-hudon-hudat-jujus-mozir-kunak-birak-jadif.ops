@@ -1,0 +1,22 @@
+- op: create  # 2e31
+  at: '2026-12-06T19:14:56Z'  # 2e31
+  by: agent  # 2e31
+  actor: jgstern_agent  # 2e31
+  clock: 1  # 2e31
+  nonce: '2e31'  # 2e31
+  data:  # 2e31
+    kind: work_item  # 2e31
+    title: "shared pass: a stub whose candidates are not overloads of one callable is re-read by name, so a Scala case class's construction binds the companion's declared apply, seen on Foo(1)"  # 2e31
+    status: todo_hard  # 2e31
+    priority: 3  # 2e31
+    parent:  # 2e31
+    tags:  # 2e31
+    - scala  # 2e31
+    - shared_call_resolution  # 2e31
+    - batch7_followup  # 2e31
+    isbefore: []  # 2e31
+    duplicate_of: []  # 2e31
+    not_duplicate_of: []  # 2e31
+    pr_ref:  # 2e31
+    description: "REPRO (fixtures ~/hg_wt_scratch/batch7/review_b/s4 and ~/hg_wt_scratch/batch7/review_b2/t3, branch tip): `case class Foo(n: Int)` beside `object Foo { def apply(s: String): Bar }`: the analyzer's stub for `Foo(1)` lists [the class, the declared apply]; the pass binds Foo.apply (same_module) and replaces the list, dropping the class.\n\nMECHANISM: _declaration_named does not read a stub's candidates; registry.stamp_refused replaces the analyzer's list with the linker's. The candidates also mix a class id with callable ids, which no reader treats as a tie (dead-code's tied_overload_hops needs one qualified name).\n\nEXTENT: 113 sites on http4s and 2 on cats carry such a list at the tip. The typed RESULT is already right (the analyzer types nothing on the tie, so `Foo(1).show()` no longer binds Bar.show).\n\nCLOSE WHEN: s4 `Foo(1)` stays unresolved with both candidates end to end, or binds by a stated fact, and the candidates of such a tie are of one kind a reader can use."  # 2e31
+    fields: {}  # 2e31

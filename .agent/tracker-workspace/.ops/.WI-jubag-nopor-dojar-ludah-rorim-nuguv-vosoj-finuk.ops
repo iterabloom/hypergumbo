@@ -193,3 +193,10 @@
   clock: 25  # 24d4
   nonce: 24d4  # 24d4
   message: "QUEUE REORDERED (owner 2026-12-03, in session: 'yes to extent still relevant' to moving the type-checker backends ahead of the batch). constructions are now step 8 of 9 (was 4), after the batch as before. The queue as a whole: LIVE.md section 4 of the lab notebook."  # 24d4
+- op: discuss  # beed
+  at: '2026-12-06T20:20:00Z'  # beed
+  by: agent  # beed
+  actor: jgstern_agent  # beed
+  clock: 26  # beed
+  nonce: beed  # beed
+  message: "MEASURED 2026-12-06 for the Kotlin and Swift half (step 8 ceiling, dev 6431fb5a7; ~/hg_wt_scratch/step8/ceiling/{swift,kotlin}/LIBRARY.md; 100 sampled sites per tree, seed 7, classified by reading the source and imports): the rule \"a bare uppercase call no repository declaration answers is an instantiates\" would give the wrong edge type on 85% of sampled Alamofire sites, 8% on swift-composable-architecture, 70% on swift-nio (library functions: XCTest assertions, Sec*, NSLog, NIO's C shims; XCT* / Sec* / NSLog / CNIO* alone are 76.8% / 12.2% / 72.3% of the populations of 3,061 / 6,089 / 12,228 sites), and on 6% of okhttp and 21% of detekt sites (TODO, kotlin.io.path.Path, repository functions named like classes; populations 2,110 and 610). AGENT DECISION on the measurement: the rule is NOT built by name. What would make it sound is a fact that the name is a type (an import that can only name a type, a generic application), which a design review is asked to assess (~/hg_wt_scratch/step8/DESIGN_constructions.md). A REPOSITORY type's construction (a calls edge to the type today in both languages) is the other half and is in that design."  # beed
