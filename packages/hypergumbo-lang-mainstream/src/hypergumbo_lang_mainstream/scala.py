@@ -1692,11 +1692,68 @@ def _scala_anonymous_label(node: "tree_sitter.Node", source: bytes) -> Optional[
     ``new T(..)`` without a body included.
 
     Short names, so the label holds no ``.``, which would make a name split
-    at it (``member_names``) find an owner type that is not the instance."""
+    at it (``member_names``) find an owner type that is not the instance.
+
+    Two of one label in one scope on one line (``(new T { .. }, new T {
+    .. })``) would give two classes, and their members, one name, and the
+    containment that reads names would put both classes' members under the
+    first. Each after the first carries the column it starts at,
+    ``new T@49``; one that no other of its label and scope precedes on its
+    line has no column, so no other name changes."""
+    base = _scala_anonymous_base_label(node, source)
+    if base is None:
+        return None
+    if any(
+        _scala_anonymous_base_label(other, source) == base
+        and _scala_anonymous_scope(other) == _scala_anonymous_scope(node)
+        for other in _scala_anonymous_before_on_row(node)
+    ):
+        return f"{base}@{node.start_point[1]}"
+    return base
+
+
+def _scala_anonymous_base_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """:func:`_scala_anonymous_label` without its column."""
     if not _scala_is_anonymous_class(node):
         return None
     names = [name.rsplit(".", 1)[-1] for name in _scala_instance_parents(node, source)]
     return " ".join([_SCALA_ANONYMOUS_WORD, " with ".join(names)]) if names else _SCALA_ANONYMOUS_WORD
+
+
+def _scala_anonymous_scope(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The nearest node above ``node`` that puts a part in a member owner's
+    name (:func:`_scala_member_owner`): a ``def``, an anonymous class, a
+    class, object or trait. Two anonymous classes under one such node have
+    one owner chain."""
+    current = node.parent
+    while current is not None and not (
+        current.type in ("function_definition", "class_definition",
+                         "object_definition", "trait_definition")
+        or _scala_is_anonymous_class(current)
+    ):
+        current = current.parent
+    return current
+
+
+def _scala_anonymous_before_on_row(node: "tree_sitter.Node") -> "list[tree_sitter.Node]":
+    """The anonymous classes that start on the row ``node`` starts on, before
+    it: the subtree of the nearest node above that starts on an earlier row
+    (or the file), searched only where it reaches that row."""
+    row = node.start_point[0]
+    top = node.parent
+    while top is not None and top.parent is not None and top.start_point[0] == row:
+        top = top.parent
+    found: list["tree_sitter.Node"] = []
+    stack = [top] if top is not None else []
+    while stack:
+        current = stack.pop()
+        for child in current.children:
+            if child.start_byte >= node.start_byte or child.end_point[0] < row:
+                continue
+            if child.start_point[0] == row and _scala_is_anonymous_class(child):
+                found.append(child)
+            stack.append(child)
+    return found
 
 
 def _scala_named_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:

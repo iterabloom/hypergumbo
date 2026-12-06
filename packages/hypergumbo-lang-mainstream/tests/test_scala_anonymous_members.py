@@ -343,14 +343,20 @@ class TestAnonymousTypeNode:
         assert nodes[0].id != nodes[1].id
 
     def test_two_instances_on_one_line(self, result) -> None:
-        """Same name, same line: the second id takes its column (ADR-0036)."""
+        """One label, one scope, one line: the second's label takes its
+        column, so its name, its id and its members' names differ from the
+        first's (``scala._scala_anonymous_label``)."""
         line = _line(_ON_A_LINE)
         nodes = sorted((s for s in _anonymous_types(result.symbols) if s.span.start_line == line),
                        key=lambda s: s.span.start_col)
-        assert [n.name for n in nodes] == ["Impls.twoOnALine.new Sg"] * 2
-        assert [n.span.start_col for n in nodes] == [
-            _instance_column(_ON_A_LINE, 0), _instance_column(_ON_A_LINE, 1)]
+        second = _instance_column(_ON_A_LINE, 1)
+        assert [n.name for n in nodes] == [
+            "Impls.twoOnALine.new Sg", f"Impls.twoOnALine.new Sg@{second}"]
+        assert [n.span.start_col for n in nodes] == [_instance_column(_ON_A_LINE, 0), second]
         assert nodes[0].id != nodes[1].id
+        members = {s.name for s in result.symbols if s.span.start_line == line and s.kind == "method"}
+        assert {"Impls.twoOnALine.new Sg.combine",
+                f"Impls.twoOnALine.new Sg@{second}.combine"} <= members
 
 
 def _encloses(outer, inner) -> bool:
