@@ -125,7 +125,19 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      below): an unresolved stub with
      ``qualifier`` (the owner a path call writes, ``db::connect``,
      ``Conn::new``) or ``receiver_type_hint`` (the receiver's type), or no
-     fact for a bare name, which the linker looks up in the import table. A
+     fact for a bare name, which the linker looks up in the import table.
+     A method call on a receiver none of that types states where the
+     receiver came from (``receiver_origin``, ADR-0064 step 1): an inline
+     call (``a.b().g()``, a chain link by link, at most
+     ``receiver_origin.DEPTH_CAP`` deep) or a local whose ``let`` in force
+     at the use (``_rust_let_value_in_force``: shadowing read, a pattern of
+     the name between them leaving it unknown) binds it to a call, through
+     parentheses and ``&`` only. Never through ``?``, ``.await`` or the
+     ``.unwrap()`` family: a wrapped value is not typed as what it wraps.
+     The producing call is stated as a stub of it would state it
+     (``_rust_path_call``, ``_rust_method_receiver``); the shared pass
+     resolves it and reads its callee's ``meta["return_type"]``, written
+     here from the declaration's type node as the source writes it. A
      name looked up among every declaration of the run, a nearness hint (the
      caller's directory) or this file's one-symbol-per-name table is no
      reason to bind on its own; outside macro bodies the only such lookup is
@@ -234,7 +246,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.analyzer_disclosure import SUPPRESSED_METHOD_NAMES
 from hypergumbo_core.ir import (
@@ -282,6 +294,7 @@ from hypergumbo_core.analyze.registry import (
     register_analyzer,
 )
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
+from hypergumbo_core.receiver_origin import DEPTH_CAP, call_origin
 from hypergumbo_core import resolved_by
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
@@ -4465,6 +4478,202 @@ def _rust_free_fn_return_types(
 
 
 
+#: Constructs whose pattern binds a name over the code they hold: a closure's
+#: parameters, a ``for`` loop's pattern, a ``match`` arm's pattern, an
+#: ``if let`` / ``while let`` condition's patterns (``_rust_let_value_in_force``).
+_RUST_PATTERN_SCOPES: dict[str, str] = {
+    "closure_expression": "parameters",
+    "for_expression": "pattern",
+    "match_arm": "pattern",
+    "if_expression": "condition",
+    "while_expression": "condition",
+}
+
+
+def _rust_names_in(node: "tree_sitter.Node", source: bytes) -> set[str]:
+    """Every identifier written under ``node``: the names a pattern may bind
+    (a guard's or a condition's uses are counted too, which can only make
+    the caller say "not known")."""
+    return {node_text(n, source) for n in iter_tree(node) if n.type == "identifier"}
+
+
+def _rust_let_value_in_force(
+    name: str, use: "tree_sitter.Node", source: bytes,
+) -> "tree_sitter.Node | None":
+    """The value of the ``let`` binding of ``name`` in force at ``use``, when
+    it is a plain ``let name = <value>;`` with no written type; ``None`` when
+    the binding is anything else, or when what binds the name there cannot be
+    told.
+
+    Walked outward from ``use`` to its function: in each enclosing block the
+    statements BEFORE the one holding ``use`` are read from the last, so a
+    shadowing ``let`` replaces an earlier one from its end on (``let x =
+    x.b();`` reads the earlier ``x`` in its own value), and a ``let`` in a
+    block that ended before ``use`` is never seen. A closure parameter, a
+    ``for`` / ``match`` / ``if let`` / ``while let`` pattern of the name, or a
+    destructuring ``let`` that names it, on the way out: not told (the value
+    is a pattern's part), ``None``. A function's parameters end the walk:
+    the analyzer types those itself."""
+    child, node = use, use.parent
+    while node is not None and node.type != "function_item":
+        if node.type == "block":
+            for stmt in reversed(node.named_children):
+                if stmt.start_byte >= child.start_byte or stmt.type != "let_declaration":
+                    continue
+                pattern = stmt.child_by_field_name("pattern")
+                if pattern is None or name not in _rust_names_in(pattern, source):
+                    continue
+                if pattern.type != "identifier" or stmt.child_by_field_name("type") is not None:
+                    return None
+                return stmt.child_by_field_name("value")
+        field = _RUST_PATTERN_SCOPES.get(node.type)
+        binder = node.child_by_field_name(field) if field is not None else None
+        # A condition binds through its ``let`` patterns only: the rest of it
+        # is uses.
+        patterns = [binder] if binder is not None and field != "condition" else [
+            p for c in (iter_tree(binder) if binder is not None else ())
+            if c.type == "let_condition"
+            for p in (c.child_by_field_name("pattern"),) if p is not None
+        ]
+        if any(name in _rust_names_in(p, source) for p in patterns):
+            return None
+        child, node = node, node.parent
+    return None
+
+
+def _rust_path_call(
+    inner: "tree_sitter.Node", call: "tree_sitter.Node", source: bytes,
+) -> "tuple[str, str, str]":
+    """A path call's callee, the full scoped name the call arm looks it up by,
+    and the mark a bind on that name carries: ``Foo::bar()``, ``Foo::<T>::bar()``
+    (type arguments left out: ``Foo::bar``), ``Self::bar()`` (the impl's type
+    in place of ``Self``, marked ``own_type``). ``inner`` is the call's
+    ``scoped_identifier``."""
+    name_node = _find_child_by_field(inner, "name")
+    path_node = _find_child_by_field(inner, "path")
+    callee_name = node_text(name_node, source) if name_node else node_text(inner, source)
+    full_scoped_name: str | None = None
+    qual_by = resolved_by.QUALIFIED
+    # Build clean scoped name stripping type args:
+    # "PublicParams::<E1,E2>::setup" → "PublicParams::setup"
+    if path_node and path_node.type == "generic_type":
+        type_id = next(
+            (c for c in path_node.children if c.type == "type_identifier"), None,
+        )
+        if type_id and callee_name:
+            full_scoped_name = f"{node_text(type_id, source)}::{callee_name}"
+    if full_scoped_name is None:
+        full_scoped_name = node_text(inner, source)
+    # Resolve Self:: to actual type name from enclosing impl block
+    if full_scoped_name.startswith("Self::"):
+        impl_type = _get_impl_target(call, source)
+        if impl_type:
+            full_scoped_name = f"{impl_type}::{full_scoped_name[6:]}"
+            qual_by = resolved_by.OWN_TYPE
+    return callee_name, full_scoped_name, qual_by
+
+
+class _RustReceiver(NamedTuple):
+    """What the call arm knows about a method call's receiver
+    (``_rust_method_receiver``)."""
+
+    #: The type a method of THIS file is looked up on.
+    recv_type: str | None
+    #: The ``receiver_type_hint`` a stub of the call states.
+    hint: str | None
+    #: The type kept for the module slot of an external call (WI-dizag).
+    field_type: str | None
+    #: Whether a same-named type of this file may be the one meant: not for a
+    #: type carried as a path (``db::Conn``), which names another module's.
+    look_here: bool
+    #: The type came from ``self`` or a ``self``-rooted field chain.
+    through_field: bool
+    #: The mark a bind on ``recv_type`` carries.
+    typed_by: str
+    #: A path type the file's table is to learn (``_follow``).
+    follow: str | None
+
+
+def _rust_method_receiver(
+    value_node: "tree_sitter.Node | None",
+    call: "tree_sitter.Node",
+    source: bytes,
+    analyzer: "RustAnalyzer | None",
+    var_types: dict[str, str],
+    var_type_paths: dict[str, str],
+    free_fn_return_type: "Callable[[str], str | None] | None",
+) -> _RustReceiver:
+    """The receiver of the method call ``call`` (its ``value_node``) as the
+    call arm types it: ``self`` and a ``self``-rooted field chain (the impl's
+    type, the struct field registry), a var-rooted field chain (reported, not
+    bound), a typed local or parameter, a call whose return type the
+    analyzer knows. One function for the arm and for the producing calls a
+    ``receiver_origin`` states, so that an origin states a producing call as
+    a stub of it would."""
+    recv_type: str | None = None
+    hint: str | None = None
+    field_type: str | None = None
+    look_here = True
+    through_field = False
+    typed_by = resolved_by.RECEIVER_TYPE
+    follow: str | None = None
+    if value_node is not None and analyzer is not None:
+        # ``self`` is the impl's type; the shared walker answers
+        # nothing in a run whose structs declare no field.
+        impl_type = _get_impl_target(call, source)
+        recv_type = (
+            impl_type if value_node.type == "self"
+            else analyzer.resolve_receiver_type(value_node, source, impl_type)
+        )
+        if recv_type is not None:
+            field_type = recv_type
+            through_field = True
+            # ``self.m()``: the impl's own type; ``self.f.m()``: the field's type.
+            typed_by = (
+                resolved_by.OWN_TYPE if value_node.type == "self"
+                else resolved_by.RECEIVER_TYPE
+            )
+        elif value_node.type == "field_expression" and var_types:
+            # A VAR-ROOTED field chain, ``h.f.write_all(..)`` with ``h`` a
+            # typed parameter or local: ``resolve_var_field_chain`` is the
+            # sibling of the ``self`` walk. Its type is reported, not
+            # bound here (WI-dizag).
+            field_type = analyzer.resolve_var_field_chain(value_node, source, var_types)
+            hint = field_type
+    if recv_type is None and value_node is not None:
+        if value_node.type == "identifier":
+            recv_name = node_text(value_node, source)
+            recv_type = var_types.get(recv_name)
+            # A type carried as a path (another file's return
+            # type, ``_rust_return_type_seen_from``) is read
+            # like one the source writes.
+            written = var_type_paths.get(recv_name) or (
+                recv_type if recv_type and "::" in recv_type else None
+            )
+            look_here = not (written and "::" in written)
+            hint = written or recv_type
+            if not look_here:
+                follow = written
+        elif value_node.type == "call_expression":
+            # ``Cmd::parse().run()``: the receiver ``Cmd::parse()`` yields
+            # ``Cmd`` (associated-fn path); ``get_db().execute()`` the
+            # declared return type of ``get_db`` (WI-lohup).
+            recv_type = _infer_type_from_rust_rhs(
+                value_node, source, var_types,
+                getattr(analyzer, "_method_return_type_registry", None) or {},
+                free_fn_return_type,
+            )
+            hint = recv_type
+            if recv_type and "::" in recv_type:
+                look_here = False
+                follow = recv_type
+    elif recv_type is not None:
+        hint = recv_type
+    return _RustReceiver(
+        recv_type, hint, field_type, look_here, through_field, typed_by, follow,
+    )
+
+
 def _rust_unresolved_slots(
     inner: "tree_sitter.Node",
     source: bytes,
@@ -4923,6 +5132,61 @@ def _extract_edges_from_file(
             _owner_paths.setdefault(record[0], set()).add(record[1])
         return record is not None
 
+    def _origin_of_call(call: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
+        """Where a receiver that is the result of ``call`` came from
+        (``receiver_origin``): the call stated as a stub of it would state it,
+        its own receiver by the type the analyzer gives it or, untyped, by its
+        own origin. ``None`` past ``budget`` links, for a call whose own
+        receiver nothing states, and for a projection of a ``Result`` /
+        ``Option`` (``.unwrap()``, ``.expect()``, ...): a wrapped value is not
+        typed as what it wraps."""
+        function = call.child_by_field_name("function")
+        if budget < 1 or function is None:
+            return None
+        if function.type == "generic_function":
+            function = next((
+                c for c in function.children
+                if c.type in ("identifier", "field_expression", "scoped_identifier")
+            ), function)
+        if function.type == "identifier":
+            return call_origin(node_text(function, source))
+        if function.type == "scoped_identifier":
+            callee, full_scoped_name, _ = _rust_path_call(function, call, source)
+            return call_origin(callee, qualifier=full_scoped_name.rpartition("::")[0] or None)
+        field = function.child_by_field_name("field")
+        value = function.child_by_field_name("value")
+        if function.type != "field_expression" or field is None or value is None:
+            return None
+        callee = node_text(field, source)
+        if callee in _RUST_RESULT_PROJECTORS:
+            return None
+        hint = _rust_method_receiver(
+            value, call, source, analyzer,
+            var_types.at(call) if var_types is not None else {},
+            var_type_paths.at(call) if var_type_paths is not None else {},
+            free_fn_return_type,
+        ).hint
+        if hint is not None:
+            return call_origin(callee, receiver_type_hint=hint, call_construct="method")
+        inner = _origin_of_value(value, budget - 1)
+        return call_origin(callee, call_construct="method", receiver=inner) if inner else None
+
+    def _origin_of_value(value: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
+        """Where an untyped receiver ``value`` came from: an inline call, or a
+        local whose ``let`` in force binds it to a call (through parentheses
+        and ``&`` / ``&mut`` only; ``_rust_let_value_in_force``)."""
+        if value.type == "identifier":
+            bound = _rust_let_value_in_force(node_text(value, source), value, source)
+            while bound is not None and bound.type in (
+                "parenthesized_expression", "reference_expression",
+            ):
+                bound = (
+                    bound.child_by_field_name("value") if bound.type == "reference_expression"
+                    else next((c for c in bound.children if c.is_named), None)
+                )
+            value = bound if bound is not None else value
+        return _origin_of_call(value, budget) if value.type == "call_expression" else None
+
     _modules_declared: list[frozenset[str]] = []
 
     def _own_modules() -> frozenset[str]:
@@ -5158,34 +5422,9 @@ def _extract_edges_from_file(
                     elif inner.type == "scoped_identifier":
                         # Qualified call like Foo::bar() or
                         # Foo::<T>::bar() (turbofish).
-                        # Extract full qualified name for precise lookup.
-                        name_node = _find_child_by_field(inner, "name")
-                        path_node = _find_child_by_field(inner, "path")
-                        if name_node:
-                            callee_name = node_text(name_node, source)
-                        else:
-                            callee_name = node_text(inner, source)
-                        # Build clean scoped name stripping type args:
-                        # "PublicParams::<E1,E2>::setup" → "PublicParams::setup"
-                        if path_node and path_node.type == "generic_type":
-                            type_id = next(
-                                (c for c in path_node.children
-                                 if c.type == "type_identifier"),
-                                None,
-                            )
-                            if type_id and callee_name:
-                                full_scoped_name = (
-                                    f"{node_text(type_id, source)}"
-                                    f"::{callee_name}"
-                                )
-                        if full_scoped_name is None:
-                            full_scoped_name = node_text(inner, source)
-                        # Resolve Self:: to actual type name from enclosing impl block
-                        if full_scoped_name and full_scoped_name.startswith("Self::"):
-                            impl_type = _get_impl_target(node, source)
-                            if impl_type:
-                                full_scoped_name = f"{impl_type}::{full_scoped_name[6:]}"
-                                _qual_by = resolved_by.OWN_TYPE
+                        callee_name, full_scoped_name, _qual_by = _rust_path_call(
+                            inner, node, source,
+                        )
                     else:
                         callee_name = None
 
@@ -5200,6 +5439,7 @@ def _extract_edges_from_file(
                         qualifier: str | None = None
                         followed = False
                         receiver_hint: str | None = None
+                        receiver_node: "tree_sitter.Node | None" = None
                         field_receiver_type: str | None = None
                         _line = node.start_point[0] + 1
 
@@ -5280,65 +5520,18 @@ def _extract_edges_from_file(
                         # written as a path (``db::Conn``) names a type of another module, so a
                         # same-named type of this file is not looked at.
                         if not resolved and is_method_call:
-                            value_node = inner.child_by_field_name("value")
-                            recv_type: str | None = None
-                            look_here = True
-                            through_field = False
-                            typed_by = resolved_by.RECEIVER_TYPE
-                            if value_node is not None and analyzer is not None:
-                                # ``self`` is the impl's type; the shared walker answers
-                                # nothing in a run whose structs declare no field.
-                                _impl_type = _get_impl_target(node, source)
-                                recv_type = (
-                                    _impl_type if value_node.type == "self"
-                                    else analyzer.resolve_receiver_type(value_node, source, _impl_type)
-                                )
-                                if recv_type is not None:
-                                    field_receiver_type = recv_type
-                                    through_field = True
-                                    # ``self.m()``: the impl's own type; ``self.f.m()``: the field's type.
-                                    typed_by = (
-                                        resolved_by.OWN_TYPE if value_node.type == "self"
-                                        else resolved_by.RECEIVER_TYPE
-                                    )
-                                elif value_node.type == "field_expression" and _var_types:
-                                    # A VAR-ROOTED field chain, ``h.f.write_all(..)`` with ``h`` a
-                                    # typed parameter or local: ``resolve_var_field_chain`` is the
-                                    # sibling of the ``self`` walk. Its type is reported, not
-                                    # bound here (WI-dizag).
-                                    field_receiver_type = analyzer.resolve_var_field_chain(
-                                        value_node, source, _var_types,
-                                    )
-                                    receiver_hint = field_receiver_type
-                            if recv_type is None and value_node is not None:
-                                if value_node.type == "identifier":
-                                    recv_name = node_text(value_node, source)
-                                    recv_type = _var_types.get(recv_name)
-                                    # A type carried as a path (another file's return
-                                    # type, ``_rust_return_type_seen_from``) is read
-                                    # like one the source writes.
-                                    written = _var_type_paths.get(recv_name) or (
-                                        recv_type if recv_type and "::" in recv_type else None
-                                    )
-                                    look_here = not (written and "::" in written)
-                                    receiver_hint = written or recv_type
-                                    if not look_here:
-                                        _follow(written, 1, node)
-                                elif value_node.type == "call_expression":
-                                    # ``Cmd::parse().run()``: the receiver ``Cmd::parse()`` yields
-                                    # ``Cmd`` (associated-fn path); ``get_db().execute()`` the
-                                    # declared return type of ``get_db`` (WI-lohup).
-                                    recv_type = _infer_type_from_rust_rhs(
-                                        value_node, source, _var_types,
-                                        getattr(analyzer, "_method_return_type_registry", None) or {},
-                                        free_fn_return_type,
-                                    )
-                                    receiver_hint = recv_type
-                                    if recv_type and "::" in recv_type:
-                                        look_here = False
-                                        _follow(recv_type, 1, node)
-                            elif recv_type is not None:
-                                receiver_hint = recv_type
+                            receiver_node = inner.child_by_field_name("value")
+                            receiver = _rust_method_receiver(
+                                receiver_node, node, source, analyzer, _var_types,
+                                _var_type_paths, free_fn_return_type,
+                            )
+                            recv_type, receiver_hint = receiver.recv_type, receiver.hint
+                            look_here, through_field = receiver.look_here, receiver.through_field
+                            typed_by = receiver.typed_by
+                            if receiver.field_type is not None:
+                                field_receiver_type = receiver.field_type
+                            if receiver.follow is not None:
+                                _follow(receiver.follow, 1, node)
                             target = (
                                 local_symbols.get(f"{recv_type.rsplit('::', 1)[-1]}::{callee_name}")
                                 if recv_type and look_here else None
@@ -5490,6 +5683,14 @@ def _extract_edges_from_file(
                                     call_construct=("method" if is_method_call else None),
                                     qualifier=qualifier,
                                     receiver_type_hint=receiver_hint,
+                                    # Where a receiver nothing above types came from:
+                                    # the shared pass types it from the producing
+                                    # call's declared return type.
+                                    receiver_origin=(
+                                        _origin_of_value(receiver_node, DEPTH_CAP)
+                                        if receiver_hint is None and receiver_node is not None
+                                        else None
+                                    ),
                                 ))
 
         # Detect calls inside macro bodies (tokio::select!, assert!, etc.).
