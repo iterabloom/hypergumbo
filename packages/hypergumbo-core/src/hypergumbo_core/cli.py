@@ -3810,6 +3810,25 @@ def _ensure_scip_java_integration_or_exit() -> None:
         _exit_integration_missing("scip-java")
 
 
+def _binary_remedy(
+    binary: str, repo_root: "Path | None", install_steps: "Callable[[], str]",
+) -> str:
+    """What a ``--backend`` binary check tells the user to do.
+
+    The install steps, unless the only copy found is the analysed
+    repository's: then where it was and why it is not run
+    (``tool_path.found_only_inside``), since installing a program the user
+    already has is not the remedy.
+    """
+    from .tool_path import found_only_inside
+
+    refused = found_only_inside(binary, repo_root, os.environ)
+    if refused is None:
+        return install_steps()
+    return (f"{refused[0].upper()}{refused[1:]}. Put a directory outside the "
+            f"repository that holds {binary} before it on PATH.")
+
+
 def _ensure_scip_java_binary_or_exit(repo_root: "Path | None" = None) -> None:
     """Exit 2 when the ``scip-java`` launcher is missing or does not answer ``--version``."""
     from .install_steps import scip_java_install_steps
@@ -3821,7 +3840,7 @@ def _ensure_scip_java_binary_or_exit(repo_root: "Path | None" = None) -> None:
         "hypergumbo: error: --backend scip-java needs the 'scip-java' "
         "launcher.\n"
         "\n"
-        f"{scip_java_install_steps()}\n"
+        f"{_binary_remedy('scip-java', repo_root, scip_java_install_steps)}\n"
         "\n"
         "(scip-java runs the repository's Maven or Gradle build: indexing "
         "executes its build scripts and the plugins its build declares.)",
@@ -3849,7 +3868,7 @@ def _ensure_scip_typescript_binary_or_exit(repo_root: "Path | None" = None) -> N
         "hypergumbo: error: --backend scip-typescript needs the "
         "'scip-typescript' binary.\n"
         "\n"
-        f"{scip_typescript_install_steps()}\n"
+        f"{_binary_remedy('scip-typescript', repo_root, scip_typescript_install_steps)}\n"
         "\n"
         "(scip-typescript runs the TypeScript compiler and executes nothing "
         "from the analysed repository.)",
@@ -3877,7 +3896,7 @@ def _ensure_scip_python_binary_or_exit(repo_root: "Path | None" = None) -> None:
         "hypergumbo: error: --backend scip-python needs the 'scip-python' "
         "binary.\n"
         "\n"
-        f"{scip_python_install_steps()}\n"
+        f"{_binary_remedy('scip-python', repo_root, scip_python_install_steps)}\n"
         "\n"
         "(scip-python bundles pyright and executes nothing from the "
         "analysed repository.)",
@@ -3941,7 +3960,7 @@ def _ensure_rust_analyzer_binary_or_exit(repo_root: "Path | None" = None) -> Non
         "hypergumbo: error: --backend rust-analyzer needs the "
         "'rust-analyzer' binary.\n"
         "\n"
-        f"{rust_analyzer_install_steps()}",
+        f"{_binary_remedy('rust-analyzer', repo_root, rust_analyzer_install_steps)}",
         file=sys.stderr,
     )
     sys.exit(2)
