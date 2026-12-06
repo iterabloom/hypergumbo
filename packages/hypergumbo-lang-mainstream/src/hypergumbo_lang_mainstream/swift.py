@@ -1719,6 +1719,23 @@ _SWIFT_TYPE_NODES: frozenset[str] = frozenset({
 })
 
 
+#: The modifiers that make a Swift member a TYPE member, called on the type
+#: (``T.m()``) and never on a value.
+_SWIFT_TYPE_MEMBER_WORDS: frozenset[str] = frozenset({"static", "class"})
+
+
+def _swift_static_meta(modifiers: list[str]) -> dict[str, bool]:
+    """``{"static": True}`` for a ``static`` / ``class`` member, else ``{}``.
+
+    WI-hinos. The registered ``meta["static"]`` (no implicit self receiver),
+    the fact the rust analyzer writes for an associated function: the shared
+    pass reads it, not the modifier words (``overload_arity.reaches``), so a
+    call on a value does not reach a type member. A ``class func`` lists its
+    ``class`` among the modifiers even where the grammar parses it outside
+    them."""
+    return {"static": True} if _SWIFT_TYPE_MEMBER_WORDS & set(modifiers) else {}
+
+
 def _swift_parameter_entries(
     node: "tree_sitter.Node", source: bytes,
 ) -> list[dict[str, Any]]:
@@ -2443,6 +2460,7 @@ def _extract_parsed_symbols(
                     meta={
                         "arg_labels": _swift_parameter_labels(node, source),
                         "parameters": _swift_parameter_entries(node, source),
+                        **_swift_static_meta(modifiers),
                     },
                 )
                 analysis.add_symbol(symbol, node)
@@ -2722,6 +2740,7 @@ def _extract_parsed_symbols(
                     # carries no access modifier of its own.
                     is_exported=True,
                     qualified_name=qualified,
+                    meta=_swift_static_meta(modifiers) or None,
                 )
                 analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[full_name] = sym

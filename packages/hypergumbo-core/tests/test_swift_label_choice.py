@@ -49,15 +49,18 @@ def _p(name: str, type_: str | None, default: bool = False, variadic: bool = Fal
 
 def _method(
     name: str, path: str, line: int, labels: list[str | None], params: list[dict[str, Any]],
-    *, modifiers: list[str] | None = None, kind: str = "method",
+    *, modifiers: list[str] | None = None, kind: str = "method", static: bool = False,
 ) -> Symbol:
     owner, short = name.split(".")
+    meta: dict[str, Any] = {"arg_labels": labels, "parameters": params}
+    if static:
+        meta["static"] = True
     return Symbol(
         id=f"swift:{path}:{line}-{line + 2}:{name}:{kind}", name=name, kind=kind,
         language="swift", path=path, qualified_name=f"Lib.{owner}.{short}",
         span=Span(start_line=line, end_line=line + 2, start_col=0, end_col=0),
         origin="test", origin_run_id="test-run", modifiers=modifiers or [],
-        meta={"arg_labels": labels, "parameters": params},
+        meta=meta,
     )
 
 
@@ -93,9 +96,9 @@ WORLD = {
     "send_int": _method("ServerBootstrap.send", BOOT, 50, [None, None],
                         [_p("action", "Action"), _p("value", "Int")]),
     "make_static": _method("ServerBootstrap.make", BOOT, 60, [None], [_p("x", "Int")],
-                           modifiers=["static"]),
+                           modifiers=["static"], static=True),
     "make_class": _method("ServerBootstrap.make", BOOT, 70, [None], [_p("x", "Int")],
-                          modifiers=["final", "class"]),
+                          modifiers=["final", "class"], static=True),
     "make_instance": _method("ServerBootstrap.make", BOOT, 80, [None], [_p("x", "Int")]),
     "go": _method("ServerBootstrap.go", BOOT, 90, [None], [_p("x", "Int")]),
     "go_private": _method("ServerBootstrap.go", "lib/Bootstrap+Ext.swift", 5, [None],
@@ -197,6 +200,14 @@ class TestReaches:
     def test_static_and_instance(self, key: str, on_type: bool | None, expected: bool) -> None:
         assert reaches(WORLD[key], language="swift", on_type=on_type,
                        caller_path="app/App.swift") is expected
+
+    def test_the_fact_read_is_meta_static(self) -> None:
+        # The registered ``meta["static"]`` (no implicit self receiver) says
+        # a member is a type member; the modifier words alone say nothing.
+        fact = _method("ServerBootstrap.f", BOOT, 1, [], [], static=True)
+        words = _method("ServerBootstrap.w", BOOT, 1, [], [], modifiers=["static"])
+        assert reaches(fact, language="swift", on_type=False, caller_path=BOOT) is False
+        assert reaches(words, language="swift", on_type=True, caller_path=BOOT) is False
 
     def test_access_and_other_kinds(self) -> None:
         private = _method("ServerBootstrap.p", BOOT, 1, [], [])
