@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **438** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 168 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **75419** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17715, of which 10103 are functions, methods or classes
-- **305474** edges, test code included, by type:
-  - calls: 170445
-  - contains: 70208
-  - imports: 27567
-  - references: 17143
-  - instantiates: 14829
-  - module_attr_ref: 3091
-  - other: 2191
+- **75887** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17837, of which 10193 are functions, methods or classes
+- **307355** edges, test code included, by type:
+  - calls: 171475
+  - contains: 70662
+  - imports: 27685
+  - references: 17378
+  - instantiates: 14860
+  - module_attr_ref: 3097
+  - other: 2198
 
 ## Package Architecture
 
@@ -283,11 +283,11 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2310.8 | hypergumbo_core/ir.py |
-| `node_text` | function | 1798.1 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1810.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1324.2 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1116.5 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 918.7 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 921.1 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 715.6 | hypergumbo_core/analyze/base.py |
@@ -295,7 +295,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `find_files` | function | 597.3 | hypergumbo_core/discovery.py |
 | `FileAnalysis` | class | 591.8 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 579.9 | hypergumbo_core/analyze/registry.py |
-| `find_child_by_type` | function | 531.0 | hypergumbo_core/analyze/base.py |
+| `find_child_by_type` | function | 537.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 496.1 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
@@ -1080,8 +1080,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: d1c5472b2a0d
-  commit_count: 10908
+  commit: b7028cfd430d
+  commit_count: 10969
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
