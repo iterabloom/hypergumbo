@@ -632,6 +632,26 @@ def test_the_raw_pair_check_refuses_a_site_count_that_drops_an_edge(
     assert not list((n / "compare_base").glob(".staging-*"))  # what the run staged is gone
 
 
+def test_a_failed_run_removes_the_trees_it_had_already_staged(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tree a passes and is staged, tree b then fails: nothing of the run stays."""
+    real = ma.resolved_units
+
+    def drops_d2(arm: Any, language: str, rename: Any = None) -> Any:
+        units, types, capped, no_line = real(arm, language, rename)
+        keep = {u: e for u, e in units.items() if u[2] != D2}
+        return keep, {u: types[u] for u in keep}, capped, no_line
+
+    b = make_arm(tmp_path / "base", {"a": (NODES, [edge(S, D1, 10)]), "b": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"a": (NODES, [edge(S, D1, 10), edge(S, D3, 30)]),
+                                    "b": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    monkeypatch.setattr(ma, "resolved_units", drops_d2)
+    assert ma.run_compare(b, n) == 1
+    root = n / "compare_base"
+    assert not list(root.glob(".staging-*")) and not (root / "a").exists()
+    assert not (n / ma.MEASURED).exists()
+
+
 def test_raw_pairs_read_the_edge_list_alone() -> None:
     data = {"nodes": [node(i) for i in NODES + [nid("K.k", lang="kotlin", path="K.kt")]],
             "edges": [edge(S, D1, 10), edge(S, D1, 11), edge(S, D2, 12, etype="instantiates"),
@@ -771,6 +791,17 @@ def test_the_packet_is_blind_and_a_plant_replaces_the_item_at_its_site(tmp_path:
     assert lost["target_name"] == "T2.m2" and key[lost["id"]]["arm"] == "base"
     assert (tmp_path / "pk" / "BRIEF.md").read_text() == ma.JUDGE_BRIEF
     assert not list((tmp_path / "pk").glob("key*"))
+
+
+def test_a_site_that_loses_one_target_and_repoints_another_is_one_item(tmp_path: Path) -> None:
+    """Two calls on one line: one re-pointed, one lost; the judge sees the site once."""
+    base = [edge(S, D1, 10), edge(S, D2, 10)]
+    d = ma.compare_arms(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": base}),
+                        ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": [edge(S, D3, 10)]}),
+                        "swift")
+    assert len(d.lost) == 1 and len(d.repointed) == 1  # control: two items at one site
+    items, key = _packet(tmp_path, base, [edge(S, D3, 10)], NODES, plants=0)
+    assert len(items) == 1 and [k["line"] for k in key.values()] == [10]
 
 
 @pytest.mark.parametrize("namesake,admissible", [
