@@ -1,0 +1,21 @@
+- op: create  # 43c0
+  at: '2026-12-06T00:28:43Z'  # 43c0
+  by: agent  # 43c0
+  actor: jgstern_agent  # 43c0
+  clock: 1  # 43c0
+  nonce: 43c0  # 43c0
+  data:  # 43c0
+    kind: work_item  # 43c0
+    title: "cpp analyzer: a macro invocation followed by a block is named as a function, seen on modsecurity src/actions/transformations/transformation.cc:91 `IF_MATCH(normalisePathWin) { .. }`"  # 43c0
+    status: todo_hard  # 43c0
+    priority: 3  # 43c0
+    parent:  # 43c0
+    tags:  # 43c0
+    - cpp  # 43c0
+    - jatob_followup  # 43c0
+    isbefore: []  # 43c0
+    duplicate_of: []  # 43c0
+    not_duplicate_of: []  # 43c0
+    pr_ref:  # 43c0
+    description: "REPRO: survey modsecurity: a `function` symbol `IF_MATCH` at transformation.cc:91, inside `Transformation::instantiate`; dead-code-maybe lists it as a root candidate.\nMECHANISM: not read; `IF_MATCH(x) { .. }` inside a function body parses as a function definition (a macro defined at :63 that expands to an `if`).\nEXTENT: one symbol judged; the file has one such line per transformation, so the tree has dozens. Other trees not checked.\nCLOSE WHEN: a statement of the shape `MACRO(args) { .. }` inside a function body emits no function symbol.\n\nSOURCE: the WI-jatob validation of 2026-12-05 (~/hg_wt_scratch/jatob_val/: 208 functions on 26 trees judged blind from source; judge/judgments_NN.jsonl holds the evidence per id, keyhold/key.json the tree and node of each id, causes.py the assignment of each live headline candidate to a cause, made by one reader from the judges' evidence, not blind and not double-read). Shares are of the 119 judged live headline candidates, weighted to the population of the 26 trees. Not queued."  # 43c0
+    fields: {}  # 43c0

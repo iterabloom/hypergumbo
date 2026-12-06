@@ -1,0 +1,21 @@
+- op: create  # 8d91
+  at: '2026-12-06T00:28:28Z'  # 8d91
+  by: agent  # 8d91
+  actor: jgstern_agent  # 8d91
+  clock: 1  # 8d91
+  nonce: 8d91  # 8d91
+  data:  # 8d91
+    kind: work_item  # 8d91
+    title: "call graph: a direct call written in the tree leaves its callee a dead-code root, seen in Elm, shell, Starlark, Tcl, Nix, Kotlin, Scala, Swift, C++ and Haskell (31 of 119 live candidates judged)"  # 8d91
+    status: todo_hard  # 8d91
+    priority: 3  # 8d91
+    parent:  # 8d91
+    tags:  # 8d91
+    - call_graph  # 8d91
+    - jatob_followup  # 8d91
+    isbefore: []  # 8d91
+    duplicate_of: []  # 8d91
+    not_duplicate_of: []  # 8d91
+    pr_ref:  # 8d91
+    description: "REPRO: each of these is a root of the dead-code list (no edge of the walk lands on it) although the tree calls it by name: shell functions called from the top level of the same script (`set_java_home`, `hash_string`, `die`, `native_path` in spring-petclinic `mvnw` and `gradlew`); Starlark functions called at module load (`_maybe_add` at builddefs.bzl:309, `_get_cc_proto_descriptor_library_aspect_provides`; see WI-tular); Elm `monthToString`, `customDecoder` (see INV-hufir); Tcl `textframe` (called in git-gui.sh's top-level layout script), `add_single_remote`; Nix `mkDevShell`; Kotlin `Int.and(Long)` (an infix extension, Http2Reader.kt:375), `filterList`, `RealConnection.certificateSupportHost`; Scala `H2Stream.receiveWindowUpdate`, a member inherited through a companion's platform trait; Swift `ReducerCase.renderedIfConfig`, `sync` on an `os_unfair_lock_t`, `DebugDescription.description`; C++ `queue::get().try_pop(res)` (a call on a call's result), `m_rule_stats_manager.on_event(rule)` (a call on a member), `JSON::getCurrentKey`; Haskell `decodedAs`, `eventLinesFromRawChunks`; Rust `DirEntryRaw::from_path` (the `#[cfg(windows)]` twin of a called function); vendored JavaScript.\nMECHANISM: per language, not diagnosed. Either the analyzer emits no call for the construct (top-level script code in shell, Tcl, Nix; an infix or extension call), or it emits an unresolved call that dead-code-maybe's second walk does not credit to this callee, or it binds another declaration (a build-conditional twin).\nEXTENT: 31 of 119, on 13 of 26 trees; weighted 19%. The largest cause by judged count.\nCLOSE WHEN: each language's cases are diagnosed, each mechanism has its own item or joins an existing one (WI-tular, INV-hufir, WI-hatis, WI-himud), and none of the 31 is a root of the list without one.\n\nSOURCE: the WI-jatob validation of 2026-12-05 (~/hg_wt_scratch/jatob_val/: 208 functions on 26 trees judged blind from source; judge/judgments_NN.jsonl holds the evidence per id, keyhold/key.json the tree and node of each id, causes.py the assignment of each live headline candidate to a cause, made by one reader from the judges' evidence, not blind and not double-read). Shares are of the 119 judged live headline candidates, weighted to the population of the 26 trees. Not queued."  # 8d91
+    fields: {}  # 8d91

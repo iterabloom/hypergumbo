@@ -1,0 +1,21 @@
+- op: create  # 0dde
+  at: '2026-12-06T00:28:21Z'  # 0dde
+  by: agent  # 0dde
+  actor: jgstern_agent  # 0dde
+  clock: 1  # 0dde
+  nonce: 0dde  # 0dde
+  data:  # 0dde
+    kind: work_item  # 0dde
+    title: "dead-code-maybe: a member the language or a framework runs with no call is a dead candidate outside C++ and Rust, seen on fastapi, nest sample, modsecurity, falco, swift-nio, jedis, sherpa-onnx flutter (15 of 119 live candidates judged)"  # 0dde
+    status: todo_hard  # 0dde
+    priority: 3  # 0dde
+    parent:  # 0dde
+    tags:  # 0dde
+    - dead_code  # 0dde
+    - jatob_followup  # 0dde
+    isbefore: []  # 0dde
+    duplicate_of: []  # 0dde
+    not_duplicate_of: []  # 0dde
+    pr_ref:  # 0dde
+    description: "REPRO: listed as candidates: fastapi `Dependant._is_security_scheme`, `_uses_scopes`, `_security_scheme` (`cached_property` members read as attributes at fastapi/dependencies/models.py:65, :79 and fastapi/openapi/utils.py:86); nest sample 22 `PrismaService.constructor`, `PostsService.constructor`, `PostsResolvers.constructor` (providers Nest's injector constructs) and `PrismaService.onModuleInit` (a lifecycle hook); modsecurity `AuditLogParts::AuditLogParts`, `RuleId::RuleId` (constructed with `new` in the generated seclang-parser.cc) and `Pcre2MatchContextPtr::~Pcre2MatchContextPtr` (the destructor of a local variable `Pcre2MatchContextPtr match_context;` at regex.cc:194); falco `falco_list::falco_list` (a defaulted copy constructor run by `push_back`); swift-nio `InternalClass.deinit` (WI-jijaz); jedis `StreamPendingEntry.writeObject` (Java serialization); sherpa-onnx flutter `toString` overrides run by string interpolation.\nMECHANISM: several, one family (a use that is not a call expression naming the member): (a) Python: an attribute read of a `property` / `cached_property` is not a use of the method; (b) NestJS: a provider's constructor and lifecycle hooks have no edge from the module that lists it; (c) C++: a construction in a file the run does not read (a generated parser), a default-constructed local (`T x;`), a copy made by a container; (d) Java and Dart: `writeObject`/`readObject` and `toString` carry no runs_with_type fact (only the C++ and Rust analyzers write it); (e) Swift: WI-jijaz.\nEXTENT: 15 of 119, on 7 of 26 trees; weighted 10%. PR #2576 covers C++ destructors, operators and conversions and Rust trait methods with a receiver; on the five added C++, Rust and Scala trees it and the export flags took 2,055 candidates off the list, and 17 of the 18 judged were live.\nCLOSE WHEN: each of (a) to (d) has its own item or a stated limit, and none of the 15 is listed without one.\n\nSOURCE: the WI-jatob validation of 2026-12-05 (~/hg_wt_scratch/jatob_val/: 208 functions on 26 trees judged blind from source; judge/judgments_NN.jsonl holds the evidence per id, keyhold/key.json the tree and node of each id, causes.py the assignment of each live headline candidate to a cause, made by one reader from the judges' evidence, not blind and not double-read). Shares are of the 119 judged live headline candidates, weighted to the population of the 26 trees. Not queued."  # 0dde
+    fields: {}  # 0dde

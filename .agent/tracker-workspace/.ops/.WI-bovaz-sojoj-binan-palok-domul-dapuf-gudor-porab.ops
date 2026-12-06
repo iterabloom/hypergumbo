@@ -1,0 +1,21 @@
+- op: create  # c5f6
+  at: '2026-12-06T00:28:14Z'  # c5f6
+  by: agent  # c5f6
+  actor: jgstern_agent  # c5f6
+  clock: 1  # c5f6
+  nonce: c5f6  # c5f6
+  data:  # c5f6
+    kind: work_item  # c5f6
+    title: "dead-code-maybe: an override or implementation called only through its base type, interface, trait or type class is a dead candidate, seen on falco, jedis, http4s, ripgrep, servant (20 of 119 live candidates judged)"  # c5f6
+    status: todo_hard  # c5f6
+    priority: 3  # c5f6
+    parent:  # c5f6
+    tags:  # c5f6
+    - dead_code  # c5f6
+    - jatob_followup  # c5f6
+    isbefore: []  # c5f6
+    duplicate_of: []  # c5f6
+    not_duplicate_of: []  # c5f6
+    pr_ref:  # c5f6
+    description: "REPRO: listed as candidates: falco `evttype_index_ruleset::run_wrappers` (overrides virtual `indexable_ruleset::run_wrappers`, called through the base at indexable_ruleset.h:278), `filter_details_resolver::visitor::visit` (expr_visitor override reached by `accept`, whose code is outside the tree), `request_context<..>::end`; jedis `Reducers.getOwnArgs` (anonymous-subclass override of abstract `Reducer.getOwnArgs`, called at Reducer.java:50), `Schema.TextField.addTypeArgs`; http4s `CustomMetricsOps.definingCustomLabels`, `PushPromise.toRaw` (anonymous or case-class implementations of an abstract member); ripgrep `impl Matcher for &M`::shortest_match, `impl Sink for &mut S`::begin (generic impls selected at a call on a type parameter); diesel blanket `impl QueryMetadata<T> for DB`::row_metadata; servant functions called inside a type-class instance method; swift-nio and TCA protocol requirements run by NIO's pipeline and Combine; Alamofire `KeyedContainer.encodeIfPresent`.\nMECHANISM: not diagnosed per case. dead-code-maybe has a demoter for methods reached by inheritance dispatch, and these were listed all the same, so one or more of the following fails: the override relation is not recorded (anonymous subclasses in Java and Scala; C++ template specializations; overloads), the base method is itself unreached because its caller is outside the tree (a visitor's `accept`, a framework's protocol), or the dispatch is static through a generic bound (Rust blanket and reference impls, Haskell instances).\nEXTENT: 20 of 119, on 10 of 26 trees; weighted 12%. Related: WI-mofaz (dead-code and test-coverage walk different edge sets for dispatches_to), WI-sivaj (rust_trait_dispatch dispatches to methods the trait does not declare).\nCLOSE WHEN: each of the listed cases is diagnosed to one of the three mechanisms (or a new one), each mechanism has its own item or a stated limit, and none of the 20 is listed without one.\n\nSOURCE: the WI-jatob validation of 2026-12-05 (~/hg_wt_scratch/jatob_val/: 208 functions on 26 trees judged blind from source; judge/judgments_NN.jsonl holds the evidence per id, keyhold/key.json the tree and node of each id, causes.py the assignment of each live headline candidate to a cause, made by one reader from the judges' evidence, not blind and not double-read). Shares are of the 119 judged live headline candidates, weighted to the population of the 26 trees. Not queued."  # c5f6
+    fields: {}  # c5f6
