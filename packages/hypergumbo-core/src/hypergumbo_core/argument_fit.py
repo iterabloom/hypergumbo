@@ -38,7 +38,9 @@ THE VERDICTS.
       builtin value / string / array type;
   (e) the null literal against a primitive (not when the parameter is
       written nullable); a lambda against a builtin, or against a repository
-      CLASS (not an interface);
+      CLASS (not an interface); in Swift, a closure against what
+      :func:`takes_closure` refuses, a repository type's name settling
+      nothing ("ARGUMENTS BOUND BY LABEL");
   (f) two of the language's library delegate families (C# ``Action<..>``,
       ``Func<..>``; the table's ``delegates``, a name no repository
       declaration means) of another family or another parameter count
