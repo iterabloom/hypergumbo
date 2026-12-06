@@ -110,7 +110,9 @@ import subprocess  # nosec B404
 from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+
+from .tool_path import outside_path, resolve_outside
 
 
 class SafetyZoneViolation(RuntimeError):
@@ -777,21 +779,202 @@ def install_artifact_unlink(path: Path) -> None:
 # reporting on it -- split the zone before adding it.
 
 
-def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
-    """Run a local ``git`` command against the analysed repository.
+#: ``-c key=value`` given to every git process, before the subcommand.
+#: Command-line configuration is read last, so it beats the repository's own
+#: ``.git/config`` and every file that config pulls in with ``include.path`` /
+#: ``includeIf`` (both attacker text in an analysed tree that ships ``.git``).
+_GIT_CONFIG_OVERRIDES = (
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "core.pager=cat",
+    "credential.helper=",
+    "log.showSignature=false",
+    "protocol.allow=never",
+    "safe.bareRepository=explicit",
+)
 
-    SAFETY ZONE: ``repo_inspection``. Used for cache-key fingerprinting
-    (``rev-parse HEAD``, ``rev-list --max-parents=0 HEAD``), repo identity
-    (``config --get remote.origin.url``), discovery's submodule and HEAD-tree
-    checks (``ls-tree HEAD``), its ignored-and-untracked rule (``check-ignore
-    --no-index --stdin``, file names on stdin) and an in-repo catalogue's committed / modified
-    state (``ls-files --error-unmatch``, ``status --porcelain``), and ``jank``'s
-    history (``log --first-parent --numstat``, ``for-each-ref`` for release
-    tags, ``show HEAD:.git-blame-ignore-revs``). Read-only and
-    local: no fetch, no push, no network. Callers resolve the binary via ``shutil.which`` rather
-    than letting the shell search ``PATH`` (Bandit S607).
+#: ``GIT_*`` variables never passed on to git (:func:`repo_inspect_git` says
+#: why, group by group). ``GIT_CONFIG_KEY_<n>`` / ``GIT_CONFIG_VALUE_<n>``
+#: go with ``GIT_CONFIG_COUNT`` (:data:`_GIT_ENV_DROPPED_PREFIXES`).
+_GIT_ENV_DROPPED = frozenset({
+    # Point git at another repository, work tree, index, object store or attribute source.
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE", "GIT_ATTR_SOURCE", "GIT_QUARANTINE_PATH",
+    # Inject configuration at command-line precedence.
+    "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    # Name a program for git to start.
+    "GIT_EXTERNAL_DIFF", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
+    "GIT_ASKPASS", "GIT_PROXY_COMMAND", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
+    "GIT_PAGER", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR",
+    # Loosen the transport rule set below.
+    "GIT_PROTOCOL_FROM_USER", "GIT_PROTOCOL",
+})
+_GIT_ENV_DROPPED_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+
+#: Set on every git process, over any value the environment had.
+_GIT_ENV_SET = (
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_ALLOW_PROTOCOL", ""),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_OPTIONAL_LOCKS", "0"),
+)
+
+#: Each git subcommand hypergumbo runs, and the options it is always given
+#: right after its name. A subcommand not listed is refused: one is added only
+#: after the sweep in :func:`repo_inspect_git`'s docstring is done for it.
+_GIT_SUBCOMMANDS: "Mapping[str, tuple[str, ...]]" = {
+    "check-ignore": (),
+    "config": (),
+    "for-each-ref": (),
+    "log": ("--no-ext-diff", "--no-textconv", "--no-show-signature"),
+    "ls-files": (),
+    "ls-tree": (),
+    "rev-list": (),
+    "rev-parse": (),
+    "status": (),
+    "show": ("--no-ext-diff", "--no-textconv", "--no-show-signature"),
+}
+
+
+def _git_launch(
+    argv: "list[str]", cwd: Any, env: "Mapping[str, str] | None",
+) -> "tuple[list[str], dict[str, str]]":
+    """The argv and environment :func:`repo_inspect_git` starts git with.
+
+    ``argv`` is ``["git", ("-C", dir)*, subcommand, args...]``. Its first word
+    names the program and no more: git is resolved here by
+    :func:`hypergumbo_core.tool_path.resolve_outside`, over the ``PATH``
+    entries that are absolute and outside the directory git is run in
+    (``cwd``, then each ``-C``), and refused when it resolves inside it.
+    ``env`` (the caller's, else the process's) is scrubbed the same way
+    either way.
+    """
+    if not argv or os.path.basename(str(argv[0])) != "git":
+        raise ValueError(f"repo_inspect_git runs git, not {argv[:1]!r}")
+    where = Path(os.getcwd() if cwd is None else cwd)
+    i = 1
+    while i + 1 < len(argv) and argv[i] == "-C":
+        where = where / argv[i + 1]
+        i += 2
+    sub = argv[i] if i < len(argv) else ""
+    if sub not in _GIT_SUBCOMMANDS:
+        raise ValueError(
+            f"repo_inspect_git does not run 'git {sub}': a subcommand is added only "
+            "after the configuration that can make it start a program is swept")
+    base = os.environ if env is None else env
+    git, refused = resolve_outside("git", where, base)
+    if git is None:
+        raise FileNotFoundError(refused or "'git' is not on PATH")
+    child = {
+        k: v for k, v in base.items()
+        if k not in _GIT_ENV_DROPPED and not k.startswith(_GIT_ENV_DROPPED_PREFIXES)
+    }
+    child.update(_GIT_ENV_SET)
+    child["PATH"] = outside_path(where, base)
+    options = [word for pair in _GIT_CONFIG_OVERRIDES for word in ("-c", pair)]
+    return ([git, *options, "--no-pager", *argv[1:i], sub, *_GIT_SUBCOMMANDS[sub],
+             *argv[i + 1:]], child)
+
+
+def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run a local, read-only ``git`` command against the analysed repository.
+
+    SAFETY ZONE: ``repo_inspection``. THE ONE PLACE hypergumbo starts git for
+    an analysed repository, and the place that makes it safe to: an analysed
+    tree may ship its own ``.git``, and its config is attacker text. So the
+    hardening lives here, not in the callers, and a caller cannot forget it.
+    A caller passes ``["git", ("-C", dir)*, subcommand, args...]`` and its
+    usual ``subprocess.run`` keywords; a caller's ``env=`` is scrubbed too.
+
+    THE SUBCOMMANDS, and who runs them (``_GIT_SUBCOMMANDS``; any other is
+    refused with ``ValueError``):
+
+    * ``rev-parse HEAD`` (``repo_fingerprint``), ``rev-list --max-parents=0
+      HEAD`` and ``config --get remote.origin.url`` (``sketch_embeddings``,
+      repository identity), on every default run;
+    * ``ls-tree HEAD`` and ``check-ignore --no-index -z --stdin`` (discovery's
+      submodule, committed-directory and ignored-and-untracked checks), on
+      every default run;
+    * ``ls-files -s --error-unmatch`` and ``ls-tree HEAD`` (an in-repo
+      catalogue's committed / modified state, ``in_repo_catalogues``), with
+      in-repo catalogues opted in;
+    * ``log --first-parent --raw --numstat``, ``for-each-ref --merged HEAD``
+      and ``show HEAD:.git-blame-ignore-revs`` (``jank``).
+
+    ``status`` is NOT one of them and cannot be: it compares the work tree
+    with the index, which runs the clean filter ``.gitattributes`` names
+    (``filter.<name>.clean``), and the attacker picks the name, so no option
+    overrides it.
+
+    WHAT CAN MAKE THESE START A PROGRAM, AND HOW EACH IS CLOSED (each pinned
+    by a trap repository in ``test_repo_inspect_git_traps.py``, whose
+    control arm shows the trap fires on plain git):
+
+    * lazy fetch from a promisor remote (``extensions.partialClone``,
+      ``remote.<name>.uploadpack``; every command that reads an object HEAD
+      lacks: ``rev-list``, ``ls-tree``, ``log``, ``for-each-ref``, ``show``):
+      ``GIT_NO_LAZY_FETCH=1`` stops the fetch; ``GIT_ALLOW_PROTOCOL`` set
+      empty refuses every transport, over ``protocol.<name>.allow`` (which
+      the repository can set, and which beats ``protocol.allow``);
+      ``-c protocol.allow=never`` as well. That also closes every key read
+      only by a transport: ``core.sshCommand``, ``core.gitProxy``,
+      ``core.askPass``, ``credential.helper`` (also emptied),
+      ``core.alternateRefsCommand``, ``remote.<name>.vcs`` helpers;
+    * ``core.fsmonitor`` (``ls-files`` reads the index and runs it, also when
+      an ``include.path`` file sets it): ``-c core.fsmonitor=false``;
+    * hooks (``post-index-change`` on an index write, ``reference-transaction``):
+      ``-c core.hooksPath=/dev/null``, and ``GIT_OPTIONAL_LOCKS=0`` so no
+      read writes the index;
+    * ``log.showSignature`` with ``gpg.program`` (``log`` on a signed commit):
+      ``-c log.showSignature=false`` and ``--no-show-signature``;
+    * ``diff.<name>.textconv`` and ``diff.external`` (a patch from ``log`` or
+      ``show``; ``--raw --numstat`` reaches neither on git 2.43, and a blob
+      ``show`` does not convert): ``--no-textconv --no-ext-diff`` on ``log``
+      and ``show``, since the driver name is free;
+    * pagers (``core.pager``, ``pager.<cmd>``; only on a terminal, and every
+      caller captures output): ``--no-pager`` and ``-c core.pager=cat``;
+    * a bare repository inside the analysed tree, found by discovery from a
+      subdirectory, with config of its own: ``-c safe.bareRepository=explicit``;
+    * the git binary itself: resolved here over the absolute ``PATH``
+      entries outside the directory git runs in (a relative entry such as
+      ``.`` or ``bin`` would find the repository's ``./git``), and the
+      child's ``PATH`` is the same.
+
+    THE ENVIRONMENT. Dropped: the variables that point git at another
+    repository, work tree, index or object store (``GIT_DIR``,
+    ``GIT_WORK_TREE``, ``GIT_INDEX_FILE``, ``GIT_OBJECT_DIRECTORY``,
+    ``GIT_COMMON_DIR``, ``GIT_ALTERNATE_OBJECT_DIRECTORIES``,
+    ``GIT_NAMESPACE``, ``GIT_SHALLOW_FILE``, ``GIT_ATTR_SOURCE``,
+    ``GIT_QUARANTINE_PATH``: an ambient hook environment must not aim the
+    query at another repository); the ones that inject configuration with
+    command-line precedence (``GIT_CONFIG``, ``GIT_CONFIG_PARAMETERS``,
+    ``GIT_CONFIG_COUNT`` / ``_KEY_<n>`` / ``_VALUE_<n>``); the ones that name a
+    program (``GIT_EXTERNAL_DIFF``, ``GIT_SSH``, ``GIT_SSH_COMMAND``,
+    ``GIT_SSH_VARIANT``, ``GIT_ASKPASS``, ``GIT_PROXY_COMMAND``,
+    ``GIT_EDITOR``, ``GIT_SEQUENCE_EDITOR``, ``GIT_PAGER``, ``GIT_EXEC_PATH``,
+    ``GIT_TEMPLATE_DIR``: none of these commands should start one, so a value
+    is unused or a hole); and ``GIT_PROTOCOL`` / ``GIT_PROTOCOL_FROM_USER``.
+    Set: ``GIT_NO_LAZY_FETCH=1``, ``GIT_ALLOW_PROTOCOL=`` (empty),
+    ``GIT_TERMINAL_PROMPT=0``, ``GIT_OPTIONAL_LOCKS=0``. Kept, as the user's
+    own: ``GIT_CONFIG_GLOBAL`` / ``GIT_CONFIG_SYSTEM`` / ``GIT_CONFIG_NOSYSTEM``
+    (their config files; the overrides above beat them too),
+    ``GIT_CEILING_DIRECTORIES``, ``GIT_DISCOVERY_ACROSS_FILESYSTEM``, the
+    ``GIT_TRACE*`` family, the pathspec switches, and everything not named
+    ``GIT_*``.
+
+    NOT CLOSED HERE. ``safe.directory`` is the user's (git refuses a tree
+    another user owns, and these commands then fail). ``core.worktree`` in
+    the shipped config can point the work tree elsewhere: it changes an
+    answer, it starts nothing. A ``PATH`` entry that is absolute and inside
+    the repository but outside the directory git runs in is not detected (a
+    discovery query in a subdirectory knows only that subdirectory). Every
+    other key in the shipped config reaches none of the listed commands on
+    the sweep's reading of git's documentation; a new git that wires a new
+    program-starting key into one of them would need a new row.
     """
     _safety_zone_barrier()
+    argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"))
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
 
 

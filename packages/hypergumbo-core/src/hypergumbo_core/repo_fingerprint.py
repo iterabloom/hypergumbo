@@ -98,7 +98,6 @@ per-file hot loops.
 from __future__ import annotations
 
 import hashlib
-import shutil
 from .ir import RepoFingerprint
 from .identity_schemes import REPO_FINGERPRINT_PREFIX
 from .safety_zones import repo_inspect_git
@@ -143,19 +142,15 @@ def _run_git(args: list[str], cwd: Path) -> tuple[int, str]:
     """Run a git subcommand in ``cwd``, returning (rc, stdout).
 
     Stderr is discarded — callers only need to know whether the command
-    succeeded and what it wrote to stdout. Network and shell features
-    are out of scope; this is plain local repo inspection.
-
-    Resolves the git binary via ``shutil.which`` rather than letting the
-    shell search ``PATH`` — same hardening pattern the adjacent
-    ``sketch_embeddings._run_git_command`` uses (Bandit S607).
+    succeeded and what it wrote to stdout. The git binary, its environment
+    and the options that keep the repository's own config from starting a
+    program are :func:`hypergumbo_core.safety_zones.repo_inspect_git`'s.
     """
-    git_path = shutil.which("git") or "git"
     # WI-fasuv: routed through the repo_inspection zone so the barrier stops
     # the taint walk here and this records as a declared crossing rather than
     # a raw `subprocess` one.
     proc = repo_inspect_git(
-        [git_path, *args],
+        ["git", *args],
         cwd=cwd,
         capture_output=True,
         text=True,
