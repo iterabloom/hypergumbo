@@ -26,19 +26,44 @@ project (``hypergumbo_core.tool_path.resolve_outside``: no relative
 ``PATH`` entry, no entry inside the project, and an answer that resolves
 inside it is refused with :class:`ScipPythonRefused`), runs it with the
 environment whose ``PATH`` has those entries removed (so the ``node``,
-``pip`` and ``python`` it starts are not found inside the project either), and with
+``pip`` and ``python`` it starts are not found inside the project either,
+save in the virtual environment the user activated, below), and with
 stdout/stderr captured and a timeout, and returns the index bytes. Failure
 modes map to three exceptions the analyzer turns into pass-silence codes:
 not installed (``dependency_unavailable``), non-zero exit or timeout
 (``pass_crashed``), and exit-0-with-no-index (``unreported``). ``which`` and
 ``runner`` are injectable so tests never touch ``PATH`` or shell out.
+
+THE VIRTUAL ENVIRONMENT THE USER ACTIVATED IS KEPT (:func:`index_environment`).
+scip-python reads the project's installed packages by running pip and
+python, and pyright types a call into a dependency only when that
+dependency is installed where that python looks. An in-project ``.venv`` is
+the ordinary Python layout, and dropping its ``bin`` with every other entry
+inside the project left the index run with the system python, which has none
+of the project's packages: on hypergumbo's own tree the share of method calls
+typed fell from 98.6% to 54.5%. So the child's ``PATH`` is the outside
+``PATH`` with, in front, the ``bin`` directory of the active virtual
+environment, when ``VIRTUAL_ENV`` is set in the caller's environment, names
+an existing directory, and that ``bin`` directory is itself on the caller's
+``PATH`` -- the marks of an environment the user's own shell activated. A
+``.venv`` the repository merely ships is not kept, and no other entry inside
+the repository comes back. Why this is the user's decision and not the
+repository's: the backend is ``starts_programs_in_project`` and only the user
+can turn it on, and activating a repository's virtual environment is already
+the decision to run its programs (every program the index run starts by
+name -- pip, python, and the ``node`` of scip-python's own ``#!/usr/bin/env
+node`` line -- may then come from that directory). The ``scip-python``
+program itself is still found outside the repository. A virtual environment
+outside the repository was never dropped. A conda environment
+(``CONDA_PREFIX``) inside the repository is not kept by this rule: only
+``VIRTUAL_ENV`` is read.
 """
 from __future__ import annotations
 
 import os
 import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 from hypergumbo_core.safety_zones import backend_index_scip_python
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
@@ -82,6 +107,24 @@ class ScipPythonNoOutput(ScipPythonError):
         self.stderr = stderr
 
 
+def index_environment(project: Path, environ: Mapping[str, str]) -> Dict[str, str]:
+    """The index run's environment: the ``PATH`` outside ``project``, with the
+    ``bin`` of the virtual environment the user activated in front when it was
+    left out (the module docstring says when, and why)."""
+    child = outside_environment(project, environ)
+    venv = environ.get("VIRTUAL_ENV", "")
+    if not (os.path.isabs(venv) and os.path.isdir(venv)):
+        return child
+    activated = os.path.realpath(os.path.join(venv, "bin"))
+    kept = child["PATH"].split(os.pathsep) if child["PATH"] else []
+    for entry in environ.get("PATH", "").split(os.pathsep):
+        if os.path.isabs(entry) and os.path.realpath(entry) == activated:
+            if entry not in kept:
+                child["PATH"] = os.pathsep.join([entry, *kept])
+            break
+    return child
+
+
 def run_scip_python_index(
     project: Path,
     *,
@@ -122,7 +165,7 @@ def run_scip_python_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=outside_environment(project, env),
+            env=index_environment(project, env),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

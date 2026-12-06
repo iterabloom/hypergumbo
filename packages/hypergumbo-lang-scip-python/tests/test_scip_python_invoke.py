@@ -2,6 +2,7 @@
 """``run_scip_python_index`` through its injection points — no real binary."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -198,3 +199,77 @@ class TestTheIndexRunNeverStartsTheRepositorysProgram:
         with pytest.raises(_REFUSED, match="inside the analysed repository"):
             _RUN(t["repo"], t["repo"].parent / "scratch")
         assert not t["marker"].exists()
+
+
+class TestTheActivatedVirtualEnvironmentIsKept:
+    """A user-enabled index run keeps the ``bin`` of the virtual environment the
+    user's shell activated, even inside the repository, and nothing else
+    inside it."""
+
+    def _venv(self, t: Dict[str, Path]) -> Path:
+        venv_bin = t["repo"] / ".venv" / "bin"
+        _script(venv_bin / "python3", "exit 0\n")
+        return venv_bin
+
+    def test_an_activated_in_project_venv_leads_the_child_path(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        t = _index_trap
+        venv_bin = self._venv(t)
+        monkeypatch.chdir(t["repo"])
+        monkeypatch.setenv("VIRTUAL_ENV", str(venv_bin.parent))
+        monkeypatch.setenv("PATH", os.pathsep.join(
+            [str(venv_bin), str(t["repo"] / "bin"), "bin", str(t["outside"]), "/usr/bin", "/bin"]))
+        assert _RUN(t["repo"], t["repo"].parent / "scratch") == b"x"
+        entries = _child_path_entries(t)
+        assert entries[0] == str(venv_bin)
+        inside = [e for e in entries if not os.path.isabs(e)
+                  or Path(e).resolve().is_relative_to(t["repo"].resolve())]
+        assert inside == [str(venv_bin)]  # the repo's bin and the relative entry stay out
+        # reach: the python the index run starts by name is the environment's
+        assert shutil.which("python3", path=os.pathsep.join(entries)) == str(venv_bin / "python3")
+        assert not t["marker"].exists()
+
+    def test_an_activated_venv_whose_bin_is_not_on_path_is_not_kept(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        t = _index_trap
+        venv_bin = self._venv(t)
+        monkeypatch.setenv("VIRTUAL_ENV", str(venv_bin.parent))
+        monkeypatch.setenv("PATH", os.pathsep.join([str(t["outside"]), "/usr/bin", "/bin"]))
+        _RUN(t["repo"], t["repo"].parent / "scratch")
+        assert str(venv_bin) not in _child_path_entries(t)
+
+    def test_without_virtual_env_the_venv_bin_is_dropped(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        t = _index_trap
+        venv_bin = self._venv(t)
+        monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+        monkeypatch.setenv("PATH", os.pathsep.join([str(venv_bin), str(t["outside"]), "/usr/bin"]))
+        _RUN(t["repo"], t["repo"].parent / "scratch")
+        assert str(venv_bin) not in _child_path_entries(t)
+
+    @pytest.mark.parametrize("value", ["", "relative/.venv", "/nonexistent/venv"])
+    def test_a_virtual_env_that_is_not_an_existing_directory_keeps_nothing(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch, value: str,
+    ) -> None:
+        t = _index_trap
+        venv_bin = self._venv(t)
+        monkeypatch.setenv("VIRTUAL_ENV", value)
+        monkeypatch.setenv("PATH", os.pathsep.join([str(venv_bin), str(t["outside"]), "/usr/bin"]))
+        _RUN(t["repo"], t["repo"].parent / "scratch")
+        assert str(venv_bin) not in _child_path_entries(t)
+
+    def test_a_venv_outside_the_repository_changes_nothing(
+        self, _index_trap: Dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.tool_path import outside_environment
+        from hypergumbo_lang_scip_python.invoke import index_environment
+
+        t = _index_trap
+        venv_bin = t["repo"].parent / "env" / "bin"
+        _script(venv_bin / "python3", "exit 0\n")
+        env = {"VIRTUAL_ENV": str(venv_bin.parent),
+               "PATH": os.pathsep.join([str(t["outside"]), str(venv_bin), "/usr/bin"])}
+        assert index_environment(t["repo"], env) == outside_environment(t["repo"], env)

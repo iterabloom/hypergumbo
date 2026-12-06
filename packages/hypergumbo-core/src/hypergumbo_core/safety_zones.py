@@ -1114,7 +1114,12 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     scip-python itself is the caller's resolution outside the repository
     (``tool_path``), and the child's ``PATH`` holds no relative entry and no
     entry inside the repository, so pip and python are not found there
-    through ``PATH``. NOT CLOSED: they run with the project as working
+    through ``PATH`` -- except the ``bin`` of a virtual environment the user
+    activated (``VIRTUAL_ENV`` set, its ``bin`` on the caller's ``PATH``),
+    which is kept in front even inside the repository: without the project's
+    installed packages the index types about half the calls, and activating
+    that environment is already the user's decision to run its programs
+    (``hypergumbo_lang_scip_python.invoke.index_environment``). NOT CLOSED: they run with the project as working
     directory, so a version manager's shim for python or pip (asdf, mise
     and the like) picks its program from the project's own version file.
     It writes its index into a ``tmp_artifact`` scratch directory.
