@@ -19,9 +19,10 @@ closure shape), and Swift has a table (``argument_fit.TABLES``) that says:
   ``fileprivate`` one only its own file;
 * what is left several is a tie: unresolved, candidates kept (ruling 4).
 
-* a ``@_disfavoredOverload`` candidate (``meta["decorators"]``) loses to any
-  other the labels and count admit, before the count's preference
-  (``overload_arity.without_disfavoured``); left alone, it is chosen.
+* a ``@_disfavoredOverload`` candidate (``meta["decorators"]``) loses to
+  another the facts show takes the call (every argument ``EXACT`` or
+  ``FITS``), before the count's preference
+  (``overload_arity.without_disfavoured``); else it stays among the others.
 
 Each test has a control: the same call the facts decide, or the rule not
 applying.
@@ -35,7 +36,7 @@ import pytest
 
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.argument_fit import (
-    EXACT, MISMATCH, UNKNOWN, Binding, NOT_DECLARED, TypeWorld, bindings, binds,
+    EXACT, FITS, MISMATCH, UNKNOWN, Binding, NOT_DECLARED, TypeWorld, bindings, binds,
     cannot_bind, takes_closure, verdicts,
 )
 from hypergumbo_core.import_scope import ImportScope
@@ -479,6 +480,19 @@ class TestADisfavouredOverload:
         stub = _stub("ch.executeThenClose", [LAMBDA], hint="AsyncChannel")
         assert _calls(_link([stub], self._world(self.OTHER, self.MARKED))) == [self.MARKED.id]
 
+    def test_not_to_one_nothing_shows_takes_the_call(self) -> None:
+        """``f.put("hello")`` beside ``put(_: Int)`` and a disfavoured
+        ``put(_: String)``: Swift states no literal's type, so nothing shows
+        ``put(Int)`` can take the argument: a tie, both kept."""
+        as_int = _method("Fmt.put", BOOT, 2, [None], [_p("x", "Int")])
+        as_string = _method("Fmt.put", BOOT, 4, [None], [_p("x", "String")],
+                            attributes=["_disfavoredOverload"])
+        stub = _stub("f.put", [{}], hint="Fmt")
+        result = _link([stub], {"fmt": _type("Fmt", BOOT), "run": CALLER,
+                                "i": as_int, "s": as_string})
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [as_int.id, as_string.id])]
+
     def test_the_fact_read(self) -> None:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
         assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))
@@ -500,8 +514,10 @@ class TestADisfavouredOverload:
     @pytest.mark.parametrize(("members", "verdicts", "count", "kept"), [
         # both fit: the attribute decides
         (["PLAIN", "MARKED"], {"PLAIN": EXACT, "MARKED": EXACT}, 1, ["PLAIN"]),
-        # both unknown alike: the attribute decides
-        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": UNKNOWN}, 1, ["PLAIN"]),
+        # the plain one only fits: shown to take the call
+        (["PLAIN", "MARKED"], {"PLAIN": FITS, "MARKED": UNKNOWN}, 1, ["PLAIN"]),
+        # both unknown alike: nothing shows the plain one takes it
+        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": UNKNOWN}, 1, ["PLAIN", "MARKED"]),
         # the plain one cannot take the argument: not viable
         (["PLAIN", "MARKED"], {"PLAIN": MISMATCH, "MARKED": EXACT}, 1, ["PLAIN", "MARKED"]),
         # its fit is unknown where the marked one's is known: not decided here
