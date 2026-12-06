@@ -359,6 +359,26 @@ class TestReaches:
                        caller_path="x.go") is True
 
 
+class TestAnyTakesEveryValue:
+    """Swift's ``Any`` (``Any?``, ``Swift.Any``) takes every value, a closure
+    included: ``FITS`` for an argument the call types nowhere. A composition
+    (``Any & Sendable``) is not ``Any``; other languages keep their own
+    reading (a Java ``Object`` is judged by the stated type alone)."""
+
+    @pytest.mark.parametrize("written", ["Any", "Any?", "Swift.Any", " Any! "])
+    def test_any(self, written: str) -> None:
+        for argument, label in (({}, None), ({"label": "x"}, "x"), ({"shape": "lambda"}, None)):
+            assert verdicts([argument], [_p("x", written)], language="swift", world=_WORLD,
+                            labels=[label]) == [FITS]
+
+    @pytest.mark.parametrize(("written", "language"), [
+        ("Any & Sendable", "swift"), ("any P", "swift"), ("Object", "java"), ("Any", "kotlin"),
+    ])
+    def test_not_any(self, written: str, language: str) -> None:
+        assert verdicts([{}], [_p("x", written)], language=language, world=_WORLD,
+                        labels=[None]) == [UNKNOWN]
+
+
 class TestTheBinding:
     @pytest.mark.parametrize(("written", "expected"), [
         ("@escaping () -> Void", True), ("((A) -> B)?", True), ("(Int) throws -> Void", True),
@@ -681,6 +701,18 @@ class TestADisfavouredOverload:
         result = _link([stub], {**world, "s": other})
         assert _calls(result) == []
         assert result.refused == [(stub.id, [plain.id, other.id])]
+
+    def test_to_one_taking_any(self) -> None:
+        """NIO's ``context.fireUserInboundEventTriggered(event)`` beside
+        ``(_ event: Any)`` and a disfavoured ``(_ event: Any & Sendable)``:
+        every Swift value converts to ``Any``, so the plain one is shown to
+        take the call."""
+        plain = _method("Ctx.fire", BOOT, 2, [None], [_p("event", "Any")])
+        marked = _method("Ctx.fire", BOOT, 4, [None], [_p("event", "Any & Sendable")],
+                         attributes=["_disfavoredOverload"])
+        stub = _stub("context.fire", [{}], hint="Ctx")
+        world = {"ctx": _type("Ctx", BOOT), "run": CALLER, "p": plain, "m": marked}
+        assert _calls(_link([stub], world)) == [plain.id]
 
     def test_the_fact_read(self) -> None:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
