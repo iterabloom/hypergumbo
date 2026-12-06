@@ -1,0 +1,167 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# typed-self-map: the scheduled suite's self-map gates, run locally before a pull request.
+#
+# Usage: scripts/typed-self-map [--log-dir <dir>]
+#
+# WHAT IT IS THE TWIN OF. The scheduled full suite (.woodpecker/full-suite.yml, step
+# `self-tree-validation`) builds a behaviour map of this repository with the scip-python
+# backend and runs two gates on it: check-self-tree-validation and
+# check-test-only-reachability --require-pass scip_python (a production function or method
+# reachable only from tests; methods are judged only on a typed map). Pull-request CI runs
+# neither: it has no map. A red there is found up to twelve hours after the merge and stops
+# every merge until a fix names it (scripts/scheduled-gate). This script builds the same map
+# with the same environment and runs the same two gates, so a pull request can know before it
+# is sent. tests/test_typed_self_map.py holds the script to the scheduled step's commands.
+#
+# WHO RUNS IT. scripts/prepr, when PREPR_FINAL=1, right after its quick tests and before its
+# self-selected run: about 17 minutes against the one to two hours that follow it, and the
+# steps prepr runs after it change no source. It can be run by hand at any time.
+#
+# THE VERDICT is the last line it prints (also <log-dir>/verdict.txt), and the exit code:
+#   0  PASS      the map was built and both gates passed; the map is removed
+#   1  FAIL      a gate went red, the build failed, or the build was KILLED; the map is kept
+#   2  NOT RUN   it refused to start; the line says why
+# A build killed for memory is reported, never started again by this script: say so to
+# whoever owns the machine and wait (AGENTS.md, "a background run killed for low memory").
+#
+# WHAT IT DOES BEFORE BUILDING, each because a run went wrong without it:
+#   - It pins PYTHONPATH to this checkout's packages/*/src and refuses unless every
+#     hypergumbo* package found there is imported from there. The editable install points at
+#     the main checkout: in a linked worktree the map would otherwise be made by another
+#     tree's analyzer, and the gates would pass or fail on code that is not under review.
+#   - It takes this checkout's smart-test lock and writes its pid file, and stops a graph
+#     rebuild that is running. A test run or a rebuild (4 GB) starting beside the map (about
+#     10 GB) is how the build gets killed; holding the lock, neither starts.
+#   - It waits, for a bounded time, until 13 GB of memory is available, then refuses.
+#   - It clears every HYPERGUMBO_* variable of the calling shell (another backend switched
+#     on there would make a map the scheduled suite does not make) and gives the build a
+#     results cache of its own.
+# The reachability gate's exit 2 (no map, no baseline) is a warning in the scheduled step,
+# where it means the infrastructure failed; here it means this script built nothing it can
+# judge, so it is a FAIL.
+#
+# Environment:
+#   TYPED_SELF_MAP_WAIT     seconds to wait for memory before refusing (default 900)
+#   TYPED_SELF_MAP_MEMINFO  the file MemAvailable is read from (default /proc/meminfo); a
+#                           seam for the tests, never set it to run with less memory
+#   XDG_CACHE_HOME          the map goes under it (default ~/.cache), in a directory named
+#                           by checkout and process, so two checkouts never share one
+set -u
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  sed -n '3,/^set -u$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+LOGDIR=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --log-dir) [ $# -ge 2 ] || { echo "usage: scripts/typed-self-map [--log-dir <dir>]" >&2; exit 2; }
+               mkdir -p "$2" && LOGDIR="$(cd "$2" && pwd)" || exit 2; shift 2 ;;
+    *) echo "usage: scripts/typed-self-map [--log-dir <dir>]  (--help for more)" >&2; exit 2 ;;
+  esac
+done
+cd "$ROOT" || exit 2
+# A fresh shell lacks the venv; a linked worktree has none and uses the caller's interpreter.
+[ -f .venv/bin/activate ] && source .venv/bin/activate
+PY=python; command -v python >/dev/null 2>&1 || PY=python3
+
+WORK="${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-typed-self-map/$(printf '%s' "$ROOT" | sha256sum | cut -c1-12)-$$"
+mkdir -p "$WORK" || exit 2
+[ -n "$LOGDIR" ] || LOGDIR=$WORK
+MAP=$WORK/self-map.json
+START=$(date +%s)
+
+verdict() { echo "typed self-map: $*" | tee "$LOGDIR/verdict.txt"; }
+not_run() { verdict "NOT RUN: $*"; rmdir "$WORK" 2>/dev/null; exit 2; }
+
+# 1. The analyzer that builds the map is this checkout's.
+PYTHONPATH="$(ls -d "$ROOT"/packages/*/src 2>/dev/null | paste -sd:)"
+export PYTHONPATH
+OUTSIDE=$("$PY" - "$ROOT" <<'EOF' 2>&1
+import importlib, os, sys
+root = os.path.realpath(sys.argv[1])
+bad = []
+for src in sorted(os.listdir(os.path.join(root, "packages"))):
+    base = os.path.join(root, "packages", src, "src")
+    if not os.path.isdir(base):
+        continue
+    for name in sorted(os.listdir(base)):
+        if not name.startswith("hypergumbo") or not os.path.isdir(os.path.join(base, name)):
+            continue
+        try:
+            found = os.path.realpath(importlib.import_module(name).__file__ or "")
+        except Exception as exc:  # an import that fails cannot build the map either
+            bad.append(f"{name} does not import ({type(exc).__name__}: {exc})")
+            continue
+        if not found.startswith(root + os.sep):
+            bad.append(f"{name} is imported from {found}")
+print("; ".join(bad))
+EOF
+)
+[ -z "$OUTSIDE" ] || not_run "the analyzer is not this checkout's ($ROOT): $OUTSIDE"
+
+# 2. No test run and no graph rebuild beside the map: the smart-test lock, as smart-test takes it.
+LOCKFILE=.ci/.smart-test.lock
+mkdir -p .ci
+exec 9>"$LOCKFILE"
+if ! flock -n 9; then
+  holders=$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$ROOT/$LOCKFILE" 2>/dev/null \
+    | cut -d/ -f3 | grep -vx "$$" | sort -un | tr '\n' ' ')
+  not_run "a test run holds this checkout (${holders:-no process found in /proc} hold(s) $LOCKFILE); run it when that has ended"
+fi
+echo $$ > "$LOCKFILE.pid"
+trap 'rm -f "$ROOT/$LOCKFILE.pid"' EXIT
+GRAPH_REBUILD_DIR="${HG_GRAPH_REBUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-graph-rebuild}"
+rebuild=$(cat "$GRAPH_REBUILD_DIR/rebuild.pid" 2>/dev/null || true)
+if [[ "$rebuild" =~ ^[0-9]+$ ]] && grep -q -a 'graph-rebuild' "/proc/$rebuild/cmdline" 2>/dev/null; then
+  kill -TERM -- "-$rebuild" 2>/dev/null || kill -TERM "$rebuild" 2>/dev/null || true
+  echo "[typed-self-map] stopped a graph rebuild (pid $rebuild): the map needs the memory" >&2
+fi
+
+# 3. Memory: a bounded wait, then a refusal. The figure is a reading at the start; the lock
+# above is what keeps this checkout's own runs from starting later.
+NEED_MB=13000
+WAIT=${TYPED_SELF_MAP_WAIT:-900}
+MEMINFO=${TYPED_SELF_MAP_MEMINFO:-/proc/meminfo}
+waited=0
+while :; do
+  avail=$(awk '/^MemAvailable:/ { printf "%d", $2/1024 }' "$MEMINFO" 2>/dev/null)
+  [ "${avail:-0}" -ge $NEED_MB ] && break
+  [ "$waited" -ge "$WAIT" ] && not_run "${avail:-0} MB of memory available after ${waited} s, $NEED_MB needed; free the machine and run it again"
+  sleep 30; waited=$((waited + 30))
+done
+
+# 4. The scheduled step's environment and command (.woodpecker/full-suite.yml).
+for name in $(compgen -v HYPERGUMBO_); do unset "$name"; done
+REAL_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
+WITH_PARENT=()
+command -v setpriv >/dev/null 2>&1 && WITH_PARENT=(setpriv --pdeathsig TERM)
+HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=9000 \
+  XDG_CACHE_HOME="$WORK/cache" HF_HOME="${HF_HOME:-$REAL_CACHE/huggingface}" \
+  ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$PY" -m hypergumbo_core run . --out "$MAP" > "$LOGDIR/run.log" 2>&1
+rc=$?
+took=$(( $(date +%s) - START ))
+if [ $rc -gt 128 ]; then
+  verdict "KILLED: the map build ended on signal $((rc - 128)) after $took s (9 is the kernel's kill for memory). Report it and do NOT start it again unasked (AGENTS.md); log $LOGDIR/run.log"
+  exit 1
+fi
+if [ $rc != 0 ] || [ ! -s "$MAP" ]; then
+  verdict "FAIL: the map build exited $rc after $took s; see $LOGDIR/run.log"
+  exit 1
+fi
+
+# 5. The two gates.
+"$PY" scripts/check-self-tree-validation "$MAP" .ci/self-tree-validation-baselines.json > "$LOGDIR/stv.log" 2>&1; stv=$?
+"$PY" scripts/check-test-only-reachability --map "$MAP" --require-pass scip_python > "$LOGDIR/reach.log" 2>&1; tor=$?
+detail="self-tree-validation rc=$stv, test-only-reachability rc=$tor ($(tail -1 "$LOGDIR/reach.log" | cut -c1-140)); map built in $took s"
+if [ $stv != 0 ] || [ $tor != 0 ]; then
+  [ $tor = 2 ] && detail="$detail; rc=2 is no map or no baseline: nothing was judged"
+  verdict "FAIL: $detail; the map is kept at $MAP; logs in $LOGDIR"
+  exit 1
+fi
+rm -rf "$WORK/cache" "$MAP"
+[ "$LOGDIR" = "$WORK" ] || rmdir "$WORK" 2>/dev/null
+verdict "PASS: $detail"
