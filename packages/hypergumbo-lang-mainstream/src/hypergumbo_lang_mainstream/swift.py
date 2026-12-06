@@ -4502,12 +4502,15 @@ def _extract_edges_from_file(
                         # that name (the catalogue keys swift rows by bare
                         # type, ``FileManager``), else ``external``. A PROJECT
                         # type rides in the facts only.
+                        # A nested type (``A.B``) is declared under its own
+                        # name, ``B``.
                         _bare_type = without_type_arguments(receiver_type or _qualifier or "")
+                        _declared_as = _bare_type.rsplit(".", 1)[-1]
                         _external_type = (
                             _bare_type
                             if _bare_type
-                            and _bare_type not in local_symbols
-                            and _bare_type not in global_symbols
+                            and _declared_as not in local_symbols
+                            and _declared_as not in global_symbols
                             else None
                         )
                         _stub = make_unresolved_edge(
