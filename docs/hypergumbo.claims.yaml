@@ -151,18 +151,29 @@ claims:
         - git, for cache-key fingerprinting and repo identity
           (rev-parse HEAD, rev-list --max-parents=0 HEAD,
           config --get remote.origin.url). No fetch, no push, no network.
+          Every git launch goes through repo_inspect_git, which accepts
+          only the subcommands swept for configuration that starts a
+          program (git status is refused: its clean filter cannot be
+          turned off), overrides that configuration with -c options,
+          refuses every transport (GIT_NO_LAZY_FETCH,
+          GIT_ALLOW_PROTOCOL empty) and drops the GIT_* variables that
+          redirect git or name a program.
         - gitleaks, for the best-effort secret scan. Reads content on
           stdin, reports findings on stdout, and runs in an empty scratch
           directory, so it reads no .gitleaks.toml or .gitleaksignore from
           the analysed repository. Runs only when the optional binary is
-          installed.
+          installed, found outside the analysed repository.
         - rust-analyzer --version, scip-python --version,
           scip-typescript --version and scip-java --version, capability
           probes that read nothing (scip-java's launcher, run for the
           first time, fetches its own jars into Coursier's cache; its
           install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
           executes a project's build.rs and proc macros when it indexes,
-          and a default run never asks it to.
+          and a default run never asks it to. Each binary is found on the
+          PATH entries that are absolute and outside the analysed
+          repository, and asked from a fresh scratch directory, so a
+          toolchain file of the repository (rust-toolchain.toml read by
+          the rustup proxy) cannot pick the program.
 
       When an analyser backend is ENABLED, analysis subcommands also launch
       its indexer through the declared analyser_backend zone (INV-tusos):

@@ -583,9 +583,11 @@ modules:
       zone: repo_inspection
       target: git (rev-parse HEAD, rev-list --max-parents=0 HEAD, config --get remote.origin.url;
         ls-tree HEAD for discovery's submodule and HEAD-tree checks; check-ignore --no-index --stdin
-        for discovery's ignored-and-untracked rule; ls-files --error-unmatch and
-        status --porcelain for an in-repo catalogue's committed / modified state; log --first-parent
-        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's history)
+        for discovery's ignored-and-untracked rule; ls-files -s --error-unmatch and ls-tree HEAD
+        for an in-repo catalogue's committed / modified state; log --first-parent
+        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's history;
+        every launch with repo_inspect_git's -c overrides, transports refused, and no other
+        subcommand accepted)
       commands:
       - <analysis>
       - catalog (it profiles the current directory; ls-tree when that holds a submodule)

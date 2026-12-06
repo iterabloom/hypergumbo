@@ -220,6 +220,26 @@ def _norm_arg(zones: Zones, arg: str) -> str:
     return arg
 
 
+def _git_command(args: list[str]) -> list[str]:
+    """git's arguments without the ``-c key=value`` pairs and ``--no-pager``
+    that ``repo_inspect_git`` puts before every subcommand: the same on every
+    launch, they would fill the eight arguments shown and hide which command
+    ran. ``-C <dir>`` and everything from the subcommand on are kept."""
+    kept: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] == "-c" and i + 1 < len(args):
+            i += 2
+        elif args[i] == "--no-pager":
+            i += 1
+        elif args[i] == "-C" and i + 1 < len(args):
+            kept += args[i:i + 2]
+            i += 2
+        else:
+            return kept + args[i:]
+    return kept
+
+
 def reduce_line(zones: Zones, line: str) -> str | None:
     """One strace line -> one manifest line, or ``None`` when it is not an
     event this gate records (a read, a resumed half, a signal, an exit)."""
@@ -259,9 +279,11 @@ def reduce_line(zones: Zones, line: str) -> str | None:
     if name in ("execve", "execveat"):
         if not paths:
             return None
-        argv = paths[1:10] if len(paths) > 1 else []  # argv[0] + eight arguments
         exe = os.path.basename(paths[0]) or paths[0]
-        shown = " ".join([exe, *(_norm_arg(zones, a) for a in argv[1:])])
+        args = paths[2:]
+        if exe == "git":
+            args = _git_command(args)
+        shown = " ".join([exe, *(_norm_arg(zones, a) for a in args[:8])])  # eight arguments
         return f"exec\t{shown}"
     if name == "connect":
         fam = re.search(r"sa_family=(\w+)", args)

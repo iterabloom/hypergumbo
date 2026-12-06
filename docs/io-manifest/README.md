@@ -36,7 +36,10 @@ write	<out>/...
 | anything else | The literal path. |
 
 `exec` lines show the program's basename and up to eight arguments with paths
-tokenised and long hex strings replaced by `<sha>`. `connect` lines show the
+tokenised and long hex strings replaced by `<sha>`. For `git`, the `-c
+key=value` pairs and `--no-pager` that hypergumbo puts before every git
+subcommand (its hardening, the same on every launch) are left out, so the
+line shows the command that ran. `connect` lines show the
 address family and, for IP, `<ip>:<port>`. **Any `AF_INET` or `AF_INET6`
 connect fails the gate**, whatever this file says.
 

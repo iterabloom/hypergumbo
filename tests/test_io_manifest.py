@@ -151,6 +151,24 @@ def test_exec_shows_program_and_normalised_arguments():
     assert _r(f'1 execve("/usr/bin/git", ["git", "{ten}"], 0x1 /* 1 var */) = 0') == "exec\tgit cat-file -p <sha> a b c d e"
 
 
+def test_git_shows_the_command_not_the_hardening_options():
+    """repo_inspect_git starts every git with ``-c key=value`` pairs and
+    ``--no-pager`` before the subcommand; the line shows the command."""
+    hardened = '", "'.join(["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                            "-c", "core.pager=cat", "-c", "credential.helper=", "-c",
+                            "log.showSignature=false", "-c", "protocol.allow=never", "-c",
+                            "safe.bareRepository=explicit", "--no-pager", "-C", "/corpus/alpha",
+                            "rev-parse", "HEAD"])
+    line = f'1 execve("/usr/bin/git", ["{hardened}"], 0x1 /* 1 var */) = 0'
+    assert _r(line) == "exec\tgit -C <repo> rev-parse HEAD"
+    dangling = '1 execve("/usr/bin/git", ["git", "--no-pager", "-c"], 0x1 /* 1 var */) = 0'
+    assert _r(dangling) == "exec\tgit -c"
+    only_options = '1 execve("/usr/bin/git", ["git", "--no-pager"], 0x1 /* 1 var */) = 0'
+    assert _r(only_options) == "exec\tgit"
+    # Another program's -c is its own.
+    assert _r('1 execve("/bin/sh", ["sh", "-c", "true"], 0x1 /* 1 var */) = 0') == "exec\tsh -c true"
+
+
 def test_connect_families():
     assert _r('1 connect(3, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("140.82.112.3")}, 16) = 0') == "connect\tAF_INET <ip>:443"
     assert _r('1 connect(3, {sa_family=AF_INET6, sin6_port=htons(80), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "::1", &sin6_addr), sin6_scope_id=0}, 28) = 0') == "connect\tAF_INET6 <ip>:80"
