@@ -79,16 +79,18 @@ def write_map(path: Path, nodes: list[str], edges: list[dict[str, Any]], gz: boo
 
 
 def make_arm(d: Path, maps: dict[str, tuple[list[str], list[dict[str, Any]]]], *,
-             commit: str = SHA_C, flags: list[str] | None = None, tree_commit: str | None = None,
+             commit: str = SHA_C, flags: list[str] | None = None, tree_commit: str | None = "a" * 40,
              tree_path: str = "/repo", dirty: bool = False, lang: str = "swift",
-             trees_sha: str = "t" * 64, gz: bool = True) -> Path:
+             trees_sha: str = "t" * 64, gz: bool = True, foreign: list[str] | None = None,
+             backend: str | None = None) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     trees = {}
     for tree, (nodes, edges) in maps.items():
         write_map(d / (f"{tree}.json.gz" if gz else f"{tree}.json"), nodes, edges, gz=gz)
         trees[tree] = {"language": lang, "path": tree_path, "tree_commit": tree_commit,
                        "commit": commit, "dirty": dirty, "flags": flags or list(ma.SURVEY_FLAGS),
-                       "backend": ma.BACKEND, "analyzer_identity": "i" * 16,
+                       "backend": backend or ma.BACKEND, "analyzer_identity": "i" * 16,
+                       "foreign_modules": foreign or [],
                        "trees_sha256": trees_sha, "map": f"{tree}.json.gz"}
     (d / ma.MANIFEST).write_text(json.dumps({
         "flags": flags or list(ma.SURVEY_FLAGS), "backend": ma.BACKEND, "trees": trees,
@@ -495,7 +497,8 @@ def test_samples_are_seeded_and_bounded(tmp_path: Path) -> None:
 # ------------------------------------------------------- refusals, checks ---
 
 @pytest.mark.parametrize("field,value", [("flags", ["--backend", "scip"]),
-                                         ("tree_commit", "e" * 40), ("tree_path", "/elsewhere")])
+                                         ("tree_commit", "e" * 40), ("tree_path", "/elsewhere"),
+                                         ("foreign", ["hypergumbo_native: /x"])])
 def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any) -> None:
     es = [edge(S, D1, 10)]
     b = make_arm(tmp_path / "base", {"t": (NODES, es)})
@@ -505,6 +508,21 @@ def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any
     assert not (n / ma.MEASURED).exists()
     make_arm(tmp_path / "same", {"t": (NODES, es)})  # control: equal manifests compare
     assert ma.run_compare(b, tmp_path / "same") == 0
+
+
+def test_foreign_modules_are_printed_and_a_digestless_manifest_refused(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    es = [edge(S, D1, 10)]
+    native = ["hypergumbo_native: /venv/site-packages/hypergumbo_native/__init__.py"]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)}, foreign=native)
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)}, foreign=native)
+    assert ma.run_compare(b, n) == 0
+    assert "t: both arms ran with modules no checkout ships: hypergumbo_native: /venv" in \
+        capsys.readouterr().out
+    old_b = make_arm(tmp_path / "ob", {"t": (NODES, es)}, tree_commit=None)
+    old_n = make_arm(tmp_path / "on", {"t": (NODES, es)}, tree_commit=None)
+    with pytest.raises(ma.Refusal, match="no tree commit or content digest"):
+        ma.run_compare(old_b, old_n)
 
 
 def test_an_arm_without_manifest_is_refused_unless_legacy(tmp_path: Path) -> None:
@@ -961,7 +979,56 @@ def _standin_checkout(root: Path) -> Path:
     return root
 
 
-def test_the_import_probe_refuses_a_package_outside_the_checkout(tmp_path: Path) -> None:
+NO_GROUP = "hgtest.nothing_registers_here"
+FAKE_GROUP = "hgtest.analyzers"
+
+
+def _register(root: Path, pkg: str, ep: str, modules: list[str], installed: bool = True,
+              declared: bool = True) -> None:
+    """A stand-in package registering analyzers: a pyproject declaring the entry
+    point and, when installed, a dist-info beside the sources (on the pinned path)."""
+    pkg_dir = root / "packages" / pkg
+    src = pkg_dir / "src"
+    (src / pkg / "__init__.py").write_text(f"ANALYZER_MODULES = {modules!r}\n")
+    if declared:
+        (pkg_dir / "pyproject.toml").write_text(
+            f'[project]\nname = "{pkg}"\n\n[project.entry-points."{FAKE_GROUP}"]\n'
+            f'{ep} = "{pkg}:ANALYZER_MODULES"\n')
+    if installed:
+        info = src / f"{pkg}-0.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {pkg}\nVersion: 0.0\n")
+        (info / "entry_points.txt").write_text(f"[{FAKE_GROUP}]\n{ep} = {pkg}:ANALYZER_MODULES\n")
+
+
+def test_the_import_probe_walks_the_analyzer_entry_points(tmp_path: Path) -> None:
+    """Review M11: an analyzer registered from outside the checkout, or declared and not installed."""
+    root = _standin_checkout(tmp_path / "co")
+    (root / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "lang.py").write_text("")
+    _register(root, "hypergumbo_fakea", "fa", ["hypergumbo_fakea.lang"])
+    env = ma.pinned_env(root, tmp_path / "out")
+    good = ma.verify_interpreter(root, sys.executable, env, group=FAKE_GROUP)  # control
+    assert good["analyzer_entry_points"] == ["fa"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "hgtest_foreign_lang.py").write_text("")
+    (root / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "__init__.py").write_text(
+        "ANALYZER_MODULES = ['hypergumbo_fakea.lang', 'hgtest_foreign_lang']\n")
+    foreign = dict(env, PYTHONPATH=env["PYTHONPATH"] + os.pathsep + str(elsewhere))
+    with pytest.raises(ma.Refusal, match=r"hgtest_foreign_lang: .*elsewhere.* \(analyzer entry point fa\)"):
+        ma.verify_interpreter(root, sys.executable, foreign, group=FAKE_GROUP)
+    with pytest.raises(ma.Refusal, match=r"hgtest_foreign_lang: not importable"):
+        ma.verify_interpreter(root, sys.executable, env, group=FAKE_GROUP)
+    (root / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "__init__.py").write_text(
+        "ANALYZER_MODULES = ['hypergumbo_fakea.lang']\n")
+    _register(root, "hypergumbo_fakeb", "fb", [], installed=False)  # declared, never discovered
+    with pytest.raises(ma.Refusal, match=r"fb: declared 'hypergumbo_fakeb:ANALYZER_MODULES', installed None"):
+        ma.verify_interpreter(root, sys.executable, env, group=FAKE_GROUP)
+
+
+def test_the_import_probe_refuses_a_package_outside_the_checkout(tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ma, "ANALYZER_GROUP", NO_GROUP)
     root = _standin_checkout(tmp_path / "co")
     assert set(ma.shipped_modules(root)) == {"hypergumbo_fakea", "hypergumbo_fakeb"}
     outside = tmp_path / "elsewhere" / "hypergumbo_fakeb"
@@ -1032,13 +1099,22 @@ def test_dirty_paths_see_tracked_and_untracked_source_only(tmp_path: Path) -> No
                                     "packages/hypergumbo_fakeb/src/hypergumbo_fakeb/new.py"]
 
 
-def test_tree_commit_is_the_head_of_a_repository_top_only(tmp_path: Path) -> None:
+def test_tree_commit_is_the_head_of_a_top_else_a_content_digest(tmp_path: Path) -> None:
+    """Review L1: a tree that is not a repository's top compared None with None."""
     root = _scratch_repo(_standin_checkout(tmp_path / "co"))
-    assert ma.tree_commit(root) == _git(root, "rev-parse", "HEAD")
-    assert ma.tree_commit(root / "packages") is None
+    head = _git(root, "rev-parse", "HEAD")
+    assert ma.tree_commit(root) == head
+    sub = ma.tree_commit(root / "packages")
+    assert sub.startswith("content:")
+    (root / "packages" / "x" / "src" / "not_ours" / "m.py").write_text("1\n")  # untracked, listed
+    assert ma.tree_commit(root / "packages") not in (sub, None)
+    assert ma.tree_commit(root).startswith(head + "+dirty:")  # uncommitted change at a top
     plain = tmp_path / "plain"
     plain.mkdir()
-    assert ma.tree_commit(plain) is None
+    (plain / "a.swift").write_text("x")
+    first = ma.tree_commit(plain)
+    (plain / "a.swift").write_text("y")
+    assert first.startswith("content:") and ma.tree_commit(plain) != first
 
 
 FAKE_SURVEY = (
@@ -1063,6 +1139,7 @@ def survey_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, A
         return argv
 
     monkeypatch.setattr(ma, "survey_command", cmd)
+    monkeypatch.setattr(ma, "ANALYZER_GROUP", NO_GROUP)
     waits: list[str] = []
     return {"root": root, "trees": trees, "out": tmp_path / "arm", "calls": calls, "waits": waits,
             "wait": lambda tree, gb, s: waits.append(tree)}
@@ -1080,7 +1157,8 @@ def test_survey_writes_the_manifest_and_skips_a_done_tree(
     assert entry["commit"] == _git(s["root"], "rev-parse", "HEAD") and entry["dirty"] is False
     assert entry["flags"] == list(ma.SURVEY_FLAGS) and entry["backend"] == "tree-sitter"
     assert entry["trees_sha256"] == hashlib.sha256(s["trees"].read_bytes()).hexdigest()
-    assert entry["tree_commit"] is None and entry["language"] == "swift"
+    assert entry["tree_commit"].startswith("content:") and entry["language"] == "swift"
+    assert entry["analyzer_entry_points"] == []
     assert "analyzer_identity" in entry and entry["wall_seconds"] >= 0
     assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
     assert len(s["calls"]) == 1 and "already surveyed" in capsys.readouterr().out
@@ -1098,6 +1176,37 @@ def test_survey_refuses_dirty_source_and_records_allow_dirty(survey_setup: dict[
     # a dirty tree is never skipped: its content is not named by the commit
     assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"], allow_dirty=True) == 0
     assert len(s["calls"]) == 2
+
+
+@pytest.mark.parametrize("field,value", [("analyzer_identity", "f" * 16), ("tree_commit", "e" * 40),
+                                         ("path", "/elsewhere"), ("flags", ["--other"]),
+                                         ("commit", "d" * 40)])
+def test_a_done_tree_is_surveyed_again_when_anything_it_was_made_with_differs(
+        survey_setup: dict[str, Any], field: str, value: Any) -> None:
+    """Review: deleting any one of the skip's comparisons failed no test."""
+    s = survey_setup
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
+    m = json.loads((s["out"] / ma.MANIFEST).read_text())
+    m["trees"]["one"][field] = value
+    (s["out"] / ma.MANIFEST).write_text(json.dumps(m))
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0
+    assert len(s["calls"]) == 2
+
+
+def test_a_change_during_the_survey_fails_the_tree(survey_setup: dict[str, Any],
+                                                    monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    """Review L8: an edit during a long survey still made a clean row."""
+    s = survey_setup
+    src = s["root"] / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea" / "late.py"
+    edits = f"open({str(src)!r}, 'w').write('x = 1')"
+    monkeypatch.setattr(ma, "survey_command", lambda py, path, out: [
+        sys.executable, "-c", FAKE_SURVEY + "; " + edits, "--out", str(out)])
+    assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 1
+    assert "changed during the survey; not recorded" in capsys.readouterr().out
+    assert not (s["out"] / "one.json.gz").exists() and not (s["out"] / "one.json").exists()
+    assert "one" not in json.loads((s["out"] / ma.MANIFEST).read_text() if (s["out"] / ma.MANIFEST).is_file()
+                                   else '{"trees": {}}')["trees"]
 
 
 def test_survey_refuses_to_mix_arms_in_one_directory(survey_setup: dict[str, Any]) -> None:
