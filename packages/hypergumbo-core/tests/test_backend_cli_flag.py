@@ -9,6 +9,7 @@ the flag works in any position.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -180,7 +181,7 @@ class TestMainStripping:
                 patch("hypergumbo_core.cli.cmd_sketch", return_value=0):
             rc = main(["--backend=tree-sitter"])
         assert rc == 0
-        apply.assert_called_once_with("tree-sitter")
+        apply.assert_called_once_with("tree-sitter", Path(".").resolve())
 
     @pytest.mark.parametrize(
         "argv",

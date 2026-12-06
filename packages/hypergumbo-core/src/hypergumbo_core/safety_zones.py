@@ -1033,10 +1033,12 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     from the filesystem root with that ``PATH``. rust-analyzer,
     scip-python and scip-java go through ``tool_probe.unavailable_reason``;
     scip-typescript, which also checks ``node``, calls its
-    ``version_answer``. NOT CLOSED: a probe called without the repository
-    root (``install-* --check``, ``add-extras``, the CLI's pre-scans) cannot
-    tell an absolute ``PATH`` entry inside the repository from any other; a
-    shim still reads a version file at ``/`` and the user's own global one.
+    ``version_answer``. Every caller that analyses a repository passes its
+    root; the ones that name none (``install-* --check``, ``add-extras``'
+    status table) have no repository to keep out. NOT CLOSED: the root is
+    the directory the command names, so analysing a subdirectory leaves a
+    ``PATH`` entry elsewhere in the same repository "outside"; a shim still
+    reads a version file at ``/`` and the user's own global one.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros

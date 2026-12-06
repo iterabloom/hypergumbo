@@ -286,3 +286,67 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         resolved_backend_set(repo_root=tmp_path,
                              environ={env: "1", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"})
         assert asked == [tmp_path]
+
+    def test_the_verify_claims_note_of_what_could_have_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both verify-claims paths (the boundary verdict and the taint
+        blindness check) say which backends could have run; both have the
+        repository root and hand it to the probe."""
+        import hypergumbo_core.cli as cli
+
+        asked: list[Any] = []
+        monkeypatch.setattr(cli, "is_rust_analyzer_available",
+                            lambda **kw: asked.append(kw.get("repo_root")) or False)
+        cli._higher_fidelity_backends_available({"rust"}, repo_root=tmp_path)
+        cli._taint_blind_reason(True, [], [], {"rust"}, {}, repo_root=tmp_path)
+        assert asked == [tmp_path, tmp_path]
+
+    def test_verify_claims_end_to_end(self, tmp_path: Path,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+        import hypergumbo_core.cli as cli
+
+        repo = tmp_path / "repo"
+        (repo / "src").mkdir(parents=True)
+        (repo / "Cargo.toml").write_text('[package]\nname = "r"\nversion = "0.1.0"\n')
+        (repo / "src" / "main.rs").write_text(
+            'use std::net::TcpStream;\nfn main() {\n'
+            '    let a = std::env::var("A").unwrap();\n    let _ = TcpStream::connect(a);\n}\n')
+        claims = tmp_path / "claims.yaml"
+        claims.write_text("claims:\n  - id: c1\n    text: x\n    constraint:\n"
+                          "      boundary: net_send\n      max_chains: 0\n")
+        asked: list[Any] = []
+        monkeypatch.setattr(cli, "is_rust_analyzer_available",
+                            lambda **kw: asked.append(kw.get("repo_root")) or False)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        cli.main(["verify-claims", "--claims", str(claims), str(repo)])
+        assert asked and set(asked) == {repo.resolve()}
+
+    @pytest.mark.parametrize(("module", "probe", "flag"), [
+        ("rust_analyzer_install", "is_rust_analyzer_available", "rust-analyzer"),
+        ("scip_python_install", "is_scip_python_available", "scip-python"),
+        ("scip_typescript_install", "is_scip_typescript_available", "scip-typescript"),
+        ("scip_java_install", "is_scip_java_available", "scip-java"),
+    ])
+    def test_the_backend_flags_binary_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        module: str, probe: str, flag: str,
+    ) -> None:
+        """``--backend <name>`` checks that the backend's binary answers before
+        the run; the check is made once the command line names the
+        repository, and is handed its root."""
+        import importlib
+
+        import hypergumbo_core.cli as cli
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        asked: list[Any] = []
+        monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
+                            lambda **kw: asked.append(kw.get("repo_root")) or False)
+        for name in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+            monkeypatch.delenv(f"HYPERGUMBO_{name}", raising=False)
+        with pytest.raises(SystemExit) as exited:
+            cli.main(["survey", str(repo), "--backend", flag])
+        assert exited.value.code == 2
+        assert asked == [repo.resolve()]

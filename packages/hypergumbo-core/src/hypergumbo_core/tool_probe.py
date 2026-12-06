@@ -33,12 +33,17 @@ administrator can write. (A fresh directory under the system temp directory
 would have ``/tmp`` above it, where any local user can leave a
 ``rust-toolchain.toml``; the root has nothing above it.)
 
-WITHOUT A REPOSITORY ROOT (the install commands' ``--check``, ``add-extras``,
-main's ``--backend`` pre-scan, the verify-claims "what could have run"
-note), the probe still drops the relative ``PATH`` entries and still runs
-from the root, but an absolute ``PATH`` entry that happens to lie inside the
-repository being analysed is not detected: nothing says which directory
-that is.
+EVERY CALLER THAT ANALYSES A REPOSITORY PASSES ITS ROOT: the
+partial-install warning, the backend set and each backend's gate,
+``verify-claims``' note of the backends that could have run, and the
+``--backend`` flag's binary check (made once the command line names the
+repository). The callers WITHOUT a repository root analyse none:
+``install-gitleaks --check``, ``install-rust-analyzer --check`` and the
+``add-extras`` status table. There the probe still drops the relative
+``PATH`` entries and still runs from the root; an absolute ``PATH`` entry
+cannot be "inside the repository" when no repository is named. The root
+is the directory the command names: ``survey evil/src`` makes ``evil/src``
+the root, and an entry at ``evil/bin`` counts as outside it.
 
 COST, accepted: from a neutral directory the rustup proxy answers for the
 user's DEFAULT toolchain. A repository that pins a toolchain
