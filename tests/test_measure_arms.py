@@ -571,36 +571,103 @@ def test_a_missing_map_is_refused(tmp_path: Path) -> None:
 
 # ----------------------------------------------------------------- packet ---
 
-def test_the_packet_is_blind_and_its_plants_are_unreached_namesakes(tmp_path: Path) -> None:
+def _packet(tmp_path: Path, base: list[dict[str, Any]], new: list[dict[str, Any]],
+            nodes: list[str], **kw: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    b = make_arm(tmp_path / "base", {"t": (nodes, base)})
+    n = make_arm(tmp_path / "new", {"t": (nodes, new)})
+    assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "keys",
+                          packet_name="x", **kw) == 0
+    items = [json.loads(x) for x in (tmp_path / "pk" / "packet_x.jsonl").read_text().splitlines()]
+    return items, json.loads((tmp_path / "keys" / "key_x.json").read_text())
+
+
+def test_the_packet_is_blind_and_a_plant_replaces_the_item_at_its_site(tmp_path: Path) -> None:
+    """Review M2: a plant used to sit beside the real item at the same site."""
     twin = nid("Z.m4", path="Z.swift", span="70-75")   # a namesake of D4 the call never reaches
     base = [edge(S, D2, 20), edge(S, D3, 30)]
     new = [edge(S, D4, 30), edge(S, D5, 40)]
-    nodes = NODES + [twin]
-    b = make_arm(tmp_path / "base", {"t": (nodes, base)})
-    n = make_arm(tmp_path / "new", {"t": (nodes, new)})
-    assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "keys", plants=1,
-                          packet_name="x") == 0
-    items = [json.loads(x) for x in (tmp_path / "pk" / "packet_x.jsonl").read_text().splitlines()]
-    key = json.loads((tmp_path / "keys" / "key_x.json").read_text())
-    assert len(items) == 4 and set(key) == {i["id"] for i in items}  # gained, lost, re-pointed, plant
+    items, key = _packet(tmp_path, base, new, NODES + [twin], plants=1)
+    assert len(items) == 3 and set(key) == {i["id"] for i in items}  # gained, lost, re-pointed
+    sites = [(i["caller"], tuple(i["call_lines"])) for i in items]
+    assert len(set(sites)) == len(sites)  # no site twice
     for item in items:
-        assert not {"kind", "how", "arm", "src", "dst", "_key"} & set(item)
+        assert not {"kind", "how", "arm", "src", "dst", "_key", "_plants"} & set(item)
         assert item["repo"] == "/repo" and item["caller_file"] == "A.swift"
-    plant = next(i for i in items if key[i["id"]]["kind"] == "plant")
-    assert key[plant["id"]]["dst"] == twin and plant["target_file"] == "Z.swift"
-    assert plant["call_lines"] == [30]
+    (plant,) = (i for i in items if key[i["id"]]["kind"] == "plant")
+    assert key[plant["id"]]["dst"] == twin and key[plant["id"]]["replaces"] == D4
+    assert plant["target_file"] == "Z.swift" and plant["call_lines"] == [30]
     lost = next(i for i in items if key[i["id"]]["how"] == "lost")
     assert lost["target_name"] == "T2.m2" and key[lost["id"]]["arm"] == "base"
     assert (tmp_path / "pk" / "BRIEF.md").read_text() == ma.JUDGE_BRIEF
     assert not list((tmp_path / "pk").glob("key*"))
 
 
-def test_plants_default_to_one_per_four_items_and_say_when_short(
+@pytest.mark.parametrize("namesake,admissible", [
+    (nid("T4.m4", path="T.swift", span="80-85"), False),     # an overload: same qualified name
+    (nid("T4.m4", path="U.swift", span="1-5"), False),       # the same name in another file
+    (nid("m4", kind="struct", path="Z.swift", span="1-5"), False),  # a type for a method call
+    (nid("Z.m4", path="Z.swift", span="70-75"), True),       # control: another type's m4
+])
+def test_a_plant_is_a_symbol_the_call_cannot_be_reaching(tmp_path: Path, namesake: str,
+                                                        admissible: bool) -> None:
+    """Review M3: overloads and a partial type's other parts were planted as wrong."""
+    items, key = _packet(tmp_path, [], [edge(S, D4, 30)], NODES + [namesake], plants=1)
+    kinds = [k["kind"] for k in key.values()]
+    assert kinds == (["plant"] if admissible else ["real"])
+    # a namesake this caller and line reach in the base arm only is not a plant either
+    reached = nid("Y.m4", path="Y.swift", span="1-5")
+    items, key = _packet(tmp_path / "r", [edge(S, reached, 30)], [edge(S, D4, 30)],
+                         NODES + [reached], plants=1)
+    assert [(k["how"], k["kind"]) for k in key.values()] == [("repointed", "real")]
+
+
+def test_a_constructor_plant_is_another_type_of_the_name() -> None:
+    ctor = {"name": "Box.init", "kind": "constructor"}
+    assert ma.call_name(ctor) == "Box" and ma.call_name({"name": "Ttl.Ttl", "kind": "constructor"}) == "Ttl"
+    assert ma.call_name({"name": "a::b::new", "kind": "function"}) == "new"
+    arm = ma.Arm.of({"nodes": [node(nid("Box.init", kind="constructor", path="X.swift")),
+                               node(nid("Box.make", path="X.swift", span="3-4")),
+                               node(nid("Other.Box", kind="method", path="Y.swift"))], "edges": []})
+    cands = ma.plant_candidates(arm, {"name": "Box.init", "kind": "constructor"}, set())
+    assert [c[0] for c in cands] == [nid("Other.Box", kind="method", path="Y.swift")]
+
+
+def test_a_repoint_to_another_name_is_counted_listed_and_judged_once(tmp_path: Path) -> None:
+    """Review M4 (`two_calls_one_line`): foo loses its target, bar on the same line gains one."""
+    foo, bar = nid("Foo.foo", path="F.swift", span="1-3"), nid("Bar.bar", path="F.swift", span="5-7")
+    ty, ctor = nid("Box", kind="struct", span="5-9"), nid("Box.init", kind="constructor", span="6-7")
+    nodes = NODES + [foo, bar, ty, ctor]
+    base = [edge(S, foo, 10), edge(S, EXT, 10, resolved=False), edge(S, ty, 12)]
+    new = [edge(S, EXT, 10, resolved=False), edge(S, bar, 10), edge(S, ctor, 12)]
+    items, key = _packet(tmp_path, base, new, nodes, plants=0)
+    (row,) = rows(tmp_path / "new")
+    assert (row["repointed"], row["repointed_other_name"]) == ("2", "1")  # Box -> Box.init is a namesake
+    other = (tmp_path / "new" / "compare_base" / "t" / "repointed_other_name.txt").read_text()
+    assert other.splitlines() == [
+        "repointed calls  A.swift:10  in Caller.run  old: Foo.foo (F.swift:1) [-]  new: Bar.bar (F.swift:5) [-]"]
+    at10 = [k for k in key.values() if k["line"] == 10]
+    assert len(at10) == 1 and at10[0]["which"] in ("old", "new")  # one of the two, the key says which
+    assert at10[0]["dst"] == (foo if at10[0]["which"] == "old" else bar)
+    assert at10[0]["arm"] == ("base" if at10[0]["which"] == "old" else "after")
+    whiches = set()
+    for sd in range(12):  # the draw is seeded and both sides come up
+        _, k = _packet(tmp_path / f"s{sd}", base, new, nodes, plants=0, seed=sd)
+        whiches |= {v["which"] for v in k.values() if v["line"] == 10}
+    assert whiches == {"old", "new"}
+
+
+def test_plants_default_to_one_item_in_five_and_say_when_short(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     b = make_arm(tmp_path / "base", {"t": (NODES, [])})
-    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, ln) for ln in range(10, 15)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, ln) for ln in range(10, 16)])})
     assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "k") == 0
     assert "0 plants of the 2 asked" in capsys.readouterr().out  # D1 has no namesake
+    twins = [nid(f"Z{i}.m1", path=f"Z{i}.swift", span="1-2") for i in range(3)]
+    n2 = make_arm(tmp_path / "new2", {"t": (NODES + twins, [edge(S, D1, ln) for ln in range(10, 21)])})
+    b2 = make_arm(tmp_path / "base2", {"t": (NODES + twins, [])})
+    assert ma.run_compare(b2, n2, packet=tmp_path / "pk2", key_dir=tmp_path / "k2") == 0
+    key = json.loads((tmp_path / "k2" / "key_arms.json").read_text())
+    assert len(key) == 11 and sum(k["kind"] == "plant" for k in key.values()) == 3  # ceil(11 / 5)
 
 
 @pytest.mark.parametrize("key_rel", ["pk", "pk/keys", "."])
@@ -734,7 +801,7 @@ def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, 
         ma.run_covered(f"{c1}..{b0}", arm, trees, repo=repo)
     with pytest.raises(ma.Refusal, match="holds no commit"):
         ma.run_covered(f"{c1}..{c1}", arm, trees, repo=repo)
-    with pytest.raises(ma.Refusal, match="three|two dots"):
+    with pytest.raises(ma.Refusal, match="two dots"):
         ma.run_covered(f"{b0}...{c1}", arm, trees, repo=repo)
     _git(repo, "checkout", "-q", "-b", "side", b0)
     side = _commit(repo, "packages/p/src/n.py", "s\n")
