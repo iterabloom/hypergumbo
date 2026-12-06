@@ -180,19 +180,30 @@ class TestAnonymousMemberName:
         sym = _declared_at(result, needle)
         assert sym.name == name
 
-    @pytest.mark.parametrize("needle", [
-        "override def decode(v: Int): U",
-        "def decode(v: Int): Int = v }",
-        # a ``def`` local to a member is named under the instance too
-        "def half(n: Int): Plain",
+    @pytest.mark.parametrize("needle,qualified", [
+        ("override def decode(v: Int): U", "anon.Dec.emap.decode"),
+        ("def decode(v: Int): T = t", "anon.Dec.const.decode"),
+        ("def decode(v: Int): Int = v }", "anon.Impls.decode"),
+        # a ``def`` local to a member: the member's chain, then its name
+        ("def half(n: Int): Plain", "anon.Impls.decode.half"),
     ])
-    def test_has_no_qualified_name(self, result, needle: str) -> None:
-        """No reference can name a member of an anonymous class (ADR-0032).
-        A names-only chain leaves the instance out and so names another
-        declaration: ``anon.Dec.decode`` for an instance bound by a ``val`` in
-        ``object Dec``, the trait's own member's name."""
-        assert _declared_at(result, needle).qualified_name is None
+    def test_a_member_keeps_the_names_only_chain(self, result, needle: str, qualified: str) -> None:
+        """A member of an anonymous class keeps the qualified name every
+        ``def`` has: the names of the scopes around it, the instance left
+        out. The shared call pass takes a caller's lexical, package and
+        import scope from its qualified name, so without one every call
+        written in the member is unscoped (on cats, 700 calls that resolved
+        no longer did). The chain can equal a named member's
+        (``anon.Dec.decode`` for an instance a ``val`` of ``object Dec``
+        holds): a stated collision, which ``Symbol.name`` does not share."""
+        assert _declared_at(result, needle).qualified_name == qualified
         assert _declared_at(result, _DEC_DECODE).qualified_name == "anon.Dec.decode"
+
+    def test_the_anonymous_type_has_no_qualified_name(self, result) -> None:
+        """No reference can name the anonymous class itself (ADR-0032)."""
+        types = _anonymous_types(result.symbols)
+        assert types
+        assert {t.qualified_name for t in types} == {None}
 
     @pytest.mark.parametrize("needle,name", [
         (_DEC_DECODE, "Dec.decode"),
@@ -312,8 +323,9 @@ class TestAnonymousTypeNode:
         from hypergumbo_core.member_names import split_member_name
 
         types = _anonymous_types(result.symbols)
-        members = [s for s in result.symbols
-                   if s.kind == "method" and s.qualified_name is None]
+        # a member's owner ends in a label: ``new`` and the types it names
+        members = [s for s in result.symbols if s.kind == "method"
+                   and split_member_name(s.name)[0].rsplit(".", 1)[-1].split(" ")[0] == "new"]
         assert members
         for member in members:
             owner, _ = split_member_name(member.name)
