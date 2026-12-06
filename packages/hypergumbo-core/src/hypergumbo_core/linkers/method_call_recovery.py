@@ -94,8 +94,16 @@ A single post-analysis pass, language-agnostic. For each caller N:
   5. Skip if the caller already has a direct ``calls`` edge to the
      resolved method (no duplicates).
 
-Of a hinted class's overloads of the name, the candidate is the last of
-those that take the call's argument count with the least help
+In a language whose table binds arguments by label (Swift), a hinted
+class's overloads of the name are those the inherited-calls pass's own
+screen leaves (``overload_arity.screened``: reachable, the labels bind, no
+definite mismatch, no disfavoured one set aside): one is the candidate,
+several are a tie, none is no candidate. ``Req().validate(status: 200)``
+beside ``validate(_:)`` overloads is bound to neither.
+
+In every other language, of a hinted class's overloads of the name, the
+candidate is the last of those that take the call's argument count with the
+least help
 (``overload_arity.best_by_arity``) and that the arguments the stub states
 leave (``overload_arity.best_by_arguments``, judged in the world
 ``inherited_calls.ArgumentTypes`` gives, built at the first stub that
@@ -134,11 +142,12 @@ from typing import TYPE_CHECKING
 
 from .. import resolved_by
 from ..member_names import member_short_name
-from ..argument_fit import judges
+from ..argument_fit import TABLES, judges
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
 from ..overload_arity import (
-    best_by_arguments, best_by_arity, by_type_arguments, written_type_arguments,
+    Judge, best_by_arguments, best_by_arity, by_type_arguments, screened,
+    written_type_arguments,
 )
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
 from ..type_visibility import call_language, without_type_arguments
@@ -519,22 +528,50 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     # (``inherited_calls.ArgumentTypes``), built at the first that states any.
     argument_types: ArgumentTypes | None = None
 
+    def judge_for(caller: Symbol) -> Judge:
+        nonlocal argument_types
+        if argument_types is None:
+            from .inherited_calls import ArgumentTypes
+
+            argument_types = ArgumentTypes.of(ctx)
+        return argument_types.judge_for(caller)
+
     def by_arguments(ucall: Edge, overloads: list[Symbol]) -> list[Symbol]:
         """The overloads the type arguments the stub's call writes
         (``overload_arity.by_type_arguments``) and its stated arguments
         (``overload_arity.best_by_arguments``) leave; all of them when it
         states neither or the caller is not a symbol of the run."""
-        nonlocal argument_types
         overloads = by_type_arguments(overloads, written_type_arguments(ucall.meta))
         arguments = stated_arguments(ucall.meta)
         caller = sym_by_id.get(ucall.src)
         if arguments is None or caller is None or len(overloads) < 2:
             return overloads
-        if argument_types is None:
-            from .inherited_calls import ArgumentTypes
+        return best_by_arguments(overloads, arguments, judge_for(caller))
 
-            argument_types = ArgumentTypes.of(ctx)
-        return best_by_arguments(overloads, arguments, argument_types.judge_for(caller))
+    def by_label(ucall: Edge, members: list[Symbol]) -> list[Symbol] | None:
+        """In a language whose table binds arguments by label (Swift), the
+        overloads the inherited-calls pass's own screen leaves
+        (``overload_arity.screened``: reachable, the labels bind, no definite
+        mismatch, no disfavoured one set aside), with no preference among
+        them: one is the callee, several are a tie, none is no candidate.
+        ``None`` in any other language, or where the stub states no
+        arguments or its caller is no symbol of the run: the count chooses,
+        as before."""
+        language = call_language(ucall.dst.split(":", 1)[0])
+        table = TABLES.get(language)
+        arguments = stated_arguments(ucall.meta)
+        caller = sym_by_id.get(ucall.src)
+        if table is None or not table.binds_by_label or arguments is None or caller is None:
+            return None
+        meta = ucall.meta or {}
+        on_type = (
+            False if meta.get("receiver_type_hint")
+            else True if meta.get("qualifier") else None
+        )
+        return by_type_arguments(screened(
+            members, arguments, judge_for(caller), language=language, on_type=on_type,
+            caller_path=caller.path, caller_id=caller.id,
+        ), written_type_arguments(ucall.meta))
 
     new_edges: list[Edge] = []
     refused: list[tuple[str, list[str]]] = []
@@ -673,19 +710,20 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # the call writes (``overload_arity``), then the ones its
                 # stated arguments leave; of those the last, as before the
                 # count was read. None taking it: no candidate.
-                overloads = by_arguments(ucall, best_by_arity(
-                    [
-                        member for member in class_methods.get(hint.dst, {}).get(name, [])
-                        if not _is_a_property_no_call_reaches(member)
-                    ],
-                    (ucall.meta or {}).get("argument_count"),
-                ))
+                members = [
+                    member for member in class_methods.get(hint.dst, {}).get(name, [])
+                    if not _is_a_property_no_call_reaches(member)
+                ]
+                labelled = by_label(ucall, members)
+                overloads = labelled if labelled is not None else by_arguments(
+                    ucall, best_by_arity(members, (ucall.meta or {}).get("argument_count")),
+                )
                 if not overloads:
                     continue
                 method = overloads[-1]
-                if len(overloads) > 1 and isinstance(
+                if len(overloads) > 1 and (labelled is not None or (isinstance(
                     (ucall.meta or {}).get("argument_count"), int,
-                ) and judges(call_language(ucall.dst.split(":", 1)[0])):
+                ) and judges(call_language(ucall.dst.split(":", 1)[0])))):
                     tied[hint.id] = [m.id for m in overloads]
                 # WI-fihun: a member the repository declares as a non-callable
                 # value cannot be what this call dispatched to. Dropped from the
