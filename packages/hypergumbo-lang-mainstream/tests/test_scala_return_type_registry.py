@@ -1005,6 +1005,8 @@ class TestRuleBoundaries:
         # ``mk`` is a class's ``def``, not an object whose ``apply`` takes no
         # explicit clause: no summoner (``TestSummoner`` has the typed shape)
         ('mk[Int].write("genericNotCast")', "write"),
+        # ``mk`` declares one clause and the call writes two: ``.apply(1)`` on
+        # its result, not a curried call (``TestCurriedCall`` has the typed shape)
         ('mk()(1).write("curried")', "write"),
         ('"s".write("literal")', "write"),
         ('f().write("valueCall")', "write"),
@@ -1077,6 +1079,48 @@ class Picker { def pick[A]: Built = ??? }
 object Inner {
   val inst = new Picker { def apply: Other = ??? }
   def make(): Unit = { def apply: Other = ??? }
+}
+
+trait Client[F[_]] { def status(r: Int): Int; def expect(r: Int): Int }
+object Retry {
+  def apply[F[_]](policy: Int, redact: Boolean = false)(client: Client[F])(implicit n: Int): Client[F] = client
+}
+class Wrapper { def wrap(a: Int)(c: Client[Int]): Client[Int] = c }
+class SubWrapper extends Wrapper
+class File extends Wrapper
+def curriedTop(a: Int)(c: Client[Int]): Client[Int] = c
+
+class UseC(c: Client[Int], w: Wrapper, sw: SubWrapper) {
+  val fld = Retry[Int](1)(c)
+  def own(a: Int)(b: Int): Built = ???
+  def fn(a: Int): Client[Int] => Client[Int] = x => x
+  def run(): Unit = {
+    Retry[Int](1)(c).status(1)
+    val r = Retry[Int](1, true)(c); r.status(2)
+    fld.expect(3)
+    w.wrap(1)(c).status(4)
+    sw.wrap(2)(c).expect(5)
+    own(1)(2).run()
+    curriedTop(1)(c).status(6)
+    Retry[Int](1)(c)(7).status(8)
+    fn(1)(c).status(9)
+    Retry[Int](1).status(10)
+    Retry[Int](1)(c)(7)(8).status(12)
+    Retry[Int](1, true, 3)(c).status(13)
+  }
+  def applied(g: Int => Client[Int]): Unit = {
+    g(1)(c).status(14)
+  }
+  def shadowed(xs: Seq[Int => Int => Built]): Unit = {
+    xs.foreach(own => own(2)(3).run())
+    new java.io.File("x").wrap(1)(c).status(16)
+    (own)(3)(4).run()
+    nobody(1)(2).run()
+    (fn)(1).status(18)
+  }
+  def linkedWrap(): Unit = {
+    sw.wrap(3)(c).status(15)
+  }
 }
 
 class UseB {
@@ -1262,3 +1306,49 @@ class TestSummoner:
     def test_the_call_binds_the_type_class_member(self, linked_gap_edges: list) -> None:
         e = _gap_edge(linked_gap_edges, "Show[Int].show(1)", "show", bound=True)
         assert e.dst.startswith("scala:gaps/") and e.dst.endswith(":Show.show:method"), e.dst
+
+
+class TestCurriedCall:
+    """``f(a)(b)`` as a receiver or a bound value is the result of applying
+    every clause it writes: typed by what the ``def`` that takes them all
+    returns (implicit clauses filled by the compiler or passed by hand)."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Retry[Int](1)(c).status(1)", "status", "gaps.Client"),     # a companion's apply
+        ("r.status(2)", "status", "gaps.Client"),                    # a local bound to it
+        ("fld.expect(3)", "expect", "gaps.Client"),                  # a field bound to it
+        ("w.wrap(1)(c).status(4)", "status", "gaps.Client"),         # a typed receiver's def
+        ("sw.wrap(2)(c).expect(5)", "expect", "gaps.Client"),        # inherited from its base
+        ("own(1)(2).run()", "run", "gaps.Built"),                    # the enclosing class's def
+        ("curriedTop(1)(c).status(6)", "status", "gaps.Client"),     # a top-level def
+        ("Retry[Int](1)(c)(7).status(8)", "status", "gaps.Client"),  # the implicit passed by hand
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("fn(1)(c).status(9)", "status"),                  # one clause, a function returned
+        ("Retry[Int](1).status(10)", "status"),            # partially applied
+        ("Retry[Int](1)(c)(7)(8).status(12)", "status"),   # more clauses than declared
+        ("Retry[Int](1, true, 3)(c).status(13)", "status"),  # no apply takes three arguments
+        ("g(1)(c).status(14)", "status"),                  # a value's apply
+        ("own => own(2)(3).run()", "run"),                 # a lambda's parameter hides the def
+        ('new java.io.File("x").wrap(1)(c).status(16)', "status"),  # a library type, not gaps.File
+        ("(own)(3)(4).run()", "run"),                      # the callee is not a name
+        ("nobody(1)(2).run()", "run"),                    # a name nothing declares
+        ("(fn)(1).status(18)", "status"),                  # one clause, the callee not a name
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    @pytest.mark.parametrize("needle,callee,owner", [
+        ("Retry[Int](1)(c).status(1)", "status", "Client"),
+        ("sw.wrap(3)(c).status(15)", "status", "Client"),  # one bound edge per caller and target
+        ("own(1)(2).run()", "run", "Built"),
+    ])
+    def test_the_call_binds_the_typed_member(
+        self, linked_gap_edges: list, needle: str, callee: str, owner: str,
+    ) -> None:
+        e = _gap_edge(linked_gap_edges, needle, callee, bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(f":{owner}.{callee}:method"), e.dst
