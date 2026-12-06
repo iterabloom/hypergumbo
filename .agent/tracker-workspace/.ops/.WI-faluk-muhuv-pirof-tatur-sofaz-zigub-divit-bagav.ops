@@ -1,0 +1,22 @@
+- op: create  # 0e3d
+  at: '2026-12-06T13:40:39Z'  # 0e3d
+  by: agent  # 0e3d
+  actor: jgstern_agent  # 0e3d
+  clock: 1  # 0e3d
+  nonce: 0e3d  # 0e3d
+  data:  # 0e3d
+    kind: work_item  # 0e3d
+    title: "A git that cannot answer is disclosed on stderr only: the map reads as a repository that ignores nothing, and a results-cache hit prints no line"  # 0e3d
+    status: todo_hard  # 0e3d
+    priority: 3  # 0e3d
+    parent:  # 0e3d
+    tags:  # 0e3d
+    - disclosure  # 0e3d
+    - absent_vs_empty  # 0e3d
+    - sec9_followup  # 0e3d
+    isbefore: []  # 0e3d
+    duplicate_of: []  # 0e3d
+    not_duplicate_of: []  # 0e3d
+    pr_ref:  # 0e3d
+    description: "REPRO (hardening branch tip, trap ~/hg_wt_scratch/sec9/review2/traps/legitasdf: an asdf-like git shim with the version pinned only in the project): `hypergumbo symbols <trap>` twice. The first run prints \"Ignore rules were not applied, so files git ignores are analysed: git exited 126: ...\"; the second, a results-cache hit, prints nothing. In both, supply_chain_summary.vcs_ignored_skipped is {paths: 0, entries: []}, the same as for a repository that ignores nothing.\n\nMECHANISM: FileIndex.vcs_unanswered is printed by run_survey and is not written to the map or the cache. An empty list stands for \"could not ask\".\n\nEXTENT: survey's stderr line only. sketch's and verify-claims' own outputs not checked. Any consumer of the map (dead-code, verify-claims' scope) reads the ignored files as analysed source.\n\nCLOSE WHEN: the map carries the reason in a field a consumer can read (absent and empty distinguishable), a cache hit repeats the line, and a test covers both."  # 0e3d
+    fields: {}  # 0e3d

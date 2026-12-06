@@ -1,0 +1,22 @@
+- op: create  # cf8f
+  at: '2026-12-06T13:55:51Z'  # cf8f
+  by: agent  # cf8f
+  actor: jgstern_agent  # cf8f
+  clock: 1  # cf8f
+  nonce: cf8f  # cf8f
+  data:  # cf8f
+    kind: work_item  # cf8f
+    title: "scala: a nested type brought in by a selector import (import Free.{Pure}) is not placed, so every same-named declaration of the run is a candidate, seen on cats Free.scala:224"  # cf8f
+    status: todo_hard  # cf8f
+    priority: 3  # cf8f
+    parent:  # cf8f
+    tags:  # cf8f
+    - scala  # cf8f
+    - call_graph  # cf8f
+    - batch7_followup  # cf8f
+    isbefore: []  # cf8f
+    duplicate_of: []  # cf8f
+    not_duplicate_of: []  # cf8f
+    pr_ref:  # cf8f
+    description: "REPRO (Swift and Scala branch tip): cats core Free.scala:224 `Pure(a)`: the candidates include FreeApplicative.Pure, FreeInvariantMonoidal.Pure and alleycats Pure.apply. Before the case-class apply change it was typed through alleycats' apply.\n\nMECHANISM: the typer's _full_name returns None for a name imported by a selector clause from an object, so every declaration of that short name is read. Related: WI-niriz (a name-keyed registry keeps a same-named other), WI-damuj (a member imported from an object).\n\nEXTENT: cats only, this site read.\n\nCLOSE WHEN: the candidates at Free.scala:224 are Free.Pure alone and the call's result is typed Free.Pure."  # cf8f
+    fields: {}  # cf8f

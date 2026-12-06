@@ -1,0 +1,22 @@
+- op: create  # 9ea5
+  at: '2026-12-06T12:25:59Z'  # 9ea5
+  by: agent  # 9ea5
+  actor: jgstern_agent  # 9ea5
+  clock: 1  # 9ea5
+  nonce: 9ea5  # 9ea5
+  data:  # 9ea5
+    kind: work_item  # 9ea5
+    title: "cycle_log and cycle_mentions start programs without the git wrapper: bare git from PATH and <repo>/scripts/tracker"  # 9ea5
+    status: todo_hard  # 9ea5
+    priority: 4  # 9ea5
+    parent:  # 9ea5
+    tags:  # 9ea5
+    - security  # 9ea5
+    - dev_tools  # 9ea5
+    - sec9_followup  # 9ea5
+    isbefore: []  # 9ea5
+    duplicate_of: []  # 9ea5
+    not_duplicate_of: []  # 9ea5
+    pr_ref:  # 9ea5
+    description: "REPRO (read from the code by the first adversarial review, L7; not run): `python -m hypergumbo_core.cycle_log collect` against a repository with a trap `scripts/tracker`.\n\nMECHANISM: cycle_log._git and cycle_mentions.items_from_tracker call subprocess.run directly: git is found on the whole PATH with the caller's environment, and the tracker script is the repository's own file.\n\nEXTENT: those two modules; they run from smart-test's recorder on hypergumbo's own checkout, not on a default analysis of another repository. The tracker package's own git launches and the install-* launches were not swept.\n\nCLOSE WHEN: both go through safety_zones.repo_inspect_git (or a resolved path outside the repository), or refuse any repository other than hypergumbo's own checkout, with a test."  # 9ea5
+    fields: {}  # 9ea5

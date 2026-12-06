@@ -1,0 +1,21 @@
+- op: create  # 867f
+  at: '2026-12-06T13:40:23Z'  # 867f
+  by: agent  # 867f
+  actor: jgstern_agent  # 867f
+  clock: 1  # 867f
+  nonce: 867f  # 867f
+  data:  # 867f
+    kind: work_item  # 867f
+    title: "Analysing a subdirectory treats the rest of the repository as outside it: a program on a PATH entry elsewhere in the repository still runs"  # 867f
+    status: todo_hard  # 867f
+    priority: 3  # 867f
+    parent:  # 867f
+    tags:  # 867f
+    - security  # 867f
+    - sec9_followup  # 867f
+    isbefore: []  # 867f
+    duplicate_of: []  # 867f
+    not_duplicate_of: []  # 867f
+    pr_ref:  # 867f
+    description: "REPRO (2026-12-06, second adversarial review trap ~/hg_wt_scratch/sec9/review2/traps/itrap, re-run on the hardening branch tip): with an absolute PATH entry <R>/bin holding trap programs, `hypergumbo survey <R>/sub` writes 2 marker lines (the repository's node and rust-analyzer answer the probes). `survey <R>` writes none.\n\nMECHANISM: the run declares the directory named on the command line as its analysis root (tool_path.set_analysis_root), and \"inside the repository\" is tested against that directory. The enclosing work tree's top level is not used.\n\nEXTENT: every resolve_outside / outside_path caller (git, the probes, the index runs, gitleaks). Needs a user whose PATH holds an absolute entry inside the repository they analyse part of.\n\nOPTION AND ITS COST: take as the root the nearest ancestor of the named directory that holds a `.git` entry. A user whose home directory is itself a repository (a dotfiles checkout) then loses every tool under it (~/.cargo/bin, ~/.local/bin) whenever they analyse a tree with no `.git` of its own: all probes refuse, and git may.\n\nCLOSE WHEN: the owner rules on the option (or another), it is built, and a trap test with a subdirectory shows no marker; or SECURITY.md keeps stating the limit and the owner accepts it."  # 867f
+    fields: {}  # 867f

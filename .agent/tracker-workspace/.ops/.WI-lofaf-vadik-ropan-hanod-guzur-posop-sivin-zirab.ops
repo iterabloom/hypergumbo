@@ -1,0 +1,29 @@
+- op: create  # 5457
+  at: '2026-12-06T12:27:03Z'  # 5457
+  by: agent  # 5457
+  actor: jgstern_agent  # 5457
+  clock: 1  # 5457
+  nonce: '5457'  # 5457
+  data:  # 5457
+    kind: work_item  # 5457
+    title: "Behind --in-repo-catalogues the project tier's io_primitives accepts a path outside the repository and its YAML error echoes a line of that file; a symlink loop at the path exits 70"  # 5457
+    status: todo_hard  # 5457
+    priority: 3  # 5457
+    parent:  # 5457
+    tags:  # 5457
+    - security  # 5457
+    - verify_claims  # 5457
+    - sec9_followup  # 5457
+    isbefore: []  # 5457
+    duplicate_of: []  # 5457
+    not_duplicate_of: []  # 5457
+    pr_ref:  # 5457
+    description: "REPRO (second adversarial review, LOW 7, ~/hg_wt_scratch/sec9/review2/REVIEW2_sec9.md, on dev and the hardening branch alike): a `.hypergumbo.toml` whose io_primitives overlay names a file outside the repository, run with --in-repo-catalogues: the file is read and a YAML error prints one of its lines. A symlink loop at the catalogue path exits 70.\n\nMECHANISM: the overlay path is not confined to the repository, and the loader's error text quotes the file. Loading is opt-in (ADR-0061 ruling 4), so a default run is not affected.\n\nEXTENT: the io_primitives overlay; the review's file lists every project-tier key and what it can reach. Other catalogue path keys not tried.\n\nCLOSE WHEN: a project-tier catalogue path that resolves outside the repository is refused naming the key, a loop is a named error (exit 2), and the YAML error quotes no content of a file outside the repository."  # 5457
+    fields: {}  # 5457
+- op: discuss  # 99ec
+  at: '2026-12-06T13:40:54Z'  # 99ec
+  by: agent  # 99ec
+  actor: jgstern_agent  # 99ec
+  clock: 2  # 99ec
+  nonce: 99ec  # 99ec
+  message: "MORE FROM THE SAME REVIEW, RE-RUN BY THE WORKER ON THE HARDENING BRANCH TIP (traps ~/hg_wt_scratch/sec9/review2/traps/ioabs, catloop, iofifo): ioabs with --in-repo-catalogues loads <scratch>/elsewhere/secret.yaml and echoes a line of it in the YAML error; catloop exits 70 with RuntimeError: Symlink loop from in_repo_catalogues.is_inside's resolve(); a FIFO at the catalogue path hangs (rc 124; so does a default survey of that repository: WI-jijul); a committed link out of the repository is tiered \"yours\" by verify_claims.catalogue_tiers, because is_inside is false and item.named is false (git_state, which since the branch reads a target outside as untracked, is never asked). MECHANISM, fuller: the loader accepts any path; is_inside uses a strict resolve(); the read opens without a file-type check; the tier rule reads \"not inside\" as the user's own. io_primitives is the only project-tier catalogue key. CLOSE WHEN, added: a non-regular file at the path is refused with a message, and a repository-supplied link out of the tree is not tiered \"yours\"."  # 99ec

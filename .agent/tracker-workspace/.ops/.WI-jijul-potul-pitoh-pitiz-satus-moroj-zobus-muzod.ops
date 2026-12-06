@@ -1,0 +1,22 @@
+- op: create  # 1f8c
+  at: '2026-12-06T12:25:47Z'  # 1f8c
+  by: agent  # 1f8c
+  actor: jgstern_agent  # 1f8c
+  clock: 1  # 1f8c
+  nonce: 1f8c  # 1f8c
+  data:  # 1f8c
+    kind: work_item  # 1f8c
+    title: "A FIFO anywhere in the analysed tree hangs a default survey, seen on a repository holding a named pipe b.py"  # 1f8c
+    status: todo_hard  # 1f8c
+    priority: 2  # 1f8c
+    parent:  # 1f8c
+    tags:  # 1f8c
+    - security  # 1f8c
+    - robustness  # 1f8c
+    - sec9_followup  # 1f8c
+    isbefore: []  # 1f8c
+    duplicate_of: []  # 1f8c
+    not_duplicate_of: []  # 1f8c
+    pr_ref:  # 1f8c
+    description: "REPRO (2026-12-06, dev and the hardening branch alike; fixture ~/hg_wt_scratch/sec9/review/traps/fifo2): a repository with `mkfifo b.py`; `timeout 60 hypergumbo survey <repo>` exits 124.\n\nMECHANISM: not located. Some pass opens the file and blocks on the read. git_state._blob_id would block too, masked by the earlier hang; behind --in-repo-catalogues a FIFO at a catalogue path hangs as well (second review, ~/hg_wt_scratch/sec9/review2/REVIEW2_sec9.md).\n\nEXTENT: survey run only. Sockets and device files not tried; sketch, verify-claims and the other subcommands not run on it. A hostile repository can stop any run this way (a hang, nothing executed).\n\nCLOSE WHEN: files that are not regular files are skipped before any open, the skip is counted where skipped files are counted, and a trap test with a FIFO finishes for survey and sketch."  # 1f8c
+    fields: {}  # 1f8c

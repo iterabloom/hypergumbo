@@ -1,0 +1,21 @@
+- op: create  # c457
+  at: '2026-12-06T12:26:41Z'  # c457
+  by: agent  # c457
+  actor: jgstern_agent  # c457
+  clock: 1  # c457
+  nonce: c457  # c457
+  data:  # c457
+    kind: work_item  # c457
+    title: "Node and edge order differs between two surveys of one tree by the same code, seen on ripgrep TOML nodes"  # c457
+    status: todo_hard  # c457
+    priority: 2  # c457
+    parent:  # c457
+    tags:  # c457
+    - determinism  # c457
+    - sec9_followup  # c457
+    isbefore: []  # c457
+    duplicate_of: []  # c457
+    not_duplicate_of: []  # c457
+    pr_ref:  # c457
+    description: "REPRO (2026-12-06, worker measurement, maps gzipped in ~/hg_wt_scratch/sec9/measure/rgagain): survey ~/curriculum_repos/ripgrep twice with one checkout of the code. Node order differs at 25 positions, all swaps of TOML `dependency` / `package` nodes of one name in different manifests (e.g. `bstr` in crates/cli and crates/globset); edge order at 4. The 4k/16k/64k tiers then list a different fifth top-path pattern (`Cargo.toml` or `fuzz/`, both count 2), tier_tokens_used off by 1. Seen with three different commits of the code, 11 runs.\n\nMECHANISM: not located. Ties broken by arrival order somewhere after a parallel phase. Possibly related: WI-zukib (linkers of one priority group share lists while siblings run). The Unreleased changelog says \"Node and edge order no longer depends on thread timing\", which this contradicts.\n\nEXTENT: ripgrep only. Other trees and other node kinds not measured. Any A/B that diffs two maps byte for byte is affected, and the tiers' content is.\n\nCLOSE WHEN: ten surveys of ripgrep by one checkout give identical node order, edge order and tier files, the mechanism is named, and top-path ties break by pattern."  # c457
+    fields: {}  # c457
