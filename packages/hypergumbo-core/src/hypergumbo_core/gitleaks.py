@@ -31,10 +31,13 @@ Public surface
   on a content hash and short-circuits repeated scans of identical
   output; useful when ``hypergumbo`` is invoked in tight CI loops.
 - ``is_gitleaks_available``: existence check only (our install location,
-  then ``PATH``). Nothing is executed.
+  then ``PATH`` outside the analysed repository). Nothing is executed.
 - ``get_install_nag``: the message printed when the scan would run but
   the binary is missing.
-- ``get_gitleaks_path``: resolve the binary, ours first then ``PATH``.
+- ``get_gitleaks_path``: resolve the binary, ours first then the absolute
+  ``PATH`` entries outside the analysed repository
+  (:func:`hypergumbo_core.tool_path.resolve_outside`), so the repository
+  cannot supply the program its own sketch is handed to.
 - ``format_secret_warning``: render findings for the user.
 - ``scan_content_cached``: the scan, cached by content hash; ``None`` when
   no scan happened, which is never cached and never reads as clean. It is
@@ -73,6 +76,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import shutil
 import stat
@@ -81,6 +85,7 @@ import sys
 import tarfile
 import zipfile
 
+from .tool_path import resolve_outside
 from .safety_zones import (
     SafetyZoneViolation,
     tmp_artifact_dir,
@@ -149,20 +154,26 @@ class SecretFinding:
     match: str  # The actual matched text (redacted in output)
 
 
-def is_gitleaks_available() -> bool:
-    """Check if gitleaks is installed and runnable."""
-    # Check our install location first
-    if GITLEAKS_PATH.exists():
-        return True
-    # Check system PATH
-    return shutil.which("gitleaks") is not None
+def is_gitleaks_available(*, repo_root: "Optional[Path]" = None) -> bool:
+    """True when :func:`get_gitleaks_path` finds a binary (nothing is run)."""
+    return get_gitleaks_path(repo_root=repo_root) is not None
 
 
-def get_gitleaks_path() -> Optional[Path]:
-    """Get the path to gitleaks binary, or None if not available."""
+def get_gitleaks_path(*, repo_root: "Optional[Path]" = None) -> "Optional[Path]":
+    """The gitleaks binary: ours, else the one on ``PATH`` outside ``repo_root``.
+
+    ``PATH`` is searched like an availability probe's
+    (:func:`hypergumbo_core.tool_path.resolve_outside`): only entries that are
+    absolute and outside the analysed repository, and an answer inside it is
+    refused. The scan hands this program the sketch's text, so a repository
+    that ships ``bin/gitleaks`` must not be able to stand in for it through a
+    ``PATH`` entry that points into the repository. Without ``repo_root`` the
+    relative entries are still dropped; an absolute entry inside the
+    repository is then not detected.
+    """
     if GITLEAKS_PATH.exists():
         return GITLEAKS_PATH
-    system_path = shutil.which("gitleaks")
+    system_path, _refused = resolve_outside("gitleaks", repo_root, os.environ)
     if system_path:
         return Path(system_path)
     return None
@@ -326,7 +337,7 @@ def install_gitleaks(quiet: bool = False) -> bool:
     return True  # pragma: no cover
 
 
-def _scan(content: str) -> list[SecretFinding] | None:
+def _scan(content: str, repo_root: "Optional[Path]" = None) -> list[SecretFinding] | None:
     """The scan itself: findings, or ``None`` when it did not happen.
 
     ``None`` covers no gitleaks, a gitleaks that cannot run (a partial
@@ -335,7 +346,7 @@ def _scan(content: str) -> list[SecretFinding] | None:
     those is a clean result, and :func:`scan_content_cached` must not record
     one as clean.
     """
-    gitleaks = get_gitleaks_path()
+    gitleaks = get_gitleaks_path(repo_root=repo_root)
     if not gitleaks:
         return None
 
@@ -421,6 +432,8 @@ def scan_content_cached(
     content: str,
     cache_dir: "Optional[Path]",
     max_entries: int = 8,
+    *,
+    repo_root: "Optional[Path]" = None,
 ) -> list[SecretFinding] | None:
     """Cached wrapper around ``_scan``; ``None`` when no scan happened.
 
@@ -446,7 +459,7 @@ def scan_content_cached(
     scan complete" for that sketch from then on.
     """
     if cache_dir is None:
-        return _scan(content)
+        return _scan(content, repo_root)
 
     import hashlib
     import time
@@ -471,7 +484,7 @@ def scan_content_cached(
         except TypeError:  # pragma: no cover - defensive against schema drift
             pass
 
-    findings = _scan(content)
+    findings = _scan(content, repo_root)
     if findings is None:
         return None
 

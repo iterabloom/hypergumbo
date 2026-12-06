@@ -1332,8 +1332,8 @@ def cmd_sketch(args: argparse.Namespace) -> int:
     # source-file change rotates the directory and invalidates the cache.
     no_secret_scan = getattr(args, "no_secret_scan", False)
     if not no_secret_scan:
-        if is_gitleaks_available():
-            findings = scan_content_cached(sketch, cache_dir)
+        if is_gitleaks_available(repo_root=repo_root):
+            findings = scan_content_cached(sketch, cache_dir, repo_root=repo_root)
             if findings is None:
                 # gitleaks is there but did not run, timed out, or wrote
                 # nothing readable. Saying "complete" here would be the lie.
