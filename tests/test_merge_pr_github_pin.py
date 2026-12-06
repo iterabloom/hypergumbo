@@ -41,10 +41,14 @@ def _merge_requests(log) -> list[dict]:
             if c["method"] == "PUT" and (c["url"] or "").endswith("/pulls/42/merge")]
 
 
-def _run_merge_pr(tmp_path, fixtures):
+def _run_merge_pr(tmp_path, fixtures, *argv: str, **env: str):
     repo = fake_repo(tmp_path, "https://github.com/o/r.git")
-    return run_script("merge-pr", repo, ("42",), fixtures=fixtures, env=_GH,
+    return run_script("merge-pr", repo, ("42", *argv), fixtures=fixtures, env={**_GH, **env},
                       bindir=bindir_with_fakes(tmp_path))
+
+
+_MERGE_OK = {"match": f"PUT {PULL}/merge", "code": 200, "body": json.dumps({"merged": True})}
+_PULL_OPEN = {"match": f"GET {PULL}", "code": 200, "body": _pull()}
 
 
 class TestMergePrPinsTheCommitItChecked:
@@ -67,8 +71,43 @@ class TestMergePrPinsTheCommitItChecked:
         ])
         assert r.returncode == 1, r.stdout + r.stderr
         assert _merge_requests(logs["curl"]), "no merge was asked for"  # reach
-        assert f"is no longer the commit CI passed on ({SHA[:7]})" in r.stdout, r.stdout
+        assert f"head is not the commit CI passed on ({SHA[:7]})" in r.stdout, r.stdout
         assert "nothing was merged" in r.stdout
+
+    def test_a_poll_that_passes_is_merged_on_the_commit_it_polled(self, tmp_path) -> None:
+        """``--wait-for-ci``: the poll (its test seam answers "passed") and the merge request
+        in one run of the real script."""
+        r, logs = _run_merge_pr(tmp_path, [_MERGE_OK, _PULL_OPEN], "--wait-for-ci",
+                                AUTOPR_TEST_POLL_EXITS="0",
+                                AUTOPR_TEST_POLL_EXITS_POS=str(tmp_path / "pos"))
+        sent = _merge_requests(logs["curl"])
+        assert sent, r.stdout + r.stderr  # reach
+        assert sent[0] == {"merge_method": "rebase", "sha": SHA}
+
+    def test_a_red_aggregate_whose_gate_job_passed_is_merged_pinned(self, tmp_path) -> None:
+        """GitHub's status entries carry ``state``; the gate job is read by that key."""
+        body = json.dumps({"state": "failure", "statuses": [
+            {"context": "ci/x/pytest", "state": "failure"},
+            {"context": "ci/x/ci-complete", "state": "success"}]})
+        r, logs = _run_merge_pr(tmp_path, [
+            _MERGE_OK, {"match": f"/commits/{SHA}/status", "code": 200, "body": body}, _PULL_OPEN])
+        sent = _merge_requests(logs["curl"])
+        assert sent, r.stdout + r.stderr  # reach
+        assert sent[0] == {"merge_method": "rebase", "sha": SHA}
+
+    def test_a_status_that_cannot_be_read_asks_for_no_merge(self, tmp_path) -> None:
+        """It used to "proceed with caution": a merge with no CI verdict and no pin."""
+        r, logs = _run_merge_pr(tmp_path, [
+            _MERGE_OK, {"match": f"/commits/{SHA}/status", "code": 500, "body": "{}"}, _PULL_OPEN])
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "refusing to merge" in r.stdout and "--wait-for-ci" in r.stdout, r.stdout
+        assert not _merge_requests(logs["curl"])
+
+    def test_a_status_with_no_known_state_asks_for_no_merge(self, tmp_path) -> None:
+        r, logs = _run_merge_pr(tmp_path, [_MERGE_OK, _status(""), _PULL_OPEN])
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "refusing to merge" in r.stdout, r.stdout
+        assert not _merge_requests(logs["curl"])
 
     def test_a_pending_status_asks_for_no_merge(self, tmp_path) -> None:
         """Control: the refusal that was already there."""
@@ -92,6 +131,16 @@ class TestThePollRecordsWhatItPassedOn:
     def test_a_poll_that_passes_records_its_commit(self, tmp_path) -> None:
         assert self._poll(tmp_path, "0") == f"RC=0 PIN={SHA}"
 
+    def test_a_poll_that_fails_after_one_that_passed_leaves_nothing_recorded(self, tmp_path) -> None:
+        repo = fake_repo(tmp_path, "https://github.com/o/r.git")
+        r, _ = run_lib(
+            repo, f'detect_api_base; poll_ci {SHA} >/dev/null; poll_ci {"b2" * 20} >/dev/null; '
+                  'echo "RC=$? PIN=${CI_PASSED_SHA:-none}"',
+            env={**_GH, "AUTOPR_TEST_POLL_EXITS": "0:1",
+                 "AUTOPR_TEST_POLL_EXITS_POS": str(tmp_path / "pos")},
+            bindir=bindir_with_fakes(tmp_path))
+        assert r.stdout.strip().splitlines()[-1] == "RC=1 PIN=none", r.stdout
+
     def test_a_poll_that_does_not_pass_records_nothing(self, tmp_path) -> None:
         assert self._poll(tmp_path, "1") == "RC=1 PIN=none"
         timed_out = tmp_path / "timed-out"
@@ -100,14 +149,18 @@ class TestThePollRecordsWhatItPassedOn:
 
 
 class TestTheMergeRequest:
-    def _merge(self, tmp_path, assignment: str, code: int = 200):
+    def _merge(self, tmp_path, assignment: str, code: int = 200, **env: str):
         repo = fake_repo(tmp_path, "https://github.com/o/r.git")
         return run_lib(
             repo, f'detect_api_base; {assignment} do_merge 42 "t" "d" "abc123"; echo "RC=$?"',
             fixtures=[
                 {"match": f"PUT {PULL}/merge", "code": code, "body": json.dumps({"merged": code == 200})},
                 {"match": f"GET {PULL}", "code": 200, "body": json.dumps({"merged": False})},
-            ], env=_GH, bindir=bindir_with_fakes(tmp_path))
+            ], env={**_GH, **env}, bindir=bindir_with_fakes(tmp_path))
+
+    def test_a_value_from_the_callers_environment_is_not_a_poll_that_passed(self, tmp_path) -> None:
+        _r, log = self._merge(tmp_path, "", CI_PASSED_SHA="b2" * 20)
+        assert _merge_requests(log)[0] == {"merge_method": "rebase"}
 
     def test_with_no_poll_recorded_the_request_names_no_commit(self, tmp_path) -> None:
         """A caller that checked nothing through the lib is not given a pin it did not earn."""

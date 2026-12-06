@@ -79,11 +79,14 @@ _github_do_merge() {
 		echo "🚀 Attempting rebase merge (GitHub backend)..."
 	fi
 
-	local method payload last_code=""
+	local method payload last_code="" head_refused=false
 	for method in "${methods[@]}"; do
 		payload="{\"merge_method\": \"$method\"${pinned:+, \"sha\": \"$pinned\"}}"
 		api_call PUT "$API_BASE/pulls/$pr_num/merge" "$payload" || true
 		last_code="$API_HTTP_CODE"
+		# 409 is GitHub's answer to a `sha` that is not the head; a conflict or a
+		# method the repository does not allow is a 405.
+		[[ -n "$pinned" && "$last_code" == "409" ]] && head_refused=true
 		# GitHub returns 200 {merged:true} on success; a retry after a
 		# successful merge (or a 405 "already merged") also verifies true.
 		if _check_pr_merged "$pr_num"; then
@@ -94,9 +97,10 @@ _github_do_merge() {
 		fi
 	done
 
-	if [[ -n "$pinned" && "$last_code" == "409" ]]; then
-		echo "❌ The pull request's head is no longer the commit CI passed on (${pinned:0:7}): nothing was merged."
-		echo "   A commit was pushed after that one was read. Let CI run on the new head, then merge it."
+	if [[ "$head_refused" == "true" ]]; then
+		echo "❌ The pull request's head is not the commit CI passed on (${pinned:0:7}): nothing was merged."
+		echo "   Either a commit was pushed since, or the forge had not yet registered a push when the"
+		echo "   head was read. Let CI run on the head the pull request has now, then merge it."
 	fi
 	echo "❌ GitHub merge failed after trying: ${methods[*]} (last HTTP $last_code)"
 	echo ""
