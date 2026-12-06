@@ -678,11 +678,17 @@ for item in data:
 # (_github_do_merge), so the forge refuses a head that is no longer the one
 # that was polled: a push that lands during the poll, or a pull request whose
 # head the API reported stale, is never merged on another commit's green.
-# Recorded here, in the one function every caller polls through, so no caller
-# has to remember it.
+# Recorded here, in the function auto-pr and merge-pr poll through, so neither
+# has to remember it. (The tracker's auto-sync polls and merges with code of
+# its own, hypergumbo_tracker/sync.py, and is not pinned by this.)
+# It holds a value only for a poll that passed IN THIS PROCESS: it is emptied
+# when the lib is sourced, so a value in the caller's environment is nothing,
+# and a poll that does not pass empties it again.
+CI_PASSED_SHA=""
 poll_ci() {
 	local _verdict=0
 	_poll_ci_verdict "$@" || _verdict=$?
+	CI_PASSED_SHA=""
 	if [[ $_verdict -eq 0 ]]; then
 		CI_PASSED_SHA="${1:-}"
 	fi

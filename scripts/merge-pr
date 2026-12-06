@@ -336,7 +336,8 @@ try:
     data = json.load(sys.stdin)
     for s in data.get('statuses', []):
         if 'ci-complete' in s.get('context', ''):
-            print(s['status'])
+            # GitHub names the key `state`, Forgejo `status` (poll_ci reads both).
+            print(s.get('state') or s.get('status') or 'error')
             break
     else:
         print('not_found')
@@ -357,10 +358,17 @@ except Exception:
 			echo "   Use --wait-for-ci to poll until CI completes"
 			exit 1
 		else
-			echo "⚠️  CI state: $ci_state — proceeding with caution"
+			# Default-deny, as for the poll's verdicts (ci_verdict_permits_merge):
+			# only a status that says CI passed permits a merge. An unknown state
+			# used to "proceed with caution", which was a merge with no verdict.
+			echo "❌ CI state is '${ci_state}', not a pass — refusing to merge"
+			echo "   Use --wait-for-ci to poll until CI completes"
+			exit 1
 		fi
 	else
-		echo "⚠️  Could not fetch CI status (HTTP $API_HTTP_CODE) — proceeding with caution"
+		echo "❌ Could not read the CI status (HTTP $API_HTTP_CODE) — refusing to merge"
+		echo "   Use --wait-for-ci to poll, or run it again when the forge answers"
+		exit 1
 	fi
 fi
 
