@@ -419,8 +419,8 @@ def reaches(
       (a bare call, ``self.m()``): not read. An initializer or any other
       kind is not judged by this rule.
 
-    Definite only: what a symbol does not record (an attribute such as
-    ``@_disfavoredOverload``) is not read."""
+    Definite only: what the symbol records. An overload's preference
+    (``@_disfavoredOverload``) is not reachability: :func:`without_disfavoured`."""
     table = TABLES.get(language)
     if table is None or not table.screens_members:
         return True
@@ -432,6 +432,39 @@ def reaches(
     if candidate.kind == "method" and on_type is not None:
         return takes_no_receiver(candidate) == on_type
     return True
+
+
+#: The Swift attribute by which an overload loses to any other that can take
+#: the call (``meta["decorators"]``, as the Swift analyzer writes it).
+DISFAVOURED = "_disfavoredOverload"
+
+
+def disfavoured(candidate: "Symbol") -> bool:
+    """Does ``candidate`` carry ``@_disfavoredOverload`` among its recorded
+    ``meta["decorators"]``."""
+    decorators = (candidate.meta or {}).get("decorators")
+    return isinstance(decorators, list) and any(
+        isinstance(d, dict) and d.get("name") == DISFAVOURED for d in decorators
+    )
+
+
+def without_disfavoured(
+    candidates: Sequence["Symbol"], arg_count: Optional[int],
+) -> list["Symbol"]:
+    """``candidates`` without the disfavoured ones, when one that is not
+    disfavoured can take ``arg_count`` arguments (:func:`narrow_by_arity`);
+    else all of them.
+
+    WI-hinos. The attribute's own meaning: a ``@_disfavoredOverload``
+    declaration loses to ANY other viable overload, whatever else would
+    prefer it (needing no default argument, as NIO's ``executeThenClose``
+    without ``isolation:`` does). It is not a mismatch: the only overload
+    left is chosen. Read after the labels have screened the candidates and
+    before the count's preference among them, so it outranks that
+    preference as Swift's ranking does."""
+    if any(not disfavoured(c) for c in narrow_by_arity(candidates, arg_count)):
+        return [c for c in candidates if not disfavoured(c)]
+    return list(candidates)
 
 
 #: The verdicts for one candidate: one per argument, as

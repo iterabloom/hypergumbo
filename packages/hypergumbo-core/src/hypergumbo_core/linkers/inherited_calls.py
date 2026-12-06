@@ -334,7 +334,7 @@ from ..ir import (
 from ..member_names import member_owner
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, by_type_arguments,
-    narrow_by_arity, reaches, written_type_arguments,
+    narrow_by_arity, reaches, without_disfavoured, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1526,7 +1526,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         origin is typed as a receiver's origin is, and only when the stated
         types leave a tie. In a language whose table reads labels or a
         member's modifiers (Swift), a :class:`_Narrowing` that also screens
-        the candidates before the count."""
+        the candidates before the count: those the call reaches and its labels
+        bind, without a ``@_disfavoredOverload`` one while another remains
+        (``overload_arity.without_disfavoured``)."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
         written = written_type_arguments(edge.meta)
@@ -1561,14 +1563,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         stated = arguments
 
         def screen(candidates: list[Symbol]) -> list[Symbol]:
-            return [
+            return without_disfavoured([
                 c for c in candidates
                 if reaches(c, language=language, on_type=on_type, caller_path=caller.path)
                 and not (table.binds_by_label and cannot_bind(
                     stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
                     language=language,
                 ))
-            ]
+            ], len(stated))
 
         return _Narrowing(after, screen)
 
