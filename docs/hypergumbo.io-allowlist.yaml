@@ -142,7 +142,7 @@ modules:
       count: 8
       zone: in_process
       commands:
-      - <any> (--backend; main's pre-scan)
+      - <any> (--backend; main, once the arguments are parsed)
       purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER,
         HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT and HYPERGUMBO_SCIP_JAVA (1 or 0); written only from the
         flag, which outranks the variable, never from config
@@ -606,10 +606,10 @@ modules:
       - install-rust-analyzer
       - add-extras
       - remove-extras
-      - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main's
-        pre-scan)
+      - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main,
+        once the arguments are parsed)
       purpose: 'repo_inspection wrapper: installed-and-version probe that reads nothing (add-extras
-        and remove-extras ask it whether rust-analyzer is installed; main''s --backend pre-scan asks
+        and remove-extras ask it whether rust-analyzer is installed; main''s --backend check asks
         whether the chosen backend''s binary runs)'
     - function: repo_inspect_scan
       primitive: subprocess.run
@@ -630,12 +630,9 @@ modules:
       - build-grammars
       - add-extras
       - <analysis>
-      - <any> with --backend scip-typescript (main's pre-scan)
       purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks scan
         working directory; the grammar build directory; rust-analyzer graceful-degrade probe;
-        scip-python index scratch; scip-typescript index scratch; scip-java index scratch;
-        the empty directory the scip-typescript version probe runs in, so that nothing of
-        the analysed repository is its working directory)
+        scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
     - function: tmp_artifact_extract
       primitive: '*.extractall'
       family: fs_write
