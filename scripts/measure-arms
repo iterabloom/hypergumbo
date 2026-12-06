@@ -95,13 +95,19 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     cap. A line carries no column, so two calls of one target on one line are
     one site. A linker edge that resolves a stub it does NOT supersede states
     one line only, and the map says nothing about the stub's other sites.
-    Per (caller, line) the destinations of the two arms are diffed: when the
-    base lost ``r`` destinations there and the after arm gained ``a``,
-    ``min(r, a)`` are RE-POINTED (one site, counted once, never as a loss plus
-    a gain), the rest lost or gained. Pairing is by count, not by name or type,
-    so a re-point from a type to its constructor counts as one; a line holding two
-    different calls, one losing its target and the other gaining one, also
-    counts as one re-point, which puts it in the re-pointed sample to be read.
+    Per (caller, line) the destinations of the two arms are diffed. A site
+    where exactly ONE destination was removed and exactly ONE added is
+    RE-POINTED (counted once, never as a loss plus a gain), whatever the
+    names and types, so a re-point from a type to its constructor counts as
+    one; a line holding two different calls, one losing its target and the
+    other gaining one, also reads as one re-point (see
+    ``repointed_other_name`` below). With any other counts nothing is paired:
+    every removed destination is lost and every added one gained, so no
+    count depends on which removed id would go with which added one, or on
+    how node ids sort. Samples and the packet order sites and destinations by
+    place (file, line, span, kind), never by id; where a site has several
+    sampled items, the one it gives the packet is drawn by the seed, and the
+    key records the draw (``site_draw``).
     GAINED AND LOST SAY WHAT KIND: ``gained_new_site`` (the base resolves no
     destination at that caller and line: a newly resolved call) and
     ``gained_extra_dst`` (the base already resolves one there and this is
@@ -920,16 +926,13 @@ def tie_sites(arm: Arm, language: str, etype: str) -> int:
     return n
 
 
-def _id_name(nid: str) -> str:
-    """The name slot of a ``lang:path:span:name:kind`` id (the id itself otherwise)."""
-    parts = nid.rsplit(":", 2)
-    return short_name(parts[-2]) if len(parts) == 3 else nid
-
-
 def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
                ) -> tuple[list[Unit], list[Unit], list[Repoint]]:
-    """Gained, lost and re-pointed sites; a re-point pairs one destination the base
-    lost at a (caller, line) with one the after arm gained there. Type-blind."""
+    """Gained, lost and re-pointed sites, type-blind. A site (caller, line) with
+    exactly ONE destination removed and exactly ONE added is re-pointed; with
+    any other counts nothing is paired (every removed destination is lost and
+    every added one gained), so no result depends on which removed id would
+    have been matched with which added one, or on how ids sort."""
     before: dict[Site, set[str]] = defaultdict(set)
     after: dict[Site, set[str]] = defaultdict(set)
     for s, ln, d in base_units:
@@ -942,18 +945,9 @@ def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
     for site in sorted(set(before) | set(after), key=repr):
         removed = sorted(before.get(site, set()) - after.get(site, set()))
         added = sorted(after.get(site, set()) - before.get(site, set()))
-        # Which removed goes with which added is presentation only (same name
-        # first, then sorted order); the count is min(len(removed), len(added)).
-        pairs = []
-        for old in list(removed):
-            match = next((n for n in added if _id_name(n) == _id_name(old)), None)
-            if match is not None:
-                pairs.append((old, match))
-                removed.remove(old)
-                added.remove(match)
-        while removed and added:
-            pairs.append((removed.pop(0), added.pop(0)))
-        repointed += [(site[0], site[1], o, n) for o, n in pairs]
+        if len(removed) == 1 and len(added) == 1:
+            repointed.append((site[0], site[1], removed[0], added[0]))
+            continue
         lost += [(site[0], site[1], d) for d in removed]
         gained += [(site[0], site[1], d) for d in added]
     return gained, lost, repointed
@@ -1136,9 +1130,32 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
     return out
 
 
-def _sample(items: list[Any], k: int, seed: str) -> list[Any]:
-    items = sorted(items, key=repr)
+def _sample(items: list[Any], k: int, seed: str,
+            key: Callable[[Any], Any] = repr) -> list[Any]:
+    items = sorted(items, key=key)
     return items if len(items) <= k else random.Random(seed).sample(items, k)  # noqa: S311
+
+
+def _place(node: Optional[dict[str, Any]]) -> tuple[Any, ...]:
+    """Where a declaration is: file, span, kind. Not its name."""
+    n = node or {}
+    span = n.get("span") or {}
+    return (str(n.get("path")), span.get("start_line") or 0, span.get("end_line") or 0,
+            str(n.get("kind")))
+
+
+def position_key(base: Arm, new: Arm) -> Callable[[Any], tuple[Any, ...]]:
+    """An order of sites and their items by place (the caller's file, the line,
+    then each destination's file, span and kind), the ids only to break a tie
+    of places: renaming a node moves nothing in a sample or the packet."""
+    def node_of(nid: Any) -> Optional[dict[str, Any]]:
+        return new.nodes.get(nid) or base.nodes.get(nid)
+
+    def key(item: Any) -> tuple[Any, ...]:
+        src, line, *dsts = item
+        dst_ids = [d for d in dsts if isinstance(d, str) and (d in new.nodes or d in base.nodes)]
+        return (_place(node_of(src)), repr(line), *(_place(node_of(d)) for d in dst_ids), repr(item))
+    return key
 
 
 #: The four kinds of gained and lost sites, sampled together (stratified).
@@ -1373,27 +1390,26 @@ def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> lis
     type's part in another file, could be the right answer), and not a
     destination this caller and line reaches in either arm."""
     want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
-    return [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items())
+    return [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items(),
+                                                            key=lambda kv: (_place(kv[1]), kv[0]))
             if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
             and n.get("name") != name and _family(n.get("kind")) == family
             and call_name(n) == want]
 
 
 def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: str,
-                   picked: list[Any], items: list[dict[str, Any]], seen: set[Any], seed: int) -> None:
-    """Packet items for the sampled sites, one per site: the NEW destination of
-    a gained site or a re-point to a namesake, the OLD one of a lost site; for a
-    re-point to another name, one of the two by a seeded draw (the key says
-    which). Each carries its admissible plants."""
+                   picked: list[Any], by_site: dict[Any, list[dict[str, Any]]], seed: int) -> None:
+    """Packet candidates for the sampled sites, gathered per site: the NEW
+    destination of a gained site or a re-point to a namesake, the OLD one of a
+    lost site; for a re-point to another name, one of the two by a seeded draw
+    (the key says which). Each carries its admissible plants.
+    :func:`draw_per_site` then keeps one item per site."""
     if t["path"] is None:
         raise Refusal(f"{t['tree']}: no repository path for the packet (give --trees-file)")
     inverse = {v: k for k, v in diff.renamed.items()}
     other_name = set(diff.repointed_other_name)
     for it in picked:
         src, line = it[0], it[1]
-        if (t["tree"], src, line) in seen:
-            continue
-        seen.add((t["tree"], src, line))
         which = "new"
         if how.startswith("lost") or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
                 f"{seed}:{t['tree']}:{src}:{line}:which").random() < 0.5):
@@ -1404,13 +1420,36 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
         target_id = inverse.get(dst, dst) if which == "old" else dst
         types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
-        items.append({
+        by_site[(t["tree"], src, line)].append({
             "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
             "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
             "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
                      "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst,
                      **({"which": which} if how == "repointed" else {})},
+            "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id))),
             "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached)})
+
+
+#: The kinds a packet item can be, in the order a site's items are drawn from.
+PACKET_KINDS: tuple[str, ...] = ("gained_new_site", "gained_extra_dst", "lost_site", "lost_one_dst",
+                                 "repointed")
+
+
+def draw_per_site(by_site: dict[Any, list[dict[str, Any]]], seed: int) -> list[dict[str, Any]]:
+    """One item per site. A site with several sampled items (a lost destination
+    and two gained ones at one line) gives one, drawn by the seed over its
+    items in kind and place order, never by id; the key records the draw."""
+    out = []
+    for site in sorted(by_site, key=repr):
+        cands = sorted(by_site[site], key=lambda c: (c["_order"], repr(c["_key"])))
+        pick = random.Random(f"{seed}:{site}:site").randrange(len(cands)) if len(cands) > 1 else 0  # noqa: S311
+        item = dict(cands[pick])
+        item.pop("_order")
+        if len(cands) > 1:
+            item["_key"] = dict(item["_key"], site_draw={
+                "drawn": pick, "of": [{"how": c["_key"]["how"], "dst": c["_key"]["dst"]} for c in cands]})
+        out.append(item)
+    return out
 
 
 #: The lists and samples a comparison writes, in this order; the packet takes
@@ -1434,8 +1473,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         raise Refusal("no tree to compare (none is in both arms and of the language)")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, failures = [], []
-    items_out: list[dict[str, Any]] = []
-    seen: set[Any] = set()
+    by_site: dict[Any, list[dict[str, Any]]] = defaultdict(list)
     dest = (out or new_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     out_root = dest / (f"compare_{base_dir.resolve().name}" if dest == new_dir.resolve()
@@ -1482,18 +1520,20 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
                     fh.write(json.dumps([*it, *extra]) + "\n")
         # gained and lost: one sample of 2 x --sample, stratified over the four kinds
         alloc = stratify({k: len(v) for k, v in strata.items()}, 2 * sample)
-        picked_by = {k: _sample(v, alloc[k], f"{seed}:{t['tree']}:{k}") for k, v in strata.items()}
-        picked_by["repointed"] = _sample(diff.repointed, sample, f"{seed}:{t['tree']}:repointed")
-        picked_by["retyped"] = _sample(diff.retyped, sample, f"{seed}:{t['tree']}:retyped")
+        order = position_key(base, new)
+        picked_by = {k: _sample(v, alloc[k], f"{seed}:{t['tree']}:{k}", order)
+                     for k, v in strata.items()}
+        picked_by["repointed"] = _sample(diff.repointed, sample, f"{seed}:{t['tree']}:repointed", order)
+        picked_by["retyped"] = _sample(diff.retyped, sample, f"{seed}:{t['tree']}:retyped", order)
         for how in (*STRATA, "repointed", "retyped"):
             lines += sample_lines(diff, base, new, how, picked_by[how])
             if packet is not None and how != "retyped":
-                collect_packet(diff, base, new, t, how, picked_by[how], items_out, seen, seed)
+                collect_packet(diff, base, new, t, how, picked_by[how], by_site, seed)
         (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
         # a re-point to another name may be two calls on one line, one losing
         # its target and the other gaining one: read apart, by the orchestrator
         other = sample_lines(diff, base, new, "repointed", _sample(
-            diff.repointed_other_name, sample, f"{seed}:{t['tree']}:repointed_other_name"))
+            diff.repointed_other_name, sample, f"{seed}:{t['tree']}:repointed_other_name", order))
         (out / "repointed_other_name.txt").write_text("\n".join(other) + ("\n" if other else ""))
         _write_json(out / "summary.json", {
             "row": rows[-1], "renamed": diff.renamed, "ids_unchanged": diff.ids_unchanged,
@@ -1519,7 +1559,8 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
     _print_table(rows)
     print(f"rows written to {dest / MEASURED}; samples and lists under {out_root}")
     if packet is not None and key_dir is not None:
-        n_real, n_plant = write_packet(packet, key_dir, packet_name, items_out, plants, seed)
+        n_real, n_plant = write_packet(packet, key_dir, packet_name, draw_per_site(by_site, seed),
+                                       plants, seed)
         print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real} items, {n_plant} plants; "
               f"key in {key_dir}")
     return 0
