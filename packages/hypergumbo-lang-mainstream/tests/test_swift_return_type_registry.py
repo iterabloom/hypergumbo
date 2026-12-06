@@ -437,3 +437,46 @@ class TestATypeNameOnlyValidInsideTheDeclaration:
         assert _call(edges, "nosuchmethod").dst == (
             "swift:JSONDecoder:0-0:nosuchmethod:unresolved"
         )
+
+
+class TestAProtocolRequirement:
+    """WI-hinos. A function requirement records its labels and parameters, as
+    a method does, and feeds the return-type registry: a value typed by the
+    protocol has the result its requirement declares."""
+
+    PROTO = (
+        "import Foundation\n"
+        "protocol Maker {\n"
+        "    func session(for name: String, _ n: Int) -> URLSession\n"
+        "    static func shared() -> FileManager\n"
+        "    var count: Int { get }\n"
+        "    static var total: Int { get }\n"
+        "}\n"
+    )
+
+    def test_labels_and_parameters(self, tmp_path: Path) -> None:
+        root = tmp_path / "p"
+        root.mkdir()
+        (root / "p.swift").write_text(self.PROTO)
+        by_name = {s.name: s.meta for s in analyze_swift(root).symbols}
+        assert by_name["Maker.session"] == {
+            "arg_labels": ["for", None],
+            "parameters": [
+                {"name": "name", "type": "String", "default": False},
+                {"name": "n", "type": "Int", "default": False},
+            ],
+        }
+        assert by_name["Maker.shared"] == {"arg_labels": [], "parameters": [], "static": True}
+        # Control: a property requirement records no parameters, and a type
+        # property only that it is one.
+        assert by_name["Maker.count"] is None
+        assert by_name["Maker.total"] == {"static": True}
+
+    def test_the_requirement_s_result_types_the_value(self, tmp_path: Path) -> None:
+        edges = _edges(tmp_path / "r", {"p.swift": self.PROTO, "app.swift": (
+            "func go(m: Maker, u: URL) {\n"
+            "    let s = m.session(for: \"a\", 1)\n"
+            "    s.dataTask(with: u)\n"
+            "}\n"
+        )})
+        assert _call(edges, "dataTask").dst == "swift:URLSession:0-0:dataTask:unresolved"

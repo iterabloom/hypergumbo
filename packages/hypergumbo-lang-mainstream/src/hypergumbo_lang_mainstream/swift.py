@@ -2717,6 +2717,12 @@ def _extract_parsed_symbols(
 
                 if is_function:
                     signature = _extract_swift_signature(node, source)
+                    # WI-higob's registry, fed by a requirement as by a
+                    # method (``<Protocol>.<method>``): a value typed by the
+                    # protocol has the result its requirement declares.
+                    _ret_type = _swift_return_type_name(node, source)
+                    if _ret_type is not None:
+                        analysis.method_return_types.setdefault(full_name, _ret_type)
                 else:
                     # The declared type is the whole contract of a property
                     # requirement; read it from the same type_annotation slot
@@ -2764,7 +2770,14 @@ def _extract_parsed_symbols(
                     # carries no access modifier of its own.
                     is_exported=True,
                     qualified_name=qualified,
-                    meta=_swift_static_meta(modifiers) or None,
+                    # WI-hinos: a function requirement's labels and parameters,
+                    # as a method's, so the pass screens it by the call's
+                    # labels and count like any overload.
+                    meta={
+                        "arg_labels": _swift_parameter_labels(node, source),
+                        "parameters": _swift_parameter_entries(node, source),
+                        **_swift_static_meta(modifiers),
+                    } if is_function else (_swift_static_meta(modifiers) or None),
                 )
                 analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[full_name] = sym
