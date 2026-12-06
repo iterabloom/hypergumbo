@@ -126,7 +126,7 @@ instance member from a call on the type, a ``fileprivate`` member from
 another file) is dropped, so the count never prefers an overload taking it
 exactly with the wrong labels. Overloads still several are a TIE in a language whose overloads are
 chosen by their parameters' types (``argument_fit.judges``: Java, Kotlin,
-C#, Swift): the call stays unresolved and the linker reports them
+C#, Swift, Scala): the call stays unresolved and the linker reports them
 (``LinkerResult.refused``; the registry states them on the stub as
 ``candidates``), from every site (ADR-0064 ruling 4; INV-jutog). Elsewhere
 the walkers keep the one the index lists last and the declared-name step
