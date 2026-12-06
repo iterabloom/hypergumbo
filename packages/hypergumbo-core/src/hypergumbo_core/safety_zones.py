@@ -112,7 +112,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Mapping
 
-from .tool_path import outside_path, resolve_outside
+from .tool_path import neutral_directory, outside_path, resolve_outside
 
 
 class SafetyZoneViolation(RuntimeError):
@@ -852,14 +852,16 @@ def _git_launch(
     ``argv`` is ``["git", ("-C", dir)*, subcommand, args...]``. Its first word
     names the program and no more: git is resolved here by
     :func:`hypergumbo_core.tool_path.resolve_outside`, over the ``PATH``
-    entries that are absolute and outside the directory git is run in
-    (``cwd``, then each ``-C``), and refused when it resolves inside it.
-    ``env`` (the caller's, else the process's) is scrubbed the same way
-    either way.
+    entries that are absolute and outside the directory git is asked about
+    (``cwd``, then each ``-C``), and refused when it resolves inside it. That
+    directory reaches git as ONE absolute ``-C``, so git means the same by
+    every relative path in the arguments while the process itself starts
+    elsewhere (:func:`repo_inspect_git`). ``env`` (the caller's, else the
+    process's) is scrubbed the same way either way.
     """
     if not argv or os.path.basename(str(argv[0])) != "git":
         raise ValueError(f"repo_inspect_git runs git, not {argv[:1]!r}")
-    where = Path(os.getcwd() if cwd is None else cwd)
+    where = Path(os.getcwd()) / (os.getcwd() if cwd is None else cwd)
     i = 1
     while i + 1 < len(argv) and argv[i] == "-C":
         where = where / argv[i + 1]
@@ -880,7 +882,7 @@ def _git_launch(
     child.update(_GIT_ENV_SET)
     child["PATH"] = outside_path(where, base)
     options = [word for pair in _GIT_CONFIG_OVERRIDES for word in ("-c", pair)]
-    return ([git, *options, "--no-pager", *argv[1:i], sub, *_GIT_SUBCOMMANDS[sub],
+    return ([git, *options, "--no-pager", "-C", str(where), sub, *_GIT_SUBCOMMANDS[sub],
              *argv[i + 1:]], child)
 
 
@@ -944,9 +946,18 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     * a bare repository inside the analysed tree, found by discovery from a
       subdirectory, with config of its own: ``-c safe.bareRepository=explicit``;
     * the git binary itself: resolved here over the absolute ``PATH``
-      entries outside the directory git runs in (a relative entry such as
-      ``.`` or ``bin`` would find the repository's ``./git``), and the
-      child's ``PATH`` is the same.
+      entries outside the directory git is asked about (a relative entry
+      such as ``.`` or ``bin`` would find the repository's ``./git``), and
+      the child's ``PATH`` is the same;
+    * a version-manager shim for git (asdf and its kind pick the real
+      program from a ``.tool-versions`` they look for from their working
+      directory upward, and the repository can ship one naming
+      ``path:/proc/self/cwd/evil``): git is started in the filesystem root
+      (``tool_path.neutral_directory``) and pointed at the repository with
+      ``-C``, so a shim reads only ``/`` and the user's own global file;
+    * git's stdin (``include.path = /dev/stdin`` in the shipped config made
+      every git read hypergumbo's stdin to end of file): ``DEVNULL`` unless
+      the caller hands git ``input``.
 
     THE ENVIRONMENT. Dropped: the variables that point git at another
     repository, work tree, index or object store (``GIT_DIR``,
@@ -982,6 +993,9 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     """
     _safety_zone_barrier()
     argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"))
+    kwargs["cwd"] = neutral_directory()
+    if "input" not in kwargs and "stdin" not in kwargs:
+        kwargs["stdin"] = subprocess.DEVNULL
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
 
 

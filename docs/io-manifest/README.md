@@ -39,7 +39,9 @@ write	<out>/...
 tokenised and long hex strings replaced by `<sha>`. For `git`, the `-c
 key=value` pairs and `--no-pager` that hypergumbo puts before every git
 subcommand (its hardening, the same on every launch) are left out, so the
-line shows the command that ran. `connect` lines show the
+line shows the command that ran. The `-C <dir>` it is given is kept: git
+runs from the filesystem root, and `-C` names the directory it was asked
+about. `connect` lines show the
 address family and, for IP, `<ip>:<port>`. **Any `AF_INET` or `AF_INET6`
 connect fails the gate**, whatever this file says.
 
