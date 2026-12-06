@@ -388,6 +388,46 @@ def _function_type(text: str) -> bool:
     return _top_arrow(text) >= 0
 
 
+def _closure_against(arity: Any, written: str) -> str:
+    """A Swift closure that states its parameter count (``arity``) against a
+    function type: EXACT where the counts agree or the closure states none,
+    MISMATCH where they differ -- but for one parameter, which may be a tuple
+    the closure destructures (``{ a, b in }`` for ``((A, B)) -> R``): not
+    known."""
+    taking = _function_parameter_count(written)
+    if not isinstance(arity, int) or taking is None or arity == taking:
+        return EXACT
+    return UNKNOWN if taking == 1 else MISMATCH
+
+
+def _function_parameter_count(written: str) -> Optional[int]:
+    """How many parameters a function type written ``written`` takes
+    (``(A, B) throws -> R`` 2, ``() -> Void`` 0), its attributes, an
+    optional mark and enclosing parentheses looked through; ``None`` where
+    the spelling shows no parameter list."""
+    text = written.strip()
+    while text.startswith("@"):
+        text = text.split(None, 1)[1] if " " in text else ""
+    text = _without_nullable(text)[0]
+    while text.startswith("(") and _group_end(text) == len(text) - 1:
+        text = text[1:-1].strip()
+    arrow = _top_arrow(text)
+    if arrow < 0 or not text.startswith("("):
+        return None
+    inner = text[1:_group_end(text)].strip()
+    if not inner:
+        return 0
+    depth, count = 0, 1
+    for ch in inner:
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            count += 1
+    return count
+
+
 def _top_arrow(text: str) -> int:
     """Where the ``->`` outside every bracket of ``text`` starts; -1 if none."""
     depth = 0
@@ -559,6 +599,8 @@ def fits(
         )
     if shape == "lambda":
         if parameter.kind == _FUNCTION:
+            if table.binds_by_label:
+                return _closure_against(argument.get("arity"), parameter_type)
             return EXACT  # a lambda's own type is a function type
         if parameter.kind in (_BUILTIN, _ARRAY):
             return MISMATCH

@@ -1802,7 +1802,9 @@ def _swift_call_arguments(
     stated either (an implicitly unwrapped ``T!`` takes it, which the shared
     judge does not read as optional). Which closure was written trailing is
     not part of the fact (the contract has no key for it): the shared judge
-    reads the list's shape (``argument_fit.bindings``).
+    reads the list's shape (``argument_fit.bindings``). A closure that writes
+    its parameter list states their count (``arity``,
+    :func:`_swift_closure_arity`).
     """
     suffix = find_child_by_type(_swift_call_head(call, source), "call_suffix")
     args = find_child_by_type(suffix, "value_arguments") if suffix is not None else None
@@ -1811,9 +1813,11 @@ def _swift_call_arguments(
         if arg.type == "value_argument":
             label = find_child_by_type(arg, "value_argument_label")
             value = arg.named_children[-1] if arg.named_children else None
+            closure = value is not None and value.type == "lambda_literal"
             entries.append(argument_entry(
                 label=_swift_name(label, source) if label is not None else None,
-                shape=LAMBDA if value is not None and value.type == "lambda_literal" else None,
+                shape=LAMBDA if closure else None,
+                arity=_swift_closure_arity(value) if closure and value is not None else None,
             ))
     trailing: Optional[int] = None
     pending: str | None = None
@@ -1824,9 +1828,29 @@ def _swift_call_arguments(
         elif child.type == "lambda_literal":
             if pending is None and trailing is None:
                 trailing = len(entries)
-            entries.append(argument_entry(label=pending, shape=LAMBDA))
+            entries.append(argument_entry(
+                label=pending, shape=LAMBDA, arity=_swift_closure_arity(child),
+            ))
             pending = None
     return entries, trailing
+
+
+def _swift_closure_arity(closure: "tree_sitter.Node") -> Optional[int]:
+    """How many parameters a closure literal declares, where it writes them:
+    a closure with ``in`` declares exactly those its list names
+    (``{ _, r, _ in }`` 3, ``{ (a, b) -> Int in }`` 2, ``{ () in }`` and
+    ``{ [weak self] in }`` 0); one without (``{ $0 }``, ``{ 1 }``) takes the
+    parameters its context gives, so ``None``. The contract's lambda
+    ``arity`` (:mod:`hypergumbo_core.arguments`), which the shared judge
+    holds against a function type's parameter count."""
+    if not any(c.type == "in" for c in closure.children):
+        return None
+    signature = find_child_by_type(closure, "lambda_function_type")
+    names = (
+        find_child_by_type(signature, "lambda_function_type_parameters")
+        if signature is not None else None
+    )
+    return sum(c.type == "lambda_parameter" for c in names.children) if names is not None else 0
 
 
 def _swift_init_binding(

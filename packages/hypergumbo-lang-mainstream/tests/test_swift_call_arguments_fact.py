@@ -109,3 +109,26 @@ class TestATypeMemberSaysSo:
             ("K.s", "K.c", "K.fc", "P.ps"), True,
         )
         assert [static[n] for n in ("K.i", "K.init", "K.m", "P.pi", "K")] == [None] * 5
+
+
+class TestAClosureStatesItsParameterCount:
+    """A closure that writes ``in`` states how many parameters it declares
+    (``arity``, the contract's lambda count); one that does not (``{ $0 }``,
+    ``{ 1 }``) states none: its parameters are the context's."""
+
+    def test_arity(self, tmp_path: Path) -> None:
+        body = (
+            "        k.m(1, y: 2, f: { _, r, _ in 1 }, g: { [weak self] in 1 })\n"
+            "        k.m(1, y: 2, f: { (a: Int, b) -> Int in a }, g: { $0 })\n"
+            "        k.m(1, y: 2, f: { () in 1 }) { x in x }\n"
+        )
+        lam = [
+            [a for a in (e.meta or {})["arguments"] if a.get("shape") == "lambda"]
+            for e in sorted(_stubs(tmp_path, body, "m"), key=lambda e: e.line)
+        ]
+        assert lam == [
+            [{"label": "f", "shape": "lambda", "arity": 3},
+             {"label": "g", "shape": "lambda", "arity": 0}],
+            [{"label": "f", "shape": "lambda", "arity": 2}, {"label": "g", "shape": "lambda"}],
+            [{"label": "f", "shape": "lambda", "arity": 0}, {"shape": "lambda", "arity": 1}],
+        ]
