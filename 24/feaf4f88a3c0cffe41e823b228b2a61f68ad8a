@@ -1,0 +1,49 @@
+Original commit body from 1a687cd94e4de2e7ff31d6b9f47e224c6feff559:
+
+## What this does
+
+Three things about the pre-PR run rested on whoever started it remembering them, and each went wrong in one day of use. This replaces each habit with a mechanism, and corrects the documents that described a CI that no longer exists.
+
+## `scripts/typed-self-map` (new)
+
+The scheduled suite builds a map of this repository with the scip-python backend and runs self-tree validation and the test-only-reachability gate on it. Pull-request CI does not, so a red there is found after the merge and stops every merge. The local run of those gates was a script made by hand per pull request, run last: once it was killed for memory and the pull request went without it, once it found a real regression two hours in.
+
+- Builds the map with the scheduled step's environment block and command, and asks the same two gates. Two tests hold it to the text of `.woodpecker/full-suite.yml`.
+- Refuses unless every `hypergumbo*` package of the checkout is imported from the checkout (a linked worktree would otherwise map its tree with the main checkout's analyzer), unless the checkout's test lock is free, and unless 13 GB is available after a bounded wait. Holding the lock, it keeps a test run or a graph rebuild of the same checkout from starting beside a 10 GB build.
+- One verdict line: PASS, FAIL, KILLED, NOT RUN. A kill, or a map the typed pass did not contribute to (the kernel can kill the indexer alone), carries the instruction not to restart it unasked. A stopped script takes the build and its indexer with it. Only a red gate's map stays on disk, until the checkout's next run.
+- No cache of verdicts and no switch.
+
+## `scripts/prepr`
+
+- **Refuses to start** (a fourth verdict, REFUSED, exit 2) on a `PREPR_*` variable it does not know or a value a switch does not take; while another worktree of the repository has a live test run or wrote its test log in the last ten minutes; and for a log directory inside the tree. No switch overrides the worktree refusal: the evidence is a live process and a file time.
+- **Runs the typed self-map early** (after the quick tests, before the self-selected run) with `PREPR_FINAL=1`, and without it when the change adds a function whose name the production source holds nowhere else. Over the last 80 commits that touch source that rule fires on none.
+- **Decides the each-package-alone step from the change**: an added import of numpy, torch or sentence_transformers, or a dependency line naming one. `PREPR_PER_PACKAGE=1` is refused. In that step the stand-in libraries now go in front of the caller's `PYTHONPATH`, not in its place: in a linked worktree the step had been testing the main checkout's source.
+- The long steps record the load average they started under.
+
+## Documents
+
+- "CI tests each package in isolation" stood in `AGENTS.md`, the coverage playbook, its hook summary, `check-package-coverage`'s header and five test docstrings. No CI run does: pull-request CI and the scheduled suite run the packages' tests together. Each text now says that `check-package-coverage` is the only place the gap shows. The gap itself is filed and open.
+- The multi-package playbook: a worker reads the explicit run's coverage notice and never runs `check-package-coverage`; measurement is per sub-point; an independent code review follows a package's first build, before its measurement round; the integrated tip gets one `PREPR_FINAL=1` run.
+- The coverage playbook: a test starts a child process only when the child is the thing under test.
+- The CI protocol: after a red run, re-running `auto-pr` is the first route.
+
+Governance files in this change (`AGENTS.md`, `.agent/**`) were approved by the owner for it.
+
+## Checked
+
+- The design was reviewed adversarially before any code; that review removed a verdict cache, two switches, and three schemes for holding off other worktrees' runs. The built code was then reviewed independently; its two high and nine medium findings are fixed in the fourth commit.
+- 63 tests on the two scripts, each new behaviour with a mutation that turns a test red (28 mutations).
+- `scripts/typed-self-map` run for real on this repository: PASS in 1,017 s, 98.6% of Python method calls typed. That run found that the map's sketches were left on disk; fixed in the fifth commit.
+- The pre-PR run of this branch, by the new script: DONE in 11 minutes (304 quick tests, 8,588 in the self-selected run, claims coverage, the I/O allowlist, a manifest of 257 test files); the typed self-map and the each-package-alone step each said why they did not run.
+
+## Not covered, by design or not yet
+
+- A test run that starts in another worktree after the pre-PR run started; an analysis of a real repository; another clone.
+- A pull request sent without `PREPR_FINAL=1` that removes the last production caller of a function: the scheduled suite finds it, as before.
+- The typed self-map in a linked worktree was not run for real. A worktree that adds an analyzer package maps without it (said in the script's header).
+- Filed, not fixed here: `merge-pr` does not pin the commit it polled; `check-package-coverage` writes fixed file names under `/tmp`; pull-request CI runs no test for a pull request that changes only a suffix-less script.
+
+Addresses WI-dojuh-birib-tuhil-hifih-rajim-norik-falik-namiv
+Addresses WI-gatah-sarid-solam-jakap-hutaz-jutud-juhaz-pusok
+Addresses WI-zitis-bidip-javal-rifav-kupap-kidom-suvus-razoj
+Addresses WI-sagar-tafan-gogon-gajul-rafif-matub-fifar-mizul
