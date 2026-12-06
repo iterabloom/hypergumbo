@@ -1,0 +1,21 @@
+- op: create  # b4ec
+  at: '2026-12-06T20:43:09Z'  # b4ec
+  by: agent  # b4ec
+  actor: jgstern_agent  # b4ec
+  clock: 1  # b4ec
+  nonce: b4ec  # b4ec
+  data:  # b4ec
+    kind: work_item  # b4ec
+    title: "No committed instrument for the before/after call-pair measurement: each worker writes its own comparer, and they disagree"  # b4ec
+    status: todo_hard  # b4ec
+    priority: 2  # b4ec
+    parent:  # b4ec
+    tags:  # b4ec
+    - developer_experience  # b4ec
+    - process_guards_12062026  # b4ec
+    isbefore: []  # b4ec
+    duplicate_of: []  # b4ec
+    not_duplicate_of: []  # b4ec
+    pr_ref:  # b4ec
+    description: "REPRO (2026-12-06): every worker of the day wrote its own compare.py for resolved call pairs (four), and the orchestrator its own run_base.sh, pairs.py and make_packet scripts. They did not agree on the definition: the Swift worker's comparer keys sites on meta.call_lines, the orchestrator's packet maker took the call line from the edge's first line only (three \"wrong\" verdicts of a blind read were artefacts of it), and \"moved\" was defined by callee short name. A fix built from a review fixture alone (a stricter rule for disfavoured overloads) was measured four commits later: 381 resolved pairs lost on swift-composable-architecture, 27 of 30 sampled right before; a round was spent withdrawing it.\nMECHANISM: there is no committed instrument for the before/after measurement every analyzer change needs, so each is hand-made per worker, checked only against that worker's hand-made maps, and measuring is expensive enough to be put off to the end of a round.\nEXTENT: every multi-package build (the multi-package worktree playbook, steps \"Measure both arms\" and Integration 6 and 7).\nDESIGN (reviewed: ~/hg_wt_scratch/infra_mech/REVIEW.md): scripts/measure-arms. `survey` pins and verifies every hypergumbo_* module to the checkout it runs from, records the analyzer identity and the survey flags in a manifest beside each map, refuses a dirty tree. `compare` refuses arms whose manifests differ in flags or backend, counts gained / lost / re-pointed resolved pairs keyed on every call site, checks an accounting identity and a self-comparison on every run, draws seeded samples whose call line comes from the new edge for a gained or re-pointed pair and from the old edge for a lost one, and writes a row per tree only when the checks hold. `covered <base>..<branch>` prints the cherry-pick command for the measured prefix of a branch: a row counts only when it covers every tree of the trees file.\nCLOSE WHEN: the instrument is in scripts/ with tests on hand-made map pairs (identity, one planted gained / lost / re-pointed pair, a merged edge that loses one call line, a renamed id, stubs and other languages left out, gz and plain input), it reproduces or explains the day's recorded counts on the stored batch-7 maps, and the multi-package playbook names it in place of a hand-written comparer."  # b4ec
+    fields: {}  # b4ec
