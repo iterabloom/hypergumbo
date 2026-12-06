@@ -76,8 +76,12 @@ their commits by cherry-pick in a separate place.
    rest.
 3. Red, green, refactor, in the package's own tests; each test asserts reach first and has a control.
 4. Mutation control: break the fix, watch the new tests go red, restore.
-5. Measure both arms on the same tree at the same path: ids moved (by language and kind), nodes and edges gone
-   and new by type, a sample read, the validation report, dead-code candidates when callables change.
+5. Measure both arms on the same tree at the same path with `scripts/measure-arms` (never a comparer written
+   for the occasion: hand-made ones disagreed on what a moved call is): `survey <trees-file> <out-dir>` from
+   the worktree, at a commit with no uncommitted source, then `compare <base-dir> <out-dir> --language L`.
+   It counts resolved call SITES gained, lost and re-pointed, ids moved, ties; draws the seeded samples to
+   read; checks its own accounting on every run; and writes a row per tree to `<out-dir>/MEASURED.tsv`.
+   Beside it: the validation report, and dead-code candidates when callables change.
 6. Keep a closure fixture with a one-line expectation, so the item can be closed on the merged code.
 7. Write `RESULTS.md` as it goes; the final message says what was checked and what was not.
 
@@ -96,8 +100,10 @@ is the cheapest of the three.
 
 1. Integrate in a worktree of its own (or the main checkout once nothing else needs it), on a branch from
    dev's current head.
-2. Cherry-pick ONLY each worker's own commits, in a stated order. Cherry-pick runs no hooks: run
-   `scripts/repin-line-citations` after.
+2. Cherry-pick ONLY each worker's own commits, in a stated order, and take the order from `scripts/measure-arms
+   covered <base>..<branch> <out-dir>`: it prints the cherry-pick of the branch's MEASURED prefix (a source
+   commit counts when it has a row for every tree of the trees file) and names the first commit that has
+   none. Cherry-pick runs no hooks: run `scripts/repin-line-citations` after.
 3. A pending tracker `.ops` file blocks checking out a branch cut from an older dev: rebuild the branch from
    dev's head by cherry-pick instead.
 4. Run `PREPR_FINAL=1 scripts/prepr` on the integrated tip, once the workers are quiet (it refuses to start
@@ -112,11 +118,12 @@ is the cheapest of the three.
    registry, a shared fixture, a conftest) gets `scripts/smart-test --full` as well, as `scripts/prepr
    --help` says.
 5. A new meta key is a schema patch bump.
-6. Measure the integrated tip against the base on the corpus (arms). No source edit while an arm reads the
-   checkout. When comparing call edges, key on every call site (`meta.call_lines`), not on the first line of a
-   merged stub; a merged edge carries `resolved_by_values`, not `resolved_by`.
-7. Moved edges go to a blind judge (the judge sees source, not which arm an edge came from; at least one control
-   per five items, each a namesake the caller cannot see). A bar that fires goes to the owner with its cases.
+6. Measure the integrated tip against the base on the corpus (`scripts/measure-arms survey`, then `compare`).
+   No source edit while an arm reads the checkout. The instrument keys on every call site
+   (`meta.call_lines`, and the lines of a stub an edge supersedes), not on the first line of a merged stub.
+7. Moved edges go to a blind judge: `measure-arms compare --packet <dir> --key-dir <elsewhere>` writes the
+   packet (the judge sees source, not which arm an edge came from; planted controls, each a namesake the call
+   does not reach; the key apart). A bar that fires goes to the owner with its cases.
 
 ## Pull request and cleanup
 
