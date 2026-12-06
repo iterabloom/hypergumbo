@@ -154,8 +154,7 @@ def test_a_merged_edge_losing_one_call_line_loses_one_site(tmp_path: Path) -> No
     row = _compare(tmp_path, base, new)
     assert (row["calls_pairs_before"], row["calls_pairs_after"]) == ("1", "1")  # the pair is kept
     assert (row["calls_before"], row["calls_after"], row["lost"]) == ("3", "2", "1")
-    summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
-    assert summary["within_kept_pairs"] == {"lost_pair_kept": 1, "gained_pair_existed": 0}
+    assert (row["lost_pair_kept"], row["gained_pair_existed"]) == ("1", "0")
 
 
 def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path) -> None:
@@ -475,6 +474,54 @@ def test_the_self_comparison_refuses_an_instrument_that_moves_a_map(
     n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D2, 20)])})
     assert ma.run_compare(b, n) == 1
     assert not (n / ma.MEASURED).exists()
+
+
+def test_the_raw_pair_check_refuses_a_site_count_that_drops_an_edge(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review M1: a miscount of the site definition passes both bookkeeping checks."""
+    real = ma.resolved_units
+
+    def drops_d2(arm: Any, language: str, rename: Any = None) -> Any:
+        units, types, capped = real(arm, language, rename)
+        keep = {u: e for u, e in units.items() if u[2] != D2}
+        return keep, {u: types[u] for u in keep}, capped
+
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    assert ma.run_compare(b, n) == 0  # control, and the lists an earlier run leaves
+    monkeypatch.setattr(ma, "resolved_units", drops_d2)
+    d = ma.compare_arms(ma.Arm.of(ma.load_map(n / "t.json.gz")), ma.Arm.of(ma.load_map(n / "t.json.gz")),
+                        "swift")
+    assert not ma.check_accounting(d)  # the bookkeeping holds whatever the definition
+    capsys.readouterr()
+    assert ma.run_compare(b, n) == 1
+    out = capsys.readouterr().out
+    assert "after all types: the sites imply 1 pairs, the raw edges hold 2 (1 without a site" in out
+    assert "after calls:" in out and "base" not in out.split("removed:")[1].split("left from")[0]
+    assert f"left from an earlier run: {n / 'compare_base' / 't'}: " in out
+    assert len(rows(n)) == 1  # no row added
+    assert not list((n / "compare_base").glob(".staging-*"))  # what the run staged is gone
+
+
+def test_raw_pairs_read_the_edge_list_alone() -> None:
+    data = {"nodes": [node(i) for i in NODES + [nid("K.k", lang="kotlin", path="K.kt")]],
+            "edges": [edge(S, D1, 10), edge(S, D1, 11), edge(S, D2, 12, etype="instantiates"),
+                      edge(S, EXT, 13), edge(S, D3, 14, resolved=False),
+                      edge(S, D4, 15, superseded_by="x"), edge(S, "gone", 16),
+                      edge(nid("K.k", lang="kotlin", path="K.kt"), D5, 17),
+                      edge(S, D5, 18, etype="references")]}
+    assert ma.raw_pairs(data, "swift") == {(S, D1), (S, D2)}
+    assert ma.raw_pairs(data, "swift", "calls") == {(S, D1)}
+    assert ma.raw_pairs(data, "swift", rename={S: "s2"}) == {("s2", D1), ("s2", D2)}
+    assert len(ma.raw_pairs(data, "kotlin")) == 1
+
+
+def test_two_surveys_of_one_commit_compare_as_the_noise_floor(tmp_path: Path) -> None:
+    b = make_arm(tmp_path / "survey1", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "survey2", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    assert ma.run_compare(b, n) == 0
+    (row,) = rows(n)
+    assert (row["comparison"], row["gained"]) == ("self", "1")  # legal, marked, never counted
 
 
 def test_self_check_names_moved_ids(monkeypatch: pytest.MonkeyPatch) -> None:
