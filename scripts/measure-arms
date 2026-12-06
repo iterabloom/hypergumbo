@@ -83,18 +83,31 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     one new id of the after arm is a RENAME, and so is one whose (path, line
     span, kind, short name) is (a declaration whose qualified name changed:
     Scala's anonymous members are named under their instance); the base's
-    edges are matched through it. A kind that changed is not a rename. Every run checks the accounting identity (after = before -
-    lost + gained, re-pointed sites each counted once, and both set
-    differences reproduced) and compares the base arm with itself (0 / 0 / 0);
-    when either fails no row is written. Ties are the sites of unresolved,
+    edges are matched through it. A kind that changed is not a rename.
+    Every run checks, per tree, and writes no row when any check fails:
+    two BOOKKEEPING checks, which hold for any definition of a site and catch
+    only a broken split of the two site sets (the accounting identity, after
+    = before - lost + gained with re-pointed sites each counted once and both
+    set differences reproduced; and the base arm against itself giving 0 / 0
+    / 0); and ONE FACT COMPUTED ANOTHER WAY, the (caller, destination) pairs
+    of each arm read straight from its raw edges with none of the site
+    machinery, against the pairs its sites imply, type-blind and per type.
+    The lists and samples of a run are staged and replace a tree's old ones
+    only when every tree passed; a failed run removes what it staged and
+    names the files an earlier run left. ``lost_pair_kept`` (lost sites whose
+    pair the after arm still has) and ``gained_pair_existed`` (gained sites
+    of a pair the base had) are in the row and the table: a line moved, or a
+    merged edge that lost a line, shows there and not in the pair count.
+    NOISE FLOOR: two surveys of one commit, compared with ``compare``, show
+    what the analysis moves by itself; such a row (and an arm compared with
+    itself) is marked ``comparison: self`` and never counts in ``covered``.
+    Ties are the sites of unresolved,
     unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
     whose sites differ, ``candidates_values``, counts once: a lower bound).
     The lists are ``<kind>.jsonl`` for gained, lost, repointed and retyped
     (a re-typed entry ends with its old and new types), and ``samples.txt``
     starts each line with the kind and the type(s), ``a->b`` when they differ.
-    ``summary.json`` beside the lists says how many lost sites keep their
-    pair and how many gained sites belong to a pair the base had (what a pair
-    count cannot see). Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
+    Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
     flags and backend and, per tree, on the path and the tree's commit.
     Samples take the caller line and file from the NEW edge for gained and
     re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
@@ -161,7 +174,7 @@ COLUMNS: tuple[str, ...] = (
     "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
     "base_analyzer_identity", "tree_commit", "tree", "language",
     "before", "after", "gained", "lost", "repointed", "repointed_retyped", "retyped",
-    "pairs_before", "pairs_after",
+    "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
         "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
     "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after", "measured_at",
@@ -725,6 +738,46 @@ def check_accounting(d: TreeDiff) -> list[str]:
     return bad
 
 
+def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
+              rename: Optional[dict[str, str]] = None) -> set[tuple[str, str]]:
+    """(caller, destination) of every resolved, unsuperseded edge of the language
+    (and type, when given) whose destination is a repository node: read straight
+    from the map's edge list, with none of the site machinery (no call lines, no
+    stub expansion), so a site count that drops or invents an edge disagrees."""
+    rename = rename or {}
+    kinds = {n["id"]: n.get("kind") for n in data.get("nodes", [])}
+    langs = {n["id"]: n.get("language") for n in data.get("nodes", [])}
+    out = set()
+    for e in data.get("edges", []):
+        if e.get("type") not in (EDGE_TYPES if etype is None else (etype,)):
+            continue
+        if not e.get("is_resolved") or "superseded_by" in (e.get("meta") or {}):
+            continue
+        if e["dst"] not in kinds or kinds[e["dst"]] == "external_symbol":
+            continue
+        if (langs.get(e["src"]) or e["src"].split(":", 1)[0]) != language:
+            continue
+        out.add((rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])))
+    return out
+
+
+def check_pairs(d: TreeDiff, base: dict[str, Any], new: dict[str, Any], language: str) -> list[str]:
+    """A fact computed another way: the pairs the sites imply against the pairs
+    of the raw edges, per arm, type-blind and per type."""
+    bad = []
+    for arm, data, edges, types, rename in (
+            ("base", base, d.base_edges, d.base_types, d.renamed),
+            ("after", new, d.new_edges, d.new_types, {})):
+        for etype in (None, *EDGE_TYPES):
+            sites = {(u[0], u[2]) for u in edges if etype is None or etype in types[u]}
+            raw = raw_pairs(data, language, etype, rename)
+            if sites != raw:
+                bad.append(f"{arm} {etype or 'all types'}: the sites imply {len(sites)} pairs, the "
+                           f"raw edges hold {len(raw)} ({len(raw - sites)} without a site, "
+                           f"{len(sites - raw)} from no edge)")
+    return bad
+
+
 def check_self(base: Arm, language: str) -> list[str]:
     """Bookkeeping: the base arm against itself must move nothing."""
     d = compare_arms(base, base, language)
@@ -852,7 +905,8 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "retyped": len(d.retyped),
                 "pairs_before": len({(s, x) for s, _, x in d.base_edges}),
-                "pairs_after": len({(s, x) for s, _, x in d.new_edges})})
+                "pairs_after": len({(s, x) for s, _, x in d.new_edges}),
+                **_within_kept_pairs(d)})
     for etype, x in d.per_type.items():
         row.update({f"{etype}_before": x.before, f"{etype}_after": x.after,
                     f"{etype}_pairs_before": x.pairs_before, f"{etype}_pairs_after": x.pairs_after,
@@ -976,16 +1030,22 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
     real: list[dict[str, Any]] = []
     pool: list[dict[str, Any]] = []
     out_root = new_dir / f"compare_{base_dir.resolve().name}"
+    # Lists and samples go to a staging directory and replace the tree's old
+    # ones only when every tree of the run passed its checks: a failed run
+    # leaves nothing of its own behind.
+    staging = out_root / f".staging-{os.getpid()}"
     for t in trees:
-        base = Arm.of(load_map(find_map(base_dir, t["tree"])))
-        new = Arm.of(load_map(find_map(new_dir, t["tree"])))
+        base_data = load_map(find_map(base_dir, t["tree"]))
+        new_data = load_map(find_map(new_dir, t["tree"]))
+        base, new = Arm.of(base_data), Arm.of(new_data)
         diff = compare_arms(base, new, t["language"])
-        bad = check_accounting(diff) + check_self(base, t["language"])
+        bad = (check_accounting(diff) + check_self(base, t["language"])
+               + check_pairs(diff, base_data, new_data, t["language"]))
         if bad:
             failures += [f"{t['tree']}: {b}" for b in bad]
             continue
         rows.append(_row(t, diff, now))
-        out = out_root / t["tree"]
+        out = staging / t["tree"]
         out.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
         lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
@@ -1008,8 +1068,20 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
             "ids_gone": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_gone.items())},
             "ids_new": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_new.items())}})
     if failures:
-        print("the self-checks failed; no row written:\n  " + "\n  ".join(failures))
+        if staging.is_dir():
+            shutil.rmtree(staging)
+        print("the checks failed; no row written, and this run's lists removed:\n  "
+              + "\n  ".join(failures))
+        for t in trees:
+            old = sorted(p.name for p in (out_root / t["tree"]).glob("*"))
+            if old:
+                print(f"left from an earlier run: {out_root / t['tree']}: {', '.join(old)}")
         return 1
+    for t in trees:
+        if (out_root / t["tree"]).is_dir():
+            shutil.rmtree(out_root / t["tree"])
+        (staging / t["tree"]).rename(out_root / t["tree"])
+    staging.rmdir()
     append_rows(new_dir / MEASURED, rows)
     _print_table(rows)
     print(f"rows appended to {new_dir / MEASURED}; samples and lists under {out_root}")
@@ -1022,13 +1094,14 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
     print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
-          f"{'lost':>6} {'repnt':>6} {'retyp':>6} {'calls':>13} {'inst':>13} {'ties':>11} "
-          f"{'ids -/+/r':>12}")
+          f"{'lost':>6} {'repnt':>6} {'retyp':>6} {'kept/had':>9} {'calls':>13} {'inst':>13} "
+          f"{'ties':>11} {'ids -/+/r':>12}")
     for r in rows:
         ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
                 f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
         print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
               f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['retyped']:>6} "
+              f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
               f"{str(r['calls_before']) + '->' + str(r['calls_after']):>13} "
               f"{str(r['instantiates_before']) + '->' + str(r['instantiates_after']):>13} "
               f"{ties:>11} "
