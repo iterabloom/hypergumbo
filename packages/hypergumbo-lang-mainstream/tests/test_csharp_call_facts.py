@@ -665,8 +665,8 @@ def test_a_declared_return_type_keeps_its_type_arguments(tmp_path: Path) -> None
     ``Policy<TResult>``; a qualified and a nullable return as written, ``?``
     removed; ``Task<T>`` / ``ValueTask<T>`` (qualified too) are the task, as
     written (only ``await`` unwraps one); an array, a predefined type and a
-    tuple give nothing. (None of these types is declared in the repository:
-    a repository type is left to the shared pass, ``test_csharp_receiver_origin``.)"""
+    tuple give nothing. (None of these types is declared in the repository;
+    a repository type is typed the same way, ``_declared_return_type``.)"""
     hints = _hints(_calls(tmp_path, {
         "Main.cs": (
             "class Main<TResult> {\n"
