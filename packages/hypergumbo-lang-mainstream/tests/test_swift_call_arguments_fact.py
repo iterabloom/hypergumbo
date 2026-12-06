@@ -93,3 +93,19 @@ class TestATypeMemberSaysSo:
         assert mods["K.i"] == []
         assert mods["K.init"] == []
         assert mods["K"] == ["final"]
+
+    def test_a_type_member_is_static(self, tmp_path: Path) -> None:
+        """The registered ``meta["static"]`` (no implicit self receiver) on a
+        ``static`` / ``class`` method and on a protocol's ``static``
+        requirement, the fact the shared pass reads; absent otherwise."""
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / "a.swift").write_text(
+            DECLS + "protocol P {\n    static func ps()\n    func pi()\n}\n",
+        )
+        static = {
+            s.name: (s.meta or {}).get("static") for s in analyze_swift(tmp_path).symbols
+        }
+        assert {n: static[n] for n in ("K.s", "K.c", "K.fc", "P.ps")} == dict.fromkeys(
+            ("K.s", "K.c", "K.fc", "P.ps"), True,
+        )
+        assert [static[n] for n in ("K.i", "K.init", "K.m", "P.pi", "K")] == [None] * 5

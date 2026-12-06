@@ -389,10 +389,17 @@ def by_type_arguments(
     return kept or list(candidates)
 
 
-#: The modifiers that make a member a TYPE member (``static func``, ``class
-#: func``) and the ones that keep it in its own file.
-_TYPE_MEMBER_WORDS = frozenset({"static", "class"})
+#: The modifiers that keep a member in its own file.
 _FILE_PRIVATE_WORDS = frozenset({"private", "fileprivate"})
+
+
+def takes_no_receiver(candidate: "Symbol") -> bool:
+    """Is ``candidate`` a TYPE member: the registered ``meta["static"]`` (no
+    implicit self receiver), which the Swift analyzer writes for a
+    ``static`` / ``class`` member and the Rust analyzer for an associated
+    function. The one reading of the fact; which calls may reach such a
+    member is the language's rule (:func:`reaches` for Swift)."""
+    return (candidate.meta or {}).get("static") is True
 
 
 def reaches(
@@ -407,7 +414,7 @@ def reaches(
       caller's: no.
     * A METHOD, when the call says what it is written on (``on_type``):
       a call that names the type (``T.m()``) reaches type members
-      (``static`` / ``class``) and no instance member; a call on a value
+      (:func:`takes_no_receiver`) and no instance member; a call on a value
       (``x.m()``) reaches instance members and no type member. ``None``
       (a bare call, ``self.m()``): not read. An initializer or any other
       kind is not judged by this rule.
@@ -423,7 +430,7 @@ def reaches(
     ):
         return False
     if candidate.kind == "method" and on_type is not None:
-        return bool(modifiers & _TYPE_MEMBER_WORDS) == on_type
+        return takes_no_receiver(candidate) == on_type
     return True
 
 
