@@ -281,6 +281,36 @@ class TestTheBinding:
     def test_a_closure_cannot_bind_a_required_value(self) -> None:
         assert bindings([LAMBDA], [None], [_p("x", "Int")], trailing=0) == []
 
+    def test_nor_in_parentheses(self) -> None:
+        """``f({ })`` binds by position, and a closure is still no ``Int``."""
+        assert bindings([LAMBDA], [None], [_p("x", "Int")], trailing=None) == []
+        # Control: a name the spelling does not settle may take it.
+        assert bindings([LAMBDA], [None], [_p("x", "Value")], trailing=None) == [
+            Binding((0,), True),
+        ]
+
+    def test_what_a_name_means_is_asked_of_the_caller(self) -> None:
+        """``named`` answers for a name the spelling does not settle (the
+        analyzer knows ``Value`` is a struct of the run): its answer stands,
+        trailing or in parentheses; a spelling that settles is not asked."""
+        asked: list[str] = []
+
+        def named(name: str) -> bool | None:
+            asked.append(name)
+            return False if name == "Value" else None
+
+        assert takes_closure("Value?", named=named) is False
+        assert takes_closure("Mod.Value<Int>", named=named) is False
+        assert takes_closure("Other", named=named) is None
+        assert takes_closure("() -> Value", named=named) is True
+        assert takes_closure("Int", named=named) is False
+        assert asked == ["Value", "Value", "Other"]
+        params = [_p("v", "Value")]
+        assert bindings([LAMBDA], [None], params, trailing=0, named=named) == []
+        assert bindings([LAMBDA], [None], params, trailing=None, named=named) == []
+        assert binds([LAMBDA], [None], params, named=named) is None
+        assert binds([LAMBDA], [None], params) is True
+
     def test_unstated_trailing_is_read_both_ways(self) -> None:
         """``f(x, { })`` and ``f(x) { }`` are the same list: the closure may
         bind ``assert:`` (trailing) or a ``_`` parameter (in parentheses)."""
@@ -320,10 +350,13 @@ class TestVerdicts:
     def test_by_label(self) -> None:
         params = [_p("a", "Int"), _p("f", "(() -> Void)?", default=True)]
         assert self._v([{}, LAMBDA], [None, "f"], params) == [UNKNOWN, EXACT]
-        # A closure against an ``Int`` in parentheses, against an optional
-        # closure as the trailing one: the binding with no mismatch stands.
+        # A closure binds no ``Int``, trailing or in parentheses: no binding.
         assert self._v([{}, LAMBDA], [None, None], [_p("a", "Int"), _p("b", "Int")]) == [
-            UNKNOWN, MISMATCH,
+            MISMATCH, MISMATCH,
+        ]
+        # A name the spelling does not settle: the closure binds, not known.
+        assert self._v([{}, LAMBDA], [None, None], [_p("a", "Int"), _p("b", "V")]) == [
+            UNKNOWN, UNKNOWN,
         ]
 
     def test_no_binding_is_a_mismatch_even_with_no_argument(self) -> None:
