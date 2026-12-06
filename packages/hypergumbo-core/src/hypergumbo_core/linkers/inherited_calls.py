@@ -1572,7 +1572,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 language=language,
             )
 
-        def screen(candidates: list[Symbol]) -> list[Symbol]:
+        def screen(candidates: list[Symbol], caller_id: str | None = None) -> list[Symbol]:
             return without_disfavoured([
                 c for c in candidates
                 if reaches(c, language=language, on_type=on_type, caller_path=caller.path)
@@ -1581,7 +1581,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     language=language,
                 ))
                 and MISMATCH not in judge(stated, c)
-            ], stated, judge, reading)
+            ], stated, judge, reading, caller_id)
 
         def prefer(
             candidates: list[Symbol], count: int | None, caller_id: str | None = None,
@@ -2986,7 +2986,7 @@ class _Narrowing:
     does: the walk goes on to its ancestors."""
 
     after: Callable[[list[Symbol]], list[Symbol]]
-    screen: Callable[[list[Symbol]], list[Symbol]]
+    screen: Callable[..., list[Symbol]]
     #: The count's preference in place of ``best_by_arity``
     #: (``overload_arity.best_by_arity_shown``): the rank holds only where
     #: the facts show the preferred one takes the call.
@@ -3029,7 +3029,7 @@ def _admitting(
         kept: list[tuple[str, Symbol]] = []
         for class_id, methods in by_class.items():
             if isinstance(narrow, _Narrowing):
-                methods = narrow.screen(methods)
+                methods = narrow.screen(methods, caller_id)
                 fitting = narrow.prefer(methods, argument_count, caller_id)
             else:
                 fitting = best_by_arity(methods, argument_count, caller_id=caller_id)

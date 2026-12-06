@@ -497,9 +497,12 @@ def without_disfavoured(
     arguments: Sequence[Mapping[str, Any]],
     judge: "Judge",
     reading: Optional[Callable[["Symbol"], Optional[frozenset[Any]]]] = None,
+    caller_id: Optional[str] = None,
 ) -> list["Symbol"]:
     """``candidates`` without each disfavoured one that another, not
-    disfavoured, is shown to beat; else all of them.
+    disfavoured, is shown to beat; else all of them. ``caller_id`` (the
+    symbol the call is written in) beats none: :func:`best_by_arity` leaves
+    it out when another remains, so it cannot be what sets another aside.
 
     WI-hinos. The attribute's own meaning: a ``@_disfavoredOverload``
     declaration loses to any other VIABLE overload, whatever else would
@@ -527,7 +530,9 @@ def without_disfavoured(
     result; NIO's ``(_: Any, promise:)`` beside ``(_: Any & Sendable,
     promise:)``)."""
     count = len(arguments)
-    plain = [c for c in narrow_by_arity(candidates, count) if not disfavoured(c)]
+    plain = [
+        c for c in narrow_by_arity(candidates, count) if not disfavoured(c) and c.id != caller_id
+    ]
     if any(all(verdict in _SHOWN for verdict in judge(arguments, c)) for c in plain):
         return [c for c in candidates if not disfavoured(c)]
     if reading is None:
