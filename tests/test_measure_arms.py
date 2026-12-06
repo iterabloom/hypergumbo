@@ -862,13 +862,14 @@ def test_the_packet_is_blind_and_a_plant_replaces_the_item_at_its_site(tmp_path:
     assert not list((tmp_path / "pk").glob("key*"))
 
 
-def test_a_site_that_loses_one_target_and_repoints_another_is_one_item(tmp_path: Path) -> None:
-    """Two calls on one line: one re-pointed, one lost; the judge sees the site once."""
+def test_a_site_with_two_lost_and_one_gained_is_one_item(tmp_path: Path) -> None:
+    """Two destinations removed and one added at one line: nothing paired, three
+    items at one site; the judge sees the site once."""
     base = [edge(S, D1, 10), edge(S, D2, 10)]
     d = ma.compare_arms(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": base}),
                         ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": [edge(S, D3, 10)]}),
                         "swift")
-    assert len(d.lost) == 1 and len(d.repointed) == 1  # control: two items at one site
+    assert (len(d.lost), len(d.gained), len(d.repointed)) == (2, 1, 0)  # control: three at one site
     items, key = _packet(tmp_path, base, [edge(S, D3, 10)], NODES, plants=0)
     assert len(items) == 1 and [k["line"] for k in key.values()] == [10]
 
@@ -925,6 +926,57 @@ def test_a_repoint_to_another_name_is_counted_listed_and_judged_once(tmp_path: P
         _, k = _packet(tmp_path / f"s{sd}", base, new, nodes, plants=0, seed=sd)
         whiches |= {v["which"] for v in k.values() if v["line"] == 10}
     assert whiches == {"old", "new"}
+
+
+ROW = nid("Row", kind="struct", path="Sources/App/Feature.swift", span="120-160")
+ROW_INIT = nid("Row.init", kind="constructor", path="Sources/App/Feature.swift", span="125-130")
+
+
+def _f2(wrong: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Review 2 case f2: an initializer call becomes the type plus a wrong second type."""
+    return ([edge(S, ROW_INIT, 10)],
+            [edge(S, ROW, 10, etype="instantiates"), edge(S, wrong, 10, etype="instantiates")],
+            NODES + [ROW, ROW_INIT, wrong])
+
+
+def test_a_wrong_extra_target_counts_alike_whatever_its_id(tmp_path: Path) -> None:
+    """Review 2 M2: the pairing of a removed id with an added one went by sorted id, so a
+    wrong type named Aaa hid in a re-point and Widget did not. One removed and two added
+    is no re-point: one lost, two gained, whatever the names or files."""
+    aaa = nid("Aaa", kind="struct", path="Sources/App/Aaa.swift", span="1-30")  # sorts before Row
+    rows_ = []
+    for name, wrong in (("w", WIDGET), ("a", aaa)):
+        base, new, nodes = _f2(wrong)
+        rows_.append(_compare(tmp_path / name, base, new, nodes, nodes))
+    cols = [c for c in ma.COLUMNS if c not in ("base_arm", "new_arm", "measured_at")]
+    assert [rows_[0][c] for c in cols] == [rows_[1][c] for c in cols]
+    w = rows_[0]
+    assert (w["repointed"], w["repointed_other_name"], w["lost_one_dst"], w["gained_extra_dst"]) == (
+        "0", "0", "1", "2")
+
+
+def test_a_renamed_wrong_target_gives_the_same_packet_apart_from_its_name(tmp_path: Path) -> None:
+    aaa = WIDGET.replace(":Widget:", ":Aaa:")  # the same declaration under another name
+    out = []
+    for name, wrong in (("w", WIDGET), ("a", aaa)):
+        base, new, nodes = _f2(wrong)
+        items, key = _packet(tmp_path / name, base, new, nodes, plants=0)
+        text = json.dumps([items, key], sort_keys=True)
+        out.append(text.replace(wrong, "WRONG").replace(wrong.split(":")[3], "WRONGNAME"))
+    assert out[0] == out[1]
+
+
+def test_a_site_with_several_items_gives_one_drawn_by_the_seed(tmp_path: Path) -> None:
+    """Every item of the site comes up at some seed: none is pinned by an order."""
+    base, new, nodes = _f2(WIDGET)
+    drawn = set()
+    for sd in range(16):
+        items, key = _packet(tmp_path / f"s{sd}", base, new, nodes, plants=0, seed=sd)
+        (k,) = key.values()
+        assert len(items) == 1 and len(k["site_draw"]["of"]) == 3
+        assert k["site_draw"]["of"][k["site_draw"]["drawn"]] == {"how": k["how"], "dst": k["dst"]}
+        drawn.add(k["dst"])
+    assert drawn == {ROW_INIT, ROW, WIDGET}
 
 
 def test_plants_default_to_one_item_in_five_and_say_when_short(
