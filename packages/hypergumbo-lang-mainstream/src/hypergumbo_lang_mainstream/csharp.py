@@ -946,9 +946,9 @@ def _declared_return_type(method: "Symbol") -> str | None:
     receivers from the ``receiver_origin`` a stub would state: a receiver the
     pass types from an origin is looked up on the type and its ancestors
     only, and the extension-method linker reads a stub's own
-    ``receiver_type_hint``. Removing this typing lost 14 right Polly binds
-    (``GetRateLimiter(..)`` then ``rateLimiter.ShouldPermitNExecutions()``,
-    an extension of ``IRateLimiter``) and gained none.
+    ``receiver_type_hint``. Without this typing an extension method called on
+    a call's result stays unbound (``GetRateLimiter(..)`` then
+    ``rateLimiter.ShouldPermitNExecutions()``, an extension of ``IRateLimiter``).
     """
     return _extract_csharp_return_type_name(method.signature)
 
