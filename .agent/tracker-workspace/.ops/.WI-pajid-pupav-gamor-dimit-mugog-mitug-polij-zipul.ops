@@ -1,0 +1,29 @@
+- op: create  # 6cb0
+  at: '2026-12-06T13:40:31Z'  # 6cb0
+  by: agent  # 6cb0
+  actor: jgstern_agent  # 6cb0
+  clock: 1  # 6cb0
+  nonce: 6cb0  # 6cb0
+  data:  # 6cb0
+    kind: work_item  # 6cb0
+    title: "A PATH entry dropped for being inside the repository is not said, a refused first hit does not continue down PATH, and an opted-in backend whose binary is unavailable is recorded as not enabled"  # 6cb0
+    status: todo_hard  # 6cb0
+    priority: 3  # 6cb0
+    parent:  # 6cb0
+    tags:  # 6cb0
+    - security  # 6cb0
+    - disclosure  # 6cb0
+    - sec9_followup  # 6cb0
+    isbefore: []  # 6cb0
+    duplicate_of: []  # 6cb0
+    not_duplicate_of: []  # 6cb0
+    pr_ref:  # 6cb0
+    description: "REPRO (hardening branch tip, traps ~/hg_wt_scratch/sec9/review2/traps/itrap and venvproj): (a) PATH=<R>/bin:$PATH with a real ~/.cargo/bin/rust-analyzer later: the in-repo entry is left out and the later copy used, without a word. (b) PATH=<outbin>:$PATH where outbin links into the repository: resolve_outside stops at the first hit, refuses it, and does not look further down PATH, so a real copy later is not used. (c) HYPERGUMBO_RUST_ANALYZER=1 with a refused binary: the map's skipped pass reads \"rust-analyzer backend not enabled (backend_disabled)\". (d) VIRTUAL_ENV=<R>/.venv HYPERGUMBO_SCIP_PYTHON=1 PATH=<R>/.venv/bin:$PATH survey <R>: the virtual environment's tools are dropped with no line.\n\nMECHANISM: tool_path.outside_path drops entries silently; resolve_outside returns at the first hit; the gate's skip reason does not tell \"off\" from \"on but unavailable\".\n\nEXTENT: the four backend index runs and their gates. The gitleaks probe not checked. The stderr notices for a tool found ONLY inside the repository were fixed on the branch (found_only_inside).\n\nCLOSE WHEN: a dropped in-repo entry that held the tool is named in one stderr line; a refused first hit continues down PATH or says it did not; the skipped pass of an opted-in run whose binary is unavailable has its own reason in the map."  # 6cb0
+    fields: {}  # 6cb0
+- op: discuss  # aa4b
+  at: '2026-12-06T17:34:44Z'  # aa4b
+  by: agent  # aa4b
+  actor: jgstern_agent  # aa4b
+  clock: 2  # aa4b
+  nonce: aa4b  # aa4b
+  message: "Part (d) of the repro (an activated in-project virtual environment dropped for a user-enabled scip-python run) is ANSWERED in PR #2582, differently from this item's close condition: the index run keeps the bin of the virtual environment the user activated (VIRTUAL_ENV set and its bin on PATH; hypergumbo_lang_scip_python.invoke.index_environment), because without it the run typed about half the calls (this repository: 54.5% against 98.6%). Parts (a) to (c) stand. A conda environment inside the repository is not kept (stated in the docstring, not built)."  # aa4b

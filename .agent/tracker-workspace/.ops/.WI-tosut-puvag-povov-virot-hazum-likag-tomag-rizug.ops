@@ -127,3 +127,10 @@
   clock: 16  # f6ee
   nonce: f6ee  # f6ee
   message: "Repro re-run for the 2026-11-29 instance (jedis Connection.ping() -> sendCommand(Command.PING), Connection.java:649): dev map ~/hg_wt_scratch/origins/jedis.tip3.json has the resolved edge to Connection.sendCommand(CommandArguments) at :239 (wrong); the branch map ~/hg_wt_scratch/args/tip/jedis.tip.json has it to Connection.sendCommand(ProtocolCommand) at :223 (right; the stub states arguments [{type: Command}])."  # f6ee
+- op: discuss  # e09b
+  at: '2026-12-06T13:56:01Z'  # e09b
+  by: agent  # e09b
+  actor: jgstern_agent  # e09b
+  clock: 17  # e09b
+  nonce: e09b  # e09b
+  message: "INSTANCES FOR THE MRO-WALK PART, SCALA (2026-12-06, Swift and Scala branch; code review fixture ~/hg_wt_scratch/batch7/review_b/s5 and the worker's measurement): a type's overload set should be its own overloads plus the inherited ones it does not override. `f(\"s\")` in `class B extends A` with B.f(Int) and an inherited A.f(String) binds B.f(Int): inherited_calls._admitting walks to the ancestors only when none of the type's own overloads takes the count, so A.f is never a candidate. Same mechanism in a tie's candidates: http4s Renderable.scala:48 `new StringWriter().append(t)` lists StringWriter's own 6 overloads and not the inherited Writer.append[T]@156 the call runs. Handing the Scala analyzer's own-type binds to the pass does not help until this exists (measured: 361 http4s and 724 cats edges move to the pass, 1 gained, 2 lost, s5 unchanged; not kept; patch ~/hg_wt_scratch/batch7/scala/R/J2_uncommitted.patch). Java, Kotlin, C# and Swift not checked for the same shape. CLOSE WHEN, added: s5's B.h is A.f or a tie that includes it, and the Renderable site's candidates include Writer.append."  # e09b

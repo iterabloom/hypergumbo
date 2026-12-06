@@ -1,0 +1,22 @@
+- op: create  # 1a97
+  at: '2026-12-06T13:55:42Z'  # 1a97
+  by: agent  # 1a97
+  actor: jgstern_agent  # 1a97
+  clock: 1  # 1a97
+  nonce: 1a97  # 1a97
+  data:  # 1a97
+    kind: work_item  # 1a97
+    title: "scala: this(..) in a secondary constructor is chosen among the secondaries only; the primary constructor's parameter count is not a candidate"  # 1a97
+    status: todo_hard  # 1a97
+    priority: 4  # 1a97
+    parent:  # 1a97
+    tags:  # 1a97
+    - scala  # 1a97
+    - call_graph  # 1a97
+    - batch7_followup  # 1a97
+    isbefore: []  # 1a97
+    duplicate_of: []  # 1a97
+    not_duplicate_of: []  # 1a97
+    pr_ref:  # 1a97
+    description: "REPRO (fixture written by the worker, not measured on trees): `class C(n: Int) { def this(s: String) = this(0); def this(a: Int, b: Int) = this(a) }`: `this(a)` binds `def this(s: String)`; the primary constructor takes it.\n\nMECHANISM: the analyzer's this(..) choice reads the declared `def this` members; the primary constructor's clause is not among them.\n\nEXTENT: not counted. Kotlin's secondary-to-primary delegation not checked.\n\nCLOSE WHEN: a this(..) call the primary constructor's count takes, among secondaries of that count, is unresolved with both as candidates, or bound by a stated fact."  # 1a97
+    fields: {}  # 1a97
