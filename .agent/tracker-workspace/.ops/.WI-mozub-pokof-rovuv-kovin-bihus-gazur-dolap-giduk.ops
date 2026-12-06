@@ -1,0 +1,22 @@
+- op: create  # 6185
+  at: '2026-12-06T05:13:31Z'  # 6185
+  by: agent  # 6185
+  actor: jgstern_agent  # 6185
+  clock: 1  # 6185
+  nonce: '6185'  # 6185
+  data:  # 6185
+    kind: work_item  # 6185
+    title: "csharp: a null-conditional call (a?.M()) emits no edge and no stub, seen on Polly (74), serilog (25), Dapper (76)"  # 6185
+    status: todo_hard  # 6185
+    priority: 3  # 6185
+    parent:  # 6185
+    tags:  # 6185
+    - call_graph  # 6185
+    - analysis_quality  # 6185
+    - csharp  # 6185
+    isbefore: []  # 6185
+    duplicate_of: []  # 6185
+    not_duplicate_of: []  # 6185
+    pr_ref:  # 6185
+    description: "REPRO (dev 01d1dfbb5, 2026-12-06): a file with `class User { public string Greet() {..} }` and two methods of another class, `A(User u) { return u.Greet(); }` and `B(User u) { return u?.Greet(); }`. `hypergumbo survey <dir> --backend tree-sitter`: one calls edge, App.A -> User.Greet. App.B has no calls edge at all, resolved or unresolved.\n\nMECHANISM: the C# analyzer's call arm reads an invocation whose function is a member access; `u?.Greet()` parses as a conditional access expression with a member binding, which the arm does not read, so neither an edge nor a stub is made (csharp.py, the two call arms near lines 2966-2976 and 3495-3497 as read on dev by the batch-7 inventory, ~/hg_wt_scratch/batch7/inventory/csharp/INVENTORY.md section 6).\n\nEXTENT: counted by that inventory's script over whole trees (count_nullcond.py, nullcond.txt in the same directory): 74 such invocations in Polly, 25 in serilog, 76 in Dapper. Not checked: `a?.b?.M()` chains, `a?[i].M()`, `a?.Prop.M()`, the same shape in the dataflow and io-boundary readers, other languages with a safe-call operator whose grammar gives it its own node (Kotlin `?.`, Swift `?.`, JS/TS `?.`, Dart, Ruby `&.`).\n\nCLOSE WHEN: the repro's App.B has a calls edge to User.Greet as App.A does, a null-conditional call on a receiver the analyzer cannot type leaves an unresolved stub with the facts a plain call would state, and the chain forms above are either read or listed as not read in the analyzer's docstring."  # 6185
+    fields: {}  # 6185
