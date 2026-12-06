@@ -124,7 +124,7 @@ steps:
         # Top-level tests that need the installed packages, which
         # test-agent-infra ignores (see there). A separate run, so they add
         # no coverage to the package gate above.
-        pytest -o addopts="" --tb=short tests/test_score_readability.py tests/test_smart_test_bed.py tests/test_measure_go_import_versioning.py
+        pytest -o addopts="" --tb=short tests/test_score_readability.py tests/test_smart_test_bed.py tests/test_measure_go_import_versioning.py tests/test_measure_arms_survey.py
       - scripts/publish-scheduled-verdict mark test-all-packages
 
   # ── self-map ratchets: WI-jigup self-tree-validation + WI-ratuv ───────────
@@ -327,10 +327,13 @@ steps:
         #           installed hypergumbo.
         #   test_measure_go_import_versioning — scripts/measure-go-import-
         #           versioning.py imports hypergumbo_lang_mainstream.go.
+        #   test_measure_arms_survey — runs a real survey through
+        #           scripts/measure-arms, which imports hypergumbo_core.
         pytest tests/ -o addopts="" -n "$WORKERS" --dist=loadgroup --tb=short \
           --ignore=tests/test_score_readability.py \
           --ignore=tests/test_smart_test_bed.py \
-          --ignore=tests/test_measure_go_import_versioning.py
+          --ignore=tests/test_measure_go_import_versioning.py \
+          --ignore=tests/test_measure_arms_survey.py
       - scripts/publish-scheduled-verdict mark test-agent-infra
 
   # ── publish the verdict to the badges branch (scripts/publish-scheduled-verdict)
