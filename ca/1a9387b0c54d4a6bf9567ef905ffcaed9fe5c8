@@ -1,0 +1,59 @@
+Original commit body from 0513743fc523802cd53ac15060ea069171212d70:
+
+## What this does
+
+A call on another call's result (`SearcherBuilder::new().line_number(false).build().search_reader(..)`, `var policy = Policy.Handle<Exception>(); policy.Retry()`) had no receiver type whenever the producing call was resolved after the analyzer ran. Kotlin and Java already state where such a receiver came from (`meta.receiver_origin`), and the shared resolution types it from the producing callee's declared return type. This adds C# and Rust. `SCHEMA_VERSION` 0.26.5.
+
+Before any adapter was written, a ceiling was measured per language on dev (Swift, Scala, C#, Rust): of the open method calls that state nothing about their receiver, how many would bind. Rust and C# passed the bar fixed beforehand; Swift's and Scala's gains turned out to be gaps of their own analyzers, which follow in a later pull request. ADR-0064 records the measurement and the departure from its earlier "Swift certainly".
+
+## C#
+
+- `meta.return_type` on methods and local functions, as the source writes it.
+- `receiver_origin` for an inline call chain and a `var` local bound to a call, through parentheses and `!` only. Not through `await`, a cast or `as`; a property read in the chain states none.
+- A call that returns `Task<T>` is typed as the task. With no `await` written, `GetAsync().Greet()` was bound to `T.Greet`.
+- The analyzer keeps its own typing of a call's result from a repository type: handing it to the shared pass lost 14 right Polly calls and gained none, because an extension method is not reached from a receiver the pass typed.
+- A null-conditional call `a?.M()` is a call. It made no edge and no unresolved record. Of 175 on the three trees, 174 now have one (the other is a recursive self-call, which a plain call does not record either).
+
+## Rust (the owner's ruling: a written return type that names the type directly, or `Self`; nothing unwrapped)
+
+- `meta.return_type` as written; `meta.static` on a function of an `impl` or trait that takes no `self`.
+- The shared pass reads a Rust callee's return type by Rust's rules: a reference is its referent, a `::` path a dotted name, `Self` the type that owns the method (not in a trait). A wrapper is read as the wrapper's own name. Keyed on the callee's language; no other language's reading changes.
+- `receiver_origin` for an inline chain and a `let` local with no written type bound to a call, through parentheses and `&` only, from the `let` in force at the use. Never through `?`, `.unwrap()`, `.expect()`, `.await`. Inside an origin a link is typed from the analyzer's own hint only where the source writes the type; every other link states its own origin.
+- A Rust method call (`x.f()`) is never bound to a function that takes no `self`. One rule (`symbol_kinds.runs_on_a_value`), asked by the analyzer's in-file bind, the shared pass and the name step.
+- The analyzer's existing return-type registry is not deleted: it is wider than the ruling in places, so a deletion is not like for like. A stub it types states no origin.
+
+## Measured
+
+Dev (01d1dfbb5) against this branch, fresh maps, `--backend tree-sitter`; the integrated branch reproduces the workers' maps pair for pair. Resolved call pairs of the language:
+
+| Tree | Before | After | Gained | Lost or re-pointed |
+|---|---|---|---|---|
+| diesel | 7,300 | 7,907 | 611 | 4 |
+| ripgrep | 3,721 | 4,088 | 368 | 1 |
+| reqwest | 1,388 | 1,418 | 33 | 3 |
+| Polly | 4,033 | 4,200 | 168 | 1 |
+| serilog | 1,023 | 1,039 | 19 | 3 |
+| Dapper | 1,262 | 1,274 | 12 | 0 |
+
+- The 8 Rust pairs that went were each read: all wrong on dev (5 method calls bound to a function that takes no `self`; 3 `stmt.execute(conn)` moved to the method that runs). Of the 4 C# pairs, 3 were wrong before.
+- Read blind against the source, wrong targets planted: C# 36 of 36 sampled gained calls right, 7 of 7 plants rejected. Rust, two samples, 66 of 67 right, 10 plants rejected (an eleventh plant was another `#[cfg]` variant of the right method). The wrong one: diesel's `CopyFromQuery` has two impls of one trait method, and the method index keeps one.
+- Node ids unchanged, except one external stand-in on diesel and two nodes on Dapper.
+- `dead-code-maybe` on ripgrep, on the integrated branch: the same 110 candidates, none added or removed.
+
+## Checks
+
+An independent review of the built code found 1 high, 2 medium and 6 low findings; the high one (an origin inheriting a type the old registry read through `Option`) and both medium ones were fixed or pinned before the measurement above. The pre-PR run with the final checks passed: 49,072 tests in the self-selected run, every package alone at 100% coverage, the root tests (3,147), claims coverage and the I/O allowlist. Self-tree validation passes, and the test-only-reachability gate finds no new test-only callable among functions; the typed run that also judges methods was killed for lack of memory and not repeated, and this branch adds no method to any source file.
+
+## Not asserted
+
+- Any tree other than these six.
+- That the analyzers' own, older typing is right: the Rust registry types `Q::f()` as `Q` whatever `f` returns, and reads through `Result` where no `?` is written. Left as it is.
+
+## Known limits, to be filed
+
+- A return type that is a type parameter (`fn get<T>() -> T`, `TResult Exec<TResult>()`) is looked up as a repository type when one has that name. No fact states the type parameters in scope; a test marked as an expected failure pins it.
+- A C# extension method on a receiver the pass typed (1,653 open sites on Polly land on a typed receiver whose method is only an extension); a property link in an origin; `await` of a `Task<T>`.
+- A Rust return type through a re-export or an alias; a type that holds one method name more than once.
+
+Addresses WI-hugir-fumih-lusiv-jizit-nojam-miban-bafaz-dasit
+Addresses WI-mozub-pokof-rovuv-kovin-bihus-gazur-dolap-giduk
