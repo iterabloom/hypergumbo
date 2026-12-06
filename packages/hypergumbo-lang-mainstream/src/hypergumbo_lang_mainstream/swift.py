@@ -1736,6 +1736,45 @@ def _swift_static_meta(modifiers: list[str]) -> dict[str, bool]:
     return {"static": True} if _SWIFT_TYPE_MEMBER_WORDS & set(modifiers) else {}
 
 
+def _swift_attributes(node: "tree_sitter.Node", source: bytes) -> list[dict[str, str]]:
+    """A declaration's attributes in the registered ``meta["decorators"]``:
+    ``{"name": <attribute name>}`` for each ``@attribute`` among its
+    modifiers, in order, without the ``@`` or the arguments
+    (``@available(*, deprecated)`` is ``available``).
+
+    WI-hinos. Swift's attributes are its decorators. The shared pass reads
+    ``_disfavoredOverload`` (``overload_arity.disfavoured``): an overload so
+    marked loses to any other that can take the call."""
+    names: list[dict[str, str]] = []
+    for child in node.children:
+        if child.type == "modifiers":
+            for attribute in child.children:
+                if attribute.type != "attribute":
+                    continue
+                named = find_child_by_type(attribute, "user_type")
+                if named is not None:
+                    names.append({"name": node_text(named, source)})
+    return names
+
+
+def _swift_callable_meta(
+    node: "tree_sitter.Node", source: bytes, modifiers: list[str],
+) -> dict[str, Any]:
+    """A callable's meta: the labels a call must supply to reach it
+    (``arg_labels``, INV-fatap), its parameters (ADR-0058's arity home), and
+    when they hold, that it is a type member (``static``) and its attributes
+    (``decorators``). One writer for a method, a function, an initialiser
+    and a protocol's function requirement, the overloads the pass chooses
+    among."""
+    attributes = _swift_attributes(node, source)
+    return {
+        "arg_labels": _swift_parameter_labels(node, source),
+        "parameters": _swift_parameter_entries(node, source),
+        **_swift_static_meta(modifiers),
+        **({"decorators": attributes} if attributes else {}),
+    }
+
+
 def _swift_parameter_entries(
     node: "tree_sitter.Node", source: bytes,
 ) -> list[dict[str, Any]]:
@@ -2481,11 +2520,7 @@ def _extract_parsed_symbols(
                     # ADR-0064: and its parameters (ADR-0058's arity home),
                     # by which the linkers keep the overloads that can take
                     # the number of arguments a call writes.
-                    meta={
-                        "arg_labels": _swift_parameter_labels(node, source),
-                        "parameters": _swift_parameter_entries(node, source),
-                        **_swift_static_meta(modifiers),
-                    },
+                    meta=_swift_callable_meta(node, source, modifiers),
                 )
                 analysis.add_symbol(symbol, node)
                 # Register by qualified name only (AMB-METHOD invariant).
@@ -2773,11 +2808,10 @@ def _extract_parsed_symbols(
                     # WI-hinos: a function requirement's labels and parameters,
                     # as a method's, so the pass screens it by the call's
                     # labels and count like any overload.
-                    meta={
-                        "arg_labels": _swift_parameter_labels(node, source),
-                        "parameters": _swift_parameter_entries(node, source),
-                        **_swift_static_meta(modifiers),
-                    } if is_function else (_swift_static_meta(modifiers) or None),
+                    meta=(
+                        _swift_callable_meta(node, source, modifiers) if is_function
+                        else _swift_static_meta(modifiers) or None
+                    ),
                 )
                 analysis.add_symbol(sym, node)
                 analysis.symbol_by_name[full_name] = sym
@@ -3054,10 +3088,7 @@ def _swift_lifecycle_symbol(
         is_exported=is_requirement or any(m in modifiers for m in ("public", "open")),
         qualified_name=qualified,
         cyclomatic_complexity=compute_cyclomatic_complexity(node, "swift"),
-        meta={
-            "arg_labels": _swift_parameter_labels(node, source),
-            "parameters": _swift_parameter_entries(node, source),
-        } if is_init else None,
+        meta=_swift_callable_meta(node, source, modifiers) if is_init else None,
     )
 
 

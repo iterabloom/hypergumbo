@@ -19,8 +19,12 @@ closure shape), and Swift has a table (``argument_fit.TABLES``) that says:
   ``fileprivate`` one only its own file;
 * what is left several is a tie: unresolved, candidates kept (ruling 4).
 
-``@_disfavoredOverload`` is not read: the map does not record it. Each test
-has a control: the same call the facts decide, or the rule not applying.
+* a ``@_disfavoredOverload`` candidate (``meta["decorators"]``) loses to any
+  other the labels and count admit, before the count's preference
+  (``overload_arity.without_disfavoured``); left alone, it is chosen.
+
+Each test has a control: the same call the facts decide, or the rule not
+applying.
 """
 from __future__ import annotations
 
@@ -38,7 +42,9 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
 from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
-from hypergumbo_core.overload_arity import parameter_entry, reaches
+from hypergumbo_core.overload_arity import (
+    disfavoured, parameter_entry, reaches, without_disfavoured,
+)
 
 LAMBDA: dict[str, Any] = {"shape": "lambda"}
 
@@ -50,11 +56,14 @@ def _p(name: str, type_: str | None, default: bool = False, variadic: bool = Fal
 def _method(
     name: str, path: str, line: int, labels: list[str | None], params: list[dict[str, Any]],
     *, modifiers: list[str] | None = None, kind: str = "method", static: bool = False,
+    attributes: list[str] | None = None,
 ) -> Symbol:
     owner, short = name.split(".")
     meta: dict[str, Any] = {"arg_labels": labels, "parameters": params}
     if static:
         meta["static"] = True
+    if attributes:
+        meta["decorators"] = [{"name": a} for a in attributes]
     return Symbol(
         id=f"swift:{path}:{line}-{line + 2}:{name}:{kind}", name=name, kind=kind,
         language="swift", path=path, qualified_name=f"Lib.{owner}.{short}",
@@ -395,3 +404,65 @@ class TestABareCallOfADeclaredName:
     def test_control_no_function_takes_the_label(self) -> None:
         result = _link([self._bare("z")], self.WORLD)
         assert _calls(result) == [] and result.refused == []
+
+
+class TestADisfavouredOverload:
+    """NIO's ``executeThenClose``: ``(isolation: = #isolation, _ body:)`` and
+    a ``@_disfavoredOverload`` ``(_ body:)``. The count prefers the one that
+    needs no default; the attribute says the other wins."""
+
+    PLAIN: ClassVar[Symbol] = _method(
+        "AsyncChannel.executeThenClose", BOOT, 300, ["isolation", None],
+        [_p("actor", "isolated (any Actor)?", default=True), _p("body", "(Inbound) async throws -> R")],
+    )
+    MARKED: ClassVar[Symbol] = _method(
+        "AsyncChannel.executeThenClose", BOOT, 320, [None],
+        [_p("body", "(Inbound) async throws -> R")], attributes=["_disfavoredOverload", "inlinable"],
+    )
+    OTHER: ClassVar[Symbol] = _method(
+        "AsyncChannel.executeThenClose", BOOT, 340, ["timeout", None],
+        [_p("timeout", "Duration"), _p("body", "(Inbound) async throws -> R")],
+    )
+
+    def _world(self, *members: Symbol) -> dict[str, Symbol]:
+        return {"boot": _type("AsyncChannel", BOOT), "run": CALLER,
+                **{str(m.span.start_line): m for m in members}}
+
+    def test_it_loses_to_another_that_takes_the_call(self) -> None:
+        stub = _stub("ch.executeThenClose", [LAMBDA], hint="AsyncChannel")
+        result = _link([stub], self._world(self.PLAIN, self.MARKED))
+        assert _calls(result) == [self.PLAIN.id]
+
+    def test_control_without_the_attribute_the_count_prefers_it(self) -> None:
+        bare = _method(
+            "AsyncChannel.executeThenClose", BOOT, 320, [None], [_p("body", "(Inbound) async throws -> R")],
+        )
+        stub = _stub("ch.executeThenClose", [LAMBDA], hint="AsyncChannel")
+        assert _calls(_link([stub], self._world(self.PLAIN, bare))) == [bare.id]
+
+    def test_left_alone_it_is_chosen(self) -> None:
+        """``executeThenClose(timeout:)`` needs a ``timeout`` label the call
+        does not write: the disfavoured overload is the only one left."""
+        stub = _stub("ch.executeThenClose", [LAMBDA], hint="AsyncChannel")
+        assert _calls(_link([stub], self._world(self.OTHER, self.MARKED))) == [self.MARKED.id]
+
+    def test_the_fact_read(self) -> None:
+        assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
+        assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))
+
+    @pytest.mark.parametrize(("members", "arg_count", "kept"), [
+        # both take one argument: the attribute decides
+        (["PLAIN", "MARKED"], 1, ["PLAIN"]),
+        # an unknown count admits both
+        (["PLAIN", "MARKED"], None, ["PLAIN"]),
+        # ``timeout:`` takes no fewer than two: none but the marked one is
+        # left, and the screen keeps every candidate for the count to judge
+        (["OTHER", "MARKED"], 1, ["OTHER", "MARKED"]),
+        (["OTHER", "MARKED"], 2, ["OTHER"]),
+    ])
+    def test_without_disfavoured(
+        self, members: list[str], arg_count: int | None, kept: list[str],
+    ) -> None:
+        candidates = [getattr(self, m) for m in members]
+        names = {getattr(self, m).id: m for m in ("PLAIN", "MARKED", "OTHER")}
+        assert [names[c.id] for c in without_disfavoured(candidates, arg_count)] == kept

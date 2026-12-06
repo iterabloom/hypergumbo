@@ -110,6 +110,36 @@ class TestATypeMemberSaysSo:
         )
         assert [static[n] for n in ("K.i", "K.init", "K.m", "P.pi", "K")] == [None] * 5
 
+    def test_a_callable_records_its_attributes(self, tmp_path: Path) -> None:
+        """``meta["decorators"]``: each ``@attribute`` of a function, method,
+        initialiser or function requirement by name, in order, without its
+        arguments; absent when it has none. The pass reads
+        ``_disfavoredOverload``."""
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / "a.swift").write_text(
+            "struct S {\n"
+            "    @_disfavoredOverload @available(*, deprecated, message: \"x\")\n"
+            "    public func f() {}\n"
+            "    func f(_ x: Int) {}\n"
+            "    @inlinable init(a: Int) {}\n"
+            "}\n"
+            "@discardableResult func top() -> Int { 1 }\n"
+            "protocol P { @_disfavoredOverload func g() }\n"
+        )
+        attributes = {
+            s.id.split(":")[2] + " " + s.name: (s.meta or {}).get("decorators")
+            for s in analyze_swift(tmp_path).symbols
+        }
+        assert attributes == {
+            "1-6 S": None,
+            "2-3 S.f": [{"name": "_disfavoredOverload"}, {"name": "available"}],
+            "4-4 S.f": None,
+            "5-5 S.init": [{"name": "inlinable"}],
+            "7-7 top": [{"name": "discardableResult"}],
+            "8-8 P": None,
+            "8-8 P.g": [{"name": "_disfavoredOverload"}],
+        }
+
 
 class TestAClosureStatesItsParameterCount:
     """A closure that writes ``in`` states how many parameters it declares
