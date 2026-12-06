@@ -50,21 +50,28 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     ``<type>_before`` / ``<type>_after`` (sites reached by an edge of that
     type; a site reached by both counts in both) and the pairs and ties per
     type, so the shift between types stays visible. An
-    edge is resolved when ``is_resolved`` is true, its destination is a node of
+    edge is resolved when ``is_resolved`` is true (absent reads as true, as
+    the product's ``Edge.from_dict`` reads it), its destination is a node of
     the map whose kind is not ``external_symbol`` (the stand-in an unresolved
     stub points at), and it carries no ``meta.superseded_by``. Its call lines
-    are ``meta.call_lines`` when present (a merged edge stands for every line
-    there) and ``line`` otherwise, which is the product's own reading
-    (``ir._edge_call_lines``), PLUS the call lines of every stub, of either
-    type, whose ``meta.superseded_by`` names it and whose sites agree on every per-site
-    fact (no ``<key>_values`` on the stub). A linker that resolves a merged
-    stub emits one edge carrying the stub's first line and marks the stub
-    superseded by it, so that edge stands for every site of the stub; read
-    without the stub, a site count sees one site, and a change of which stub
-    line is first reads as a loss plus a gain. A stub whose sites differ
-    (``WithCacheStrategy::default()`` and ``WithoutCacheStrategy::default()``
-    folded into one ``default`` stub, superseded by the first one's edge) is
-    not expanded: the edge answers one of its sites, and the map does not say
+    are ``meta.call_lines`` when that is a list (a merged edge stands for
+    every line there; an EMPTY list is no site at all) and ``line``
+    otherwise, which is the product's own reading (``ir._edge_call_lines``),
+    PLUS the call lines of every stub, of either type, whose
+    ``meta.superseded_by`` names it, whose caller is the edge's caller, and
+    whose sites do not differ about the receiver by the product's own test
+    (``ir.receiver_varies_by_site``: a ``<key>_values`` list for a key of
+    ``RECEIVER_FACT_KEYS``, copied here, a test holding the copy equal; a
+    per-site fact that is not about the receiver, ``arguments_values`` or
+    ``argument_count_values``, does not stop the expansion). A linker that
+    resolves a merged stub emits one edge carrying the stub's first line and
+    marks the stub superseded by it, so that edge stands for every site of
+    the stub; read without the stub, a site count sees one site, and a change
+    of which stub line is first reads as a loss plus a gain. A stub whose
+    sites differ about the receiver (``WithCacheStrategy::default()`` and
+    ``WithoutCacheStrategy::default()`` folded into one ``default`` stub,
+    superseded by the first one's edge) is not expanded: the edge answers one
+    of its sites, and the map does not say
     which others. ``meta.call_lines`` keeps the LOWEST
     50 lines of a merged edge (``ir._CALL_LINES_CAP``): sites above the 50th
     are invisible to both arms, and a site that enters or leaves that window
@@ -496,9 +503,36 @@ def find_map(arm: Path, tree: str) -> Path:
 
 
 def edge_lines(edge: dict[str, Any]) -> list[Any]:
-    """``meta.call_lines`` when the edge records them, else its one ``line``."""
+    """The product's reading (``ir._edge_call_lines``): ``meta.call_lines`` when
+    the edge records a list (its integers; an empty list is NO site), else its
+    one ``line``."""
     lines = (edge.get("meta") or {}).get("call_lines")
-    return list(lines) if lines else [edge.get("line")]
+    if isinstance(lines, list):
+        return [ln for ln in lines if isinstance(ln, int)]
+    return [edge.get("line")]
+
+
+def is_resolved(edge: dict[str, Any]) -> bool:
+    """The product's reading (``Edge.from_dict``): a missing ``is_resolved`` is true."""
+    return bool(edge.get("is_resolved", True))
+
+
+#: A copy of ``hypergumbo_core.ir.RECEIVER_FACT_KEYS`` (this script imports
+#: nothing from the product: ``compare`` runs in any interpreter); a test holds
+#: the two equal.
+RECEIVER_FACT_KEYS: tuple[str, ...] = (
+    "receiver_type_hint", "receiver_type_id", "qualifier", "enclosing_class",
+    "enclosing_class_id", "inherited_field_receiver", "super_receiver",
+    "receiver_origin", "call_construct", "receiver",
+)
+
+
+def receiver_varies_by_site(meta: Optional[dict[str, Any]]) -> bool:
+    """``ir.receiver_varies_by_site``: do the sites a merged edge stands for
+    differ about their receiver (a ``<key>_values`` list for a receiver fact)?"""
+    if not meta:
+        return False
+    return any(isinstance(meta.get(f"{key}_values"), list) for key in RECEIVER_FACT_KEYS)
 
 
 def resolved_by(edge: dict[str, Any]) -> str:
@@ -634,12 +668,14 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
     rename = rename or {}
     answered: dict[str, list[Any]] = defaultdict(list)
     capped_stub_targets: set[str] = set()
+    caller_of = {e["id"]: e.get("src") for e in arm.edges if e.get("id")}
     for e in arm.edges:
         meta = e.get("meta") or {}
         sup = meta.get("superseded_by")
-        # Whatever the stub's type: a stub left `calls` and superseded by an
-        # `instantiates` edge is still answered by it.
-        if sup and not any(k.endswith("_values") for k in meta):
+        # Whatever the stub's type (a stub left `calls` and superseded by an
+        # `instantiates` edge is still answered by it); never another caller's
+        # stub, and never one whose sites differ about the receiver.
+        if sup and caller_of.get(sup) == e.get("src") and not receiver_varies_by_site(meta):
             answered[sup] += edge_lines(e)
             if len(meta.get("call_lines") or ()) >= CALL_LINES_CAP:
                 capped_stub_targets.add(sup)
@@ -648,7 +684,7 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
     capped = 0
     for e in arm.edges:
         etype = e.get("type")
-        if etype not in EDGE_TYPES or not e.get("is_resolved"):
+        if etype not in EDGE_TYPES or not is_resolved(e):
             continue
         meta = e.get("meta") or {}
         if "superseded_by" in meta or not arm.is_repo_node(e["dst"]):
@@ -668,7 +704,7 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
     n = 0
     for e in arm.edges:
-        if e.get("type") != etype or e.get("is_resolved"):
+        if e.get("type") != etype or is_resolved(e):
             continue
         meta = e.get("meta") or {}
         if "superseded_by" in meta or arm.language_of(e["src"]) != language:
@@ -817,7 +853,10 @@ def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
     for e in data.get("edges", []):
         if e.get("type") not in (EDGE_TYPES if etype is None else (etype,)):
             continue
-        if not e.get("is_resolved") or "superseded_by" in (e.get("meta") or {}):
+        meta = e.get("meta") or {}
+        if not e.get("is_resolved", True) or "superseded_by" in meta:
+            continue
+        if meta.get("call_lines") == []:  # the product reads it as no call site
             continue
         if e["dst"] not in kinds or kinds[e["dst"]] == "external_symbol":
             continue

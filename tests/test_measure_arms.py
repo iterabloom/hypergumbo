@@ -182,6 +182,51 @@ def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path)
     assert set(units) == {(S, 10, D1)}  # sites that differ are not all answered by one edge
 
 
+def test_a_per_site_fact_not_about_the_receiver_keeps_the_stub_expanded(tmp_path: Path) -> None:
+    """Review M6 (`values_flip`): the after stub only gained `arguments_values`."""
+    def arm(**extra: Any) -> list[dict[str, Any]]:
+        return [edge(S, EXT, 10, resolved=False, call_lines=[10, 20, 30], superseded_by="edge:e",
+                     **extra), dict(edge(S, D1, 10), id="edge:e")]
+    row = _compare(tmp_path, arm(), arm(arguments_values=[[{"type": "int"}], [{"type": "string"}]],
+                                        argument_count_values=[1, 2]))
+    assert (row["before"], row["after"], row["lost"]) == ("3", "3", "0")
+    varied = _compare(tmp_path / "v", arm(), arm(receiver_type_hint_values=["A", "B"]))
+    assert (varied["after"], varied["lost"]) == ("1", "2")  # control: a receiver fact does stop it
+    assert not ma.receiver_varies_by_site({"qualifier_values": "not a list"})
+    assert not ma.receiver_varies_by_site(None)
+
+
+def test_another_callers_stub_is_not_expanded_into_the_edge(tmp_path: Path) -> None:
+    """Review L6 (`stub_other_src`): Other.go's lines counted as sites of Caller.run."""
+    other = nid("Other.go", span="200-300")
+    base = [dict(edge(S, D1, 10), id="edge:e")]
+    new = base + [edge(other, EXT, 250, resolved=False, call_lines=[250, 260], superseded_by="edge:e")]
+    row = _compare(tmp_path, base, new, NODES + [other], NODES + [other])
+    assert (row["after"], row["gained"]) == ("1", "0")
+
+
+def test_is_resolved_absent_and_empty_call_lines_read_as_the_product_reads_them(tmp_path: Path) -> None:
+    """Review L5: `is_resolved` absent is resolved (ir.py Edge.from_dict); `call_lines: []` is no site."""
+    absent = edge(S, D1, 10)
+    del absent["is_resolved"]
+    row = _compare(tmp_path, [edge(S, D1, 10)], [absent])
+    assert (row["after"], row["lost"]) == ("1", "0")
+    row = _compare(tmp_path / "e", [], [edge(S, D1, 10, call_lines=[])])
+    assert (row["after"], row["gained"]) == ("0", "0")
+    assert ma.edge_lines(edge(S, D1, 10, call_lines=[3, "x", 4])) == [3, 4]
+    assert ma.is_resolved({}) and not ma.is_resolved({"is_resolved": False})
+
+
+def test_the_receiver_fact_keys_are_the_products() -> None:
+    """The script imports nothing from the product; its copy must not drift."""
+    import ast
+    ir = REPO_ROOT / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core" / "ir.py"
+    tree = ast.parse(ir.read_text())
+    (value,) = [n.value for n in ast.walk(tree) if isinstance(n, ast.AnnAssign)
+                and getattr(n.target, "id", None) == "RECEIVER_FACT_KEYS"]
+    assert ma.RECEIVER_FACT_KEYS == ast.literal_eval(value)
+
+
 def test_resolved_by_values_is_read_beside_resolved_by(tmp_path: Path) -> None:
     base = [edge(S, D1, 10)]
     new = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 25],
