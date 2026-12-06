@@ -262,7 +262,9 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.argument_fit import AUTOCLOSURE, Named, binds
+from hypergumbo_core.argument_fit import (
+    AUTOCLOSURE, EXACT, FITS, NOT_DECLARED, Named, TypeWorld, binds, bound_types, verdicts,
+)
 from hypergumbo_core.arguments import LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
@@ -1987,6 +1989,47 @@ def _swift_init_binding(
         entries, meta.get("arg_labels", []), meta.get("parameters", []), trailing=trailing,
         named=named,
     )
+
+
+#: The world an init's arguments are judged in by the analyzer: no type it
+#: can name (a Swift stub states none), so only a closure's verdicts are known.
+_NO_TYPES = TypeWorld(
+    argument_type=lambda written: NOT_DECLARED,
+    parameter_type=lambda written, callee: NOT_DECLARED,
+    ancestors=lambda ids: frozenset(),
+    is_class=lambda ids: False,
+)
+
+
+def _swift_not_outranked(
+    exact: list[Symbol], loose: list[Symbol], arguments: list[dict[str, Any]],
+) -> list[Symbol]:
+    """The inits needing a default (``loose``) that an exact binding does
+    NOT outrank, by the pass's rule (``overload_arity.best_by_arity_shown``):
+    Swift's rank holds where an exact one is shown to take the call (every
+    argument ``EXACT`` or ``FITS``; a call of no argument) or a loose one
+    meets the arguments at the same written types as an exact one; else the
+    loose one stays beside them, and the choice is left open."""
+
+    def labels(init: Symbol) -> Any:
+        return (init.meta or {}).get("arg_labels")
+
+    def params(init: Symbol) -> Any:
+        return (init.meta or {}).get("parameters")
+
+    def shown(init: Symbol) -> bool:
+        found = verdicts(arguments, params(init) or [], language="swift", world=_NO_TYPES,
+                         labels=labels(init))
+        return all(v in (EXACT, FITS) for v in found)
+
+    if any(shown(init) for init in exact):
+        return []
+    readings = [bound_types(arguments, labels(init), params(init)) for init in exact]
+    return [
+        init for init in loose
+        if (own := bound_types(arguments, labels(init), params(init))) is None
+        or own not in readings
+    ]
 
 
 #: The kinds of a Swift type no closure is a value of (an ``actor`` is
@@ -4122,6 +4165,8 @@ def _extract_edges_from_file(
         #   (``_swift_init_binding``).
         # * A closure binds no parameter of a class, struct or enum the run
         #   declares (``_swift_closure_named``).
+        # * The exact binding outranks only where the facts show it takes the
+        #   call, or the other meets the same types (``_swift_not_outranked``).
         # Several in the deciding tier, or none -- a memberwise, inherited or
         # library init, which has no symbol -- is ``None``, and the caller
         # falls back to its default landing (the type, or a reported call):
@@ -4149,6 +4194,8 @@ def _extract_edges_from_file(
                 (exact if binding else loose).append(init)
         if built is None:
             loose = []
+        elif exact and loose:
+            exact = exact + _swift_not_outranked(exact, loose, args[0])
         choice = choose_overload([exact, loose], None)
         return None if choice.ambiguous or choice.symbol is None else choice
 

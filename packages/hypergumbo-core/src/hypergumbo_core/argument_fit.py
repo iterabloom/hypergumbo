@@ -955,6 +955,26 @@ def binds(
     return any(b.exact for b in found)
 
 
+def bound_types(
+    arguments: Sequence[Mapping[str, Any]],
+    labels: Any,
+    parameters: Any,
+    *,
+    language: str = "swift",
+) -> Optional[frozenset[tuple[Optional[str], ...]]]:
+    """The written parameter types the arguments meet, one tuple per way
+    they bind the candidate (:func:`bindings`; an ``@autoclosure``'s result,
+    a variadic's element); ``None`` when the candidate does not record its
+    labels and parameters one to one. Two candidates with the same answer
+    take the same arguments at the same types."""
+    found = bindings(arguments, labels, parameters, language=language)
+    if found is None:
+        return None
+    return frozenset(
+        tuple(_bound_type(parameters[at]) for at in binding.positions) for binding in found
+    )
+
+
 def cannot_bind(
     arguments: Sequence[Mapping[str, Any]],
     labels: Any,

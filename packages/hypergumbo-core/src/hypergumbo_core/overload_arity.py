@@ -353,6 +353,56 @@ def best_by_arity(
     return [c for c in best if c.id != caller_id] or best
 
 
+def best_by_arity_shown(
+    candidates: Sequence["Symbol"],
+    arg_count: Optional[int],
+    arguments: Optional[Sequence[Mapping[str, Any]]],
+    judge: "Judge",
+    reading: Callable[["Symbol"], Optional[frozenset[Any]]],
+    *,
+    caller_id: Optional[str] = None,
+) -> list["Symbol"]:
+    """:func:`best_by_arity` where the count's preference is Swift's RANK
+    between overloads the call can both take, not a fact about either.
+
+    Swift prefers the overload needing no default and no variadic only among
+    the ones that can take the call. The facts may not show that the
+    preferred one can: ``Effect.concatenate(.publisher { })`` states nothing
+    about its argument, and ``concatenate(_: some Collection<Self>)`` taking
+    the count exactly says nothing of whether an ``Effect`` is a collection
+    (it is not: ``concatenate(_: Self...)`` runs). So a candidate the count
+    would set aside stays beside the preferred ones (a tie, ADR-0064 rulings
+    3 and 4) unless
+
+    * a preferred one is SHOWN to take the call: ``judge`` finds every
+      argument ``EXACT`` or ``FITS`` (a closure against a function type; a
+      call of no argument), or
+    * it takes the stated arguments at the same written parameter types as
+      a preferred one (``reading``: the types each binding of the arguments
+      meets, ``None`` when not known), so whatever one can take the other
+      can, and the rank decides.
+
+    A candidate of unknown arity is set aside as :func:`best_by_arity` sets
+    it aside. ``arguments`` ``None`` (nothing stated): :func:`best_by_arity`.
+    """
+    best = best_by_arity(candidates, arg_count, caller_id=caller_id)
+    if arguments is None or arg_count is None:
+        return best
+    chosen = {c.id for c in best}
+    rest = [
+        c for c in narrow_by_arity(candidates, arg_count)
+        if c.id not in chosen and c.id != caller_id and arity_bounds(c) is not None
+    ]
+    if not rest or any(all(v in _SHOWN for v in judge(arguments, b)) for b in best):
+        return best
+    readings = [reading(b) for b in best]
+    for c in rest:
+        own = reading(c)
+        if own is None or own not in readings:
+            chosen.add(c.id)
+    return [c for c in candidates if c.id in chosen]
+
+
 def written_type_arguments(meta: Optional[Mapping[str, Any]]) -> Optional[int]:
     """How many explicit type arguments a stub's call writes
     (``meta["type_argument_count"]``), or ``None`` when it does not say (no

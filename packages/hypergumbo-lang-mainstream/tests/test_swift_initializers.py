@@ -504,6 +504,36 @@ func use() {
         assert "resolution_quality" not in edges[7].meta
         assert by_id[edges[8].dst].span.start_line == 3
 
+    def test_an_exact_binding_outranks_only_what_the_facts_show(self, tmp_path: Path) -> None:
+        # ``A(x)``: ``init(_: Int)`` binds exactly, ``init(_: String, b:)``
+        # only with its default; nothing says ``x`` is an ``Int``, so the
+        # rank is a guess and the construction stays on the type. Controls:
+        # the same written type in both (``B``), and a closure shown to fit
+        # its function type (``C``).
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct A {
+    init(_ a: Int) {}
+    init(_ s: String, b: Int = 0) {}
+}
+struct B {
+    init(_ a: Int) {}
+    init(_ a: Int, b: Int = 0) {}
+}
+struct C {
+    init(_ f: () -> Void) {}
+    init(_ f: (() -> Void)?, b: Int = 0) {}
+}
+func use(x: Int) {
+    _ = A(x)
+    _ = B(x)
+    _ = C({ })
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 14) == [(14, "use", "A", 1)]
+        assert _at(calls, 15) == [(15, "use", "B.init", 6)]
+        assert _at(calls, 16) == [(16, "use", "C.init", 10)]
+
     def test_an_undeclared_type_takes_only_an_exact_binding(self, tmp_path: Path) -> None:
         # Alamofire's ``extension OperationQueue``: the all-defaulted
         # convenience init's ``self.init()`` is Foundation's ``init()``, which

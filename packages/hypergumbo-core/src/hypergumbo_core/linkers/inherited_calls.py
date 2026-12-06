@@ -320,8 +320,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
 from ..argument_fit import (
-    MEANT_KEY, MISMATCH, NOT_DECLARED, TABLES, Meant, TypeWorld, cannot_bind, judges,
-    verdicts,
+    MEANT_KEY, MISMATCH, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, cannot_bind,
+    judges, verdicts,
 )
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
@@ -334,8 +334,8 @@ from ..ir import (
 )
 from ..member_names import member_owner
 from ..overload_arity import (
-    PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, by_type_arguments,
-    narrow_by_arity, reaches, without_disfavoured, written_type_arguments,
+    PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
+    by_type_arguments, narrow_by_arity, reaches, without_disfavoured, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1575,7 +1575,19 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 and MISMATCH not in judge(stated, c)
             ], stated, judge)
 
-        return _Narrowing(after, screen)
+        def prefer(
+            candidates: list[Symbol], count: int | None, caller_id: str | None = None,
+        ) -> list[Symbol]:
+            return best_by_arity_shown(
+                candidates, count, stated, judge,
+                lambda c: bound_types(
+                    stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
+                    language=language,
+                ) if table.binds_by_label else None,
+                caller_id=caller_id,
+            )
+
+        return _Narrowing(after, screen, prefer)
 
     def named_declaration(
         stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
@@ -2196,14 +2208,16 @@ def _declaration_named(
         seen = [s for s in seen or () if s.kind == "method"] or seen
     if not seen or scoped is None:
         return None
+    by_count: Callable[..., list[Symbol]] = best_by_arity
     if isinstance(narrow, _Narrowing):
         seen = narrow.screen(seen)
         if not seen:
             return None
-    in_own_file = best_by_arity(
+        by_count = narrow.prefer
+    in_own_file = by_count(
         [s for s in seen if s.path == caller.path], argument_count,
     )
-    seen = best_by_arity(seen, argument_count)
+    seen = by_count(seen, argument_count)
     one_name = {dotted(s.qualified_name or "") for s in (*seen, *in_own_file)}
     one_kind = {s.kind == "function" for s in (*seen, *in_own_file)}
     if len(one_name) != 1 or len(one_kind) != 1:
@@ -2970,6 +2984,10 @@ class _Narrowing:
 
     after: Callable[[list[Symbol]], list[Symbol]]
     screen: Callable[[list[Symbol]], list[Symbol]]
+    #: The count's preference in place of ``best_by_arity``
+    #: (``overload_arity.best_by_arity_shown``): the rank holds only where
+    #: the facts show the preferred one takes the call.
+    prefer: Callable[..., list[Symbol]]
 
     def __call__(self, candidates: list[Symbol]) -> list[Symbol]:
         return self.after(candidates)
@@ -3009,7 +3027,9 @@ def _admitting(
         for class_id, methods in by_class.items():
             if isinstance(narrow, _Narrowing):
                 methods = narrow.screen(methods)
-            fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
+                fitting = narrow.prefer(methods, argument_count, caller_id)
+            else:
+                fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
             if narrow is not None and len(fitting) > 1:
                 fitting = narrow(fitting)
             if ties is not None and len(fitting) > 1:

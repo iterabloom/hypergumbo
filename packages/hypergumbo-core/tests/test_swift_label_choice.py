@@ -220,6 +220,82 @@ class TestAStatedTrailingClosure:
         assert _calls(result) == [] and len(result.refused) == 1
 
 
+class TestTheCountPrefersOnlyWhatIsShown:
+    """The count prefers the overload needing the least help (no default, no
+    variadic) only where that is Swift's rank between overloads the call can
+    both take: the preferred one is shown to take it (every argument
+    ``EXACT`` or ``FITS``), or both take the arguments at the same written
+    types. Otherwise the preference is a guess: a tie (ADR-0064 rulings 3,
+    4). The blind read's two TCA sites."""
+
+    EFF = "lib/Effect.swift"
+    VARIADIC: ClassVar[Symbol] = _method(
+        "Effect.concatenate", EFF, 313, [None], [_p("effects", "Self", variadic=True)],
+        static=True,
+    )
+    COLLECTION: ClassVar[Symbol] = _method(
+        "Effect.concatenate", EFF, 347, [None], [_p("effects", "some Collection<Self>")],
+        static=True,
+    )
+    STORE = "lib/TestStore.swift"
+    BY_VALUE: ClassVar[Symbol] = _method(
+        "TestStore.receive", STORE, 1295, [None, "timeout"],
+        [_p("expectedAction", "Action"), _p("duration", "Duration?", default=True)],
+    )
+    BY_CASE: ClassVar[Symbol] = _method(
+        "TestStore.receive", STORE, 1588, [None, "timeout"],
+        [_p("actionCase", "CaseKeyPath<Action, Value>"), _p("duration", "Duration?", default=True)],
+        attributes=["_disfavoredOverload"],
+    )
+
+    def _world(self, path: str, owner: str, *members: Symbol) -> dict[str, Symbol]:
+        return {"t": _type(owner, path), "run": CALLER,
+                **{str(m.span.start_line): m for m in members}}
+
+    def test_a_variadic_beside_a_collection(self) -> None:
+        """``Effect.concatenate(.publisher { })``: one argument the call
+        types nowhere. The count preferred ``concatenate(_: some
+        Collection<Self>)`` over the variadic ``concatenate(_: Self...)``,
+        though nothing shows the collection overload can take it (it
+        cannot: the variadic one runs)."""
+        stub = _stub("Effect.concatenate", [{}], hint=None, qualifier="Effect")
+        result = _link([stub], self._world(self.EFF, "Effect", self.VARIADIC, self.COLLECTION))
+        assert _calls(result) == []
+        assert [(i, sorted(c)) for i, c in result.refused] == [
+            (stub.id, sorted([self.COLLECTION.id, self.VARIADIC.id])),
+        ]
+
+    def test_a_key_path_beside_a_value(self) -> None:
+        """``store.receive(\\.factResponse)``: the disfavoured key-path
+        overload was set aside because ``receive(_: Action)`` was UNKNOWN
+        like it; nothing shows ``Action`` takes a key path."""
+        stub = _stub("store.receive", [{}], hint="TestStore")
+        result = _link([stub], self._world(self.STORE, "TestStore", self.BY_VALUE, self.BY_CASE))
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [self.BY_VALUE.id, self.BY_CASE.id])]
+
+    def test_control_the_same_types_take_the_one_needing_no_default(self) -> None:
+        """``on("a") { }`` beside ``on(_:handler:)`` and
+        ``on(_:other:handler:)``: the arguments meet the same written types
+        in both, so Swift's rank decides: the one needing no default."""
+        plain = _method("Svc.on", BOOT, 2, [None, "handler"],
+                        [_p("name", "String"), _p("handler", "() -> Void")])
+        more = _method("Svc.on", BOOT, 4, [None, "other", "handler"],
+                       [_p("name", "String"), _p("other", "Int", default=True),
+                        _p("handler", "() -> Void")])
+        stub = _stub("s.on", [{}, {"shape": "lambda", "trailing": True}], hint="Svc")
+        assert _calls(_link([stub], self._world(BOOT, "Svc", plain, more))) == [plain.id]
+
+    def test_control_shown_to_take_it(self) -> None:
+        """A closure against a function type is EXACT: the preferred one is
+        shown, and the count decides."""
+        one = _method("Svc.go", BOOT, 2, [None], [_p("f", "() -> Void")])
+        two = _method("Svc.go", BOOT, 4, [None, "x"],
+                      [_p("f", "(() -> Void)?"), _p("x", "Int", default=True)])
+        stub = _stub("s.go", [{"shape": "lambda", "trailing": False}], hint="Svc")
+        assert _calls(_link([stub], self._world(BOOT, "Svc", one, two))) == [one.id]
+
+
 class TestTheMemberRules:
     def test_a_call_on_the_type_reaches_type_members(self) -> None:
         stub = _stub("ServerBootstrap.make", [{}], hint=None, qualifier="ServerBootstrap")
