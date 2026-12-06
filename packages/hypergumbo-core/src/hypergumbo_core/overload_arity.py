@@ -524,9 +524,10 @@ def without_disfavoured(
     ``Action``), the attribute decides nothing and the later steps judge
     both. The other's verdicts are read through ``argument_fit.shown``: a
     key-path literal's fit is read from a type's name and keeps a candidate
-    in, never sets one aside. A candidate the judge finds a definite ``MISMATCH`` for an
-    argument (a closure against a repository value type) sets nothing
-    aside, and the disfavoured one is chosen.
+    in, never sets one aside. A candidate the judge finds a definite
+    ``MISMATCH`` for an argument (Swift: a closure against a builtin value
+    type, an array, a tuple, ``some P`` / ``any P``) sets nothing aside, and
+    the disfavoured one is chosen.
 
     ``caller_id`` (the symbol the call is written in) sets nothing aside:
     :func:`best_by_arity` leaves it out when another remains, so a call to a

@@ -810,7 +810,13 @@ class TestADisfavouredOverload:
 
 
 class TestWhatTheReadingsLeaveOpen:
-    """Where the readings of a binding say nothing, the count alone speaks."""
+    """What ``best_by_arity_shown`` does where the facts give it nothing to
+    weigh. ``bound_types`` gives no reading (``None``) of a candidate whose
+    labels and parameters are not listed one to one, and a candidate with no
+    reading is never taken to meet the same types as a preferred one, so it
+    is not set aside on that ground. A call that states no arguments
+    (``arguments`` ``None``) leaves the count's preference as
+    ``best_by_arity`` gives it: the candidate needing no default."""
 
     LIB = "lib/Svc.swift"
     PLAIN: ClassVar[Symbol] = _method("Svc.put", LIB, 2, [None], [_p("x", "Int")])
