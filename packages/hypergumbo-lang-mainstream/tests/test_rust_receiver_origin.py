@@ -362,3 +362,74 @@ class TestStatedAsAStubWouldBe:
             {"kind": "call", "callee": "new", "qualifier": "Builder"},
             {"kind": "call", "callee": "make"},
         ]
+
+
+_STATEMENT = """\
+pub struct Incomplete;
+pub struct InsertStatement<T, U, Ret = ()> { t: T, u: U, ret: Ret }
+impl Incomplete {
+    pub fn values(self) -> InsertStatement<u8, u8> { todo!() }
+}
+pub trait ExecuteDsl: Sized {
+    fn execute(query: Self, conn: u8) -> usize;
+    fn boxed(self: Box<Self>) -> usize;
+}
+impl<T, U> ExecuteDsl for InsertStatement<T, U> {
+    fn execute(query: Self, conn: u8) -> usize { 0 }
+    fn boxed(self: Box<Self>) -> usize { 0 }
+}
+impl<T, U> InsertStatement<T, U> {
+    pub fn returning(self) -> u8 { 0 }
+    pub fn borrowed<'a>(&'a mut self) -> u8 { 0 }
+}
+"""
+
+
+class TestAMethodCallRunsOnlyAFunctionTakingSelf:
+    """``insert_into(t).values(v).execute(conn)`` in diesel runs
+    ``RunQueryDsl::execute(self, ..)``; ``InsertStatement``'s own ``execute``
+    in ``impl ExecuteDsl`` takes no ``self`` and is called only by its path.
+    The analyzer records such an associated function as ``meta["static"]``,
+    and the shared pass does not bind a method call to it."""
+
+    def _root(self, tmp_path: Path, app: str) -> Path:
+        files = {
+            "Cargo.toml": _CARGO,
+            "src/lib.rs": "pub mod stmt;\npub mod app;\n",
+            "src/stmt.rs": _STATEMENT,
+            "src/app.rs": "use crate::stmt::{Incomplete, InsertStatement, ExecuteDsl};\n\n" + app,
+        }
+        for rel, text in files.items():
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_text(text)
+        return tmp_path
+
+    def test_an_associated_function_is_recorded_static(self, tmp_path: Path) -> None:
+        result = analyze_rust(self._root(tmp_path, ""))
+        static = sorted(
+            (s.name, s.span.start_line) for s in result.symbols
+            if (s.meta or {}).get("static") is True
+        )
+        # The trait's signature and the impl's function; nothing taking
+        # ``self`` in any form, and no free function.
+        assert static == [("ExecuteDsl::execute", 7), ("InsertStatement::execute", 11)]
+
+    def test_a_method_call_does_not_bind_it(self, tmp_path: Path) -> None:
+        app = "pub fn run(i: Incomplete) { i.values().execute(1); }\n"
+        bound = analyze_and_link(self._root(tmp_path, app))
+        by_id = {s.id: s.name for s in bound.symbols}
+        src = next(s.id for s in bound.symbols if s.name == "run")
+        reached = sorted(by_id.get(e.dst, e.dst) for e in bound.edges
+                         if e.edge_type == "calls" and e.src == src and e.is_resolved)
+        assert "InsertStatement::execute" not in reached
+        assert "Incomplete::values" in reached
+
+    def test_the_control_a_method_taking_self_binds(self, tmp_path: Path) -> None:
+        app = "pub fn run(i: Incomplete) { i.values().returning(); i.values().borrowed(); }\n"
+        bound = analyze_and_link(self._root(tmp_path, app))
+        by_id = {s.id: s.name for s in bound.symbols}
+        src = next(s.id for s in bound.symbols if s.name == "run")
+        reached = sorted(by_id.get(e.dst, e.dst) for e in bound.edges
+                         if e.edge_type == "calls" and e.src == src and e.is_resolved)
+        assert "InsertStatement::returning" in reached
+        assert "InsertStatement::borrowed" in reached

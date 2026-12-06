@@ -138,7 +138,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      (``_rust_path_call``, ``_rust_method_receiver``); the shared pass
      resolves it and reads its callee's ``meta["return_type"]``, written
      here from the declaration's type node as the source writes it. A
-     name looked up among every declaration of the run, a nearness hint (the
+     method or trait function that takes no ``self`` is recorded
+     ``meta["static"]`` (``_rust_takes_self``): an associated function,
+     called by its path, which the shared pass never binds a method call
+     ``v.f()`` to. A name looked up among every declaration of the run, a nearness hint (the
      caller's directory) or this file's one-symbol-per-name table is no
      reason to bind on its own; outside macro bodies the only such lookup is
      the trait check above, which binds on what every holder of the name
@@ -2267,6 +2270,11 @@ def _extract_parsed_symbols(
                 if declared_return is not None:
                     meta = meta or {}
                     meta["return_type"] = declared_return
+                if kind == "method" and not _rust_takes_self(node):
+                    # An associated function: called by its path, never by
+                    # ``v.f()`` (``_rust_takes_self``).
+                    meta = meta or {}
+                    meta["static"] = True
 
                 modifiers = _extract_modifiers_rust(node, source)
 
@@ -2762,11 +2770,7 @@ def _extract_parsed_symbols(
                     modifiers=s_modifiers,
                     # The signature IS the whole content of a trait contract.
                     signature=s_signature,
-                    meta=(
-                        {"return_type": s_return}
-                        if (s_return := _rust_written_return_type(node, source)) is not None
-                        else None
-                    ),
+                    meta=_rust_signature_meta(node, source),
                     stable_id=make_typed_stable_id(
                         "method", s_norm_sig,
                         visibility_from_modifiers(s_modifiers),
@@ -6123,6 +6127,21 @@ def _rust_trait_is_outside(
     if path.lstrip(":").split("::", 1)[0] in rooted_in_tree:
         return False
     return path.rsplit("::", 1)[-1] in _RUST_STD_LIBRARY_TRAITS or foreign(path)
+
+
+def _rust_signature_meta(
+    signature: "tree_sitter.Node", source: bytes,
+) -> dict[str, object] | None:
+    """The meta of a trait's function signature (``fn f(&self) -> T;``): its
+    written ``return_type``, and ``static`` when it takes no ``self``, as the
+    ``function_item`` arm writes them for a method with a body."""
+    meta: dict[str, object] = {}
+    written = _rust_written_return_type(signature, source)
+    if written is not None:
+        meta["return_type"] = written
+    if not _rust_takes_self(signature):
+        meta["static"] = True
+    return meta or None
 
 
 def _rust_takes_self(function: "tree_sitter.Node") -> bool:

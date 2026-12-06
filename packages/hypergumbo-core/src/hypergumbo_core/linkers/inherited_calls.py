@@ -279,6 +279,12 @@ receiver itself:
 3. Typed: the stub is answered as Site 2 answers a typed receiver, the
    declarations as its settled type, marked ``receiver_type``.
 
+A Rust method call (``v.f()``, ``call_construct == "method"``), typed by
+any of these means or by its hint, is answered only by a member that takes
+``self``: one the analyzer records ``meta["static"]`` (an associated
+function, called by its path) is no candidate (``_taking_self``). A path call
+(``Type::f(..)``) and every other language are unchanged.
+
 A producing call left among overloads of one type (a tie, ADR-0064 ruling
 4) types the receiver when every one of them declares a return type that
 means one declaration from its own place (``Request.Builder().url(x)
@@ -2723,6 +2729,8 @@ def _try_resolve(
     ambiguity guard) to recover the recall the guard sacrifices.
     """
     method_short = _extract_method_short_name(callee_short)
+    if call_language(src_lang) == "rust" and (edge.meta or {}).get("call_construct") == "method":
+        method_index = _taking_self(method_index, {callee_short, method_short})
     argument_count = (edge.meta or {}).get("argument_count")
     ties: dict[str, list[str]] = {}
     if isinstance(argument_count, int):
@@ -2877,6 +2885,28 @@ class _TiesAnswerNothing(_AnsweredPairs):
 
     def answered(self, stub: Edge, target_id: str) -> bool:
         return target_id not in self._tied and self._pairs.answered(stub, target_id)
+
+
+def _taking_self(index: _TypeHierarchyIndex, names: set[str]) -> _TypeHierarchyIndex:
+    """The method index for ONE Rust method call ``v.f()``: the members of
+    ``names`` that take their receiver.
+
+    Rust's method-call syntax looks only among functions that take ``self``;
+    an associated function (``fn execute(query: Self, conn: &mut C)``, which
+    the analyzer records as ``meta["static"]``) is called by its path and
+    never on a value. Set aside before the index keeps one member per type,
+    so a type whose impls declare both a method and an associated function of
+    the name offers the method. A path call (``Type::f(..)``) does not come
+    here, and neither does any other language: Java runs a static method
+    called on an instance.
+    """
+    narrowed: dict[str, list[tuple[str, Symbol]]] = {}
+    for name in names:
+        narrowed[name] = [
+            (class_id, method) for class_id, method in index.methods_by_short_name.get(name, [])
+            if not (method.language == "rust" and (method.meta or {}).get("static") is True)
+        ]
+    return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
 
 
 def _admitting(
