@@ -71,8 +71,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      map of what is in scope (``ScopedVarTypes``); an inferred ``val``, a call result, a chained
      receiver, a parameterless member, ``this`` and ``asInstanceOf[T]`` are
      typed through the registry, a companion's ``apply`` (``Foo(..)``, by
-     argument count, else the case class ``Foo``) and a summoner
-     (``Show[Int]``, the ``apply`` with only implicit clauses) through the
+     argument count, else the case class ``Foo``), a summoner
+     (``Show[Int]``, the ``apply`` with only implicit clauses) and a curried
+     call (``f(a)(b)``, the ``def`` whose clauses it writes) through the
      declarations,
      and a ``for`` generator, a one-parameter
      lambda / ``case`` / ``_`` of an element-passing call and a ``.get`` /
@@ -2944,6 +2945,23 @@ class _ScalaReceiverTyper:
     list) is ``Name.apply[T]`` with its implicit arguments: what the ``apply``
     of ``object Name`` that declares no explicit parameter clause returns.
 
+    CLAUSES. A curried call ``f(a)(b)`` (``Retry[IO](policy)(client)``) is the
+    result of applying every clause it writes, so it takes the return type of
+    the ``def`` -- found as a one-clause call's is: on the receiver's type and
+    its bases, the enclosing types, a top-level ``def``, a companion's
+    ``apply`` -- whose explicit clauses it writes, with none, some or all of
+    its ``implicit`` / ``using`` clauses passed by hand
+    (:meth:`_ScalaCallable.takes`; of several, by the first clause's argument
+    count). Writing more clauses than a ``def`` declares applies its result
+    (``def f(a: Int): B => C`` called ``f(1)(b)``); writing fewer is a
+    PARTIAL APPLICATION, a function value: neither types anything. That rule
+    holds wherever the declarations are read (a curried call, a summoner, a
+    companion's ``apply``); a one-clause call ``f(a)`` of any other ``def``
+    keeps the registry's answer, which reads no clauses, so ``w.f(1)`` of a
+    ``def f(a: Int)(b: Int): T`` is typed ``T`` (compiled Scala 2 rejects
+    such a call written without ``_``; Scala 3 eta-expands it). The ELEMENT
+    of a curried call's result is not read.
+
     A COMPANION'S ``apply``. A bare ``Foo(..)`` is what the ``apply`` of
     ``object Foo`` that the call can be returns: of several, the ones its
     argument count fits best (``overload_arity.best_by_arity``), and two that
@@ -3242,6 +3260,9 @@ class _ScalaReceiverTyper:
         if kind == "generic_function":
             return self._cast_type(expr) or self._summoned_type(expr)
         if kind in ("field_expression", "call_expression"):
+            function = expr.child_by_field_name("function")
+            if function is not None and function.type == "call_expression":
+                return self._curried_type(expr)
             target = self._member_access(expr)
             if target is None:
                 return None
@@ -3253,6 +3274,41 @@ class _ScalaReceiverTyper:
             if found is None and member in _SCALA_ELEMENT_PROJECTING:
                 found = self.element_type(receiver)
             return found
+        return None
+
+    def _curried_type(self, call: "tree_sitter.Node") -> "str | None":
+        """``f(a)(b)``: the result of applying every clause the call writes,
+        so what the ``def`` that takes them all returns (the method, a
+        companion's ``apply``; :meth:`_fitting`, which also picks by the first
+        clause's argument count). A ``def`` declaring fewer clauses is applied
+        to its result's ``apply`` (``def f(a: Int): B => C``), one declaring
+        more is partially applied: neither types anything."""
+        clauses, head = 1, call
+        while (inner := head.child_by_field_name("function")) is not None \
+                and inner.type == "call_expression":
+            clauses, head = clauses + 1, inner
+        target = self._member_access(head)
+        if target is None:
+            return None
+        receiver, member = target
+        count = _scala_argument_count(head, self._source)
+        if receiver is not None:
+            owner = self._owner(receiver)
+            declared = self._declared_through_bases(owner, member) if owner is not None else []
+            return self._one_return(self._fitting(declared, clauses, count))
+        if self._lexical(member, head) is not None or member in self._var_types:
+            return None  # an ``apply`` of a value
+        for owner in self._enclosing_owners(head):
+            declared = self._declared_through_bases(owner, member)
+            if declared:
+                return self._one_return(self._fitting(declared, clauses, count))
+        top = [(s, c) for s in self._symbols_by_name.get(member, ())
+               if s.kind == "function" and (c := self._callables.get(s.id)) is not None]
+        if top:
+            return self._one_return(self._fitting(top, clauses, count))
+        if member[:1].isupper() and member not in _SCALA_IMPLICIT_IMPORT_TYPES:
+            applies = self._declared(member, "apply", in_object=True)
+            return self._one_return(self._fitting(applies, clauses, count))
         return None
 
     def element_type(self, expr: "tree_sitter.Node") -> "str | None":
@@ -3401,10 +3457,12 @@ class _ScalaReceiverTyper:
         return None if applies else self._member(name, "apply", self._registry)
 
     def _full_name(self, owner: str) -> "str | None":
-        """The full name of the type ``owner`` (a name written bare) means in
-        this file: this file's import of it, else the one declaration its
-        package or a wildcard import makes visible
-        (:func:`_qualified_in_context`); ``None`` when neither says."""
+        """The full name of the type ``owner`` means in this file: as written
+        when dotted, else this file's import of it, else the one declaration
+        its package or a wildcard import makes visible
+        (:func:`_qualified_in_context`); ``None`` when none of these says."""
+        if "." in owner:
+            return owner
         imported = self._import_aliases.get(owner)
         if imported is not None:
             return imported
@@ -3412,20 +3470,20 @@ class _ScalaReceiverTyper:
         return placed if placed != owner else None
 
     def _declared(
-        self, owner: str, member: str, *, in_object: bool = False,
+        self, owner: str, member: str, *, in_object: bool = False, placed: bool = True,
     ) -> "list[tuple[Symbol, _ScalaCallable]]":
         """Every ``def`` ``owner.member`` names, each overload with its
         :class:`_ScalaCallable` (only an ``object``'s with ``in_object``).
         Symbols are named by the short owner name, so same-named owners of
         other packages are among them: when this file says which type the
-        owner is (:meth:`_full_name`), only that type's own are kept (none,
-        when it is a library's)."""
+        owner is (:meth:`_full_name`, asked when ``placed``), only that
+        type's own are kept (none, when it is a library's)."""
         short = owner.rsplit(".", 1)[-1]
         found = [
             (s, c) for s in self._symbols_by_name.get(f"{short}.{member}", ())
             if (c := self._callables.get(s.id)) is not None and (c.in_object or not in_object)
         ]
-        path = self._full_name(owner)
+        path = self._full_name(owner) if placed else None
         if path is None:
             return found
         return [(s, c) for s, c in found if s.qualified_name == f"{path}.{member}"]
@@ -3499,6 +3557,15 @@ class _ScalaReceiverTyper:
             found = registry.get(f"{library}.{member}")
             if found is not None:
                 return found
+        for cls in self._lineage(owner):
+            found = registry.get(f"{cls}.{member}")
+            if found is not None:
+                return found
+        return None
+
+    def _lineage(self, owner: str) -> "Iterator[str]":
+        """``owner``'s short name, then its base classes' (``meta["base_classes"]``
+        of the run's symbol of each name), breadth first, each once, at most 32."""
         queue = [owner.rsplit(".", 1)[-1]]
         seen: set[str] = set()
         while queue and len(seen) < 32:
@@ -3506,12 +3573,26 @@ class _ScalaReceiverTyper:
             if cls in seen:
                 continue
             seen.add(cls)
-            found = registry.get(f"{cls}.{member}")
-            if found is not None:
-                return found
+            yield cls
             sym = self._global_symbols.get(cls)
             queue.extend((sym.meta or {}).get("base_classes", []) if sym is not None else [])
-        return None
+
+    def _declared_through_bases(
+        self, owner: str, member: str,
+    ) -> "list[tuple[Symbol, _ScalaCallable]]":
+        """The ``def`` s ``member`` names on ``owner`` (:meth:`_declared`), else
+        on the nearest of its base classes that declares it (:meth:`_lineage`).
+        A base is named as its declaring file wrote it, which this file's
+        imports do not place, so its declarations are not narrowed. An owner
+        this file places outside the repository (a library's) has none."""
+        path = self._full_name(owner)
+        if path is not None and path not in self._declared_names:
+            return []
+        for depth, cls in enumerate(self._lineage(owner)):
+            declared = self._declared(owner if depth == 0 else cls, member, placed=depth == 0)
+            if declared:
+                return declared
+        return []
 
     def library_member_owner(self, value: "tree_sitter.Node") -> "str | None":
         """The qualified library path a member access on ``value`` is looked up
