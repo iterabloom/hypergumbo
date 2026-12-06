@@ -17,8 +17,8 @@ implicit ``self`` receiver). Every stage that binds a call written on a value
 asks one rule, ``symbol_kinds.runs_on_a_value``: the inherited-calls pass and
 the single-holder name step, for a stub that is a method call
 (``call_construct == "method"``), take no such member as a candidate, and the
-Rust analyzer's own in-file bind asks it too. A path call (``Type::f(..)``, the stub's ``qualifier``) still
-binds it. Other languages are unchanged: Java and Apex record ``static`` too,
+Rust analyzer's own in-file bind asks it too. A path call (``Type::f(..)``,
+the stub's ``qualifier``) still binds it. Other languages are unchanged: Java and Apex record ``static`` too,
 and Java runs a static method called on an instance.
 """
 from __future__ import annotations

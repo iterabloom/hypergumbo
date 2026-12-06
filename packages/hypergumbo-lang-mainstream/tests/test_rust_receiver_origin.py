@@ -339,7 +339,8 @@ class TestStatedAsAStubWouldBe:
         )
         root = _write(tmp_path, files_app)
         (root / "src" / "more.rs").write_text(
-            "use crate::searcher::Builder;\nimpl Builder { pub fn other(&self) -> Self { Builder } }\n",
+            "use crate::searcher::Builder;\n"
+            "impl Builder { pub fn other(&self) -> Self { Builder } }\n",
         )
         (root / "src" / "lib.rs").write_text("pub mod searcher;\npub mod app;\npub mod more;\n")
         result = analyze_rust(root)

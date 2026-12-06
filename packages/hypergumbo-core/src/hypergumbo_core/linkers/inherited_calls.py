@@ -1760,7 +1760,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         meant = _type_meant(
             written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
         )
-        if meant is _NOT_BOUND or (owner and (meant is None or _a_trait_among(meant, class_symbols))):
+        if meant is _NOT_BOUND or (
+            owner and (meant is None or _a_trait_among(meant, class_symbols))
+        ):
             return None
         return written, meant
 
