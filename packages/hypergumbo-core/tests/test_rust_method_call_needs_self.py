@@ -13,9 +13,11 @@ diesel declares ``fn execute(query: Self, conn: &mut C)`` in its
 names a function the call cannot run.
 
 The analyzer records an associated function as ``meta["static"]`` (no
-implicit ``self`` receiver). The pass reads it for a Rust callee and a stub
-that is a method call (``call_construct == "method"``): such a member is no
-candidate. A path call (``Type::f(..)``, the stub's ``qualifier``) still
+implicit ``self`` receiver). Every stage that binds a call written on a value
+asks one rule, ``symbol_kinds.runs_on_a_value``: the inherited-calls pass and
+the single-holder name step, for a stub that is a method call
+(``call_construct == "method"``), take no such member as a candidate, and the
+Rust analyzer's own in-file bind asks it too. A path call (``Type::f(..)``, the stub's ``qualifier``) still
 binds it. Other languages are unchanged: Java and Apex record ``static`` too,
 and Java runs a static method called on an instance.
 """
@@ -28,8 +30,10 @@ from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
+from hypergumbo_core.linkers.single_holder_name import link_single_holder_name
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.receiver_origin import call_origin
+from hypergumbo_core.symbol_kinds import runs_on_a_value
 
 STMT_RS = "src/stmt.rs"
 APP_RS = "src/app.rs"
@@ -123,3 +127,40 @@ class TestOtherLanguagesUnchanged:
             call_construct="method", receiver_type_hint="Util",
         )
         assert _bound(stub, [util, helper, caller], language="java", scopes={}) == [helper.id]
+
+
+class TestTheNameStep:
+    """``single_holder_name`` runs after ``inherited_calls``: a method call
+    the typed path refused for want of a function taking ``self`` is not
+    bound by the name to the associated function either."""
+
+    def _bound(self, stub: Edge, holder: Symbol) -> list[str]:
+        scope = ImportScope(module_kind=MODULES_ARE_FILES, library_names_screened=True)
+        scope.add_named(STMT_RS, "InsertStatement")
+        result = link_single_holder_name(LinkerContext(
+            repo_root=Path("/"), symbols=[STATEMENT, RUN, holder], edges=[stub],
+            import_scopes={APP_RS: scope, STMT_RS: ImportScope(module_kind=MODULES_ARE_FILES)},
+        ))
+        return [e.dst for e in result.edges]
+
+    def test_a_method_call_is_not_bound_to_an_associated_function(self) -> None:
+        origin = call_origin("values", receiver_type_hint="Incomplete", call_construct="method")
+        assert self._bound(_method_call(receiver_origin=origin), ASSOCIATED) == []
+
+    def test_the_control_a_function_taking_self_is_bound(self) -> None:
+        origin = call_origin("values", receiver_type_hint="Incomplete", call_construct="method")
+        assert self._bound(_method_call(receiver_origin=origin), TAKES_SELF) == [TAKES_SELF.id]
+
+    def test_a_path_call_is_bound_to_an_associated_function(self) -> None:
+        stub = make_unresolved_edge(
+            "rust", RUN.id, "execute", 9, "test-pass", "test-run", qualifier="InsertStatement",
+        )
+        assert self._bound(stub, ASSOCIATED) == [ASSOCIATED.id]
+
+
+class TestTheRule:
+    def test_only_a_rust_static_member_is_refused(self) -> None:
+        assert runs_on_a_value("rust", {"static": True}) is False
+        assert runs_on_a_value("rust", {"static": False}) is True
+        assert runs_on_a_value("rust", None) is True
+        assert runs_on_a_value("java", {"static": True}) is True

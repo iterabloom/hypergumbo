@@ -443,6 +443,49 @@ class TestAMethodCallRunsOnlyAFunctionTakingSelf:
         assert "InsertStatement::returning" in reached
         assert "InsertStatement::borrowed" in reached
 
+    def test_the_analyzers_own_bind_skips_an_associated_function(self, tmp_path: Path) -> None:
+        """``d.hash(h)`` runs ``Hash::hash`` (derived), not ``Db::hash(data)``,
+        an associated function declared in the same file: the analyzer's
+        in-file bind on a typed receiver does not take it."""
+        (tmp_path / "Cargo.toml").write_text(_CARGO)
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "lib.rs").write_text(
+            "#[derive(Hash)] pub struct Db;\n"
+            "impl Db {\n"
+            "    pub fn hash(data: &[u8]) -> Db { Db }\n"
+            "    pub fn go(&self) -> u8 { 0 }\n"
+            "}\n"
+            "pub fn run<H: std::hash::Hasher>(d: &Db, h: &mut H) { d.hash(h); d.go(); }\n"
+        )
+        result = analyze_rust(tmp_path)
+        by_id = {s.id: s.name for s in result.symbols}
+        src = next(s.id for s in result.symbols if s.name == "run")
+        reached = sorted(by_id[e.dst] for e in result.edges
+                         if e.edge_type == "calls" and e.src == src and e.is_resolved
+                         and e.dst in by_id)
+        assert reached == ["Db::go"]
+
+
+    def test_the_analyzers_trait_bind_skips_an_associated_function(self, tmp_path: Path) -> None:
+        """``q.mk(1)`` on a receiver of no tree type, ``mk`` declared by one
+        trait only: the analyzer binds the trait's declaration, but not one
+        that takes no ``self`` (control: ``go``, which does)."""
+        (tmp_path / "Cargo.toml").write_text(_CARGO)
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "lib.rs").write_text(
+            "pub trait Mk { fn mk(x: u8) -> Self; fn go(&self) -> u8; }\n"
+            "pub struct A; pub struct B;\n"
+            "impl Mk for A { fn mk(x: u8) -> Self { A } fn go(&self) -> u8 { 0 } }\n"
+            "impl Mk for B { fn mk(x: u8) -> Self { B } fn go(&self) -> u8 { 1 } }\n"
+            "pub fn run<Q: Mk>(q: Q) { q.mk(1); q.go(); }\n"
+        )
+        result = analyze_rust(tmp_path)
+        by_id = {s.id: s.name for s in result.symbols}
+        src = next(s.id for s in result.symbols if s.name == "run")
+        reached = sorted(by_id[e.dst] for e in result.edges
+                         if e.edge_type == "calls" and e.src == src and e.is_resolved
+                         and e.dst in by_id)
+        assert reached == ["Mk::go"]
 
 _WRAPPED = """\
 pub struct Conn { pub n: u8 }
