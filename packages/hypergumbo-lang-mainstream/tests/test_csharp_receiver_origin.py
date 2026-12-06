@@ -8,13 +8,24 @@ type its declaration returns. For that:
 
 * every method and local function records ``meta["return_type"]``, the type
   its declaration returns AS WRITTEN (type arguments kept, ``Task<User>`` not
-  unwrapped), no key for ``void``.
+  unwrapped), no key for ``void``;
+* a method-call stub that states nothing about its receiver states where it
+  CAME FROM (``meta["receiver_origin"]``) when it is a call's result: an
+  inline call (``F().M()``, ``a.B().M()``, a chain up to the cap) or a
+  ``var`` local whose initializer is a call, seen through parentheses and
+  ``!``, never through ``await``, a cast or ``as``. The producing call is
+  stated as a stub of it would state it.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
+from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_core.ir import Edge
 from hypergumbo_core.linkers.inherited_calls import _written_return_type
+from hypergumbo_core.receiver_origin import DEPTH_CAP
 from hypergumbo_lang_mainstream.csharp import analyze_csharp
 
 
@@ -103,3 +114,284 @@ def test_the_shared_reader_takes_the_spellings_that_name_one_type() -> None:
     assert _written_return_type("Dictionary<string, int>") == "Dictionary<string, int>"
     assert _written_return_type("User[]") is None
     assert _written_return_type("(int, string)") is None
+
+
+# ------------------------------------------------------------ origins
+
+_LIB = (
+    "namespace Lib {\n"
+    "public class Conn {\n"
+    "    public Conn Open() { return this; }\n"
+    "    public Stmt Prepare(string q) { return null; }\n"
+    "    public Conn Prop { get; }\n"
+    "}\n"
+    "public class Stmt { public void Close() {} }\n"
+    "public class Factory {\n"
+    "    public static Conn Create() { return null; }\n"
+    "    public Conn Build() { return null; }\n"
+    "}\n"
+    "}\n"
+)
+
+_CREATE = {"kind": "call", "callee": "Create", "argument_count": 0,
+           "qualifier": "Factory", "call_construct": "method"}
+
+
+def _svc(body: str, members: str = "") -> dict[str, str]:
+    """``Lib/L.cs`` and ``App/Svc.cs``, ``body`` in ``Run(Factory f, Conn c)``."""
+    return {"Lib/L.cs": _LIB, "App/Svc.cs": (
+        "using Lib;\n"
+        "using System.Threading.Tasks;\n"
+        "namespace App {\n"
+        "public class Base { protected Conn Mk() { return null; } }\n"
+        "public class Svc : Base {\n"
+        f"{members}"
+        "    public async Task Run(Factory f, Conn c) {\n"
+        f"{body}"
+        "    }\n"
+        "}\n"
+        "}\n"
+    )}
+
+
+def _stubs(tmp_path: Path, files: dict[str, str]) -> dict[tuple[str, int], Edge]:
+    """Every unresolved call stub of ``App/Svc.cs``, by (callee, line)."""
+    result = analyze_csharp(_write(tmp_path, files))
+    svc = {s.id for s in result.symbols if s.path.endswith("Svc.cs")}
+    return {
+        ((e.meta or {}).get("callee_name", ""), e.line): e
+        for e in result.edges
+        if e.edge_type == "calls" and not e.is_resolved and e.src in svc
+    }
+
+
+def _receiver(edge: Edge) -> dict[str, Any]:
+    """What the stub says about its receiver."""
+    meta = edge.meta or {}
+    return {k: meta[k] for k in ("receiver_origin", "receiver_type_hint", "qualifier",
+                                 "enclosing_class", "super_receiver") if k in meta}
+
+
+# The body's first line is line 7 of App/Svc.cs (8 with one member line).
+_L = 7
+
+
+def test_an_inline_call_the_analyzer_does_not_type_is_the_origin(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc("        Factory.Create().Open();\n"))
+    # Reach: the producing call is a stub of its own, stating its qualifier.
+    assert _receiver(stubs[("Create", _L)]) == {"qualifier": "Factory"}
+    assert _receiver(stubs[("Open", _L)]) == {"receiver_origin": _CREATE}
+
+
+def test_a_chain_states_each_untyped_link(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc('        Factory.Create().Open().Prepare("q").Close();\n'))
+    opened = {"kind": "call", "callee": "Open", "argument_count": 0,
+              "call_construct": "method", "receiver": _CREATE}
+    assert _receiver(stubs[("Open", _L)]) == {"receiver_origin": _CREATE}
+    assert _receiver(stubs[("Prepare", _L)]) == {"receiver_origin": opened}
+    assert _receiver(stubs[("Close", _L)]) == {"receiver_origin": {
+        "kind": "call", "callee": "Prepare", "argument_count": 1,
+        "call_construct": "method", "receiver": opened}}
+
+
+def test_a_link_on_a_typed_receiver_states_that_type(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        f.Build().Open();\n"
+        "        new Factory().Build().Open();\n"
+    ))
+    built = {"kind": "call", "callee": "Build", "argument_count": 0,
+             "receiver_type_hint": "Factory", "call_construct": "method"}
+    assert _receiver(stubs[("Open", _L)]) == {"receiver_origin": built}
+    assert _receiver(stubs[("Open", _L + 1)]) == {"receiver_origin": built}
+
+
+def test_a_bare_this_and_base_call_state_their_enclosing_type(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        Mk().Open();\n"
+        "        this.Mk().Open();\n"
+        "        base.Mk().Open();\n"
+    ))
+    mk = {"kind": "call", "callee": "Mk", "argument_count": 0, "enclosing_class": "Svc"}
+    # Reach: the producing call is a stub stating its enclosing type.
+    assert _receiver(stubs[("Mk", _L)]) == {"enclosing_class": "Svc"}
+    assert _receiver(stubs[("Open", _L)]) == {"receiver_origin": mk}
+    assert _receiver(stubs[("Open", _L + 1)]) == {"receiver_origin": mk}
+    assert _receiver(stubs[("Open", _L + 2)]) == {
+        "receiver_origin": {**mk, "super_receiver": True}}
+
+
+def test_a_var_bound_to_a_call_states_the_call(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        var x = Factory.Create();\n"
+        "        x.Open();\n"
+        "        var y = (Factory.Create());\n"
+        "        y.Open();\n"
+        "        var z = Factory.Create()!;\n"
+        "        z!.Open();\n"
+        "        using var u = Factory.Create();\n"
+        "        u.Open();\n"
+    ))
+    for line in (_L + 1, _L + 3, _L + 5, _L + 7):
+        assert _receiver(stubs[("Open", line)]) == {"receiver_origin": _CREATE}, line
+
+
+def test_a_var_bound_to_anything_else_states_no_origin(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        var a = c.Prop;\n"
+        "        a.Open();\n"
+        "        var (b, d) = Factory.Create();\n"
+        "        b.Open();\n"
+        "        Conn e = Factory.Create();\n"
+        "        e.Open();\n"
+    ))
+    assert _receiver(stubs[("Open", _L + 1)]) == {}
+    assert _receiver(stubs[("Open", _L + 3)]) == {}
+    # Control: a declaration that writes its type is typed by it.
+    assert _receiver(stubs[("Open", _L + 5)]) == {"receiver_type_hint": "Conn"}
+
+
+def test_await_a_cast_and_as_are_not_seen_through(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        (await Task.FromResult(Factory.Create())).Open();\n"
+        "        var t = await Task.FromResult(Factory.Create());\n"
+        "        t.Open();\n"
+        "        ((object)Factory.Create()).Open();\n"
+        "        (Factory.Create() as object).Open();\n"
+        "        (Factory.Create()).Open();\n"
+    ))
+    for line in (_L, _L + 2, _L + 3, _L + 4):
+        assert "receiver_origin" not in _receiver(stubs[("Open", line)]), line
+    # Control: parentheses alone are seen through.
+    assert _receiver(stubs[("Open", _L + 5)]) == {"receiver_origin": _CREATE}
+
+
+def test_a_property_read_in_the_chain_states_no_origin(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        Factory.Create().Prop.Open();\n"
+        "        var x = Factory.Create();\n"
+        "        x.Prop.Open();\n"
+        "        x.Open();\n"
+    ))
+    assert _receiver(stubs[("Open", _L)]) == {}
+    assert _receiver(stubs[("Open", _L + 2)]) == {}
+    # Control: the local itself states its origin.
+    assert _receiver(stubs[("Open", _L + 3)]) == {"receiver_origin": _CREATE}
+
+
+def test_a_local_function_or_a_hiding_local_states_no_origin(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        Conn Local() => null;\n"
+        "        Local().Open();\n"
+        "        System.Func<Conn> Mk = () => null;\n"
+        "        Mk().Open();\n"
+    ))
+    assert _receiver(stubs[("Open", _L + 1)]) == {}
+    assert _receiver(stubs[("Open", _L + 3)]) == {}
+
+
+def test_a_delegates_result_or_a_bare_call_in_no_type_states_no_origin(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc("        Getter()().Open();\n"))
+    assert _receiver(stubs[("Open", _L)]) == {}
+    result = analyze_csharp(_write(tmp_path / "top", {"Program.cs": (
+        "Make().Open();\n"
+        "Factory.Create().Open();\n"
+    )}))
+    opened = {e.line: (e.meta or {}) for e in result.edges
+              if e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "Open"}
+    # A top-level statement's bare call names no type to look it up in.
+    assert "receiver_origin" not in opened[1]
+    # Control: a qualified call there states its origin.
+    assert opened[2]["receiver_origin"]["callee"] == "Create"
+
+
+def test_a_chain_deeper_than_the_cap_states_no_origin(tmp_path: Path) -> None:
+    within = "Factory.Create()" + ".Open()" * (DEPTH_CAP - 1) + ".Close();\n"
+    beyond = "Factory.Create()" + ".Open()" * DEPTH_CAP + ".Close();\n"
+    stubs = _stubs(tmp_path, _svc(f"        {within}        {beyond}"))
+    origin = _receiver(stubs[("Close", _L)])["receiver_origin"]
+    depth = 0
+    while origin is not None:
+        depth, origin = depth + 1, origin.get("receiver")
+    assert depth == DEPTH_CAP
+    assert _receiver(stubs[("Close", _L + 1)]) == {}
+
+
+def test_an_origin_closes_with_its_scope(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        { var x = Factory.Create(); x.Open(); }\n"
+        "        { var x = c.Prop; x.Open(); }\n"
+        "        { Conn x = null; x.Open(); }\n",
+        members="    void Other() { x.Open(); }\n",
+    ))
+    assert _receiver(stubs[("Open", _L + 1)]) == {"receiver_origin": _CREATE}
+    assert _receiver(stubs[("Open", _L + 2)]) == {}
+    assert _receiver(stubs[("Open", _L + 3)]) == {"receiver_type_hint": "Conn"}
+    # Another member's ``x`` is no local of this one.
+    assert "receiver_origin" not in _receiver(stubs[("Open", 6)])
+
+
+def test_a_lambda_parameter_hides_an_outer_origin_of_its_name(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        var x = Factory.Create();\n"
+        "        System.Action<object> a = x => x.Open();\n"
+        "        x.Open();\n"
+    ))
+    assert _receiver(stubs[("Open", _L + 1)]) == {}
+    # Control: past the lambda, the outer local states its origin again.
+    assert _receiver(stubs[("Open", _L + 2)]) == {"receiver_origin": _CREATE}
+
+
+def test_a_typed_name_read_through_the_null_forgiving_mark_is_typed(tmp_path: Path) -> None:
+    stubs = _stubs(tmp_path, _svc(
+        "        Conn? n = null;\n"
+        "        n!.Prepare(\"q\");\n"
+        "        (n).Prepare(\"q\");\n"
+    ))
+    assert _receiver(stubs[("Prepare", _L + 1)]) == {"receiver_type_hint": "Conn"}
+    assert _receiver(stubs[("Prepare", _L + 2)]) == {"receiver_type_hint": "Conn"}
+
+
+# ------------------------------------------------------------ end to end
+
+
+def _map(tmp_path: Path, files: dict[str, str]) -> dict[str, Any]:
+    repo = _write(tmp_path / "repo", files)
+    out = tmp_path / "out.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    return json.loads(out.read_text())
+
+
+def _resolved(data: dict[str, Any], callee: str) -> set[tuple[str, str]]:
+    """(target's qualified name, mark) of each resolved call from ``Svc.Run``
+    to a method named ``callee``."""
+    nodes = {n["id"]: n for n in data["nodes"]}
+    return {
+        (nodes[e["dst"]].get("qualified_name") or "", (e.get("meta") or {}).get("resolved_by"))
+        for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved")
+        and not (e.get("meta") or {}).get("superseded_by")
+        and nodes.get(e["src"], {}).get("name") == "Svc.Run"
+        and e["dst"] in nodes and nodes[e["dst"]]["name"].endswith("." + callee)
+    }
+
+
+def test_end_to_end_a_var_bound_to_another_files_call_binds_through_its_type(
+    tmp_path: Path,
+) -> None:
+    data = _map(tmp_path, _svc("        var x = Factory.Create();\n        x.Open();\n"))
+    # Reach: the producing call binds by its qualifier.
+    assert _resolved(data, "Create") == {("Lib.Factory.Create", "qualified")}
+    assert _resolved(data, "Open") == {("Lib.Conn.Open", "receiver_type")}
+
+
+def test_end_to_end_an_inline_chain_binds_each_link(tmp_path: Path) -> None:
+    data = _map(tmp_path, _svc('        Factory.Create().Open().Prepare("q").Close();\n'))
+    assert _resolved(data, "Open") == {("Lib.Conn.Open", "receiver_type")}
+    assert _resolved(data, "Prepare") == {("Lib.Conn.Prepare", "receiver_type")}
+    assert _resolved(data, "Close") == {("Lib.Stmt.Close", "receiver_type")}
+
+
+def test_end_to_end_a_receiver_through_await_stays_open(tmp_path: Path) -> None:
+    data = _map(tmp_path, _svc(
+        "        var t = await Task.FromResult(Factory.Create());\n        t.Open();\n"))
+    assert _resolved(data, "Open") == set()
