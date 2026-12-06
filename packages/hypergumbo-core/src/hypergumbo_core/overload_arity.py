@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, MISMATCH, TABLES, UNKNOWN
+from .argument_fit import EXACT, FITS, MISMATCH, TABLES
 from .paths import normalize_path
 from .symbol_kinds import runs_on_a_value, runs_on_the_type
 
@@ -448,7 +448,7 @@ def without_disfavoured(
     judge: "Judge",
 ) -> list["Symbol"]:
     """``candidates`` without each disfavoured one that another, not
-    disfavoured, is known to beat; else all of them.
+    disfavoured, is shown to beat; else all of them.
 
     WI-hinos. The attribute's own meaning: a ``@_disfavoredOverload``
     declaration loses to any other VIABLE overload, whatever else would
@@ -458,34 +458,26 @@ def without_disfavoured(
     before the count's preference among them, so it outranks that
     preference as Swift's ranking does.
 
-    Viable as far as the facts tell: the other takes the call's argument
-    count (:func:`narrow_by_arity`) and ``judge`` finds no argument a
-    ``MISMATCH`` for it, nor ``UNKNOWN`` where the disfavoured one's verdict
-    is known. Where the other's fit is unknown and the disfavoured one's is
-    not (Alamofire's two-parameter closure against a one-parameter
-    ``(HTTPURLResponse) -> Void``, which only a tuple could take), the
-    attribute decides nothing and the later steps judge both."""
+    Viable as the facts SHOW it (ADR-0064 ruling 3): the other takes the
+    call's argument count (:func:`narrow_by_arity`) and ``judge`` finds
+    every argument ``EXACT`` or ``FITS`` for it. ``UNKNOWN`` shows nothing,
+    even against the disfavoured one's ``UNKNOWN``: ``f.put("hello")``
+    beside ``put(_: Int)`` and a disfavoured ``put(_: String)`` states no
+    literal's type, and whether ``put(Int)`` can take it is not known, so the
+    attribute decides nothing and the later steps judge both (a tie, where
+    nothing else tells them apart)."""
     count = len(arguments)
     plain = [
         list(judge(arguments, c)) for c in narrow_by_arity(candidates, count)
         if not disfavoured(c)
     ]
-    if not plain:
+    if not any(all(verdict in _SHOWN for verdict in other) for other in plain):
         return list(candidates)
+    return [c for c in candidates if not disfavoured(c)]
 
-    def beaten(candidate: "Symbol") -> bool:
-        if not disfavoured(candidate):
-            return False
-        own = list(judge(arguments, candidate))
-        return any(
-            all(
-                theirs != MISMATCH and (theirs != UNKNOWN or mine == UNKNOWN)
-                for theirs, mine in zip(other, own, strict=True)
-            )
-            for other in plain
-        )
 
-    return [c for c in candidates if not beaten(c)]
+#: The verdicts that show an argument fits its parameter.
+_SHOWN = frozenset({EXACT, FITS})
 
 
 #: The verdicts for one candidate: one per argument, as
