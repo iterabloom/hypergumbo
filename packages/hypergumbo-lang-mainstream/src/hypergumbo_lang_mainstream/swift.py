@@ -131,7 +131,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``Kid.make()``, ``Util.helper()``), the enclosing type of a ``self.m()``,
      ``Self.m()``, ``super.m()`` (``super_receiver``) or bare ``m()``
      (``enclosing_class``; not for a call of a local value, which shadows
-     every member), and how many arguments it writes (``argument_count``). A
+     every member), how many arguments it writes (``argument_count``), and
+     what it writes of each (``arguments``: the label, and ``shape: lambda``
+     for a closure; no literal's type, WI-hinos). A
      call on a receiver nobody types carries ``stdlib_member_name`` when the
      standard library defines that name on its types
      (:data:`_SWIFT_LIBRARY_MEMBER_NAMES`). The single-holder name linker
@@ -256,6 +258,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
+from hypergumbo_core.arguments import LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
 )
@@ -1748,46 +1751,54 @@ def _swift_parameter_entries(
     return entries
 
 
-def _swift_call_argument_labels(
+def _swift_call_arguments(
     call: "tree_sitter.Node", source: bytes,
-) -> list[str | None]:
-    """The ARGUMENT LABELS a call site supplies, in order (``None`` where absent)."""
+) -> tuple[list[dict[str, Any]], Optional[int]]:
+    """Every argument a call passes, in order, as ``meta["arguments"]``
+    entries (:mod:`hypergumbo_core.arguments`), and the index of the
+    unlabelled trailing closure (``None`` when the call writes none).
+
+    WI-sogof, WI-hinos. The parenthesised arguments, then each trailing
+    closure: the first is unlabelled and may bind any function-typed
+    parameter, a further one carries its label (``V(x: 1) { } other: { }``).
+    A call the grammar splits (:func:`_swift_split_call_head`) has its
+    parenthesised arguments in the head and its closures in its own suffix:
+    both are read. An entry states the argument's ``label`` where the call
+    writes one and ``shape: lambda`` for a closure literal, parenthesised or
+    trailing; it states no ``type``: every Swift literal takes the type the
+    context expects (``ExpressibleBy...Literal``), and ``nil`` is not
+    stated either (an implicitly unwrapped ``T!`` takes it, which the shared
+    judge does not read as optional). Which closure was written trailing is
+    not part of the fact (the contract has no key for it): the shared judge
+    reads the list's shape (``argument_fit.bindings``).
+    """
     suffix = find_child_by_type(_swift_call_head(call, source), "call_suffix")
     args = find_child_by_type(suffix, "value_arguments") if suffix is not None else None
-    labels: list[str | None] = []
+    entries: list[dict[str, Any]] = []
     for arg in (args.children if args is not None else []):
         if arg.type == "value_argument":
             label = find_child_by_type(arg, "value_argument_label")
-            labels.append(_swift_name(label, source) if label is not None else None)
-    return labels
-
-
-def _swift_call_arguments(
-    call: "tree_sitter.Node", source: bytes,
-) -> list[tuple[str | None, bool]]:
-    """Every argument a call passes, in order: ``(label, is_unlabelled_trailing_closure)``.
-
-    WI-sogof. The parenthesised arguments (:func:`_swift_call_argument_labels`),
-    then each trailing closure: the first is unlabelled and may bind any
-    function-typed parameter, a further one carries its label
-    (``V(x: 1) { } other: { }``). A call the grammar splits
-    (:func:`_swift_split_call_head`) has its parenthesised arguments in the
-    head and its closures in its own suffix: both are read.
-    """
-    args = [(label, False) for label in _swift_call_argument_labels(call, source)]
-    suffix = find_child_by_type(call, "call_suffix")
+            value = arg.named_children[-1] if arg.named_children else None
+            entries.append(argument_entry(
+                label=_swift_name(label, source) if label is not None else None,
+                shape=LAMBDA if value is not None and value.type == "lambda_literal" else None,
+            ))
+    trailing: Optional[int] = None
     pending: str | None = None
-    for child in suffix.children if suffix is not None else []:
+    closures = find_child_by_type(call, "call_suffix")
+    for child in closures.children if closures is not None else []:
         if child.type == "simple_identifier":
             pending = _swift_name(child, source)
         elif child.type == "lambda_literal":
-            args.append((pending, pending is None))
+            if pending is None and trailing is None:
+                trailing = len(entries)
+            entries.append(argument_entry(label=pending, shape=LAMBDA))
             pending = None
-    return args
+    return entries, trailing
 
 
 def _swift_init_binding(
-    init: Symbol, args: list[tuple[str | None, bool]],
+    init: Symbol, arguments: tuple[list[dict[str, Any]], Optional[int]],
 ) -> Optional[bool]:
     """How a call passing ``args`` binds to the initialiser ``init``.
 
@@ -1820,6 +1831,8 @@ def _swift_init_binding(
             meta.get("arg_labels", []), meta.get("parameters", []), strict=False,
         )
     ]
+    entries, trailing = arguments
+    args = [(entry.get("label"), at == trailing) for at, entry in enumerate(entries)]
     i = 0
     exact = True
     absorbing = False
@@ -2398,6 +2411,12 @@ def _extract_parsed_symbols(
                 if _ret_type is not None:
                     analysis.method_return_types.setdefault(full_name, _ret_type)
                 modifiers = _extract_modifiers_swift(node)
+                if any(c.type == "class" for c in node.children):
+                    # A bare ``class func`` parses its ``class`` outside
+                    # ``modifiers``: listed too, so a type member is one by
+                    # its modifiers alone (WI-hinos: a call on an instance
+                    # cannot reach it).
+                    modifiers.append("class")
 
                 # Typed stable_id (spec §6 typed tier): argument labels and
                 # ``static`` / ``class`` / ``prefix`` / ``postfix`` hashed.
@@ -4220,7 +4239,8 @@ def _extract_edges_from_file(
                     # Every stub says how many arguments the call writes, a
                     # trailing closure one each (``overload_arity``: the
                     # linkers keep the overloads that can take that many).
-                    _arg_count = len(_swift_call_arguments(node, source))
+                    _arguments = _swift_call_arguments(node, source)[0]
+                    _arg_count = len(_arguments)
                     # The type the call is written in, as the index of types
                     # names it: an extension's ``Outer.Inner`` (or
                     # ``Array<Int>``) is the type ``Inner`` (``Array``).
@@ -4372,7 +4392,7 @@ def _extract_edges_from_file(
                                 not (receiver_type or _qualifier or _self_like)
                                 and callee_name in _SWIFT_LIBRARY_MEMBER_NAMES
                             ),
-                            argument_count=_arg_count,
+                            argument_count=_arg_count, arguments=_arguments,
                         )
                         # WI-sulas: say the receiver is a member chain, so the
                         # method-call-recovery linker does not read a class the
@@ -4429,7 +4449,7 @@ def _extract_edges_from_file(
                                 None if _local_binding(callee_name, node) is not None
                                 else _owner_type
                             ),
-                            argument_count=_arg_count,
+                            argument_count=_arg_count, arguments=_arguments,
                         ))
 
         # Function references in non-call contexts (INV-dinur).
