@@ -403,10 +403,13 @@ func use() {
         # typealias (declared in ANOTHER file, and naming a function type,
         # though a struct nested elsewhere shares its name) and a type the
         # run does not declare may each be a closure's type: the closure
-        # binds either init, and the construction stays on the type.
+        # binds either init, and the construction stays on the type. Each
+        # name is also a struct of the run, in another file: the generic
+        # parameter and the typealias are what the parameter means.
         result, by_id = _analyze(tmp_path, {
             "B.swift": "typealias Alias = () -> Int\n",
-            "C.swift": "enum Nested {\n    struct Alias {}\n}\n",
+            "C.swift": "enum Nested {\n    struct Alias {}\n    struct Value {}\n"
+                       "    struct V {}\n}\n",
             "A.swift": """\
 protocol P {}
 struct G<Value> {
