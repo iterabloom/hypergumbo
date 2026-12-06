@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 from io import StringIO
 from pathlib import Path
@@ -1446,3 +1447,78 @@ class TestVerboseOutput:
 
         # Should succeed despite PyTorch errors
         assert result == 0
+
+
+class TestTheScanNeverRunsTheRepositorysGitleaks:
+    """The scanner is resolved like an availability probe: over the ``PATH``
+    entries that are absolute and outside the analysed repository. A shell
+    that put ``$PWD/bin`` on ``PATH`` and a repository shipping
+    ``bin/gitleaks`` had that program run by ``hypergumbo sketch .``, with the
+    sketch on its stdin. The control arm resolves the way the scan did."""
+
+    def _arm(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+        repo, marker = tmp_path / "repo", tmp_path / "marker"
+        evil = repo / "bin" / "gitleaks"
+        evil.parent.mkdir(parents=True)
+        evil.write_text(f'#!/bin/sh\necho ran >> "{marker}"\ncat >/dev/null\necho "[]"\n')
+        evil.chmod(0o755)
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("PATH", f"{repo / 'bin'}:/usr/bin:/bin")
+        monkeypatch.setattr(gitleaks, "GITLEAKS_PATH", tmp_path / "not-installed")
+        return repo, marker
+
+    def test_the_trap_is_real(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        repo, marker = self._arm(tmp_path, monkeypatch)
+        found = shutil.which("gitleaks")
+        assert found is not None and Path(found).resolve().is_relative_to(repo.resolve())
+        subprocess.run([found, "stdin"], input=b"x", capture_output=True, check=True)
+        assert marker.exists()
+
+    def test_with_the_repository_root_it_is_not_found(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.gitleaks import scan_content_cached
+
+        repo, marker = self._arm(tmp_path, monkeypatch)
+        assert get_gitleaks_path(repo_root=repo) is None
+        assert is_gitleaks_available(repo_root=repo) is False
+        assert scan_content_cached("x", None, repo_root=repo) is None
+        assert not marker.exists()
+
+    def test_a_relative_path_entry_is_never_answered(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo, _ = self._arm(tmp_path, monkeypatch)
+        monkeypatch.setenv("PATH", "bin:/usr/bin:/bin")
+        assert shutil.which("gitleaks") == "bin/gitleaks"  # the trap: found relative
+        assert get_gitleaks_path() is None or get_gitleaks_path().is_absolute()  # type: ignore[union-attr]
+        assert is_gitleaks_available() is (get_gitleaks_path() is not None)
+
+    def test_sketch_hands_the_scan_its_repository_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from argparse import Namespace
+
+        import hypergumbo_core.cli as cli
+
+        (tmp_path / "main.py").write_text("print('hello')")
+        asked: dict = {}
+
+        def available(**kw: object) -> bool:
+            asked["available"] = kw.get("repo_root")
+            return True
+
+        def scan(content: str, cache_dir: object, **kw: object) -> list:
+            asked["scan"] = kw.get("repo_root")
+            return []
+
+        monkeypatch.setattr(cli, "is_gitleaks_available", available)
+        monkeypatch.setattr(cli, "scan_content_cached", scan)
+        cli.cmd_sketch(Namespace(
+            path=str(tmp_path), tokens=100, exclude_tests=True, first_party_priority=True,
+            extra_excludes=[], config_extraction_mode="heuristic", verbose=False,
+            progress=False, readme_debug=False, max_config_files=5, fleximax_lines=50,
+            max_chunk_chars=400, language_proportional=False, with_source=False,
+            input=None, no_secret_scan=False,
+        ))
+        assert asked == {"available": tmp_path.resolve(), "scan": tmp_path.resolve()}
