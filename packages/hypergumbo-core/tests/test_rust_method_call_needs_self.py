@@ -18,13 +18,17 @@ asks one rule, ``symbol_kinds.runs_on_a_value``: the inherited-calls pass and
 the single-holder name step, for a stub that is a method call
 (``call_construct == "method"``), take no such member as a candidate, and the
 Rust analyzer's own in-file bind asks it too. A path call (``Type::f(..)``,
-the stub's ``qualifier``) still binds it. Other languages are unchanged: Java and Apex record ``static`` too,
+the stub's ``qualifier``) still binds it (``symbol_kinds.runs_on_the_type``).
+The fact has one reader, ``symbol_kinds.takes_no_receiver``, shared with
+Swift, whose statement differs (a call on the type runs only type members). Other languages are unchanged: Java and Apex record ``static`` too,
 and Java runs a static method called on an instance.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
@@ -33,7 +37,9 @@ from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
 from hypergumbo_core.linkers.single_holder_name import link_single_holder_name
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.receiver_origin import call_origin
-from hypergumbo_core.symbol_kinds import runs_on_a_value
+from hypergumbo_core.symbol_kinds import (
+    runs_on_a_value, runs_on_the_type, takes_no_receiver,
+)
 
 STMT_RS = "src/stmt.rs"
 APP_RS = "src/app.rs"
@@ -164,3 +170,21 @@ class TestTheRule:
         assert runs_on_a_value("rust", {"static": False}) is True
         assert runs_on_a_value("rust", None) is True
         assert runs_on_a_value("java", {"static": True}) is True
+
+    @pytest.mark.parametrize(("language", "static", "on_a_value", "on_the_type"), [
+        # Rust: a method call runs what takes self; a path call runs either.
+        ("rust", True, False, True), ("rust", False, True, True),
+        # Swift: a call on a value runs instance members, on the type type members.
+        ("swift", True, False, True), ("swift", False, True, False),
+        # Every other language: both run either.
+        ("java", True, True, True), ("java", False, True, True),
+    ])
+    def test_each_language_s_statement(
+        self, language: str, static: bool, on_a_value: bool, on_the_type: bool,
+    ) -> None:
+        """One reader of ``meta["static"]`` (``takes_no_receiver``), one
+        statement per language of what a call on a value and on the type run."""
+        meta = {"static": True} if static else {}
+        assert takes_no_receiver(meta) is static
+        assert runs_on_a_value(language, meta) is on_a_value
+        assert runs_on_the_type(language, meta) is on_the_type

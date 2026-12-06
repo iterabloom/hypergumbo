@@ -1331,12 +1331,16 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("static", AXIS_SYMBOL_META,
                 "True on static method / field Symbols. Affects "
                 "method-call resolution (no implicit ``self`` "
-                "receiver). Written by Apex, Hack (``False`` too) and Rust "
+                "receiver). Written by Apex, Hack (``False`` too), Rust "
                 "(a function in an impl or trait that takes no ``self``: an "
-                "associated function, called by its path). For Rust, "
-                "``symbol_kinds.runs_on_a_value`` keeps a call written on a "
-                "value from binding one, in the analyzer, the "
-                "inherited-calls linker and the single-holder name step."),
+                "associated function, called by its path) and Swift (a "
+                "``static`` / ``class`` member). Read only by "
+                "``symbol_kinds.takes_no_receiver``; what a call on a value "
+                "and a call on the type may run is each language's statement "
+                "(``symbol_kinds.runs_on_a_value`` / ``runs_on_the_type``), "
+                "asked for Rust by the analyzer, the inherited-calls linker "
+                "and the single-holder name step, for Swift by "
+                "``overload_arity.reaches``."),
     MetaKeySpec("is_local", AXIS_SYMBOL_META,
                 "True on locally-scoped Symbols "
                 "(e.g. nested function definitions). Read by "
