@@ -175,15 +175,21 @@ the bare name) and a ``val`` / ``var`` by ``val p``, so the locals of two
 overloads, two secondary constructors or two vals do not tie (history:
 WI-finam).
 
-Declared names (ADR-0064). Every symbol but the file's, an anonymous class's
-and the ``def``s named under one (which no reference can name, ADR-0032:
-their ``qualified_name`` is ``None``) records its
-full declared name in ``qualified_name``: the header package, then the names
-of the scopes around it (a braced package, a type, a ``def``, a package
-object), then its own (``a.b.Obj.Deferred.go``, ``a.util.f`` for a member of
-``package object util``, ``a.b.C.this``). No stable id hashes it, nor the
-header package, so writing it moves no id (pinned in
-``test_scala_call_facts.py``); ``Symbol.name`` keeps the nearest owner.
+Declared names (ADR-0064). Every symbol but the file's and an anonymous
+class's (which no reference can name, ADR-0032: its ``qualified_name`` is
+``None``) records its full declared name in ``qualified_name``: the header
+package, then the names of the scopes around it (a braced package, a type, a
+``def``, a package object), then its own (``a.b.Obj.Deferred.go``,
+``a.util.f`` for a member of ``package object util``, ``a.b.C.this``). No
+stable id hashes it, nor the header package, so writing it moves no id
+(pinned in ``test_scala_call_facts.py``); ``Symbol.name`` keeps the nearest
+owner. A member of an anonymous class keeps the same names-only chain, which
+leaves the instance out (``anon.Dec.emap.decode``): the shared call pass
+takes a caller's lexical, package and import scope from its qualified name,
+so a member without one would have every call written in it unscoped. The
+chain can equal a named member's (an instance a ``val`` of the companion
+holds: ``anon.Dec.decode``, the trait's own ``decode``'s); ``Symbol.name``
+does not share it.
 
 The typed tier hashes a ``def``'s signature text (``_extract_scala_signature``,
 normalized by ``normalize_scala_signature``) and a member ``val`` / ``var``'s
@@ -1706,6 +1712,14 @@ def _scala_member_owner(node: "tree_sitter.Node", source: bytes) -> Optional[str
     ``base_classes`` are the types it instantiates, it is found from ``T``
     the way a named subclass's override is: by dispatch, never as ``T``'s
     own member.
+
+    ``Symbol.name`` only. The member's qualified name keeps the NAMES of the
+    scopes (:func:`_scala_scope` with ``names_only``:
+    ``anon.Dec.emap.decode``), where a label such as ``new Dec`` is no name a
+    reference can use; the shared call pass scopes the member's calls by it.
+    It can equal a named member's: ``anon.Dec.decode`` for an instance a
+    ``val`` of ``object Dec`` holds. The anonymous class's own node has no
+    qualified name.
     """
     chain: list[str] = []
     anonymous = False
@@ -2305,11 +2319,6 @@ def _extract_parsed_symbols(
         and (owner := _scala_anonymous_class(candidate, source)) is not None
     }
 
-    def _member_declared(node: "tree_sitter.Node", name: str) -> Optional[str]:
-        """A ``def``'s ``qualified_name``: ``None`` for a member of an
-        anonymous class, which no reference can name (ADR-0032)."""
-        return None if _scala_anonymous_class(node, source) is not None else _declared(node, name)
-
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
             name_node = _scala_emitted_def_name(node)
@@ -2366,7 +2375,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind=kind,
                     language="scala",
-                    qualified_name=_member_declared(node, func_name),
+                    qualified_name=_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -2422,7 +2431,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind="method",
                     language="scala",
-                    qualified_name=_member_declared(node, func_name),
+                    qualified_name=_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,

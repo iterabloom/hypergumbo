@@ -1097,7 +1097,7 @@
               "description": "Java / Kotlin / Python decorator-equivalent annotations on a Symbol. Distinct from ``decorators`` (Python-style) where the syntax carries different semantics."
             },
             "anonymous": {
-              "description": "The source gives this type no name; ``name`` is the analyzer's label. True on a type Symbol of an anonymous class (scala ``new T { def m = .. }``), which has no ``qualified_name`` and whose ``base_classes`` are the types it instantiates."
+              "description": "The source gives this type no name; ``name`` is the analyzer's label. True on the type Symbol of an anonymous class (scala ``new T { def m = .. }``): that Symbol has no ``qualified_name`` (its members keep theirs), and its ``base_classes`` are the types it instantiates."
             },
             "base_class_imports": {
               "description": "Class Symbols (php, groovy, scala, csharp alias usings): for each BARE base in ``base_classes`` bound by a single-type import, the import's qualified name. The inheritance linker checks the base as that name instead of binding any in-repo class of the same short name (WI-pivap)."

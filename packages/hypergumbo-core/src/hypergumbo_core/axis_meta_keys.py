@@ -1187,10 +1187,10 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "reads it (Django Model, SQLAlchemy Base, Yesod, etc.)."),
     MetaKeySpec("anonymous", AXIS_SYMBOL_META,
                 "The source gives this type no name; ``name`` is the "
-                "analyzer's label. True on a type Symbol of an anonymous "
-                "class (scala ``new T { def m = .. }``), which has no "
-                "``qualified_name`` and whose ``base_classes`` are the types "
-                "it instantiates."),
+                "analyzer's label. True on the type Symbol of an anonymous "
+                "class (scala ``new T { def m = .. }``): that Symbol has no "
+                "``qualified_name`` (its members keep theirs), and its "
+                "``base_classes`` are the types it instantiates."),
     MetaKeySpec("adopted_modules", AXIS_SYMBOL_META,
                 "elixir module Symbols: the modules the module's ``use`` "
                 "directives run (through ``__using__`` quotes and the Phoenix "
