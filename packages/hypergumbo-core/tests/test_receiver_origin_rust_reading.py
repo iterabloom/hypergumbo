@@ -20,7 +20,14 @@ receiver is typed only from a return type that names the type DIRECTLY, or
   is direct: its head names the type;
 * everything else types nothing: a wrapper (``Result``, ``Option``, ``Box``;
   nothing is unwrapped), ``impl Trait``, ``dyn Trait``, a tuple, a slice, an
-  associated type, a generic parameter (no declaration of that name).
+  associated type.
+
+A generic parameter (``fn get<T>() -> T``, ``impl<Conn> Pool<Conn> { fn
+get(&self) -> &Conn }``) types nothing only while the repository declares no
+type of its name: no registered meta key states the type parameters in scope
+for a callable, so the reader cannot tell one from a type
+(``test_a_generic_parameter_types_nothing``, a strict xfail naming the
+limit).
 
 A callee of any other language is read exactly as before: the last class
 pins that ``Self``, ``&`` and ``::`` mean nothing there.
@@ -210,14 +217,35 @@ class TestPaths:
 
 class TestNothingElse:
     @pytest.mark.parametrize("producer", [
-        "tried", "maybe", "boxed", "iterator", "dynamic", "pair", "slice", "item", "generic",
-        "unclosed",
+        "tried", "maybe", "boxed", "iterator", "dynamic", "pair", "slice", "item", "unclosed",
     ])
     def test_a_wrapper_or_an_indirect_type_types_nothing(self, producer: str) -> None:
         # ``search`` is declared by ``Searcher`` and by the trait ``Make``,
         # which these write inside a wrapper, a reference to a trait object, a
-        # tuple, a slice. ``generic`` writes ``T``; no type is named ``T``.
+        # tuple, a slice.
         assert _bound(producer, "search") == []
+
+    @pytest.mark.xfail(strict=True, reason=(
+        "LIMIT: no registered meta key states the type parameters in scope for "
+        "a callable (its own and its impl's), so a return type naming one is "
+        "looked up as the repository type of that name"
+    ))
+    @pytest.mark.parametrize(("producer", "written", "named"), [
+        ("own", "T", "T"),          # fn own<T: Default>(&self) -> T
+        ("impls", "&Conn", "Conn"),  # impl<Conn> Pool<Conn> { fn impls(&self) -> &Conn }
+    ])
+    def test_a_generic_parameter_types_nothing(
+        self, producer: str, written: str, named: str,
+    ) -> None:
+        """The repository declares a type named like the parameter, with a
+        ``search``: the parameter is not that type, and nothing binds."""
+        namesake = _sym("struct", named, SEARCHER_RS, 400)
+        its_search = _sym("method", f"{named}::search", SEARCHER_RS, 401)
+        producing = _sym("method", f"SearcherBuilder::{producer}", SEARCHER_RS, 402,
+                         return_type=written)
+        world = [*WORLD, namesake, its_search, producing]
+        stub = _stub("search", _on_builder(producer))
+        assert [e.dst for e in _link([stub], symbols=world).edges] == []
 
     @pytest.mark.parametrize("producer", [
         "iterator", "dynamic", "pair", "slice", "item", "unclosed",
