@@ -1140,6 +1140,20 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
         assert recovered("Optional['Series']") == ["py:s.py:10-12:Series.max:method"]
         assert recovered("Frame") == []
 
+    def test_another_languages_declared_return_keeps_no_hint(self) -> None:
+        """The return types read are those of the stub's language: a Rust
+        ``fn series_from_map(..) -> Series`` or a C# ``Series
+        series_from_map()`` in the same repository (a PyO3 or pythonnet
+        binding) says nothing about the Python callable of that name."""
+        for language in ("rust", "csharp"):
+            symbols, edges = self._fixture(receiver_produced_by="series_from_map")
+            foreign = _sym(f"{language}:m.x:1-3:series_from_map:function",
+                           "series_from_map", "function", language=language,
+                           path="m.x", start=1, end=3)
+            foreign.meta = {"return_type": "Series"}
+            result = link_method_call_recovery(_ctx([*symbols, foreign], edges))
+            assert [e.dst for e in result.edges] == [], language
+
     def test_a_producer_declared_to_return_a_base_of_the_class_is_recovered(
         self,
     ) -> None:
