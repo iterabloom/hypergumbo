@@ -29,7 +29,6 @@ There are NO author fields: no view needs them (ADR-0065 §3).
 """
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -185,16 +184,11 @@ def parse_log(data: bytes) -> list[Commit]:
     return commits
 
 
-def git_binary() -> str:
-    """The ``git`` to run, resolved on ``PATH`` (Bandit S607)."""
-    return shutil.which("git") or "git"
-
-
 def run_git(repo: Path, *args: str) -> bytes:
     """Run a read-only ``git`` command in ``repo``; raise :class:`HistoryError` on failure."""
     try:
         proc = repo_inspect_git(
-            [git_binary(), "-C", str(repo), *args], capture_output=True, check=False,
+            ["git", "-C", str(repo), *args], capture_output=True, check=False,
         )
     except OSError as exc:
         raise HistoryError(f"cannot run git: {exc}") from exc

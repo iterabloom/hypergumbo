@@ -1502,10 +1502,12 @@ def _head_entries(directory: str) -> tuple[str, ...] | None:
     ``None`` (no git binary, not a work tree, no commits yet, or any git
     error) is read by :func:`_is_committed_dir` as "not committed" (markers
     then decide) and by :func:`_is_untracked_dir` as "not known to be
-    untracked" (no evidence either way). ``GIT_DIR`` and friends are
-    dropped from the child environment so an ambient hook environment cannot
-    point the query at a different repository; ``GIT_NO_LAZY_FETCH`` keeps a
-    partial clone from fetching over the network.
+    untracked" (no evidence either way). What git is started with -- the
+    ``GIT_DIR`` family dropped so an ambient hook environment cannot point the
+    query at a different repository, ``GIT_NO_LAZY_FETCH`` and a closed
+    transport so a partial clone cannot fetch or run its promisor's
+    upload-pack, ``core.fsmonitor`` and hooks off -- is
+    :func:`hypergumbo_core.safety_zones.repo_inspect_git`'s.
     """
     d = Path(directory)
     out = _ls_tree_head(d.parent, ["--name-only", f"{d.name}/"])
@@ -1522,29 +1524,20 @@ def _repo_git(
 ) -> tuple[int, bytes] | None:
     """``git <args...>`` run in ``cwd``: ``(returncode, stdout)``, or ``None``
     when git could not be run at all. The one place a discovery query to git
-    is launched; the hazards and the environment scrubbing are
-    :func:`_head_entries`'s. No caller may pass a command that reads the
-    INDEX (see there)."""
-    import shutil
+    is launched. No caller may pass a command that reads the INDEX (see
+    :func:`_head_entries`). The environment, the options and the git binary
+    are :func:`hypergumbo_core.safety_zones.repo_inspect_git`'s to choose,
+    not this function's."""
     import subprocess  # nosec B404 - only for SubprocessError; the call goes through repo_inspect_git
 
     from .safety_zones import repo_inspect_git
 
-    git = shutil.which("git")
-    if git is None:  # pragma: no cover - git is installed wherever the suite runs
-        return None
-    env = {
-        k: v for k, v in os.environ.items()
-        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                     "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
-    }
-    env["GIT_NO_LAZY_FETCH"] = "1"
     try:
         proc = repo_inspect_git(
-            [git, *args], cwd=cwd, input=stdin, capture_output=True,
-            check=False, env=env, timeout=30,
+            ["git", *args], cwd=cwd, input=stdin, capture_output=True,
+            check=False, timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):  # pragma: no cover - defensive
+    except (OSError, subprocess.SubprocessError):  # pragma: no cover - no git on the machine
         return None
     return proc.returncode, bytes(proc.stdout)
 

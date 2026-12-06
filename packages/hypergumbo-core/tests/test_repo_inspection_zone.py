@@ -149,7 +149,6 @@ class TestTheWrappersActuallyRun:
         return [sys.executable, "-c", ""]
 
     @pytest.mark.parametrize("wrapper_name", [
-        "repo_inspect_git",
         "repo_inspect_scan",
         "repo_inspect_probe",
     ])
@@ -165,23 +164,49 @@ class TestTheWrappersActuallyRun:
         assert isinstance(result, subprocess.CompletedProcess)
         assert result.returncode == 0
 
-    def test_kwargs_reach_the_underlying_call(self) -> None:
-        """The wrapper is a pass-through, not a re-implementation.
-
-        A wrapper that quietly dropped ``capture_output`` or ``timeout``
-        would still return a CompletedProcess and still pass the test above,
-        while changing the behaviour of every caller that relies on them.
-        """
-        import sys
+    def test_the_git_wrapper_runs_git_and_nothing_else(self, tmp_path) -> None:
+        """The git wrapper is not a pass-through: it starts git, which it
+        resolves itself, and refuses any other program and any subcommand it
+        has not been swept for (``test_repo_inspect_git_traps.py`` has why)."""
+        import subprocess
 
         from hypergumbo_core import safety_zones
 
         result = safety_zones.repo_inspect_git(
-            [sys.executable, "-c", "print('marker')"],
-            capture_output=True,
-            text=True,
+            ["git", "rev-parse", "--is-inside-work-tree"], cwd=tmp_path,
+            capture_output=True, timeout=30,
         )
-        assert result.stdout.strip() == "marker"
+        assert isinstance(result, subprocess.CompletedProcess)
+        assert result.returncode != 0  # tmp_path is no work tree: git ran and said so
+        with pytest.raises(ValueError, match="runs git"):
+            safety_zones.repo_inspect_git(self._noop_argv())
+        with pytest.raises(ValueError, match="does not run 'git commit'"):
+            safety_zones.repo_inspect_git(["git", "commit", "-m", "x"])
+        with pytest.raises(ValueError, match="does not run 'git '"):
+            safety_zones.repo_inspect_git(["git", "-C", str(tmp_path)])
+
+    def test_kwargs_reach_the_underlying_call(self, tmp_path) -> None:
+        """The keywords pass through.
+
+        A wrapper that quietly dropped ``capture_output`` or ``text`` would
+        still return a CompletedProcess, while changing the behaviour of every
+        caller that relies on them.
+        """
+        import shutil
+        import subprocess
+
+        from hypergumbo_core import safety_zones
+
+        git = shutil.which("git") or "git"
+        subprocess.run([git, "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(
+            [git, "config", "remote.origin.url", "https://example.invalid/marker.git"],
+            cwd=tmp_path, check=True)
+        result = safety_zones.repo_inspect_git(
+            ["git", "config", "--get", "remote.origin.url"],
+            cwd=tmp_path, capture_output=True, text=True,
+        )
+        assert result.stdout.strip() == "https://example.invalid/marker.git"
 
 
 class TestTheProbeDoesNotIndex:

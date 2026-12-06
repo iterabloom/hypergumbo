@@ -9538,15 +9538,20 @@ class TestRepoFingerprint:
     """Tests for repository fingerprinting and XDG cache location."""
 
     def _init_git_repo(self, path: Path) -> None:
-        """Initialize a git repo with a commit for testing."""
-        from hypergumbo_core.sketch_embeddings import _run_git_command
+        """Initialize a git repo with a commit for testing.
 
-        _run_git_command(["init"], cwd=path)
-        _run_git_command(["config", "user.email", "test@test.com"], cwd=path)
-        _run_git_command(["config", "user.name", "Test"], cwd=path)
-        (path / "test.txt").write_text("test")
-        _run_git_command(["add", "."], cwd=path)
-        _run_git_command(["commit", "-m", "Initial"], cwd=path)
+        Plain git, not ``_run_git_command``: that runs only the read-only
+        subcommands ``repo_inspect_git`` admits.
+        """
+        import shutil
+        import subprocess
+
+        git = shutil.which("git") or "git"
+        for args in (["init", "-q"], ["config", "user.email", "test@test.com"],
+                     ["config", "user.name", "Test"], ["add", "."], ["commit", "-q", "-m", "Initial"]):
+            if args[0] == "add":
+                (path / "test.txt").write_text("test")
+            subprocess.run([git, *args], cwd=path, check=True, capture_output=True)
 
     def test_fingerprint_git_repo(self, tmp_path: Path) -> None:
         """Git repos use remote URL + first commit for fingerprint."""

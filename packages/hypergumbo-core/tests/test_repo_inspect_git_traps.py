@@ -387,6 +387,22 @@ class TestTheEnvironment:
         assert head.returncode == 0 and len(head.stdout.strip()) == 40
         assert marks.fired() == set()
 
+    def test_no_git_outside_the_repository_is_a_missing_git(self, tmp_path: Path) -> None:
+        """No git on the outside ``PATH``, or one that is a link into the
+        directory git would run in: the launch fails as a missing program
+        does, and the caller's ``OSError`` handling takes it."""
+        repo = _repo(tmp_path)
+        with pytest.raises(FileNotFoundError, match="not on PATH"):
+            safety_zones._git_launch(["git", "rev-parse", "HEAD"], repo, {"PATH": "bin:."})
+        (repo / "git").write_text("#!/bin/sh\n")
+        (repo / "git").chmod(0o755)
+        links = tmp_path / "links"
+        links.mkdir()
+        (links / "git").symlink_to(repo / "git")
+        with pytest.raises(FileNotFoundError, match="inside the analysed repository"):
+            safety_zones._git_launch(["git", "-C", "repo", "rev-parse", "HEAD"], tmp_path,
+                                     {"PATH": str(links)})
+
     def test_an_embedded_bare_repository_is_not_used(self, tmp_path: Path) -> None:
         """A directory of the analysed tree that is itself a bare repository
         would bring its own config; git is told to use none it was not named."""

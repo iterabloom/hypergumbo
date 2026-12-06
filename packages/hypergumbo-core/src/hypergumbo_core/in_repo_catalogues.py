@@ -38,7 +38,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
@@ -115,7 +114,7 @@ def is_inside(repo_root: Path, path: Path) -> bool:
 
 def _git(repo_root: Path, *args: str) -> "tuple[int, str]":
     proc = repo_inspect_git(
-        [shutil.which("git") or "git", *args],
+        ["git", *args],
         cwd=repo_root, capture_output=True, text=True, check=False,
     )
     return proc.returncode, proc.stdout

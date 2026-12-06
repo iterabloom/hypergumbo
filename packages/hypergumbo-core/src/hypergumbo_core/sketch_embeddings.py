@@ -1260,16 +1260,6 @@ def extract_readme_description_embedding(
 # Per-repo cache layout (nothing to do with embeddings; see the module docstring)
 # ==============================================================================
 
-def _find_git_executable() -> str:
-    """Find the full path to git executable.
-
-    Returns:
-        Full path to git, or "git" if not found (will fail gracefully).
-    """
-    import shutil
-    return shutil.which("git") or "git"
-
-
 def _run_git_command(
     args: list[str], cwd: Path, timeout: int = 5
 ) -> tuple[int, str, str]:
@@ -1283,11 +1273,11 @@ def _run_git_command(
     Returns:
         Tuple of (return_code, stdout, stderr).
     """
-    git_path = _find_git_executable()
     try:
-        # repo_inspection safety zone (WI-fasuv).
+        # repo_inspection safety zone (WI-fasuv): the wrapper resolves git and
+        # starts it so the repository's own config can start nothing.
         result = repo_inspect_git(
-            [git_path, *args],
+            ["git", *args],
             cwd=cwd,
             capture_output=True,
             text=True,
