@@ -70,7 +70,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      nearest lexical binder when its type can be said, else the declared
      map of what is in scope (``ScopedVarTypes``); an inferred ``val``, a call result, a chained
      receiver, a parameterless member, ``this`` and ``asInstanceOf[T]`` are
-     typed through the registry, and a ``for`` generator, a one-parameter
+     typed through the registry, a companion's ``apply`` (``Foo(..)``, by
+     argument count, else the case class ``Foo``) through the declarations,
+     and a ``for`` generator, a one-parameter
      lambda / ``case`` / ``_`` of an element-passing call and a ``.get`` /
      ``.head`` projection through the element registry. The
      registry also carries java.yaml's library-signature rows, read through
@@ -1291,6 +1293,51 @@ def _extract_scala_return_type_name(node: "tree_sitter.Node", source: bytes) -> 
     return _registrable_type(_type_node_name(rt, source), node, source)
 
 
+class _ScalaCallable(NamedTuple):
+    """What a call needs to know of ONE ``def``, kept per symbol id, beside the
+    return-type registry, which keeps one entry per ``<Owner>.<member>``.
+
+    A curried call (``Retry[IO](policy)(client)``), a summoner (``Show[Int]``)
+    and a companion ``apply`` overloaded by argument count each need to know
+    WHICH declaration a call can be, and the registry cannot say: it holds the
+    first overload's answer and no clauses. ``explicit`` and ``clauses`` count
+    the ``def``'s own parameter clauses (an extension method's receiver clause
+    is not written at a method call), ``implicit`` / ``using`` ones counted
+    only in ``clauses``; ``in_object`` says the ``def`` is a member of an
+    ``object`` (a companion's ``apply`` is what ``Name(..)`` and ``Name[T]``
+    call; a class's own ``apply`` is not); ``returns`` is the type the
+    registry would hold for it (:func:`_extract_scala_return_type_name`,
+    qualified as the registry is), or ``None`` when it says none.
+    """
+
+    explicit: int
+    clauses: int
+    in_object: bool
+    returns: "str | None"
+
+    def takes(self, written: int) -> bool:
+        """Whether a call writing ``written`` argument clauses applies every
+        clause: all the explicit ones, and of the implicit ones none or some
+        passed by hand. Fewer is a partial application (a function value);
+        more applies the result."""
+        return self.explicit <= written <= self.clauses
+
+
+def _scala_callable(
+    node: "tree_sitter.Node", source: bytes, returns: "str | None",
+) -> _ScalaCallable:
+    """The :class:`_ScalaCallable` of a ``def`` node, whose registered return
+    type the caller has already worked out (``returns``)."""
+    clauses = [c for c in node.children if c.type == "parameters"]
+    explicit = sum(
+        1 for c in clauses if not any(k.type in _SCALA_CLAUSE_KEYWORDS for k in c.children))
+    owner = node.parent
+    while owner is not None and owner.type not in _SCALA_OWNER_DEFS:
+        owner = owner.parent
+    return _ScalaCallable(
+        explicit, len(clauses), owner is not None and owner.type == "object_definition", returns)
+
+
 
 def _class_parameter_member(node: "tree_sitter.Node", source: bytes) -> "str | None":
     """``Owner.param`` for a ``class_parameter``, or ``None`` when either is unnamed."""
@@ -2022,12 +2069,13 @@ def _extract_symbols_from_file(
     file_path: str,
     run_id: str,
     element_types: "dict[str, str] | None" = None,
+    callables: "dict[str, _ScalaCallable] | None" = None,
 ) -> FileAnalysis:
     """Extract symbols from a single Scala file, each type a stable id hashes
     written through the file's imports (:func:`_scala_type_names`)."""
     with resolving_type_names(_scala_type_names(tree, source)):
         return _extract_parsed_symbols(
-            tree, source, file_path, run_id, element_types=element_types)
+            tree, source, file_path, run_id, element_types=element_types, callables=callables)
 
 
 def _extract_parsed_symbols(
@@ -2036,6 +2084,7 @@ def _extract_parsed_symbols(
     file_path: str,
     run_id: str,
     element_types: "dict[str, str] | None" = None,
+    callables: "dict[str, _ScalaCallable] | None" = None,
 ) -> FileAnalysis:
     """Extract symbols from a single Scala file.
 
@@ -2043,7 +2092,9 @@ def _extract_parsed_symbols(
     the ELEMENT type of a container the member returns (``def files:
     Seq[File]`` -> ``File``), beside the return types this records in
     ``FileAnalysis.method_return_types``. First writer wins, as in the base
-    aggregation of the latter.
+    aggregation of the latter. ``callables``, when given, receives each
+    ``def``'s symbol id -> its :class:`_ScalaCallable` (every overload, not
+    the first writer's).
     """
     analysis = FileAnalysis()
     # WI-gokop: a registered type is written as the DECLARING file names it, so a
@@ -2086,6 +2137,15 @@ def _extract_parsed_symbols(
     def _register_type(key: str, name: "str | None") -> None:
         if name is not None:
             analysis.method_return_types.setdefault(key, _qualified(name))
+
+    def _register_callable(symbol: Symbol, node: "tree_sitter.Node", key: str) -> None:
+        """A ``def``'s return type, into the registry under ``key`` (first
+        writer wins) and, with its clauses, into ``callables`` under its id."""
+        returns = _extract_scala_return_type_name(node, source)
+        _register_type(key, returns)
+        if callables is not None:
+            callables[symbol.id] = _scala_callable(
+                node, source, _qualified(returns) if returns is not None else None)
 
     def _register_element(key: str, type_holder: "tree_sitter.Node | None") -> None:
         name = _declared_element(type_holder, source)
@@ -2179,7 +2239,7 @@ def _extract_parsed_symbols(
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
                 if not is_secondary_ctor:
-                    _register_type(full_name, _extract_scala_return_type_name(node, source))
+                    _register_callable(symbol, node, full_name)
                     _register_element(full_name, node.child_by_field_name("return_type"))
 
         elif node.type == "function_declaration":
@@ -2234,7 +2294,7 @@ def _extract_parsed_symbols(
                 analysis.add_symbol(symbol, node)
                 analysis.symbol_by_name[func_name] = symbol
                 analysis.symbol_by_name[full_name] = symbol
-                _register_type(full_name, _extract_scala_return_type_name(node, source))
+                _register_callable(symbol, node, full_name)
                 _register_element(full_name, node.child_by_field_name("return_type"))
 
         elif node.type == "class_parameter":
@@ -2876,9 +2936,23 @@ class _ScalaReceiverTyper:
     ``method_return_types``. A call looks its callee up as ``<Owner>.<name>``:
     the receiver's type for ``r.m()``, the enclosing types (and an anonymous
     class's parent) for a bare ``m()``, then a top-level ``m``; each owner's
-    base classes are walked when it does not declare the member. A case-class
-    ``Foo(..)`` with no registered ``apply`` is a ``Foo``;
+    base classes are walked when it does not declare the member.
     ``x.asInstanceOf[T]`` is a ``T``.
+
+    A COMPANION'S ``apply``. A bare ``Foo(..)`` is what the ``apply`` of
+    ``object Foo`` that the call can be returns: of several, the ones its
+    argument count fits best (``overload_arity.best_by_arity``), and two that
+    fit alike and return different types say nothing. When the companion
+    declares no ``apply`` the call can be, a class ``Foo`` is the answer (a
+    case class's synthesised ``apply`` constructs it); an ``object Foo`` with
+    no class and no ``apply`` of its own is asked for an inherited one, and
+    is not itself the answer. Which ``Foo``: the one this file's import, its
+    package or a wildcard import makes visible (:meth:`_full_name`), else
+    every declaration of the name. These read the ``def`` s themselves
+    (:class:`_ScalaCallable`, every overload), not the registry's first
+    writer, and the class among every symbol of the name: the run's
+    one-per-name table holds whichever of a class and its companion was
+    written last.
 
     ELEMENTS, the same walk one level down. A container's element type comes from
     a declaration (``xs: Seq[File]``) or from the element registry the analyzer
@@ -2915,8 +2989,16 @@ class _ScalaReceiverTyper:
         import_aliases: "dict[str, str]",
         file_packages: "dict[str, _ScalaFile] | None",
         project_packages: "frozenset[str]",
+        symbols_by_name: "dict[str, list[Symbol]]",
+        callables: "dict[str, _ScalaCallable]",
+        context: _TypeContext,
+        declared_names: "Container[str]",
     ) -> None:
         self._source = source
+        self._symbols_by_name = symbols_by_name
+        self._callables = callables
+        self._context = context
+        self._declared_names = declared_names
         self._registry = registry
         self._elements = elements
         self._var_types = var_types
@@ -3263,16 +3345,88 @@ class _ScalaReceiverTyper:
         # there -- the collider :data:`_SCALA_IMPLICIT_IMPORT_TYPES`
         # describes, reached another way.
         if name[:1].isupper() and name not in _SCALA_IMPLICIT_IMPORT_TYPES:
-            found = self._member(name, "apply", registry)
-            if found is not None or element:
-                return found
-            sym = self._global_symbols.get(name)
-            if sym is not None and sym.kind == "class" and _is_project_type(
-                name, self._global_symbols, self._import_aliases,
-                self._file_packages, self._project_packages,
-            ):
-                return name  # a case class's synthesised ``apply``
+            if element:
+                return self._member(name, "apply", registry)
+            return self._companion_call_type(call, name)
         return None
+
+    def _companion_call_type(self, call: "tree_sitter.Node", name: str) -> "str | None":
+        """``Name(..)``: what the companion ``object Name``'s ``apply`` the call
+        can be returns (by argument count, of several; two that fit equally
+        and return different types say nothing), else the case class ``Name``
+        its synthesised ``apply`` constructs. A companion whose ``apply`` s
+        take no such call, and is no class's, says nothing; an object that
+        declares no ``apply`` of its own is asked for an inherited one
+        (:meth:`_member`).
+
+        The class is looked for among every symbol of the name: the run's
+        one-per-name table holds whichever of a class and its companion was
+        written last, which is the object when it follows the class."""
+        applies = self._declared(name, "apply", in_object=True)
+        fitting = self._fitting(applies, 1, _scala_argument_count(call, self._source))
+        if fitting:
+            return self._one_return(fitting)
+        path = self._full_name(name)
+        if any(
+            s.kind == "class" and (path is None or s.qualified_name == path)
+            for s in self._symbols_by_name.get(name, ())
+        ) and _is_project_type(
+            name, self._global_symbols, self._import_aliases,
+            self._file_packages, self._project_packages,
+        ):
+            return name  # a case class's synthesised ``apply``
+        return None if applies else self._member(name, "apply", self._registry)
+
+    def _full_name(self, owner: str) -> "str | None":
+        """The full name of the type ``owner`` (a name written bare) means in
+        this file: this file's import of it, else the one declaration its
+        package or a wildcard import makes visible
+        (:func:`_qualified_in_context`); ``None`` when neither says."""
+        imported = self._import_aliases.get(owner)
+        if imported is not None:
+            return imported
+        placed = _qualified_in_context(owner, self._context, self._declared_names)
+        return placed if placed != owner else None
+
+    def _declared(
+        self, owner: str, member: str, *, in_object: bool = False,
+    ) -> "list[tuple[Symbol, _ScalaCallable]]":
+        """Every ``def`` ``owner.member`` names, each overload with its
+        :class:`_ScalaCallable` (only an ``object``'s with ``in_object``).
+        Symbols are named by the short owner name, so same-named owners of
+        other packages are among them: when this file says which type the
+        owner is (:meth:`_full_name`), only that type's own are kept (none,
+        when it is a library's)."""
+        short = owner.rsplit(".", 1)[-1]
+        found = [
+            (s, c) for s in self._symbols_by_name.get(f"{short}.{member}", ())
+            if (c := self._callables.get(s.id)) is not None and (c.in_object or not in_object)
+        ]
+        path = self._full_name(owner)
+        if path is None:
+            return found
+        return [(s, c) for s, c in found if s.qualified_name == f"{path}.{member}"]
+
+    @staticmethod
+    def _fitting(
+        declared: "list[tuple[Symbol, _ScalaCallable]]", clauses: int, argument_count: "int | None",
+    ) -> "list[tuple[Symbol, _ScalaCallable]]":
+        """Of ``declared``, the ones a call writing ``clauses`` argument
+        clauses applies whole (:meth:`_ScalaCallable.takes`) and, when it
+        writes any, whose first clause its first argument count fits best
+        (``overload_arity.best_by_arity``)."""
+        taking = [(s, c) for s, c in declared if c.takes(clauses)]
+        if not clauses or not taking:
+            return taking
+        best = {s.id for s in best_by_arity([s for s, _ in taking], argument_count)}
+        return [(s, c) for s, c in taking if s.id in best]
+
+    @staticmethod
+    def _one_return(fitting: "list[tuple[Symbol, _ScalaCallable]]") -> "str | None":
+        """The type every declaration in ``fitting`` returns, or ``None`` when
+        they differ (a tie names no one type) or say none."""
+        returns = {c.returns for _, c in fitting}
+        return returns.pop() if len(returns) == 1 else None
 
     def _owner(self, value: "tree_sitter.Node") -> "str | None":
         """The type a member access on ``value`` looks in: its value's type, or an
@@ -3382,6 +3536,7 @@ def _extract_edges_from_file(
     symbols_by_name: "dict[str, list[Symbol]] | None" = None,
     import_scopes: "dict[str, ImportScope] | None" = None,
     declared_names: "Container[str]" = frozenset(),
+    callables: "dict[str, _ScalaCallable] | None" = None,
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -3425,6 +3580,8 @@ def _extract_edges_from_file(
     typer = _ScalaReceiverTyper(
         source, method_return_type_registry or {}, element_registry or {}, var_types,
         global_symbols, import_aliases, file_packages, project_packages,
+        symbols_by_name or {}, callables or {},
+        _scala_type_context(tree.root_node, source), declared_names,
     )
 
     # ADR-0064: the file's import table, for the shared call resolution.
@@ -4025,6 +4182,9 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
     #: ``<Owner>.<member>`` -> the element type of the container it returns, for
     #: this run only (WI-gokop). Reset by :meth:`analyze`.
     _element_types: "Optional[dict[str, str]]" = None
+    #: Each ``def``'s symbol id -> its :class:`_ScalaCallable`, for this run
+    #: only. Reset by :meth:`analyze`.
+    _callables: "Optional[dict[str, _ScalaCallable]]" = None
     #: Every name the run's declarations make: each prefix of each qualified
     #: name (``a``, ``a.b``, ``a.b.C``, ``a.b.C.m``), which places a relative
     #: import (:func:`_scala_import_scope`). Reset by :meth:`analyze`.
@@ -4041,14 +4201,18 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         """Extract functions, classes, objects, traits from a Scala file."""
         known_elements = len(self._element_types or {})
+        known_callables = len(self._callables or {})
         analysis = _extract_symbols_from_file(
-            tree, source, rel_path, run.execution_id, element_types=self._element_types)
+            tree, source, rel_path, run.execution_id, element_types=self._element_types,
+            callables=self._callables)
         if self._type_contexts is not None:
             context = _scala_type_context(tree.root_node, source)
             for key in analysis.method_return_types:
                 self._type_contexts.setdefault(("returns", key), context)
             for key in list(self._element_types or {})[known_elements:]:
                 self._type_contexts.setdefault(("elements", key), context)
+            for key in list(self._callables or {})[known_callables:]:
+                self._type_contexts.setdefault(("callables", key), context)
         if self._file_packages is not None:
             self._file_packages[rel_path] = _ScalaFile(
                 _scala_file_package(tree.root_node, source),
@@ -4098,6 +4262,7 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
             method_return_type_registry=self._method_return_type_registry,
             element_registry=self._element_types,
             symbols_by_name=self._symbols_by_name,
+            callables=self._callables,
             import_scopes=self._import_scopes,
             declared_names=self._declared_names or frozenset(),
         )
@@ -4106,7 +4271,8 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         """Once every declaration is known (the first file of Pass 2): each
         registered type its declaring file wrote bare is written as the one
         declaration it can be there (:func:`_qualified_in_context`). The
-        registries are the first writer's, keyed as the contexts are."""
+        registries are the first writer's, keyed as the contexts are; a
+        :class:`_ScalaCallable`'s ``returns`` is written the same way."""
         if self._type_contexts is None or not self._type_contexts:
             return
         declared: "Container[str]" = self._declared_names or frozenset()
@@ -4117,6 +4283,12 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
                 context = self._type_contexts.get((kind, key))
                 if context is not None:
                     registry[key] = _qualified_in_context(written, context, declared)
+        callables = self._callables or {}
+        for key, callable_ in callables.items():
+            context = self._type_contexts.get(("callables", key))
+            if context is not None and callable_.returns is not None:
+                callables[key] = callable_._replace(
+                    returns=_qualified_in_context(callable_.returns, context, declared))
         self._type_contexts = {}
 
     def _project_package_readings(self) -> "frozenset[str]":
@@ -4134,6 +4306,7 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         self._project_packages = None
         self._symbols_by_name = {}
         self._element_types = {}
+        self._callables = {}
         self._declared_names = set()
         self._import_scopes = {}
         self._type_contexts = {}
