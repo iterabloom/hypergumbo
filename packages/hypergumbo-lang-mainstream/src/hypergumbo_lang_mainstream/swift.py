@@ -1841,7 +1841,9 @@ def _swift_call_arguments(
     stated either (an implicitly unwrapped ``T!`` takes it, which the shared
     judge does not read as optional). Which closure was written trailing is
     not part of the fact (the contract has no key for it): the shared judge
-    reads the list's shape (``argument_fit.bindings``). A closure that writes
+    reads the list's shape and binds the closure that may be trailing both
+    ways, keeping the union of the two readings (``argument_fit.bindings``),
+    so a parenthesised closure can be read as trailing. A closure that writes
     its parameter list states their count (``arity``,
     :func:`_swift_closure_arity`).
     """
