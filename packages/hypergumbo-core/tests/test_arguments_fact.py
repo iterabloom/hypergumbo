@@ -48,6 +48,8 @@ class TestTheBuilder:
         assert argument_entry(shape=LAMBDA) == {"shape": "lambda"}
         assert argument_entry(shape=NULL, label="x") == {"shape": "null", "label": "x"}
         assert argument_entry(origin=origin) == {"origin": origin}
+        assert argument_entry(shape=LAMBDA, trailing=True) == {"shape": "lambda", "trailing": True}
+        assert argument_entry(shape=LAMBDA, trailing=False) == {"shape": "lambda", "trailing": False}
 
     def test_nothing_stated(self) -> None:
         assert argument_entry() == {}
@@ -61,6 +63,8 @@ class TestTheBuilder:
         {"shape": "closure"},
         {"origin": builtin_value_origin()},
         {"origin": {"kind": "call"}},
+        {"trailing": True},
+        {"type_": "Int", "trailing": False},
     ])
     def test_what_the_builder_will_not_state(self, kwargs: dict[str, Any]) -> None:
         with pytest.raises(ValueError):
@@ -78,6 +82,7 @@ class TestTheReader:
     @pytest.mark.parametrize("value", [
         [], [{}], [{"type": "int"}, {"shape": "lambda"}, {"label": "a"}],
         [{"origin": call_origin("f", argument_count=0)}],
+        [{"shape": "lambda", "trailing": False}, {"shape": "lambda", "trailing": True}],
     ])
     def test_well_formed(self, value: list[dict[str, Any]]) -> None:
         assert well_formed(value)
@@ -86,7 +91,7 @@ class TestTheReader:
     @pytest.mark.parametrize("value", [
         None, {}, "String", [None], [{"type": 1}], [{"type": "a", "shape": "null"}],
         [{"kind": "x"}], [{"shape": "block"}], [{"origin": {"kind": "builtin_value"}}],
-        [{"label": None}],
+        [{"label": None}], [{"trailing": True}], [{"shape": "lambda", "trailing": 1}],
     ])
     def test_malformed_states_nothing(self, value: object) -> None:
         assert not well_formed(value)

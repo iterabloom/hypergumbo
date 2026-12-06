@@ -8,7 +8,7 @@ its arguments (ADR-0064, step 1, ruling 2: "Swift's labels ride here"). A
 stub now states one entry per argument in the order written: the ``label``
 the call writes, and ``shape: lambda`` for a closure literal, parenthesised
 or trailing (the first trailing closure unlabelled, a further one with its
-label). No ``type`` is stated: a Swift literal takes the type its context
+label), with ``trailing`` saying whether it is the unlabelled trailing one. No ``type`` is stated: a Swift literal takes the type its context
 expects. ``argument_count`` is the list's length.
 
 A ``class func`` written without another modifier parses its ``class``
@@ -46,19 +46,22 @@ def _stubs(root: Path, body: str, method: str) -> list[Edge]:
 
 
 LAMBDA = {"shape": "lambda"}
+#: A closure in the parentheses, and the unlabelled trailing closure.
+PAREN = {**LAMBDA, "trailing": False}
+TRAIL = {**LAMBDA, "trailing": True}
 
 
 class TestTheStubStatesItsArguments:
     @pytest.mark.parametrize(("call", "method", "expected"), [
         ("    k.m(1, y: 2, f: { 3 }, g: { 4 })\n", "m",
-         [{}, {"label": "y"}, {"label": "f", **LAMBDA}, {"label": "g", **LAMBDA}]),
+         [{}, {"label": "y"}, {"label": "f", **PAREN}, {"label": "g", **PAREN}]),
         ("    k.m(1, y: 2) { 3 } g: { 4 }\n", "m",
-         [{}, {"label": "y"}, LAMBDA, {"label": "g", **LAMBDA}]),
-        ("    k.m({ 1 }, y: 2)\n", "m", [LAMBDA, {"label": "y"}]),
-        ("    let v = k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, LAMBDA]),
-        ("    let v = try await k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, LAMBDA]),
+         [{}, {"label": "y"}, TRAIL, {"label": "g", **PAREN}]),
+        ("    k.m({ 1 }, y: 2)\n", "m", [PAREN, {"label": "y"}]),
+        ("    let v = k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, TRAIL]),
+        ("    let v = try await k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, TRAIL]),
         ("    k.i()\n", "i", []),
-        ("    let v: K = .make(a: 1) { 2 }\n    _ = v\n", "make", [{"label": "a"}, LAMBDA]),
+        ("    let v: K = .make(a: 1) { 2 }\n    _ = v\n", "make", [{"label": "a"}, TRAIL]),
         ("    unknown(p: 1, nil, \"s\")\n", "unknown", [{"label": "p"}, {}, {}]),
         ("    let b = Box<Int>.make(a: [1])\n    _ = b\n", "make", [{"label": "a"}]),
     ])
@@ -141,6 +144,31 @@ class TestATypeMemberSaysSo:
         }
 
 
+class TestAClosureSaysWhetherItIsTrailing:
+    """Each closure entry says whether it is the call's unlabelled TRAILING
+    closure (``trailing``), so the shared judge binds it one way: written in
+    the parentheses it binds by its label, written after them forward to a
+    parameter that can take it. A labelled further trailing closure binds by
+    its label: not the trailing one."""
+
+    def test_trailing(self, tmp_path: Path) -> None:
+        body = (
+            "    k.m(1, y: 2, f: { 3 }, g: { 4 })\n"
+            "    k.m(1, y: 2) { 3 } g: { 4 }\n"
+            "    k.m({ 1 }, y: 2)\n"
+        )
+        flags = [
+            [(a.get("label"), a.get("trailing")) for a in (e.meta or {})["arguments"]
+             if a.get("shape") == "lambda"]
+            for e in sorted(_stubs(tmp_path, body, "m"), key=lambda e: e.line)
+        ]
+        assert flags == [
+            [("f", False), ("g", False)],
+            [(None, True), ("g", False)],
+            [(None, False)],
+        ]
+
+
 class TestAClosureStatesItsParameterCount:
     """A closure that writes ``in`` states how many parameters it declares
     (``arity``, the contract's lambda count); one that does not (``{ $0 }``,
@@ -157,8 +185,7 @@ class TestAClosureStatesItsParameterCount:
             for e in sorted(_stubs(tmp_path, body, "m"), key=lambda e: e.line)
         ]
         assert lam == [
-            [{"label": "f", "shape": "lambda", "arity": 3},
-             {"label": "g", "shape": "lambda", "arity": 0}],
-            [{"label": "f", "shape": "lambda", "arity": 2}, {"label": "g", "shape": "lambda"}],
-            [{"label": "f", "shape": "lambda", "arity": 0}, {"shape": "lambda", "arity": 1}],
+            [{"label": "f", **PAREN, "arity": 3}, {"label": "g", **PAREN, "arity": 0}],
+            [{"label": "f", **PAREN, "arity": 2}, {"label": "g", **PAREN}],
+            [{"label": "f", **PAREN, "arity": 0}, {**TRAIL, "arity": 1}],
         ]

@@ -1893,11 +1893,11 @@ def _swift_call_arguments(
     trailing; it states no ``type``: every Swift literal takes the type the
     context expects (``ExpressibleBy...Literal``), and ``nil`` is not
     stated either (an implicitly unwrapped ``T!`` takes it, which the shared
-    judge does not read as optional). Which closure was written trailing is
-    not part of the fact (the contract has no key for it): the shared judge
-    reads the list's shape and binds the closure that may be trailing both
-    ways, keeping the union of the two readings (``argument_fit.bindings``),
-    so a parenthesised closure can be read as trailing. A closure that writes
+    judge does not read as optional). Each closure entry states whether it
+    is the unlabelled trailing closure (``trailing``), so the shared judge
+    binds it one way (``argument_fit.bindings``): a closure in the
+    parentheses binds by its label, the trailing one forward to a parameter
+    that can take a closure. A closure that writes
     its parameter list states their count (``arity``,
     :func:`_swift_closure_arity`).
     """
@@ -1913,6 +1913,7 @@ def _swift_call_arguments(
                 label=_swift_name(label, source) if label is not None else None,
                 shape=LAMBDA if closure else None,
                 arity=_swift_closure_arity(value) if closure and value is not None else None,
+                trailing=False if closure else None,
             ))
     trailing: Optional[int] = None
     pending: str | None = None
@@ -1921,10 +1922,12 @@ def _swift_call_arguments(
         if child.type == "simple_identifier":
             pending = _swift_name(child, source)
         elif child.type == "lambda_literal":
-            if pending is None and trailing is None:
+            first = pending is None and trailing is None
+            if first:
                 trailing = len(entries)
             entries.append(argument_entry(
                 label=pending, shape=LAMBDA, arity=_swift_closure_arity(child),
+                trailing=first,
             ))
             pending = None
     return entries, trailing
