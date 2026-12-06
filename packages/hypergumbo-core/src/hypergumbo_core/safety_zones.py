@@ -832,7 +832,6 @@ _GIT_SUBCOMMANDS: "Mapping[str, tuple[str, ...]]" = {
     "ls-tree": (),
     "rev-list": (),
     "rev-parse": (),
-    "status": (),
     "show": ("--no-ext-diff", "--no-textconv", "--no-show-signature"),
 }
 
