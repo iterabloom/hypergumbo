@@ -545,6 +545,12 @@ class TestGitsStdin:
             done = repo_inspect_git(["git", "rev-parse", "HEAD"], cwd={str(repo)!r},
                                     capture_output=True, timeout=10)
             print("wrapped:", done.returncode)
+            none = repo_inspect_git(["git", "rev-parse", "HEAD"], cwd={str(repo)!r},
+                                    input=None, capture_output=True, timeout=10)
+            print("input=None:", none.returncode)
+            from pathlib import Path
+            from hypergumbo_core.discovery import _repo_git
+            print("discovery:", _repo_git(Path({str(repo)!r}), ["ls-tree", "HEAD"])[0])
         """)
         child = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, env={**os.environ})
@@ -556,7 +562,59 @@ class TestGitsStdin:
             child.kill()
             assert child.stdin is not None
             child.stdin.close()
-        assert out.decode().split("\n")[:2] == ["plain: blocked", "wrapped: 0"]
+        assert out.decode().split("\n")[:4] == [
+            "plain: blocked", "wrapped: 0", "input=None: 0", "discovery: 0"]
+
+    def test_input_none_is_no_input(self, tmp_path: Path,
+                                    monkeypatch: pytest.MonkeyPatch) -> None:
+        """The keyword present with ``None`` closes stdin like its absence."""
+        seen: list[dict[str, Any]] = []
+        monkeypatch.setattr(safety_zones.subprocess, "run",
+                            lambda argv, **kw: seen.append(kw) or subprocess.CompletedProcess(
+                                argv, 0, b"", b""))
+        repo_inspect_git(["git", "rev-parse", "HEAD"], cwd=tmp_path, input=None)
+        repo_inspect_git(["git", "rev-parse", "HEAD"], cwd=tmp_path, input=b"x")
+        repo_inspect_git(["git", "rev-parse", "HEAD"], cwd=tmp_path, stdin=subprocess.PIPE)
+        assert seen[0]["stdin"] == subprocess.DEVNULL and "input" not in seen[0]
+        assert seen[1]["input"] == b"x" and "stdin" not in seen[1]
+        assert seen[2]["stdin"] == subprocess.PIPE
+
+
+class TestADeletedWorkingDirectory:
+    """The second review's LOW 4: ``_git_launch`` read ``os.getcwd()`` even
+    when the caller named the repository absolutely, so a run from a deleted
+    directory exited 70."""
+
+    def test_an_absolute_directory_needs_no_working_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo = _repo(tmp_path)
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(FileNotFoundError):
+            os.getcwd()  # control: the process's directory is gone
+        for argv, cwd in ((["git", "rev-parse", "HEAD"], repo),
+                          (["git", "-C", str(repo), "rev-parse", "HEAD"], None),
+                          (["git", "-C", "repo", "rev-parse", "HEAD"], tmp_path)):
+            done = repo_inspect_git(argv, cwd=cwd, capture_output=True)
+            assert done.returncode == 0, (argv, done.stderr)
+        with pytest.raises(FileNotFoundError):  # a relative name needs the directory
+            repo_inspect_git(["git", "rev-parse", "HEAD"], cwd="relative", capture_output=True)
+
+    def test_a_command_run_from_a_deleted_directory(self, tmp_path: Path) -> None:
+        import sys
+
+        repo = _repo(tmp_path)
+        gone = tmp_path / "gone"
+        gone.mkdir()
+        script = (f'cd "{gone}" && rmdir "{gone}" && '
+                  f'exec "{sys.executable}" -m hypergumbo_core symbols "{repo}"')
+        done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "XDG_CACHE_HOME": str(tmp_path / "c")},
+                              timeout=300)
+        assert done.returncode == 0, done.stderr
 
 
 class TestABareRepositoryTheUserNames:
