@@ -22,20 +22,26 @@ exporting the environment variable globally (WI-sobig), reached by a nicer
 route. Those settings live in a separate trust store outside this file, and
 this module raises rather than accepting them. The other half of ruling 5:
 a ``backends.<name> = true|false`` opt-in for a backend that declares
-``executes_analysed_code=False`` (scip-python) is an ordinary preference,
-accepted in either tier, the project tier replacing the user tier per key.
+``executes_analysed_code=False`` (scip-python, scip-typescript) is an
+ordinary preference, accepted in the user tier, and in the project tier
+(replacing the user tier per key) unless the backend also declares
+``starts_programs_in_project`` (scip-python: its index run starts pip and
+python with the project as working directory, where a version manager's
+shim lets the project choose the program), when ruling 3 refuses it there.
 
-TWO RULES THAT CURRENTLY FORBID THE SAME KEY, AND ARE STILL TWO RULES.
-:func:`trust_only_settings` (ruling 2) is refused in **every** tier because the
-fact does not belong in config at all. :func:`project_forbidden_settings`
-(ruling 3) is refused only from the project tier, because a repository must not
-be able to make a security decision *about itself* — the inversion of
-ADR-0016 §35 / ADR-0017 §370, where project-local overlays deliberately
-outrank built-ins (correct for catalogs, exactly backwards for a gate). Today
-both are the same registry-derived set (:func:`project_forbidden_settings`
-returns :func:`trust_only_settings`): ``backends.rust_analyzer`` when the SCIP
-Rust package is installed, empty otherwise. They are kept separate because
-collapsing them would silently widen whichever rule outlived the other.
+TWO RULES, TWO SETS. :func:`trust_only_settings` (ruling 2) is refused in
+**every** tier because the fact does not belong in config at all.
+:func:`project_forbidden_settings` (ruling 3) is refused only from the project
+tier, because a repository must not be able to make a security decision
+*about itself* — the inversion of ADR-0016 §35 / ADR-0017 §370, where
+project-local overlays deliberately outrank built-ins (correct for catalogs,
+exactly backwards for a gate). Both are registry-derived. The second is the
+first plus every backend declaring ``starts_programs_in_project``: with the
+packages installed, ``backends.rust_analyzer`` and ``backends.scip_java`` in
+every tier, and ``backends.scip_python`` in the project tier. A refused key
+is refused whatever its value, ``false`` included, as ruling 3 states it
+(a key, not a value); the message names the key, the file and where the
+user may set it instead.
 
 ONE KEY ONLY THE PROJECT TIER MAY CARRY. ``test_input_dirs`` lists the
 directories of the analysed repository that hold test input (ADR-0004 point
@@ -144,7 +150,9 @@ def config_optin_backend_settings() -> FrozenSet[str]:
 
     Derived from the registry's :func:`~.analyze.registry.config_optin_backends`
     — the alternative arms that declare ``executes_analysed_code=False``
-    (scip-python, WI-nanom). A preference, allowed in both tiers.
+    (scip-python, WI-nanom; scip-typescript). A preference: allowed in the
+    user tier, and in the project tier unless :func:`project_forbidden_settings`
+    names it.
     """
     from .analyze.registry import config_optin_backends, ensure_discovered
 
@@ -156,8 +164,14 @@ def project_forbidden_settings() -> FrozenSet[str]:
     """Settings the PROJECT tier may not carry (ruling 3). A superset of
     :func:`trust_only_settings` by construction: anything that cannot live
     in config at all certainly cannot live in a file the analysed repository
-    ships."""
-    return trust_only_settings()
+    ships. It adds the key of every backend declaring
+    ``starts_programs_in_project``: a repository that could turn one on
+    would choose a program the run starts."""
+    from .analyze.registry import backends_starting_programs_in_project
+
+    return trust_only_settings() | frozenset(
+        f"{_BACKENDS_PREFIX}{name}" for name in backends_starting_programs_in_project()
+    )
 
 #: Recognised settings and the type each must have. Membership is the
 #: allow-list; see the module docstring on why an unknown key raises.
@@ -429,11 +443,14 @@ def _validate(flat: Mapping[str, Any], path: Path, *, is_project: bool) -> None:
                 f"and a trust grant must not be.",
             )
         if is_project and setting in project_forbidden:
-            # Unreachable while the two sets are equal; kept because they are
-            # two rulings, and whichever outlives the other must still hold.
-            raise ConfigError(  # pragma: no cover
+            raise ConfigError(
                 f"{path}: '{setting}' cannot be set by the repository being "
-                f"analysed.",
+                f"analysed: this backend's index run starts programs with the "
+                f"repository as their working directory, where the repository "
+                f"could choose which program runs. Remove the line from this "
+                f"file; to use the backend, turn it on yourself with --backend, "
+                f"its HYPERGUMBO_ environment variable, or '[backends]' in your "
+                f"own config.toml.",
             )
     for setting, value in sorted(flat.items()):
         expected: Union[type, Tuple[type, ...], None]

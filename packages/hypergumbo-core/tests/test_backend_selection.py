@@ -193,6 +193,7 @@ class TestTheScipPythonOptin:
         reg._ANALYZER_REGISTRY.clear()
         reg._discovered = True
         register_analyzer("scip_python", languages=["python"], backend="scip", priority=45,
+                          starts_programs_in_project=True,
                           merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
             lambda root: AnalysisResult(symbols=[], edges=[], run=None))
         yield
@@ -212,22 +213,23 @@ class TestTheScipPythonOptin:
         from hypergumbo_core.backend_selection import SCIP_PYTHON_ENV_VAR, resolve_scip_python_optin
 
         repo = tmp_path / "repo"
-        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = true\n")
+        repo.mkdir()
+        self._write(tmp_path / "xdg" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
         assert resolve_scip_python_optin(environ=env, repo_root=repo) is True
         assert resolve_scip_python_optin(environ={**env, SCIP_PYTHON_ENV_VAR: "0"}, repo_root=repo) is False
         assert resolve_scip_python_optin(environ=env) is None  # no repo, no config tier
 
-    def test_the_project_tier_outranks_the_user_tier(self, tmp_path) -> None:
+    def test_the_analysed_repository_cannot_turn_it_on(self, tmp_path) -> None:
+        """ADR-0045 ruling 3: scip-python's index run starts pip and python in
+        the project, so the project tier may not carry its key. The file is
+        refused (``run_survey`` reports it at exit 2); here the tier abstains."""
         from hypergumbo_core.backend_selection import resolve_scip_python_optin
 
         repo = tmp_path / "repo"
-        repo.mkdir()
-        self._write(tmp_path / "xdg" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
-        assert resolve_scip_python_optin(environ=env, repo_root=repo) is True
-        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = false\n")
-        assert resolve_scip_python_optin(environ=env, repo_root=repo) is False
+        self._write(repo / ".hypergumbo.toml", "[backends]\nscip_python = true\n")
+        assert resolve_scip_python_optin(environ=env, repo_root=repo) is None
 
     def test_a_bad_config_file_is_no_opinion_here_the_cli_reports_it(self, tmp_path) -> None:
         """The gate runs deep inside the registry; run_survey validates the
