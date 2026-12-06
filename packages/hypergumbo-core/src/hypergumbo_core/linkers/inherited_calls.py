@@ -1570,7 +1570,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
                     language=language,
                 ))
-            ], len(stated))
+            ], stated, judge)
 
         return _Narrowing(after, screen)
 

@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, MISMATCH, TABLES
+from .argument_fit import EXACT, MISMATCH, TABLES, UNKNOWN
 from .paths import normalize_path
 
 if TYPE_CHECKING:
@@ -449,22 +449,49 @@ def disfavoured(candidate: "Symbol") -> bool:
 
 
 def without_disfavoured(
-    candidates: Sequence["Symbol"], arg_count: Optional[int],
+    candidates: Sequence["Symbol"],
+    arguments: Sequence[Mapping[str, Any]],
+    judge: "Judge",
 ) -> list["Symbol"]:
-    """``candidates`` without the disfavoured ones, when one that is not
-    disfavoured can take ``arg_count`` arguments (:func:`narrow_by_arity`);
-    else all of them.
+    """``candidates`` without each disfavoured one that another, not
+    disfavoured, is known to beat; else all of them.
 
     WI-hinos. The attribute's own meaning: a ``@_disfavoredOverload``
-    declaration loses to ANY other viable overload, whatever else would
+    declaration loses to any other VIABLE overload, whatever else would
     prefer it (needing no default argument, as NIO's ``executeThenClose``
     without ``isolation:`` does). It is not a mismatch: the only overload
     left is chosen. Read after the labels have screened the candidates and
     before the count's preference among them, so it outranks that
-    preference as Swift's ranking does."""
-    if any(not disfavoured(c) for c in narrow_by_arity(candidates, arg_count)):
-        return [c for c in candidates if not disfavoured(c)]
-    return list(candidates)
+    preference as Swift's ranking does.
+
+    Viable as far as the facts tell: the other takes the call's argument
+    count (:func:`narrow_by_arity`) and ``judge`` finds no argument a
+    ``MISMATCH`` for it, nor ``UNKNOWN`` where the disfavoured one's verdict
+    is known. Where the other's fit is unknown and the disfavoured one's is
+    not (Alamofire's two-parameter closure against a one-parameter
+    ``(HTTPURLResponse) -> Void``, which only a tuple could take), the
+    attribute decides nothing and the later steps judge both."""
+    count = len(arguments)
+    plain = [
+        list(judge(arguments, c)) for c in narrow_by_arity(candidates, count)
+        if not disfavoured(c)
+    ]
+    if not plain:
+        return list(candidates)
+
+    def beaten(candidate: "Symbol") -> bool:
+        if not disfavoured(candidate):
+            return False
+        own = list(judge(arguments, candidate))
+        return any(
+            all(
+                theirs != MISMATCH and (theirs != UNKNOWN or mine == UNKNOWN)
+                for theirs, mine in zip(other, own, strict=True)
+            )
+            for other in plain
+        )
+
+    return [c for c in candidates if not beaten(c)]
 
 
 #: The verdicts for one candidate: one per argument, as
