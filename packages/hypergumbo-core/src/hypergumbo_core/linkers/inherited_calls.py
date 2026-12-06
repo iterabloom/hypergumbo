@@ -330,7 +330,7 @@ from ..overload_arity import (
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
-from ..symbol_kinds import is_initializer, type_like_kind_names
+from ..symbol_kinds import is_initializer, runs_on_a_value, type_like_kind_names
 from ..type_visibility import (
     call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
     visible_declarations,
@@ -2889,22 +2889,19 @@ class _TiesAnswerNothing(_AnsweredPairs):
 
 def _taking_self(index: _TypeHierarchyIndex, names: set[str]) -> _TypeHierarchyIndex:
     """The method index for ONE Rust method call ``v.f()``: the members of
-    ``names`` that take their receiver.
+    ``names`` a call on a value can run (``symbol_kinds.runs_on_a_value``,
+    the rule the single-holder name step and the Rust analyzer ask too).
 
-    Rust's method-call syntax looks only among functions that take ``self``;
-    an associated function (``fn execute(query: Self, conn: &mut C)``, which
-    the analyzer records as ``meta["static"]``) is called by its path and
-    never on a value. Set aside before the index keeps one member per type,
-    so a type whose impls declare both a method and an associated function of
-    the name offers the method. A path call (``Type::f(..)``) does not come
-    here, and neither does any other language: Java runs a static method
-    called on an instance.
+    An associated function (``fn execute(query: Self, conn: &mut C)``) is set
+    aside before the index keeps one member per type, so a type whose impls
+    declare both a method and an associated function of the name offers the
+    method. A path call (``Type::f(..)``) does not come here.
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}
     for name in names:
         narrowed[name] = [
             (class_id, method) for class_id, method in index.methods_by_short_name.get(name, [])
-            if not (method.language == "rust" and (method.meta or {}).get("static") is True)
+            if runs_on_a_value(method.language or "", method.meta)
         ]
     return _TypeHierarchyIndex(symbol_by_id=index.symbol_by_id, methods_by_short_name=narrowed)
 

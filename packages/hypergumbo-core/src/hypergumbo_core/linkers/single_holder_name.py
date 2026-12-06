@@ -62,6 +62,10 @@ repository. The stub's facts say so, and each refuses:
   ``fun String.toHttpUrl()``) still is. An origin of kind ``call`` refuses
   nothing: the inherited-calls linker has tried to type it, and a call it
   could not type is the population this linker exists for.
+* A call written on a value (``call_construct == "method"``) is not bound to
+  a member no call on a value can run (``symbol_kinds.runs_on_a_value``: a
+  Rust associated function, ``fn open(p: &str) -> Db``), the rule the
+  inherited-calls pass refused it by: the name does not undo that refusal.
 * ``stdlib_member_name``: the analyzer says the language's own library
   defines this name on its types (JavaScript ``push``, ``then``,
   ``forEach``). The library is then a second holder: ``items.push(x)`` on an
@@ -135,6 +139,7 @@ from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..type_visibility import call_language, declaring_files, dotted, module_keys
 from .method_call_recovery import parse_unresolved_name, short_name
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
+from ..symbol_kinds import runs_on_a_value
 from .receiver_type_dispatch import RECEIVER_META_KEYS
 from .registry import (
     LinkerActivation,
@@ -268,6 +273,13 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
             continue
         wanted = _holder_to_look_up(edge, scope, leads_to_a_function)
         found = holders.get((call_language(caller.language or ""), *wanted), ()) if wanted else ()
+        if (edge.meta or {}).get("call_construct") == "method":
+            # A call on a value runs only what takes its receiver
+            # (``symbol_kinds.runs_on_a_value``: not a Rust associated function).
+            found = [
+                holder for holder in found
+                if runs_on_a_value(holder.language or "", holder.meta)
+            ]
         origin = stated_origin(edge.meta)
         if origin is not None and origin["kind"] == BUILTIN_VALUE:
             # A value of the language: only a callable that declares its

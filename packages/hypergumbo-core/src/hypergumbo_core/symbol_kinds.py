@@ -58,7 +58,7 @@ fold-target map (WI-butol).
 from __future__ import annotations
 
 import ast
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -918,6 +918,29 @@ def is_initializer(kind: str, name: str, language: str) -> bool:
         )
     return member_short_name(name) in _INITIALIZER_NAMES_BY_LANGUAGE.get(
         language, frozenset(),
+    )
+
+
+#: Languages whose call written on a value (``v.f()``) runs only a function
+#: that takes its receiver, and whose analyzer records one that does not as
+#: ``meta["static"]``.
+_METHOD_CALL_NEEDS_A_RECEIVER: Final[frozenset[str]] = frozenset({"rust"})
+
+
+def runs_on_a_value(language: str, meta: Mapping[str, object] | None) -> bool:
+    """Can a call written on a value (``v.f()``; a stub's ``call_construct``
+    is ``"method"``) run a member of ``language`` with ``meta``?
+
+    Not a Rust function that takes no ``self`` (``meta["static"]``): Rust's
+    method-call syntax looks only among functions that take their receiver,
+    and an associated function (diesel's ``fn execute(query: Self, conn)``) is
+    called by its path, ``Type::f(..)``. Every other language: yes, a static
+    member included (Java runs one called on an instance). The one rule every
+    stage that binds a Rust method call asks: the analyzer's in-file bind,
+    the inherited-calls pass and the single-holder name step.
+    """
+    return not (
+        language in _METHOD_CALL_NEEDS_A_RECEIVER and (meta or {}).get("static") is True
     )
 
 

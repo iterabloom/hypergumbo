@@ -303,6 +303,7 @@ from hypergumbo_core.analyze.registry import (
 )
 from hypergumbo_core.analyze.var_scope import ScopedVarTypes
 from hypergumbo_core.receiver_origin import DEPTH_CAP, call_origin
+from hypergumbo_core.symbol_kinds import runs_on_a_value
 from hypergumbo_core import resolved_by
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
@@ -5606,6 +5607,10 @@ def _extract_edges_from_file(
                                 local_symbols.get(f"{recv_type.rsplit('::', 1)[-1]}::{callee_name}")
                                 if recv_type and look_here else None
                             )
+                            # A call on a value runs only what takes ``self``
+                            # (``symbol_kinds.runs_on_a_value``).
+                            if target is not None and not runs_on_a_value("rust", target.meta):
+                                target = None
                             if target is not None:
                                 edges.append(Edge.create(
                                     src=current_function.id,
@@ -5653,7 +5658,7 @@ def _extract_edges_from_file(
                                 )
                             ):
                                 _declared = (kind_index or {}).get(f"{_owner[1]}::{callee_name}", [])
-                                if len(_declared) == 1:
+                                if len(_declared) == 1 and runs_on_a_value("rust", _declared[0].meta):
                                     edges.append(Edge.create(
                                         src=current_function.id,
                                         dst=_declared[0].id,
