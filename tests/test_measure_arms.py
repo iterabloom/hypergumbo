@@ -276,6 +276,36 @@ def test_an_ambiguous_rename_is_not_guessed() -> None:
     assert d.ids_gone == {("swift", "method"): 2} and d.ids_new == {("swift", "method"): 2}
 
 
+def test_a_dropped_overload_and_a_new_one_are_a_repoint_not_a_rename(tmp_path: Path) -> None:
+    """Review M9 (`false_rename`): one name in one file, two declarations far apart."""
+    old, found = nid("T.f", path="T.swift", span="30-32"), nid("T.f", path="T.swift", span="40-44")
+    row = _compare(tmp_path, [edge(S, old, 50)], [edge(S, found, 50)], NODES + [old], NODES + [found])
+    assert (row["ids_renamed"], row["ids_gone"], row["ids_new"]) == ("0", "1", "1")
+    assert (row["repointed"], row["gained"], row["lost"]) == ("1", "0", "0")
+    near = nid("T.f", path="T.swift", span="31-33")  # control: an overlapping span is a rename
+    b = ma.Arm.of({"nodes": [node(old)], "edges": []})
+    assert ma.find_renames(b, ma.Arm.of({"nodes": [node(near)], "edges": []})) == {old: near}
+
+
+def test_a_rename_key_must_be_held_by_one_node_in_each_arm() -> None:
+    """Not one UNMATCHED node: one node. An overload that stays keeps the key shared."""
+    old, stays = nid("T.f", span="30-32"), nid("T.f", span="50-52")
+    near = nid("T.f", span="31-33")
+    base = ma.Arm.of({"nodes": [node(old), node(stays)], "edges": []})
+    new = ma.Arm.of({"nodes": [node(near), node(stays)], "edges": []})
+    assert ma.find_renames(base, new) == {}
+    # the second rule likewise: one node at that place in each arm
+    a = nid("X.f", path="S.scala", span="7-7", lang="scala")
+    a2 = nid("X.f", kind="function", path="S.scala", span="7-7", lang="scala")
+    b1 = nid("Y.f", path="S.scala", span="7-7", lang="scala")
+    b2 = nid("new Y.f", path="S.scala", span="7-7", lang="scala")
+    two = ma.Arm.of({"nodes": [node(b1), node(b2)], "edges": []})
+    assert ma.find_renames(ma.Arm.of({"nodes": [node(a)], "edges": []}), two) == {}
+    one = ma.Arm.of({"nodes": [node(b1), node(a2)], "edges": []})
+    assert ma.find_renames(ma.Arm.of({"nodes": [node(a)], "edges": []}), one) == {a: b1}
+    assert not ma._spans_overlap({"span": {}}, {"span": {"start_line": 1, "end_line": 2}})
+
+
 def test_external_unresolved_and_superseded_edges_are_left_out(tmp_path: Path) -> None:
     left_out = [edge(S, EXT, 40, resolved=False),           # an unresolved stub
                 edge(S, EXT, 41),                             # resolved yet at a stand-in

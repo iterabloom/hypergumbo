@@ -96,11 +96,15 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     was not matched as a rename (two overloads that both changed span: the
     ``ambiguous_caller`` case; a warning counts the lost sites of callers gone
     from the after arm and the gained sites of callers new in it).
-    A node id gone from the base whose (path, name, kind) is held by exactly
-    one new id of the after arm is a RENAME, and so is one whose (path, line
-    span, kind, short name) is (a declaration whose qualified name changed:
-    Scala's anonymous members are named under their instance); the base's
-    edges are matched through it. A kind that changed is not a rename.
+    A node id gone from the base is a RENAME of a new id when exactly one
+    node holds its (path, name, kind) in EACH arm and the two spans overlap
+    (both arms analyse one tree at one commit, so a declaration sits at one
+    place in its file in both; disjoint spans are two declarations, a dropped
+    overload and a newly found one, read as a re-point), or else when exactly
+    one node holds its (path, line span, kind, short name) in each arm (a
+    declaration whose qualified name changed: Scala's anonymous members are
+    named under their instance); the base's edges are matched through it.
+    A kind that changed is not a rename.
     Every run checks, per tree, and writes no row when any check fails:
     two BOOKKEEPING checks, which hold for any definition of a site and catch
     only a broken split of the two site sets (the accounting identity, after
@@ -639,24 +643,38 @@ def _same_place(n: dict[str, Any]) -> tuple[Any, ...]:
             short_name(str(n.get("name"))))
 
 
+def _spans_overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    sa, sb = a.get("span") or {}, b.get("span") or {}
+    try:
+        return bool(sa["start_line"] <= sb["end_line"] and sb["start_line"] <= sa["end_line"])
+    except (KeyError, TypeError):
+        return False
+
+
 def find_renames(base: Arm, new: Arm) -> dict[str, str]:
-    """Base id -> after id for a node gone whose (path, name, kind), or else whose
-    (path, span, kind, short name), exactly one new id holds."""
+    """Base id -> after id for a node gone from the base whose key EXACTLY ONE
+    node holds in EACH arm (that node then is a new id): first (path, name,
+    kind) with the two spans overlapping, then (path, span, kind, short name).
+
+    The arms analyse one tree at one commit, so one declaration sits at one
+    place in its file in both: a name match whose spans do not overlap is
+    two declarations (a dropped overload and a newly found one), and it is
+    left to read as a re-point, not hidden as a rename."""
     gone = [i for i in base.nodes if i not in new.nodes]
     fresh = [i for i in new.nodes if i not in base.nodes]
     rename: dict[str, str] = {}
-    for key in (_same_name, _same_place):
-        by_old: dict[Any, list[str]] = defaultdict(list)
-        by_new: dict[Any, list[str]] = defaultdict(list)
-        for i in gone:
-            if i not in rename:
-                by_old[key(base.nodes[i])].append(i)
+    for key, overlap in ((_same_name, True), (_same_place, False)):
+        in_base = Counter(key(n) for n in base.nodes.values())
+        in_new = Counter(key(n) for n in new.nodes.values())
         taken = set(rename.values())
-        for i in fresh:
-            if i not in taken:
-                by_new[key(new.nodes[i])].append(i)
-        rename.update({g[0]: by_new[k][0] for k, g in by_old.items()
-                       if len(g) == 1 and len(by_new.get(k, [])) == 1})
+        fresh_by = {key(new.nodes[i]): i for i in fresh if i not in taken}
+        for i in gone:
+            k = key(base.nodes[i])
+            if i in rename or in_base[k] != 1 or in_new[k] != 1 or k not in fresh_by:
+                continue
+            if overlap and not _spans_overlap(base.nodes[i], new.nodes[fresh_by[k]]):
+                continue
+            rename[i] = fresh_by[k]
     return rename
 
 
