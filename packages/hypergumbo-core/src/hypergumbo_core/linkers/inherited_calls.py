@@ -1565,7 +1565,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         stated = arguments
 
         def reading(c: Symbol) -> frozenset[Any] | None:
-            if not table.binds_by_label:
+            # Every table that screens members binds by label (test_argument_fit
+            # pins the set): a defensive branch.
+            if not table.binds_by_label:  # pragma: no cover
                 return None
             return bound_types(
                 stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
