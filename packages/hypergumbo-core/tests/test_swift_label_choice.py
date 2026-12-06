@@ -714,6 +714,28 @@ class TestADisfavouredOverload:
         world = {"ctx": _type("Ctx", BOOT), "run": CALLER, "p": plain, "m": marked}
         assert _calls(_link([stub], world)) == [plain.id]
 
+    def test_to_one_shown_or_the_same_at_each_argument(self) -> None:
+        """NIO's ``context.triggerUserOutboundEvent(event, promise: p)``
+        beside ``(_: Any, promise: EventLoopPromise<Void>?)`` and a
+        disfavoured ``(_: Any & Sendable, promise: EventLoopPromise<Void>?)``:
+        the first argument is shown to fit ``Any``, the second meets the same
+        type in both, so the plain one takes whatever the other takes.
+        Control: a second parameter of another type leaves the tie."""
+        plain = _method("Ctx.trigger", BOOT, 2, [None, "promise"],
+                        [_p("event", "Any"), _p("promise", "EventLoopPromise<Void>?")])
+        marked = _method("Ctx.trigger", BOOT, 4, [None, "promise"],
+                         [_p("event", "Any & Sendable"), _p("promise", "EventLoopPromise<Void>?")],
+                         attributes=["_disfavoredOverload"])
+        other = _method("Ctx.trigger", BOOT, 6, [None, "promise"],
+                        [_p("event", "Any & Sendable"), _p("promise", "Promise?")],
+                        attributes=["_disfavoredOverload"])
+        stub = _stub("context.trigger", [{}, {"label": "promise"}], hint="Ctx")
+        world = {"ctx": _type("Ctx", BOOT), "run": CALLER, "p": plain, "m": marked}
+        assert _calls(_link([stub], world)) == [plain.id]
+        result = _link([stub], {**world, "m": other})
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [plain.id, other.id])]
+
     def test_the_fact_read(self) -> None:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
         assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))
