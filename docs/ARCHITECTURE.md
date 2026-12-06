@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **436** Python modules: 153 in the language packages, of which 121 register an analyzer; 65 linkers (Protocol 11, Bridge 11, Framework 32, Infrastructure 11); 166 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 37 tracker
-- **74868** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17623, of which 10047 are functions, methods or classes
-- **302917** edges, test code included, by type:
-  - calls: 169046
-  - contains: 69676
-  - imports: 27354
-  - references: 16861
-  - instantiates: 14766
+- **75164** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 17679, of which 10083 are functions, methods or classes
+- **304043** edges, test code included, by type:
+  - calls: 169600
+  - contains: 69963
+  - imports: 27434
+  - references: 17031
+  - instantiates: 14799
   - module_attr_ref: 3048
-  - other: 2166
+  - other: 2168
 
 ## Package Architecture
 
@@ -283,11 +283,11 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2310.8 | hypergumbo_core/ir.py |
-| `node_text` | function | 1777.8 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1798.1 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1324.2 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1108.8 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1116.5 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `iter_tree` | function | 911.6 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 918.7 | hypergumbo_core/analyze/base.py |
 | `Edge` | class | 908.4 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 859.2 | hypergumbo_core/ir.py |
 | `make_symbol_id` | function | 715.6 | hypergumbo_core/analyze/base.py |
@@ -1078,8 +1078,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 579bffa74e05
-  commit_count: 10847
+  commit: 4980f7554c79
+  commit_count: 10881
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
