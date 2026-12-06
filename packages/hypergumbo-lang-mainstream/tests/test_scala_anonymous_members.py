@@ -10,8 +10,14 @@ http4s ``QueryParamDecoder[T].decode`` reached the instance
 ``emapValidatedNel`` returns, cats ``Semigroup[A].combine`` the one
 ``reverse`` returns. The member is named by the chain from the nearest named
 type down to the instance, the instance labelled ``new`` and the types it
-instantiates (the Java analyzer's label for an anonymous class), so no type
-is named as its owner and a call typed ``T`` finds ``T``'s own declaration.
+instantiates (the Java analyzer's label for an anonymous class), so a call
+typed ``T`` finds ``T``'s own declaration.
+
+The instance is a ``class`` node of that name (``meta["anonymous"]``, the
+types it instantiates as ``base_classes``, no qualified name), so the
+linkers contain the member in it, draw ``implements`` to ``T`` and
+``dispatches_to T.m -> m``, and ``dead-code-maybe`` reaches the override
+from a reached ``T.m``: the tests after the linkers run the whole map.
 """
 from __future__ import annotations
 
@@ -65,6 +71,20 @@ object Impls {
     }
     def twice(v: Int): Int = mk().grow()
   }
+  val empty = new Named {}
+  val onlyVals = new Named { val x: Int = 1 }
+  val viaVal = new Named { val y: Int = { def inner: Int = 1; inner } }
+  val withInner = new Named { class Inner { def own: Int = 1 } }
+  def two(): Int = {
+    val a = new Sg[Int] { def combine(x: Int, y: Int): Int = 1 }
+    val b = new Sg[Int] { def combine(x: Int, y: Int): Int = 2 }
+    a.combine(1, 1) + b.combine(2, 2)
+  }
+  def twoOnALine(): Int = { val c = new Sg[Int] { def combine(x: Int, y: Int): Int = 3 }; val d = new Sg[Int] { def combine(x: Int, y: Int): Int = 4 }; c.combine(1, 1) + d.combine(2, 2) }
+}
+class Holder {
+  def run(): Unit = { }
+  val r = new Runnable { def run(): Unit = println("x") }
 }
 class Plain(n: Int) {
   def size: Int = n
@@ -76,8 +96,22 @@ class Use {
     Sg[Int].combine(1, 2)
   }
 }
+object Main {
+  def main(args: Array[String]): Unit = {
+    new Use().go()
+    new Holder().run()
+  }
+}
 """
 _PATH = "anon/Anon.scala"
+#: An instance of ``Dec`` in another file: its parent is bound across files.
+_OTHER = """package anon
+
+object Other {
+  val o = new Dec[Int] { def decode(v: Int): Int = 0 }
+}
+"""
+_OTHER_PATH = "anon/Other.scala"
 #: The two abstract declarations, each a whole line of its own.
 _DEC_DECODE = "def decode(v: Int): T"
 _SG_COMBINE = "def combine(x: A, y: A): A"
@@ -96,6 +130,7 @@ def _root(tmp_path_factory: pytest.TempPathFactory, name: str):
     root = tmp_path_factory.mktemp(name)
     (root / "anon").mkdir()
     (root / _PATH).write_text(_ANON)
+    (root / _OTHER_PATH).write_text(_OTHER)
     return root
 
 
@@ -145,12 +180,18 @@ class TestAnonymousMemberName:
         sym = _declared_at(result, needle)
         assert sym.name == name
 
-    def test_qualified_name_keeps_names_only(self, result) -> None:
-        """The qualified name holds the scopes' names, not the label
-        (``test_scala_local_scope_ids``: no label in a qualified name); the
-        ``def`` the instance is written in still tells it from the type's own."""
-        sym = _declared_at(result, "override def decode(v: Int): U")
-        assert sym.qualified_name == "anon.Dec.emap.decode"
+    @pytest.mark.parametrize("needle", [
+        "override def decode(v: Int): U",
+        "def decode(v: Int): Int = v }",
+        # a ``def`` local to a member is named under the instance too
+        "def half(n: Int): Plain",
+    ])
+    def test_has_no_qualified_name(self, result, needle: str) -> None:
+        """No reference can name a member of an anonymous class (ADR-0032).
+        A names-only chain leaves the instance out and so names another
+        declaration: ``anon.Dec.decode`` for an instance bound by a ``val`` in
+        ``object Dec``, the trait's own member's name."""
+        assert _declared_at(result, needle).qualified_name is None
         assert _declared_at(result, _DEC_DECODE).qualified_name == "anon.Dec.decode"
 
     @pytest.mark.parametrize("needle,name", [
@@ -184,6 +225,9 @@ class TestCallTypedTheTypeFindsItsOwnDeclaration:
         # class returns: typed through the instance's own registry entries
         ("half(v).grow()", "def grow(): Int = n + 1"),
         ("mk().grow()", "def grow(): Int = n + 1"),
+        # the instance a ``val`` of a class holds is not that class: ``run``
+        # typed ``Holder`` is ``Holder``'s own, not the ``Runnable``'s
+        ("new Holder().run()", "def run(): Unit = { }"),
     ])
     def test_binds_the_declaration(self, linked: list, needle: str, target: str) -> None:
         line = _line(needle)
@@ -192,3 +236,225 @@ class TestCallTypedTheTypeFindsItsOwnDeclaration:
                 and e.dst.split(":")[3].rsplit(".", 1)[-1] == callee]
         assert len(hits) == 1, f"expected one bound {callee} at {needle!r}, got {[e.dst for e in hits]}"
         assert int(hits[0].dst.split(":")[2].split("-")[0]) == _line(target)
+
+
+# ------------------------------------------------------- the anonymous type
+
+_TWO = ("val a = new Sg[Int]", "val b = new Sg[Int]")
+_ON_A_LINE = "def twoOnALine(): Int"
+
+
+def _anonymous_types(symbols) -> list:
+    return [s for s in symbols if s.kind == "class" and (s.meta or {}).get("anonymous")]
+
+
+def _instance_column(needle: str, occurrence: int = 0) -> int:
+    """The column of the ``occurrence``-th ``new`` on the line of ``needle``."""
+    text = _ANON.splitlines()[_line(needle) - 1]
+    column = -1
+    for _ in range(occurrence + 1):
+        column = text.index("new ", column + 1)
+    return column
+
+
+class TestAnonymousTypeNode:
+    """``new T { def m = .. }`` declares a class: one ``class`` node per
+    instance whose body declares a ``def``, named as its members' owner."""
+
+    @pytest.mark.parametrize("needle,name,bases", [
+        ("def emap[U]", "Dec.emap.new Dec", ["Dec"]),
+        ("def const[T]", "Dec.const.new Dec", ["Dec"]),
+        ("val shown", "Impls.new Dec with Named", ["Dec", "Named"]),
+        ("def decode(v: Int): Int = new Sg", "Impls.nested.new Dec.decode.new Sg", ["Sg"]),
+        # a written path is kept in the base, as a named class's is
+        ("val qualified", "Impls.new Dec", ["anon.Dec"]),
+        ("val bare", "Impls.new", None),
+        ("val r = new Runnable", "Holder.new Runnable", ["Runnable"]),
+    ])
+    def test_the_node(self, result, needle: str, name: str, bases) -> None:
+        line = _line(needle)
+        hits = [s for s in _anonymous_types(result.symbols) if s.span.start_line == line]
+        assert len(hits) == 1, f"expected one anonymous type at {needle!r}, got {hits}"
+        node = hits[0]
+        assert node.name == name
+        assert node.qualified_name is None
+        assert node.is_exported is False
+        assert (node.meta or {}).get("base_classes") == bases
+        assert node.span.start_col == _instance_column(needle)
+
+    def test_spans_the_instance(self, result) -> None:
+        node = next(s for s in _anonymous_types(result.symbols) if s.name == "Dec.emap.new Dec")
+        assert node.span.end_line == _line("override def decode(v: Int): U") + 1
+
+    @pytest.mark.parametrize("needle", [
+        "val plain = new Plain(1)",   # no body
+        "val empty = new Named {}",   # a body without a ``def``
+        "val onlyVals",               # a body of ``val``s only
+        "val withInner",              # its only ``def`` is a named class's
+    ])
+    def test_no_node_without_a_def(self, result, needle: str) -> None:
+        line = _line(needle)
+        assert [s for s in _anonymous_types(result.symbols) if s.span.start_line == line] == []
+
+    def test_a_named_class_in_the_instance_owns_its_members(self, result) -> None:
+        sym = _declared_at(result, "def own: Int = 1")
+        assert (sym.name, sym.qualified_name) == ("Inner.own", "anon.Impls.Inner.own")
+
+    def test_a_def_local_to_a_val_makes_the_instance_its_owner(self, result) -> None:
+        """``inner`` is named under the instance (a local ``def`` is named as
+        a member of its nearest type), so the instance is a node: every
+        member's owner is a node."""
+        line = _line("val viaVal")
+        assert [s.name for s in _anonymous_types(result.symbols)
+                if s.span.start_line == line] == ["Impls.new Named"]
+
+    def test_every_member_owner_is_one_enclosing_node(self, result) -> None:
+        from hypergumbo_core.member_names import split_member_name
+
+        types = _anonymous_types(result.symbols)
+        members = [s for s in result.symbols
+                   if s.kind == "method" and s.qualified_name is None]
+        assert members
+        for member in members:
+            owner, _ = split_member_name(member.name)
+            enclosing = [t for t in types if t.name == owner and _encloses(t, member)]
+            assert len(enclosing) == 1, (member.name, member.span)
+        # and every node owns a member
+        for node in types:
+            assert any(split_member_name(m.name)[0] == node.name and _encloses(node, m)
+                       for m in members), node.name
+
+    def test_two_instances_in_one_def(self, result) -> None:
+        nodes = [next(s for s in _anonymous_types(result.symbols)
+                      if s.span.start_line == _line(needle)) for needle in _TWO]
+        assert [n.name for n in nodes] == ["Impls.two.new Sg", "Impls.two.new Sg"]
+        assert nodes[0].id != nodes[1].id
+
+    def test_two_instances_on_one_line(self, result) -> None:
+        """Same name, same line: the second id takes its column (ADR-0036)."""
+        line = _line(_ON_A_LINE)
+        nodes = sorted((s for s in _anonymous_types(result.symbols) if s.span.start_line == line),
+                       key=lambda s: s.span.start_col)
+        assert [n.name for n in nodes] == ["Impls.twoOnALine.new Sg"] * 2
+        assert [n.span.start_col for n in nodes] == [
+            _instance_column(_ON_A_LINE, 0), _instance_column(_ON_A_LINE, 1)]
+        assert nodes[0].id != nodes[1].id
+
+
+def _encloses(outer, inner) -> bool:
+    return outer.path == inner.path and ((outer.span.start_line, outer.span.start_col) <= (inner.span.start_line, inner.span.start_col)
+            and (inner.span.end_line, inner.span.end_col) <= (outer.span.end_line, outer.span.end_col))
+
+
+# --------------------------------------------- after the linkers, in the map
+
+@pytest.fixture(scope="module")
+def mapped(tmp_path_factory: pytest.TempPathFactory):
+    import json
+
+    from hypergumbo_core.cli import run_behavior_map
+
+    root = _root(tmp_path_factory, "anon_map")
+    out = root.parent / f"{root.name}.json"
+    run_behavior_map(repo_root=root, out_path=out, include_sketch_precomputed=False)
+    return root, out, json.loads(out.read_text())
+
+
+def _map_node(data, needle: str, kind: str, occurrence: int = 0) -> dict:
+    line = _line(needle)
+    hits = sorted((n for n in data["nodes"] if n["kind"] == kind and n["span"]["start_line"] == line
+                   and n["path"].endswith(_PATH)), key=lambda n: n["span"]["start_col"])
+    assert hits, f"no {kind} at {needle!r}"
+    return hits[occurrence]
+
+
+def _edges(data, edge_type: str) -> list[tuple[str, str]]:
+    return [(e["src"], e["dst"]) for e in data["edges"] if e["type"] == edge_type]
+
+
+class TestAnonymousTypeInTheMap:
+    @pytest.mark.parametrize("member,container", [
+        ("override def decode(v: Int): U", "def emap[U]"),
+        ("def combine(x: Int, y: Int): Int = x", "def decode(v: Int): Int = new Sg"),
+        ("def decode(v: Int): Int = v }", "val shown"),
+        ("def run(): Unit = println", "val r = new Runnable"),
+    ])
+    def test_member_is_contained_by_the_anonymous_type(
+        self, mapped, member: str, container: str,
+    ) -> None:
+        _, _, data = mapped
+        member_id = _map_node(data, member, "method")["id"]
+        assert [src for src, dst in _edges(data, "contains") if dst == member_id] == [
+            _map_node(data, container, "class")["id"]]
+
+    def test_two_instances_on_one_line_have_two_stable_ids(self, mapped) -> None:
+        """One scope and one label: the stable ids are split by occurrence."""
+        _, _, data = mapped
+        types = [_map_node(data, _ON_A_LINE, "class", i) for i in (0, 1)]
+        assert types[0]["stable_id"] != types[1]["stable_id"]
+
+    def test_two_instances_each_contain_their_own_member(self, mapped) -> None:
+        _, _, data = mapped
+        types = [_map_node(data, needle, "class") for needle in _TWO]
+        members = [_map_node(data, needle, "method") for needle in _TWO]
+        assert types[0]["stable_id"] != types[1]["stable_id"]
+        contains = _edges(data, "contains")
+        for node, member in zip(types, members, strict=True):
+            assert [src for src, dst in contains if dst == member["id"]] == [node["id"]]
+
+    def test_the_anonymous_type_is_contained(self, mapped) -> None:
+        _, _, data = mapped
+        node_id = _map_node(data, "val shown", "class")["id"]
+        assert [src for src, dst in _edges(data, "contains") if dst == node_id] == [
+            _map_node(data, "object Impls", "object")["id"]]
+
+    @pytest.mark.parametrize("needle", ["def const[T]", "def emap[U]"])
+    def test_implements_the_trait_not_its_companion(self, mapped, needle: str) -> None:
+        _, _, data = mapped
+        node_id = _map_node(data, needle, "class")["id"]
+        targets = [dst for e in ("extends", "implements") for src, dst in _edges(data, e)
+                   if src == node_id]
+        assert targets == [_map_node(data, "trait Dec[T]", "trait")["id"]]
+
+    @pytest.mark.parametrize("declaration,override", [
+        (_DEC_DECODE, "override def decode(v: Int): U"),
+        (_DEC_DECODE, "def decode(v: Int): T = t"),
+        (_DEC_DECODE, "def decode(v: Int): Int = v }"),
+        (_SG_COMBINE, "def combine(x: A, y: A): A = Sg.this"),
+        (_SG_COMBINE, "def combine(x: Int, y: Int): Int = sum()"),
+    ])
+    def test_dispatches_to_the_override(self, mapped, declaration: str, override: str) -> None:
+        _, _, data = mapped
+        pair = (_map_node(data, declaration, "method")["id"], _map_node(data, override, "method")["id"])
+        assert pair in _edges(data, "dispatches_to")
+
+    def test_a_parent_in_another_file(self, mapped) -> None:
+        _, _, data = mapped
+        by_name = {n["name"]: n["id"] for n in data["nodes"] if n["path"].endswith(_OTHER_PATH)}
+        node, member = by_name["Other.new Dec"], by_name["Other.new Dec.decode"]
+        trait = _map_node(data, "trait Dec[T]", "trait")["id"]
+        assert (node, trait) in _edges(data, "implements")
+        assert (_map_node(data, _DEC_DECODE, "method")["id"], member) in _edges(data, "dispatches_to")
+
+    @pytest.mark.parametrize("seeds", ["entrypoints", "exports"])
+    def test_an_override_of_a_reached_declaration_is_not_dead(
+        self, mapped, seeds: str, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        import argparse
+        import json
+
+        from hypergumbo_core.cli import cmd_dead_code_maybe
+
+        root, out, _ = mapped
+        capsys.readouterr()
+        args = argparse.Namespace(
+            path=str(root), input=str(out), format="json",
+            seeds=seeds, min_confidence=0.0,
+        )
+        assert cmd_dead_code_maybe(args) == 0
+        dead = {c["name"] for c in json.loads(capsys.readouterr().out)["dead_candidates"]}
+        overrides = {"Dec.emap.new Dec.decode", "Dec.const.new Dec.decode",
+                     "Impls.new Dec with Named.decode", "Sg.reverse.new Sg.combine",
+                     "AddG.additive.new Sg.combine", "Impls.two.new Sg.combine",
+                     "Impls.twoOnALine.new Sg.combine", "Other.new Dec.decode"}
+        assert not (overrides & dead), sorted(overrides & dead)

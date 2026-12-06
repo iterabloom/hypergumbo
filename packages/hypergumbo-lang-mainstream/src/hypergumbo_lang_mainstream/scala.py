@@ -8,10 +8,15 @@ This analyzer uses tree-sitter to parse Scala files and extract:
 - Trait definitions (trait)
 - Method definitions (inside classes/objects/traits)
 - Secondary constructors (def this(...), kind=constructor)
-- A method of an anonymous class (``new T { def m = .. }``) is named under
-  the instance, not under the named type around it
-  (``Dec.emap.new Dec.decode``, ``_scala_member_owner``), so a call typed
-  ``T`` does not find it as ``T``'s own ``m``
+- Anonymous classes (``new T { def m = .. }``): one ``class`` node per
+  instance some emitted ``def`` is a member of, named by the chain from the
+  nearest named type down to it (``Dec.emap.new Dec``,
+  ``_scala_member_owner``), with ``meta["anonymous"]``, the types it
+  instantiates as ``base_classes``, no qualified name, not exported. Its
+  methods are named under it (``Dec.emap.new Dec.decode``), so a call typed
+  ``T`` finds ``T``'s own ``m`` and the linkers reach the override by
+  dispatch, as for a named subclass. The analyzer draws no edge for it:
+  containment, ``implements`` and ``dispatches_to`` come from the linkers
 - Scala 3 enums (kind=enum) with one ``field`` symbol per case, and
   ``given`` instances (kind=instance; the given's type, type parameters and
   ``using`` clauses hashed as a ``def``'s signature), so their bodies' val/var members have
@@ -170,7 +175,9 @@ the bare name) and a ``val`` / ``var`` by ``val p``, so the locals of two
 overloads, two secondary constructors or two vals do not tie (history:
 WI-finam).
 
-Declared names (ADR-0064). Every symbol but the file's records its
+Declared names (ADR-0064). Every symbol but the file's, an anonymous class's
+and the ``def``s named under one (which no reference can name, ADR-0032:
+their ``qualified_name`` is ``None``) records its
 full declared name in ``qualified_name``: the header package, then the names
 of the scopes around it (a braced package, a type, a ``def``, a package
 object), then its own (``a.b.Obj.Deferred.go``, ``a.util.f`` for a member of
@@ -1608,76 +1615,106 @@ _SCALA_COMPANION_OWNERS: Final = frozenset({"class_definition", "trait_definitio
 _SCALA_ANONYMOUS_WORD: Final = "new"
 
 
-def _scala_instantiated_names(node: "tree_sitter.Node", source: bytes) -> "list[str]":
-    """The names of the types ``new`` instantiates at ``node``, each by its
-    last segment and without type arguments (``cats.Foo[Int] with Bar`` is
-    ``Foo``, ``Bar``); nothing for a node that names no type (the arguments,
-    the body)."""
-    if node.type == "compound_type":
-        return [n for c in node.named_children for n in _scala_instantiated_names(c, source)]
-    if node.type == "generic_type":
-        base = node.child_by_field_name("type")
-        return _scala_instantiated_names(base, source) if base is not None else []
-    if node.type == "stable_type_identifier":
-        return [node_text(node.named_children[-1], source)]
-    if node.type == "type_identifier":
-        return [node_text(node, source)]
-    return []
+def _scala_is_anonymous_class(node: "tree_sitter.Node") -> bool:
+    """Whether ``node`` is an anonymous class: a ``new`` with a body
+    (``new T { .. }``, ``new { .. }``). A ``new T(..)`` without one is not."""
+    return node.type == "instance_expression" and find_child_by_type(node, "template_body") is not None
+
+
+def _scala_instance_parents(node: "tree_sitter.Node", source: bytes) -> "list[str]":
+    """The types an anonymous class instantiates, by :func:`_parent_type_names`,
+    the rule a named class's ``extends`` is read by: as written, path kept,
+    type and constructor arguments dropped (``new cats.Foo[Int](x) with Bar``
+    is ``["cats.Foo", "Bar"]``). Its ``base_classes``, and its label's types
+    (:func:`_scala_anonymous_label`)."""
+    return [n for c in node.named_children for n in _parent_type_names(c, source)]
 
 
 def _scala_anonymous_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """An anonymous class's label: ``new`` and the types it instantiates
-    (:func:`_scala_instantiated_names`, joined by `` with ``): ``new
-    QueryParamDecoder`` for ``new QueryParamDecoder[U] { .. }``, ``new`` alone
-    for ``new { .. }``. ``None`` for any other node, a ``new T(..)`` without
-    a body included.
+    (:func:`_scala_instance_parents`), each by its last segment, joined by
+    `` with ``: ``new QueryParamDecoder`` for ``new QueryParamDecoder[U] {
+    .. }``, ``new`` alone for ``new { .. }``. ``None`` for any other node, a
+    ``new T(..)`` without a body included.
 
-    Short names and no type arguments, so the label holds no ``.``, which
-    would make a name split at it (``member_names``) find an owner type that
-    is not the instance's."""
-    if node.type != "instance_expression" or find_child_by_type(node, "template_body") is None:
+    Short names, so the label holds no ``.``, which would make a name split
+    at it (``member_names``) find an owner type that is not the instance."""
+    if not _scala_is_anonymous_class(node):
         return None
-    names = [n for c in node.named_children for n in _scala_instantiated_names(c, source)]
+    names = [name.rsplit(".", 1)[-1] for name in _scala_instance_parents(node, source)]
     return " ".join([_SCALA_ANONYMOUS_WORD, " with ".join(names)]) if names else _SCALA_ANONYMOUS_WORD
 
 
+def _scala_named_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name of a class, object or trait, ``None`` for any other node."""
+    if node.type not in ("class_definition", "object_definition", "trait_definition"):
+        return None
+    name_node = find_child_by_type(node, "identifier")
+    return node_text(name_node, source) if name_node is not None else None
+
+
+def _scala_anonymous_class(node: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node | None":
+    """The anonymous class ``node`` is declared in: the nearest one above it
+    when no named class, object or trait is nearer (the scope
+    :func:`_scala_member_owner` names a ``def`` under), else ``None``."""
+    current = node.parent
+    while current is not None and _scala_named_type_name(current, source) is None:
+        if _scala_is_anonymous_class(current):
+            return current
+        current = current.parent
+    return None
+
+
+def _scala_emitted_def_name(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The name of a ``def`` the analyzer emits a symbol for, ``None`` for any
+    other node: a ``def`` with a body, or an abstract one that is not a member
+    a structural type lists (:func:`_in_structural_type`). The grammar's
+    ``name`` field: an operator ``def &&`` is named by an
+    ``operator_identifier``, and the first ``identifier`` child can be a
+    parameter's or the body's (``A.this``, ``A.o``; WI-zumob)."""
+    if node.type not in ("function_definition", "function_declaration"):
+        return None
+    name_node = node.child_by_field_name("name")
+    if name_node is None or (node.type == "function_declaration" and _in_structural_type(node)):
+        return None
+    return name_node
+
+
 def _scala_member_owner(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
-    """The owner a ``def``'s ``Symbol.name`` is dotted under.
+    """The owner a ``def``'s ``Symbol.name`` is dotted under, and the name of
+    an anonymous class's own node (this function applied to its body), so
+    the two cannot drift apart.
 
     The nearest named class, object or trait (:func:`_get_enclosing_type`),
-    unless an anonymous class (``new T { .. }``) is nearer: then the chain
-    from that named type down to it, each ``def`` between by its name and
-    each anonymous class by :func:`_scala_anonymous_label`. ``override def
-    decode`` in ``new QueryParamDecoder[U] { .. }`` returned by ``def
-    emapValidatedNel`` of ``trait QueryParamDecoder`` is
-    ``QueryParamDecoder.emapValidatedNel.new QueryParamDecoder.decode``.
+    unless an anonymous class (``new T { .. }``, :func:`_scala_anonymous_class`)
+    is nearer: then the chain from that named type down to it, each ``def``
+    between by its name and each anonymous class by
+    :func:`_scala_anonymous_label`. ``override def decode`` in
+    ``new QueryParamDecoder[U] { .. }`` returned by ``def emapValidatedNel``
+    of ``trait QueryParamDecoder`` is
+    ``QueryParamDecoder.emapValidatedNel.new QueryParamDecoder.decode``, a
+    member of the ``class`` node
+    ``QueryParamDecoder.emapValidatedNel.new QueryParamDecoder``.
 
     A member of an anonymous instance of ``T`` is no member of the type the
     instance is written in. Named ``Enclosing.decode``, it shared its name
-    with ``Enclosing``'s own ``decode`` whenever the instance is written in
-    ``T`` or its companion (a factory returning ``new T { .. }``), and a call
-    typed ``T`` bound the override (http4s ``QueryParamDecoder[T].decode``,
-    cats ``Semigroup[A].combine`` reaching ``reverse``'s instance). No type
-    is named ``..new T``, so nothing finds the member by a type's name: it
-    is reached through the type it implements, which is the call graph's
-    matter, as :func:`_scala_def_is_exported` says.
-
-    ``Symbol.name`` only. The qualified name keeps the NAMES of the scopes
-    (:func:`_scala_scope` with ``names_only``: ``anon.Dec.emap.decode``),
-    where a label such as ``new Dec``, like ``val cacheA``, is not one a
-    reader or a name lookup can use; it differs from the type's own
-    ``anon.Dec.decode`` by the ``def`` it is written in, except for an
-    instance bound by a ``val`` of the type itself.
+    with ``Enclosing``'s own ``decode`` (a factory in ``T`` or its companion
+    returning ``new T { .. }``, an instance a ``val`` of any class holds), and
+    a call typed ``T`` bound the override (http4s
+    ``QueryParamDecoder[T].decode``, cats ``Semigroup[A].combine`` reaching
+    ``reverse``'s instance). Named under its own class, whose
+    ``base_classes`` are the types it instantiates, it is found from ``T``
+    the way a named subclass's override is: by dispatch, never as ``T``'s
+    own member.
     """
     chain: list[str] = []
     anonymous = False
     current = node.parent
     while current is not None:
-        if current.type in ("class_definition", "object_definition", "trait_definition"):
-            name_node = find_child_by_type(current, "identifier")
-            if name_node is not None:
-                chain.append(node_text(name_node, source))
-                break
+        named = _scala_named_type_name(current, source)
+        if named is not None:
+            chain.append(named)
+            break
         label = _scala_anonymous_label(current, source)
         if label is not None:
             anonymous = True
@@ -2219,10 +2256,13 @@ def _extract_parsed_symbols(
         return ".".join(p for p in (file_package, chain) if p)
 
     def _inheritance_meta(node: "tree_sitter.Node") -> dict[str, object]:
-        """``base_classes`` of a class / object / trait / enum, and the import
-        each BARE base came through (``base_class_imports``, WI-pivap); empty
-        when it names no parent. A dotted base carries its own qualifier."""
-        bases = _extract_extends_clause(node, source)
+        """``base_classes`` of a class / object / trait / enum (its
+        ``extends``) or of an anonymous class (the types it instantiates), and
+        the import each BARE base came through (``base_class_imports``,
+        WI-pivap); empty when it names no parent. A dotted base carries its
+        own qualifier."""
+        bases = (_scala_instance_parents(node, source) if _scala_is_anonymous_class(node)
+                 else _extract_extends_clause(node, source))
         meta: dict[str, object] = {"base_classes": bases} if bases else {}
         imports = {b: import_hints[b] for b in bases if "." not in b and b in import_hints}
         if imports:
@@ -2256,12 +2296,23 @@ def _extract_parsed_symbols(
     # different files hash distinctly.
     file_stable_id = make_file_stable_id("scala", normalize_path(file_path))
 
+    # The anonymous classes that get a node: each one some emitted ``def`` is
+    # named under, so every member's owner is a node and no node is empty.
+    anonymous_classes = {
+        (owner.start_byte, owner.end_byte)
+        for candidate in iter_tree(tree.root_node)
+        if _scala_emitted_def_name(candidate) is not None
+        and (owner := _scala_anonymous_class(candidate, source)) is not None
+    }
+
+    def _member_declared(node: "tree_sitter.Node", name: str) -> Optional[str]:
+        """A ``def``'s ``qualified_name``: ``None`` for a member of an
+        anonymous class, which no reference can name (ADR-0032)."""
+        return None if _scala_anonymous_class(node, source) is not None else _declared(node, name)
+
     for node in iter_tree(tree.root_node):
         if node.type == "function_definition":
-            # The grammar's ``name`` field: an operator ``def &&`` is named by
-            # an ``operator_identifier``, and the first ``identifier`` child
-            # can be a parameter's or the body's (``A.this``, ``A.o``; WI-zumob).
-            name_node = node.child_by_field_name("name")
+            name_node = _scala_emitted_def_name(node)
             if name_node:
                 func_name = node_text(name_node, source)
                 enclosing_type = _scala_member_owner(node, source)
@@ -2315,7 +2366,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind=kind,
                     language="scala",
-                    qualified_name=_declared(node, func_name),
+                    qualified_name=_member_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -2341,8 +2392,8 @@ def _extract_parsed_symbols(
                     _register_element(full_name, node.child_by_field_name("return_type"))
 
         elif node.type == "function_declaration":
-            name_node = node.child_by_field_name("name")
-            if name_node and not _in_structural_type(node):
+            name_node = _scala_emitted_def_name(node)
+            if name_node:
                 func_name = node_text(name_node, source)
                 enclosing_type = _scala_member_owner(node, source)
                 if enclosing_type:
@@ -2371,7 +2422,7 @@ def _extract_parsed_symbols(
                     name=full_name,
                     kind="method",
                     language="scala",
-                    qualified_name=_declared(node, func_name),
+                    qualified_name=_member_declared(node, func_name),
                     path=str(file_path),
                     span=Span(
                         start_line=start_line,
@@ -2410,6 +2461,46 @@ def _extract_parsed_symbols(
                         node, source, member, _declared, file_path, run_id, file_stable_id)
                     analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[member] = symbol
+
+        elif node.type == "instance_expression" and (
+                node.start_byte, node.end_byte) in anonymous_classes:
+            # An anonymous class: a ``class`` node named as its members' owner
+            # (:func:`_scala_member_owner` of its body), with the types it
+            # instantiates as its bases. The source names no type, so it has no
+            # qualified name and is no API; its stable_id is the class formula
+            # over its scopes and its label, which no other id hashes.
+            # (Both are set for every node in ``anonymous_classes``; the
+            # fallbacks only type them.)
+            body = find_child_by_type(node, "template_body")
+            type_name = (_scala_member_owner(body, source) if body is not None else None) or (
+                _SCALA_ANONYMOUS_WORD)
+            label = _scala_anonymous_label(node, source) or _SCALA_ANONYMOUS_WORD
+            start_line = node.start_point[0] + 1
+            end_line = node.end_point[0] + 1
+            class_meta = _inheritance_meta(node)
+            class_meta["anonymous"] = True
+            analysis.add_symbol(Symbol(
+                id=make_symbol_id("scala", str(file_path), start_line, end_line, type_name, "class"),
+                name=type_name,
+                kind="class",
+                language="scala",
+                qualified_name=None,
+                path=str(file_path),
+                span=Span(
+                    start_line=start_line,
+                    end_line=end_line,
+                    start_col=node.start_point[1],
+                    end_col=node.end_point[1],
+                ),
+                origin=PASS_ID,
+                origin_run_id=run_id,
+                stable_id=scoped_table_stable_id(
+                    kind="class", lang="scala", path=file_path, name=label,
+                    scope=_scala_scope(node, source),
+                ),
+                meta=class_meta,
+                is_exported=False,
+            ), node)
 
         elif node.type == "class_definition":
             name_node = find_child_by_type(node, "identifier")
