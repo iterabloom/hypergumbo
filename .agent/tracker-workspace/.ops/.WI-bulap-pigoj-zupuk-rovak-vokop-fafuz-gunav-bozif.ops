@@ -1,0 +1,23 @@
+- op: create  # 44a4
+  at: '2026-12-06T11:22:54Z'  # 44a4
+  by: agent  # 44a4
+  actor: jgstern_agent  # 44a4
+  clock: 1  # 44a4
+  nonce: 44a4  # 44a4
+  data:  # 44a4
+    kind: work_item  # 44a4
+    title: "csharp: a property read inside a call chain states no receiver origin, seen on Polly (897 F().Prop.M() sites) and serilog WriteTo.Sink"  # 44a4
+    status: todo_hard  # 44a4
+    priority: 3  # 44a4
+    parent:  # 44a4
+    tags:  # 44a4
+    - csharp  # 44a4
+    - batch7_followup  # 44a4
+    - call_graph  # 44a4
+    - analysis_quality  # 44a4
+    isbefore: []  # 44a4
+    duplicate_of: []  # 44a4
+    not_duplicate_of: []  # 44a4
+    pr_ref:  # 44a4
+    description: "REPRO (dev ca1a9387b; worker scan_sites.py in ~/hg_wt_scratch/batch7/csharp/): Polly test/Polly.Core.Tests/ResiliencePipelineBuilderTests.cs:263, Dapper tests/Dapper.Tests/AsyncTests.cs:910: a call whose receiver is `F().Prop` or `x.Prop` with `var x = <call>` is an unresolved stub with no receiver fact.\n\nMECHANISM: receiver_origin has no link for a property read, and property symbols carry no type in the map (no return_type on a property), so the pass could not type the link if it were stated.\n\nEXTENT: F().Prop.M(): Polly 897, serilog 98, Dapper 12. x.Prop.M() with var x = call: Polly 1,031, serilog 26, Dapper 13. serilog: 248 sites where `a` is typed and `Prop`'s written type holds the callee (WriteTo.Sink, MinimumLevel.Override). Kotlin, Swift and Scala properties: not checked.\n\nCLOSE WHEN: a property's written type is a fact on its symbol, an origin can state a property link, and the two repro sites bind or are refused with a reason."  # 44a4
+    fields: {}  # 44a4

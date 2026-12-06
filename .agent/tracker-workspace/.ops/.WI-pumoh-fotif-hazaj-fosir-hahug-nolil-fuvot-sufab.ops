@@ -1,0 +1,23 @@
+- op: create  # 37ae
+  at: '2026-12-06T11:22:32Z'  # 37ae
+  by: agent  # 37ae
+  actor: jgstern_agent  # 37ae
+  clock: 1  # 37ae
+  nonce: 37ae  # 37ae
+  data:  # 37ae
+    kind: work_item  # 37ae
+    title: "shared pass: a producing call that names a function of the caller's own file by bare name is not resolved for an origin, seen in Rust"  # 37ae
+    status: todo_hard  # 37ae
+    priority: 3  # 37ae
+    parent:  # 37ae
+    tags:  # 37ae
+    - rust  # 37ae
+    - batch7_followup  # 37ae
+    - call_graph  # 37ae
+    - analysis_quality  # 37ae
+    isbefore: []  # 37ae
+    duplicate_of: []  # 37ae
+    not_duplicate_of: []  # 37ae
+    pr_ref:  # 37ae
+    description: "REPRO (worker report, PR #2580; not run by the orchestrator): a Rust origin whose producing call is a bare `make()` declared in the same file types nothing.\n\nMECHANISM: inherited_calls._imported_callees does not look in the caller's own file; the Rust analyzer types same-file free functions itself, so most origins start at method links and the gap is rarely reached.\n\nEXTENT: not counted. Other languages whose analyzers leave a same-file bare call to the pass: not checked.\n\nCLOSE WHEN: an origin whose bare producing call names a same-file function types the receiver, shown on a fixture."  # 37ae
+    fields: {}  # 37ae

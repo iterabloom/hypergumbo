@@ -1,0 +1,23 @@
+- op: create  # 5204
+  at: '2026-12-06T11:22:18Z'  # 5204
+  by: agent  # 5204
+  actor: jgstern_agent  # 5204
+  clock: 1  # 5204
+  nonce: '5204'  # 5204
+  data:  # 5204
+    kind: work_item  # 5204
+    title: "rust: the return-type registry types a value through Result / Option / Box where the caller writes no ? or unwrap, seen on let d = e.query(); d.parse()"  # 5204
+    status: todo_hard  # 5204
+    priority: 3  # 5204
+    parent:  # 5204
+    tags:  # 5204
+    - rust  # 5204
+    - batch7_followup  # 5204
+    - call_graph  # 5204
+    - analysis_quality  # 5204
+    isbefore: []  # 5204
+    duplicate_of: []  # 5204
+    not_duplicate_of: []  # 5204
+    pr_ref:  # 5204
+    description: "REPRO (dev ca1a9387b; probe ~/hg_wt_scratch/batch7/rust/dprobe, case unwrap_no_q): `fn query(&self) -> Result<Data, ConfigError>`; `let d = e.query(); d.parse();` gives the stub `parse` the hint Data. Pinned as intended behaviour by test_unwrapped_result_return_chains.\n\nMECHANISM: the registry stores the unwrapped inner type of a wrapper return, and _infer_type_from_rust_rhs strips `?` and the unwrap family, so the hint is the same with and without them. The owner's ruling for the shared pass (2026-12-03) is that nothing is unwrapped; the analyzer's own older typing is wider.\n\nEXTENT: every Rust `let` typed from a method or free-function return, and inline receivers. Not counted on the trees. Precision of the hints so made: not measured.\n\nCLOSE WHEN: no hint comes from a wrapper return unless the source writes the unwrapping (`?`, .unwrap(), .expect()), or the owner rules that the wider typing stands; the pinned test says which."  # 5204
+    fields: {}  # 5204

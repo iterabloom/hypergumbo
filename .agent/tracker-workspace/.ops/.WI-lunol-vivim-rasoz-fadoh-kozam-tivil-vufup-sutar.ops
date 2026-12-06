@@ -1,0 +1,23 @@
+- op: create  # ddd3
+  at: '2026-12-06T11:22:03Z'  # ddd3
+  by: agent  # ddd3
+  actor: jgstern_agent  # ddd3
+  clock: 1  # ddd3
+  nonce: ddd3  # ddd3
+  data:  # ddd3
+    kind: work_item  # ddd3
+    title: "rust: an inline parenthesised call and a plain re-binding state no receiver origin, seen on (f()).m()"  # ddd3
+    status: todo_hard  # ddd3
+    priority: 3  # ddd3
+    parent:  # ddd3
+    tags:  # ddd3
+    - rust  # ddd3
+    - batch7_followup  # ddd3
+    - call_graph  # ddd3
+    - analysis_quality  # ddd3
+    isbefore: []  # ddd3
+    duplicate_of: []  # ddd3
+    not_duplicate_of: []  # ddd3
+    pr_ref:  # ddd3
+    description: "REPRO (dev ca1a9387b; code review inputs): `(f()).m().go()` states no origin for `go`; `let y = f(); let x = y; x.m()` states none.\n\nMECHANISM: rust.py unwraps parentheses and `&` only around a `let` value (_rust_unwrapped_value); an inline receiver in parentheses is not unwrapped, and the origin code does not follow `let x = y` to y's binding. C# sees through inline parentheses (_transparent).\n\nEXTENT: Rust only. A bind is lost, never wrong. Not counted on the trees.\n\nCLOSE WHEN: both inputs state the producing call's origin and the chain binds."  # ddd3
+    fields: {}  # ddd3

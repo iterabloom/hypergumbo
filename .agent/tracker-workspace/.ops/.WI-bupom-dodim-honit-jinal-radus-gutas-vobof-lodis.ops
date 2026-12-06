@@ -1,0 +1,23 @@
+- op: create  # af4a
+  at: '2026-12-06T11:22:11Z'  # af4a
+  by: agent  # af4a
+  actor: jgstern_agent  # af4a
+  clock: 1  # af4a
+  nonce: af4a  # af4a
+  data:  # af4a
+    kind: work_item  # af4a
+    title: "rust: a path call Q::f() is typed Q whatever f returns, seen on reqwest Client::builder() (returns ClientBuilder) hinted Client"  # af4a
+    status: todo_hard  # af4a
+    priority: 3  # af4a
+    parent:  # af4a
+    tags:  # af4a
+    - rust  # af4a
+    - batch7_followup  # af4a
+    - call_graph  # af4a
+    - analysis_quality  # af4a
+    isbefore: []  # af4a
+    duplicate_of: []  # af4a
+    not_duplicate_of: []  # af4a
+    pr_ref:  # af4a
+    description: "REPRO (dev ca1a9387b; probe ~/hg_wt_scratch/batch7/rust/dprobe): `fn new(..) -> Result<Encoding, ConfigError>`; `Encoding::new(\"y\").label()` gives the stub `label` the hint Encoding and the shared pass binds Encoding::label. `crate::util::make().parse()` gives `parse` the hint `util`, a module name. reqwest: `reqwest::blocking::Client::builder()` returns ClientBuilder; the chained call is hinted Client.\n\nMECHANISM: rust.py _infer_type_from_rust_rhs types `Type::associated_fn(..)` as `Type` by convention, not from the callee's written return type.\n\nEXTENT: path calls as a `let` value and as inline receivers. Origin stubs left unbound because a chain link is hinted a type that lacks the callee while another type has it: reqwest 98 (Client::builder about 50, http::Response::builder 19), diesel 18, ripgrep 1. Wrong binds made from the guess: not counted.\n\nCLOSE WHEN: a path call types its result only from the callee's written return type (a direct type or Self), and the dprobe repro states no hint."  # af4a
+    fields: {}  # af4a
