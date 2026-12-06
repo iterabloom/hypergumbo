@@ -8894,6 +8894,7 @@ def cmd_jank(args: argparse.Namespace) -> int:
     from .jank import report as jank_report
     from .jank.history import HistoryError
     from .jank.joins import join as jank_join
+    from .terminal_text import visible
 
     repo_root = Path(args.path).resolve()
     options = jank_report.Options(
@@ -8911,7 +8912,9 @@ def cmd_jank(args: argparse.Namespace) -> int:
     try:
         payload = jank_report.build(repo_root, options)
     except (HistoryError, ValueError) as exc:
-        print(f"hypergumbo jank: {exc}", file=sys.stderr)
+        # git's error quotes the repository's configuration and ref names:
+        # shown, never obeyed, by the terminal (``terminal_text``).
+        print(f"hypergumbo jank: {visible(str(exc), keep_newlines=True)}", file=sys.stderr)
         return 2
     if survey is not None and behavior_map is not None:
         jank_join(payload, behavior_map, survey, repo_root, band_files=args.top)

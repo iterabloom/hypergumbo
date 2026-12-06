@@ -30,12 +30,21 @@ There are NO author fields: no view needs them (ADR-0065 §3).
 A PARTIAL CLONE (``git clone --filter=blob:none``) has none of the file
 contents of earlier commits, and git cannot download them here: the git
 wrapper forbids every transport, since analysis makes no network request
-(``safety_zones.repo_inspect_git``). When a read fails and the repository
-names a promisor remote, :class:`HistoryError` says that, in these words, and
-names the command that downloads the contents (``git fetch --refetch
---no-filter <remote>``), instead of git's "could not fetch ... from promisor
-remote". The check is made after the failure, so a partial clone whose
-contents are all present (fetched since) reads like any other.
+(``safety_zones.repo_inspect_git``). When a read fails and the repository's
+configuration names a promisor remote, :class:`HistoryError` keeps git's own
+error and adds, in words, that the repository may be such a clone and how
+to download the contents: the fixed command ``git fetch --refetch
+--no-filter``, run inside it, and only for a clone whose remotes the user
+trusts, since a fetch starts what the repository's configuration names
+(``ext::`` URLs, ``uploadpack``, ``core.sshCommand``). Nothing the
+repository wrote goes into that advice: not a remote's name (a subsection
+may hold ``$(...)``), not a URL, not a configuration value, so pasting it
+runs no command the repository chose. The check is made after the failure
+and reads only whether such a key is set, so a partial clone whose contents
+are all present (fetched since) reads like any other, and a failure with
+another cause keeps git's words in front. What jank prints of git's error,
+and every repository value in its report, goes through
+:func:`hypergumbo_core.terminal_text.visible` at the print.
 """
 from __future__ import annotations
 
@@ -207,43 +216,47 @@ def run_git(repo: Path, *args: str) -> bytes:
     except OSError as exc:
         raise HistoryError(f"cannot run git: {exc}") from exc
     if proc.returncode != 0:
-        remote = _promisor_remote(repo)
-        if remote is not None:
-            raise HistoryError(
-                f"{repo} is a partial clone (made with --filter): its history refers to "
-                f"file contents that were never downloaded, and hypergumbo does not let "
-                f"git download them, because analysis makes no network request. Download "
-                f"them with `git -C {repo} fetch --refetch --no-filter {remote}`, or run "
-                f"jank on a clone made without --filter.",
-            )
         message = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise HistoryError(message or f"git {args[0]} failed with exit {proc.returncode}")
+        message = message or f"git {args[0]} failed with exit {proc.returncode}"
+        if _names_a_promisor(repo):
+            message += (
+                "\nThis repository's configuration names a promisor remote, so it may be a "
+                "partial clone (made with --filter): its history then refers to file "
+                "contents that were never downloaded, and hypergumbo does not let git "
+                "download them, because analysis makes no network request. If you made "
+                "this clone and trust its remotes, run `git fetch --refetch --no-filter` "
+                "inside it to download them (a fetch starts the programs the repository's "
+                "configuration names), or run jank on a clone made without --filter.")
+        raise HistoryError(message)
     out: bytes = proc.stdout
     return out
 
 
-def _promisor_remote(repo: Path) -> Optional[str]:
-    """The remote a partial clone fetches missing objects from, or ``None``.
+def _names_a_promisor(repo: Path) -> bool:
+    """Whether the repository's configuration names a promisor remote.
 
     ``remote.<name>.promisor = true`` marks one (git 2.x); a clone made by an
-    older git names it as ``extensions.partialclone = <name>`` instead.
+    older git names it as ``extensions.partialclone = <name>`` instead. Only
+    the answer is returned: the name is the repository's text.
     """
     try:
         proc = repo_inspect_git(
-            ["git", "-C", str(repo), "config", "--get-regexp",
+            ["git", "-C", str(repo), "config", "-z", "--get-regexp",
              r"^(remote\..*\.promisor|extensions\.partialclone)$"],
             capture_output=True, check=False, named_by_user=True,
         )
     except OSError:  # pragma: no cover - git ran a moment ago for the failed read
-        return None
+        return False
     listed: bytes = proc.stdout
-    for line in listed.decode("utf-8", errors="replace").splitlines():
-        key, _, value = line.partition(" ")
+    # ``-z``: each entry is ``key LF value NUL``, since a remote's name (a
+    # subsection) may hold spaces.
+    for entry in listed.decode("utf-8", errors="replace").split("\0"):
+        key, _, value = entry.partition("\n")
         if key == "extensions.partialclone" and value:
-            return value
+            return True
         if key.startswith("remote.") and value.lower() == "true":
-            return key[len("remote."):-len(".promisor")]
-    return None
+            return True
+    return False
 
 
 def read_history(repo: Path) -> list[Commit]:

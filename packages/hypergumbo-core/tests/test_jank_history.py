@@ -167,12 +167,18 @@ class TestAPartialClone:
         assert plain.returncode != 0 and "promisor" in plain.stderr
 
     def test_the_refusal_says_what_happened_and_what_to_do(self, clones) -> None:
+        """git's own error stays in front; the explanation follows, with the
+        fixed command and the warning that a fetch runs what the repository's
+        configuration names."""
         with pytest.raises(HistoryError) as refused:
             history.read_history(clones["partial"])
         message = str(refused.value)
-        assert "is a partial clone" in message and "makes no network request" in message
-        assert f"git -C {clones['partial']} fetch --refetch --no-filter origin" in message
-        assert "fatal:" not in message
+        first, _, advice = message.partition("\nThis repository's configuration")
+        assert "promisor" in first and "fatal:" in first
+        assert "may be a partial clone" in advice and "makes no network request" in advice
+        assert "`git fetch --refetch --no-filter` inside it" in advice
+        assert "trust its remotes" in advice and "starts the programs" in advice
+        assert "origin" not in advice
 
     def test_a_full_clone_reads(self, clones) -> None:
         assert len(history.read_history(clones["full"])) == 3
@@ -189,18 +195,68 @@ class TestAPartialClone:
         monkeypatch.setenv("XDG_CACHE_HOME", str(clones["partial"].parent / "cache"))
         assert main(["jank", str(clones["partial"])]) == 2
         err = capsys.readouterr().err
-        assert err.startswith("hypergumbo jank: ") and "is a partial clone" in err
+        assert err.startswith("hypergumbo jank: ") and "may be a partial clone" in err
 
-    @pytest.mark.parametrize(("config", "remote"), [
-        (b"extensions.partialclone upstream\n", "upstream"),
-        (b"remote.origin.promisor false\nremote.mirror.promisor true\n", "mirror"),
-        (b"remote.origin.promisor false\n", None),
+    @pytest.mark.parametrize(("config", "names"), [
+        (b"extensions.partialclone\nupstream\0", True),
+        (b"remote.origin.promisor\nfalse\0remote.mirror.promisor\ntrue\0", True),
+        (b"remote.a b.promisor\ntrue\0", True),
+        (b"remote.origin.promisor\nfalse\0", False),
     ])
-    def test_which_remote_is_the_promisor(self, monkeypatch, tmp_path, config, remote) -> None:
+    def test_whether_a_promisor_is_named(self, monkeypatch, tmp_path, config, names) -> None:
         """An older git marks a partial clone with ``extensions.partialclone``;
         a remote set ``promisor = false`` is not one."""
         class Done:
             returncode, stdout, stderr = 0, config, b""
 
         monkeypatch.setattr(history, "repo_inspect_git", lambda *a, **k: Done())
-        assert history._promisor_remote(tmp_path) == remote
+        assert history._names_a_promisor(tmp_path) is names
+
+
+class TestTheMessageCarriesNothingTheRepositoryWrote:
+    """The second review's MEDIUM 2: the advice was built from the
+    repository's configuration (a remote named ``$(...)``, an
+    ``extensions.partialclone`` value holding ESC) and printed raw. Each
+    repository below names a promisor and has HEAD on a missing branch, so
+    every read fails."""
+
+    @staticmethod
+    def _repo(git_repo, key: str, value: str):
+        git_repo.lines("m.py", 3)
+        git_repo.commit("c0", at=1_000_000)
+        git = shutil.which("git") or "git"
+        for args in (["config", key, value], ["symbolic-ref", "HEAD", "refs/heads/nope"]):
+            done = subprocess.run([git, "-C", str(git_repo.root), *args], capture_output=True)
+            assert done.returncode == 0, done.stderr
+        return git_repo.root
+
+    @pytest.mark.parametrize(("key", "value", "planted"), [
+        ("remote.$(touch marker).promisor", "true", "$(touch marker)"),
+        ("extensions.partialclone", "origin\x1b[2Kgone", "\x1b"),
+    ])
+    def test_the_message_holds_neither(self, git_repo, monkeypatch, capsys, tmp_path,
+                                       key: str, value: str, planted: str) -> None:
+        from hypergumbo_core.cli import main
+
+        repo = self._repo(git_repo, key, value)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        assert main(["jank", str(repo)]) == 2
+        err = capsys.readouterr().err
+        assert "may be a partial clone" in err
+        assert planted not in err
+        assert "\x1b" not in err
+        assert "nope" in err  # git's own reason is kept
+
+    def test_git_s_error_is_shown_not_obeyed(self, git_repo, monkeypatch, capsys,
+                                             tmp_path) -> None:
+        """A ref name cannot hold ESC, but a config key error quotes the
+        value: whatever git prints, ESC reaches the terminal as text."""
+        from hypergumbo_core.cli import main
+
+        repo = self._repo(git_repo, "extensions.partialclone", "x")
+        monkeypatch.setattr(history, "repo_inspect_git", lambda *a, **k: type(
+            "Done", (), {"returncode": 128, "stdout": b"", "stderr": b"fatal: bad \x1b[31m\n"})())
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        assert main(["jank", str(repo)]) == 2
+        err = capsys.readouterr().err
+        assert "\x1b" not in err and "fatal: bad \\x1b[31m" in err
