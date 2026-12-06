@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py
+"""A Swift call stub states its arguments (``meta["arguments"]``), and a type member says it is one.
+
+WI-hinos. The shared pass chose among a Swift type's overloads by argument
+COUNT and then by listing order, because a Swift stub said nothing else about
+its arguments (ADR-0064, step 1, ruling 2: "Swift's labels ride here"). A
+stub now states one entry per argument in the order written: the ``label``
+the call writes, and ``shape: lambda`` for a closure literal, parenthesised
+or trailing (the first trailing closure unlabelled, a further one with its
+label). No ``type`` is stated: a Swift literal takes the type its context
+expects. ``argument_count`` is the list's length.
+
+A ``class func`` written without another modifier parses its ``class``
+outside the grammar's ``modifiers`` node: the symbol now lists it, so a type
+member (``static`` / ``class``) is one by its modifiers alone.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hypergumbo_core.ir import Edge
+from hypergumbo_lang_mainstream.swift import analyze_swift
+
+DECLS = (
+    "final class K {\n"
+    "    init(a: Int, b: () -> Int) { }\n"
+    "    func m(_ x: Int, y: Int, f: () -> Int, g: () -> Int) { }\n"
+    "    static func s() { }\n"
+    "    class func c() { }\n"
+    "    final class func fc() { }\n"
+    "    func i() { }\n"
+    "}\n"
+)
+
+
+def _stubs(root: Path, body: str, method: str) -> list[Edge]:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "a.swift").write_text(DECLS + "func go(k: K) async throws {\n" + body + "}\n")
+    return [
+        e for e in analyze_swift(root).edges
+        if e.edge_type == "calls" and e.dst.endswith(f":{method}:unresolved")
+    ]
+
+
+LAMBDA = {"shape": "lambda"}
+
+
+class TestTheStubStatesItsArguments:
+    @pytest.mark.parametrize(("call", "method", "expected"), [
+        ("    k.m(1, y: 2, f: { 3 }, g: { 4 })\n", "m",
+         [{}, {"label": "y"}, {"label": "f", **LAMBDA}, {"label": "g", **LAMBDA}]),
+        ("    k.m(1, y: 2) { 3 } g: { 4 }\n", "m",
+         [{}, {"label": "y"}, LAMBDA, {"label": "g", **LAMBDA}]),
+        ("    k.m({ 1 }, y: 2)\n", "m", [LAMBDA, {"label": "y"}]),
+        ("    let v = k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, LAMBDA]),
+        ("    let v = try await k.m(1, y: 2) { 3 }\n    _ = v\n", "m", [{}, {"label": "y"}, LAMBDA]),
+        ("    k.i()\n", "i", []),
+        ("    let v: K = .make(a: 1) { 2 }\n    _ = v\n", "make", [{"label": "a"}, LAMBDA]),
+        ("    unknown(p: 1, nil, \"s\")\n", "unknown", [{"label": "p"}, {}, {}]),
+        ("    let b = Box<Int>.make(a: [1])\n    _ = b\n", "make", [{"label": "a"}]),
+    ])
+    def test_entries(self, tmp_path: Path, call: str, method: str, expected: list[dict[str, str]]) -> None:
+        stubs = _stubs(tmp_path / "s", call, method)
+        # Reach: the call is reported, and its count agrees with the list.
+        assert len(stubs) == 1
+        meta = stubs[0].meta or {}
+        assert meta.get("arguments") == expected
+        assert meta.get("argument_count") == len(expected)
+
+    def test_per_call_site(self, tmp_path: Path) -> None:
+        """Each site states its own list (the key is per call site; the
+        pipeline's merge keeps sites that differ apart)."""
+        stubs = _stubs(tmp_path / "p", "    unknown(a: 1)\n    unknown(b: 1)\n", "unknown")
+        assert sorted(((e.line, str((e.meta or {}).get("arguments"))) for e in stubs),
+                      key=lambda r: r[0] or 0) == [
+            (10, str([{"label": "a"}])), (11, str([{"label": "b"}])),
+        ]
+
+
+class TestATypeMemberSaysSo:
+    def test_class_func_lists_class(self, tmp_path: Path) -> None:
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / "a.swift").write_text(DECLS)
+        mods = {s.name: s.modifiers for s in analyze_swift(tmp_path).symbols}
+        assert mods["K.s"] == ["static"]
+        assert mods["K.c"] == ["class"]
+        assert mods["K.fc"] == ["final", "class"]
+        # Controls: an instance member, an initialiser and the class itself
+        # list no ``class`` (the type's own ``class`` keyword is its kind).
+        assert mods["K.i"] == []
+        assert mods["K.init"] == []
+        assert mods["K"] == ["final"]

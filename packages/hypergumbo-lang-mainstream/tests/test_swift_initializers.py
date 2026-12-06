@@ -398,7 +398,7 @@ func use() {
             and by_id.get(e.src) is not None and by_id[e.src].name == "use"
         ]
         assert stub.is_resolved is False
-        assert stub.meta == {"callee_name": "T", "argument_count": 1}
+        assert stub.meta == {"callee_name": "T", "argument_count": 1, "arguments": [{}]}
 
     def test_an_unknown_super_keeps_the_old_edge(self, tmp_path: Path) -> None:
         # An EXTERNAL superclass: nothing to land on, the edge stays unresolved.
