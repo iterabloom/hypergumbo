@@ -332,6 +332,28 @@ class TestVerdicts:
         # Control: the same spelling without the attribute is a function type.
         assert self._v([LAMBDA], ["contentType"], [_p("t", "() -> S")]) == [EXACT]
 
+    @pytest.mark.parametrize(("arity", "written", "expected"), [
+        # A closure that writes its parameters fits a function type of that
+        # many and no other (``validate { _, r, _ in }`` against
+        # ``validate(performing: @escaping () -> Void)``).
+        (3, "() -> Void", MISMATCH), (0, "() -> Void", EXACT),
+        (3, "(A, B, C) -> R", EXACT), (1, "(A, B) throws -> R", MISMATCH),
+        (2, "((A, B) -> R)?", EXACT), (1, "@escaping (inout V) throws -> U", EXACT),
+        # One parameter may be a tuple a closure destructures: not known.
+        (2, "((A, B)) -> R", UNKNOWN), (2, "(Pair) -> R", UNKNOWN),
+        # Control: a closure that writes no parameter list says nothing, and
+        # neither does a function type whose spelling shows none.
+        (None, "() -> Void", EXACT), (2, "Input -> R", EXACT),
+    ])
+    def test_a_closure_s_parameter_count(self, arity: int | None, written: str,
+                                         expected: str) -> None:
+        closure = {"shape": "lambda"} if arity is None else {"shape": "lambda", "arity": arity}
+        assert self._v([closure], [None], [_p("f", written)]) == [expected]
+
+    def test_control_kotlin_lambda_arity_is_not_read_by_this_rule(self) -> None:
+        assert verdicts([{"shape": "lambda", "arity": 3}], [_p("f", "() -> Unit")],
+                        language="kotlin", world=_WORLD) == [EXACT]
+
     def test_labels_not_recorded_say_nothing(self) -> None:
         assert self._v([{}, {}], None, [_p("a", "Int")]) == [UNKNOWN, UNKNOWN]
 
