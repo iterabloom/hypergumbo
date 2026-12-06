@@ -185,11 +185,17 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     stratified as the samples are), and
     the key in ``--key-dir``, which may not be the packet's directory or nest
     with it. A plant REPLACES the real item at a sampled site (one item in
-    five by default): a symbol of the target's call name (a constructor is
+    five by default, rounded down: none in a packet under five items), drawn
+    from the namesakes in the real target's locality class (the caller's
+    own file, its first two directories, elsewhere) when there is one, else
+    the next class; the run prints the three classes' shares for real items
+    and plants. A plant is a symbol of the target's call name (a constructor is
     called by its type's name) and kind family (type or callable) that the
     call cannot be reaching: not of the target's own qualified name (an
-    overload, or a partial type's part in another file), and not a
-    destination that caller and line reaches in either arm; a site with none
+    overload, or a partial type's part in another file), not a destination
+    that caller and line reaches in either arm, and not a ``meta.candidates``
+    entry of an unresolved stub at that caller and line in either arm (a
+    tie's candidate can be the right answer); a site with none
     is passed over. A re-point whose two destinations have different call
     names may be two calls on one line, one losing its target and the other
     gaining one: it is counted in ``repointed_other_name``, its seeded sample
@@ -226,7 +232,6 @@ import argparse
 import gzip
 import hashlib
 import json
-import math
 import os
 import random
 import re
@@ -763,6 +768,9 @@ class TreeDiff:
     new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
     base_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
     new_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
+    #: per (caller, line): the ``meta.candidates`` of unresolved stubs there, in
+    #: either arm (base ids and their renames): never a plant
+    tie_candidates: dict[Site, set[str]] = field(default_factory=dict)
     per_type: dict[str, TypeCounts] = field(default_factory=dict)
     capped_before: int = 0
     capped_after: int = 0
@@ -911,6 +919,27 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
     return units, {u: frozenset(t) for u, t in types.items()}, capped, no_line
 
 
+def stub_candidates(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[Site, set[str]]:
+    """Per (caller, line): the candidates unresolved stubs list there
+    (``meta.candidates`` for every line, ``candidates_values`` per line), with
+    the renamed id beside each base id."""
+    rename = rename or {}
+    out: dict[Site, set[str]] = defaultdict(set)
+    for e in arm.edges:
+        if is_resolved(e):
+            continue
+        meta = e.get("meta") or {}
+        shared = [c for c in meta.get("candidates") or () if isinstance(c, str)]
+        per_line = meta.get("candidates_values")
+        for n, line in enumerate(edge_lines(e)):
+            ids = set(shared)
+            if isinstance(per_line, list) and n < len(per_line) and isinstance(per_line[n], list):
+                ids |= {c for c in per_line[n] if isinstance(c, str)}
+            if ids:
+                out[(rename.get(e["src"], e["src"]), line)] |= ids | {rename.get(c, c) for c in ids}
+    return out
+
+
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
     n = 0
     for e in arm.edges:
@@ -993,6 +1022,9 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
             before=len(b), after=len(n),
             pairs_before=len({(s, d) for s, _, d in b}), pairs_after=len({(s, d) for s, _, d in n}),
             ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype))
+    ties = stub_candidates(base, rename)
+    for site, ids in stub_candidates(new).items():
+        ties[site] = ties.get(site, set()) | ids
     return TreeDiff(rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes),
                     gained=gained, lost=lost, repointed=repointed, retyped=retyped,
                     repointed_other_name=other_name,
@@ -1000,7 +1032,7 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
                     gained_dst_lost_elsewhere=dst_elsewhere(gained, only_base),
                     suspect_callers=suspect_callers(gained, lost),
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
-                    per_type=per_type, capped_before=bcap, capped_after=ncap,
+                    per_type=per_type, tie_candidates=dict(ties), capped_before=bcap, capped_after=ncap,
                     no_line_before=bnol, no_line_after=nnol)
 
 
@@ -1350,23 +1382,40 @@ def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[st
     twice and a lone item is as likely a plant as a paired one; plant sites
     are drawn, seeded, from the sampled sites, and a site with no admissible
     plant is passed over for the next. With no ``plants`` given, one item in
-    five is a plant (the playbook's floor)."""
+    five is a plant, rounded down: a packet of fewer than five items has none.
+    A plant is drawn from the namesakes in the LOCALITY CLASS of the real
+    target it replaces (:func:`locality`: the caller's own file, the
+    caller's first two directories, elsewhere) when one is there, else from
+    the next class (own, near, elsewhere, round), so plants sit where real
+    targets sit; the shares of the three classes, real items against
+    plants, are printed."""
     _check_key_dir(packet_dir, key_dir)
     rng = random.Random(f"{seed}:packet:{name}")  # noqa: S311 - a seeded draw, not a secret
-    want = math.ceil(len(items) / 5) if plants is None else plants
+    want = len(items) // 5 if plants is None else plants
     out = [dict(i) for i in items]
     planted = 0
     for i in rng.sample(range(len(out)), len(out)):
         if planted >= want:
             break
         cands = out[i].pop("_plants")
-        if cands:
-            dst, fields = rng.choice(cands)
+        real_class = locality(out[i]["caller_file"], out[i]["target_file"])
+        by_class: dict[int, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
+        for c in cands:
+            by_class[locality(out[i]["caller_file"], c[1]["target_file"])].append(c)
+        pool = next((by_class[(real_class + k) % 3] for k in range(3) if by_class[(real_class + k) % 3]),
+                    [])
+        if pool:
+            dst, fields = rng.choice(pool)
             real_key = out[i]["_key"]
             out[i] = dict(out[i], **fields, _key=dict(
-                real_key, kind="plant", dst=dst, replaces=real_key["dst"]))
+                real_key, kind="plant", dst=dst, replaces=real_key["dst"],
+                locality=LOCALITIES[locality(out[i]["caller_file"], fields["target_file"])],
+                replaced_locality=LOCALITIES[real_class]))
             planted += 1
     rng.shuffle(out)
+    shares = ("packet locality (" + " / ".join(LOCALITIES) + "): real "
+              + locality_shares([i for i in out if i["_key"]["kind"] == "real"])
+              + ", plants " + locality_shares([i for i in out if i["_key"]["kind"] == "plant"]))
     packet_dir.mkdir(parents=True, exist_ok=True)
     key_dir.mkdir(parents=True, exist_ok=True)
     key = {}
@@ -1380,15 +1429,41 @@ def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[st
     _write_json(key_dir / f"key_{name}.json", key)
     if planted < want:
         print(f"packet: {planted} plants of the {want} asked (no other site has an admissible plant)")
+    print(shares)
     return len(out) - planted, planted
+
+
+#: The three locality classes of a target relative to its caller.
+LOCALITIES: tuple[str, ...] = ("own_file", "near", "elsewhere")
+
+
+def locality(caller_file: Any, target_file: Any) -> int:
+    """0: the target is in the caller's own file; 1: in a file whose first two
+    directories are the caller's (``Sources/App/x.swift`` and
+    ``Sources/App/y.swift``; ``src/a.rs`` and ``src/b.rs``; two files at the
+    top); 2: elsewhere."""
+    if caller_file == target_file:
+        return 0
+    def dirs(p: Any) -> tuple[str, ...]:
+        return tuple(str(p).split("/")[:-1][:2])
+    return 1 if dirs(caller_file) == dirs(target_file) else 2
+
+
+def locality_shares(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return "-"
+    n = Counter(locality(i["caller_file"], i["target_file"]) for i in items)
+    return "/".join(f"{n[c] / len(items):.2f}" for c in range(3)) + f" of {len(items)}"
 
 
 def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> list[tuple[str, dict[str, Any]]]:
     """Symbols the call cannot be reaching, under the name it is written with: a
     repository node of the after arm with the target's call name and kind
     family, NOT of the target's own qualified name (an overload, or a partial
-    type's part in another file, could be the right answer), and not a
-    destination this caller and line reaches in either arm."""
+    type's part in another file, could be the right answer), and not in
+    ``reached``: a destination this caller and line reaches in either arm, or
+    a ``meta.candidates`` entry of an unresolved stub there (a tie's
+    candidate can be the right answer)."""
     want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
     return [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items(),
                                                             key=lambda kv: (_place(kv[1]), kv[0]))
@@ -1420,6 +1495,7 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
         target_id = inverse.get(dst, dst) if which == "old" else dst
         types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
+        reached |= {diff.renamed.get(d, d) for d in reached} | diff.tie_candidates.get((src, line), set())
         by_site[(t["tree"], src, line)].append({
             "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
             "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
@@ -1683,7 +1759,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                         "their four kinds")
     c.add_argument("--seed", type=int, default=7)
     c.add_argument("--packet", type=Path)
-    c.add_argument("--plants", type=int, help="planted namesakes (default: one per four items)")
+    c.add_argument("--plants", type=int,
+                   help="planted namesakes (default: one item in five, rounded down; none under five)")
     c.add_argument("--key-dir", type=Path)
     c.add_argument("--packet-name", default="arms")
     c.add_argument("--no-manifest", action="store_true",
