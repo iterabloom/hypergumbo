@@ -91,9 +91,14 @@ spelling does not settle, either way). A candidate no binding takes is a
 ``MISMATCH``; otherwise each argument is judged against the parameter it
 binds. Swift states no argument types (a Swift literal takes the type its
 context expects), so the verdicts it gets are about closures: a closure
-against a function type ``EXACT``, against a builtin or a repository class,
-struct or enum ``MISMATCH``. The fact does not say which closure was written
-trailing; the last unlabelled closure that only labelled closures follow is
+against a function type ``EXACT``, against what :func:`takes_closure` refuses
+(a builtin value type, an array, a tuple, ``some P`` / ``any P``) ``MISMATCH``,
+and against any other name ``UNKNOWN``: a repository struct's name, seen from
+the callee's place, may be a generic parameter or a typealias of the callee's
+type, and the symbol states neither. ``swift.py``'s own initializer choice
+asks the same :func:`takes_closure` with what the analyzer knows of the name.
+A closure entry says whether it was written trailing (``trailing``); where it
+does not, the last unlabelled closure that only labelled closures follow is
 bound both ways. ``swift.py``'s own initializer choice calls the same
 :func:`binds`.
 
@@ -626,6 +631,19 @@ def fits(
             if table.binds_by_label:
                 return _closure_against(argument.get("arity"), parameter_type)
             return EXACT  # a lambda's own type is a function type
+        if table.binds_by_label:
+            # Swift: the one answer the init choice also asks (``takes_closure``),
+            # here with nothing known of a name: a closure is a definite
+            # MISMATCH only for a builtin value type, an array, a tuple or a
+            # protocol the spelling settles. A repository struct's NAME
+            # settles nothing from the callee's place: a generic parameter of
+            # the callee or of its type (``on<Value>(_: Value)``,
+            # ``struct Box<Value>``), or a typealias the type declares
+            # (``typealias Handler = () -> Void``), may share it, and no fact
+            # on the symbol says so (Swift writes neither its generic
+            # parameters' names nor its typealiases; ``type_arity`` counts,
+            # it does not name).
+            return MISMATCH if takes_closure(parameter_type, language) is False else UNKNOWN
         if parameter.kind in (_BUILTIN, _ARRAY):
             return MISMATCH
         if parameter.kind == _REPOSITORY and parameter.meant.one and world.is_class(

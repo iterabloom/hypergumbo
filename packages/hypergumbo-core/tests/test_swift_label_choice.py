@@ -714,21 +714,15 @@ class TestADisfavouredOverload:
         assert _calls(_link([stub], world)) == [plain.id]
 
     def test_not_to_one_a_closure_cannot_be_passed_to(self) -> None:
-        """``b.put { }`` beside ``put(_: Box)`` (``Box`` a value type of the
-        repository) and a disfavoured ``put(_: () -> Void)``: a closure is
-        no ``Box``, a definite ``MISMATCH``, so the plain one sets nothing
-        aside and the disfavoured one is chosen."""
-        box = Symbol(
-            id=f"swift:{BOOT}:300-310:Box:struct", name="Box", kind="struct", language="swift",
-            path=BOOT, qualified_name="Lib.Box",
-            span=Span(start_line=300, end_line=310, start_col=0, end_col=0),
-            origin="test", origin_run_id="test-run",
-        )
-        plain = _method("Fmt.put", BOOT, 2, [None], [_p("x", "Box")])
+        """``f.put { }`` beside ``put(_: Int)`` and a disfavoured
+        ``put(_: () -> Void)``: a closure is no ``Int``, a definite
+        ``MISMATCH``, so the plain one sets nothing aside and the disfavoured
+        one is chosen."""
+        plain = _method("Fmt.put", BOOT, 2, [None], [_p("x", "Int")])
         marked = _method("Fmt.put", BOOT, 4, [None], [_p("body", "() -> Void")],
                          attributes=["_disfavoredOverload"])
         stub = _stub("f.put", [{"shape": "lambda", "arity": 0}], hint="Fmt")
-        world = {"fmt": _type("Fmt", BOOT), "box": box, "run": CALLER, "p": plain, "m": marked}
+        world = {"fmt": _type("Fmt", BOOT), "run": CALLER, "p": plain, "m": marked}
         assert _calls(_link([stub], world)) == [marked.id]
 
     def test_not_by_the_caller_itself(self) -> None:
@@ -809,3 +803,46 @@ class TestWhatTheReadingsLeaveOpen:
         assert best_by_arity_shown(
             candidates, 1, None, self._unknown, lambda c: None,
         ) == best_by_arity(candidates, 1) == [self.PLAIN]
+
+
+class TestAClosureAgainstARepositoryName:
+    """Review fixtures n1 / n7: a closure against a parameter written with
+    the name of a repository struct is no definite ``MISMATCH`` from the
+    callee's place, since a generic parameter of the callee or of its type,
+    or a typealias the type declares, may share the name, and no fact on the
+    symbol says which. The one answer is ``argument_fit.takes_closure``'s,
+    with nothing known of the name."""
+
+    LIB = "lib/Svc.swift"
+
+    def _struct(self, name: str, line: int) -> Symbol:
+        return Symbol(
+            id=f"swift:{self.LIB}:{line}-{line}:{name}:struct", name=name, kind="struct",
+            language="swift", path=self.LIB, qualified_name=f"Lib.{name}",
+            span=Span(start_line=line, end_line=line, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run",
+        )
+
+    def test_it_is_not_screened_out(self) -> None:
+        """``on<Value>(_ v: Value)`` with a ``struct Value`` in the
+        repository, beside ``on(_ t: Thing, x: Int = 0)``: the pass keeps
+        both (a tie), never the second alone."""
+        generic = _method("Svc.on", self.LIB, 4, [None], [_p("v", "Value")])
+        other = _method("Svc.on", self.LIB, 5, [None, "x"],
+                        [_p("t", "Thing"), _p("x", "Int", default=True)])
+        world = {"svc": _type("Svc", self.LIB), "value": self._struct("Value", 1),
+                 "run": CALLER, "g": generic, "o": other}
+        stub = _stub("s.on", [{"shape": "lambda", "arity": 0, "trailing": True}], hint="Svc")
+        result = _link([stub], world)
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [generic.id, other.id])]
+
+    def test_a_builtin_still_refuses_a_closure(self) -> None:
+        """Control: ``on(_ n: Int)`` cannot take a closure, whatever is in
+        scope, so the other overload is the one left."""
+        builtin = _method("Svc.on", self.LIB, 4, [None], [_p("n", "Int")])
+        other = _method("Svc.on", self.LIB, 5, [None, "x"],
+                        [_p("t", "Thing"), _p("x", "Int", default=True)])
+        world = {"svc": _type("Svc", self.LIB), "run": CALLER, "b": builtin, "o": other}
+        stub = _stub("s.on", [{"shape": "lambda", "arity": 0, "trailing": True}], hint="Svc")
+        assert _calls(_link([stub], world)) == [other.id]
