@@ -1,0 +1,51 @@
+Original commit body from bdf56b8d8f80d5ced3e261a849c137001be4d20f:
+
+## What this does
+
+`SECURITY.md` says a default run executes no program that comes from the analysed repository. Two launches broke that: a `--version` probe ran with the survey's working directory (with rustup's proxy, a `rust-toolchain.toml` in the repository chose the `rust-analyzer` that ran, on every survey), and git ran with the repository's own configuration live (a tree shipping a `.git` set up as a partial clone had its `upload-pack` program run twelve times per `sketch`). This closes both, and what two adversarial reviews of the fix found behind them.
+
+## Git
+
+- One wrapper (`safety_zones.repo_inspect_git`) owns the hardening; no caller can forget it. Git is found outside the repository, started in the filesystem root and pointed at the repository with one absolute `-C`, with its input closed. Every transport is refused. The `GIT_*` variables that redirect git or name a program are dropped. The configuration keys that start a program are overridden (fsmonitor, hooks, pager, credential helper, signature display; `--no-ext-diff --no-textconv` on `log` and `show`).
+- `git status` is no longer run: the clean filter it may start is named by the repository and no option overrides it. An in-repo catalogue's state comes from `ls-files -s`, `ls-tree HEAD` and a blob hash. A catalogue reached through a link takes the weakest state of the link and what it points at.
+- A run declares the repository it analyses, and "inside the repository" is tested against that root for every launch, whichever subdirectory git is asked about.
+- A git that cannot answer is said (`Ignore rules were not applied ... `), not read as "nothing is ignored".
+
+## Probes and index runs
+
+- The `--version` probes (rust-analyzer, scip-python, scip-java, scip-typescript) and the gitleaks scan share one helper: the program is found only on absolute `PATH` entries outside the repository, and the probe starts in the filesystem root.
+- The index runs of rust-analyzer, scip-python and scip-java find their program the same way. A tool found only inside the repository is reported as found there and not run.
+- A scip-python index run keeps one in-repository `PATH` entry: the `bin` of the virtual environment the user activated (`VIRTUAL_ENV` set, its `bin` on `PATH`). Without it the run used the system Python and typed about half the calls of a project whose `.venv` is inside it (this repository: 54.5% against 98.6%); the typed self-map gate caught that before this was sent. A `.venv` the repository merely ships is not used.
+- `[backends] scip_python` in the analysed repository's own `.hypergumbo.toml` is refused (exit 2, naming the file and key): scip-python's index run starts pip and python inside the project, so a repository that shipped the key and a version-manager file chose a program a default survey ran. ADR-0045 ruling 5 gains the declaration that drives this (`starts_programs_in_project`), and its status section says what would re-admit the key.
+
+## `jank`
+
+- Reads a bare repository the user names.
+- When git cannot read what may be a partial clone, git's own error is followed by a fixed explanation that quotes nothing from the repository's configuration. Control characters in what `jank` prints are shown as text.
+
+## Evidence
+
+- Both filed repros re-run on this branch by the integrator: the rust-analyzer trap writes no marker (dev: 1 line per survey) and the planted upload-pack is not run (dev: 12 per sketch).
+- A trap repository with every configuration key that can start a program, across 14 default subcommands: 0 marker lines, no child program started by git.
+- Two adversarial reviews. The first found 1 high (the scip-python key above), 3 medium and 7 low; the second, of the fixes, no high, 5 medium and 7 low. Each finding is fixed here with its repro re-run, or stated below.
+- An ordinary repository (ripgrep; this repository at a fixed commit): `sketch` output identical before and after apart from cache paths; the survey differs in one `pass_version` hash.
+- The pre-PR run with the final checks and each package alone: 49,269 tests in the self-selected run, every package at 100% coverage in isolation, each package's tests alone under CI's conditions. After the virtual-environment fix, the checks it can affect were rerun (the scip-python package's tests and coverage, the SECURITY.md, claims and allowlist checks), not the whole run.
+- The typed self-map of this repository on the final tip: 98.6% of Python method calls typed (12,365 of 12,543), no new test-only-reachable callable among functions and methods, self-tree validation within baselines.
+
+## Costs
+
+- rust-analyzer's availability is the answer for the user's default toolchain, whatever toolchain the repository pins.
+- A git chosen per project by a version manager, with no global version set, is not used; the run says so.
+- A repository can make a default run exit 2 by shipping the `scip_python` line (as an unknown key already did).
+- An in-repo catalogue that differs from its blob only by an LFS or end-of-line conversion, and a submodule, read as modified; a change of the executable bit alone as committed.
+
+## Not closed (in `SECURITY.md`, and filed)
+
+- Analysing a subdirectory treats the rest of the repository as outside it: a program on an absolute `PATH` entry elsewhere in the repository still answers (2 marker lines on the review's trap).
+- scip-python turned on by the user, with a version-manager shim on `PATH`: the pip and python it starts are chosen by the project's version file (3 marker lines).
+- The "ignore rules were not applied" notice is on stderr only; the map does not carry it.
+- Commands other than `jank` print repository-chosen names with raw control characters.
+- Not swept: git versions other than 2.43.0; real asdf / mise installs (the traps imitate their shims); the install-* and tracker launches.
+
+Addresses WI-nofog-fihuv-sijuh-zusuf-potad-masav-tazil-lituk
+Addresses WI-robip-gutus-domut-gisuf-kinus-banut-jifah-kubif
