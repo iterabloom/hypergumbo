@@ -518,22 +518,41 @@ def without_disfavoured(
     attribute decides nothing and the later steps judge both (a tie, where
     nothing else tells them apart).
 
-    Or viable whenever the disfavoured one is: a plain candidate that meets
-    the arguments at the same written parameter types (``reading``, as
-    :func:`best_by_arity_shown` reads it) takes whatever the disfavoured one
-    takes, so that one is set aside though nothing shows either takes the
-    call (TCA's ``send(_: Action)`` beside a disfavoured ``send(_: Action)``
-    of another result)."""
+    Or viable whenever the disfavoured one is: a plain candidate that, at
+    each argument, is shown to take it or meets it at the written parameter
+    type the disfavoured one does (``reading``, as :func:`best_by_arity_shown`
+    reads it) takes whatever the disfavoured one takes, so that one is set
+    aside though nothing shows either takes the call (TCA's
+    ``send(_: Action)`` beside a disfavoured ``send(_: Action)`` of another
+    result; NIO's ``(_: Any, promise:)`` beside ``(_: Any & Sendable,
+    promise:)``)."""
     count = len(arguments)
     plain = [c for c in narrow_by_arity(candidates, count) if not disfavoured(c)]
     if any(all(verdict in _SHOWN for verdict in judge(arguments, c)) for c in plain):
         return [c for c in candidates if not disfavoured(c)]
     if reading is None:
         return list(candidates)
-    readings = [r for r in (reading(c) for c in plain) if r is not None]
+
+    def takes_what_it_takes(other: "Symbol", marked: "Symbol") -> bool:
+        # At each argument the plain one is shown to take it, or meets it at
+        # the type the disfavoured one does (one way of binding each).
+        mine, theirs = reading(other), reading(marked)
+        if mine is None or theirs is None:
+            return False
+        if mine == theirs:
+            return True
+        if len(mine) != 1 or len(theirs) != 1:
+            return False
+        (at_mine,), (at_theirs,) = mine, theirs
+        shown = list(judge(arguments, other))
+        return len(at_mine) == len(at_theirs) == len(shown) and all(
+            verdict in _SHOWN or a == b
+            for verdict, a, b in zip(shown, at_mine, at_theirs, strict=True)
+        )
+
     return [
         c for c in candidates
-        if not disfavoured(c) or (own := reading(c)) is None or own not in readings
+        if not disfavoured(c) or not any(takes_what_it_takes(p, c) for p in plain)
     ]
 
 
