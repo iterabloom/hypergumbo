@@ -144,7 +144,13 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     The lists are ``<kind>.jsonl`` for gained, lost, repointed and retyped
     (a re-typed entry ends with its old and new types), and ``samples.txt``
     starts each line with the kind and the type(s), ``a->b`` when they differ.
-    Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
+    Rows go to ``MEASURED.tsv`` in ``--out`` (default the after arm; give
+    another directory to leave stored arms untouched), the lists to
+    ``compare_<base>`` there (``compare_<base>_to_<new>`` under another
+    ``--out``); a re-run of one comparison (same arms, commits and tree)
+    replaces its row, never duplicates it. An edge with neither ``line`` nor
+    ``call_lines`` is no site: it is counted apart (``no_line_before`` /
+    ``no_line_after``) and never sampled. The arms must agree on
     flags and backend and, per tree, on the path, the tree's state, the
     language, flags, backend and foreign modules.
     Samples take the caller line and file from the NEW edge for gained and
@@ -168,8 +174,8 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     never counts in ``covered``.
 
 ``covered <base>..<branch> <new-dir>``
-    Walks the range oldest first. A commit that changes a non-test file under
-    ``packages/*/src`` is measured when ``MEASURED.tsv`` holds, for every tree
+    Walks the range oldest first. A commit that changes a file under ``packages/*/src``
+    (not in a ``tests`` directory, not a ``conftest.py``; paths read unquoted) is measured when ``MEASURED.tsv`` holds, for every tree
     of the trees file, a row that compares THAT commit with THE RANGE'S BASE:
     clean, made with the same trees file (sha256), so a row for a shorter list
     does not count, its ``base_commit`` the resolved left end of the range and
@@ -228,7 +234,8 @@ COLUMNS: tuple[str, ...] = (
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
         "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
-    "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after", "measured_at",
+    "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after",
+    "no_line_before", "no_line_after", "base_arm", "new_arm", "measured_at",
 )
 
 #: The entry-point group the product discovers analyzers by
@@ -327,7 +334,8 @@ def checkout_root() -> Path:
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(cwd), *args],  # noqa: S603, S607 - fixed argv, no shell
+    # core.quotepath=off: a non-ASCII path is printed as itself, not quoted
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(cwd), *args],  # noqa: S603, S607
                           capture_output=True, text=True)
     if check and proc.returncode != 0:
         raise Refusal(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
@@ -728,6 +736,8 @@ class TreeDiff:
     per_type: dict[str, TypeCounts] = field(default_factory=dict)
     capped_before: int = 0
     capped_after: int = 0
+    no_line_before: int = 0
+    no_line_after: int = 0
 
     @property
     def before(self) -> int:
@@ -818,6 +828,7 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
     units: dict[Unit, dict[str, Any]] = {}
     types: dict[Unit, set[str]] = defaultdict(set)
     capped = 0
+    no_line = 0
     for e in arm.edges:
         etype = e.get("type")
         if etype not in EDGE_TYPES or not is_resolved(e):
@@ -831,10 +842,14 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
                 or e.get("id") in capped_stub_targets):
             capped += 1
         src, dst = rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])
-        for line in edge_lines(e) + answered.get(e.get("id", ""), []):
+        lines = edge_lines(e)
+        if None in lines:  # neither ``line`` nor ``call_lines``: counted apart, never a site
+            no_line += 1
+            continue
+        for line in lines + answered.get(e.get("id", ""), []):
             units.setdefault((src, line, dst), e)
             types[(src, line, dst)].add(str(etype))
-    return units, {u: frozenset(t) for u, t in types.items()}, capped
+    return units, {u: frozenset(t) for u, t in types.items()}, capped, no_line
 
 
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
@@ -927,8 +942,8 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     renamed_targets = set(rename.values())
     fresh = Counter((new.language_of(i), str(n.get("kind"))) for i, n in new.nodes.items()
                     if i not in base.nodes and i not in renamed_targets)
-    bu, btypes, bcap = resolved_units(base, language, rename)
-    nu, ntypes, ncap = resolved_units(new, language)
+    bu, btypes, bcap, bnol = resolved_units(base, language, rename)
+    nu, ntypes, ncap, nnol = resolved_units(new, language)
     gained, lost, repointed = diff_sites(bu, nu)
     gained, lost, moved, suspects = split_moved_lines(gained, lost)
     retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
@@ -948,7 +963,8 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
                     gained=gained, lost=lost, repointed=repointed, retyped=retyped,
                     repointed_other_name=other_name, moved_lines=moved, suspect_callers=suspects,
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
-                    per_type=per_type, capped_before=bcap, capped_after=ncap)
+                    per_type=per_type, capped_before=bcap, capped_after=ncap,
+                    no_line_before=bnol, no_line_after=nnol)
 
 
 def check_accounting(d: TreeDiff) -> list[str]:
@@ -994,6 +1010,8 @@ def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
             continue
         if meta.get("call_lines") == []:  # the product reads it as no call site
             continue
+        if not isinstance(meta.get("call_lines"), list) and e.get("line") is None:
+            continue  # no line at all: counted apart
         if e["dst"] not in kinds or kinds[e["dst"]] == "external_symbol":
             continue
         if (langs.get(e["src"]) or e["src"].split(":", 1)[0]) != language:
@@ -1087,13 +1105,19 @@ def _sample(items: list[Any], k: int, seed: str) -> list[Any]:
     return items if len(items) <= k else random.Random(seed).sample(items, k)  # noqa: S311
 
 
+def _map_names(arm: Path) -> set[str]:
+    """The trees an arm holds maps of: ``<tree>.json`` or ``<tree>.json.gz``,
+    never the manifest."""
+    return {p.name.split(".json")[0] for p in arm.iterdir()
+            if p.name != MANIFEST and (p.name.endswith(".json") or p.name.endswith(".json.gz"))}
+
+
 def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manifest: bool,
                trees_file: Optional[Path]) -> list[dict[str, Any]]:
     """The trees to compare, each with its language, path and row fields."""
     if no_manifest:
         listed = {t: (lang, p) for t, lang, p in read_trees(trees_file)} if trees_file else {}
-        names = sorted({p.name.split(".json")[0] for p in base_dir.glob("*.json*")}
-                       & {p.name.split(".json")[0] for p in new_dir.glob("*.json*")})
+        names = sorted(_map_names(base_dir) & _map_names(new_dir))
         out = []
         for name in names:
             lang = language or listed.get(name, (None, None))[0]
@@ -1166,21 +1190,33 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
                     f"{etype}_ties_before": x.ties_before, f"{etype}_ties_after": x.ties_after})
     row.update({"ids_gone": sum(d.ids_gone.values()), "ids_new": sum(d.ids_new.values()),
                 "ids_renamed": len(d.renamed), "capped_before": d.capped_before,
-                "capped_after": d.capped_after, "measured_at": now})
+                "capped_after": d.capped_after, "no_line_before": d.no_line_before,
+                "no_line_after": d.no_line_after, "base_arm": t["base_arm"], "new_arm": t["new_arm"],
+                "measured_at": now})
     return row
 
 
+def _row_key(row: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(row.get(k)) for k in ("base_arm", "new_arm", "base_commit", "commit", "tree"))
+
+
 def append_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Add rows under the one header; an earlier row of the same comparison (base
+    and after arm, their commits, the tree) is replaced, never kept beside the
+    new one."""
     header = "\t".join(COLUMNS)
+    kept: list[str] = []
     if path.is_file():
-        first = path.read_text().splitlines()[:1]
-        if first and first[0] != header:
-            raise Refusal(f"{path}: its header is not this instrument's; use another arm directory")
-    with open(path, "a") as fh:
-        if not path.stat().st_size:
-            fh.write(header + "\n")
-        for row in rows:
-            fh.write("\t".join(str(row[c]) for c in COLUMNS) + "\n")
+        lines = path.read_text().splitlines()
+        if lines and lines[0] != header:
+            raise Refusal(f"{path}: its header is not this instrument's; use another --out")
+        again = {_row_key(r) for r in rows}
+        kept = [ln for ln in lines[1:]
+                if ln and _row_key(dict(zip(COLUMNS, ln.split("\t"), strict=False))) not in again]
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("\n".join([header, *kept, *("\t".join(str(row[c]) for c in COLUMNS)
+                                                for row in rows)]) + "\n")
+    tmp.replace(path)
 
 
 def _target_fields(arm: Arm, dst: str) -> dict[str, Any]:
@@ -1315,19 +1351,25 @@ KINDS: tuple[str, ...] = ("gained", "lost", "repointed", "retyped", "moved_lines
 def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None, sample: int = 30,
                 seed: int = 7, packet: Optional[Path] = None, plants: Optional[int] = None,
                 key_dir: Optional[Path] = None, packet_name: str = "arms",
-                no_manifest: bool = False, trees_file: Optional[Path] = None) -> int:
+                no_manifest: bool = False, trees_file: Optional[Path] = None,
+                out: Optional[Path] = None) -> int:
     if no_manifest and language is None and trees_file is None:
         raise Refusal("--no-manifest needs --language or --trees-file")
     if packet is not None:
         _check_key_dir(packet, key_dir)
     trees = _arm_trees(base_dir, new_dir, language, no_manifest, trees_file)
+    for t in trees:
+        t.update(base_arm=str(base_dir.resolve()), new_arm=str(new_dir.resolve()))
     if not trees:
         raise Refusal("no tree to compare (none is in both arms and of the language)")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, failures = [], []
     items_out: list[dict[str, Any]] = []
     seen: set[Any] = set()
-    out_root = new_dir / f"compare_{base_dir.resolve().name}"
+    dest = (out or new_dir).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    out_root = dest / (f"compare_{base_dir.resolve().name}" if dest == new_dir.resolve()
+                      else f"compare_{base_dir.resolve().name}_to_{new_dir.resolve().name}")
     # Lists and samples go to a staging directory and replace the tree's old
     # ones only when every tree of the run passed its checks: a failed run
     # leaves nothing of its own behind.
@@ -1397,9 +1439,9 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
             shutil.rmtree(out_root / t["tree"])
         (staging / t["tree"]).rename(out_root / t["tree"])
     staging.rmdir()
-    append_rows(new_dir / MEASURED, rows)
+    append_rows(dest / MEASURED, rows)
     _print_table(rows)
-    print(f"rows appended to {new_dir / MEASURED}; samples and lists under {out_root}")
+    print(f"rows written to {dest / MEASURED}; samples and lists under {out_root}")
     if packet is not None and key_dir is not None:
         n_real, n_plant = write_packet(packet, key_dir, packet_name, items_out, plants, seed)
         print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real} items, {n_plant} plants; "
@@ -1427,11 +1469,12 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
 # --------------------------------------------------------------- covered ---
 
 def is_measured_source(path: str) -> bool:
-    """A non-test file under ``packages/*/src``: a change there needs its rows."""
+    """A file under ``packages/*/src`` that is not in a ``tests`` directory and
+    not a ``conftest.py``: a change there needs its rows. A production module
+    named ``test_*`` (``test_masking.py``) is measured like any other."""
     if not re.match(r"packages/[^/]+/src/", path):
         return False
-    name = path.rsplit("/", 1)[-1]
-    return "/tests/" not in path and not name.startswith("test_") and name != "conftest.py"
+    return "/tests/" not in path and path.rsplit("/", 1)[-1] != "conftest.py"
 
 
 def read_rows(path: Path) -> list[dict[str, str]]:
@@ -1525,6 +1568,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     c.add_argument("--no-manifest", action="store_true",
                    help="arms made before this instrument; the rows are 'legacy' and never count")
     c.add_argument("--trees-file", type=Path, help="with --no-manifest: languages and repository paths")
+    c.add_argument("--out", type=Path,
+                   help="where MEASURED.tsv and the lists go (default: the after arm)")
     v = sub.add_parser("covered", help="which commits of a range have their rows")
     v.add_argument("range")
     v.add_argument("new_dir", type=Path)
@@ -1538,7 +1583,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             return run_compare(a.base_dir, a.new_dir, language=a.language, sample=a.sample,
                                seed=a.seed, packet=a.packet, plants=a.plants, key_dir=a.key_dir,
                                packet_name=a.packet_name, no_manifest=a.no_manifest,
-                               trees_file=a.trees_file)
+                               trees_file=a.trees_file, out=a.out)
         return run_covered(a.range, a.new_dir, a.trees_file)
     except Refusal as exc:
         print(f"measure-arms: refused: {exc}", file=sys.stderr)

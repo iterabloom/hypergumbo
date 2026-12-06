@@ -173,13 +173,13 @@ def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path)
     assert (row["calls_before"], row["calls_pairs_before"], row["instantiates_before"]) == ("4", "1", "0")
     lone = [dict(edge(S, D1, 10), id="edge:c"),
             edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:elsewhere")]
-    units, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": lone}),
+    units, _, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": lone}),
                                     "swift")
     assert set(units) == {(S, 10, D1)}  # control: a stub superseded by another edge adds nothing
     varied = [dict(edge(S, D1, 10), id="edge:v"),
               edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:v",
                    qualifier_values=["WithCache", "WithoutCache"])]
-    units, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": varied}),
+    units, _, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": varied}),
                                     "swift")
     assert set(units) == {(S, 10, D1)}  # sites that differ are not all answered by one edge
 
@@ -498,7 +498,8 @@ def test_samples_are_seeded_and_bounded(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("field,value", [("flags", ["--backend", "scip"]),
                                          ("tree_commit", "e" * 40), ("tree_path", "/elsewhere"),
-                                         ("foreign", ["hypergumbo_native: /x"])])
+                                         ("foreign", ["hypergumbo_native: /x"]),
+                                         ("lang", "kotlin"), ("backend", "scip")])
 def test_mismatched_manifests_are_refused(tmp_path: Path, field: str, value: Any) -> None:
     es = [edge(S, D1, 10)]
     b = make_arm(tmp_path / "base", {"t": (NODES, es)})
@@ -610,9 +611,9 @@ def test_the_raw_pair_check_refuses_a_site_count_that_drops_an_edge(
     real = ma.resolved_units
 
     def drops_d2(arm: Any, language: str, rename: Any = None) -> Any:
-        units, types, capped = real(arm, language, rename)
+        units, types, capped, no_line = real(arm, language, rename)
         keep = {u: e for u, e in units.items() if u[2] != D2}
-        return keep, {u: types[u] for u in keep}, capped
+        return keep, {u: types[u] for u in keep}, capped, no_line
 
     b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
     n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
@@ -683,10 +684,52 @@ def test_rows_append_under_one_header_and_a_foreign_header_is_refused(tmp_path: 
     n = make_arm(tmp_path / "new", {"t": (NODES, es)})
     assert ma.run_compare(b, n) == 0 and ma.run_compare(b, n) == 0
     text = (n / ma.MEASURED).read_text().splitlines()
-    assert text[0] == "\t".join(ma.COLUMNS) and len(text) == 3
+    # a re-run replaces that base's row (review L7: a sum over the file double-counted)
+    assert text[0] == "\t".join(ma.COLUMNS) and len(text) == 2
+    other = make_arm(tmp_path / "base2", {"t": (NODES, [])})
+    assert ma.run_compare(other, n) == 0
+    assert len((n / ma.MEASURED).read_text().splitlines()) == 3  # another base's row stays apart
     (n / ma.MEASURED).write_text("commit\tother\n")
     with pytest.raises(ma.Refusal, match="header"):
         ma.run_compare(b, n)
+
+
+def test_compare_out_leaves_both_arms_untouched(tmp_path: Path) -> None:
+    """Review L7: comparing stored arms wrote into the after arm."""
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10), edge(S, D2, 20)])})
+    before = sorted(p.name for p in n.iterdir())
+    assert ma.main(["compare", str(b), str(n), "--out", str(tmp_path / "o")]) == 0
+    assert sorted(p.name for p in n.iterdir()) == before
+    (row,) = rows(tmp_path / "o")
+    assert row["gained"] == "1" and row["new_arm"] == str(n.resolve())
+    assert (tmp_path / "o" / "compare_base_to_new" / "t" / "samples.txt").is_file()
+
+
+def test_an_edge_with_no_line_is_counted_apart(tmp_path: Path) -> None:
+    """Review L9 (`no_line`): the site (caller, None, dst) was sampled as `A.swift:None`."""
+    e = edge(S, D1, 10)
+    del e["line"]
+    row = _compare(tmp_path, [], [e, edge(S, D2, 20)])
+    assert (row["after"], row["gained"], row["no_line_after"], row["no_line_before"]) == ("1", "1", "1", "0")
+    assert ":None" not in (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text()
+
+
+def test_ties_count_the_language_s_callers_only(tmp_path: Path) -> None:
+    k = nid("Main.run", lang="kotlin", path="M.kt")
+    tie = edge(k, EXT, 5, resolved=False, candidates=[D1, D2])
+    row = _compare(tmp_path, [], [tie, edge(S, EXT, 6, resolved=False, candidates=[D1, D2])],
+                   NODES + [k], NODES + [k])
+    assert row["calls_ties_after"] == "1"  # the swift stub, not the kotlin one
+
+
+def test_a_manifest_is_not_a_tree_in_legacy_mode(tmp_path: Path) -> None:
+    """Review L4 (`legacy_manifest`): MANIFEST.json became a tree named MANIFEST."""
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10)])})
+    (n / "progress.txt").write_text("x")
+    assert ma.run_compare(b, n, no_manifest=True, language="swift") == 0
+    assert [r["tree"] for r in rows(n)] == ["t"]
 
 
 def test_a_missing_map_is_refused(tmp_path: Path) -> None:
@@ -941,6 +984,19 @@ def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, 
     assert side  # the side commit is in the range too; the merge is what is refused
 
 
+def test_covered_sees_a_non_ascii_source_path(repo: Path, tmp_path: Path) -> None:
+    """Review L3: git quoted `donn\\303\\251es.yaml` and the commit passed unmeasured."""
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /r/t\n")
+    b0 = _git(repo, "rev-parse", "HEAD")
+    c1 = _commit(repo, "packages/p/src/p/donn\u00e9es.yaml", "x: 1\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 1
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", ma.sha256_file(trees), base=b0)])
+    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 0  # control
+
+
 def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Path) -> None:
     trees = tmp_path / "trees.txt"
     trees.write_text("a swift /r/a\n")
@@ -959,7 +1015,8 @@ def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Pa
     ("packages/hypergumbo-core/src/hypergumbo_core/ir.py", True),
     ("packages/hypergumbo-core/tests/test_ir.py", False),
     ("packages/x/src/x/tests/helper.py", False),
-    ("packages/x/src/x/test_mod.py", False),
+    ("packages/x/src/x/test_mod.py", True),   # a production module named test_* (review L2)
+    ("packages/hypergumbo-core/src/hypergumbo_core/test_masking.py", True),
     ("packages/x/src/conftest.py", False),
     ("scripts/measure-arms", False),
 ])
