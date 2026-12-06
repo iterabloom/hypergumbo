@@ -971,7 +971,15 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
       directory upward, and the repository can ship one naming
       ``path:/proc/self/cwd/evil``): git is started in the filesystem root
       (``tool_path.neutral_directory``) and pointed at the repository with
-      ``-C``, so a shim reads only ``/`` and the user's own global file;
+      ``-C``, so a shim reads only ``/`` and the user's own global file.
+      COST, accepted: a git chosen per project by a version manager (a
+      version pinned only in the project's ``.tool-versions``, none set
+      globally) is not used, since that pin is the repository's text
+      choosing the program; the shim then refuses every call. That is said,
+      not read as "no repository": discovery prints that ignore rules were
+      not applied and git's reason (``discovery.vcs_unanswered``), and
+      ``jank`` prints git's error. Set a global version or put a real git on
+      ``PATH``;
     * git's stdin (``include.path = /dev/stdin`` in the shipped config made
       every git read hypergumbo's stdin to end of file): ``DEVNULL`` unless
       the caller hands git ``input``.

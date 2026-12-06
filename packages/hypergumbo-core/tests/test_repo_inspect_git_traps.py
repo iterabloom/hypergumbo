@@ -22,6 +22,7 @@ write none either.
 """
 # covers: packages/hypergumbo-core/src/hypergumbo_core/safety_zones.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/in_repo_catalogues.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/discovery.py
 from __future__ import annotations
 
 import os
@@ -687,3 +688,105 @@ class TestTheRunsRootKeepsGitOut:
         assert main(["survey", str(repo), "--out", str(tmp_path / "map.json")]) == 0
         assert marks.fired() == set()
         assert analysis_root() is None
+
+
+# ---------------------------------------------------------------------------
+# A git that cannot answer is said, not read as "nothing is ignored"
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pinned_shim(tmp_path: Path) -> "tuple[Path, Path]":
+    """The second review's MEDIUM 3: git on ``PATH`` is a version manager's
+    shim, the git version is pinned only in the project's ``.tool-versions``,
+    and no global version is set. The shim, like asdf's, refuses when it
+    finds no version from its working directory up. The repository ignores
+    ``build/``."""
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    shim = shims / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "d=$PWD\n"
+        "while :; do\n"
+        "  if [ -f \"$d/.tool-versions\" ] && grep -q '^git ' \"$d/.tool-versions\"; then\n"
+        f"    exec {_GIT} \"$@\"\n"
+        "  fi\n"
+        "  [ \"$d\" = / ] && break\n"
+        "  d=$(dirname \"$d\")\n"
+        "done\n"
+        "echo 'No version is set for command git' >&2\n"
+        "exit 126\n")
+    shim.chmod(0o755)
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "build").mkdir()
+    _git(repo, "init", "-q")
+    (repo / "src" / "a.py").write_text("def keep():\n    return 1\n")
+    (repo / "build" / "gen1.py").write_text("def gen1():\n    return 1\n")
+    (repo / ".gitignore").write_text("build/\n")
+    (repo / ".tool-versions").write_text("git 2.43.0\n")
+    _git(repo, "add", "src", ".gitignore", ".tool-versions")
+    _git(repo, "commit", "-q", "-m", "one")
+    return repo, shims
+
+
+class TestAGitThatCannotAnswer:
+    def test_the_shim_answers_only_in_the_project(
+        self, pinned_shim: "tuple[Path, Path]",
+    ) -> None:
+        """Control: from the project the shim is git; from ``/`` it refuses."""
+        repo, shims = pinned_shim
+        inside = subprocess.run([str(shims / "git"), "rev-parse", "HEAD"], cwd=repo,
+                                capture_output=True, env=_clean_env())
+        outside = subprocess.run([str(shims / "git"), "-C", str(repo), "rev-parse", "HEAD"],
+                                 cwd="/", capture_output=True, env=_clean_env())
+        assert inside.returncode == 0 and outside.returncode == 126
+
+    def test_the_index_says_why_nothing_was_ignored(
+        self, pinned_shim: "tuple[Path, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.discovery import FileIndex, format_vcs_unanswered_disclosure
+
+        repo, shims = pinned_shim
+        monkeypatch.setenv("PATH", os.pathsep.join([str(shims), "/usr/bin", "/bin"]))
+        index = FileIndex.build(repo)
+        assert any(p.name == "gen1.py" for p in index.all_files())
+        assert index.vcs_unanswered == "git exited 126: No version is set for command git"
+        line = format_vcs_unanswered_disclosure(index.vcs_unanswered)
+        assert line is not None and line.startswith("Ignore rules were not applied")
+        assert "set a global version or put a real git on PATH" in line
+
+    def test_a_git_that_answers_says_nothing(self, pinned_shim: "tuple[Path, Path]",
+                                             tmp_path: Path) -> None:
+        from hypergumbo_core.discovery import FileIndex, format_vcs_unanswered_disclosure
+
+        repo, _ = pinned_shim
+        index = FileIndex.build(repo)
+        assert not any(p.name == "gen1.py" for p in index.all_files())
+        assert index.vcs_unanswered is None
+        assert format_vcs_unanswered_disclosure(None) is None
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        assert FileIndex.build(plain).vcs_unanswered is None  # no work tree: nothing to say
+
+    def test_a_git_that_cannot_start_is_said(self, pinned_shim: "tuple[Path, Path]",
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+        from hypergumbo_core.discovery import vcs_unanswered
+
+        repo, _ = pinned_shim
+        monkeypatch.setenv("PATH", "/nonexistent")
+        assert (vcs_unanswered(repo) or "").startswith("git could not be started (")
+
+    def test_survey_prints_it(self, pinned_shim: "tuple[Path, Path]",
+                              monkeypatch: pytest.MonkeyPatch, capsys: Any,
+                              tmp_path: Path) -> None:
+        from hypergumbo_core.cli import main
+
+        repo, shims = pinned_shim
+        monkeypatch.setenv("PATH", os.pathsep.join([str(shims), "/usr/bin", "/bin"]))
+        monkeypatch.chdir(tmp_path)
+        assert main(["survey", str(repo), "--out", str(tmp_path / "m.json")]) == 0
+        err = capsys.readouterr().err
+        assert "Ignore rules were not applied, so files git ignores are analysed: " \
+               "git exited 126: No version is set for command git." in err

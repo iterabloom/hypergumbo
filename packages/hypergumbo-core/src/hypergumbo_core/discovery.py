@@ -1828,6 +1828,53 @@ def format_vcs_ignored_disclosure(summary: "dict[str, Any] | None") -> str | Non
     )
 
 
+def vcs_unanswered(root: Path) -> str | None:
+    """Why git could not say what ``root``'s work tree ignores, or ``None``.
+
+    :func:`refresh_vcs_ignored` answers ``None`` -- nothing is excluded --
+    both when there is nothing to ask (no ``.git`` above ``root``, or a root
+    its work tree ignores) and when git cannot be started or fails. The
+    second is not "no repository", and analysing the ignored files as if it
+    were is silent. So when there is a work tree, git is asked once more
+    (``rev-parse --is-inside-work-tree``, which starts nothing) and its
+    failure is the answer: ``git could not be started (...)`` or ``git
+    exited N: <its first line>``, shown with control characters escaped. A
+    git that answers here leaves the ``None`` as it was. The case that made
+    this needed: git on ``PATH`` is a version manager's shim, git starts in
+    the filesystem root (``safety_zones.repo_inspect_git``), so a version
+    pinned only in the project's ``.tool-versions`` is not seen and the
+    shim refuses every call.
+    """
+    import subprocess  # nosec B404 - only for SubprocessError; the call goes through repo_inspect_git
+
+    from .safety_zones import repo_inspect_git
+    from .terminal_text import visible
+
+    top = _work_tree_top(Path(os.path.abspath(root)))
+    if top is None:
+        return None
+    try:
+        proc = repo_inspect_git(["git", "rev-parse", "--is-inside-work-tree"], cwd=top,
+                                capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"git could not be started ({visible(str(exc))})"
+    if proc.returncode == 0:
+        return None
+    said = bytes(proc.stderr).decode("utf-8", "replace").strip().splitlines()
+    return f"git exited {proc.returncode}" + (f": {visible(said[0])}" if said else "")
+
+
+def format_vcs_unanswered_disclosure(reason: str | None) -> str | None:
+    """The one-line disclosure that ignore rules were not applied, or ``None``."""
+    if reason is None:
+        return None
+    return (
+        f"Ignore rules were not applied, so files git ignores are analysed: {reason}. "
+        "A git chosen per project by a version manager is not used (git starts in the "
+        "filesystem root); set a global version or put a real git on PATH."
+    )
+
+
 @functools.lru_cache(maxsize=8192)
 def _match_content_rule(directory: str, name: str) -> ContentRule | None:
     path = Path(directory)
@@ -2692,7 +2739,7 @@ class FileIndex:
     __slots__ = (
         "_all_files", "_by_ext", "_by_name", "_children",
         "_generated_output_roots", "_installed_dep_roots", "_repo_root",
-        "_vcs_ignored_skipped",
+        "_vcs_ignored_skipped", "_vcs_unanswered",
     )
 
     def __init__(
@@ -2704,6 +2751,7 @@ class FileIndex:
         installed_dep_roots: "list[tuple[Path, ContentRule]] | None" = None,
         generated_output_roots: "list[tuple[Path, ContentRule]] | None" = None,
         vcs_ignored_skipped: "list[tuple[Path, bool]] | None" = None,
+        vcs_unanswered: str | None = None,
     ) -> None:
         self._repo_root = repo_root
         self._by_ext = by_ext
@@ -2712,6 +2760,7 @@ class FileIndex:
         self._installed_dep_roots = installed_dep_roots or []
         self._generated_output_roots = generated_output_roots or []
         self._vcs_ignored_skipped = vcs_ignored_skipped or []
+        self._vcs_unanswered = vcs_unanswered
         self._children: "dict[Path, dict[str, bool]] | None" = None
 
     def children(self, dir_path: Path) -> "dict[str, bool] | None":
@@ -2764,6 +2813,13 @@ class FileIndex:
         :func:`vcs_ignored_summary`."""
         return self._vcs_ignored_skipped
 
+    @property
+    def vcs_unanswered(self) -> str | None:
+        """Why the root's work tree gave no ignore answer when git could not
+        start or failed there (:func:`vcs_unanswered`), else ``None``: the
+        input to :func:`format_vcs_unanswered_disclosure`."""
+        return self._vcs_unanswered
+
     @classmethod
     def build(
         cls,
@@ -2799,6 +2855,7 @@ class FileIndex:
         # ADR-0004 point 9. Asked afresh for every index: a file ignored
         # since the last one must not ride in on a remembered answer.
         vcs = refresh_vcs_ignored(repo_root)
+        unanswered = vcs_unanswered(repo_root) if vcs is None else None
         if vcs is not None and not vcs.ignored:
             vcs = None
         vcs_skipped: list[tuple[Path, bool]] = []
@@ -2889,7 +2946,7 @@ class FileIndex:
 
         return cls(
             repo_root, by_ext, by_name, all_files, installed_roots, generated_roots,
-            vcs_skipped,
+            vcs_skipped, unanswered,
         )
 
     @classmethod

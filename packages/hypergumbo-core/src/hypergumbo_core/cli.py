@@ -13873,6 +13873,7 @@ def run_survey(
     from hypergumbo_core.discovery import (
         DEFAULT_EXCLUDES, FileIndex, format_generated_output_disclosure,
         format_installed_deps_disclosure, format_vcs_ignored_disclosure,
+        format_vcs_unanswered_disclosure,
         generated_output_summary, installed_deps_summary, resolve_trace_deps,
         set_active_trace_deps, set_file_index, set_max_file_bytes,
         vcs_ignored_summary,
@@ -13935,6 +13936,11 @@ def run_survey(
     _ignored_disclosure = format_vcs_ignored_disclosure(vcs_ignored_skipped)
     if _ignored_disclosure:
         print(_ignored_disclosure, file=sys.stderr)
+    # ...and when git could not answer at all, that nothing was left out
+    # for that reason: "no answer" is not "nothing is ignored".
+    _unanswered_disclosure = format_vcs_unanswered_disclosure(file_index.vcs_unanswered)
+    if _unanswered_disclosure:
+        print(_unanswered_disclosure, file=sys.stderr)
     # ADR-0004 point 10: and what the repository's own config reclassified as
     # test input. Recorded whenever a .hypergumbo.toml exists (`dirs: []` when
     # it declares none), so a re-reading command knows the declaration.
