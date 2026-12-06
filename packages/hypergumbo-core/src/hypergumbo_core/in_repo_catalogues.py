@@ -114,20 +114,25 @@ def is_inside(repo_root: Path, path: Path) -> bool:
     return True
 
 
-def _git(repo_root: Path, *args: str) -> "tuple[int, str]":
+def _git(repo_root: Path, *args: str) -> "tuple[int, bytes]":
+    """Run git with every path taken literally (``GIT_LITERAL_PATHSPECS``: a
+    file named ``:!x.yaml`` is that file, not pathspec magic); the output is
+    bytes, because a path need not be UTF-8."""
     proc = repo_inspect_git(
         ["git", *args],
-        cwd=repo_root, capture_output=True, text=True, check=False,
+        cwd=repo_root, capture_output=True, check=False,
+        env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
     )
-    return proc.returncode, proc.stdout
+    out: bytes = proc.stdout
+    return proc.returncode, out
 
 
-def _listed(listing: str, rel: str, oid_field: int) -> "Optional[tuple[str, str]]":
+def _listed(listing: bytes, rel: bytes, oid_field: int) -> "Optional[tuple[str, str]]":
     """``(mode, object id)`` of ``rel`` in ``-z`` output of ``ls-files -s``
     (``oid_field`` 1) or ``ls-tree`` (``oid_field`` 2); ``None`` when absent."""
-    for record in listing.split("\0"):
-        meta, _, name = record.partition("\t")
-        fields = meta.split()
+    for record in listing.split(b"\0"):
+        meta, _, name = record.partition(b"\t")
+        fields = meta.decode("ascii", errors="replace").split()
         if name == rel and len(fields) > oid_field:
             return fields[0], fields[oid_field]
     return None
@@ -157,18 +162,29 @@ def git_state(repo_root: Path, path: Path) -> str:
     undoes (a Git LFS pointer, ``core.autocrlf``) reads ``modified`` where
     ``git status`` said clean; and a change of the executable bit alone reads
     ``committed``.
+
+    The file asked about is the one named: a symbolic link is not followed
+    (only the directories above it are resolved), so an untracked link to a
+    committed file is ``untracked``, and a work-tree entry of another type
+    than the index's (a link where a file was, a directory, a FIFO) is
+    ``modified``, as git calls a typechange. A gitlink reads ``modified``;
+    git compares the submodule's commit, which this does not read.
     """
     root = Path(repo_root).resolve()
-    target = Path(path).resolve()
+    asked = Path(path)
+    target = asked.parent.resolve() / asked.name
     rel = target.relative_to(root).as_posix()
     rc, staged = _git(root, "ls-files", "-s", "-z", "--error-unmatch", "--", rel)
     if rc != 0:
         return GIT_UNTRACKED
     _, committed = _git(root, "ls-tree", "-z", "HEAD", "--", rel)
-    index = _listed(staged, rel, 1)
-    if index is None or index != _listed(committed, rel, 2):
+    index = _listed(staged, os.fsencode(rel), 1)
+    if index is None or index != _listed(committed, os.fsencode(rel), 2):
         return GIT_MODIFIED
     mode, oid = index
+    link = mode == "120000"
+    if link != target.is_symlink() or not (link or target.is_file()):
+        return GIT_MODIFIED
     try:
         same = _blob_id(target, mode, len(oid)) == oid
     except OSError:  # pragma: no cover - the catalogue was just read from this path
