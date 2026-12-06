@@ -148,6 +148,13 @@ def _blob_id(path: Path, mode: str, width: int) -> str:
     return digest.hexdigest()
 
 
+#: Weakest first: a chain of links is as trusted as its weakest entry.
+_STATE_RANK = {GIT_UNTRACKED: 0, GIT_MODIFIED: 1, GIT_COMMITTED: 2}
+
+#: Links followed before a chain reads as a loop (the kernel's own bound).
+_MAX_HOPS = 40
+
+
 def git_state(repo_root: Path, path: Path) -> str:
     """``committed``, ``modified`` or ``untracked`` for a file in the repo.
 
@@ -163,16 +170,48 @@ def git_state(repo_root: Path, path: Path) -> str:
     ``git status`` said clean; and a change of the executable bit alone reads
     ``committed``.
 
-    The file asked about is the one named: a symbolic link is not followed
-    (only the directories above it are resolved), so an untracked link to a
-    committed file is ``untracked``, and a work-tree entry of another type
-    than the index's (a link where a file was, a directory, a FIFO) is
-    ``modified``, as git calls a typechange. A gitlink reads ``modified``;
-    git compares the submodule's commit, which this does not read.
+    THE LABEL DESCRIBES THE BYTES THAT WERE LOADED. The loader follows
+    symbolic links, so the answer is the weakest state (untracked, then
+    modified, then committed) of every entry on the way: the path named,
+    each link it passes through and the file at the end, each judged as
+    itself (a link by its own target text, against its own index entry).
+    A committed link to an untracked or modified file reads ``untracked`` or
+    ``modified``; an untracked link to a committed file reads
+    ``untracked``. A link whose target lies outside the repository, or a
+    chain that does not end (a loop, more than 40 links), reads
+    ``untracked``: nothing there is the repository's committed text. (The
+    caller, ``verify_claims.catalogue_tiers``, asks only about a catalogue
+    whose resolved path is inside the repository, so a link out of it is
+    labelled by that tier rule before this is reached.) A work-tree entry of
+    another type than the index's (a link where a file was, a directory, a
+    FIFO) is ``modified``, as git calls a typechange. A gitlink reads
+    ``modified``; git compares the submodule's commit, which this does not
+    read.
     """
     root = Path(repo_root).resolve()
     asked = Path(path)
-    target = asked.parent.resolve() / asked.name
+    entry = asked.parent.resolve() / asked.name
+    weakest = GIT_COMMITTED
+    seen: set[Path] = set()
+    while True:
+        if entry in seen or len(seen) >= _MAX_HOPS:
+            return GIT_UNTRACKED
+        seen.add(entry)
+        try:
+            entry.relative_to(root)
+        except ValueError:
+            return GIT_UNTRACKED
+        state = _entry_state(root, entry)
+        if _STATE_RANK[state] < _STATE_RANK[weakest]:
+            weakest = state
+        if not entry.is_symlink():
+            return weakest
+        hop = entry.parent / os.readlink(entry)
+        entry = hop.parent.resolve() / hop.name
+
+
+def _entry_state(root: Path, target: Path) -> str:
+    """The state of the one entry ``target`` (a link is not followed)."""
     rel = target.relative_to(root).as_posix()
     rc, staged = _git(root, "ls-files", "-s", "-z", "--error-unmatch", "--", rel)
     if rc != 0:

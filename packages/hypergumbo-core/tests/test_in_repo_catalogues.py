@@ -240,6 +240,83 @@ class TestGitState:
         assert not is_inside(tmp_path / "x", tmp_path / "y.yaml")
 
 
+class TestALinkIsJudgedByWhatItLoads:
+    """The second review's MEDIUM 4: the loader follows a link, so the label
+    is the weakest state of every entry on the way, not the link's alone."""
+
+    def _repo(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "repo"
+        (repo / "dropped").mkdir(parents=True)
+        _git(repo, "init", "-q")
+        (repo / ".gitignore").write_text("dropped/\n")
+        (repo / "real.yaml").write_text("x: 1\n")
+        return repo
+
+    def _commit(self, repo: Path, *names: str) -> None:
+        _git(repo, "add", "-f", *names)
+        _git(repo, "commit", "-q", "-m", "c")
+
+    def _status(self, repo: Path, name: str) -> str:
+        return subprocess.run([shutil.which("git") or "git", "status", "--porcelain", "--", name],
+                              cwd=repo, capture_output=True, text=True, check=True).stdout
+
+    def test_a_committed_link_to_an_untracked_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("dropped/real.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml")
+        (repo / "dropped" / "real.yaml").write_text("x: 2\n")
+        assert self._status(repo, "cat.yaml") == ""  # control: git calls the link clean
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_committed_link_to_a_modified_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("real.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml", "real.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_COMMITTED
+        (repo / "real.yaml").write_text("x: 2\n")
+        assert git_state(repo, repo / "cat.yaml") == GIT_MODIFIED
+
+    def test_an_untracked_link_to_a_committed_file(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        self._commit(repo, ".gitignore", "real.yaml")
+        os.symlink("real.yaml", repo / "cat.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_target_outside_the_repository(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        (tmp_path / "outside.yaml").write_text("x: 1\n")
+        os.symlink("../outside.yaml", repo / "cat.yaml")
+        self._commit(repo, ".gitignore", "cat.yaml")
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_chain_of_two_links(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        (repo / "other.yaml").write_text("x: 1\n")
+        os.symlink("b.yaml", repo / "a.yaml")
+        os.symlink("real.yaml", repo / "b.yaml")
+        self._commit(repo, ".gitignore", "a.yaml", "b.yaml", "real.yaml", "other.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_COMMITTED
+        (repo / "b.yaml").unlink()  # the middle link re-pointed, both files committed
+        os.symlink("other.yaml", repo / "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+        (repo / "b.yaml").unlink()  # ...then pointed at a file git ignores
+        os.symlink("dropped/real.yaml", repo / "b.yaml")
+        (repo / "dropped" / "real.yaml").write_text("x: 1\n")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
+        _git(repo, "rm", "-q", "--cached", "b.yaml")  # the middle link untracked
+        _git(repo, "commit", "-q", "-m", "drop b")
+        (repo / "b.yaml").unlink()
+        os.symlink("real.yaml", repo / "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
+
+    def test_a_loop_reads_untracked(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        os.symlink("b.yaml", repo / "a.yaml")
+        os.symlink("a.yaml", repo / "b.yaml")
+        self._commit(repo, ".gitignore", "a.yaml", "b.yaml")
+        assert git_state(repo, repo / "a.yaml") == GIT_UNTRACKED
+
+
 class TestTheOptIn:
     def _args(self, flag: bool = False) -> argparse.Namespace:
         return argparse.Namespace(in_repo_catalogues=flag)
