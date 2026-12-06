@@ -265,7 +265,8 @@ from hypergumbo_core.analyze.base import (
 from hypergumbo_core.argument_fit import (
     AUTOCLOSURE, EXACT, FITS, NOT_DECLARED, Named, TypeWorld, binds, bound_types, verdicts,
 )
-from hypergumbo_core.arguments import LAMBDA, argument_entry
+from hypergumbo_core.argument_fit import shown as shown_verdicts
+from hypergumbo_core.arguments import KEY_PATH, LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
 )
@@ -1891,8 +1892,9 @@ def _swift_call_arguments(
     A call the grammar splits (:func:`_swift_split_call_head`) has its
     parenthesised arguments in the head and its closures in its own suffix:
     both are read. An entry states the argument's ``label`` where the call
-    writes one and ``shape: lambda`` for a closure literal, parenthesised or
-    trailing; it states no ``type``: every Swift literal takes the type the
+    writes one, ``shape: lambda`` for a closure literal, parenthesised or
+    trailing, and ``shape: key_path`` for a key-path literal
+    (:func:`_swift_is_key_path`); it states no ``type``: every Swift literal takes the type the
     context expects (``ExpressibleBy...Literal``), and ``nil`` is not
     stated either (an implicitly unwrapped ``T!`` takes it, which the shared
     judge does not read as optional). Each closure entry states whether it
@@ -1913,7 +1915,7 @@ def _swift_call_arguments(
             closure = value is not None and value.type == "lambda_literal"
             entries.append(argument_entry(
                 label=_swift_name(label, source) if label is not None else None,
-                shape=LAMBDA if closure else None,
+                shape=LAMBDA if closure else KEY_PATH if _swift_is_key_path(value) else None,
                 arity=_swift_closure_arity(value) if closure and value is not None else None,
                 trailing=False if closure else None,
             ))
@@ -1933,6 +1935,17 @@ def _swift_call_arguments(
             ))
             pending = None
     return entries, trailing
+
+
+def _swift_is_key_path(value: "tree_sitter.Node | None") -> bool:
+    """Is ``value`` a key-path literal: ``\\.path``, ``\\Root.a.b``, ``\\.a?.b``?
+    The grammar writes the first component as a ``key_path_expression`` and
+    each further one as a ``navigation_expression`` on it; a call on a key
+    path (``\\.a.appending(path:)``) is not one, its result being another
+    value."""
+    while value is not None and value.type == "navigation_expression":
+        value = value.child_by_field_name("target")
+    return value is not None and value.type == "key_path_expression"
 
 
 def _swift_closure_arity(closure: "tree_sitter.Node") -> Optional[int]:
@@ -2020,7 +2033,7 @@ def _swift_not_outranked(
     def shown(init: Symbol) -> bool:
         found = verdicts(arguments, params(init) or [], language="swift", world=_NO_TYPES,
                          labels=labels(init))
-        return all(v in (EXACT, FITS) for v in found)
+        return all(v in (EXACT, FITS) for v in shown_verdicts(arguments, found))
 
     if any(shown(init) for init in exact):
         return []

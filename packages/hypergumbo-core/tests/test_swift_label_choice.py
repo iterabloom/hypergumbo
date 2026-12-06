@@ -227,8 +227,7 @@ class TestTheCountPrefersOnlyWhatIsShown:
     both take: the preferred one is shown to take it (every argument
     ``EXACT`` or ``FITS``), or both take the arguments at the same written
     types. Otherwise the preference is a guess: a tie (ADR-0064 rulings 3,
-    4). The blind read's TCA concatenate site; its receive site is the
-    disfavoured-overload rule's stated limit."""
+    4). The blind read's TCA concatenate and receive sites."""
 
     EFF = "lib/Effect.swift"
     VARIADIC: ClassVar[Symbol] = _method(
@@ -267,16 +266,43 @@ class TestTheCountPrefersOnlyWhatIsShown:
             (stub.id, sorted([self.COLLECTION.id, self.VARIADIC.id])),
         ]
 
-    def test_known_limit_a_key_path_binds_the_value_overload(self) -> None:
-        """The disfavoured-overload rule's stated limit (as review fixture
-        f7): ``store.receive(\\.factResponse)`` beside ``receive(_: Action)``
-        and a disfavoured ``receive(_: CaseKeyPath<Action, Value>)`` binds
-        ``receive(_: Action)``, which Swift does not run. No stated fact shows
-        ``Action`` cannot take the argument (a key path's shape is not
-        stated), so the attribute decides, before the count."""
+    def test_a_key_path_keeps_the_key_path_overload_in(self) -> None:
+        """``store.receive(\\.factResponse)`` beside ``receive(_: Action)``
+        and a disfavoured ``receive(_: CaseKeyPath<Action, Value>)``: the
+        key-path literal is a known fit for the second (its type's name ends
+        in ``KeyPath``), unknown for the first, so the attribute does not set
+        the second aside, and the two are a tie (Swift runs the second)."""
+        stub = _stub("store.receive", [{"shape": "key_path"}], hint="TestStore")
+        result = _link([stub], self._world(self.STORE, "TestStore", self.BY_VALUE, self.BY_CASE))
+        assert _calls(result) == []
+        assert [(i, sorted(c)) for i, c in result.refused] == [
+            (stub.id, sorted([self.BY_VALUE.id, self.BY_CASE.id])),
+        ]
+
+    def test_control_an_argument_stating_nothing_binds_the_value_overload(self) -> None:
+        """The disfavoured-overload rule's stated limit: an argument the call
+        states nothing about (``.factResponse``, a member of ``Action``)
+        binds ``receive(_: Action)``; the attribute decides."""
         stub = _stub("store.receive", [{}], hint="TestStore")
         result = _link([stub], self._world(self.STORE, "TestStore", self.BY_VALUE, self.BY_CASE))
         assert _calls(result) == [self.BY_VALUE.id]
+
+    def test_a_key_path_fit_is_no_ground_for_the_counts_preference(self) -> None:
+        """``k.get(\\.a)`` beside ``get(_: KeyPath<R, Int>)`` (no default) and
+        ``get(_: Value, x: Int = 0)``: the literal's fit is read from a
+        name, so it does not show that the preferred one takes the call, and
+        the other is not set aside: a tie, as with nothing stated."""
+        by_path = _method("K.get", BOOT, 2, [None], [_p("path", "KeyPath<R, Int>")])
+        by_value = _method("K.get", BOOT, 4, [None, "x"],
+                           [_p("v", "Value"), _p("x", "Int", default=True)])
+        world = self._world(BOOT, "K", by_path, by_value)
+        for argument in ({"shape": "key_path"}, {}):
+            stub = _stub("k.get", [argument], hint="K")
+            result = _link([stub], world)
+            assert _calls(result) == [], argument
+            assert [sorted(c) for _, c in result.refused] == [
+                sorted([by_path.id, by_value.id]),
+            ], argument
 
     def test_control_the_same_types_take_the_one_needing_no_default(self) -> None:
         """``on("a") { }`` beside ``on(_:handler:)`` and
@@ -846,3 +872,50 @@ class TestAClosureAgainstARepositoryName:
         world = {"svc": _type("Svc", self.LIB), "run": CALLER, "b": builtin, "o": other}
         stub = _stub("s.on", [{"shape": "lambda", "arity": 0, "trailing": True}], hint="Svc")
         assert _calls(_link([stub], world)) == [other.id]
+
+
+class TestAKeyPathLiteralIsReadByName:
+    """``argument_fit.names_a_key_path``: lexical, and only ever keeping a
+    candidate in."""
+
+    def test_names(self) -> None:
+        from hypergumbo_core.argument_fit import names_a_key_path
+
+        for written in ("KeyPath<R, V>", "WritableKeyPath<R, V>", "CaseKeyPath<Action, Void>",
+                        "Swift.PartialKeyPath<R>?", "AnyKeyPath", "@escaping KeyPath<R, V>"):
+            assert names_a_key_path(written), written
+        for written in ("Action", "KeyPathish", "[KeyPath<R, V>]", "Path"):
+            assert not names_a_key_path(written), written
+
+    def test_verdicts(self) -> None:
+        params = [_p("p", "CaseKeyPath<Action, Void>")]
+        path = {"shape": "key_path"}
+        assert verdicts([path], params, language="swift", world=_WORLD, labels=[None]) == [FITS]
+        # Never a mismatch: not against a value type, not against a builtin.
+        for written in ("Action", "Int"):
+            assert verdicts([path], [_p("p", written)], language="swift", world=_WORLD,
+                            labels=[None]) == [UNKNOWN], written
+
+    def test_shown_reads_it_as_not_known(self) -> None:
+        from hypergumbo_core.argument_fit import shown
+
+        assert shown([{"shape": "key_path"}, LAMBDA], [FITS, EXACT]) == [UNKNOWN, EXACT]
+        assert shown([{}], [FITS]) == [FITS]
+        assert shown([], [MISMATCH]) == [MISMATCH]
+
+    def test_a_favoured_key_path_overload_sets_no_disfavoured_one_aside(self) -> None:
+        """``f.put(\\.a)`` beside ``put(_: KeyPath<R, Int>)`` and a disfavoured
+        ``put(_: Any)``: the literal's fit for the first is lexical, so it
+        does not beat the second (whose ``Any`` fit is known): a tie, as
+        with nothing stated."""
+        plain = _method("Fmt.put", BOOT, 2, [None], [_p("p", "KeyPath<R, Int>")])
+        marked = _method("Fmt.put", BOOT, 4, [None], [_p("v", "Any")],
+                         attributes=["_disfavoredOverload"])
+        world = {"fmt": _type("Fmt", BOOT), "run": CALLER, "p": plain, "m": marked}
+        for argument in ({"shape": "key_path"}, {}):
+            stub = _stub("f.put", [argument], hint="Fmt")
+            result = _link([stub], world)
+            assert _calls(result) == [], argument
+            assert [sorted(c) for _, c in result.refused] == [
+                sorted([plain.id, marked.id]),
+            ], argument

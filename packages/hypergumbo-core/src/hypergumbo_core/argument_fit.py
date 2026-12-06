@@ -621,6 +621,8 @@ def fits(
     shape = argument.get("shape")
     if table.binds_by_label and shape != "null" and _is_any(parameter_type, table):
         return FITS  # Swift: every value, a closure included, converts to ``Any``
+    if shape == KEY_PATH_SHAPE:
+        return FITS if table.binds_by_label and names_a_key_path(parameter_type) else UNKNOWN
     if shape == "null":
         return (
             MISMATCH if parameter.kind == _BUILTIN and parameter.name in table.primitives
@@ -853,6 +855,54 @@ def _stated_trailing(arguments: Sequence[Mapping[str, Any]]) -> Optional[int]:
 #: The shape of a closure argument (``arguments.LAMBDA``; read here by value
 #: so this module imports nothing of the fact's writer).
 LAMBDA_SHAPE: Final[str] = "lambda"
+#: The shape of a Swift key-path literal (``arguments.KEY_PATH``).
+KEY_PATH_SHAPE: Final[str] = "key_path"
+
+
+def names_a_key_path(written: str) -> bool:
+    """Does the written parameter type's head NAME end in ``KeyPath``
+    (``KeyPath<R, V>``, ``WritableKeyPath``, ``Swift.PartialKeyPath<R>?``,
+    TCA's ``CaseKeyPath<Action, Void>``)? Then a key-path literal is a known
+    fit for it (:func:`fits`).
+
+    LEXICAL: the name is read, never resolved. ``CaseKeyPath`` is a library
+    typealias the repository does not declare, so no declaration could be
+    looked up; and a repository type merely named ``...KeyPath`` would be
+    read the same way. That is safe because of the direction the verdict
+    is used in. A key-path literal's ``FITS`` only ever keeps a candidate
+    in: it is never a ``MISMATCH`` (nothing is dropped), never ``EXACT``
+    (``overload_arity.best_by_arguments`` chooses on ``EXACT`` alone), and
+    :func:`shown` reads it as not known, so the count's preference
+    (``overload_arity.best_by_arity_shown``, ``swift.py``'s
+    ``_swift_not_outranked``) and a favoured overload setting a disfavoured
+    one aside (``overload_arity.without_disfavoured``) never rest on it.
+    Its one effect: a disfavoured overload taking a key path is not set
+    aside by a favoured one whose fit for the literal is unknown, and the
+    two are left a tie (TCA's ``store.send(\\.path)`` beside
+    ``send(_: Action)`` and the disfavoured ``send(_: CaseKeyPath<..>)``)."""
+    text = written.strip()
+    while text.startswith("@"):
+        text = text.split(None, 1)[1] if " " in text else ""
+    text = _without_nullable(text)[0]
+    if text.startswith(("[", "(")):
+        return False  # an array, a dictionary, a tuple or a function type
+    return _head(text).rsplit(".", 1)[-1].endswith("KeyPath")
+
+
+def shown(
+    arguments: Sequence[Mapping[str, Any]], found: Sequence[str],
+) -> list[str]:
+    """The verdicts ``found`` for ``arguments`` as evidence that a candidate
+    takes the call: a key-path literal's ``FITS`` read as ``UNKNOWN``, since
+    it is lexical and may only keep a candidate in (:func:`names_a_key_path`);
+    every other verdict as found."""
+    # ``found`` may be longer than ``arguments``: a call no binding takes is
+    # one ``MISMATCH`` even with no argument (:func:`verdicts`).
+    return [
+        UNKNOWN if verdict == FITS and at < len(arguments)
+        and arguments[at].get("shape") == KEY_PATH_SHAPE else verdict
+        for at, verdict in enumerate(found)
+    ]
 
 
 def bindings(

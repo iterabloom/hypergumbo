@@ -16,6 +16,7 @@ import pytest
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.arguments import (
     ARGUMENTS_KEY,
+    KEY_PATH,
     LAMBDA,
     NULL,
     argument_entry,
@@ -47,6 +48,9 @@ class TestTheBuilder:
         origin = call_origin("url", argument_count=1, receiver_type_hint="Server")
         assert argument_entry(shape=LAMBDA) == {"shape": "lambda"}
         assert argument_entry(shape=NULL, label="x") == {"shape": "null", "label": "x"}
+        assert argument_entry(shape=KEY_PATH) == {"shape": "key_path"}
+        with pytest.raises(ValueError):
+            argument_entry(shape=KEY_PATH, trailing=True)  # only a closure is trailing
         assert argument_entry(origin=origin) == {"origin": origin}
         assert argument_entry(shape=LAMBDA, trailing=True) == {"shape": "lambda", "trailing": True}
         assert argument_entry(shape=LAMBDA, trailing=False) == {"shape": "lambda", "trailing": False}

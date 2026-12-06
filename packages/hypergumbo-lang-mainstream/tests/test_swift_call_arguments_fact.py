@@ -49,6 +49,7 @@ LAMBDA = {"shape": "lambda"}
 #: A closure in the parentheses, and the unlabelled trailing closure.
 PAREN = {**LAMBDA, "trailing": False}
 TRAIL = {**LAMBDA, "trailing": True}
+KEY_PATH = {"shape": "key_path"}
 
 
 class TestTheStubStatesItsArguments:
@@ -64,6 +65,11 @@ class TestTheStubStatesItsArguments:
         ("    let v: K = .make(a: 1) { 2 }\n    _ = v\n", "make", [{"label": "a"}, TRAIL]),
         ("    unknown(p: 1, nil, \"s\")\n", "unknown", [{"label": "p"}, {}, {}]),
         ("    let b = Box<Int>.make(a: [1])\n    _ = b\n", "make", [{"label": "a"}]),
+        # A key-path literal, of one component or several, rooted or not; a
+        # call on a key path is another value; an implicit member is not one.
+        ("    k.m(\\.a, y: \\K.b.c, f: \\.d?.e)\n", "m",
+         [KEY_PATH, {"label": "y", **KEY_PATH}, {"label": "f", **KEY_PATH}]),
+        ("    k.m(\\.a.appending(path: \\.b), .c)\n", "m", [{}, {}]),
     ])
     def test_entries(self, tmp_path: Path, call: str, method: str, expected: list[dict[str, str]]) -> None:
         stubs = _stubs(tmp_path / "s", call, method)
