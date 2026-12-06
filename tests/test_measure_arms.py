@@ -604,9 +604,11 @@ def repo(tmp_path: Path) -> Path:
     return r
 
 
-def _row(commit: str, tree: str, sha: str, state: str = "clean") -> dict[str, Any]:
+def _row(commit: str, tree: str, sha: str, state: str = "clean", base: str = "",
+         comparison: str = "pair") -> dict[str, Any]:
     row: dict[str, Any] = dict.fromkeys(ma.COLUMNS, 0)
-    row.update(commit=commit, tree=tree, trees_sha256=sha, state=state)
+    row.update(commit=commit, tree=tree, trees_sha256=sha, state=state, base_commit=base,
+               comparison=comparison)
     return row
 
 
@@ -617,6 +619,7 @@ def test_covered_prints_the_measured_prefix_and_stops_at_the_first_unmeasured(
     short = tmp_path / "short.txt"
     short.write_text("a swift /r/a\n")
     sha, short_sha = ma.sha256_file(trees), ma.sha256_file(short)
+    b0 = _git(repo, "rev-parse", "HEAD")
     c1 = _commit(repo, "packages/p/src/m.py", "1\n")
     c2 = _commit(repo, "docs/x.md", "doc\n")                 # rides along
     c3 = _commit(repo, "packages/p/src/m.py", "3\n")
@@ -625,22 +628,75 @@ def test_covered_prints_the_measured_prefix_and_stops_at_the_first_unmeasured(
     arm = tmp_path / "arm"
     arm.mkdir()
     ma.append_rows(arm / ma.MEASURED, [
-        _row(c1, "a", sha), _row(c1, "b", sha),
-        _row(c3, "a", short_sha), _row(c3, "b", short_sha),   # made with a shorter list
-        _row(c3, "a", sha), _row(c3, "b", sha, state="dirty"),
-        _row(c4, "a", sha), _row(c4, "b", sha)])
+        _row(c1, "a", sha, base=b0), _row(c1, "b", sha, base=b0),
+        _row(c3, "a", short_sha, base=b0), _row(c3, "b", short_sha, base=b0),  # a shorter list
+        _row(c3, "a", sha, base=b0), _row(c3, "b", sha, state="dirty", base=b0),
+        _row(c3, "b", sha, base=c2),                          # against another base
+        _row(c3, "b", sha, base=c3, comparison="self"),       # the commit against itself
+        _row(c4, "a", sha, base=b0), _row(c4, "b", sha, base=b0)])
     span = f"{_git(repo, 'rev-parse', 'HEAD~5')}..HEAD"
     assert ma.run_covered(span, arm, trees, repo=repo) == 1
     out = capsys.readouterr().out
     assert f"git cherry-pick {c1} {c2}\n" in out
-    assert f"first unmeasured: {c3} change packages/p/src/m.py  (no clean row for: b)" in out
+    assert (f"first unmeasured: {c3} change packages/p/src/m.py  (no clean row against the base "
+            "for: b)") in out
     assert f"not covered after it: {c4}" in out and f"not covered after it: {c5}" in out
-    ma.append_rows(arm / ma.MEASURED, [_row(c3, "b", sha)])
+    ma.append_rows(arm / ma.MEASURED, [_row(c3, "b", sha, base=b0)])
     assert ma.run_covered(span, arm, trees, repo=repo) == 0
     assert f"git cherry-pick {c1} {c2} {c3} {c4} {c5}" in capsys.readouterr().out
     # a shorter trees file is satisfied by its own rows only
     assert ma.run_covered(span, arm, short, repo=repo) == 1
     assert "nothing to cherry-pick" in capsys.readouterr().out
+    # the rows answer only for their own base: from c1, nothing is measured
+    assert ma.run_covered(f"{c1}..HEAD", arm, trees, repo=repo) == 1
+    out = capsys.readouterr().out
+    assert "measured prefix: 1 of 4" in out and f"first unmeasured: {c3}" in out
+
+
+def test_a_self_comparison_never_counts_in_covered(repo: Path, tmp_path: Path) -> None:
+    """Review H2: `compare arm arm` at each commit used to make the range 'covered'."""
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /r/t\n")
+    b0 = _git(repo, "rev-parse", "HEAD")
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    arm = make_arm(tmp_path / "arm", {"t": (NODES, [edge(S, D1, 10)])}, commit=c1,
+                   trees_sha=ma.sha256_file(trees))
+    assert ma.run_compare(arm, arm) == 0
+    (row,) = rows(arm)
+    assert (row["comparison"], row["base_commit"], row["commit"]) == ("self", c1, c1)
+    assert ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo) == 1
+    # control: the same arm against a base arm at b0 counts
+    base = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])}, commit=b0,
+                    trees_sha=ma.sha256_file(trees))
+    assert ma.run_compare(base, arm) == 0
+    assert rows(arm)[-1]["comparison"] == "pair"
+    assert rows(arm)[-1]["base_analyzer_identity"] == "i" * 16
+    assert ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo) == 0
+
+
+def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, tmp_path: Path) -> None:
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /r/t\n")
+    b0 = _git(repo, "rev-parse", "HEAD")
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", ma.sha256_file(trees), base=b0)])
+    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 0  # control
+    with pytest.raises(ma.Refusal, match="not an ancestor"):
+        ma.run_covered(f"{c1}..{b0}", arm, trees, repo=repo)
+    with pytest.raises(ma.Refusal, match="holds no commit"):
+        ma.run_covered(f"{c1}..{c1}", arm, trees, repo=repo)
+    with pytest.raises(ma.Refusal, match="three|two dots"):
+        ma.run_covered(f"{b0}...{c1}", arm, trees, repo=repo)
+    _git(repo, "checkout", "-q", "-b", "side", b0)
+    side = _commit(repo, "packages/p/src/n.py", "s\n")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "evil merge", "side")
+    merge = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ma.Refusal, match=f"merge commits.*\\n  {merge} evil merge"):
+        ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo)
+    assert side  # the side commit is in the range too; the merge is what is refused
 
 
 def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Path) -> None:
@@ -880,7 +936,8 @@ def test_main_dispatches_and_turns_a_refusal_into_exit_2(
     trees = tmp_path / "trees.txt"
     trees.write_text("t swift /repo\n")
     monkeypatch.chdir(repo)
-    assert ma.main(["covered", "HEAD..HEAD", str(n), "--trees-file", str(trees)]) == 0
+    _commit(repo, "docs/z.md", "z\n")
+    assert ma.main(["covered", "HEAD~1..HEAD", str(n), "--trees-file", str(trees)]) == 0
     seen: dict[str, Any] = {}
     monkeypatch.setattr(ma, "run_survey", lambda tf, out, **kw: seen.update(kw) or 0)
     assert ma.main(["survey", str(trees), str(tmp_path / "o"), "--allow-dirty",
