@@ -577,6 +577,13 @@ def _delegate(classified: _Type, written: str, table: Optional[LanguageTypes]) -
     return family, _type_argument_count(text) + table.delegates[head]
 
 
+def _is_any(written: str, table: LanguageTypes) -> bool:
+    """Is ``written`` the language's top type itself (``Any``, ``Any?``,
+    ``Swift.Any``), not a composition with it (``Any & Sendable``)?"""
+    bare = written.strip().rstrip("?!").strip()
+    return table.aliases.get(bare, bare) in table.top
+
+
 def fits(
     argument: Mapping[str, Any],
     parameter_type: Optional[str],
@@ -607,6 +614,8 @@ def fits(
     if table is None:
         return UNKNOWN
     shape = argument.get("shape")
+    if table.binds_by_label and shape != "null" and _is_any(parameter_type, table):
+        return FITS  # Swift: every value, a closure included, converts to ``Any``
     if shape == "null":
         return (
             MISMATCH if parameter.kind == _BUILTIN and parameter.name in table.primitives
