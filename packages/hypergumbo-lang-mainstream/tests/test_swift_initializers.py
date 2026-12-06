@@ -556,6 +556,26 @@ func use(x: Int) {
         assert _at(calls, 15) == [(15, "use", "B.init", 6)]
         assert _at(calls, 16) == [(16, "use", "C.init", 10)]
 
+    def test_a_key_path_fit_is_no_ground_for_the_rank(self, tmp_path: Path) -> None:
+        # ``P(\\.a)``: ``init(_: KeyPath<R, Int>)`` binds exactly and the
+        # literal's fit for it is read from the type's NAME, which may only
+        # keep a candidate in: it does not show the exact one takes the
+        # call, so the defaulted one stays beside it and the construction
+        # stays on the type, as with nothing stated (``Q(x)``).
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct P {
+    init(_ p: KeyPath<R, Int>) {}
+    init(_ v: V, b: Int = 0) {}
+}
+func use(x: Int) {
+    _ = P(\\.a)
+    _ = P(x)
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 6) == [(6, "use", "P", 1)]
+        assert _at(calls, 7) == [(7, "use", "P", 1)]
+
     def test_an_undeclared_type_takes_only_an_exact_binding(self, tmp_path: Path) -> None:
         # Alamofire's ``extension OperationQueue``: the all-defaulted
         # convenience init's ``self.init()`` is Foundation's ``init()``, which

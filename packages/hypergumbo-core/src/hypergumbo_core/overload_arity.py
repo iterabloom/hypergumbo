@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, FITS, MISMATCH, TABLES, UNKNOWN, cannot_bind
+from .argument_fit import EXACT, FITS, MISMATCH, TABLES, UNKNOWN, cannot_bind, shown
 from .paths import normalize_path
 from .symbol_kinds import runs_on_a_value, runs_on_the_type
 
@@ -393,7 +393,9 @@ def best_by_arity_shown(
         c for c in narrow_by_arity(candidates, arg_count)
         if c.id not in chosen and c.id != caller_id and arity_bounds(c) is not None
     ]
-    if not rest or any(all(v in _SHOWN for v in judge(arguments, b)) for b in best):
+    if not rest or any(
+        all(v in _SHOWN for v in shown(arguments, judge(arguments, b))) for b in best
+    ):
         return best
     readings = [reading(b) for b in best]
     for c in rest:
@@ -517,8 +519,12 @@ def without_disfavoured(
     shows the plain one cannot take ``.case``. Where the other's fit is
     unknown and the disfavoured one's is not (Alamofire's two-parameter
     closure against a one-parameter ``(HTTPURLResponse) -> Void``, which only
-    a tuple could take), the attribute decides nothing and the later steps
-    judge both. A candidate the judge finds a definite ``MISMATCH`` for an
+    a tuple could take; TCA's ``store.send(\\.path)``, a key-path literal
+    being a known fit for ``CaseKeyPath<Action, Void>`` and unknown for
+    ``Action``), the attribute decides nothing and the later steps judge
+    both. The other's verdicts are read through ``argument_fit.shown``: a
+    key-path literal's fit is read from a type's name and keeps a candidate
+    in, never sets one aside. A candidate the judge finds a definite ``MISMATCH`` for an
     argument (a closure against a repository value type) sets nothing
     aside, and the disfavoured one is chosen.
 
@@ -534,7 +540,7 @@ def without_disfavoured(
     is ``UNKNOWN`` like the other's, and the attribute decides."""
     count = len(arguments)
     plain = [
-        list(judge(arguments, c)) for c in narrow_by_arity(candidates, count)
+        shown(arguments, judge(arguments, c)) for c in narrow_by_arity(candidates, count)
         if not disfavoured(c) and c.id != caller_id
     ]
     if not plain:

@@ -21,7 +21,8 @@ dict holding only what the caller's own code states:
   cast. The text of a type node or the language's name for a literal, never
   parsed out of ``Symbol.signature`` (ADR-0058);
 * ``shape``: ``"lambda"`` (a lambda, anonymous function or method
-  reference) or ``"null"`` (the null literal), when no type is stated;
+  reference), ``"null"`` (the null literal) or ``"key_path"`` (a Swift
+  key-path literal, ``\\.path``), when no type is stated;
   a ``lambda`` may say how many parameters it declares (``arity``: C#
   ``x => ..`` 1, ``(a, b) => ..`` 2, ``() => ..`` 0), which a delegate
   type of another parameter count cannot take (``argument_fit``), and
@@ -64,8 +65,10 @@ ARGUMENTS_KEY: Final[str] = "arguments"
 LAMBDA: Final[str] = "lambda"
 #: The null literal.
 NULL: Final[str] = "null"
+#: A key-path literal (Swift ``\.path``, ``\Root.path``).
+KEY_PATH: Final[str] = "key_path"
 #: The shapes an entry may state (a bounded enum).
-SHAPES: Final[frozenset[str]] = frozenset({LAMBDA, NULL})
+SHAPES: Final[frozenset[str]] = frozenset({LAMBDA, NULL, KEY_PATH})
 
 #: The keys an entry may hold. ``type``, ``shape`` and ``origin`` exclude
 #: one another.
