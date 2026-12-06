@@ -20,8 +20,9 @@ states nothing about its receiver now states where it came from:
   the name leaves the origin unknown, so none is stated.
 
 The producing call is stated as a stub of it would state it (its callee, a
-path call's qualifier, ``call_construct``, the receiver type the analyzer
-gives its own receiver), and the shared pass resolves it and reads its
+path call's qualifier, ``call_construct``), its own receiver by that
+receiver's origin when it is a call's result and by the analyzer's type only
+where the source writes the type, and the shared pass resolves it and reads its
 declared return type. A stub the analyzer already types keeps its
 ``receiver_type_hint`` and states no origin; calls in macro token trees are
 unchanged: the only receiver they are read with is ``self``.
@@ -104,8 +105,13 @@ def _bound(tmp_path: Path, app: str, caller: str = "run") -> list[str]:
     )
 
 
-_ME_ON_BUILDER = {"kind": "call", "callee": "me", "receiver_type_hint": "Builder",
-                  "call_construct": "method"}
+#: ``Builder::new()`` as a producing call: a path call, its qualifier stated
+#: as a qualifier.
+_NEW_BUILDER = {"kind": "call", "callee": "new", "qualifier": "Builder"}
+#: ``Builder::new().me()``: the receiver of ``me`` is a call's result, stated
+#: by its own origin, never by the type the analyzer gives it.
+_ME_ON_BUILDER = {"kind": "call", "callee": "me", "call_construct": "method",
+                  "receiver": _NEW_BUILDER}
 
 
 class TestInlineCalls:
@@ -114,7 +120,7 @@ class TestInlineCalls:
         assert _origin(tmp_path, app, callee="search") == {
             "kind": "call", "callee": "finish", "call_construct": "method",
             "receiver": {"kind": "call", "callee": "line_number", "call_construct": "method",
-                         "receiver_type_hint": "Builder"},
+                         "receiver": _NEW_BUILDER},
         }
 
     def test_the_shared_pass_binds_the_chain(self, tmp_path: Path) -> None:
@@ -134,8 +140,8 @@ class TestInlineCalls:
         """``.cast::<u8>()`` is the method ``cast``, its type arguments left out."""
         app = "pub fn run() { Builder::new().cast::<u8>().go(); }\n"
         assert _origin(tmp_path, app) == {
-            "kind": "call", "callee": "cast", "receiver_type_hint": "Builder",
-            "call_construct": "method",
+            "kind": "call", "callee": "cast", "call_construct": "method",
+            "receiver": _NEW_BUILDER,
         }
 
     def test_self_dot_call(self, tmp_path: Path) -> None:
@@ -308,8 +314,9 @@ class TestShadowing:
 
 class TestDepth:
     def test_a_chain_at_the_cap_is_stated_and_past_it_none(self, tmp_path: Path) -> None:
-        at_cap = "Builder::new()" + ".me()" * DEPTH_CAP + ".go()"
-        past = "Builder::new()" + ".me()" * (DEPTH_CAP + 1) + ".go()"
+        # ``Builder::new()`` is a link too.
+        at_cap = "Builder::new()" + ".me()" * (DEPTH_CAP - 1) + ".go()"
+        past = "Builder::new()" + ".me()" * DEPTH_CAP + ".go()"
         app = f"pub fn run() {{ {at_cap}; }}\npub fn deep() {{ {past}; }}\n"
         (stated,) = _stubs(tmp_path, app, "run", "go")
         depth, origin = 0, stated.meta["receiver_origin"]
@@ -324,7 +331,9 @@ class TestStatedAsAStubWouldBe:
     def test_the_producing_call_reads_as_its_own_stub(self, tmp_path: Path) -> None:
         """``b.other().go()`` with ``other`` declared in a file the caller's
         file does not declare: ``other`` is a stub too, and the origin of
-        ``go``'s receiver states exactly its facts."""
+        ``go``'s receiver states its facts, save its receiver: ``b`` is bound
+        to a call, so it is stated by that call's origin, not by the type the
+        analyzer's stub of ``other`` carries."""
         files_app = (
             "pub fn run() { let b = Builder::new(); b.other().go(); }\n"
         )
@@ -339,10 +348,10 @@ class TestStatedAsAStubWouldBe:
             e.meta["callee_name"]: e.meta for e in result.edges
             if e.src == src and not e.is_resolved and e.edge_type == "calls"
         }
-        producing = {k: v for k, v in stubs["other"].items()
-                     if k in ("receiver_type_hint", "qualifier", "call_construct")}
+        assert stubs["other"]["receiver_type_hint"] == "Builder"
         assert stubs["go"]["receiver_origin"] == {
-            "kind": "call", "callee": stubs["other"]["callee_name"], **producing,
+            "kind": "call", "callee": stubs["other"]["callee_name"],
+            "call_construct": stubs["other"]["call_construct"], "receiver": _NEW_BUILDER,
         }
 
     def test_a_path_call_and_a_bare_call_as_producing_calls(self, tmp_path: Path) -> None:
@@ -433,3 +442,93 @@ class TestAMethodCallRunsOnlyAFunctionTakingSelf:
                          if e.edge_type == "calls" and e.src == src and e.is_resolved)
         assert "InsertStatement::returning" in reached
         assert "InsertStatement::borrowed" in reached
+
+
+_WRAPPED = """\
+pub struct Conn { pub n: u8 }
+impl Conn { pub fn iter(&self) -> Rows { Rows } }
+pub struct Rows;
+impl Rows { pub fn count(&self) -> usize { 0 } pub fn me(&self) -> Rows { Rows } }
+pub struct Holder { pub conn: Conn }
+pub fn open() -> Option<Conn> { None }
+pub fn tried() -> Result<Conn, ()> { Err(()) }
+pub fn holder() -> Holder { Holder { conn: Conn { n: 0 } } }
+"""
+
+
+class TestAHintIsStatedOnlyWhereTheTypeIsWritten:
+    """Inside an origin, a producing call's own receiver is stated by its own
+    origin when it is a call's result, and by the analyzer's type only when
+    the source writes that type. The analyzer's return-type registry unwraps
+    ``Option`` / ``Result`` with no ``?`` written: ``open().iter()`` is typed
+    ``Conn::iter`` there, and an origin carrying that hint would bind
+    ``Rows::count`` for ``open().iter().count()``, which runs
+    ``Option::iter`` and ``Iterator::count``."""
+
+    def _root(self, tmp_path: Path, app: str) -> Path:
+        files = {
+            "Cargo.toml": _CARGO,
+            "src/lib.rs": "pub mod m;\npub mod app;\n",
+            "src/m.rs": _WRAPPED,
+            "src/app.rs": "use crate::m::*;\n\n" + app,
+        }
+        for rel, text in files.items():
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_text(text)
+        return tmp_path
+
+    def _count(self, tmp_path: Path, app: str) -> tuple[Any, list[str]]:
+        """The origin stated for ``count``, and what the calls of ``run`` reach."""
+        root = self._root(tmp_path, app)
+        (stub,) = [
+            e for e in analyze_rust(root).edges
+            if e.edge_type == "calls" and not e.is_resolved
+            and (e.meta or {}).get("callee_name") == "count"
+        ]
+        linked = analyze_and_link(root)
+        by_id = {s.id: s.name for s in linked.symbols}
+        src = next(s.id for s in linked.symbols if s.name == "run")
+        reached = sorted(by_id.get(e.dst, e.dst) for e in linked.edges
+                         if e.edge_type == "calls" and e.src == src and e.is_resolved)
+        return (stub.meta or {}).get("receiver_origin"), reached
+
+    def test_an_inline_wrapped_result_is_stated_by_its_origin(self, tmp_path: Path) -> None:
+        origin, reached = self._count(tmp_path, "pub fn run() -> usize { open().iter().count() }\n")
+        assert origin == {"kind": "call", "callee": "iter", "call_construct": "method",
+                          "receiver": {"kind": "call", "callee": "open"}}
+        assert "Rows::count" not in reached
+
+    def test_a_local_bound_through_try_is_stated_by_nothing(self, tmp_path: Path) -> None:
+        """``c`` is typed by the analyzer through ``?`` (its own stubs keep
+        that typing); inside an origin it is stated by nothing."""
+        app = "pub fn run() -> Result<usize, ()> { let c = tried()?; Ok(c.iter().me().count()) }\n"
+        origin, _ = self._count(tmp_path, app)
+        assert origin is None
+
+    def test_a_field_of_a_call_bound_local_is_stated_by_nothing(self, tmp_path: Path) -> None:
+        app = "pub fn run() -> usize { let h = holder(); h.conn.iter().me().count() }\n"
+        origin, _ = self._count(tmp_path, app)
+        assert origin is None
+
+    def test_written_types_are_stated(self, tmp_path: Path) -> None:
+        """A parameter (with ``mut``), a ``let x: T``, a struct literal and a
+        field of a parameter write the type: the analyzer's hint is stated
+        for the innermost link, and the pass binds ``Rows::count``."""
+        stated = {"kind": "call", "callee": "me", "call_construct": "method",
+                  "receiver": {"kind": "call", "callee": "iter", "call_construct": "method",
+                               "receiver_type_hint": "Conn"}}
+        for app in (
+            "pub fn run(c: Conn) -> usize { c.iter().me().count() }\n",
+            "pub fn run(mut c: Conn) -> usize { c.iter().me().count() }\n",
+            "pub fn run() -> usize { let c: Conn = open().unwrap(); c.iter().me().count() }\n",
+            "pub fn run() -> usize { let c = Conn { n: 1 }; c.iter().me().count() }\n",
+            "pub fn run(h: Holder) -> usize { h.conn.iter().me().count() }\n",
+        ):
+            origin, reached = self._count(tmp_path, app)
+            assert origin == stated, app
+            assert "Rows::count" in reached, app
+
+    def test_a_destructured_parameter_is_not_told(self, tmp_path: Path) -> None:
+        app = "pub fn run((c, _n): (Conn, u8)) -> usize { c.iter().me().count() }\n"
+        origin, _ = self._count(tmp_path, app)
+        assert origin is None

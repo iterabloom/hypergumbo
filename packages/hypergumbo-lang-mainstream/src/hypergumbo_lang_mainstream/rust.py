@@ -130,12 +130,17 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      receiver came from (``receiver_origin``, ADR-0064 step 1): an inline
      call (``a.b().g()``, a chain link by link, at most
      ``receiver_origin.DEPTH_CAP`` deep) or a local whose ``let`` in force
-     at the use (``_rust_let_value_in_force``: shadowing read, a pattern of
+     at the use (``_rust_binding_in_force``: shadowing read, a pattern of
      the name between them leaving it unknown) binds it to a call, through
      parentheses and ``&`` only. Never through ``?``, ``.await`` or the
      ``.unwrap()`` family: a wrapped value is not typed as what it wraps.
      The producing call is stated as a stub of it would state it
-     (``_rust_path_call``, ``_rust_method_receiver``); the shared pass
+     (``_rust_path_call``, ``_rust_method_receiver``), save its own
+     receiver (``_link_receiver``): a call's result, inline or a local bound
+     to one, is stated by its own origin, and the analyzer's type only where
+     the source writes it (``self``, a parameter, ``let x: T``, a struct
+     literal, a field of one of these), never one its return-type registry
+     read through ``Result`` / ``Option``; the shared pass
      resolves it and reads its callee's ``meta["return_type"]``, written
      here from the declaration's type node as the source writes it. A
      method or trait function that takes no ``self`` is recorded
@@ -4484,7 +4489,7 @@ def _rust_free_fn_return_types(
 
 #: Constructs whose pattern binds a name over the code they hold: a closure's
 #: parameters, a ``for`` loop's pattern, a ``match`` arm's pattern, an
-#: ``if let`` / ``while let`` condition's patterns (``_rust_let_value_in_force``).
+#: ``if let`` / ``while let`` condition's patterns (``_rust_binding_in_force``).
 _RUST_PATTERN_SCOPES: dict[str, str] = {
     "closure_expression": "parameters",
     "for_expression": "pattern",
@@ -4501,13 +4506,22 @@ def _rust_names_in(node: "tree_sitter.Node", source: bytes) -> set[str]:
     return {node_text(n, source) for n in iter_tree(node) if n.type == "identifier"}
 
 
-def _rust_let_value_in_force(
+#: What binds a name at a use (``_rust_binding_in_force``): a plain ``let``
+#: with no written type (its value), a binding whose type the source writes
+#: (a ``let x: T``, a function parameter), or what cannot be told.
+_RUST_LET = "let"
+_RUST_WRITTEN = "written"
+_RUST_UNKNOWN = "unknown"
+
+
+def _rust_binding_in_force(
     name: str, use: "tree_sitter.Node", source: bytes,
-) -> "tree_sitter.Node | None":
-    """The value of the ``let`` binding of ``name`` in force at ``use``, when
-    it is a plain ``let name = <value>;`` with no written type; ``None`` when
-    the binding is anything else, or when what binds the name there cannot be
-    told.
+) -> "tuple[str, tree_sitter.Node | None]":
+    """What binds ``name`` at ``use``: ``(_RUST_LET, value)`` for a plain
+    ``let name = <value>;`` with no written type, ``(_RUST_WRITTEN, None)``
+    for a ``let name: T`` or a parameter ``name: T`` of the enclosing
+    function, ``(_RUST_UNKNOWN, None)`` for anything else or when what binds
+    the name there cannot be told.
 
     Walked outward from ``use`` to its function: in each enclosing block the
     statements BEFORE the one holding ``use`` are read from the last, so a
@@ -4516,8 +4530,7 @@ def _rust_let_value_in_force(
     block that ended before ``use`` is never seen. A closure parameter, a
     ``for`` / ``match`` / ``if let`` / ``while let`` pattern of the name, or a
     destructuring ``let`` that names it, on the way out: not told (the value
-    is a pattern's part), ``None``. A function's parameters end the walk:
-    the analyzer types those itself."""
+    is a pattern's part). At the function, its parameters."""
     child, node = use, use.parent
     while node is not None and node.type != "function_item":
         if node.type == "block":
@@ -4527,9 +4540,11 @@ def _rust_let_value_in_force(
                 pattern = stmt.child_by_field_name("pattern")
                 if pattern is None or name not in _rust_names_in(pattern, source):
                     continue
-                if pattern.type != "identifier" or stmt.child_by_field_name("type") is not None:
-                    return None
-                return stmt.child_by_field_name("value")
+                if pattern.type != "identifier":
+                    return _RUST_UNKNOWN, None
+                if stmt.child_by_field_name("type") is not None:
+                    return _RUST_WRITTEN, None
+                return _RUST_LET, stmt.child_by_field_name("value")
         field = _RUST_PATTERN_SCOPES.get(node.type)
         binder = node.child_by_field_name(field) if field is not None else None
         # A condition binds through its ``let`` patterns only: the rest of it
@@ -4540,9 +4555,32 @@ def _rust_let_value_in_force(
             for p in (c.child_by_field_name("pattern"),) if p is not None
         ]
         if any(name in _rust_names_in(p, source) for p in patterns):
-            return None
+            return _RUST_UNKNOWN, None
         child, node = node, node.parent
-    return None
+    params = node.child_by_field_name("parameters") if node is not None else None
+    for param in params.named_children if params is not None else ():
+        pattern = param.child_by_field_name("pattern") if param.type == "parameter" else None
+        if pattern is not None and name in _rust_names_in(pattern, source):
+            plain = pattern.type == "identifier" or (
+                pattern.type == "mut_pattern" and pattern.named_child_count == 2
+            )
+            return (_RUST_WRITTEN if plain else _RUST_UNKNOWN), None
+    return _RUST_UNKNOWN, None
+
+
+def _rust_unwrapped_value(
+    value: "tree_sitter.Node | None",
+) -> "tree_sitter.Node | None":
+    """``value`` seen through parentheses and ``&`` / ``&mut``, and nothing
+    else: ``(f())``, ``&f()``, ``&mut (f())`` are ``f()``."""
+    while value is not None and value.type in (
+        "parenthesized_expression", "reference_expression",
+    ):
+        value = (
+            value.child_by_field_name("value") if value.type == "reference_expression"
+            else next((c for c in value.children if c.is_named), None)
+        )
+    return value
 
 
 def _rust_path_call(
@@ -5139,11 +5177,11 @@ def _extract_edges_from_file(
     def _origin_of_call(call: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
         """Where a receiver that is the result of ``call`` came from
         (``receiver_origin``): the call stated as a stub of it would state it,
-        its own receiver by the type the analyzer gives it or, untyped, by its
-        own origin. ``None`` past ``budget`` links, for a call whose own
-        receiver nothing states, and for a projection of a ``Result`` /
-        ``Option`` (``.unwrap()``, ``.expect()``, ...): a wrapped value is not
-        typed as what it wraps."""
+        except its own receiver, which is stated as ``_link_receiver`` says.
+        ``None`` past ``budget`` links, for a call whose own receiver nothing
+        states, and for a projection of a ``Result`` / ``Option``
+        (``.unwrap()``, ``.expect()``, ...): a wrapped value is not typed as
+        what it wraps."""
         function = call.child_by_field_name("function")
         if budget < 1 or function is None:
             return None
@@ -5164,30 +5202,58 @@ def _extract_edges_from_file(
         callee = node_text(field, source)
         if callee in _RUST_RESULT_PROJECTORS:
             return None
-        hint = _rust_method_receiver(
+        hint, inner = _link_receiver(value, call, budget)
+        if hint is not None:
+            return call_origin(callee, receiver_type_hint=hint, call_construct="method")
+        return call_origin(callee, call_construct="method", receiver=inner) if inner else None
+
+    def _link_receiver(
+        value: "tree_sitter.Node", call: "tree_sitter.Node", budget: int,
+    ) -> "tuple[str | None, dict[str, Any] | None]":
+        """How an origin states the receiver ``value`` of a producing method
+        call: ``(hint, None)``, ``(None, origin)`` or neither.
+
+        A receiver that is a call's result (inline, or a local whose ``let``
+        in force binds it to a call) is stated by its own origin, so the
+        shared pass types every link from the callee's written return type
+        by Rust's rules. The analyzer's type is stated only for a receiver
+        whose type the source writes: ``self`` and a field chain from it, a
+        parameter or a ``let x: T`` (and a field chain from one), a struct
+        literal. Its other types come from call results read through the
+        return-type registry, which unwraps ``Result`` / ``Option`` with no
+        ``?`` written; such a hint inside an origin would type a wrapped value
+        as what it wraps."""
+        if value.type == "call_expression":
+            return None, _origin_of_call(value, budget - 1)
+        root = value
+        while root.type == "field_expression" and root.child_by_field_name("value") is not None:
+            root = root.child_by_field_name("value")
+        written = root.type == "self"
+        if root.type == "identifier":
+            kind, bound = _rust_binding_in_force(node_text(root, source), root, source)
+            if kind == _RUST_LET and root is value:
+                bound = _rust_unwrapped_value(bound)
+                if bound is not None and bound.type == "call_expression":
+                    return None, _origin_of_call(bound, budget - 1)
+            written = kind == _RUST_WRITTEN or (
+                kind == _RUST_LET and bound is not None and bound.type == "struct_expression"
+            )
+        if not written:
+            return None, None
+        return _rust_method_receiver(
             value, call, source, analyzer,
             var_types.at(call) if var_types is not None else {},
             var_type_paths.at(call) if var_type_paths is not None else {},
             free_fn_return_type,
-        ).hint
-        if hint is not None:
-            return call_origin(callee, receiver_type_hint=hint, call_construct="method")
-        inner = _origin_of_value(value, budget - 1)
-        return call_origin(callee, call_construct="method", receiver=inner) if inner else None
+        ).hint, None
 
     def _origin_of_value(value: "tree_sitter.Node", budget: int) -> dict[str, Any] | None:
         """Where an untyped receiver ``value`` came from: an inline call, or a
         local whose ``let`` in force binds it to a call (through parentheses
-        and ``&`` / ``&mut`` only; ``_rust_let_value_in_force``)."""
+        and ``&`` / ``&mut`` only; ``_rust_binding_in_force``)."""
         if value.type == "identifier":
-            bound = _rust_let_value_in_force(node_text(value, source), value, source)
-            while bound is not None and bound.type in (
-                "parenthesized_expression", "reference_expression",
-            ):
-                bound = (
-                    bound.child_by_field_name("value") if bound.type == "reference_expression"
-                    else next((c for c in bound.children if c.is_named), None)
-                )
+            kind, bound = _rust_binding_in_force(node_text(value, source), value, source)
+            bound = _rust_unwrapped_value(bound) if kind == _RUST_LET else None
             value = bound if bound is not None else value
         return _origin_of_call(value, budget) if value.type == "call_expression" else None
 
