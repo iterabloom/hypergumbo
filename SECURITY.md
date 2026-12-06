@@ -39,7 +39,7 @@ Families with no site in the tree today (adding one fails the gate until it is r
 
 ### Independent check: the observed I/O manifest
 
-Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 19 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no embeddings, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
+Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 21 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no embeddings, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
 
 **Read the claims below as CLAIMS UNDER TEST, not as assurances.** They state what each entry-point category is *intended* to do. What the analysis actually reports is:
 
@@ -219,18 +219,29 @@ default (below):
   - git, for cache-key fingerprinting and repo identity
     (rev-parse HEAD, rev-list --max-parents=0 HEAD,
     config --get remote.origin.url). No fetch, no push, no network.
+    Every git launch goes through repo_inspect_git, which accepts
+    only the subcommands swept for configuration that starts a
+    program (git status is refused: its clean filter cannot be
+    turned off), overrides that configuration with -c options,
+    refuses every transport (GIT_NO_LAZY_FETCH,
+    GIT_ALLOW_PROTOCOL empty) and drops the GIT_* variables that
+    redirect git or name a program.
   - gitleaks, for the best-effort secret scan. Reads content on
     stdin, reports findings on stdout, and runs in an empty scratch
     directory, so it reads no .gitleaks.toml or .gitleaksignore from
     the analysed repository. Runs only when the optional binary is
-    installed.
+    installed, found outside the analysed repository.
   - rust-analyzer --version, scip-python --version,
     scip-typescript --version and scip-java --version, capability
     probes that read nothing (scip-java's launcher, run for the
     first time, fetches its own jars into Coursier's cache; its
     install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
     executes a project's build.rs and proc macros when it indexes,
-    and a default run never asks it to.
+    and a default run never asks it to. Each binary is found on the
+    PATH entries that are absolute and outside the analysed
+    repository, and asked from a fresh scratch directory, so a
+    toolchain file of the repository (rust-toolchain.toml read by
+    the rustup proxy) cannot pick the program.
 
 When an analyser backend is ENABLED, analysis subcommands also launch
 its indexer through the declared analyser_backend zone (INV-tusos):
@@ -343,7 +354,7 @@ Each statement below was checked against the code on 2026-11-06.
 
 - Reads the files of the repository you point it at.
 - Writes only under `~/.cache/hypergumbo/` (`$XDG_CACHE_HOME/hypergumbo/` if set) and short-lived files in the system temp directory. It never writes into the repository it analyses unless you name an `-o` path inside it ([ADR-0047](docs/adr/0047-catalogue-scope-and-user-visible-homes.md) ruling 9). The one write outside the cache and temp is the offer in the last bullet of this list. One command writes more than the file you name: `survey --out X.json` also writes `X.4k.json`, `X.16k.json` and `X.64k.json` (the same map compacted to those token budgets) and a directory `X.slices/` holding one slice per detected route handler, all beside `X.json`. `--no-sketch-fan-out --no-handler-slices` suppresses them, so exactly one file is written.
-- Runs `git` read-only: `rev-parse HEAD`, `rev-list --max-parents=0 HEAD` and `config --get remote.origin.url` for cache keys and repository identity, `ls-tree HEAD` when file discovery checks for submodules and committed directories, and `check-ignore --no-index --stdin` (file names on stdin) to leave out files git ignores and does not track. With in-repo catalogues opted in, it also runs `ls-files --error-unmatch` and `status --porcelain` on the catalogue files. If they are installed, it also runs `gitleaks` to scan for secrets and `rust-analyzer --version`; the version check does not index anything.
+- Runs `git` read-only: `rev-parse HEAD`, `rev-list --max-parents=0 HEAD` and `config --get remote.origin.url` for cache keys and repository identity, `ls-tree HEAD` when file discovery checks for submodules and committed directories, and `check-ignore --no-index --stdin` (file names on stdin) to leave out files git ignores and does not track. With in-repo catalogues opted in, it also runs `ls-files -s --error-unmatch` and `ls-tree HEAD` on the catalogue files and compares their blob ids with the files' contents itself; it never runs `git status`, which would run the repository's clean filter. If they are installed, it also runs `gitleaks` to scan for secrets and `rust-analyzer --version`; the version check does not index anything. scip-typescript is asked `--version` on every run, and scip-python and scip-java when you turn their backends on.
 - Makes no network connection. With embeddings support installed, the sketch loads its model (`microsoft/unixcoder-base`) from `~/.cache/huggingface/` (or `$HF_HOME`) only. If it is not there, it runs without embeddings and says to run `hypergumbo install-embeddings`, which downloads it. `pip install 'hypergumbo[embeddings]'` installs the library but not the model. This relies on Hugging Face's offline mode, which hypergumbo turns on before the model library loads. If you have set `HF_HUB_OFFLINE` to a value that turns offline mode off (such as `0` or `false`), hypergumbo replaces it with `1` for that run.
 - If a directory `~/hypergumbo` exists (for example, a clone of this repository), an interactive run asks once whether to write example config files into `~/hypergumbo/.hypergumbo-examples/`. It records your answer in `~/.local/state/hypergumbo/offers.json` (`$XDG_STATE_HOME/hypergumbo/` if set). It does not ask while the path you analysed is `~/hypergumbo`, lies inside it, or contains it.
 
@@ -387,7 +398,10 @@ The allowlist currently records one open finding:
 - Catalogue data inside the repository (the catalogue keys in `.hypergumbo.toml` and the files in `.hypergumbo/<family>.d/`) is ignored until you opt in with `--in-repo-catalogues` or `hypergumbo trust-catalogues` ([ADR-0061](docs/adr/0061-catalogue-tiers-for-every-family.md)). Its preferences do load by default, and that is how it can switch on scip-python.
 - Its `test_input_dirs` key also loads by default: the directories it lists are classified as test code, so a taint flow from them is left out of a `verify-claims` verdict (counted as `declared_test_input_sourced`; `--include-non-production-sources` counts it again). The run names the declaration on stderr, in the sketch's Overview and in `supply_chain_summary.declared_test_inputs`.
 - It cannot turn on the rust-analyzer backend, and it cannot make hypergumbo write into it.
-- If gitleaks is installed, it runs in an empty directory of its own, so the repository's `.gitleaks.toml` and `.gitleaksignore` cannot hide secret-scan findings. Your own `GITLEAKS_CONFIG` still applies. gitleaks is handed the sketch's text, which quotes your source; hypergumbo runs `~/.local/bin/gitleaks` if present, otherwise the first `gitleaks` on your `PATH`, and `install-gitleaks` puts 8.30.0 there only after checking the archive's SHA-256 against the one gitleaks published. A gitleaks installed any other way is not checked.
+- If gitleaks is installed, it runs in an empty directory of its own, so the repository's `.gitleaks.toml` and `.gitleaksignore` cannot hide secret-scan findings. Your own `GITLEAKS_CONFIG` still applies. gitleaks is handed the sketch's text, which quotes your source; hypergumbo runs `~/.local/bin/gitleaks` if present, otherwise the first `gitleaks` on your `PATH` outside the repository, and `install-gitleaks` puts 8.30.0 there only after checking the archive's SHA-256 against the one gitleaks published. A gitleaks installed any other way is not checked.
+- The repository's own `.git` cannot make git start a program. Every git command hypergumbo runs on it is given `-c` options that turn off `core.fsmonitor`, hooks, the pager, credential helpers and signature checks, and `log` and `show` get `--no-ext-diff --no-textconv`. Every transport is refused, so a partial clone cannot fetch, and `git status`, whose clean filter the repository picks through `.gitattributes`, is never run. The `GIT_*` variables that point git at another repository or name a program are not passed on. git is found on the `PATH` entries that are absolute and outside the repository.
+- The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from an empty directory of its own, so a `rust-toolchain.toml` or `.tool-versions` in the repository is not read by the rustup proxy or a version manager's shim. The cost: from that directory rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
+- Not closed by the above: an absolute `PATH` entry inside the repository is detected only where hypergumbo knows the repository's root (a default run does; `install-* --check` and `add-extras` do not). A version file in a parent of the system temp directory, which other local users can write, is read by a shim as it would be anywhere. When a backend is on, its index run finds its program on your whole `PATH`, entries inside the repository included; scip-python, which the repository's `.hypergumbo.toml` can turn on, is found that way, and it changes into the repository and starts `pip` and `python` from your `PATH`, where a relative entry resolves inside the repository.
 - It does control everything the parsers read. hypergumbo has no sandbox of its own, so a file crafted to exploit a parser bug would run with your permissions.
 
 ### Text the sketch quotes from the repository

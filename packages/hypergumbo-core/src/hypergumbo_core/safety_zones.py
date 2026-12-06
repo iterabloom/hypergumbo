@@ -764,8 +764,16 @@ def install_artifact_unlink(path: Path) -> None:
 # WHAT UNITES THESE THREE, since it is not what they read. It is what they
 # CANNOT do: none writes to the host filesystem, none takes a network action on
 # the user's behalf, and none executes code originating in the analysed
-# repository. That last one is the load-bearing property -- see
-# :func:`repo_inspect_probe`.
+# repository. That last one is the load-bearing property, and it is not a
+# property of the program alone: git starts programs its configuration names
+# (fsmonitor, hooks, filters, diff drivers, gpg, the transport for a lazy
+# fetch), and a version manager starts the program a version file names. So
+# :func:`repo_inspect_git` owns git's hardening (the subcommands it runs, the
+# ``-c`` overrides, the environment it scrubs), and the callers of
+# :func:`repo_inspect_probe` and :func:`repo_inspect_scan` resolve the
+# program outside the repository and run it from a scratch directory
+# (``tool_probe``, ``gitleaks.get_gitleaks_path``). What each of them does
+# not close is in its docstring.
 #
 # THREE WRAPPERS, NOT ONE, despite near-identical bodies. This mirrors the
 # existing cache_write / user_out_write / tmp_artifact_write split: the taint
@@ -984,7 +992,11 @@ def repo_inspect_scan(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPr
     scan, which reads source content on stdin and reports findings on stdout.
     It is the widest-reading member of the zone -- it sees every byte handed to
     it -- and the one whose disclosure matters most to a user deciding whether
-    to run hypergumbo on a private repository.
+    to run hypergumbo on a private repository. The caller picks the program:
+    ``gitleaks.get_gitleaks_path`` resolves it outside the analysed
+    repository (``tool_path.resolve_outside``) and the scan runs in an empty
+    scratch directory, so the repository supplies neither the scanner nor
+    its configuration.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
@@ -997,12 +1009,21 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     the environment. The narrowest member of the zone.
 
     WHAT RUNS IS THE CALLER'S RESOLUTION. This wrapper launches ``argv[0]``
-    with the caller's working directory and ``PATH``; from a directory inside
-    the analysed repository a relative ``PATH`` entry or a version-manager
-    shim can make that a program of the repository's. The scip-typescript
-    probe resolves its binary (and ``node``) outside the repository and runs
-    from a scratch directory (``scip_typescript_install``,
-    ``tool_path``). The other probes through this wrapper do not do that yet.
+    with whatever working directory and environment it is handed; from a
+    directory inside the analysed repository a relative ``PATH`` entry or a
+    version-manager shim (the rustup proxy reading ``rust-toolchain.toml``)
+    can make that a program of the repository's. Every probe a run makes
+    therefore comes through :mod:`hypergumbo_core.tool_probe`: the binary is
+    resolved over the ``PATH`` entries that are absolute and outside the
+    repository root (an answer inside it is refused), and ``--version`` runs
+    from a fresh scratch directory with that ``PATH``. rust-analyzer,
+    scip-python and scip-java go through ``tool_probe.unavailable_reason``;
+    scip-typescript, which also checks ``node``, calls its
+    ``version_answer``. NOT CLOSED: a probe called without the repository
+    root (``install-* --check``, ``add-extras``, the CLI's pre-scans) cannot
+    tell an absolute ``PATH`` entry inside the repository from any other;
+    the scratch directory's ancestors (the system temp directory, ``/``) are
+    searched by a shim like any directory's.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
