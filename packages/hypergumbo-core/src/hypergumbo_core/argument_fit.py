@@ -817,8 +817,11 @@ def bindings(
     a call that writes none, :data:`UNSTATED` when the caller does not know:
     the call's argument list does not say whether a closure was written in
     the parentheses or after them, so the candidate argument
-    (:func:`_trailing_of`) is bound both ways. A labelled closure (``} b:
-    { }``) binds by its label either way.
+    (:func:`_trailing_of`) is bound both ways and the answer is the UNION of
+    the two readings: a candidate either binds is kept. It is a reading of
+    what the contract states, not of what was written: a contract key saying
+    which closure is trailing would make it one reading. A labelled closure
+    (``} b: { }``) binds by its label either way.
     """
     if not isinstance(labels, list) or not isinstance(parameters, list) or len(labels) != len(
         parameters,
