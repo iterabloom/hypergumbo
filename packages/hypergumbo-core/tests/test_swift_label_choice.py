@@ -37,14 +37,15 @@ import pytest
 from hypergumbo_core.analyze.base import make_unresolved_edge
 from hypergumbo_core.argument_fit import (
     EXACT, FITS, MISMATCH, UNKNOWN, Binding, NOT_DECLARED, TypeWorld, bindings, binds,
-    cannot_bind, takes_closure, verdicts,
+    bound_types, cannot_bind, takes_closure, verdicts,
 )
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
 from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
 from hypergumbo_core.overload_arity import (
-    disfavoured, parameter_entry, reaches, without_disfavoured,
+    best_by_arity, best_by_arity_shown, disfavoured, parameter_entry, reaches,
+    without_disfavoured,
 )
 
 LAMBDA: dict[str, Any] = {"shape": "lambda"}
@@ -792,3 +793,41 @@ class TestADisfavouredOverload:
         candidates = [getattr(self, m) for m in members]
         left = without_disfavoured(candidates, [LAMBDA] * count, judge)
         assert [names[c.id] for c in left] == kept
+
+
+class TestWhatTheReadingsLeaveOpen:
+    """Where the readings of a binding say nothing, nothing is set aside."""
+
+    LIB = "lib/Svc.swift"
+    PLAIN: ClassVar[Symbol] = _method("Svc.put", LIB, 2, [None], [_p("x", "Int")])
+    MARKED: ClassVar[Symbol] = _method(
+        "Svc.put", LIB, 6, [None], [_p("x", "Double")], attributes=["_disfavoredOverload"],
+    )
+
+    @staticmethod
+    def _unknown(arguments: Any, candidate: Symbol) -> list[str]:
+        return [UNKNOWN] * len(arguments)
+
+    def test_labels_and_parameters_not_one_to_one_give_no_types(self) -> None:
+        assert bound_types([{}], [None, "x"], [_p("a", "Int")]) is None
+
+    def test_nothing_stated_is_the_count_alone(self) -> None:
+        defaulted = _method("Svc.put", self.LIB, 10, [None, "tag"],
+                            [_p("x", "Int"), _p("tag", "Int", default=True)])
+        candidates = [self.PLAIN, defaulted]
+        assert best_by_arity_shown(
+            candidates, 1, None, self._unknown, lambda c: None,
+        ) == best_by_arity(candidates, 1) == [self.PLAIN]
+
+    @pytest.mark.parametrize("readings", [
+        # one candidate's types are not known
+        {2: None, 6: frozenset({("Double",)})},
+        # either takes the arguments more than one way, at other types
+        {2: frozenset({("Int",), ("Float",)}), 6: frozenset({("Double",)})},
+    ])
+    def test_a_disfavoured_one_stays(self, readings: dict[int, Any]) -> None:
+        left = without_disfavoured(
+            [self.PLAIN, self.MARKED], [{}], self._unknown,
+            lambda c: readings[c.span.start_line],
+        )
+        assert left == [self.PLAIN, self.MARKED]
