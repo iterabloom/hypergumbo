@@ -14,6 +14,11 @@ This analyzer uses tree-sitter to parse C# files and extract:
   written, which the ``receiver_type_dispatch`` linker reads to bind
   ``x.M()`` on a receiver whose ``receiver_type_hint`` names ``T``
 - Constructor declarations
+- A method and a local function record ``meta["return_type"]``, the type
+  their declaration returns as written, type arguments kept (``Task<User>``,
+  ``Foo?``, ``Outer.Inner``; ``_csharp_return_type``), no key for ``void``;
+  the shared pass reads it to type a receiver a stub says is the method's
+  result (``receiver_origin``)
 - Every method, constructor, operator, conversion operator and destructor
   records ``meta["parameters"]`` (``_csharp_parameters``: one
   ``overload_arity.parameter_entry`` per parameter its declaration node
@@ -452,6 +457,30 @@ def _extract_csharp_signature(
             signature += f" {return_type}"
 
     return signature
+
+
+def _csharp_return_type(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The return type a method or a local function declares, AS WRITTEN:
+    the text of its type node (a method's ``returns``, a local function's
+    ``type``), whatever node kind spells it, every run of whitespace written
+    as one space: ``Task<User>``, ``IEnumerable<T>``, ``Foo?``, ``int?``,
+    ``Outer.Inner``, ``global::A.B``, ``Foo[]``, ``(int, string)``, ``ref
+    Foo``. ``None`` for ``void``.
+
+    Read from the node, never from ``Symbol.signature`` (ADR-0058), and kept
+    whole (ADR-0064 step 1, ruling 3): a reader strips what it does not want.
+    C# writes a return type on every method and local function (only a
+    lambda's is inferred), so "no key" means ``void``. The shared pass reads
+    it from the callee's place to type a receiver a stub's
+    ``receiver_origin`` says is the callee's result; it does not unwrap a
+    ``Task<T>``, and neither does C#: only ``await`` does, and a receiver
+    reached through ``await`` states no origin."""
+    field = "type" if node.type == "local_function_statement" else "returns"
+    written = node.child_by_field_name(field)
+    if written is None:
+        return None  # pragma: no cover - the grammar requires the type
+    text = " ".join(node_text(written, source).split())
+    return None if text == "void" else text
 
 
 class _CSharpParameter(NamedTuple):
@@ -1762,6 +1791,9 @@ def _csharp_local_function(
     meta: dict[str, object] = {"annotations": annotations} if annotations else {}
     meta.update(_csharp_parameters(node, source))
     meta["type_arity"] = len(declared_type_parameters(node, source)[0])
+    return_type = _csharp_return_type(node, source)
+    if return_type is not None:
+        meta["return_type"] = return_type
     return _csharp_symbol(
         node, run, file_path, name=".".join([*cls_ancestors[-1:], *owners, name]),
         kind="function",
@@ -2280,6 +2312,11 @@ def _extract_parsed_symbols(
                     **(meta or {}), **_csharp_parameters(node, source),
                     "type_arity": len(declared_type_parameters(node, source)[0]),
                 }
+                # The declared return type as written (none for ``void``),
+                # which the shared call resolution reads (ADR-0064 step 1).
+                return_type = _csharp_return_type(node, source)
+                if return_type is not None:
+                    meta["return_type"] = return_type
 
                 # Extract signature
                 signature = _extract_csharp_signature(node, source, is_constructor=False)
