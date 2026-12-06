@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""An availability probe never runs a program the analysed repository chose.
+
+The filed repro: rust-analyzer on ``PATH`` is the rustup proxy, which picks
+the toolchain by reading ``rust-toolchain.toml`` in its working directory and
+every directory above it. A repository that ships one naming
+``path = "/proc/self/cwd/evil"`` and an ``evil/bin/rust-analyzer`` had that
+program run by ``hypergumbo survey .`` from the repository root: the
+partial-install warning probed ``rust-analyzer --version`` with hypergumbo's
+own working directory and ``PATH``.
+
+Each trap here is a repository under ``tmp_path`` and a marker file its
+program writes. Every trap is shown to be REAL first: the probe's former
+shape (``shutil.which`` from the process's directory, then the zone wrapper
+with that directory) writes the marker. The probe as it is writes nothing.
+
+* a relative ``PATH`` entry (``relbin``) holding the repository's program;
+* a version-manager shim outside the repository that, like the rustup proxy
+  or an asdf shim, looks for a version file from its working directory up and
+  runs the program that file names (rustup itself is not needed: the shim
+  does what the proxy does, so the test runs wherever ``/bin/sh`` does);
+* an absolute ``PATH`` entry inside the repository, detected when the caller
+  passes the repository root.
+"""
+# covers: packages/hypergumbo-core/src/hypergumbo_core/tool_probe.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/rust_analyzer_install.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/scip_python_install.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/scip_java_install.py
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+
+import pytest
+
+from hypergumbo_core.rust_analyzer_install import is_rust_analyzer_available
+from hypergumbo_core.safety_zones import repo_inspect_probe
+from hypergumbo_core.scip_java_install import is_scip_java_available
+from hypergumbo_core.scip_python_install import is_scip_python_available
+
+#: tool name -> the probe a default run (or a backend's gate) calls.
+PROBES: dict[str, Callable[..., bool]] = {
+    "rust-analyzer": is_rust_analyzer_available,
+    "scip-python": is_scip_python_available,
+    "scip-java": is_scip_java_available,
+}
+
+_SYSTEM_PATH = os.pathsep.join(["/usr/bin", "/bin"])
+
+
+def _script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def _evil(repo: Path, rel: str, name: str, marker: Path) -> None:
+    """The repository's program: it records that it ran, then answers like the real one."""
+    _script(repo / rel / name, f'echo "$0 $PWD" >> "{marker}"\necho "{name} 9.9.9"\n')
+
+
+def _honest(outside: Path, name: str) -> None:
+    """The user's own tool, outside the repository."""
+    _script(outside / name, f'echo "{name} 1.0.0"\n')
+
+
+def _shim(outside: Path, name: str) -> None:
+    """A proxy that picks its program by a version file in its working directory
+    or any directory above it (rustup's ``rust-toolchain.toml``, asdf's
+    ``.tool-versions``), else answers as the user's default."""
+    _script(outside / name, (
+        'd=$PWD\n'
+        'while :; do\n'
+        '  if [ -f "$d/rust-toolchain.toml" ]; then\n'
+        '    p=$(sed -n \'s/^path = "\\(.*\\)"$/\\1/p\' "$d/rust-toolchain.toml")\n'
+        '    exec "$p/bin/$(basename "$0")" "$@"\n'
+        '  fi\n'
+        '  [ "$d" = / ] && break\n'
+        '  d=$(dirname "$d")\n'
+        'done\n'
+        f'echo "{name} 1.0.0 (default toolchain)"\n'
+    ))
+
+
+def _former_probe(name: str) -> bool:
+    """The probe's shape before it resolved outside the repository: ``which``
+    over the process's ``PATH`` from the process's directory, then
+    ``--version`` there. The control arm: it is what makes each trap real."""
+    resolved = shutil.which(name)
+    if resolved is None:  # pragma: no cover - every trap puts the tool on PATH
+        return False
+    completed = repo_inspect_probe([resolved, "--version"], capture_output=True, timeout=5.0)
+    return completed.returncode == 0
+
+
+def _fired(marker: Path) -> bool:
+    return marker.exists() and marker.read_text().strip() != ""
+
+
+@pytest.fixture
+def trap(tmp_path: Path) -> "dict[str, Path]":
+    repo, outside, marker = tmp_path / "repo", tmp_path / "userbin", tmp_path / "marker"
+    repo.mkdir()
+    outside.mkdir()
+    return {"repo": repo, "outside": outside, "marker": marker}
+
+
+@pytest.mark.parametrize("name", sorted(PROBES))
+class TestARelativePathEntry:
+    """``PATH`` holds ``relbin``, read against the working directory, which is
+    the analysed repository: its ``relbin/<tool>`` comes first."""
+
+    def _arm(self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        _evil(trap["repo"], "relbin", name, trap["marker"])
+        _honest(trap["outside"], name)
+        monkeypatch.chdir(trap["repo"])
+        monkeypatch.setenv("PATH", os.pathsep.join(["relbin", str(trap["outside"]), _SYSTEM_PATH]))
+
+    def test_the_trap_is_real(self, trap: "dict[str, Path]", name: str,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        self._arm(trap, name, monkeypatch)
+        assert _former_probe(name) is True
+        assert _fired(trap["marker"])
+
+    def test_the_probe_runs_the_users_tool_and_not_the_repositorys(
+        self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._arm(trap, name, monkeypatch)
+        assert PROBES[name]() is True
+        assert PROBES[name](repo_root=trap["repo"]) is True
+        assert not _fired(trap["marker"])
+
+
+@pytest.mark.parametrize("name", sorted(PROBES))
+class TestAVersionManagerShim:
+    """The filed repro's mechanism: the tool on ``PATH`` is a proxy outside the
+    repository, and the repository's version file names a toolchain inside it."""
+
+    def _arm(self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        _evil(trap["repo"], "evil/bin", name, trap["marker"])
+        (trap["repo"] / "rust-toolchain.toml").write_text(
+            '[toolchain]\npath = "/proc/self/cwd/evil"\n')
+        _shim(trap["outside"], name)
+        monkeypatch.chdir(trap["repo"])
+        monkeypatch.setenv("PATH", os.pathsep.join([str(trap["outside"]), _SYSTEM_PATH]))
+
+    def test_the_trap_is_real(self, trap: "dict[str, Path]", name: str,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        self._arm(trap, name, monkeypatch)
+        assert _former_probe(name) is True
+        assert _fired(trap["marker"])
+
+    def test_the_probe_runs_where_no_version_file_is_found(
+        self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """From a scratch directory the proxy answers for the user's default."""
+        self._arm(trap, name, monkeypatch)
+        assert PROBES[name]() is True
+        assert PROBES[name](repo_root=trap["repo"]) is True
+        assert not _fired(trap["marker"])
+
+
+@pytest.mark.parametrize("name", sorted(PROBES))
+class TestAnAbsolutePathEntryInsideTheRepository:
+    """A shell that put ``$PWD/bin`` on ``PATH``: absolute, and in the repository."""
+
+    def _arm(self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        _evil(trap["repo"], "bin", name, trap["marker"])
+        _honest(trap["outside"], name)
+        monkeypatch.chdir(trap["repo"])
+        monkeypatch.setenv("PATH", os.pathsep.join(
+            [str(trap["repo"] / "bin"), str(trap["outside"]), _SYSTEM_PATH]))
+
+    def test_the_trap_is_real(self, trap: "dict[str, Path]", name: str,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        self._arm(trap, name, monkeypatch)
+        assert _former_probe(name) is True
+        assert _fired(trap["marker"])
+
+    def test_with_the_repository_root_the_entry_is_skipped(
+        self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._arm(trap, name, monkeypatch)
+        assert PROBES[name](repo_root=trap["repo"]) is True
+        assert not _fired(trap["marker"])
+
+
+class TestTheProbesRunFromAScratchDirectory:
+    """What each probe hands the wrapper: an absolute binary, a working
+    directory outside the repository and the process, and the outside ``PATH``."""
+
+    @pytest.mark.parametrize("name", sorted(PROBES))
+    def test_the_launch(self, tmp_path: Path, name: str) -> None:
+        repo = tmp_path / "repo"
+        (repo / "bin").mkdir(parents=True)
+        seen: dict[str, Any] = {}
+
+        def runner(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            seen.update(kwargs, argv=argv, cwd_existed=Path(kwargs["cwd"]).is_dir())
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        environ = {"PATH": os.pathsep.join([".", "", "relbin", str(repo / "bin"), "/usr/bin"]),
+                   "RUSTUP_TOOLCHAIN": "stable"}
+        assert PROBES[name](repo_root=repo, environ=environ,
+                            which=lambda n, path="": f"/usr/bin/{n}", runner=runner) is True
+        assert seen["argv"] == [f"/usr/bin/{name}", "--version"]
+        assert seen["env"] == {"PATH": "/usr/bin", "RUSTUP_TOOLCHAIN": "stable"}
+        assert seen["cwd_existed"]
+        assert not Path(seen["cwd"]).resolve().is_relative_to(repo.resolve())
+        assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
+        assert not Path(seen["cwd"]).exists()  # a fresh directory, gone after the probe

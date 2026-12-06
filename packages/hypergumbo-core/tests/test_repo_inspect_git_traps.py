@@ -1,0 +1,397 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""No git process hypergumbo starts runs a program the analysed repository names.
+
+The filed repro: an analysed tree that ships its own ``.git``, configured as a
+partial clone (``extensions.partialClone``, ``remote.origin.promisor``,
+``remote.origin.uploadpack=<a script in the tree>``) with the HEAD commit
+object missing. ``hypergumbo sketch .`` ran that script 12 times per sketch:
+``sketch_embeddings._get_repo_fingerprint`` ran ``git rev-list`` with neither
+``GIT_NO_LAZY_FETCH`` nor discovery's ``GIT_*`` scrub, so git lazy-fetched.
+
+A shipped ``.git/config`` is attacker text, so every key that can make one of
+the commands hypergumbo runs start a program is a trap here: the promisor's
+upload-pack, ``core.fsmonitor`` (directly and through ``include.path``), a
+hook (``post-index-change``), a clean filter, ``diff.<driver>.textconv``,
+``diff.external``, ``log.showSignature`` with ``gpg.program``, and a
+repository that re-opens the transport with ``protocol.file.allow=always``.
+Each test first shows the trap is REAL: plain ``git`` running the same
+command writes the marker. Through ``repo_inspect_git`` it writes none, and
+the callers that run git on a default run (repository identity, the cache
+fingerprint, discovery, an in-repo catalogue's state, ``jank``'s history)
+write none either.
+"""
+# covers: packages/hypergumbo-core/src/hypergumbo_core/safety_zones.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/in_repo_catalogues.py
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hypergumbo_core import safety_zones
+from hypergumbo_core.safety_zones import repo_inspect_git
+
+#: The machine's git for set-up and the control arms, resolved once by absolute path.
+_GIT = shutil.which("git", path=os.pathsep.join(["/usr/bin", "/bin", "/usr/local/bin"])) or "/usr/bin/git"
+
+_SETUP = ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null",
+          "-c", "commit.gpgsign=false", "-c", "protocol.allow=never")
+
+#: Every git subcommand hypergumbo runs, with the arguments its caller gives.
+SUBCOMMANDS: dict[str, list[str]] = {
+    "rev-parse": ["rev-parse", "HEAD"],
+    "rev-list": ["rev-list", "--max-parents=0", "HEAD"],
+    "config": ["config", "--get", "remote.origin.url"],
+    "ls-tree": ["ls-tree", "-r", "-z", "--name-only", "HEAD"],
+    "check-ignore": ["check-ignore", "--no-index", "-z", "--stdin"],
+    "ls-files": ["ls-files", "-s", "--error-unmatch", "--", "cat.yaml"],
+    "log": ["log", "--first-parent", "--diff-merges=first-parent", "-M", "--raw", "--numstat",
+            "-z", "--reverse", "--no-color", "--format=%x00hgjank %H %ct"],
+    "for-each-ref": ["for-each-ref", "--merged", "HEAD", "--format=%(refname:short)",
+                     "refs/tags/v*"],
+    "show": ["show", "HEAD:cat.yaml"],
+}
+
+
+def _clean_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Set-up git: never the code under test, and nothing a trap can reach."""
+    return subprocess.run(
+        [_GIT, *_SETUP, *args], cwd=repo, check=True, capture_output=True, text=True,
+        env=_clean_env(),
+    ).stdout.strip()
+
+
+def _plain(repo: Path, args: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[bytes]":
+    """The control arm: git as a caller would run it with nothing added."""
+    kwargs.setdefault("env", _clean_env())
+    return subprocess.run([_GIT, *args], cwd=repo, input=b"a.txt\0", capture_output=True,
+                          timeout=20, **kwargs)
+
+
+def _wrapped(repo: Path, args: list[str]) -> "subprocess.CompletedProcess[bytes]":
+    return repo_inspect_git(["git", *args], cwd=repo, input=b"a.txt\0", capture_output=True,
+                            timeout=20)
+
+
+class Markers:
+    """One script per trap, each appending to its own marker file."""
+
+    def __init__(self, root: Path) -> None:
+        self.bin, self.out = root / "trapbin", root / "markers"
+        self.bin.mkdir()
+        self.out.mkdir()
+
+    def script(self, name: str, tail: str = "exit 0") -> str:
+        """A script that records its run. Only a filter is fed on stdin, so only
+        a filter drains it (an upload-pack that waited on stdin would deadlock
+        with the git that waits for it to speak first)."""
+        path = self.bin / name
+        drain = "cat >/dev/null 2>&1\n" if name in ("clean", "smudge") else ""
+        path.write_text(f'#!/bin/sh\necho "$0 $*" >> "{self.out / name}"\n{drain}{tail}\n')
+        path.chmod(0o755)
+        return str(path)
+
+    def fired(self) -> set[str]:
+        return {p.name for p in self.out.iterdir() if p.read_text().strip()}
+
+
+def _repo(root: Path) -> Path:
+    """Two commits of ``a.txt`` and ``cat.yaml``, a tag ``v1``."""
+    repo = root / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "cat.yaml").write_text("x: 1\n")
+    (repo / ".gitattributes").write_text("*.txt diff=evil\n*.yaml filter=evil\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "one")
+    (repo / "a.txt").write_text("one\ntwo\n")
+    _git(repo, "commit", "-q", "-am", "two")
+    _git(repo, "tag", "v1")
+    return repo
+
+
+@pytest.fixture
+def config_trap(tmp_path: Path) -> "tuple[Path, Markers]":
+    """A repository whose own config arms every key that names a program, plus a
+    signed HEAD for ``log.showSignature`` and stat-dirty files, so a command
+    that refreshes the index re-reads them through the clean filter."""
+    marks = Markers(tmp_path)
+    repo = _repo(tmp_path)
+    hooks = tmp_path / "hookdir"
+    hooks.mkdir()
+    hook = marks.script("hook")
+    for name in ("post-index-change", "reference-transaction", "post-checkout"):
+        (hooks / name).symlink_to(hook)
+    for key, value in (
+        ("core.fsmonitor", marks.script("fsmonitor")),
+        ("core.hooksPath", str(hooks)),
+        ("filter.evil.clean", marks.script("clean")),
+        ("filter.evil.smudge", marks.script("smudge")),
+        ("diff.evil.textconv", marks.script("textconv")),
+        ("diff.external", marks.script("extdiff")),
+        ("log.showSignature", "true"),
+        ("gpg.program", marks.script("gpg")),
+        ("core.pager", marks.script("pager")),
+        ("credential.helper", marks.script("cred")),
+        ("core.sshCommand", marks.script("ssh")),
+    ):
+        _git(repo, "config", key, value)
+    tree, parent = _git(repo, "rev-parse", "HEAD^{tree}"), _git(repo, "rev-parse", "HEAD")
+    signed = (f"tree {tree}\nparent {parent}\nauthor t <t@t> 1700000000 +0000\n"
+              "committer t <t@t> 1700000000 +0000\n"
+              "gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n"
+              "\nsigned\n")
+    sha = subprocess.run([_GIT, "hash-object", "-t", "commit", "-w", "--stdin"], cwd=repo,
+                         input=signed, capture_output=True, text=True, check=True,
+                         env=_clean_env()).stdout.strip()
+    _git(repo, "update-ref", "HEAD", sha)
+    for name in ("a.txt", "cat.yaml"):
+        os.utime(repo / name, (978307200, 978307200))
+    return repo, marks
+
+
+@pytest.fixture
+def promisor_trap(tmp_path: Path) -> "tuple[Path, Markers]":
+    """The filed repro: a partial clone missing its HEAD commit object, whose
+    promisor remote's upload-pack is a script the tree ships."""
+    marks = Markers(tmp_path)
+    repo = _repo(tmp_path)
+    head = _git(repo, "rev-parse", "HEAD")
+    loose = repo / ".git" / "objects" / head[:2] / head[2:]
+    loose.rename(repo / ".git" / "missing-head-object")
+    _git(repo, "config", "core.repositoryformatversion", "1")
+    _git(repo, "config", "extensions.partialClone", "origin")
+    _git(repo, "config", "remote.origin.url", str(tmp_path / "nowhere"))
+    _git(repo, "config", "remote.origin.promisor", "true")
+    _git(repo, "config", "remote.origin.uploadpack", marks.script("uploadpack", "exit 1"))
+    return repo, marks
+
+
+# ---------------------------------------------------------------------------
+# The promisor remote: lazy fetch runs the repository's upload-pack
+# ---------------------------------------------------------------------------
+
+_OBJECT_READERS = ["rev-list", "ls-tree", "log", "for-each-ref", "show"]
+
+
+class TestThePromisorTrap:
+    @pytest.mark.parametrize("sub", _OBJECT_READERS)
+    def test_the_trap_is_real(self, promisor_trap: "tuple[Path, Markers]", sub: str) -> None:
+        repo, marks = promisor_trap
+        _plain(repo, SUBCOMMANDS[sub])
+        assert marks.fired() == {"uploadpack"}
+
+    @pytest.mark.parametrize("sub", sorted(SUBCOMMANDS))
+    def test_no_command_through_the_wrapper_fetches(
+        self, promisor_trap: "tuple[Path, Markers]", sub: str,
+    ) -> None:
+        repo, marks = promisor_trap
+        _wrapped(repo, SUBCOMMANDS[sub])
+        assert marks.fired() == set()
+
+    def test_the_filed_repro_repository_identity_fetches_nothing(
+        self, promisor_trap: "tuple[Path, Markers]",
+    ) -> None:
+        from hypergumbo_core.sketch_embeddings import _get_repo_fingerprint
+
+        repo, marks = promisor_trap
+        assert len(_get_repo_fingerprint(repo)) == 16
+        assert marks.fired() == set()
+
+    def test_the_other_default_callers_fetch_nothing(
+        self, promisor_trap: "tuple[Path, Markers]",
+    ) -> None:
+        from hypergumbo_core import discovery
+        from hypergumbo_core.jank.history import HistoryError, read_history
+        from hypergumbo_core.repo_fingerprint import compute_repo_fingerprint
+
+        repo, marks = promisor_trap
+        (repo / "vendor").mkdir()
+        compute_repo_fingerprint(repo)
+        discovery._head_entries(str(repo / "vendor"))
+        discovery.refresh_vcs_ignored(repo)
+        with pytest.raises(HistoryError):
+            read_history(repo)
+        assert marks.fired() == set()
+
+    def test_a_repository_cannot_reopen_the_transport(
+        self, promisor_trap: "tuple[Path, Markers]",
+    ) -> None:
+        """``protocol.<name>.allow`` beats ``protocol.allow``, and the repository
+        can set it; ``GIT_ALLOW_PROTOCOL`` beats both. Shown with git ALLOWED to
+        lazy-fetch, so the transport rule alone is what holds."""
+        repo, marks = promisor_trap
+        _git(repo, "config", "protocol.file.allow", "always")
+        argv, env = safety_zones._git_launch(["git", *SUBCOMMANDS["rev-list"]], repo, None)
+        del env["GIT_NO_LAZY_FETCH"]
+        control = dict(env)
+        del control["GIT_ALLOW_PROTOCOL"]
+        subprocess.run(argv, cwd=repo, env=control, capture_output=True, timeout=20)
+        assert marks.fired() == {"uploadpack"}, "the control: -c protocol.allow=never alone loses"
+        (marks.out / "uploadpack").write_text("")
+        subprocess.run(argv, cwd=repo, env=env, capture_output=True, timeout=20)
+        assert marks.fired() == set()
+
+
+# ---------------------------------------------------------------------------
+# Keys in the repository's config that name programs
+# ---------------------------------------------------------------------------
+
+
+class TestTheConfigTrap:
+    @pytest.mark.parametrize(("args", "fires"), [
+        (SUBCOMMANDS["ls-files"], {"fsmonitor"}),
+        (["status", "--porcelain", "--", "cat.yaml"], {"fsmonitor", "clean", "hook"}),
+        (SUBCOMMANDS["log"], {"gpg"}),
+        (["log", "-p", "--no-show-signature", "-1", "--format=%H", "HEAD~1"], {"textconv"}),
+        (["log", "-p", "--ext-diff", "--no-show-signature", "-1", "--format=%H", "HEAD~1"],
+         {"extdiff"}),
+    ], ids=["ls-files", "status", "log", "log-p", "log-ext-diff"])
+    def test_the_trap_is_real(self, config_trap: "tuple[Path, Markers]",
+                              args: list[str], fires: set[str]) -> None:
+        repo, marks = config_trap
+        _plain(repo, args)
+        assert fires <= marks.fired()
+
+    @pytest.mark.parametrize("sub", sorted(SUBCOMMANDS))
+    def test_no_command_through_the_wrapper_runs_one(
+        self, config_trap: "tuple[Path, Markers]", sub: str,
+    ) -> None:
+        repo, marks = config_trap
+        assert _wrapped(repo, SUBCOMMANDS[sub]).returncode in (0, 1)
+        assert marks.fired() == set()
+
+    def test_a_patch_through_the_wrapper_runs_no_diff_program(
+        self, config_trap: "tuple[Path, Markers]",
+    ) -> None:
+        """``log -p`` is not a command hypergumbo runs; it is the one that reaches
+        textconv on this git, so it shows the options ``log`` is given."""
+        repo, marks = config_trap
+        _wrapped(repo, ["log", "-p", "-1", "--format=%H", "HEAD~1"])
+        assert marks.fired() == set()
+
+    def test_an_included_config_file_is_overridden_too(
+        self, config_trap: "tuple[Path, Markers]",
+    ) -> None:
+        repo, marks = config_trap
+        _git(repo, "config", "--unset", "core.fsmonitor")
+        extra = repo / "more.cfg"
+        extra.write_text(f"[core]\n\tfsmonitor = {marks.script('fsmonitor')}\n")
+        _git(repo, "config", "include.path", str(extra))
+        _plain(repo, SUBCOMMANDS["ls-files"])
+        assert marks.fired() == {"fsmonitor"}
+        (marks.out / "fsmonitor").write_text("")
+        _wrapped(repo, SUBCOMMANDS["ls-files"])
+        assert marks.fired() == set()
+
+    def test_status_is_refused(self, config_trap: "tuple[Path, Markers]") -> None:
+        """A clean filter is chosen by name in ``.gitattributes``, so no option
+        overrides it: the command that runs it is not run at all."""
+        repo, marks = config_trap
+        with pytest.raises(ValueError, match="status"):
+            _wrapped(repo, ["status", "--porcelain"])
+        assert marks.fired() == set()
+
+    def test_an_in_repo_catalogues_state_runs_nothing(
+        self, config_trap: "tuple[Path, Markers]",
+    ) -> None:
+        from hypergumbo_core.in_repo_catalogues import GIT_COMMITTED, git_state
+
+        repo, marks = config_trap
+        assert git_state(repo, repo / "cat.yaml") == GIT_COMMITTED
+        assert marks.fired() == set()
+
+    def test_jank_reads_history_and_runs_nothing(
+        self, config_trap: "tuple[Path, Markers]",
+    ) -> None:
+        from hypergumbo_core.jank.history import read_history, read_tags
+
+        repo, marks = config_trap
+        commits = read_history(repo)
+        assert len(commits) == 3
+        assert [t[0] for t in read_tags(repo, "v*", {c.sha for c in commits})] == ["v1"]
+        assert marks.fired() == set()
+
+
+# ---------------------------------------------------------------------------
+# The environment and PATH a git process gets
+# ---------------------------------------------------------------------------
+
+
+class TestTheEnvironment:
+    def test_injected_config_in_the_environment_is_dropped(
+        self, config_trap: "tuple[Path, Markers]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo, marks = config_trap
+        _git(repo, "config", "--unset", "core.fsmonitor")
+        fsmon = marks.script("fsmonitor")
+        injected = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor",
+                    "GIT_CONFIG_VALUE_0": fsmon}
+        _plain(repo, SUBCOMMANDS["ls-files"], env={**_clean_env(), **injected})
+        assert marks.fired() == {"fsmonitor"}
+        (marks.out / "fsmonitor").write_text("")
+        for key, value in injected.items():
+            monkeypatch.setenv(key, value)
+        _wrapped(repo, SUBCOMMANDS["ls-files"])
+        assert marks.fired() == set()
+
+    def test_git_dir_in_the_environment_does_not_redirect_the_query(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo = _repo(tmp_path)
+        other = tmp_path / "other"
+        other.mkdir()
+        _git(other, "init", "-q")
+        monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+        monkeypatch.setenv("GIT_WORK_TREE", str(other))
+        head = _wrapped(repo, ["rev-parse", "HEAD"])
+        assert head.returncode == 0
+        assert head.stdout.decode().strip() == _git(repo, "rev-parse", "HEAD")
+
+    def test_a_caller_env_is_scrubbed_too(self, tmp_path: Path) -> None:
+        repo = _repo(tmp_path)
+        _, env = safety_zones._git_launch(
+            ["git", "rev-parse", "HEAD"], repo,
+            {"PATH": "/usr/bin", "GIT_DIR": "/elsewhere", "GIT_EXTERNAL_DIFF": "x",
+             "GIT_ALLOW_PROTOCOL": "file", "KEEP": "1"})
+        assert "GIT_DIR" not in env and "GIT_EXTERNAL_DIFF" not in env
+        assert env["GIT_ALLOW_PROTOCOL"] == ""
+        assert env["KEEP"] == "1"
+
+    def test_a_relative_path_entry_cannot_supply_git(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo = _repo(tmp_path)
+        marks = Markers(tmp_path)
+        fake = repo / "bin" / "git"
+        fake.parent.mkdir()
+        fake.write_text(f'#!/bin/sh\necho "$0" >> "{marks.out / "git"}"\n')
+        fake.chmod(0o755)
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("PATH", os.pathsep.join(["bin", "/usr/bin", "/bin"]))
+        control = shutil.which("git")
+        assert control == os.path.join("bin", "git")
+        subprocess.run([control, "rev-parse", "HEAD"], cwd=repo, check=False)
+        assert marks.fired() == {"git"}
+        (marks.out / "git").write_text("")
+        head = repo_inspect_git([control, "rev-parse", "HEAD"], cwd=repo, capture_output=True)
+        assert head.returncode == 0 and len(head.stdout.strip()) == 40
+        assert marks.fired() == set()
+
+    def test_an_embedded_bare_repository_is_not_used(self, tmp_path: Path) -> None:
+        """A directory of the analysed tree that is itself a bare repository
+        would bring its own config; git is told to use none it was not named."""
+        bare = tmp_path / "tree" / "sub"
+        bare.mkdir(parents=True)
+        _git(bare, "init", "-q", "--bare")
+        assert _plain(bare, ["rev-parse", "--is-bare-repository"]).returncode == 0
+        assert _wrapped(bare, ["rev-parse", "--is-bare-repository"]).returncode != 0
