@@ -1567,6 +1567,65 @@ def _is_subscript(call: "tree_sitter.Node", source: bytes) -> bool:
     return args is not None and source[args.start_byte:args.start_byte + 1] == b"["
 
 
+def _swift_split_call_head(
+    call: "tree_sitter.Node", source: bytes,
+) -> "tree_sitter.Node | None":
+    """The call a trailing-closure WRAPPER completes, or ``None``.
+
+    tree-sitter-swift gives ``T(a: 1) { ... }`` as ONE ``call_expression``
+    (callee, then a ``call_suffix`` holding the arguments and the closures) in
+    a statement, a ``return`` or an argument, but as TWO when it initialises a
+    ``let`` / ``var`` in a body: an inner ``T(a: 1)`` and an outer
+    ``call_expression`` whose ``call_suffix`` holds only the trailing
+    closures; a ``try`` / ``await`` in front lands between them
+    (``call(try(call T(a)), {..})``). Swift has one call there: a closure
+    written after a call's parentheses is that call's trailing closure, and
+    calling a call's RESULT takes parentheses (``f(a)(b)``), so the outer
+    node is the call and the inner one is its callee and parenthesised
+    arguments.
+
+    The shape, read off the grammar's nodes and nothing else: the outer
+    ``call_suffix`` holds a closure and no parenthesised arguments, and the
+    call's first child, under any ``try`` / ``await``, is a
+    ``call_expression`` that is not a subscript. Every reader of a call's callee, receiver and arguments
+    (:func:`_swift_call_head`) reads the head through the outer node, and the
+    call walk skips the head itself (:func:`_swift_is_split_call_head`), so
+    the call is read once, with all its arguments.
+    """
+    suffix = find_child_by_type(call, "call_suffix")
+    if (
+        suffix is None
+        or find_child_by_type(suffix, "value_arguments") is not None
+        or find_child_by_type(suffix, "lambda_literal") is None
+    ):
+        return None
+    first = call.children[0]
+    while first.type in ("try_expression", "await_expression"):
+        first = first.named_children[-1]
+    if first.type != "call_expression" or _is_subscript(first, source):
+        return None
+    return first
+
+
+def _swift_call_head(call: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node":
+    """The node that holds a call's callee and parenthesised arguments: the
+    call itself, or the head of a split trailing-closure call
+    (:func:`_swift_split_call_head`)."""
+    return _swift_split_call_head(call, source) or call
+
+
+def _swift_is_split_call_head(node: "tree_sitter.Node", source: bytes) -> bool:
+    """Is ``node`` the head of a split trailing-closure call? The call walk
+    reads that call at its outer node, so the head is not a call of its own."""
+    parent = node.parent
+    while parent is not None and parent.type in ("try_expression", "await_expression"):
+        parent = parent.parent
+    if parent is None or parent.type != "call_expression":
+        return False
+    head = _swift_split_call_head(parent, source)
+    return head is not None and head.id == node.id
+
+
 #: The node types a parameter's declared TYPE parses as. ``some P``, ``any P``
 #: and ``P & Q`` are read too: a parameter whose type is not read is assumed
 #: able to take a trailing closure, which would admit ``init(_ r: some Reducer)``
@@ -1617,7 +1676,7 @@ def _swift_call_argument_labels(
     call: "tree_sitter.Node", source: bytes,
 ) -> list[str | None]:
     """The ARGUMENT LABELS a call site supplies, in order (``None`` where absent)."""
-    suffix = find_child_by_type(call, "call_suffix")
+    suffix = find_child_by_type(_swift_call_head(call, source), "call_suffix")
     args = find_child_by_type(suffix, "value_arguments") if suffix is not None else None
     labels: list[str | None] = []
     for arg in (args.children if args is not None else []):
@@ -1635,7 +1694,9 @@ def _swift_call_arguments(
     WI-sogof. The parenthesised arguments (:func:`_swift_call_argument_labels`),
     then each trailing closure: the first is unlabelled and may bind any
     function-typed parameter, a further one carries its label
-    (``V(x: 1) { } other: { }``).
+    (``V(x: 1) { } other: { }``). A call the grammar splits
+    (:func:`_swift_split_call_head`) has its parenthesised arguments in the
+    head and its closures in its own suffix: both are read.
     """
     args = [(label, False) for label in _swift_call_argument_labels(call, source)]
     suffix = find_child_by_type(call, "call_suffix")
@@ -2708,7 +2769,10 @@ def _extract_parsed_symbols(
                     meta=(
                         {"constructed_from": _sw_cf}
                         if (_sw_cf := constructed_from_callee(
-                            find_child_by_type(node, "call_expression"), source))
+                            _swift_call_head(_sw_init, source)
+                            if (_sw_init := find_child_by_type(node, "call_expression"))
+                            is not None else None,
+                            source))
                         else None
                     ),
                     stable_id=make_typed_stable_id(
@@ -2876,7 +2940,7 @@ def _swift_call_is_value_chain(call_node: "tree_sitter.Node", source: bytes) -> 
     here. Depth counts the nested ``navigation_expression`` nodes down the
     operand side: ``v.m`` is 1, ``v.p.m`` is 2.
     """
-    nav = find_child_by_type(call_node, "navigation_expression")
+    nav = find_child_by_type(_swift_call_head(call_node, source), "navigation_expression")
     depth = 0
     node: "tree_sitter.Node | None" = nav
     while node is not None and node.type == "navigation_expression":
@@ -2913,6 +2977,8 @@ def _extract_call_target(
         (callee_name, receiver_hint, has_receiver) — callee_name is empty
         string if no identifier could be extracted.
     """
+    # A split trailing-closure call is read at its head (``_swift_call_head``).
+    call_node = _swift_call_head(call_node, source)
     # Case 1: Direct call — call_expression has a simple_identifier child
     id_node = find_child_by_type(call_node, "simple_identifier")
     if id_node:
@@ -2920,7 +2986,9 @@ def _extract_call_target(
 
     # Case 2: Navigation call — call_expression has a navigation_expression child
     nav_node = find_child_by_type(call_node, "navigation_expression")
-    if not nav_node:  # pragma: no cover - well-formed Swift always has one of the above
+    if not nav_node:
+        # A call of no named callee: an immediately invoked closure
+        # (``{ .. }()``), a call of a call's result (``mk()()``).
         return ("", None, False)
 
     # Walk the navigation chain to find the last navigation_suffix's identifier
@@ -2976,7 +3044,7 @@ def _swift_implicit_member(call: "tree_sitter.Node", source: bytes) -> str | Non
     ``.init(x: 1)``: a ``prefix_expression`` of a ``.`` and a name), or
     ``None`` for any other call. Its owner is the type the context expects,
     which the call does not write."""
-    prefix = find_child_by_type(call, "prefix_expression")
+    prefix = find_child_by_type(_swift_call_head(call, source), "prefix_expression")
     if prefix is None or not prefix.children or prefix.children[0].type != ".":
         return None
     name = find_child_by_type(prefix, "simple_identifier")
@@ -2993,7 +3061,7 @@ def _swift_nav_receiver(
     *simple_identifier*, which a receiver that is an expression does not have.
     This returns the node itself so its type can be computed rather than named.
     """
-    nav = find_child_by_type(call, "navigation_expression")
+    nav = find_child_by_type(_swift_call_head(call, source), "navigation_expression")
     if nav is None:  # pragma: no cover - the caller only asks about nav calls
         return None
     return next(
@@ -3171,7 +3239,8 @@ def _swift_call_type(
     type, as a ``-> Self`` return type does.
     """
     callee_name, receiver_hint, has_receiver = _extract_call_target(call, source)
-    if not callee_name:  # pragma: no cover - defensive, mirrors the gate
+    if not callee_name:
+        # ``{ .. }()``, ``mk()()``: no callee is named, no type is known.
         return None
     if has_receiver:
         owner = env.name(receiver_hint) if receiver_hint else None
@@ -3403,9 +3472,10 @@ def _extract_var_type(
                 if opt_node is not None:
                     type_name = _swift_bare_type(node_text(opt_node, source))
         elif child.type == "call_expression" and type_name is None:
-            # Constructor call: `Store()`, `URLSession()`
-            # Extract the type from the constructor name
-            id_node = find_child_by_type(child, "simple_identifier")
+            # Constructor call: `Store()`, `URLSession()`, and
+            # `Store(a) { .. }`, which the grammar splits here
+            # (``_swift_call_head``). Extract the type from the constructor name
+            id_node = find_child_by_type(_swift_call_head(child, source), "simple_identifier")
             if id_node:
                 ctor_name = _swift_name(id_node, source)
                 # Constructor calls start with uppercase (WI-hojib: after any
@@ -4012,7 +4082,14 @@ def _extract_edges_from_file(
                     origin_run_id=run_id,
                 ))
 
-        elif node.type == "call_expression" and not _is_subscript(node, source):
+        elif (
+            node.type == "call_expression"
+            and not _is_subscript(node, source)
+            and not _swift_is_split_call_head(node, source)
+        ):
+            # A split trailing-closure call (``let s = T(a) { .. }``) is read
+            # once, at its outer node, with every argument; its head is no
+            # call of its own (``_swift_split_call_head``).
             # INV-bamij: a call in no function (a top-level statement, a
             # closure bound to a global ``let``) is anchored on the file.
             current_function: Optional[Symbol] = (
@@ -4036,7 +4113,9 @@ def _extract_edges_from_file(
                     callee_name, has_receiver = _implicit, True
                 if callee_name:
                     resolved = False
-                    _line = node.start_point[0] + 1
+                    # The callee's line: a split call's outer node starts at
+                    # a ``try`` / ``await`` in front, the head at the callee.
+                    _line = _swift_call_head(node, source).start_point[0] + 1
                     # Every stub says how many arguments the call writes, a
                     # trailing closure one each (``overload_arity``: the
                     # linkers keep the overloads that can take that many).
@@ -4722,24 +4801,14 @@ def _extract_vapor_usage_contexts(
         ))
 
     def handle_call(call: "tree_sitter.Node", bindings: dict[str, Optional[list[str]]]) -> None:
-        # A trailing-closure call ``f(args) { }`` parses two ways depending on
-        # position: as one call_expression (nav + call_suffix holding BOTH the
-        # value_arguments and the lambda), or — in an initializer — as a nested
-        # call_expression (inner ``f(args)`` + an outer call_suffix holding just
-        # the lambda). Normalize to (nav, path_suffix, closure_suffix).
-        outer_suffix = find_child_by_type(call, "call_suffix")
-        nav = find_child_by_type(call, "navigation_expression")
-        if nav is not None:
-            path_suffix = outer_suffix
-            closure_suffix = outer_suffix
-        else:
-            inner = find_child_by_type(call, "call_expression")
-            if inner is not None:
-                nav = find_child_by_type(inner, "navigation_expression")
-                path_suffix = find_child_by_type(inner, "call_suffix")
-            else:
-                path_suffix = outer_suffix
-            closure_suffix = outer_suffix
+        # A trailing-closure call ``f(args) { }`` is one call_expression, or --
+        # in an initializer -- a head ``f(args)`` inside an outer call whose
+        # suffix holds just the closures (``_swift_call_head``). The path is
+        # read from the head's suffix, the closures from the call's own.
+        head = _swift_call_head(call, source)
+        nav = find_child_by_type(head, "navigation_expression")
+        path_suffix = find_child_by_type(head, "call_suffix")
+        closure_suffix = find_child_by_type(call, "call_suffix")
         # Bindings used when descending into a trailing closure — extended only
         # for a `.group(...) { param in … }` sub-builder closure.
         descend_bindings = bindings
