@@ -21,6 +21,7 @@ repository. The end-to-end verdicts live in the mainstream package's
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -129,6 +130,64 @@ class TestGitState:
     ) -> None:
         (tmp_path / "a.yaml").write_text("x: 1\n")
         assert git_state(tmp_path, tmp_path / "a.yaml") == GIT_UNTRACKED
+
+    def test_the_states_match_git_status_on_an_ordinary_repository(
+        self, tmp_path: Path,
+    ) -> None:
+        """Control for the replacement of ``git status --porcelain``: on a
+        repository with no filters, every state reads as status read it."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        for name in ("clean", "edited", "staged", "staged-back", "link-target"):
+            (repo / f"{name}.yaml").write_text("x: 1\n")
+        os.symlink("link-target.yaml", repo / "link.yaml")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "c")
+        (repo / "edited.yaml").write_text("x: 2\n")
+        (repo / "staged.yaml").write_text("x: 2\n")
+        _git(repo, "add", "staged.yaml")
+        (repo / "staged-back.yaml").write_text("x: 2\n")
+        _git(repo, "add", "staged-back.yaml")
+        (repo / "staged-back.yaml").write_text("x: 1\n")
+        (repo / "new-staged.yaml").write_text("x: 1\n")
+        _git(repo, "add", "new-staged.yaml")
+        (repo / "loose.yaml").write_text("x: 1\n")
+        for name in sorted(p.name for p in repo.glob("*.yaml")):
+            status = subprocess.run(
+                [shutil.which("git") or "git", "status", "--porcelain", "--", name],
+                cwd=repo, capture_output=True, text=True, check=True).stdout
+            expected = (GIT_UNTRACKED if status.startswith("??")
+                        else GIT_MODIFIED if status.strip() else GIT_COMMITTED)
+            path = repo / name
+            if name == "link.yaml":  # git_state reads a link as what it points at
+                path = repo / "link-target.yaml"
+            assert git_state(repo, path) == expected, name
+
+    def test_a_sha256_repository(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "--object-format=sha256")
+        (repo / "a.yaml").write_text("x: 1\n")
+        _git(repo, "add", "a.yaml")
+        _git(repo, "commit", "-q", "-m", "c")
+        assert git_state(repo, repo / "a.yaml") == GIT_COMMITTED
+        (repo / "a.yaml").write_text("x: 2\n")
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+
+    def test_a_tracked_symlink_is_hashed_as_its_target_name(self, tmp_path: Path) -> None:
+        from hypergumbo_core.in_repo_catalogues import _blob_id
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        os.symlink("elsewhere.yaml", repo / "l.yaml")
+        _git(repo, "add", "l.yaml")
+        staged = subprocess.run([shutil.which("git") or "git", "ls-files", "-s", "l.yaml"],
+                                cwd=repo, capture_output=True, text=True, check=True).stdout
+        mode, oid = staged.split()[:2]
+        assert mode == "120000"
+        assert _blob_id(repo / "l.yaml", mode, len(oid)) == oid
 
     def test_is_inside(self, tmp_path: Path) -> None:
         assert is_inside(tmp_path, tmp_path / "x" / "y.yaml")

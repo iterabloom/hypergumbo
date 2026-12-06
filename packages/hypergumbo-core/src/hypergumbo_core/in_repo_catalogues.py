@@ -30,7 +30,9 @@ know who wrote a file in a working tree -- that is why the tier is named by
 location -- but it can say whether the file is ``committed`` (tracked and
 unchanged since HEAD), ``modified`` (tracked, changed locally) or
 ``untracked``. A directory that is not a git work tree tracks nothing, so its
-files read ``untracked``.
+files read ``untracked``. :func:`git_state` asks git only what it can answer
+without running a program the repository names (no ``git status``), and
+hashes the file itself.
 """
 
 from __future__ import annotations
@@ -120,12 +122,56 @@ def _git(repo_root: Path, *args: str) -> "tuple[int, str]":
     return proc.returncode, proc.stdout
 
 
+def _listed(listing: str, rel: str, oid_field: int) -> "Optional[tuple[str, str]]":
+    """``(mode, object id)`` of ``rel`` in ``-z`` output of ``ls-files -s``
+    (``oid_field`` 1) or ``ls-tree`` (``oid_field`` 2); ``None`` when absent."""
+    for record in listing.split("\0"):
+        meta, _, name = record.partition("\t")
+        fields = meta.split()
+        if name == rel and len(fields) > oid_field:
+            return fields[0], fields[oid_field]
+    return None
+
+
+def _blob_id(path: Path, mode: str, width: int) -> str:
+    """The object id git would give ``path``'s bytes as a blob, raw: no clean
+    filter, no end-of-line conversion. SHA-256 for a 64-digit id, else SHA-1."""
+    data = os.fsencode(os.readlink(path)) if mode == "120000" else path.read_bytes()
+    digest = hashlib.sha256() if width == 64 else hashlib.sha1(usedforsecurity=False)
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest()
+
+
 def git_state(repo_root: Path, path: Path) -> str:
-    """``committed``, ``modified`` or ``untracked`` for a file in the repo."""
+    """``committed``, ``modified`` or ``untracked`` for a file in the repo.
+
+    Tracked means in the index (``ls-files -s --error-unmatch``). Committed
+    means the index entry equals HEAD's (``ls-tree HEAD``) and the file's
+    bytes hash to that blob. NO ``git status``: it compares the work tree
+    with the index through the clean filter the repository's
+    ``.gitattributes`` names, and the repository picks the filter's name,
+    so no option keeps it from running (``safety_zones.repo_inspect_git``).
+    What that changes: the bytes are hashed raw, so a file whose working copy
+    differs from its blob only by what a filter or end-of-line conversion
+    undoes (a Git LFS pointer, ``core.autocrlf``) reads ``modified`` where
+    ``git status`` said clean; and a change of the executable bit alone reads
+    ``committed``.
+    """
     root = Path(repo_root).resolve()
-    rel = str(Path(path).resolve().relative_to(root))
-    rc, _ = _git(root, "ls-files", "--error-unmatch", "--", rel)
+    target = Path(path).resolve()
+    rel = target.relative_to(root).as_posix()
+    rc, staged = _git(root, "ls-files", "-s", "-z", "--error-unmatch", "--", rel)
     if rc != 0:
         return GIT_UNTRACKED
-    _, status = _git(root, "status", "--porcelain", "--", rel)
-    return GIT_MODIFIED if status.strip() else GIT_COMMITTED
+    _, committed = _git(root, "ls-tree", "-z", "HEAD", "--", rel)
+    index = _listed(staged, rel, 1)
+    if index is None or index != _listed(committed, rel, 2):
+        return GIT_MODIFIED
+    mode, oid = index
+    try:
+        same = _blob_id(target, mode, len(oid)) == oid
+    except OSError:  # pragma: no cover - the catalogue was just read from this path
+        same = False
+    return GIT_COMMITTED if same else GIT_MODIFIED
+
