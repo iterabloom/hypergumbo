@@ -71,7 +71,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      map of what is in scope (``ScopedVarTypes``); an inferred ``val``, a call result, a chained
      receiver, a parameterless member, ``this`` and ``asInstanceOf[T]`` are
      typed through the registry, a companion's ``apply`` (``Foo(..)``, by
-     argument count, else the case class ``Foo``) through the declarations,
+     argument count, else the case class ``Foo``) and a summoner
+     (``Show[Int]``, the ``apply`` with only implicit clauses) through the
+     declarations,
      and a ``for`` generator, a one-parameter
      lambda / ``case`` / ``_`` of an element-passing call and a ``.get`` /
      ``.head`` projection through the element registry. The
@@ -1303,9 +1305,10 @@ class _ScalaCallable(NamedTuple):
     first overload's answer and no clauses. ``explicit`` and ``clauses`` count
     the ``def``'s own parameter clauses (an extension method's receiver clause
     is not written at a method call), ``implicit`` / ``using`` ones counted
-    only in ``clauses``; ``in_object`` says the ``def`` is a member of an
-    ``object`` (a companion's ``apply`` is what ``Name(..)`` and ``Name[T]``
-    call; a class's own ``apply`` is not); ``returns`` is the type the
+    only in ``clauses``; ``in_object`` says the ``def`` is a member the body
+    of an ``object`` declares (a companion's ``apply`` is what ``Name(..)``
+    and ``Name[T]`` call; a class's own ``apply``, a local ``def`` and one of
+    an anonymous class written in the object are not); ``returns`` is the type the
     registry would hold for it (:func:`_extract_scala_return_type_name`,
     qualified as the registry is), or ``None`` when it says none.
     """
@@ -1331,11 +1334,11 @@ def _scala_callable(
     clauses = [c for c in node.children if c.type == "parameters"]
     explicit = sum(
         1 for c in clauses if not any(k.type in _SCALA_CLAUSE_KEYWORDS for k in c.children))
-    owner = node.parent
-    while owner is not None and owner.type not in _SCALA_OWNER_DEFS:
-        owner = owner.parent
-    return _ScalaCallable(
-        explicit, len(clauses), owner is not None and owner.type == "object_definition", returns)
+    body = node.parent
+    in_object = (
+        body is not None and body.type == "template_body"
+        and body.parent is not None and body.parent.type == "object_definition")
+    return _ScalaCallable(explicit, len(clauses), in_object, returns)
 
 
 
@@ -2937,7 +2940,9 @@ class _ScalaReceiverTyper:
     the receiver's type for ``r.m()``, the enclosing types (and an anonymous
     class's parent) for a bare ``m()``, then a top-level ``m``; each owner's
     base classes are walked when it does not declare the member.
-    ``x.asInstanceOf[T]`` is a ``T``.
+    ``x.asInstanceOf[T]`` is a ``T``. A summoner ``Name[T]`` (no argument
+    list) is ``Name.apply[T]`` with its implicit arguments: what the ``apply``
+    of ``object Name`` that declares no explicit parameter clause returns.
 
     A COMPANION'S ``apply``. A bare ``Foo(..)`` is what the ``apply`` of
     ``object Foo`` that the call can be returns: of several, the ones its
@@ -3235,7 +3240,7 @@ class _ScalaReceiverTyper:
         if kind == "instance_expression":
             return _declared_type_name(expr, self._source)
         if kind == "generic_function":
-            return self._cast_type(expr)
+            return self._cast_type(expr) or self._summoned_type(expr)
         if kind in ("field_expression", "call_expression"):
             target = self._member_access(expr)
             if target is None:
@@ -3325,6 +3330,24 @@ class _ScalaReceiverTyper:
         ):
             return _declared_type_name(targs, self._source)
         return None
+
+    def _summoned_type(self, generic: "tree_sitter.Node") -> "str | None":
+        """``Name[T]`` with no argument list (a summoner, ``Show[Int]``):
+        ``Name.apply[T]`` with its implicit arguments, so what the ``apply`` of
+        ``object Name`` with no explicit parameter clause returns. Nothing
+        when the companion declares no such ``apply``, when its return type is
+        not written or not registrable (its own type parameter, ``def
+        apply[A](implicit a: A): A``), or when ``Name`` is a value in scope."""
+        function = generic.child_by_field_name("function")
+        if function is None or function.type != "identifier":
+            return None
+        name = node_text(function, self._source)
+        if (
+            name in _SCALA_IMPLICIT_IMPORT_TYPES or name in self._var_types
+            or self._lexical(name, generic) is not None
+        ):
+            return None
+        return self._one_return(self._fitting(self._declared(name, "apply", in_object=True), 0, None))
 
     def _bare_call_type(
         self, call: "tree_sitter.Node", name: str, *, element: bool,
