@@ -1,0 +1,54 @@
+Original commit body from bec186009285ff34c07e407f71c1c76672ca67e4:
+
+## What this does
+
+The second half of the batch of receivers the analyzers leave untyped (the first was C# and Rust). The ceiling measured beforehand said Swift and Scala need no receiver origins: what would bind is gaps of their own analyzers. Closing those gaps exposed how many of their calls were being picked among overloads by declaration order, so both languages also join the tie rule of ADR-0064 ruling 4: what the call's stated facts leave open is unresolved, with its candidates. `SCHEMA_VERSION` 0.26.6.
+
+## Swift
+
+- The analyzer reads a call the grammar splits at a trailing closure as one call; a static call on a generic or nested type with its whole written type; `Self.f()` and a metatype value as calls on the type. It writes `meta.static` on type members, attributes in `meta.decorators`, a protocol requirement's labels and parameters, and `arguments` on call stubs (labels; a closure's arity and whether it is the trailing one; a key-path literal). No argument type is stated.
+- The shared pass screens candidates before the count: labels that cannot bind, a type member for a call on a value (and the reverse), a `private` member of another file, a definite mismatch. One reader of `meta.static` now serves Rust and Swift. The recovery linker asks the same screen.
+- `@_disfavoredOverload` is set aside when another candidate takes the count and no stated fact shows it cannot take the call. This is the one place a declared ranking decides with types unknown. Requiring a positive fit was built and withdrawn on its measurement: it turned 381 swift-composable-architecture pairs into ties of which 27 of 30 sampled had been right. The limit is pinned by a test.
+- A tie is unresolved with `candidates`; a construction several initialisers could take lands on the type.
+
+## Scala
+
+- Three gaps of the analyzer's receiver typer: a case class beside its companion (the synthesised `apply` competes with declared ones), a summoner `Name[T]`, a curried call.
+- An anonymous class that declares a `def` is a `class` node (`meta.anonymous`); its members are named under it and keep their qualified names, so the existing linkers tie them to what they override. Those members' ids change; no other node id or stable id does (compared on http4s and cats).
+- A call the count leaves among several overloads is a tie, in the analyzer's own binds and in the pass. Defaults, repeated parameters and a spread argument are counted by one function.
+
+## Measured
+
+Dev against this branch, fresh maps, `--backend tree-sitter`, resolved call pairs of the language. The bar was fixed beforehand: of 30 sampled gained or re-pointed pairs at least 27 right; of 30 removed picks no more than 10 right before.
+
+| Tree | Before | After | Gained right | Removed picks right before |
+|---|---|---|---|---|
+| Alamofire | 3,244 | 2,798 | 30, met | 5, met |
+| swift-composable-architecture | 4,845 | 4,441 | 29, met | 5, met |
+| swift-nio | 21,847 | 20,793 | 29, met | 12, missed |
+| http4s | 4,382 | 4,272 | 30, met | 13, missed |
+| cats | 5,610 | 5,979 | 30, met | 14, missed |
+
+- Every removed Scala pick stays among its stub's candidates. The swift-nio misses are sync and async `close()` overloads that tie by labels, and stubs whose sites state different argument lists.
+- Read blind against the source with wrong targets planted: Scala 48 of 48 right, 6 of 6 plants rejected. Swift, one round before the last: 65 of 68 right, 10 of 10 plants rejected; the three wrong were key-path calls bound to the overload that takes a value, which are ties in the final state.
+- `dead-code-maybe`: http4s 443 → 386 candidates, cats 1,368 → 1,119 (anonymous-class methods now reached through what they override); 178 Swift Testing `@Test` functions on swift-composable-architecture are classed as tests.
+- Other languages: jedis, okhttp, Polly and diesel maps are edge for edge what they were.
+
+## Checks
+
+Two independent code reviews with fixtures. The first found four regressions (initializer choice with a trailing closure, the disfavoured rule, a nested generic static call, metatype values) and four wrong binds that predate the branch; the second, of the rework, one regression (a closure ruled out against a generic parameter named like a repository type). Each regression has a fixture, was re-run on the final tip, and is fixed.
+
+The pre-PR run with the final checks passed: 49,602 tests in the self-selected run, every package alone at 100% coverage, the root tests (3,148), claims coverage and the I/O allowlist. The typed self-map of this repository: 98.6% of Python method calls typed, no new test-only-reachable callable among functions and methods, self-tree validation within baselines.
+
+## Known wrong (filed)
+
+- `put("hello")` with `put(_: Int)` beside a disfavoured `put(_: String)` binds the `Int` overload (pinned as a stated limit).
+- The recovery linker binds 10 swift-composable-architecture calls that have no receiver fact (an implicit member, a closure parameter named `send`) through a class the caller constructs. They were wrong on dev too, on another overload.
+- Scala: the pass still prefers an overload that needs no default argument and re-binds a tie the analyzer hands over; an inherited overload is not offered beside a type's own; `Foo(1)` beside a declared companion `apply` binds the declared one.
+
+## Not asserted
+
+- Any tree other than these five (and the four of other languages checked for no change).
+- That the removed picks' candidates always hold the right target: for Swift they were read on the samples only.
+
+Addresses WI-hugir-fumih-lusiv-jizit-nojam-miban-bafaz-dasit
