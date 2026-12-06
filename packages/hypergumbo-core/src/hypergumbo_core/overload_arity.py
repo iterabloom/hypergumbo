@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, FITS, MISMATCH, TABLES
+from .argument_fit import EXACT, FITS, MISMATCH, TABLES, UNKNOWN
 from .paths import normalize_path
 from .symbol_kinds import runs_on_a_value, runs_on_the_type
 
@@ -496,69 +496,63 @@ def without_disfavoured(
     candidates: Sequence["Symbol"],
     arguments: Sequence[Mapping[str, Any]],
     judge: "Judge",
-    reading: Optional[Callable[["Symbol"], Optional[frozenset[Any]]]] = None,
     caller_id: Optional[str] = None,
 ) -> list["Symbol"]:
     """``candidates`` without each disfavoured one that another, not
-    disfavoured, is shown to beat; else all of them. ``caller_id`` (the
-    symbol the call is written in) beats none: :func:`best_by_arity` leaves
-    it out when another remains, so it cannot be what sets another aside.
+    disfavoured, beats; else all of them.
 
-    WI-hinos. The attribute's own meaning: a ``@_disfavoredOverload``
-    declaration loses to any other VIABLE overload, whatever else would
-    prefer it (needing no default argument, as NIO's ``executeThenClose``
-    without ``isolation:`` does). It is not a mismatch: the only overload
-    left is chosen. Read after the labels have screened the candidates and
-    before the count's preference among them, so it outranks that
-    preference as Swift's ranking does.
+    WI-hinos. The attribute is a ranking the declaration states: a
+    ``@_disfavoredOverload`` declaration loses to any other VIABLE overload,
+    whatever else would prefer it (needing no default argument, as NIO's
+    ``executeThenClose`` without ``isolation:`` does). It is not a mismatch:
+    the only overload left is chosen. Read after the labels have screened
+    the candidates and before the count's preference among them, so it
+    outranks that preference as Swift's ranking does.
 
-    Viable as the facts SHOW it (ADR-0064 ruling 3): the other takes the
-    call's argument count (:func:`narrow_by_arity`) and ``judge`` finds
-    every argument ``EXACT`` or ``FITS`` for it. ``UNKNOWN`` shows nothing,
-    even against the disfavoured one's ``UNKNOWN``: ``f.put("hello")``
-    beside ``put(_: Int)`` and a disfavoured ``put(_: String)`` states no
-    literal's type, and whether ``put(Int)`` can take it is not known, so the
-    attribute decides nothing and the later steps judge both (a tie, where
-    nothing else tells them apart).
+    Viable as far as the facts tell: the other takes the call's argument
+    count (:func:`narrow_by_arity`) and ``judge`` finds no argument a
+    ``MISMATCH`` for it, nor ``UNKNOWN`` where the disfavoured one's verdict
+    is known. So TCA's ``store.send(.case)`` runs ``send(_: Action)``, not
+    the disfavoured ``send(_: CaseKeyPath<Action, Void>)``: no stated fact
+    shows the plain one cannot take ``.case``. Where the other's fit is
+    unknown and the disfavoured one's is not (Alamofire's two-parameter
+    closure against a one-parameter ``(HTTPURLResponse) -> Void``, which only
+    a tuple could take), the attribute decides nothing and the later steps
+    judge both. A candidate the judge finds a definite ``MISMATCH`` for an
+    argument (a closure against a repository value type) sets nothing
+    aside, and the disfavoured one is chosen.
 
-    Or viable whenever the disfavoured one is: a plain candidate that, at
-    each argument, is shown to take it or meets it at the written parameter
-    type the disfavoured one does (``reading``, as :func:`best_by_arity_shown`
-    reads it) takes whatever the disfavoured one takes, so that one is set
-    aside though nothing shows either takes the call (TCA's
-    ``send(_: Action)`` beside a disfavoured ``send(_: Action)`` of another
-    result; NIO's ``(_: Any, promise:)`` beside ``(_: Any & Sendable,
-    promise:)``)."""
+    ``caller_id`` (the symbol the call is written in) sets nothing aside:
+    :func:`best_by_arity` leaves it out when another remains, so a call to a
+    disfavoured overload of the caller's own name (TCA's ``presentation``)
+    keeps that overload.
+
+    The rule's stated limit: a favoured overload that cannot take the call
+    for a reason no fact shows still wins. ``f.put("hello")`` beside
+    ``put(_: Int)`` and a disfavoured ``put(_: String)`` binds
+    ``put(_: Int)``: the literal's type is not stated, so ``put(Int)``'s fit
+    is ``UNKNOWN`` like the other's, and the attribute decides."""
     count = len(arguments)
     plain = [
-        c for c in narrow_by_arity(candidates, count) if not disfavoured(c) and c.id != caller_id
+        list(judge(arguments, c)) for c in narrow_by_arity(candidates, count)
+        if not disfavoured(c) and c.id != caller_id
     ]
-    if any(all(verdict in _SHOWN for verdict in judge(arguments, c)) for c in plain):
-        return [c for c in candidates if not disfavoured(c)]
-    if reading is None:
+    if not plain:
         return list(candidates)
 
-    def takes_what_it_takes(other: "Symbol", marked: "Symbol") -> bool:
-        # At each argument the plain one is shown to take it, or meets it at
-        # the type the disfavoured one does (one way of binding each).
-        mine, theirs = reading(other), reading(marked)
-        if mine is None or theirs is None:
+    def beaten(candidate: "Symbol") -> bool:
+        if not disfavoured(candidate):
             return False
-        if mine == theirs:
-            return True
-        if len(mine) != 1 or len(theirs) != 1:
-            return False
-        (at_mine,), (at_theirs,) = mine, theirs
-        shown = list(judge(arguments, other))
-        return len(at_mine) == len(at_theirs) == len(shown) and all(
-            verdict in _SHOWN or a == b
-            for verdict, a, b in zip(shown, at_mine, at_theirs, strict=True)
+        own = list(judge(arguments, candidate))
+        return any(
+            all(
+                theirs != MISMATCH and (theirs != UNKNOWN or mine == UNKNOWN)
+                for theirs, mine in zip(other, own, strict=True)
+            )
+            for other in plain
         )
 
-    return [
-        c for c in candidates
-        if not disfavoured(c) or not any(takes_what_it_takes(p, c) for p in plain)
-    ]
+    return [c for c in candidates if not beaten(c)]
 
 
 #: The verdicts that show an argument fits its parameter.
