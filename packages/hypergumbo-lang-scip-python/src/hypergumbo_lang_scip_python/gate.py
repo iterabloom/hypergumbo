@@ -52,5 +52,5 @@ def should_use_scip_python_backend(
     if is_available is None:
         from hypergumbo_core.scip_python_install import is_scip_python_available
 
-        is_available = is_scip_python_available
+        return is_scip_python_available(repo_root=repo_root)
     return is_available()

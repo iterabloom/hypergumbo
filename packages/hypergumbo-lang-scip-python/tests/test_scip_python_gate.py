@@ -40,5 +40,5 @@ def test_a_project_config_is_the_durable_opt_in(tmp_path: Path) -> None:
 def test_the_default_probe_is_the_real_one(monkeypatch) -> None:
     import hypergumbo_core.scip_python_install as install
 
-    monkeypatch.setattr(install, "is_scip_python_available", lambda: True)
+    monkeypatch.setattr(install, "is_scip_python_available", lambda **_: True)
     assert should_use_scip_python_backend(environ={ENV_VAR_NAME: "1"}) is True

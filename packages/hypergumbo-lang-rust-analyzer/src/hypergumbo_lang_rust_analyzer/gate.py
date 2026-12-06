@@ -144,5 +144,5 @@ def should_use_rust_analyzer_backend(
         from hypergumbo_core.rust_analyzer_install import (
             is_rust_analyzer_available,
         )
-        is_available = is_rust_analyzer_available
+        return is_rust_analyzer_available(repo_root=repo_root)
     return is_available()

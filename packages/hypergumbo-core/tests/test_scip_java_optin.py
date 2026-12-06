@@ -339,10 +339,10 @@ class TestTheResolvedBackendSet:
     ) -> None:
         import hypergumbo_core.scip_java_install as install
 
-        monkeypatch.setattr(install, "is_scip_java_available", lambda: True)
+        monkeypatch.setattr(install, "is_scip_java_available", lambda **_: True)
         assert resolved_backend_set(
             repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ("scip_java",)
-        monkeypatch.setattr(install, "is_scip_java_available", lambda: False)
+        monkeypatch.setattr(install, "is_scip_java_available", lambda **_: False)
         assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ()
 
 
@@ -355,7 +355,7 @@ class TestTheProbes:
     def test_a_missing_launcher_is_unavailable_without_running_anything(self) -> None:
         calls: list = []
         assert is_scip_java_available(
-            which=lambda n: None, runner=lambda argv, **kw: calls.append(argv)) is False
+            which=lambda n, **_: None, runner=lambda argv, **kw: calls.append(argv)) is False
         assert calls == []
 
     def test_a_working_launcher_is_available_and_a_failing_one_is_not(self) -> None:
@@ -365,10 +365,10 @@ class TestTheProbes:
             seen.append((argv, kwargs["timeout"]))
             return _Completed(0)
 
-        assert is_scip_java_available(which=lambda n: f"/x/{n}", runner=runner) is True
+        assert is_scip_java_available(which=lambda n, **_: f"/x/{n}", runner=runner) is True
         assert seen == [(["/x/scip-java", "--version"], 60.0)]
         assert is_scip_java_available(
-            which=lambda n: f"/x/{n}", runner=lambda argv, **kw: _Completed(1)) is False
+            which=lambda n, **_: f"/x/{n}", runner=lambda argv, **kw: _Completed(1)) is False
 
     def test_a_launcher_that_hangs_or_cannot_start_is_unavailable(self) -> None:
         import subprocess
@@ -380,7 +380,7 @@ class TestTheProbes:
             raise OSError("exec format error")
 
         for runner in (hangs, broken):
-            assert is_scip_java_available(which=lambda n: f"/x/{n}", runner=runner) is False
+            assert is_scip_java_available(which=lambda n, **_: f"/x/{n}", runner=runner) is False
 
     def test_the_integration_probe_looks_the_module_up(self) -> None:
         asked: list = []

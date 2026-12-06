@@ -22,11 +22,11 @@ class _Completed:
     stdout: bytes = b""
 
 
-def _which_missing(_name: str) -> Optional[str]:
+def _which_missing(_name: str, **_: object) -> Optional[str]:
     return None
 
 
-def _which_found(name: str) -> str:
+def _which_found(name: str, **_: object) -> str:
     return f"/fake/bin/{name}"
 
 
@@ -67,7 +67,7 @@ class TestIsAvailable:
         ``rustup component add rust-analyzer``, the proxy resolves to
         a real binary that prints its version and exits 0.
         """
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             assert cmd == ["/fake/bin/rust-analyzer", "--version"]
             assert capture_output is True
             assert timeout == 5.0
@@ -88,7 +88,7 @@ class TestIsAvailable:
         prior shape) returned True; the smoke test correctly returns
         False, closing the v5.0.0 silent-fallthrough gap.
         """
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             return _Completed(
                 returncode=1,
                 stderr=(
@@ -104,7 +104,7 @@ class TestIsAvailable:
 
     def test_smoke_test_fails_on_timeout(self) -> None:
         """Subprocess timeout → unavailable (defensive)."""
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
         assert is_rust_analyzer_available(
@@ -113,7 +113,7 @@ class TestIsAvailable:
 
     def test_smoke_test_fails_on_oserror(self) -> None:
         """Subprocess OSError → unavailable (defensive)."""
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise OSError("permission denied")
 
         assert is_rust_analyzer_available(
@@ -142,7 +142,7 @@ class TestInstall:
     def test_successful_install(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             assert cmd == [
                 "/fake/bin/rustup", "component", "add", "rust-analyzer",
             ]
@@ -171,7 +171,7 @@ class TestInstall:
     def test_nonzero_exit_reports_stderr(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             return _Completed(returncode=1, stderr=b"toolchain missing")
 
         ok = install_rust_analyzer(which=_which_found, runner=_runner)
@@ -183,7 +183,7 @@ class TestInstall:
     def test_timeout_reports_cleanly(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
         ok = install_rust_analyzer(which=_which_found, runner=_runner)
@@ -194,7 +194,7 @@ class TestInstall:
     def test_oserror_reports_cleanly(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise OSError("permission denied")
 
         ok = install_rust_analyzer(which=_which_found, runner=_runner)
@@ -205,7 +205,7 @@ class TestInstall:
 
     def test_stderr_str_also_handled(self) -> None:
         """Some runners return stderr as str (CompletedProcess text=True)."""
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             return _Completed(
                 returncode=1, stderr="already-str",  # type: ignore[arg-type]
             )
@@ -240,7 +240,7 @@ class TestUninstall:
     def test_successful_uninstall(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             assert cmd == [
                 "/fake/bin/rustup", "component", "remove", "rust-analyzer",
             ]
@@ -256,7 +256,7 @@ class TestUninstall:
     def test_nonzero_exit_reports_stderr(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             return _Completed(returncode=2, stderr=b"not installed")
 
         ok = uninstall_rust_analyzer(which=_which_found, runner=_runner)
@@ -268,7 +268,7 @@ class TestUninstall:
     def test_timeout_reports_cleanly(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
         ok = uninstall_rust_analyzer(which=_which_found, runner=_runner)
@@ -279,7 +279,7 @@ class TestUninstall:
     def test_oserror_reports_cleanly(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             raise OSError("disk full")
 
         ok = uninstall_rust_analyzer(which=_which_found, runner=_runner)
@@ -289,7 +289,7 @@ class TestUninstall:
         assert "disk full" in err
 
     def test_stderr_str_also_handled(self) -> None:
-        def _runner(cmd, *, capture_output, timeout):
+        def _runner(cmd, *, capture_output, timeout, **_kw):
             return _Completed(
                 returncode=1, stderr="already-str",  # type: ignore[arg-type]
             )

@@ -634,7 +634,7 @@ def check_partial_install_warnings(
     all_warnings.extend(
         check_rust_analyzer_disclosure(
             profile,
-            available=is_rust_analyzer_available(),
+            available=is_rust_analyzer_available(repo_root=repo_root),
             enabled=rust_analyzer_backend_enabled(repo_root=repo_root),
             repo_root=repo_root,
         ),

@@ -416,8 +416,11 @@ def resolved_backend_set(
         if is_available is None:
             from .rust_analyzer_install import is_rust_analyzer_available
 
-            is_available = is_rust_analyzer_available
-        if is_available():
+            # The probe finds the binary outside the analysed repository.
+            ra_available = is_rust_analyzer_available(repo_root=repo_root)
+        else:
+            ra_available = is_available()
+        if ra_available:
             names.append("rust_analyzer")
     if resolve_scip_python_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
@@ -425,8 +428,10 @@ def resolved_backend_set(
         if is_scip_python_available is None:
             from .scip_python_install import is_scip_python_available as _probe
 
-            is_scip_python_available = _probe
-        if is_scip_python_available():
+            py_available = _probe(repo_root=repo_root)
+        else:
+            py_available = is_scip_python_available()
+        if py_available:
             names.append("scip_python")
     if scip_typescript_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
@@ -447,7 +452,9 @@ def resolved_backend_set(
         if is_scip_java_available is None:
             from .scip_java_install import is_scip_java_available as _java_probe
 
-            is_scip_java_available = _java_probe
-        if is_scip_java_available():
+            java_available = _java_probe(repo_root=repo_root)
+        else:
+            java_available = is_scip_java_available()
+        if java_available:
             names.append("scip_java")
     return tuple(names)

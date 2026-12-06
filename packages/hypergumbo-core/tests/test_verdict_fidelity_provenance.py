@@ -256,14 +256,14 @@ class TestTheCliDerivesAvailability:
         assert called == []
 
     def test_rust_present_and_backend_installed(self, monkeypatch) -> None:
-        monkeypatch.setattr(cli, "is_rust_analyzer_available", lambda: True)
+        monkeypatch.setattr(cli, "is_rust_analyzer_available", lambda **_: True)
         assert cli._higher_fidelity_backends_available({"rust"}) == {
             "rust": "rust-analyzer",
         }
 
     def test_rust_present_and_backend_absent(self, monkeypatch) -> None:
         """CONTROL: nothing to suggest on a machine without the binary."""
-        monkeypatch.setattr(cli, "is_rust_analyzer_available", lambda: False)
+        monkeypatch.setattr(cli, "is_rust_analyzer_available", lambda **_: False)
         assert cli._higher_fidelity_backends_available({"rust"}) == {}
 
 
