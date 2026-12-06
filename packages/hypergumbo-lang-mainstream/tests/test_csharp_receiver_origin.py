@@ -14,7 +14,12 @@ type its declaration returns. For that:
   inline call (``F().M()``, ``a.B().M()``, a chain up to the cap) or a
   ``var`` local whose initializer is a call, seen through parentheses and
   ``!``, never through ``await``, a cast or ``as``. The producing call is
-  stated as a stub of it would state it.
+  stated as a stub of it would state it;
+* the analyzer types the result of a call it binds itself (a ``var`` it
+  initialises, a chained call's receiver) from the callee's declared return
+  type, a repository type too: the extension-method linker reads only a
+  stub's own ``receiver_type_hint``. A ``Task<User>`` is a ``Task<User>``,
+  never a ``User``.
 """
 from __future__ import annotations
 
@@ -395,3 +400,93 @@ def test_end_to_end_a_receiver_through_await_stays_open(tmp_path: Path) -> None:
     data = _map(tmp_path, _svc(
         "        var t = await Task.FromResult(Factory.Create());\n        t.Open();\n"))
     assert _resolved(data, "Open") == set()
+
+
+# ------------------------------------------------------------ who types a result
+
+_OWN = (
+    "using System.Threading.Tasks;\n"
+    "namespace App {\n"
+    "public class User { public string Greet() { return \"\"; } }\n"
+    "public class Svc {\n"
+    "    public Task<User> GetAsync() { return null; }\n"
+    "    public User Get() { return null; }\n"
+    "    public Conn Db() { return null; }\n"
+    "    public void Run() {\n"
+    "        var t = GetAsync(); t.Greet();\n"                 # 9
+    "        GetAsync().Greet();\n"                           # 10
+    "        var x = Get(); x.Greet();\n"                     # 11
+    "        Get().Greet();\n"                                # 12
+    "        User Local() => null;\n"                         # 13
+    "        var u = Local(); u.Greet();\n"                   # 14
+    "        Db().Open();\n"                                  # 15
+    "    }\n"
+    "}\n"
+    "}\n"
+)
+
+
+def _run_edges(tmp_path: Path) -> list[Edge]:
+    result = analyze_csharp(_write(tmp_path, {"Svc.cs": _OWN}))
+    run = next(s.id for s in result.symbols if s.name == "Svc.Run")
+    return [e for e in result.edges if e.edge_type == "calls" and e.src == run]
+
+
+def _greet(edges: list[Edge], line: int) -> dict[str, Any]:
+    found = [e for e in edges if e.line == line and e.dst.split(":")[-2].endswith("Greet")]
+    assert len(found) == 1, (line, [(e.dst, e.meta) for e in edges])
+    return {"resolved": found[0].is_resolved, **_receiver(found[0])}
+
+
+def test_a_task_is_not_typed_as_its_result(tmp_path: Path) -> None:
+    edges = _run_edges(tmp_path)
+    task = {"resolved": False, "receiver_type_hint": "Task<User>"}
+    assert _greet(edges, 9) == task
+    assert _greet(edges, 10) == task
+
+
+def test_a_result_this_file_binds_is_typed_here(tmp_path: Path) -> None:
+    """A repository type too: an extension method on it is found only by a
+    stub's own ``receiver_type_hint``."""
+    edges = _run_edges(tmp_path)
+    # Reach: the producing call is bound by the analyzer to the own method.
+    assert any(e.is_resolved and e.line == 11 and e.dst.split(":")[-2] == "Svc.Get"
+               for e in edges)
+    assert _greet(edges, 11) == {"resolved": True}
+    assert _greet(edges, 12) == {"resolved": True}
+
+
+def test_a_local_function_or_library_result_is_typed_by_the_analyzer(tmp_path: Path) -> None:
+    edges = _run_edges(tmp_path)
+    # No origin can name a local function: the analyzer types its result.
+    assert _greet(edges, 14) == {"resolved": True}
+    # ``Conn`` is no type of the repository: carried as the receiver's type.
+    opened = [e for e in edges if e.line == 15 and not e.is_resolved]
+    assert [_receiver(e) for e in opened] == [{"receiver_type_hint": "Conn"}]
+
+
+def test_end_to_end_an_extension_of_a_task_is_found_on_the_task(tmp_path: Path) -> None:
+    data = _map(tmp_path, {"Svc.cs": (
+        "using System.Threading.Tasks;\n"
+        "namespace App {\n"
+        "public class User { public string Greet() { return \"\"; } }\n"
+        "public static class Ext {\n"
+        "    public static Task<T> Cast<T>(this Task<User> task) => null;\n"
+        "}\n"
+        "public class Svc {\n"
+        "    public Task<User> GetAsync() { return null; }\n"
+        "    public void Run() { GetAsync().Cast<int>(); var t = GetAsync(); t.Greet(); }\n"
+        "}\n"
+        "}\n"
+    )})
+    nodes = {n["id"]: n for n in data["nodes"]}
+    reached = {
+        nodes[e["dst"]]["name"]
+        for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved")
+        and not (e.get("meta") or {}).get("superseded_by")
+        and nodes.get(e["src"], {}).get("name") == "Svc.Run" and e["dst"] in nodes
+    }
+    assert "Ext.Cast" in reached
+    assert "User.Greet" not in reached
+

@@ -891,34 +891,29 @@ def normalize_csharp_signature(
     return normalized
 
 
-_CSHARP_ASYNC_WRAPPER_TYPES = ("Task", "ValueTask", "IAsyncEnumerable")
-
-
 def _extract_csharp_return_type_name(signature: str | None) -> str | None:
     """The type a call's result has, read from the callee's signature
     ``(params) ReturnType`` (``void`` omitted), in the spelling of a local's
     declared type (:func:`_declared_type`): type arguments kept
-    (``Policy<TResult>``), a qualifier kept (``Acme.Conn``), ``?`` removed.
+    (``Policy<TResult>``), a qualifier kept (``Acme.Conn``), ``?`` removed;
+    only a type whose name opens with a capital (a predefined type such as
+    ``string`` is not read from a return).
 
-    Kept from before the type arguments were: only a type whose name opens
-    with a capital (a predefined type such as ``string`` is not read from a
-    return), and the WI-jujup Tier 2 escape hatch: ``Task<T>`` /
-    ``ValueTask<T>`` / ``IAsyncEnumerable<T>`` unwrap to ``T`` (the ``await``
-    operator dereferences the wrapper at the call site), ``T`` passing the
-    same capital filter, and a bare wrapper (``Task``) gives nothing.
+    A ``Task<T>`` is a ``Task<T>``: the call's result IS the task. Only
+    ``await`` unwraps it, and the two readers of this act on ``var x = F()``
+    and ``F().M()``, never through an ``await``. Unwrapping here typed the
+    task as its result (``var t = GetAsync(); t.Greet()`` bound
+    ``User.Greet``, which does not compile against a ``Task<User>``) and
+    kept an extension method on the task (``.CastResult<..>()`` on a
+    ``Task<T>``) from being found.
 
     Examples:
         ``"() ServiceClient"`` → ``"ServiceClient"``
         ``"(string name, int age) User"`` → ``"User"``
         ``"() Policy<TResult>"`` → ``"Policy<TResult>"``
-        ``"() Task<User>"`` → ``"User"`` (WI-jujup async unwrap)
-        ``"() Task<List<User>>"`` → ``"List<User>"``
-        ``"() ValueTask<Order>"`` → ``"Order"``
-        ``"() IAsyncEnumerable<Item>"`` → ``"Item"``
+        ``"() Task<User>"`` → ``"Task<User>"``
         ``"()"`` → ``None``
         ``"() string"`` → ``None`` (lowercase = primitive)
-        ``"() Task<int>"`` → ``None`` (inner is primitive)
-        ``"() Task"`` → ``None`` (no inner type)
         ``"() Item[]"`` → ``None`` (an array: :func:`_declared_type`)
     """
     if not signature:
@@ -927,10 +922,6 @@ def _extract_csharp_return_type_name(signature: str | None) -> str | None:
     returned = _declared_type(signature[close + 1:]) if close >= 0 else None
     if not returned or not returned[0].isupper():
         return None
-    head, _, arguments = returned.partition("<")
-    if head.rsplit(".", 1)[-1] in _CSHARP_ASYNC_WRAPPER_TYPES:
-        inner = _declared_type(arguments[:-1]) if arguments else None
-        return inner if inner and inner[0].isupper() else None
     return returned
 
 
@@ -939,10 +930,18 @@ def _declared_return_type(method: "Symbol") -> str | None:
 
     THE ONE PLACE this analyzer reads a return type out of a rendered
     signature (ADR-0058: the fact's home is ``Symbol.meta["return_type"]``,
-    which this analyzer does not write yet; the read is declared in
-    ``signature_axis.LEGACY_VALUE_PARSERS``). Both readers, the ``var x =
-    M()`` tracker and the receiver of a chained call ``M().N()``, go through
-    it, so the migration has one site to move.
+    which this analyzer writes, :func:`_csharp_return_type`; the read is
+    declared in ``signature_axis.LEGACY_VALUE_PARSERS``). Both readers, the
+    ``var x = M()`` tracker and the receiver of a chained call ``M().N()``,
+    go through it, so the migration has one site to move.
+
+    KEPT, for a repository type too, though the shared pass types the same
+    receivers from the ``receiver_origin`` a stub would state: a receiver the
+    pass types from an origin is looked up on the type and its ancestors
+    only, and the extension-method linker reads a stub's own
+    ``receiver_type_hint``. Removing this typing lost 14 right Polly binds
+    (``GetRateLimiter(..)`` then ``rateLimiter.ShouldPermitNExecutions()``,
+    an extension of ``IRateLimiter``) and gained none.
     """
     return _extract_csharp_return_type_name(method.signature)
 
