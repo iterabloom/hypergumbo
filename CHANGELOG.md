@@ -48,6 +48,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
 - **Exit codes**: a crash exits 70, a broken pipe 141 (both were 1); a missing `--input` or empty claims file exits 2, so `verify-claims` exit 1 always means a violated claim.
+- **`[backends] scip_python` is refused in the analysed repository's `.hypergumbo.toml`** (exit 2, naming the file and the key), whatever its value: scip-python's index run starts pip and python inside the project. Turn it on with `--backend scip-python`, `HYPERGUMBO_SCIP_PYTHON=1`, or `[backends]` in your own `config.toml`.
 
 #### Call edges (ADR-0064)
 
@@ -132,6 +133,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`hypergumbo jank` shows where and when code was reworked rather than written**: churn per package and quarter, month or release, from one pass over the first-parent history, normalised by each package's size at the time, with new code and deleted files apart.
 - **With a survey, each file's complexity, readability band, callers and untested functions sit beside its churn**, as separate columns; without one, the output says it is churn only.
 - **Mechanical commits are listed and left out**, as are generated, vendored and `--exclude` paths, whose lines are counted. A package moved whole keeps one row; splits and merges are recorded as lineage. No author names are read.
+- **A bare repository you name is read. On a partial clone** (`--filter`) the refusal says that the history refers to contents that were never downloaded, and gives the `git fetch --refetch --no-filter` command (exit 2).
 - **The `score-readability` measures live in core** (`hypergumbo_core.readability`); the script's output is unchanged.
 
 #### Framework pattern files
@@ -311,6 +313,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **SCIP: same-named local functions of one class get separate nodes.**
 - **An analyzer called directly reads files in sorted order**, as a run does, not in the order the filesystem lists them.
 - **Ruby, Go, Kotlin and C# files that declare nothing keep their calls and imports**: an RSpec spec, a Rails script or initializer, a Go file of imports and `var _ = register()`, an import-only Kotlin file, a C# top-level-statements `Program.cs`. Their top-level calls and imports start at the file node, and they count as analysed, not skipped.
+
+### Security
+
+- **An analysed repository cannot make `git` start a program.** A tree that ships its own `.git` could: configured as a partial clone, its `upload-pack` program ran on `hypergumbo sketch` (twelve times in the reported case), and `core.fsmonitor`, hooks, a signature program and a clean filter were reachable from the other git queries. Every git launch now goes through one wrapper. Git is found outside the repository, started in the filesystem root and pointed at the repository with `-C`, with its input closed; every transport is refused, so a lazy fetch cannot run; the `GIT_*` variables that redirect git or name a program are dropped; and the configuration keys that start a program are overridden (fsmonitor, hooks, pager, credential helper, signature display; `--no-ext-diff --no-textconv` on `log` and `show`).
+- **An in-repo catalogue's committed or modified state is read without `git status`**, whose clean filter the repository chooses. It comes from the index, the `HEAD` tree and a hash of the file, and agrees with git for a link and for a name that is not UTF-8 or looks like a pathspec. A file that differs from its committed blob only by an LFS or end-of-line conversion, and a submodule, read as modified; a change of the executable bit alone reads as committed.
+- **An availability probe cannot be steered into the repository.** `rust-analyzer --version` ran with the working directory of the survey, so with rustup's proxy a `rust-toolchain.toml` in the analysed repository chose the program that ran, on every survey. The probes for rust-analyzer, scip-python, scip-java and scip-typescript, and the gitleaks secret scan, find their program only on absolute `PATH` entries outside the repository, and the probes start in the filesystem root. `verify-claims` and `--backend` hand the probe the repository they analyse. rust-analyzer's availability is therefore the answer for the user's default toolchain, whatever toolchain the repository pins.
+- **The index runs of rust-analyzer, scip-python and scip-java find their program the same way.** One that resolves inside the repository is refused, with the reason and no install steps.
+- **Not closed, and said so in `SECURITY.md`:** scip-python, once you turn it on, starts pip and python inside the project, so a version-manager shim on your `PATH` reads the project's version file; analysing a subdirectory treats the rest of the repository as outside it; a command that knows no repository root (`install-* --check`, `add-extras`) does not detect an absolute `PATH` entry inside one.
 
 ### Development tools and CI
 
