@@ -24,7 +24,8 @@ import pytest
 PREPR = Path(__file__).resolve().parent.parent / "scripts" / "prepr"
 
 TOOLS = ("repin-line-citations", "generate-architecture", "check-claims-coverage",
-         "check-self-claims", "check-io-allowlist", "check-package-coverage")
+         "check-self-claims", "check-io-allowlist", "check-package-coverage",
+         "typed-self-map")
 
 STUB = r'''#!/bin/bash
 name=$(basename "$0")
@@ -43,12 +44,23 @@ echo "✅ stub green"
 '''
 
 
+PYPROJECT = '''[project]
+name = "hypergumbo"
+version = "1.0.0"
+dependencies = [
+    "hypergumbo-core==1.0.0",
+    "tree-sitter>=0.23",
+]
+'''
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True,
                           text=True).stdout
 
 
-def _repo(tmp_path: Path, *, src_change: bool = False, origin_dev: bool = True) -> Path:
+def _repo(tmp_path: Path, *, src_change: bool = False, origin_dev: bool = True,
+          change: dict[str, str] | None = None) -> Path:
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     (repo / "scripts" / "prepr").write_text(PREPR.read_text())
@@ -64,6 +76,7 @@ def _repo(tmp_path: Path, *, src_change: bool = False, origin_dev: bool = True) 
     (repo / "packages" / "hypergumbo-core" / "src").mkdir()
     (repo / "packages" / "hypergumbo-core" / "src" / "a.py").write_text("A = 1\n")
     (repo / "README.md").write_text("x\n")
+    (repo / "pyproject.toml").write_text(PYPROJECT)
     _git(repo, "init", "-q", "-b", "feature")
     _git(repo, "config", "user.name", "t")
     _git(repo, "config", "user.email", "t@example.invalid")
@@ -73,7 +86,10 @@ def _repo(tmp_path: Path, *, src_change: bool = False, origin_dev: bool = True) 
         _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
     changed = repo / ("packages/hypergumbo-core/src/a.py" if src_change else "README.md")
     changed.write_text("changed\n")
-    _git(repo, "commit", "-q", "-am", "change")
+    for path, text in (change or {}).items():
+        (repo / path).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
     return repo
 
 
@@ -190,9 +206,11 @@ def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> 
 
 
 def test_each_package_alone_runs_under_ci_stand_ins_kept_out_of_the_tree(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_PER_PACKAGE="1")
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import numpy\n"})
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
     assert rc == 0, summary
+    assert any(line.startswith("each-package-alone stage runs: the change adds an import")
+               for line in summary), summary
     per_pkg = [c for c in calls if c.startswith("smart-test packages/hypergumbo-core/tests/test_a.py")]
     assert len(per_pkg) == 1, calls  # reach
     assert "COVERAGE_CORE=ctrace" in per_pkg[0]
@@ -202,12 +220,148 @@ def test_each_package_alone_runs_under_ci_stand_ins_kept_out_of_the_tree(tmp_pat
     assert "ci_stubs" not in _git(repo, "status", "--short", "--untracked-files=all")
 
 
+def test_a_change_to_a_third_party_dependency_line_runs_each_package_alone(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, change={"pyproject.toml": PYPROJECT.replace("0.23", "0.24")})
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+    assert rc == 0, summary
+    assert any(line.startswith("each-package-alone stage runs: the change touches a third-party")
+               for line in summary), summary
+    assert any("COVERAGE_CORE=ctrace" in c for c in calls), calls
+
+
+@pytest.mark.parametrize("change", [
+    {},
+    {"packages/hypergumbo-core/src/a.py": "import os\nNUMPY = 'import numpy'\n"},
+    {"pyproject.toml": PYPROJECT.replace('version = "1.0.0"', 'version = "1.0.1"')
+                                .replace("hypergumbo-core==1.0.0", "hypergumbo-core==1.0.1")},
+], ids=["a readme", "source without such an import", "a version and an internal pin"])
+def test_each_package_alone_is_not_run_for_a_change_it_cannot_judge(
+        tmp_path: Path, change: dict[str, str]) -> None:
+    """Controls for the two cases above. The step costs ten to twenty minutes and tests
+    two things: an import of a library CI lacks, and the Python 3.11 tracer."""
+    rc, summary, calls = _run(_repo(tmp_path, change=change), tmp_path, "logs", "w")
+    assert rc == 0, summary
+    assert _ran(calls, "smart-test --manifest"), calls  # reach: the run got to its end
+    assert not any("COVERAGE_CORE=ctrace" in c for c in calls), calls
+    assert any(line.startswith("each-package-alone stage not run: not needed for this change")
+               for line in summary), summary
+
+
+def test_each_package_alone_can_be_turned_off(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, change={"packages/hypergumbo-core/src/a.py": "import torch\n"})
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_PER_PACKAGE="0")
+    assert rc == 0, summary
+    assert not any("COVERAGE_CORE=ctrace" in c for c in calls), calls
+    assert any("each-package-alone stage not run: off (PREPR_PER_PACKAGE=0)" in line
+               for line in summary), summary
+
+
+@pytest.mark.parametrize(("variable", "value", "says"), [
+    ("PREPR_FINALS", "1", "PREPR_FINALS is not a switch of prepr"),
+    ("PREPR_PER_PACKAGE", "1", "PREPR_PER_PACKAGE=1: the step is no longer switched on by hand"),
+    ("PREPR_FINAL", "yes", "PREPR_FINAL=yes: the value is 0 or 1"),
+    ("PREPR_SELF_CLAIMS", "true", "PREPR_SELF_CLAIMS=true: the value is 0 or 1"),
+])
+def test_a_switch_prepr_does_not_know_is_refused_before_any_step(
+        tmp_path: Path, variable: str, value: str, says: str) -> None:
+    """A mistyped switch used to be ignored, and one set for a change it is not for cost
+    its whole run time before anyone could tell."""
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", **{variable: value})
+    assert rc == 2
+    assert summary and summary[-1].startswith("REFUSED: ") and says in summary[-1], summary
+    assert not calls, "a step ran before the refusal"
+
+
+def _worktree(repo: Path, tmp_path: Path) -> Path:
+    other = tmp_path / "other-worktree"
+    _git(repo, "worktree", "add", "-q", str(other), "-b", "other")
+    (other / ".ci").mkdir(exist_ok=True)
+    return other
+
+
+def test_a_test_run_in_another_worktree_refuses_the_start(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    other = _worktree(repo, tmp_path)
+    (other / ".ci" / ".smart-test.lock.pid").write_text(f"{os.getpid()}\n")
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+    assert rc == 2
+    assert summary[-1].startswith("REFUSED: "), summary
+    assert str(other) in summary[-1] and f"pid {os.getpid()}" in summary[-1]
+    assert not calls, "a step ran beside another worktree's test run"
+
+
+def test_a_test_run_that_ended_minutes_ago_in_another_worktree_refuses_the_start(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    other = _worktree(repo, tmp_path)
+    (other / ".ci" / "pytest-output.log").write_text("x\n")
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+    assert rc == 2 and not calls
+    assert str(other) in summary[-1] and "less than 10 minutes ago" in summary[-1], summary
+
+
+def test_a_quiet_worktree_does_not_refuse_the_start(tmp_path: Path) -> None:
+    """Control: a pid file a killed run left behind, and a log eleven minutes old."""
+    repo = _repo(tmp_path)
+    other = _worktree(repo, tmp_path)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    (other / ".ci" / ".smart-test.lock.pid").write_text(f"{gone.pid}\n")
+    log = other / ".ci" / "pytest-output.log"
+    log.write_text("x\n")
+    old = log.stat().st_mtime - 11 * 60
+    os.utime(log, (old, old))
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w")
+    assert rc == 0 and calls, summary
+
+
+def test_the_final_checks_run_the_typed_self_map_before_the_self_selected_run(
+        tmp_path: Path) -> None:
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1")
+    assert rc == 0, summary
+    names = [c.split("|")[0].strip() for c in calls]
+    selfmap = names.index(f"typed-self-map --log-dir {tmp_path / 'logs' / 'selfmap'}")
+    quick = next(i for i, n in enumerate(names) if n.startswith("smart-test") and "--no-cov" in n)
+    assert quick < selfmap < names.index("smart-test"), names
+    assert any(line.startswith("typed self-map rc=0") and "stub green" in line
+               for line in summary), summary
+
+
+def test_a_red_typed_self_map_stops_before_the_self_selected_run(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    head = _git(repo, "rev-parse", "HEAD")
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_FINAL="1",
+                              FAIL_ON="^typed-self-map")
+    assert rc == 1
+    assert summary[-1].startswith("STOP: typed self-map"), summary
+    names = [c.split("|")[0].strip() for c in calls]
+    assert any(n.startswith("smart-test") and "--no-cov" in n for n in names), calls  # reach
+    assert "smart-test" not in names, calls  # the self-selected run has no arguments
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
+def test_without_the_final_checks_the_typed_self_map_is_not_run_and_it_says_so(
+        tmp_path: Path) -> None:
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w")
+    assert rc == 0, summary
+    assert not _ran(calls, "typed-self-map"), calls
+    assert any(line.startswith("typed self-map skipped") and "scheduled suite" in line
+               for line in summary), summary
+
+
+def test_the_long_steps_record_the_load_they_started_under(tmp_path: Path) -> None:
+    rc, summary, _calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1")
+    assert rc == 0, summary
+    for step in ("self-selected run starting", "final checks starting"):
+        assert any(line.startswith(step) and " load " in line for line in summary), (step, summary)
+
+
 @pytest.mark.parametrize("flag", ["--help", "-h"])
 def test_help_states_the_verdicts_and_the_final_check_rule(flag: str) -> None:
     proc = subprocess.run(["bash", str(PREPR), flag], capture_output=True, text=True)
     assert proc.returncode == 0
-    for phrase in ("DONE", "STOP", "FAILED", "THE FINAL CHECKS", "smart-test --full",
-                   "PREPR_FINAL=1"):
+    for phrase in ("DONE", "STOP", "FAILED", "REFUSED", "THE FINAL CHECKS", "smart-test --full",
+                   "PREPR_FINAL=1", "typed self-map", "Another worktree"):
         assert phrase in proc.stdout, phrase
     assert "set -u" not in proc.stdout
 

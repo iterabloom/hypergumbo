@@ -12,15 +12,29 @@
 #
 # THE VERDICT is the last line of prepr.txt: DONE (every step passed, exit 0),
 # STOP: <step> (a step that later steps depend on went red; the run ended
-# there, exit 1), or FAILED: <n> step(s) (a step went red that nothing after
-# it depends on; the run went on, exit 1). Read prepr.txt before stopping a run
+# there, exit 1), FAILED: <n> step(s) (a step went red that nothing after
+# it depends on; the run went on, exit 1), or REFUSED: <why> (it did not
+# start: no step ran, exit 2). Read prepr.txt before stopping a run
 # by hand: its finished steps need not be repeated.
+#
+# IT REFUSES TO START, before any step, in two cases:
+#   - A PREPR_* variable it does not know, or a value a switch does not take.
+#     A mistyped switch is otherwise ignored without a word, and a switch set
+#     for a change it is not for costs its whole run time.
+#   - Another worktree of this repository is running tests: its smart-test
+#     is alive, or its .ci/pytest-output.log was written in the last ten
+#     minutes. A pre-PR run beside worker test runs takes two to three times
+#     as long, and its 10 GB step gets killed. There is no switch for this:
+#     the evidence is a live process and a file time, so it lapses by itself.
+#     Not seen: a run that starts after this one, an analysis of a real
+#     repository, another clone.
 #
 # Steps, in order:
 #   1. line citations (scripts/repin-line-citations --check)          STOP
 #   2. quick tests: the files given, the docs prose gates and, when a
 #      packages/*/src file changed since the merge-base with origin/dev,
 #      every call-anchor gate and the allowlist-commands live tree     STOP
+#  2b. the typed self-map (scripts/typed-self-map) (PREPR_FINAL=1)    STOP
 #   3. a self-selected smart-test run (it may skip test files a
 #      recorded run vouches for, and then says so on the next line)    STOP
 #   4. docs/ARCHITECTURE.md, regenerated and committed when needed
@@ -29,7 +43,7 @@
 #   7. check-io-allowlist
 #   8. the test manifest, generated and committed                      STOP
 #   9. the final checks                      (PREPR_FINAL=1)           STOP
-#  10. each package alone, CI's conditions   (PREPR_PER_PACKAGE=1)
+#  10. each package alone, CI's conditions   (decided from the change)
 # A red test step stops 15 s after its first failure (smart-test's grace),
 # not at once.
 #
@@ -43,13 +57,27 @@
 # fixture, a conftest). Turn step 9 on for a PR that removes or moves src
 # code or changes an analyzer: a line covered only through another package's
 # analyzer loses its coverage with no diff, and only a per-package run sees it.
+# With step 9 comes step 2b, the typed self-map: the scheduled suite's
+# self-tree validation and test-only-reachability gates, which pull-request CI
+# cannot run. It is placed early because it reads only source, takes about 17
+# minutes, and is the step that has found a product regression two hours into
+# a run. Without PREPR_FINAL it is not run, and a function nothing in
+# production calls is found by the scheduled suite after the merge.
 #
-# Environment:
+# STEP 10 IS DECIDED FROM THE CHANGE, not by a switch. It can catch two things
+# no other local step does: an import of a library CI lacks (numpy, torch,
+# sentence_transformers) on a path the tests reach, and a test that leaves the
+# Python 3.11 tracer changed. So it runs when the change since the merge-base
+# adds such an import in a .py file, or touches a third-party dependency line
+# of a pyproject.toml. PR CI runs the manifest's tests under the same
+# conditions; for one suspect test, `COVERAGE_CORE=ctrace scripts/smart-test
+# <files>` is the same check.
+#
+# Environment (anything else named PREPR_* is refused):
 #   PREPR_SMART_FLAGS    extra flags for steps 3 and 8 (e.g. --no-narrow)
 #   PREPR_SELF_CLAIMS=1  step 6, for a change aimed at the claims machinery
-#   PREPR_FINAL=1        step 9
-#   PREPR_PER_PACKAGE=1  step 10, for a change to an optional dependency or
-#                        the coverage machinery
+#   PREPR_FINAL=1        steps 2b and 9
+#   PREPR_PER_PACKAGE=0  step 10 off, when the change would turn it on
 set -u
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
@@ -74,6 +102,42 @@ say() { echo "$*" >> "$S"; }
 stop() { say "STOP: $*"; exit 1; }
 restore_manifest() { git checkout -- .ci/affected-tests.txt 2>/dev/null; }
 verdict_of() { grep -aE '✅|❌' "$1" | tail -1 | cut -c1-110; }
+
+refuse() { say "REFUSED: $*"; echo "prepr: $*" >&2; exit 2; }
+load() { cut -d' ' -f1 /proc/loadavg 2>/dev/null; }
+
+# Before any step: the switches. compgen lists every variable of that prefix, exported or not;
+# this script defines none.
+for name in $(compgen -v PREPR_); do
+  case $name in
+    PREPR_SMART_FLAGS) ;;
+    PREPR_SELF_CLAIMS|PREPR_FINAL)
+      case ${!name} in ''|0|1) ;; *) refuse "$name=${!name}: the value is 0 or 1" ;; esac ;;
+    PREPR_PER_PACKAGE)
+      case ${!name} in ''|0) ;; *) refuse "$name=${!name}: the step is no longer switched on by hand. It runs when the change adds an import of numpy, torch or sentence_transformers or touches a third-party dependency line; 0 turns it off (scripts/prepr --help)" ;; esac ;;
+    *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE)" ;;
+  esac
+done
+
+# Before any step: the other worktrees of this repository. smart-test's lock sees one checkout;
+# a run in another is read here, without locking (taking its lock to look would refuse a run that
+# starts in that instant): the pid file smart-test keeps beside its lock, and the time of its
+# last output log. The graph rebuild's own checkout is not a test run.
+HERE=$(pwd -P)
+REBUILD="${HG_GRAPH_REBUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-graph-rebuild}"
+BUSY=""
+while read -r wt; do
+  [ -d "$wt" ] || continue
+  [ "$(cd "$wt" && pwd -P)" = "$HERE" ] && continue
+  case $wt in "$REBUILD"/*) continue ;; esac
+  pid=$(cat "$wt/.ci/.smart-test.lock.pid" 2>/dev/null)
+  if [[ "$pid" =~ ^[0-9]+$ ]] && [ -d "/proc/$pid" ]; then
+    BUSY="$BUSY $wt (a test run, pid $pid);"
+  elif [ -n "$(find "$wt/.ci/pytest-output.log" -mmin -10 2>/dev/null)" ]; then
+    BUSY="$BUSY $wt (a test run ended less than 10 minutes ago);"
+  fi
+done < <(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+[ -z "$BUSY" ] || refuse "another worktree of this repository is running tests:$BUSY start the pre-PR run when they are quiet"
 
 say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)"
 
@@ -108,8 +172,18 @@ restore_manifest
 # found here would otherwise surface an hour later, at the verdict.
 [ $rc = 0 ] || stop "quick tests; see $T/quick.log"
 
+# 2b. The typed self-map, with the final checks (see the header). Its own script holds the rules.
+if [ "${PREPR_FINAL:-0}" = 1 ]; then
+  scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
+  say "typed self-map rc=$rc $(date -u +%H:%M:%SZ) $(tail -1 "$T/selfmap.log" | cut -c1-300)"
+  [ $rc = 0 ] || stop "typed self-map; see $T/selfmap.log"
+else
+  say "typed self-map skipped (PREPR_FINAL=1 runs it; without it the scheduled suite judges, after the merge, a function nothing in production calls)"
+fi
+
 # 3. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
 # index, so without it the by-statement selector has no record of this branch's functions.
+say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
 scripts/smart-test $FLAGS > "$T/selected.log" 2>&1; rc=$?
 say "self-selected run rc=$rc $(grep -aE '✅|❌' "$T/selected.log" | head -1 | cut -c1-90)"
 # A run that leaned on a recorded pass ran fewer tests than it selected: the count above is
@@ -168,6 +242,7 @@ say "manifest commit rc=$rc $(git log --oneline -1)"
 
 # 9. The final checks (see the header): every package alone, then the test files no package owns.
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
+  say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
   scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
   say "check-package-coverage --serial rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
   restore_manifest
@@ -181,11 +256,31 @@ else
 fi
 
 # 10. EACH PACKAGE ALONE, with only its manifest tests, under CI's conditions: the Python 3.11
-# tracer, and import failures for the optional libraries CI lacks. Off by default (owner,
+# tracer, and import failures for the optional libraries CI lacks. Not run by default (owner,
 # 2026-11-24): in 58 recorded runs it caught nothing the steps above had missed, and took
-# 10-20 minutes. The stand-ins are written per run, never kept in the tree, where a module
-# named numpy would be part of the repository hypergumbo analyses.
-if [ "${PREPR_PER_PACKAGE:-0}" = 1 ]; then
+# 10-20 minutes. It is decided from the change (see the header), not switched on: set by hand
+# for a change it cannot judge, it cost 50 minutes and found nothing. The stand-ins are written
+# per run, never kept in the tree, where a module named numpy would be part of the repository
+# hypergumbo analyses.
+WHY=""; WHY_NOT="not needed for this change (it adds no import of numpy, torch or sentence_transformers and touches no third-party dependency line; PR CI runs under the same conditions)"
+if [ "${PREPR_PER_PACKAGE:-}" = 0 ]; then
+  WHY_NOT="off (PREPR_PER_PACKAGE=0)"
+elif [ -z "${BASE:-}" ]; then
+  WHY_NOT="no merge-base with origin/dev to read the change from (PR CI runs under the same conditions)"
+elif git diff "$BASE" HEAD -- '*.py' \
+    | grep -qE '^\+[[:space:]]*(import|from)[[:space:]]+(numpy|torch|sentence_transformers)([[:space:].]|$)'; then
+  WHY="the change adds an import of a library CI lacks"
+# A dependency line: a requirement in quotes at the start of the line, or after a key that
+# lists requirements (so not `version = ..`), and not a pin on one of this repository's own
+# packages.
+elif git diff "$BASE" HEAD -- '*pyproject.toml' | grep -E '^[+-][^+-]' \
+    | grep -E '^[+-][[:space:]]*("|[A-Za-z_.-]*(dependencies|requires)[[:space:]]*=)' \
+    | grep -oE '"[A-Za-z0-9_.-]+(\[[^]]*\])?[[:space:]]*([<>=~!@;][^"]*)?"' \
+    | grep -qvE '^"hypergumbo'; then
+  WHY="the change touches a third-party dependency line"
+fi
+if [ -n "$WHY" ]; then
+  say "each-package-alone stage runs: $WHY"
   STUBS=$T/ci_stubs
   for lib in numpy torch sentence_transformers; do
     mkdir -p "$STUBS/$lib"
@@ -202,7 +297,7 @@ if [ "${PREPR_PER_PACKAGE:-0}" = 1 ]; then
     restore_manifest
   done
 else
-  say "each-package-alone stage skipped (off by default; PREPR_PER_PACKAGE=1 runs it)"
+  say "each-package-alone stage not run: $WHY_NOT"
 fi
 
 git status --short | grep -v "\.ops" >> "$S"
