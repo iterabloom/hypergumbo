@@ -270,7 +270,12 @@ receiver itself:
    file handed over no table, or visibility cannot judge, the written type is
    looked up by name, as a ``receiver_type_hint`` is from a file with no
    table. A nullable mark is dropped (``Call?``); an array, a function type
-   or an annotated type is no type here (``_written_return_type``).
+   or an annotated type is no type here (``_written_return_type``). The
+   callee's language picks the reading (``_return_type_read``): a Rust
+   callee's reference is its referent (``&mut Builder``), its path the dotted
+   name (``crate::a::Foo``), its ``Self`` the type its ``impl`` is for (never
+   a trait's, which is whatever implements it), and nothing is unwrapped:
+   ``Result<Foo, E>`` names ``Result`` (``_rust_return_type``).
 3. Typed: the stub is answered as Site 2 answers a typed receiver, the
    declarations as its settled type, marked ``receiver_type``.
 
@@ -1267,6 +1272,66 @@ def _written_return_type(value: object) -> str | None:
     return written if _RETURN_TYPE_NAME.fullmatch(head) else None
 
 
+#: A Rust reference before the type a callee returns: ``&``, ``&mut``,
+#: ``&'a``, ``&'a mut``. A method call on it auto-dereferences it, so the
+#: receiver is the referent (``_rust_return_type``).
+_RUST_REFERENCE = re.compile(r"&\s*(?:'\w+\s+)?(?:mut\s+)?")
+
+#: A Rust path naming a type: ``Foo``, ``crate::a::Foo``.
+_RUST_TYPE_PATH = re.compile(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
+
+
+def _rust_return_type(callee: Symbol) -> tuple[str, bool] | None:
+    """A Rust callee's ``meta["return_type"]`` as a type a receiver can be
+    looked up on, with whether it stands for the callee's owner (``Self``).
+
+    The owner's ruling for Rust: a receiver is typed only from a return type
+    that names the type DIRECTLY, or ``Self``. So a reference is its referent
+    (``&mut SearcherBuilder``); a path is the dotted name the lookup reads
+    (``crate::a::Foo`` -> ``crate.a.Foo``, found where the callee's file binds
+    ``crate::a``); a head written with type arguments names the type
+    (``InsertStatement<T, U::Values, Op>``); ``Self`` is the type the
+    callee's ``impl`` is for, the owner its name records (``Builder::me``),
+    and the caller refuses it where that owner is a trait. A wrapper is read
+    as the wrapper (``Result<Foo, E>`` names ``Result``), never as what it
+    wraps. ``None`` for ``impl Trait``, ``dyn Trait``, a tuple, a slice, an
+    associated type (``Self::Item``), ``Self`` on a function no type owns, and
+    anything else that is no path."""
+    written = (callee.meta or {}).get("return_type")
+    if not isinstance(written, str):
+        return None
+    written = written.strip()
+    while (reference := _RUST_REFERENCE.match(written)) is not None:
+        written = written[reference.end():].lstrip()
+    if written == "Self":
+        owner = member_owner(callee.name) if callee.kind == "method" else None
+        return (owner, True) if owner else None
+    if "<" in written and not written.endswith(">"):
+        return None
+    head = without_type_arguments(written)
+    if not _RUST_TYPE_PATH.fullmatch(head) or head.startswith("Self::"):
+        return None
+    return dotted(head) + written[len(written.split("<", 1)[0]):], False
+
+
+def _a_trait_among(ids: Iterable[str], class_symbols: dict[str, Symbol]) -> bool:
+    """Is one of the declarations ``ids`` a trait? A trait's ``Self`` is the
+    type that implements it, which no declaration of the trait says."""
+    return any(class_symbols[i].kind == "trait" for i in ids)
+
+
+def _return_type_read(callee: Symbol) -> tuple[str, bool] | None:
+    """The type a call resolved to ``callee`` gives its result, as written
+    for the lookup, and whether it stands for the callee's owner. The
+    callee's language picks the reading: Rust writes references, paths and
+    ``Self`` (:func:`_rust_return_type`); every other language a dotted name
+    (:func:`_written_return_type`), which owns no ``Self``."""
+    if callee.language == "rust":
+        return _rust_return_type(callee)
+    written = _written_return_type((callee.meta or {}).get("return_type"))
+    return None if written is None else (written, False)
+
+
 @register_linker(
     "inherited-calls-linker",
     priority=18,  # Between inheritance (15) and type_hierarchy (60).
@@ -1678,16 +1743,20 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         cannot judge, as for a ``receiver_type_hint``); ``None`` otherwise."""
         if target.id in class_symbols:
             return target.name, [target.id]
-        written = _written_return_type((target.meta or {}).get("return_type"))
-        if written is None:
+        read = _return_type_read(target)
+        if read is None:
             return None
+        written, owner = read
         table = ctx.import_scopes.get(target.path)
         if table is None:
-            return written, None
+            # The owner's name looked up by name could be a trait's.
+            return None if owner else (written, None)
         meant = _type_meant(
             written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
         )
-        return None if meant is _NOT_BOUND else (written, meant)
+        if meant is _NOT_BOUND or (owner and (meant is None or _a_trait_among(meant, class_symbols))):
+            return None
+        return written, meant
 
     # (caller id, origin) -> the argument entry it gives, or ``None``.
     typed_arguments: dict[tuple[str, str], dict[str, Any] | None] = {}
@@ -1716,7 +1785,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         written = (target.meta or {}).get("return_type")
         if not isinstance(written, str) or not written.strip():
             return None
-        name = _written_return_type(written)
+        # A type that stands for the callee's owner (Rust's ``Self``) is not
+        # judged here: no language that states arguments writes one.
+        read = _return_type_read(target)
+        name = read[0] if read is not None and not read[1] else None
         meant = types.meant(name, target) if name is not None else None
         entry: dict[str, Any] = {"type": written.strip()}
         if meant is not None:
