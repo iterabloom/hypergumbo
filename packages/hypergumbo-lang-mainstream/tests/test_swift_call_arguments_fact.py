@@ -113,6 +113,27 @@ class TestATypeMemberSaysSo:
         )
         assert [static[n] for n in ("K.i", "K.init", "K.m", "P.pi", "K")] == [None] * 5
 
+    def test_a_type_property_is_static(self, tmp_path: Path) -> None:
+        """A ``static let`` / ``static var`` / ``class var`` is a type member
+        as a ``static func`` is (the description's "static field"); an
+        instance property and a top-level binding are not."""
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / "a.swift").write_text(
+            "final class T {\n"
+            "    static var handler: () -> Void = { }\n"
+            "    static let shared = T()\n"
+            "    class var made: Int { return 1 }\n"
+            "    var own: () -> Void = { }\n"
+            "    var computed: Int { return 1 }\n"
+            "}\n"
+            "let top = 1\n",
+        )
+        static = {
+            s.name: (s.meta or {}).get("static") for s in analyze_swift(tmp_path).symbols
+        }
+        assert [static[n] for n in ("T.handler", "T.shared", "T.made")] == [True] * 3
+        assert [static[n] for n in ("T.own", "T.computed", "top")] == [None] * 3
+
     def test_a_callable_records_its_attributes(self, tmp_path: Path) -> None:
         """``meta["decorators"]``: each ``@attribute`` of a function, method,
         initialiser or function requirement by name, in order, without its
