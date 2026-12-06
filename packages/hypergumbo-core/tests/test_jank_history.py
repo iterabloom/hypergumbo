@@ -7,6 +7,10 @@ once; nothing (binary files, odd paths) is dropped without trace.
 """
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+
 import pytest
 
 from hypergumbo_core.jank import history
@@ -125,3 +129,78 @@ def test_records_are_plain_values() -> None:
     change = FileChange("p", None, "D", None, 0, 7, False)
     assert (change.new_code, change.churn, change.deleted_file) == (0, 0, 7)
     assert Commit("s", 1, (change,)).files[0] is change
+
+
+class TestAPartialClone:
+    """A clone the user made with ``--filter=blob:none`` holds no historical
+    file contents, and the git wrapper lets git fetch nothing (analysis makes
+    no network request), so the history cannot be read. The refusal says so
+    in hypergumbo's words and names the way out; a full clone, or the partial
+    one after the user fetched, reads. Built from a local bare repository:
+    no network."""
+
+    @staticmethod
+    def _git(*args: str, env=None) -> subprocess.CompletedProcess:
+        git = shutil.which("git") or "git"
+        return subprocess.run([git, *args], capture_output=True, text=True, check=False, env=env)
+
+    @pytest.fixture
+    def clones(self, git_repo, tmp_path) -> dict:
+        # One file rewritten in every commit: its earlier contents are blobs
+        # a blob:none clone does not download (HEAD's are, at checkout).
+        for i in range(3):
+            git_repo.lines("m.py", 3 + i, tag=f"v{i}")
+            git_repo.commit(f"c{i}", at=1_000_000 + i)
+        bare = tmp_path / "upstream.git"
+        assert self._git("clone", "-q", "--bare", str(git_repo.root), str(bare)).returncode == 0
+        self._git("-C", str(bare), "config", "uploadpack.allowFilter", "true")
+        partial = tmp_path / "partial"
+        made = self._git("clone", "-q", "--filter=blob:none", f"file://{bare}", str(partial))
+        assert made.returncode == 0, made.stderr
+        return {"full": git_repo.root, "partial": partial}
+
+    def test_the_trap_is_real(self, clones) -> None:
+        """Control: git itself, fetching forbidden, cannot read this history."""
+        plain = self._git("-C", str(clones["partial"]), "-c", "protocol.allow=never",
+                          "log", "--numstat", "--format=%h",
+                          env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+        assert plain.returncode != 0 and "promisor" in plain.stderr
+
+    def test_the_refusal_says_what_happened_and_what_to_do(self, clones) -> None:
+        with pytest.raises(HistoryError) as refused:
+            history.read_history(clones["partial"])
+        message = str(refused.value)
+        assert "is a partial clone" in message and "makes no network request" in message
+        assert f"git -C {clones['partial']} fetch --refetch --no-filter origin" in message
+        assert "fatal:" not in message
+
+    def test_a_full_clone_reads(self, clones) -> None:
+        assert len(history.read_history(clones["full"])) == 3
+
+    def test_the_way_out_it_names_works(self, clones) -> None:
+        fetched = self._git("-C", str(clones["partial"]), "fetch", "-q", "--refetch",
+                            "--no-filter", "origin")
+        assert fetched.returncode == 0, fetched.stderr
+        assert len(history.read_history(clones["partial"])) == 3
+
+    def test_jank_exits_2_with_the_message(self, clones, monkeypatch, capsys) -> None:
+        from hypergumbo_core.cli import main
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(clones["partial"].parent / "cache"))
+        assert main(["jank", str(clones["partial"])]) == 2
+        err = capsys.readouterr().err
+        assert err.startswith("hypergumbo jank: ") and "is a partial clone" in err
+
+    @pytest.mark.parametrize(("config", "remote"), [
+        (b"extensions.partialclone upstream\n", "upstream"),
+        (b"remote.origin.promisor false\nremote.mirror.promisor true\n", "mirror"),
+        (b"remote.origin.promisor false\n", None),
+    ])
+    def test_which_remote_is_the_promisor(self, monkeypatch, tmp_path, config, remote) -> None:
+        """An older git marks a partial clone with ``extensions.partialclone``;
+        a remote set ``promisor = false`` is not one."""
+        class Done:
+            returncode, stdout, stderr = 0, config, b""
+
+        monkeypatch.setattr(history, "repo_inspect_git", lambda *a, **k: Done())
+        assert history._promisor_remote(tmp_path) == remote
