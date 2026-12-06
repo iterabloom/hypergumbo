@@ -556,3 +556,61 @@ def test_the_screen_holds_the_methods_the_reference_documents() -> None:
         "makeBorrowingIterator",
     } <= _SWIFT_LIBRARY_MEMBER_NAMES
     assert not {"sleep", "detached", "checkCancellation"} & _SWIFT_LIBRARY_MEMBER_NAMES
+
+
+_NESTED = (
+    "struct A {\n"
+    "    func make() -> Foo { Foo() }\n"
+    "    static func make() -> Foo { Foo() }\n"
+    "    struct B<T> { static func make() -> Bar { Bar() } }\n"
+    "    struct C<T, U> { static func make() -> Bar { Bar() } }\n"
+    "    enum D { static func make() -> Bar { Bar() } }\n"
+    "}\n"
+    "struct Foo { func go() {} }\n"
+    "struct Bar { func go() {} }\n"
+    "extension A.D {\n"
+    "    static func viaSelf() -> Bar { Self.make() }\n"
+    "}\n"
+)
+
+
+def test_a_call_on_a_nested_type_states_the_whole_type(tmp_path: Path) -> None:
+    """A static call on a nested type, generic or not, states the type it
+    writes whole (``qualifier``), never its head ``A`` as a value's type:
+    each spelling the grammar gives -- the generic re-read ``A.B<Int>``, the
+    ``user_type`` ``A.C<Int, String>``, the plain path ``A.D`` -- and
+    ``Self`` in an extension of ``A.D``, which states ``D`` itself. A value
+    typed from such a call is typed by the nested type's member, not ``A``'s.
+    """
+    result = _analyze(tmp_path, {"Sources/App/a.swift": _NESTED, "Sources/App/b.swift": (
+        "func g1() -> Bar { A.B<Int>.make() }\n"
+        "func g2() -> Bar { A.C<Int, String>.make() }\n"
+        "func g3() -> Bar { A.D.make() }\n"
+        "func g4() { A.B<Int>.init() }\n"
+        "func g5() { let v = A.D.make(); v.go() }\n"
+        "func g6() { FileManager.default.go() }\n"
+    )})
+    for caller, written in (("g1", "A.B"), ("g2", "A.C"), ("g3", "A.D")):
+        assert _facts(_one(_calls(result, caller), "make")) == {
+            "qualifier": written, "call_construct": "method", "argument_count": 0,
+        }, caller
+    assert _facts(_one(_calls(result, "g4"), "init"))["qualifier"] == "A.B"
+    assert _facts(_one(_calls(result, "A.D.viaSelf"), "make"))["qualifier"] == "D"
+    assert _facts(_one(_calls(result, "g5"), "go"))["receiver_type_hint"] == "Bar"
+    # Control: a value chain on a type head is typed by its head (INV-kotob).
+    assert _facts(_one(_calls(result, "g6"), "go"))["receiver_type_hint"] == "FileManager"
+
+
+def test_a_call_on_a_nested_type_binds_its_member(tmp_path: Path) -> None:
+    data = _map(tmp_path, {"Sources/App/a.swift": _NESTED, "Sources/App/b.swift": (
+        "func g1() -> Bar { A.B<Int>.make() }\n"
+        "func g2() -> Bar { A.C<Int, String>.make() }\n"
+        "func g3() -> Bar { A.D.make() }\n"
+        "func g0() -> Foo { A.make() }\n"
+    )})
+    assert _resolved(data, "g1", "make") == [("App.A.B.make", "qualified")]
+    assert _resolved(data, "g2", "make") == [("App.A.C.make", "qualified")]
+    assert _resolved(data, "g3", "make") == [("App.A.D.make", "qualified")]
+    assert _resolved(data, "A.D.viaSelf", "make") == [("App.A.D.make", "qualified")]
+    # Control: the call on ``A`` runs ``A``'s static member.
+    assert _resolved(data, "g0", "make") == [("App.A.make", "qualified")]
