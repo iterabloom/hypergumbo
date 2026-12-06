@@ -46,8 +46,10 @@ if os.environ.get("RUN_HANGS"):
 rc = int(os.environ.get("RUN_RC", "0"))
 if rc < 0:
     os.kill(os.getpid(), -rc)
+out = args[args.index("--out") + 1]
+open(out.replace(".json", ".4k.json"), "w").write("{}")  # `run` writes sketches beside the map
 if rc == 0 and os.environ.get("RUN_WRITES", "1") == "1":
-    open(args[args.index("--out") + 1], "w").write("{}")
+    open(out, "w").write("{}")
 sys.exit(rc)
 '''
 
@@ -56,7 +58,9 @@ import os, sys
 name = os.path.basename(sys.argv[0])
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(name + " " + " ".join(sys.argv[1:]) + "\n")
-print(os.environ.get("TOR_SAYS", "") if name == "check-test-only-reachability" else "")
+if name == "check-test-only-reachability":
+    print("scip_python: contributed; Python method calls typed: 9 of 10 (90.0%)")
+    print(os.environ.get("TOR_SAYS", ""))
 print(name + " last line")
 sys.exit(int(os.environ.get({"check-self-tree-validation": "STV_RC",
                              "check-test-only-reachability": "TOR_RC"}[name], "0")))
@@ -104,7 +108,8 @@ def _run(repo: Path, tmp_path: Path, *args: str, available_mb: int = 20000,
 
 def _kept(tmp_path: Path) -> list[Path]:
     """Everything a run left under its cache directory."""
-    return sorted((tmp_path / "xdg" / "hypergumbo-typed-self-map").glob("*/*"))
+    return sorted(p for p in (tmp_path / "xdg" / "hypergumbo-typed-self-map").rglob("*")
+                  if p.is_file() or p.name == "cache")
 
 
 def _maps(tmp_path: Path) -> list[Path]:
@@ -118,9 +123,10 @@ def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(t
     assert calls, "nothing was started"  # reach
     assert rc == 0, verdict
     assert verdict.startswith("typed self-map: PASS"), verdict
+    assert "Python method calls typed: 9 of 10 (90.0%)" in verdict, verdict
     run, stv, tor = calls
     args, scip, node, ts, cache, hf = run.split("|")
-    assert re.fullmatch(r"run run \. --out \S+/self-map\.json", args), args
+    assert re.fullmatch(r"run run \. --out \S+/map/self-map\.json", args), args
     assert scip == "SCIP=1" and node == "NODE=--max-old-space-size=9000"
     assert ts == "TS=", "a backend switched on in the calling shell reached the build"
     work = str(tmp_path / "xdg" / "hypergumbo-typed-self-map")
@@ -130,7 +136,8 @@ def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(t
                         r"\.ci/self-tree-validation-baselines\.json", stv), stv
     assert re.fullmatch(r"check-test-only-reachability --map \S+/self-map\.json "
                         r"--require-pass scip_python", tor), tor
-    assert not _maps(tmp_path), "a passing run keeps no map"
+    assert not list((tmp_path / "xdg" / "hypergumbo-typed-self-map").iterdir()), \
+        "a passing run leaves nothing beside its logs: no map, no sketch, no directory"
     assert (tmp_path / "logs" / "verdict.txt").read_text().strip() == verdict
     assert not (repo / ".ci" / ".smart-test.lock.pid").exists()
 
@@ -289,7 +296,8 @@ def test_a_build_that_fails_or_writes_no_map_fails_before_the_gates(tmp_path: Pa
     rc, verdict, calls = _run(_repo(tmp_path), tmp_path, RUN_RC="3")
     assert rc == 1 and "the map build exited 3" in verdict, verdict
     assert len(calls) == 1
-    assert not _maps(tmp_path) and not [p for p in _kept(tmp_path) if p.name == "cache"]
+    assert {p.name for p in _kept(tmp_path)} == {"run.log", "verdict.txt"}, \
+        "a failed build keeps its logs and nothing else: no partial map, no sketch, no cache"
     rc, verdict, calls = _run(_repo(tmp_path / "b"), tmp_path, RUN_WRITES="0")
     assert rc == 1 and "the map build exited 0" in verdict, verdict
     assert len(calls) == 1
