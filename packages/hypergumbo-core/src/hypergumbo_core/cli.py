@@ -3711,7 +3711,7 @@ def _strip_backend_flag(
     return argv, None
 
 
-def _apply_backend_choice(choice: str) -> None:
+def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
     """Resolve ``--backend <choice>`` and record it for the backend gate.
 
     ADR-0045 ruling 4. Two things this function is careful about:
@@ -3734,11 +3734,16 @@ def _apply_backend_choice(choice: str) -> None:
 
     An unrecognised choice writes nothing. ``main`` never passes one: its
     pre-scan (``_strip_backend_flag``) rejects it with exit 2 first.
+
+    ``repo_root`` is the repository the command names. ``main`` calls this
+    once the command line is parsed, so the binary check (a ``--version``
+    probe) can leave out a ``PATH`` entry inside that repository, as every
+    later probe of the run does; ``None`` for a command that names none.
     """
     decision = resolve_rust_analyzer_optin(flag_choice=choice, environ={})
     if decision is True:
         _ensure_rust_analyzer_integration_or_exit()
-        _ensure_rust_analyzer_binary_or_exit()
+        _ensure_rust_analyzer_binary_or_exit(repo_root)
         os.environ[RUST_ANALYZER_ENV_VAR] = "1"
     elif decision is False:
         os.environ[RUST_ANALYZER_ENV_VAR] = "0"
@@ -3750,7 +3755,7 @@ def _apply_backend_choice(choice: str) -> None:
     py_decision = resolve_scip_python_optin(flag_choice=choice, environ={})
     if py_decision is True:
         _ensure_scip_python_integration_or_exit()
-        _ensure_scip_python_binary_or_exit()
+        _ensure_scip_python_binary_or_exit(repo_root)
         os.environ[SCIP_PYTHON_ENV_VAR] = "1"
     elif py_decision is False:
         os.environ[SCIP_PYTHON_ENV_VAR] = "0"
@@ -3760,7 +3765,7 @@ def _apply_backend_choice(choice: str) -> None:
     ts_decision = resolve_scip_typescript_optin(flag_choice=choice, environ={})
     if ts_decision is True:
         _ensure_scip_typescript_integration_or_exit()
-        _ensure_scip_typescript_binary_or_exit()
+        _ensure_scip_typescript_binary_or_exit(repo_root)
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
     elif ts_decision is False:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
@@ -3771,7 +3776,7 @@ def _apply_backend_choice(choice: str) -> None:
     java_decision = resolve_scip_java_optin(flag_choice=choice, environ={})
     if java_decision is True:
         _ensure_scip_java_integration_or_exit()
-        _ensure_scip_java_binary_or_exit()
+        _ensure_scip_java_binary_or_exit(repo_root)
         os.environ[SCIP_JAVA_ENV_VAR] = "1"
     elif java_decision is False:
         os.environ[SCIP_JAVA_ENV_VAR] = "0"
@@ -3805,12 +3810,12 @@ def _ensure_scip_java_integration_or_exit() -> None:
         _exit_integration_missing("scip-java")
 
 
-def _ensure_scip_java_binary_or_exit() -> None:
+def _ensure_scip_java_binary_or_exit(repo_root: "Path | None" = None) -> None:
     """Exit 2 when the ``scip-java`` launcher is missing or does not answer ``--version``."""
     from .install_steps import scip_java_install_steps
     from .scip_java_install import is_scip_java_available
 
-    if is_scip_java_available():
+    if is_scip_java_available(repo_root=repo_root):
         return
     print(
         "hypergumbo: error: --backend scip-java needs the 'scip-java' "
@@ -3833,12 +3838,12 @@ def _ensure_scip_typescript_integration_or_exit() -> None:
         _exit_integration_missing("scip-typescript")
 
 
-def _ensure_scip_typescript_binary_or_exit() -> None:
+def _ensure_scip_typescript_binary_or_exit(repo_root: "Path | None" = None) -> None:
     """Exit 2 when the ``scip-typescript`` binary is missing or does not answer ``--version``."""
     from .install_steps import scip_typescript_install_steps
     from .scip_typescript_install import is_scip_typescript_available
 
-    if is_scip_typescript_available():
+    if is_scip_typescript_available(repo_root=repo_root):
         return
     print(
         "hypergumbo: error: --backend scip-typescript needs the "
@@ -3861,12 +3866,12 @@ def _ensure_scip_python_integration_or_exit() -> None:
         _exit_integration_missing("scip-python")
 
 
-def _ensure_scip_python_binary_or_exit() -> None:
+def _ensure_scip_python_binary_or_exit(repo_root: "Path | None" = None) -> None:
     """Exit 2 when the ``scip-python`` binary is missing or does not answer ``--version``."""
     from .install_steps import scip_python_install_steps
     from .scip_python_install import is_scip_python_available
 
-    if is_scip_python_available():
+    if is_scip_python_available(repo_root=repo_root):
         return
     print(
         "hypergumbo: error: --backend scip-python needs the 'scip-python' "
@@ -3909,7 +3914,7 @@ def _ensure_rust_analyzer_integration_or_exit() -> None:
     sys.exit(2)
 
 
-def _ensure_rust_analyzer_binary_or_exit() -> None:
+def _ensure_rust_analyzer_binary_or_exit(repo_root: "Path | None" = None) -> None:
     """Exit with a clear error when the rust-analyzer binary is non-functional.
 
     Companion gate to :func:`_ensure_rust_analyzer_integration_or_exit`.
@@ -3930,7 +3935,7 @@ def _ensure_rust_analyzer_binary_or_exit() -> None:
     from .install_steps import rust_analyzer_install_steps
     from .rust_analyzer_install import is_rust_analyzer_available
 
-    if is_rust_analyzer_available():
+    if is_rust_analyzer_available(repo_root=repo_root):
         return
     print(
         "hypergumbo: error: --backend rust-analyzer needs the "
@@ -5914,10 +5919,14 @@ def _higher_fidelity_backends_available(
     on this machine" is a fact about the machine, and that module reasons about
     an edge set. Putting a ``shutil.which`` inside it would make a pure function
     of the graph depend on the host.
+
+    ``repo_root`` reaches the probe, so a ``PATH`` entry inside the analysed
+    repository cannot answer for rust-analyzer (both verify-claims paths
+    pass it).
     """
     if "rust" not in languages:
         return {}
-    if not is_rust_analyzer_available():
+    if not is_rust_analyzer_available(repo_root=repo_root):
         return {}
     return {"rust": "rust-analyzer"}
 
@@ -7191,6 +7200,7 @@ def _taint_blind_reason(
     include_non_production: bool = False,
     first_party_packages: Optional[set[str]] = None,
     source_languages: Optional[AbstractSet[str]] = None,
+    repo_root: "Path | None" = None,
 ) -> tuple[str | None, list[str]]:
     """Why a taint claim cannot be confirmed, and any opaque launch sites.
 
@@ -7314,7 +7324,7 @@ def _taint_blind_reason(
     coverage = compute_boundary_coverage(
         scoped_edges, taint_supported_languages, catalogs,
         higher_fidelity_available=_higher_fidelity_backends_available(
-            taint_supported_languages,
+            taint_supported_languages, repo_root=repo_root,
         ),
         first_party_packages=first_party_packages,
     )
@@ -7703,7 +7713,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     coverage = compute_boundary_coverage(
         raw_edges, supported_present, catalogs,
         higher_fidelity_available=_higher_fidelity_backends_available(
-            supported_present,
+            supported_present, repo_root=repo_root,
         ),
         first_party_packages=first_party_packages,
     )
@@ -8201,6 +8211,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             args, "include_non_production_sources", False
         ),
         first_party_packages=first_party_packages,
+        repo_root=repo_root,
     )
     # Scope the no-catalogue check by each claim's DECLARED sources (WI-rusil).
     # Only a label a project catalogue declares in specific languages narrows;
@@ -8233,6 +8244,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 include_non_production=_include_np,
                 first_party_packages=first_party_packages,
                 source_languages=_flow_langs,
+                repo_root=repo_root,
             )
             blind_by_source_taint[_tf.source_taint] = ScopedBlindness(
                 reason=_reason, opaque_sites=_opaque,
@@ -14849,8 +14861,6 @@ def _main(argv: Optional[List[str]]) -> int:
     # mental model ("--backend rust-analyzer ran, so the SCIP backend
     # ran") is corrected immediately at parse time (WI-jinoh / BUG-06).
     argv, backend_choice = _strip_backend_flag(argv, parser)
-    if backend_choice is not None:
-        _apply_backend_choice(backend_choice)
 
     # If the first positional doesn't name a known subcommand AND clearly
     # isn't a path (no path separators, no leading dot/tilde, doesn't exist
@@ -14910,6 +14920,14 @@ def _main(argv: Optional[List[str]]) -> int:
         args.path = pos if pos is not None else (
             flag if flag is not None else "."
         )
+
+    # The --backend choice is applied once the command names its repository:
+    # its binary check is a --version probe, handed that root like every
+    # probe of the run (it then skips a PATH entry inside the repository).
+    if backend_choice is not None:
+        named = getattr(args, "path", None)
+        _apply_backend_choice(
+            backend_choice, Path(named).resolve() if isinstance(named, str) else None)
 
     # Configure logging if --debug is set (in any position)
     if debug_flag or getattr(args, "debug", False):
