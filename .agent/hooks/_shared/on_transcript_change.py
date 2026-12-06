@@ -188,8 +188,11 @@ PLAYBOOKS = [
     ("coverage-and-test-placement",
      ".agent/agent_playbooks_protocols_sops_skills/coverage-and-test-placement.md",
      "100% test coverage is required — no exceptions. Tests must live in the same package as "
-     "the code they cover because CI tests each package in isolation. Subprocess tests do not "
-     "contribute to coverage. Run check-package-coverage before pushing. Embedding-dependent "
+     "the code they cover. No CI run checks that (pull-request CI and the scheduled suite run "
+     "the packages' tests together): check-package-coverage, each package alone, is the only "
+     "place the gap shows, and PREPR_FINAL=1 runs it. Subprocess tests do not contribute to "
+     "coverage, and a test starts a child process only when the child is the thing under test "
+     "(CI is Python 3.11, runs as root, lacks numpy and torch). Embedding-dependent "
      "code uses a separate .coveragerc when sentence-transformers is unavailable."),
     ("structural-fix-scope-expansion-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/structural-fix-scope-expansion-protocol.md",
@@ -666,8 +669,10 @@ PLAYBOOKS = [
      "mechanism, writes red-green tests with reach and controls, runs a mutation control, measures "
      "both arms, keeps a closure fixture and writes RESULTS.md as it goes. Integration cherry-picks "
      "only the workers' own commits onto a branch from dev's head, repins line citations (picks "
-     "run no hooks), rebuilds by cherry-pick when a pending .ops blocks a checkout, runs the whole "
-     "suite, check-package-coverage --serial and the typed self-map gates on the integrated tip, "
+     "run no hooks), rebuilds by cherry-pick when a pending .ops blocks a checkout, and runs "
+     "PREPR_FINAL=1 scripts/prepr on the integrated tip once the workers are quiet (the typed "
+     "self-map first, the whole selection, check-package-coverage --serial). An independent code "
+     "review of each package follows its first build, before its measurement round. Integration "
      "measures arms keyed on every call site (call_lines), sends moved edges to a blind judge with "
      "controls, opens one PR from the main checkout, closes items on their closure fixtures, and "
      "deletes worktrees only after git cherry shows every worker commit on dev."),

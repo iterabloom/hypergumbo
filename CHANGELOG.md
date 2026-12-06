@@ -381,7 +381,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`agent-notes` refuses empty text; `scripts/tracker` runs the repository's own venv copy when you own it.**
 - **The commit hook can match a pattern with case, and says when it rewrites a message.**
 - **`auto-pr` refuses to run from a linked worktree.**
-- **`scripts/prepr` runs the pre-PR checks** and ends on one verdict line; `PREPR_FINAL=1` adds per-package coverage.
+- **`scripts/prepr` runs the pre-PR checks** and ends on one verdict line; `PREPR_FINAL=1` adds per-package coverage and, early in the run, `scripts/typed-self-map`: the scheduled suite's self-map gates as one local command. The run refuses to start on a `PREPR_*` variable it does not know and while another worktree of the repository is running tests, and it decides the each-package-alone step from the change instead of taking a switch for it.
 - **`release-check`, and so `prepare-release`, fails while the last scheduled full-suite run is red** (nightly runs are not consulted).
 
 ### Documentation

@@ -267,7 +267,7 @@ class TestTheProvenanceStamp:
     """``resolution_quality`` must SAY which of the two paths filled the slot.
 
     THE CONSUMER SIDE OF THIS CANNOT PIN IT. ``verify_claims``' fixture builds
-    edges by hand -- it has to, since CI tests packages in isolation -- and that
+    edges by hand -- it has to, since each package's tests run alone -- and that
     file's own header warns that a hand-built fixture is how you come to test a
     shape the producer never emits. This class is the other half of that pact:
     it asserts the shape the consumer's fixture assumes, against the real

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WI-kalub Step 4: `check-package-coverage` must check all six packages.
 
-`scripts/check-package-coverage` mimics CI's per-package coverage isolation (the
-same bar the full-suite `last-green-sha` marker applies: every package at exactly
-100% in isolation). It declares `rust-analyzer` in its `PACKAGES` map, but the
+`scripts/check-package-coverage` runs each package's tests alone against that
+package's source and requires 100%. No CI run does (the scheduled suite runs
+every package's tests together), so this script is where the bar is held. It declares `rust-analyzer` in its `PACKAGES` map, but the
 option-b investigation found the default target list and the arg parser both
 omitted it — so the local parity tool silently skipped one of the six
 marker-required packages, and a rust-analyzer coverage gap would not surface
