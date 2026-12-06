@@ -32,8 +32,8 @@ alias ``vN`` and the package was never bound at all, so echo and fiber would
 have stayed unreachable no matter how the catalogue spelled them.
 
 THE ANALYZER HALF IS PINNED SEPARATELY, in the mainstream package's
-``test_go_semantic_import_versioning``, because CI tests packages in isolation
-and this package cannot import the Go analyzer. The two halves assert the same
+``test_go_semantic_import_versioning``, because each package's tests run alone
+(``check-package-coverage``) and this package cannot import the Go analyzer. The two halves assert the same
 literal strings from opposite ends; changing one without the other breaks the
 other's test, which is the point.
 """

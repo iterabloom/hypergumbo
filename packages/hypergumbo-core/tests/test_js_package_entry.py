@@ -3,8 +3,9 @@
 its package scope (``nearest_package_root``) and the ``exports`` declaration
 (``declares_exports_map``).
 
-Core-package tests: CI tests each package in isolation, and the lang-mainstream
-survey tests that reach these branches do not count toward core's coverage.
+Core-package tests: each package must reach 100% from its own tests
+(``check-package-coverage``), and the lang-mainstream survey tests that reach
+these branches do not count toward core's coverage.
 """
 from __future__ import annotations
 

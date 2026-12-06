@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # check-package-coverage: Verify each package achieves 100% coverage in isolation
 #
-# This script mimics CI's per-package test isolation. It catches issues where:
+# No CI run does this: pull-request CI and the scheduled suite run the packages'
+# tests together, so a line covered only by another package's tests counts
+# there. This script is the only place that gap shows. It catches issues where:
 # 1. Tests in package A cover code in package B (cross-package coverage)
 # 2. Tests use subprocess (which doesn't contribute to pytest-cov coverage)
 #
-# Run this BEFORE pushing to ensure CI won't report coverage gaps.
+# Run this BEFORE pushing (PREPR_FINAL=1 scripts/prepr runs it): CI will not
+# report these gaps.
 #
 # By default, packages run in parallel (background processes). Use --serial
 # to run sequentially (useful for debugging interleaved output).
@@ -149,7 +152,7 @@ if [[ "$SERIAL" == "true" ]] || [[ ${#TARGETS[@]} -le 1 ]]; then
     MODE="serial"
 fi
 
-echo "Checking per-package coverage (mimics CI isolation)"
+echo "Checking per-package coverage (each package alone; no CI run checks this)"
 echo "===================================================="
 echo "Mode: $MODE (${#TARGETS[@]} packages: ${TARGETS[*]})"
 echo ""

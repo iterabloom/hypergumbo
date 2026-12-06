@@ -157,7 +157,7 @@ class TestFrameworkImportPathsReachTheModuleSlot:
     declares its modules as the LITERAL import path — ``github.com/gin-gonic/gin
     .Context``, ``github.com/labstack/echo/v4.Context`` — because that is what the
     analyzer reports. Its own test pins the catalogue side of that contract, but
-    it lives in the core package and CI tests packages in isolation, so it cannot
+    it lives in the core package and each package's tests run alone, so it cannot
     reach the Go analyzer to check the claim it depends on.
 
     This is the other end of the same contract, asserting the identical literal
