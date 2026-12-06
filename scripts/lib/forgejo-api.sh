@@ -673,7 +673,23 @@ for item in data:
 #   this list, but callers are no longer allowed to depend on that: they route
 #   through ci_verdict_permits_merge, which permits ONLY zero.
 # ------------------------------------------------------------------
+# poll_ci HEAD_SHA: the verdict of _poll_ci_verdict, and on a pass (exit 0) the
+# commit it passed on, in CI_PASSED_SHA. The merge request carries that commit
+# (_github_do_merge), so the forge refuses a head that is no longer the one
+# that was polled: a push that lands during the poll, or a pull request whose
+# head the API reported stale, is never merged on another commit's green.
+# Recorded here, in the one function every caller polls through, so no caller
+# has to remember it.
 poll_ci() {
+	local _verdict=0
+	_poll_ci_verdict "$@" || _verdict=$?
+	if [[ $_verdict -eq 0 ]]; then
+		CI_PASSED_SHA="${1:-}"
+	fi
+	return "$_verdict"
+}
+
+_poll_ci_verdict() {
 	local head_sha="$1"
 
 	# WI-dotod test seam: when AUTOPR_TEST_POLL_EXITS is set, return exit
