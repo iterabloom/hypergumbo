@@ -197,8 +197,12 @@ def parse_log(data: bytes) -> list[Commit]:
 def run_git(repo: Path, *args: str) -> bytes:
     """Run a read-only ``git`` command in ``repo``; raise :class:`HistoryError` on failure."""
     try:
+        # ``repo`` is the directory the user named, so a bare repository
+        # there is read (``safe.bareRepository=explicit`` refuses one git
+        # only finds).
         proc = repo_inspect_git(
             ["git", "-C", str(repo), *args], capture_output=True, check=False,
+            named_by_user=True,
         )
     except OSError as exc:
         raise HistoryError(f"cannot run git: {exc}") from exc
@@ -228,7 +232,7 @@ def _promisor_remote(repo: Path) -> Optional[str]:
         proc = repo_inspect_git(
             ["git", "-C", str(repo), "config", "--get-regexp",
              r"^(remote\..*\.promisor|extensions\.partialclone)$"],
-            capture_output=True, check=False,
+            capture_output=True, check=False, named_by_user=True,
         )
     except OSError:  # pragma: no cover - git ran a moment ago for the failed read
         return None

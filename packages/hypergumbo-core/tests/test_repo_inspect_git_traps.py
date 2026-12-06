@@ -556,3 +556,49 @@ class TestGitsStdin:
             assert child.stdin is not None
             child.stdin.close()
         assert out.decode().split("\n")[:2] == ["plain: blocked", "wrapped: 0"]
+
+
+class TestABareRepositoryTheUserNames:
+    """``safe.bareRepository=explicit`` keeps git from treating a bare
+    repository it merely finds (one committed inside a work tree) as a
+    repository. A bare repository the user names as the directory to analyse
+    is named explicitly (``--git-dir=.`` after the ``-C``), so it reads;
+    a work tree whose files merely look like one is not."""
+
+    @pytest.fixture
+    def bare(self, tmp_path: Path) -> Path:
+        repo = _repo(tmp_path)
+        bare = tmp_path / "bare.git"
+        _git(tmp_path, "-c", "protocol.file.allow=always", "clone", "-q", "--bare", str(repo), str(bare))
+        return bare
+
+    def test_the_refusal_is_real(self, bare: Path) -> None:
+        """Control: git with the option alone refuses the named bare repository."""
+        plain = _plain(bare, ["-c", "safe.bareRepository=explicit", "log", "--oneline"])
+        assert plain.returncode != 0 and b"safe.bareRepository" in plain.stderr
+
+    def test_it_reads_when_the_user_named_it(self, bare: Path) -> None:
+        for args in (["log", "--oneline"], ["rev-parse", "HEAD"],
+                     ["for-each-ref", "refs/tags/"], ["show", "HEAD:cat.yaml"]):
+            done = repo_inspect_git(["git", *args], cwd=bare, capture_output=True,
+                                    named_by_user=True)
+            assert done.returncode == 0 and done.stdout, (args, done.stderr)
+        # Not named by the user: one git only finds, still refused.
+        assert _wrapped(bare, ["log", "--oneline"]).returncode != 0
+
+    def test_jank_reads_its_history(self, bare: Path) -> None:
+        from hypergumbo_core.jank import history
+
+        assert len(history.read_history(bare)) == 2
+
+    def test_a_work_tree_shaped_like_one_is_not_named_explicitly(self, tmp_path: Path) -> None:
+        """A work tree that commits ``HEAD``, ``objects/`` and ``refs/`` keeps
+        ``-C`` alone: it has its own ``.git``."""
+        repo = _repo(tmp_path)
+        (repo / "HEAD").write_text("x\n")
+        for name in ("objects", "refs"):
+            (repo / name).mkdir()
+            (repo / name / "f").write_text("x\n")
+        argv, _ = safety_zones._git_launch(["git", "log"], repo, None, named=True)
+        assert "--git-dir=." not in argv
+        assert _wrapped(repo, ["rev-parse", "--is-bare-repository"]).stdout == b"false\n"
