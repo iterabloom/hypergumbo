@@ -344,18 +344,26 @@ def _stated_receiver_producer(edge: Edge) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _declared_returns_by_name(symbols: "list[Symbol]") -> dict[str, set[str]]:
-    """Callable short name -> the type names its declarations say it returns.
+def _declared_returns_by_name(
+    symbols: "list[Symbol]",
+) -> dict[tuple[str, str], set[str]]:
+    """(call language, callable short name) -> the type names its
+    declarations say it returns.
 
     Read from ``Symbol.meta["return_type"]``, the declared return type's home
     (WI-ribak), reduced to the head of each arm (``Optional[Declaration]`` ->
-    ``Declaration``). A name several callables share gets all their answers.
+    ``Declaration``). A name several callables of one language share gets all
+    their answers. Keyed by language: a stub's ``receiver_produced_by`` names
+    a callable of its own language, and a Rust ``fn parse(..) -> Config`` or a
+    C# ``Config Parse()`` beside it (a PyO3 or pythonnet binding) says nothing
+    about the Python ``parse``.
     """
-    returns: dict[str, set[str]] = defaultdict(set)
+    returns: dict[tuple[str, str], set[str]] = defaultdict(set)
     for sym in symbols:
         declared = (sym.meta or {}).get("return_type")
         if isinstance(declared, str) and declared:
-            returns[member_short_name(sym.name)] |= _annotation_bases(
+            key = (call_language(sym.language or ""), member_short_name(sym.name))
+            returns[key] |= _annotation_bases(
                 declared.replace('"', "").replace("'", ""),
             )
     return returns
@@ -655,7 +663,9 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 # hinted class only if that call can make one (WI-sisam).
                 if producer is not None and not _hint_can_produce(
                     sym_by_id[hint.dst], class_methods.get(hint.dst, {}), producer,
-                    declared_returns.get(producer, set()),
+                    declared_returns.get(
+                        (call_language(ucall.dst.split(":", 1)[0]), producer), set(),
+                    ),
                     _ancestor_names(hint.dst, bases, sym_by_id),
                 ):
                     continue

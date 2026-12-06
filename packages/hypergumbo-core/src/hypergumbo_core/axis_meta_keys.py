@@ -1325,7 +1325,12 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("static", AXIS_SYMBOL_META,
                 "True on static method / field Symbols. Affects "
                 "method-call resolution (no implicit ``self`` "
-                "receiver)."),
+                "receiver). Written by Apex, Hack (``False`` too) and Rust "
+                "(a function in an impl or trait that takes no ``self``: an "
+                "associated function, called by its path). For Rust, "
+                "``symbol_kinds.runs_on_a_value`` keeps a call written on a "
+                "value from binding one, in the analyzer, the "
+                "inherited-calls linker and the single-holder name step."),
     MetaKeySpec("is_local", AXIS_SYMBOL_META,
                 "True on locally-scoped Symbols "
                 "(e.g. nested function definitions). Read by "
@@ -1382,12 +1387,15 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(the annotation, unparsed), Apex (the type node's text, "
                 "``void`` included), Luau, Kotlin (the type node's text, none "
                 "for ``Unit``), Java (the type node's text, primitives "
-                "included; no key for ``void``) and Rust (the type node's "
+                "included; no key for ``void``), Rust (the type node's "
                 "text: ``&mut Builder``, ``Self``, ``crate::a::Foo``; no key "
-                "for ``()``). Read by the inherited-calls linker, from the "
+                "for ``()``) and C# (a method's or local function's type "
+                "node as written, ``Task<User>``, ``Foo?``, ``Outer.Inner``; "
+                "no key for ``void``). Read by the inherited-calls linker, from the "
                 "callee's own place, to type a receiver a stub's "
                 "``receiver_origin`` says is the callee's result, and by the "
-                "method-call-recovery linker."),
+                "method-call-recovery linker (a stub's own language's values "
+                "only)."),
     MetaKeySpec("inferred_return_type", AXIS_SYMBOL_META,
                 "Inferred return type for Symbols whose declared "
                 "type is missing. Set by the limited type-inference "

@@ -266,13 +266,13 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
             "repository always beats a catalogue guess (WI-lalot). The "
             "registered meta keys return_type / inferred_return_type "
             "(the axis_meta_keys.py specs of those two names) are the per-Symbol half, "
-            "populated by java, kotlin, luau, apex and rust; inferred_return_type's own "
+            "populated by java, kotlin, luau, apex, rust and csharp; inferred_return_type's own "
             "description names Python as an intended producer."
         ),
     ),
     "parameter_arity": FactHome(
         path="packages/hypergumbo-core/src/hypergumbo_core/axis_meta_keys.py",
-        line=1360,
+        line=1365,
         anchor='MetaKeySpec("parameters"',
         home='Symbol.meta["parameters"] / Symbol.meta["params"]',
         populated_by=("34 analyzers, including py.py, cpp, elixir, go and nim",),
