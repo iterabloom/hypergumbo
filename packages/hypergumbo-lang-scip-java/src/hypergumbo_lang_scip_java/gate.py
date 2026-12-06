@@ -46,5 +46,5 @@ def should_use_scip_java_backend(
     if is_available is None:
         from hypergumbo_core.scip_java_install import is_scip_java_available
 
-        is_available = is_scip_java_available
+        return is_scip_java_available(repo_root=repo_root)
     return is_available()

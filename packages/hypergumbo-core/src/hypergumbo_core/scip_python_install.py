@@ -28,11 +28,11 @@ one every recorded fixture was produced with (ADR-0057 §12).
 from __future__ import annotations
 
 import importlib.util
-import shutil
-import subprocess  # nosec B404 — used only for its exception types; the probe runs through the safety-zone wrapper
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
 
-from .safety_zones import repo_inspect_probe
+from .tool_path import Which
+from .tool_probe import unavailable_reason
 
 #: The producer binary on ``PATH``.
 SCIP_PYTHON_BINARY = "scip-python"
@@ -46,20 +46,16 @@ SCIP_PYTHON_INTEGRATION_MODULE = "hypergumbo_lang_scip_python"
 
 def is_scip_python_available(
     *,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    repo_root: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
 ) -> bool:
-    """True when the ``scip-python`` binary resolves and answers ``--version``."""
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(SCIP_PYTHON_BINARY)
-    if resolved is None:
-        return False
-    run = runner if runner is not None else repo_inspect_probe
-    try:
-        completed = run([resolved, "--version"], capture_output=True, timeout=5.0)
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return bool(completed.returncode == 0)
+    """True when the ``scip-python`` binary resolves outside ``repo_root`` and answers ``--version``."""
+    return unavailable_reason(
+        SCIP_PYTHON_BINARY, timeout=5.0, repo_root=repo_root, environ=environ,
+        which=which, runner=runner,
+    ) is None
 
 
 def is_scip_python_integration_installed(

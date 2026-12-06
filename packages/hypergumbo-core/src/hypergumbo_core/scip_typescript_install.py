@@ -35,7 +35,10 @@ node`` line would run) could answer, and a version-manager shim would pick
 its program from the repository's version file. So the binary and ``node``
 are resolved by :mod:`hypergumbo_core.tool_path` over the absolute ``PATH``
 entries outside the repository, refused when they resolve inside it, and the
-probe runs from a fresh scratch directory with that ``PATH``. Every other
+probe runs from a fresh scratch directory with that ``PATH``: the run is
+:func:`hypergumbo_core.tool_probe.version_answer`, the one every backend's
+probe shares; the ``node`` check and the per-process cache are this
+module's own. Every other
 environment variable passes through, ``NODE_OPTIONS`` and ``NODE_PATH``
 among them: they are the user's settings, not the repository's.
 * :func:`is_scip_typescript_integration_installed`: the Python wrapper
@@ -59,13 +62,13 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import subprocess  # nosec B404 — used only for its exception types; the probe runs through the safety-zone wrapper
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from . import kept_work
-from .safety_zones import repo_inspect_probe, tmp_artifact_dir
-from .tool_path import Which, outside_environment, outside_path, resolve_outside
+from .safety_zones import repo_inspect_probe
+from .tool_path import Which, outside_path, resolve_outside
+from .tool_probe import version_answer
 
 #: The producer binary on ``PATH``.
 SCIP_TYPESCRIPT_BINARY = "scip-typescript"
@@ -102,35 +105,18 @@ def scip_typescript_unavailable_reason(
     if node_refused is not None:
         return node_refused
     if runner is not None:
-        return _version_answer(binary, repo_root, env, runner)
+        return version_answer(binary, repo_root, env, runner, timeout=5.0)
     key = (binary, node or "", outside_path(repo_root, env))
     kept_work.used(scip_typescript_unavailable_reason, key)
     if key not in _PROBED:
         with kept_work.filling(scip_typescript_unavailable_reason, key):
-            _PROBED[key] = _version_answer(binary, repo_root, env, repo_inspect_probe)
+            _PROBED[key] = version_answer(binary, repo_root, env, repo_inspect_probe, timeout=5.0)
     return _PROBED[key]
 
 
 #: ``--version`` answers kept for the process (module docstring, ONE PROBE PER
 #: PROCESS): (binary, node, PATH) -> the reason, ``None`` when it answered.
 _PROBED: Dict[Tuple[str, str, str], Optional[str]] = {}
-
-
-def _version_answer(
-    binary: str, repo_root: Optional[Path], env: Mapping[str, str], run: Callable[..., Any],
-) -> Optional[str]:
-    """Run ``binary --version`` from a scratch directory with the outside ``PATH``."""
-    try:
-        with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-probe-") as neutral:
-            completed = run(
-                [binary, "--version"], capture_output=True, timeout=5.0,
-                cwd=neutral, env=outside_environment(repo_root, env),
-            )
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return f"'{binary} --version' did not answer: {exc}"
-    if completed.returncode != 0:
-        return f"'{binary} --version' exited {completed.returncode}"
-    return None
 
 
 def is_scip_typescript_available(

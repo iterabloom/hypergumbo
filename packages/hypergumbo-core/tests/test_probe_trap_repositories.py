@@ -213,3 +213,41 @@ class TestTheProbesRunFromAScratchDirectory:
         assert not Path(seen["cwd"]).resolve().is_relative_to(repo.resolve())
         assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
         assert not Path(seen["cwd"]).exists()  # a fresh directory, gone after the probe
+
+
+class TestTheCallersHandTheProbeTheRepositoryRoot:
+    """Where a caller has the analysed repository's root, the probe gets it, so
+    an absolute ``PATH`` entry inside the repository is skipped too."""
+
+    def test_the_partial_install_warning(self, tmp_path: Path,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+        from hypergumbo_core import partial_install_warnings as piw
+        from hypergumbo_core.linkers.registry import LinkerContext
+        from hypergumbo_core.profile import LanguageStats, RepoProfile
+
+        asked: list[Any] = []
+        monkeypatch.setattr(piw, "is_rust_analyzer_available",
+                            lambda **kw: asked.append(kw.get("repo_root")) or False)
+        profile = RepoProfile(languages={"rust": LanguageStats(files=1, loc=1)})
+        piw.check_partial_install_warnings(
+            profile, LinkerContext(repo_root=tmp_path, symbols=[], edges=[]),
+            emit_warnings=False, repo_root=tmp_path)
+        assert asked == [tmp_path]
+
+    @pytest.mark.parametrize(("module", "probe", "env"), [
+        ("rust_analyzer_install", "is_rust_analyzer_available", "HYPERGUMBO_RUST_ANALYZER"),
+        ("scip_python_install", "is_scip_python_available", "HYPERGUMBO_SCIP_PYTHON"),
+        ("scip_java_install", "is_scip_java_available", "HYPERGUMBO_SCIP_JAVA"),
+    ])
+    def test_the_resolved_backend_set(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                      module: str, probe: str, env: str) -> None:
+        import importlib
+
+        from hypergumbo_core.backend_selection import resolved_backend_set
+
+        asked: list[Any] = []
+        monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
+                            lambda **kw: asked.append(kw.get("repo_root")) or False)
+        resolved_backend_set(repo_root=tmp_path,
+                             environ={env: "1", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"})
+        assert asked == [tmp_path]

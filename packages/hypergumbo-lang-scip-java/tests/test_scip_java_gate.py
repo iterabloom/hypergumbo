@@ -60,7 +60,7 @@ def test_a_trust_grant_is_the_durable_opt_in(tmp_path: Path) -> None:
 def test_the_default_probe_is_the_real_one(monkeypatch: pytest.MonkeyPatch) -> None:
     import hypergumbo_core.scip_java_install as install
 
-    monkeypatch.setattr(install, "is_scip_java_available", lambda: True)
+    monkeypatch.setattr(install, "is_scip_java_available", lambda **_: True)
     assert should_use_scip_java_backend(environ={ENV_VAR_NAME: "1"}) is True
-    monkeypatch.setattr(install, "is_scip_java_available", lambda: False)
+    monkeypatch.setattr(install, "is_scip_java_available", lambda **_: False)
     assert should_use_scip_java_backend(environ={ENV_VAR_NAME: "1"}) is False

@@ -36,11 +36,11 @@ The pinned version is the one the recorded fixtures were produced with
 from __future__ import annotations
 
 import importlib.util
-import shutil
-import subprocess  # nosec B404 — used only for its exception types; the probe runs through the safety-zone wrapper
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
 
-from .safety_zones import repo_inspect_probe
+from .tool_path import Which
+from .tool_probe import unavailable_reason
 
 #: The producer launcher on ``PATH``.
 SCIP_JAVA_BINARY = "scip-java"
@@ -57,24 +57,20 @@ SCIP_JAVA_INTEGRATION_MODULE = "hypergumbo_lang_scip_java"
 
 def is_scip_java_available(
     *,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    repo_root: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
 ) -> bool:
-    """True when the ``scip-java`` launcher resolves and answers ``--version``.
+    """True when the ``scip-java`` launcher resolves outside ``repo_root`` and answers ``--version``.
 
     The timeout is longer than the npm indexers' five seconds: the answer
     comes from a JVM, and a launcher run for the first time fetches its jars.
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(SCIP_JAVA_BINARY)
-    if resolved is None:
-        return False
-    run = runner if runner is not None else repo_inspect_probe
-    try:
-        completed = run([resolved, "--version"], capture_output=True, timeout=60.0)
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    return bool(completed.returncode == 0)
+    return unavailable_reason(
+        SCIP_JAVA_BINARY, timeout=60.0, repo_root=repo_root, environ=environ,
+        which=which, runner=runner,
+    ) is None
 
 
 def is_scip_java_integration_installed(

@@ -263,17 +263,17 @@ class TestTheScipPythonOptin:
         that depends on test order."""
         import hypergumbo_core.rust_analyzer_install as install
 
-        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda: True)
+        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda **_: True)
         assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ("rust_analyzer",)
-        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda: False)
+        monkeypatch.setattr(install, "is_rust_analyzer_available", lambda **_: False)
         assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF}) == ()
 
     def test_the_default_python_probe_is_the_real_one(self, tmp_path, monkeypatch) -> None:
         import hypergumbo_core.scip_python_install as install
         from hypergumbo_core.backend_selection import SCIP_PYTHON_ENV_VAR, resolved_backend_set
 
-        monkeypatch.setattr(install, "is_scip_python_available", lambda: True)
+        monkeypatch.setattr(install, "is_scip_python_available", lambda **_: True)
         assert resolved_backend_set(
             repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ("scip_python",)
-        monkeypatch.setattr(install, "is_scip_python_available", lambda: False)
+        monkeypatch.setattr(install, "is_scip_python_available", lambda **_: False)
         assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ()

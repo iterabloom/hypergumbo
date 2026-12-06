@@ -92,8 +92,12 @@ _SITES = {
     "repo_fingerprint.py": "repo_inspect_git",
     "sketch_embeddings.py": "repo_inspect_git",
     "gitleaks.py": "repo_inspect_scan",
-    "rust_analyzer_install.py": "repo_inspect_probe",
     "scip_typescript_install.py": "repo_inspect_probe",
+    # The shared probe every backend's availability check goes through.
+    "tool_probe.py": "repo_inspect_probe",
+    "rust_analyzer_install.py": "unavailable_reason",
+    "scip_python_install.py": "unavailable_reason",
+    "scip_java_install.py": "unavailable_reason",
 }
 
 
@@ -222,22 +226,27 @@ class TestTheProbeDoesNotIndex:
     """
 
     def test_availability_check_passes_only_the_version_flag(self) -> None:
+        """The probe argv is built in one place, the shared probe every
+        backend's check calls; rust-analyzer's check goes through it."""
         import ast
         import inspect
 
-        from hypergumbo_core import rust_analyzer_install
+        from hypergumbo_core import rust_analyzer_install, tool_probe
 
-        source = inspect.getsource(
-            rust_analyzer_install.is_rust_analyzer_available,
-        )
-        tree = ast.parse(source.lstrip())
-        literals = {
-            n.value for n in ast.walk(tree)
-            if isinstance(n, ast.Constant) and isinstance(n.value, str)
-        }
-        assert "--version" in literals
-        for forbidden in ("analysis-stats", "scip", "lsif", "diagnostics"):
-            assert forbidden not in literals, (
-                f"the availability probe passes {forbidden!r} — that is an "
-                f"INDEXING request, which executes the target repo's build.rs"
-            )
+        def literals(fn: object) -> set[str]:
+            tree = ast.parse(inspect.getsource(fn).lstrip())  # type: ignore[arg-type]
+            return {
+                n.value for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            }
+
+        assert "--version" in literals(tool_probe.version_answer)
+        assert "unavailable_reason" in inspect.getsource(
+            rust_analyzer_install.is_rust_analyzer_available)
+        for fn in (tool_probe.version_answer, tool_probe.unavailable_reason,
+                   rust_analyzer_install.is_rust_analyzer_available):
+            for forbidden in ("analysis-stats", "scip", "lsif", "diagnostics"):
+                assert forbidden not in literals(fn), (
+                    f"the availability probe passes {forbidden!r} — that is an "
+                    f"INDEXING request, which executes the target repo's build.rs"
+                )
