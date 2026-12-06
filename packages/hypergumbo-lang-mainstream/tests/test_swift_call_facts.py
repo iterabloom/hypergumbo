@@ -616,3 +616,77 @@ def test_a_call_on_a_nested_type_binds_its_member(tmp_path: Path) -> None:
     assert _resolved(data, "A.D.viaSelf", "make") == [("App.A.D.make", "qualified")]
     # Control: the call on ``A`` runs ``A``'s static member.
     assert _resolved(data, "g0", "make") == [("App.A.make", "qualified")]
+
+
+_BOX = (
+    "class Box {\n"
+    "    func build() -> Box { self }\n"
+    "    static func build() -> Box { Box() }\n"
+    "    static let shared = Box()\n"
+    "    class var kind: Box.Type { Box.self }\n"
+    "    var mine: Box.Type = Box.self\n"
+    "}\n"
+)
+_METATYPE_CALLS = (
+    "func c1() { let t = Box.self; _ = t.build() }\n"
+    "func c2(b: Box) { _ = type(of: b).build() }\n"
+    "func c3() { let m: Box.Type = Box.self; _ = m.build() }\n"
+    "func c4() { _ = Box.kind.build() }\n"
+    "func c5(p: Box.Type) { _ = p.build() }\n"
+    "func c6() { _ = Box.self.build() }\n"
+    "func c7(b: Box) { _ = b.mine.build() }\n"
+    "func c8(p: Box.Type?) { _ = p?.build() }\n"
+    "func v1(b: Box) { _ = b.build() }\n"
+    "func v2() { _ = Box.shared.build() }\n"
+    "func v3(b: Box?) { _ = b?.build() }\n"
+)
+
+
+def test_a_metatype_value_is_a_call_on_the_type(tmp_path: Path) -> None:
+    """A value that IS a type -- ``Box.self`` bound to a ``let``, a
+    parameter, local or property typed ``Box.Type`` (optional too), a
+    static property of that type, ``Box.self`` itself -- calls the type's
+    members: the stub states the type as ``Box.f()`` does (``qualifier``),
+    never a ``Box`` value. ``type(of: b)`` states no receiver fact. The
+    controls are calls on a ``Box`` value, ``Box.shared`` among them."""
+    result = _analyze(tmp_path, {"Sources/App/a.swift": _BOX,
+                                 "Sources/App/b.swift": _METATYPE_CALLS})
+    on_type = {"qualifier": "Box", "call_construct": "method", "argument_count": 0}
+    for caller in ("c1", "c3", "c4", "c5", "c6", "c7", "c8"):
+        assert _facts(_one(_calls(result, caller), "build")) == on_type, caller
+    assert _facts(_one(_calls(result, "c2"), "build")) == {
+        "call_construct": "method", "argument_count": 0,
+    }
+    on_value = {"receiver_type_hint": "Box", "call_construct": "method", "argument_count": 0}
+    for caller in ("v1", "v2", "v3"):
+        assert _facts(_one(_calls(result, caller), "build")) == on_value, caller
+
+
+def test_a_metatype_value_runs_the_type_member(tmp_path: Path) -> None:
+    data = _map(tmp_path, {"Sources/App/a.swift": _BOX, "Sources/App/b.swift": _METATYPE_CALLS})
+    nodes = {n["id"]: n for n in data["nodes"]}
+    static_build = next(
+        n["id"] for n in data["nodes"]
+        if n["name"] == "Box.build" and (n.get("meta") or {}).get("static")
+    )
+    lands = {
+        nodes[e["src"]]["name"]: e["dst"] == static_build
+        for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved") and e["src"] in nodes
+        and e["dst"] in nodes and nodes[e["dst"]]["name"] == "Box.build"
+    }
+    assert lands == {
+        "c1": True, "c3": True, "c4": True, "c5": True, "c6": True, "c7": True, "c8": True,
+        "v1": False, "v2": False, "v3": False,
+    }
+
+
+def test_a_parameter_of_a_nested_type_is_typed_whole(tmp_path: Path) -> None:
+    """``x: A.B`` types ``x`` as ``A.B``, never as its head ``A``."""
+    result = _analyze(tmp_path, {"Sources/App/a.swift": _NESTED + (
+        "func p1(x: A.B<Int>, y: A) { x.go(); y.go() }\n"
+    )})
+    hints = sorted(
+        (e.meta or {}).get("receiver_type_hint") for e in _calls(result, "p1")
+    )
+    assert hints == ["A", "A.B"]
