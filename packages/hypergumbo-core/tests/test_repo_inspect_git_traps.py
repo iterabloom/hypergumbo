@@ -603,18 +603,24 @@ class TestADeletedWorkingDirectory:
         with pytest.raises(FileNotFoundError):  # a relative name needs the directory
             repo_inspect_git(["git", "rev-parse", "HEAD"], cwd="relative", capture_output=True)
 
-    def test_a_command_run_from_a_deleted_directory(self, tmp_path: Path) -> None:
-        import sys
+    def test_a_command_run_from_a_deleted_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The whole command, in this process: an interpreter started in a
+        deleted directory cannot be relied on to start at all (CPython 3.11
+        stops in ``getpath`` with "failed to make path absolute" before any
+        of this code runs), so the directory is removed under a running one."""
+        from hypergumbo_core.cli import main
 
         repo = _repo(tmp_path)
         gone = tmp_path / "gone"
         gone.mkdir()
-        script = (f'cd "{gone}" && rmdir "{gone}" && '
-                  f'exec "{sys.executable}" -m hypergumbo_core symbols "{repo}"')
-        done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True,
-                              env={**os.environ, "XDG_CACHE_HOME": str(tmp_path / "c")},
-                              timeout=300)
-        assert done.returncode == 0, done.stderr
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "c"))
+        monkeypatch.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(FileNotFoundError):
+            os.getcwd()  # control: the process's directory is gone
+        assert main(["symbols", str(repo)]) == 0
 
 
 class TestABareRepositoryTheUserNames:
