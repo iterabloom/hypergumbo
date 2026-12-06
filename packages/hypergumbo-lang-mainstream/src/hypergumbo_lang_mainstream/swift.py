@@ -1370,6 +1370,18 @@ def _swift_bare_type(text: str) -> str | None:
     return t
 
 
+def _swift_metatype(written: str | None) -> str | None:
+    """``Box`` for a metatype ``Box.Type`` (``Box.Type?``, ``any P.Type``),
+    the type a value of it IS: a call on it is a call on that type, never on
+    a value of it. ``None`` for any other spelling."""
+    text = (written or "").strip().rstrip("?!").strip()
+    if text.startswith("any "):
+        text = text[4:].strip()
+    if not text.endswith(".Type"):
+        return None
+    return text[: -len(".Type")] or None
+
+
 def _swift_is_type_spelling(name: str) -> bool:
     """Is ``name`` spelled like a TYPE (``FileManager``, ``_URLEncodedFormDecoder``)?
 
@@ -1670,6 +1682,29 @@ def _swift_written_type(node: "tree_sitter.Node", source: bytes) -> str | None:
         names = path.split(".")
         return path if all(_swift_is_type_spelling(n) for n in names) else None
     return _swift_type_path(node, source)
+
+
+def _swift_type_head_member(
+    receiver: "tree_sitter.Node | None", source: bytes, head: str,
+    member_lookup: "Callable[[str, str], tuple[bool, str | None]]",
+) -> str:
+    """The type of a value chain on a type head (INV-kotob): ``T.self`` is a
+    ``T.Type``; ``T.m`` is the declared type of ``T``'s member ``m`` where
+    the run records one (``class var kind: Box.Type``); any other chain is
+    read as a ``T`` (``FileManager.default``, ``URLSession.shared``)."""
+    if (
+        receiver is not None and receiver.type == "navigation_expression"
+        and len(receiver.children) == 2
+        and receiver.children[0].type == "simple_identifier"
+    ):
+        suffix = receiver.children[1].named_children
+        member = _swift_name(suffix[0], source) if len(suffix) == 1 else ""
+        if member == "self":
+            return f"{head}.Type"
+        found, declared = member_lookup(head, member) if member else (False, None)
+        if found and declared is not None:
+            return declared
+    return head
 
 
 def _swift_generic_comparison_call(
@@ -3741,9 +3776,13 @@ def _extract_var_type(
             member = find_child_by_type(suffix, "simple_identifier") if suffix else None
             if head is not None and member is not None:
                 head_text = _swift_name(head, source)
-                if (
+                member_text = _swift_name(member, source)
+                if _swift_is_type_spelling(head_text) and member_text == "self":
+                    # ``Box.self`` is the type itself: a ``Box.Type``.
+                    type_name = f"{head_text}.Type"
+                elif (
                     _swift_is_type_spelling(head_text)
-                    and _swift_is_value_spelling(_swift_name(member, source))
+                    and _swift_is_value_spelling(member_text)
                 ):
                     type_name = head_text
 
@@ -4485,7 +4524,9 @@ def _extract_edges_from_file(
                             if _written is not None:
                                 _qualifier = _written
                             else:
-                                receiver_type = receiver_hint
+                                receiver_type = _swift_type_head_member(
+                                    _receiver, source, receiver_hint, _member_lookup,
+                                )
                         # WI-higob: the receiver is an EXPRESSION and names
                         # nothing -- ``store.session().resume()``,
                         # ``Store().session()``, ``(o as! FileManager).x()``,
@@ -4497,6 +4538,13 @@ def _extract_edges_from_file(
                             receiver_type = _swift_receiver_expr_type(
                                 _receiver, source, _typing_at(node),
                             )
+                        # A METATYPE value (``let t = Box.self``, ``p:
+                        # Box.Type``, ``Box.kind`` of type ``Box.Type``) is
+                        # the type: the call is stated as ``Box.f()`` is,
+                        # never as a call on a ``Box`` value.
+                        _meta_of = _swift_metatype(receiver_type)
+                        if _meta_of is not None:
+                            receiver_type, _qualifier = None, _meta_of
                         # The stub's module slot (WI-huzuv, INV-kotob): the
                         # receiver's TYPE when the run declares no type of
                         # that name (the catalogue keys swift rows by bare
@@ -4840,14 +4888,15 @@ def _swift_lambda_param_name(
 def _swift_param_name_and_type(
     param_node: "tree_sitter.Node", source: bytes,
 ) -> tuple[Optional[str], Optional[str]]:
-    """Internal parameter name (last identifier before the type) and its type text."""
+    """Internal parameter name (last identifier before the type) and its type
+    text: the whole type it writes, without type arguments (``A.B`` for
+    ``A.B<X>``, a metatype ``Box.Type`` as written), never only its head."""
     idents = [c for c in param_node.children if c.type == "simple_identifier"]
     name = _swift_name(idents[-1], source) if idents else None
     ptype: Optional[str] = None
     user_type = find_child_by_type(param_node, "user_type")
     if user_type is not None:
-        type_id = find_child_by_type(user_type, "type_identifier")
-        ptype = node_text(type_id, source) if type_id is not None else node_text(user_type, source)
+        ptype = without_type_arguments(node_text(user_type, source))
     else:
         # WI-higob: an optional parameter (``t: URLSessionTask?``) is typed
         # by its wrapped type, as an optional property is.
