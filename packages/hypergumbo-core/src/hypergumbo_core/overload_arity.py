@@ -171,6 +171,7 @@ from .analyze.base import (
 )
 from .argument_fit import EXACT, MISMATCH, TABLES, UNKNOWN
 from .paths import normalize_path
+from .symbol_kinds import runs_on_a_value, runs_on_the_type
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -393,15 +394,6 @@ def by_type_arguments(
 _FILE_PRIVATE_WORDS = frozenset({"private", "fileprivate"})
 
 
-def takes_no_receiver(candidate: "Symbol") -> bool:
-    """Is ``candidate`` a TYPE member: the registered ``meta["static"]`` (no
-    implicit self receiver), which the Swift analyzer writes for a
-    ``static`` / ``class`` member and the Rust analyzer for an associated
-    function. The one reading of the fact; which calls may reach such a
-    member is the language's rule (:func:`reaches` for Swift)."""
-    return (candidate.meta or {}).get("static") is True
-
-
 def reaches(
     candidate: "Symbol", *, language: str, on_type: Optional[bool], caller_path: str,
 ) -> bool:
@@ -413,11 +405,12 @@ def reaches(
       ``visibility`` of ``private``) declared in another file than the
       caller's: no.
     * A METHOD, when the call says what it is written on (``on_type``):
-      a call that names the type (``T.m()``) reaches type members
-      (:func:`takes_no_receiver`) and no instance member; a call on a value
-      (``x.m()``) reaches instance members and no type member. ``None``
-      (a bare call, ``self.m()``): not read. An initializer or any other
-      kind is not judged by this rule.
+      the language's statement of what a call on the type and a call on a
+      value may run (``symbol_kinds.runs_on_the_type`` /
+      ``runs_on_a_value``, Swift: type members and instance members), read
+      from the one reader of the fact (``symbol_kinds.takes_no_receiver``).
+      ``None`` (a bare call, ``self.m()``): not read. An initializer or any
+      other kind is not judged by this rule.
 
     Definite only: what the symbol records. An overload's preference
     (``@_disfavoredOverload``) is not reachability: :func:`without_disfavoured`."""
@@ -430,7 +423,8 @@ def reaches(
     ):
         return False
     if candidate.kind == "method" and on_type is not None:
-        return takes_no_receiver(candidate) == on_type
+        runs = runs_on_the_type if on_type else runs_on_a_value
+        return runs(language, candidate.meta)
     return True
 
 
