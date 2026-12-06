@@ -99,8 +99,7 @@ class TestTheProbeRunsNothingOfTheRepository:
         assert asked_paths == ["/usr/bin", "/usr/bin"]  # scip-typescript, then node
         assert seen["argv"] == ["/usr/bin/scip-typescript", "--version"]
         assert seen["env"]["PATH"] == "/usr/bin"
-        assert not Path(seen["cwd"]).resolve().is_relative_to(repo.resolve())
-        assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
+        assert seen["cwd"] == os.path.abspath(os.sep)  # the filesystem root
 
     @pytest.mark.parametrize("tool", ["scip-typescript", "node"])
     def test_a_tool_that_resolves_inside_the_repository_is_refused(

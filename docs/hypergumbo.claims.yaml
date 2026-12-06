@@ -171,7 +171,7 @@ claims:
           executes a project's build.rs and proc macros when it indexes,
           and a default run never asks it to. Each binary is found on the
           PATH entries that are absolute and outside the analysed
-          repository, and asked from a fresh scratch directory, so a
+          repository, and asked from the filesystem root, so a
           toolchain file of the repository (rust-toolchain.toml read by
           the rustup proxy) cannot pick the program.
 
@@ -197,8 +197,9 @@ claims:
           project) and --infer-tsconfig (which writes into the project)
           are never passed. The scip-typescript binary and the node it
           runs are found only on the PATH entries outside the analysed
-          repository, and run from a scratch directory with that PATH,
-          for the --version probe and the index alike. ON BY DEFAULT
+          repository, and run with that PATH from outside the repository
+          (the --version probe from the filesystem root, the index from a
+          scratch directory it writes into). ON BY DEFAULT
           when the binary is installed; turned off by --backend
           tree-sitter, by HYPERGUMBO_SCIP_TYPESCRIPT=0, or by
           [backends] scip_typescript = false in the user's config.toml

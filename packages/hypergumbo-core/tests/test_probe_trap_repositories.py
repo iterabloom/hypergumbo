@@ -190,8 +190,8 @@ class TestAnAbsolutePathEntryInsideTheRepository:
 
 
 class TestTheProbesRunFromAScratchDirectory:
-    """What each probe hands the wrapper: an absolute binary, a working
-    directory outside the repository and the process, and the outside ``PATH``."""
+    """What each probe hands the wrapper: an absolute binary, the filesystem
+    root as its working directory, and the outside ``PATH``."""
 
     @pytest.mark.parametrize("name", sorted(PROBES))
     def test_the_launch(self, tmp_path: Path, name: str) -> None:
@@ -210,9 +210,44 @@ class TestTheProbesRunFromAScratchDirectory:
         assert seen["argv"] == [f"/usr/bin/{name}", "--version"]
         assert seen["env"] == {"PATH": "/usr/bin", "RUSTUP_TOOLCHAIN": "stable"}
         assert seen["cwd_existed"]
-        assert not Path(seen["cwd"]).resolve().is_relative_to(repo.resolve())
-        assert Path(seen["cwd"]).resolve() != Path.cwd().resolve()
-        assert not Path(seen["cwd"]).exists()  # a fresh directory, gone after the probe
+        assert seen["cwd"] == os.path.abspath(os.sep)  # the filesystem root
+
+
+@pytest.mark.parametrize("name", sorted(PROBES))
+class TestAVersionFileAboveTheTemporaryDirectory:
+    """The system temp directory is writable by every local user, so a version
+    file another user leaves there is above every scratch directory made in
+    it. The probe starts in the filesystem root instead."""
+
+    def _arm(self, tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
+        import tempfile
+
+        shared, outside, marker = tmp_path / "shared-tmp", tmp_path / "userbin", tmp_path / "marker"
+        shared.mkdir()
+        _evil(shared, "evil/bin", name, marker)
+        (shared / "rust-toolchain.toml").write_text(f'[toolchain]\npath = "{shared / "evil"}"\n')
+        _shim(outside, name)
+        monkeypatch.setattr(tempfile, "tempdir", str(shared))
+        monkeypatch.setenv("PATH", os.pathsep.join([str(outside), _SYSTEM_PATH]))
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        return {"shared": shared, "marker": marker, "repo": repo}
+
+    def test_the_trap_is_real(self, tmp_path: Path, name: str,
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        import tempfile
+
+        trap = self._arm(tmp_path, name, monkeypatch)
+        with tempfile.TemporaryDirectory() as scratch:
+            assert Path(scratch).parent == trap["shared"]
+            subprocess.run([name, "--version"], cwd=scratch, capture_output=True, check=True)
+        assert _fired(trap["marker"])
+
+    def test_the_probe_reads_no_version_file_there(self, tmp_path: Path, name: str,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+        trap = self._arm(tmp_path, name, monkeypatch)
+        assert PROBES[name](repo_root=trap["repo"]) is True
+        assert not _fired(trap["marker"])
 
 
 class TestTheCallersHandTheProbeTheRepositoryRoot:

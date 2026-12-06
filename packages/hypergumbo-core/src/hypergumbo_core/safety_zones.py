@@ -771,9 +771,9 @@ def install_artifact_unlink(path: Path) -> None:
 # :func:`repo_inspect_git` owns git's hardening (the subcommands it runs, the
 # ``-c`` overrides, the environment it scrubs), and the callers of
 # :func:`repo_inspect_probe` and :func:`repo_inspect_scan` resolve the
-# program outside the repository and run it from a scratch directory
-# (``tool_probe``, ``gitleaks.get_gitleaks_path``). What each of them does
-# not close is in its docstring.
+# program outside the repository and run it from a directory outside it
+# (``tool_probe`` from the filesystem root, ``gitleaks`` from an empty
+# scratch directory). What each of them does not close is in its docstring.
 #
 # THREE WRAPPERS, NOT ONE, despite near-identical bodies. This mirrors the
 # existing cache_write / user_out_write / tmp_artifact_write split: the taint
@@ -1030,14 +1030,13 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     therefore comes through :mod:`hypergumbo_core.tool_probe`: the binary is
     resolved over the ``PATH`` entries that are absolute and outside the
     repository root (an answer inside it is refused), and ``--version`` runs
-    from a fresh scratch directory with that ``PATH``. rust-analyzer,
+    from the filesystem root with that ``PATH``. rust-analyzer,
     scip-python and scip-java go through ``tool_probe.unavailable_reason``;
     scip-typescript, which also checks ``node``, calls its
     ``version_answer``. NOT CLOSED: a probe called without the repository
     root (``install-* --check``, ``add-extras``, the CLI's pre-scans) cannot
-    tell an absolute ``PATH`` entry inside the repository from any other;
-    the scratch directory's ancestors (the system temp directory, ``/``) are
-    searched by a shim like any directory's.
+    tell an absolute ``PATH`` entry inside the repository from any other; a
+    shim still reads a version file at ``/`` and the user's own global one.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros

@@ -35,7 +35,7 @@ node`` line would run) could answer, and a version-manager shim would pick
 its program from the repository's version file. So the binary and ``node``
 are resolved by :mod:`hypergumbo_core.tool_path` over the absolute ``PATH``
 entries outside the repository, refused when they resolve inside it, and the
-probe runs from a fresh scratch directory with that ``PATH``: the run is
+probe runs from the filesystem root with that ``PATH``: the run is
 :func:`hypergumbo_core.tool_probe.version_answer`, the one every backend's
 probe shares; the ``node`` check and the per-process cache are this
 module's own. Every other
@@ -92,8 +92,8 @@ def scip_typescript_unavailable_reason(
     The binary, and the ``node`` its ``#!/usr/bin/env node`` line asks for,
     are found by :func:`hypergumbo_core.tool_path.resolve_outside`: over the
     ``PATH`` entries that are absolute and outside ``repo_root``, and refused
-    when they resolve inside it. The probe runs from a fresh directory in the
-    ``tmp_artifact`` zone, with that ``PATH``, so neither a relative ``PATH``
+    when they resolve inside it. The probe runs from the filesystem root,
+    with that ``PATH``, so neither a relative ``PATH``
     entry nor a version-manager shim reading the working directory can let
     the analysed repository choose the program (see the module docstring).
     """
