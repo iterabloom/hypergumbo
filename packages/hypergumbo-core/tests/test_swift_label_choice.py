@@ -199,6 +199,27 @@ class TestAMismatchBeforeTheCount:
         assert _calls(_link([stub], self._world(self.ONE, two))) == [self.ONE.id]
 
 
+class TestAStatedTrailingClosure:
+    SVC = "lib/Svc.swift"
+    DONE: ClassVar[Symbol] = _method(
+        "Svc.k", SVC, 2, [None, "done"], [_p("x", "Int"), _p("done", "() -> Void")],
+    )
+    BARE: ClassVar[Symbol] = _method(
+        "Svc.k", SVC, 4, [None, None], [_p("x", "Int"), _p("f", "() -> Void")],
+    )
+
+    def _link(self, closure: dict[str, Any]) -> LinkerResult:
+        world = {"svc": _type("Svc", self.SVC), "run": CALLER, "d": self.DONE, "b": self.BARE}
+        return _link([_stub("s.k", [{}, closure], hint="Svc")], world)
+
+    def test_in_parentheses_it_binds_the_unlabelled_parameter(self) -> None:
+        assert _calls(self._link({"shape": "lambda", "trailing": False})) == [self.BARE.id]
+
+    def test_trailing_it_binds_either(self) -> None:
+        result = self._link({"shape": "lambda", "trailing": True})
+        assert _calls(result) == [] and len(result.refused) == 1
+
+
 class TestTheMemberRules:
     def test_a_call_on_the_type_reaches_type_members(self) -> None:
         stub = _stub("ServerBootstrap.make", [{}], hint=None, qualifier="ServerBootstrap")
@@ -349,6 +370,21 @@ class TestTheBinding:
         assert bindings([{}, LAMBDA], labels, params) == [Binding((0, 1), True)]
         assert bindings([{}, LAMBDA], labels, params, trailing=None) == []
         assert bindings([LAMBDA, {}], labels, params) == []
+
+    def test_a_stated_trailing_closure_is_one_reading(self) -> None:
+        """``k(1, { })`` and ``k(1) { }`` differ, and a stub that says which
+        it wrote (``trailing`` on each closure entry) is read that way only:
+        a closure in parentheses binds no labelled ``done:``, the trailing
+        one binds it forward."""
+        labels = [None, "done"]
+        params = [_p("x", "Int"), _p("done", "() -> Void")]
+        written_in = [{}, {"shape": "lambda", "trailing": False}]
+        written_after = [{}, {"shape": "lambda", "trailing": True}]
+        assert bindings(written_in, labels, params) == []
+        assert bindings(written_after, labels, params) == [Binding((0, 1), True)]
+        # Control: the list stating neither is read both ways.
+        assert bindings([{}, LAMBDA], labels, params) == [Binding((0, 1), True)]
+        assert cannot_bind(written_in, labels, params) is True
 
     def test_binds_and_cannot_bind(self) -> None:
         params = [_p("a", "Int"), _p("b", "Int", default=True)]

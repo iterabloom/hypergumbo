@@ -813,6 +813,16 @@ def _trailing_of(arguments: Sequence[Mapping[str, Any]]) -> Optional[int]:
     return None
 
 
+def _stated_trailing(arguments: Sequence[Mapping[str, Any]]) -> Optional[int]:
+    """The trailing closure the arguments STATE (``trailing`` on a closure
+    entry, :mod:`hypergumbo_core.arguments`): its index, ``None`` when every
+    closure says it is not one, :data:`UNSTATED` when none says either."""
+    said = [(i, a["trailing"]) for i, a in enumerate(arguments) if "trailing" in a]
+    if not said:
+        return UNSTATED
+    return next((i for i, is_trailing in said if is_trailing), None)
+
+
 #: The shape of a closure argument (``arguments.LAMBDA``; read here by value
 #: so this module imports nothing of the fact's writer).
 LAMBDA_SHAPE: Final[str] = "lambda"
@@ -847,13 +857,12 @@ def bindings(
     parameter that cannot take a closure.
 
     ``trailing``: the index of the unlabelled trailing closure, ``None`` for
-    a call that writes none, :data:`UNSTATED` when the caller does not know:
-    the call's argument list does not say whether a closure was written in
-    the parentheses or after them, so the candidate argument
+    a call that writes none, :data:`UNSTATED` when the caller does not know.
+    Then the arguments' own ``trailing`` flags say it where they are stated
+    (:func:`_stated_trailing`: the Swift analyzer states one on every closure
+    entry); where no closure says either, the candidate argument
     (:func:`_trailing_of`) is bound both ways and the answer is the UNION of
-    the two readings: a candidate either binds is kept. It is a reading of
-    what the contract states, not of what was written: a contract key saying
-    which closure is trailing would make it one reading. A labelled closure
+    the two readings: a candidate either binds is kept. A labelled closure
     (``} b: { }``) binds by its label either way. ``named``: what the
     caller knows of a type name (:func:`takes_closure`).
     """
@@ -871,6 +880,8 @@ def bindings(
             takes_closure(entry.get("type"), language, named=named),
         ))
     found: list[Binding] = []
+    if trailing == UNSTATED:
+        trailing = _stated_trailing(arguments)
     if trailing == UNSTATED:
         maybe = _trailing_of(arguments)
         for each in ((maybe, None) if maybe is not None else (None,)):
