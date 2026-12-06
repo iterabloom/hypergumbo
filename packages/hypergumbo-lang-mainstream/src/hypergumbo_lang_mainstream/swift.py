@@ -4173,10 +4173,12 @@ def _extract_edges_from_file(
         #   declares (``_swift_closure_named``).
         # * The exact binding outranks only where the facts show it takes the
         #   call, or the other meets the same types (``_swift_not_outranked``).
-        # Several in the deciding tier, or none -- a memberwise, inherited or
-        # library init, which has no symbol -- is ``None``, and the caller
-        # falls back to its default landing (the type, or a reported call):
-        # no init is picked by position (ADR-0064 rulings 3, 4).
+        # None -- a memberwise, inherited or library init, which has no
+        # symbol -- is ``None``; several in the deciding tier are an
+        # ``ambiguous`` choice, whose ``admitted`` are the tie. Either way the
+        # caller falls back to its default landing (the type, or a reported
+        # call, which states the tie as its ``candidates``): no init is picked
+        # by position (ADR-0064 rulings 3, 4).
         args = _swift_call_arguments(call, source)
         built_generic = type_parameters.get(built.id, frozenset()) if built else frozenset()
         exact: list[Symbol] = []
@@ -4203,7 +4205,7 @@ def _extract_edges_from_file(
         elif exact and loose:
             exact = exact + _swift_not_outranked(exact, loose, args[0])
         choice = choose_overload([exact, loose], None)
-        return None if choice.ambiguous or choice.symbol is None else choice
+        return None if choice.symbol is None else choice
 
     def _undeclared(owner: str) -> bool:
         # A type the run declares no symbol for: a library's.
@@ -4266,7 +4268,10 @@ def _extract_edges_from_file(
         # WI-sogof: a bare call whose position gives a TYPE is a construction;
         # land it on the init that runs, else keep the type.
         choice = _choose_init(_swift_type_chain(callee, module_of), call, callee)
-        return choice.symbol if choice is not None and choice.symbol is not None else callee
+        return (
+            choice.symbol if choice is not None and not choice.ambiguous
+            and choice.symbol is not None else callee
+        )
 
     # WI-kipof: this file's nominal types by name, then by the node that
     # HOLDS each declaration (a block, a type body, the file), and each type's
@@ -4503,7 +4508,10 @@ def _extract_edges_from_file(
                                 else None
                             ),
                         ) if _owner and (_built is not None or _undeclared(_owner)) else None
-                    if _init_choice is not None and _init_choice.symbol is not None:
+                    if (
+                        _init_choice is not None and not _init_choice.ambiguous
+                        and _init_choice.symbol is not None
+                    ):
                         edges.append(Edge.create(
                             src=current_function.id,
                             dst=_init_choice.symbol.id,
@@ -4632,6 +4640,13 @@ def _extract_edges_from_file(
                                 and callee_name in _SWIFT_LIBRARY_MEMBER_NAMES
                             ),
                             argument_count=_arg_count, arguments=_arguments,
+                            # ``T.init(v)`` that several of ``T``'s inits
+                            # take alike: the tie, stated (ADR-0064 ruling 3).
+                            candidates=(
+                                [init.id for init in _init_choice.admitted]
+                                if _init_choice is not None and _init_choice.ambiguous
+                                else None
+                            ),
                         )
                         # WI-sulas: say the receiver is a member chain, so the
                         # method-call-recovery linker does not read a class the

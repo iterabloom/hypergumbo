@@ -322,6 +322,28 @@ func use() {
         hits = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
         assert [e.dst for e in hits] == ["swift:external:0-0:init:unresolved"]
         assert "resolution_quality" not in hits[0].meta
+        # The tie is stated, as every other tie is (ADR-0064 ruling 3), with
+        # no class constructed beside it to lend a hint (review fixture t2).
+        assert [by_id[i].span.start_line for i in hits[0].meta["candidates"]] == [2, 3]
+
+    def test_an_explicit_init_call_no_init_takes_states_no_tie(self, tmp_path: Path) -> None:
+        # Control: ``T.init(z: 1)`` binds no init of ``T``; one that one init
+        # takes binds it; neither is a tie.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct T {
+    init(_ a: Int) {}
+    init(_ b: String) {}
+    init(named: String) {}
+}
+func use() {
+    _ = T.init(z: 1)
+    _ = T.init(named: "x")
+}
+"""})
+        hits = {e.line: e for e in result.edges if e.edge_type == "calls" and e.line in (7, 8)}
+        assert hits[7].dst == "swift:external:0-0:init:unresolved"
+        assert "candidates" not in hits[7].meta
+        assert by_id[hits[8].dst].span.start_line == 4
 
     def test_a_trailing_closure_never_binds_an_opaque_or_existential_parameter(
         self, tmp_path: Path,
