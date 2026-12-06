@@ -50,10 +50,25 @@ _github_delete_pr_head_branch() {
 #   desync-resync / local-rebase machinery in do_merge applies here.
 #   Drop-in for do_merge: same args, same 0/1 return, attaches the git
 #   note on success and deletes the merged head branch.
+#
+#   THE COMMIT THAT WAS CHECKED IS THE COMMIT THAT IS MERGED. When a CI
+#   poll passed in this process (poll_ci sets CI_PASSED_SHA; merge-pr sets
+#   it for a status it read green), the request carries that commit as
+#   `sha`, and GitHub answers 409 if the pull request's head is another:
+#   nothing is merged. ORIG_SHA is not used for this: it names the commit
+#   the git note belongs to, which after auto-pr's rebase is not the head
+#   that was polled. With nothing recorded the request names no commit,
+#   as before. A recorded value that is not a full commit id is a defect
+#   of the caller and asks for no merge.
 # ------------------------------------------------------------------
 _github_do_merge() {
 	local pr_num="$1" desc="$3" orig_sha="$4"
 	local force_squash="${5:-false}"
+	local pinned="${CI_PASSED_SHA:-}"
+	if [[ -n "$pinned" && ! "$pinned" =~ ^[0-9a-f]{40}$ ]]; then
+		echo "❌ The commit recorded as the one CI passed on ('$pinned') is not a commit id: nothing was merged"
+		return 1
+	fi
 
 	local -a methods
 	if [[ "$force_squash" == "--squash" || "$force_squash" == "true" ]]; then
@@ -66,7 +81,7 @@ _github_do_merge() {
 
 	local method payload last_code=""
 	for method in "${methods[@]}"; do
-		payload="{\"merge_method\": \"$method\"}"
+		payload="{\"merge_method\": \"$method\"${pinned:+, \"sha\": \"$pinned\"}}"
 		api_call PUT "$API_BASE/pulls/$pr_num/merge" "$payload" || true
 		last_code="$API_HTTP_CODE"
 		# GitHub returns 200 {merged:true} on success; a retry after a
@@ -79,6 +94,10 @@ _github_do_merge() {
 		fi
 	done
 
+	if [[ -n "$pinned" && "$last_code" == "409" ]]; then
+		echo "❌ The pull request's head is no longer the commit CI passed on (${pinned:0:7}): nothing was merged."
+		echo "   A commit was pushed after that one was read. Let CI run on the new head, then merge it."
+	fi
 	echo "❌ GitHub merge failed after trying: ${methods[*]} (last HTTP $last_code)"
 	echo ""
 	echo "Recovery: ./scripts/merge-pr $pr_num"

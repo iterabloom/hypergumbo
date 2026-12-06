@@ -290,7 +290,9 @@ def test_each_package_alone_can_be_turned_off(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("variable", "value", "says"), [
     ("PREPR_FINALS", "1", "PREPR_FINALS is not a switch of prepr"),
-    ("PREPR_PER_PACKAGE", "1", "PREPR_PER_PACKAGE=1: the step is no longer switched on by hand"),
+    ("PREPR_PER_PACKAGE", "1", "PREPR_PER_PACKAGE=1: the step is not switched on by hand. It runs when the change "
+                               "adds an import of numpy, torch or sentence_transformers or touches a dependency "
+                               "line naming one of them"),
     ("PREPR_FINAL", "yes", "PREPR_FINAL=yes: the value is 0 or 1"),
     ("PREPR_SELF_CLAIMS", "true", "PREPR_SELF_CLAIMS=true: the value is 0 or 1"),
 ])

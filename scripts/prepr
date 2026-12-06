@@ -134,7 +134,7 @@ for name in $(compgen -v PREPR_); do
     PREPR_SELF_CLAIMS|PREPR_FINAL)
       case ${!name} in ''|0|1) ;; *) refuse "$name=${!name}: the value is 0 or 1" ;; esac ;;
     PREPR_PER_PACKAGE)
-      case ${!name} in ''|0) ;; *) refuse "$name=${!name}: the step is no longer switched on by hand. It runs when the change adds an import of numpy, torch or sentence_transformers or touches a third-party dependency line; 0 turns it off (scripts/prepr --help)" ;; esac ;;
+      case ${!name} in ''|0) ;; *) refuse "$name=${!name}: the step is not switched on by hand. It runs when the change adds an import of numpy, torch or sentence_transformers or touches a dependency line naming one of them; 0 turns it off (scripts/prepr --help)" ;; esac ;;
     *) refuse "$name is not a switch of prepr (known: PREPR_SMART_FLAGS, PREPR_SELF_CLAIMS, PREPR_FINAL, PREPR_PER_PACKAGE)" ;;
   esac
 done
