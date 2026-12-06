@@ -18,7 +18,9 @@ from __future__ import annotations
 import fcntl
 import os
 import re
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -34,6 +36,13 @@ with open(os.environ["CALLS"], "a") as calls:
                 + "|TS=" + os.environ.get("HYPERGUMBO_SCIP_TYPESCRIPT", "")
                 + "|CACHE=" + os.environ.get("XDG_CACHE_HOME", "")
                 + "|HF=" + os.environ.get("HF_HOME", "") + "\n")
+os.makedirs(os.environ["XDG_CACHE_HOME"], exist_ok=True)  # an analysis fills its results cache
+open(os.path.join(os.environ["XDG_CACHE_HOME"], "results"), "w").write("x")
+if os.environ.get("RUN_HANGS"):
+    import subprocess, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    open(os.environ["RUN_HANGS"], "w").write(f"{os.getpid()} {child.pid}")
+    time.sleep(300)
 rc = int(os.environ.get("RUN_RC", "0"))
 if rc < 0:
     os.kill(os.getpid(), -rc)
@@ -47,6 +56,7 @@ import os, sys
 name = os.path.basename(sys.argv[0])
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(name + " " + " ".join(sys.argv[1:]) + "\n")
+print(os.environ.get("TOR_SAYS", "") if name == "check-test-only-reachability" else "")
 print(name + " last line")
 sys.exit(int(os.environ.get({"check-self-tree-validation": "STV_RC",
                              "check-test-only-reachability": "TOR_RC"}[name], "0")))
@@ -69,8 +79,7 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _run(repo: Path, tmp_path: Path, *args: str, available_mb: int = 20000,
-         **env: str) -> tuple[int, str, list[str]]:
+def _env(tmp_path: Path, available_mb: int = 20000, **env: str) -> dict[str, str]:
     calls = tmp_path / "calls.txt"
     calls.write_text("")
     meminfo = tmp_path / "meminfo"
@@ -80,14 +89,26 @@ def _run(repo: Path, tmp_path: Path, *args: str, available_mb: int = 20000,
                 and k not in ("PYTHONPATH", "HF_HOME", "HG_GRAPH_REBUILD_DIR")}
     full_env.update(CALLS=str(calls), XDG_CACHE_HOME=str(tmp_path / "xdg"),
                     TYPED_SELF_MAP_MEMINFO=str(meminfo), TYPED_SELF_MAP_WAIT="0", **env)
+    return full_env
+
+
+def _run(repo: Path, tmp_path: Path, *args: str, available_mb: int = 20000,
+         **env: str) -> tuple[int, str, list[str]]:
     proc = subprocess.run(["bash", str(repo / "scripts" / "typed-self-map"), *args],
-                          cwd=tmp_path, env=full_env, capture_output=True, text=True, timeout=120)
+                          cwd=tmp_path, env=_env(tmp_path, available_mb, **env),
+                          capture_output=True, text=True, timeout=120)
     lines = proc.stdout.strip().splitlines()
-    return proc.returncode, (lines[-1] if lines else ""), calls.read_text().splitlines()
+    calls = (tmp_path / "calls.txt").read_text().splitlines()
+    return proc.returncode, (lines[-1] if lines else ""), calls
+
+
+def _kept(tmp_path: Path) -> list[Path]:
+    """Everything a run left under its cache directory."""
+    return sorted((tmp_path / "xdg" / "hypergumbo-typed-self-map").glob("*/*"))
 
 
 def _maps(tmp_path: Path) -> list[Path]:
-    return sorted((tmp_path / "xdg").glob("hypergumbo-typed-self-map/*/self-map.json"))
+    return [p for p in _kept(tmp_path) if p.name == "self-map.json"]
 
 
 def test_a_green_run_builds_with_the_scheduled_environment_and_asks_both_gates(tmp_path: Path) -> None:
@@ -121,6 +142,8 @@ def test_the_build_runs_this_checkouts_package_whatever_the_caller_pinned(tmp_pa
     other.mkdir()
     rc, verdict, calls = _run(_repo(tmp_path), tmp_path, PYTHONPATH=str(other))
     assert rc == 0 and calls and calls[0].startswith("run run . --out"), (verdict, calls)
+    assert not list((tmp_path / "xdg" / "hypergumbo-typed-self-map").iterdir()), \
+        "a passing run given no log directory leaves nothing on disk"
 
 
 def test_a_package_that_resolves_outside_the_checkout_is_refused(tmp_path: Path) -> None:
@@ -142,6 +165,8 @@ def test_too_little_memory_is_a_refusal_before_anything_starts(tmp_path: Path) -
     assert rc == 2, verdict
     assert "12999 MB" in verdict and "13000 needed" in verdict
     assert not calls
+    assert not list((tmp_path / "xdg" / "hypergumbo-typed-self-map").iterdir()), \
+        "a refusal leaves nothing on disk"
     rc, verdict, calls = _run(_repo(tmp_path / "b"), tmp_path, available_mb=13000)  # control
     assert rc == 0 and calls, verdict
 
@@ -184,6 +209,73 @@ def test_a_red_gate_fails_and_keeps_the_map(tmp_path: Path) -> None:
     assert len(calls) == 3, "the second gate is asked even when the first is red"
     (kept,) = _maps(tmp_path)
     assert str(kept) in verdict
+    assert not [p for p in _kept(tmp_path) if p.name == "cache"], "the results cache is kept"
+
+
+def test_a_kept_map_goes_with_the_checkouts_next_run(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, _verdict, _calls = _run(repo, tmp_path, STV_RC="1")
+    assert rc == 1 and len(_maps(tmp_path)) == 1  # reach: there is a map to remove
+    rc, verdict, _calls = _run(repo, tmp_path)
+    assert rc == 0, verdict
+    assert not _kept(tmp_path)
+
+
+def test_a_map_without_the_typed_pass_carries_the_do_not_restart_instruction(
+        tmp_path: Path) -> None:
+    """The kernel can kill the indexer and leave the build to finish an untyped map."""
+    rc, verdict, _calls = _run(_repo(tmp_path), tmp_path, TOR_RC="1",
+                               TOR_SAYS="FAIL: the map lacks scip_python: no edge of it")
+    assert rc == 1 and "THE MAP HAS NO TYPED PASS" in verdict, verdict
+    assert "do NOT start it again unasked" in verdict
+    rc, verdict, _calls = _run(_repo(tmp_path / "b"), tmp_path, TOR_RC="1")  # control
+    assert rc == 1 and "NO TYPED PASS" not in verdict, verdict
+
+
+def test_a_log_directory_inside_the_repository_is_refused_unless_git_ignores_it(
+        tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, verdict, calls = _run(repo, tmp_path, "--log-dir", str(repo / "logs"))
+    assert rc == 2 and "inside the repository" in verdict, verdict
+    assert not calls and not (repo / "logs").exists()
+    (repo / ".gitignore").write_text("logs/\n")
+    rc, verdict, calls = _run(repo, tmp_path, "--log-dir", str(repo / "logs"))
+    assert rc == 0 and calls, verdict
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    # A killed child of this test stays as a zombie until it is reaped.
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def test_stopping_the_script_ends_the_build_and_what_it_started(tmp_path: Path) -> None:
+    """The build is ten gigabytes: left behind by a stopped pre-PR run, it is what the
+    next thing on the machine is killed for."""
+    repo = _repo(tmp_path)
+    pids = tmp_path / "pids"
+    proc = subprocess.Popen(["bash", str(repo / "scripts" / "typed-self-map")], cwd=tmp_path,
+                            env=_env(tmp_path, RUN_HANGS=str(pids)),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not (pids.exists() and len(pids.read_text().split()) == 2):
+            assert time.monotonic() < deadline, "the build never started"
+            time.sleep(0.05)
+        build, started_by_it = (int(p) for p in pids.read_text().split())
+        assert not _gone(build) and not _gone(started_by_it)  # reach
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=20) == 143
+        deadline = time.monotonic() + 10
+        while not (_gone(build) and _gone(started_by_it)):
+            assert time.monotonic() < deadline, "the build outlived the script"
+            time.sleep(0.05)
+        assert not (repo / ".ci" / ".smart-test.lock.pid").exists()
+    finally:
+        proc.kill()
 
 
 def test_the_reachability_gates_exit_2_is_a_failure_here(tmp_path: Path) -> None:
@@ -197,6 +289,7 @@ def test_a_build_that_fails_or_writes_no_map_fails_before_the_gates(tmp_path: Pa
     rc, verdict, calls = _run(_repo(tmp_path), tmp_path, RUN_RC="3")
     assert rc == 1 and "the map build exited 3" in verdict, verdict
     assert len(calls) == 1
+    assert not _maps(tmp_path) and not [p for p in _kept(tmp_path) if p.name == "cache"]
     rc, verdict, calls = _run(_repo(tmp_path / "b"), tmp_path, RUN_WRITES="0")
     assert rc == 1 and "the map build exited 0" in verdict, verdict
     assert len(calls) == 1
@@ -227,14 +320,21 @@ def _scheduled_step() -> str:
 
 
 def test_the_script_builds_the_map_the_scheduled_step_builds() -> None:
+    """Held: the step's whole environment block and its build command, to the end of the
+    line. Not held, and not knowable from the two files: the step's interpreter, what it
+    installs, and what an exit code means there. The scip-python version the step installs
+    is held to the product's pin by test_check_test_only_reachability_ci_wiring."""
     step, script = _scheduled_step(), SCRIPT.read_text()
-    scip = re.search(r'HYPERGUMBO_SCIP_PYTHON: "(\S+)"', step)
-    node = re.search(r'NODE_OPTIONS: "(\S+)"', step)
-    assert scip and node, "the scheduled step no longer states its environment this way"
-    assert f"HYPERGUMBO_SCIP_PYTHON={scip.group(1)} " in script
-    assert f"NODE_OPTIONS={node.group(1)} " in script
-    assert "python -m hypergumbo_core run . --out /tmp/self-tree.json" in step
-    assert '-m hypergumbo_core run . --out "$MAP"' in script
+    block = re.search(r"    environment:\n((?:      \S.*\n)+)", step)
+    assert block, "the scheduled step no longer has an environment block"
+    stated = dict(re.findall(r'      (\w+): "(\S+)"', block.group(1)))
+    assert set(stated) == {"HYPERGUMBO_SCIP_PYTHON", "NODE_OPTIONS"}, \
+        f"the scheduled step's environment changed ({sorted(stated)}): give the script the same"
+    for name, value in stated.items():
+        assert f"{name}={value} " in script, name
+    assert re.search(r"^      - python -m hypergumbo_core run \. --out /tmp/self-tree\.json$",
+                     step, re.M), "the scheduled step's build command changed"
+    assert re.search(r'"\$PY" -m hypergumbo_core run \. --out "\$MAP" > ', script)
 
 
 def test_the_script_asks_the_gates_the_scheduled_step_asks() -> None:

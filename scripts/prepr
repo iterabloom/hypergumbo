@@ -17,24 +17,29 @@
 # start: no step ran, exit 2). Read prepr.txt before stopping a run
 # by hand: its finished steps need not be repeated.
 #
-# IT REFUSES TO START, before any step, in two cases:
+# IT REFUSES TO START, before any step, in three cases (a refusal leaves an
+# earlier summary in the same log directory in place and adds its line):
 #   - A PREPR_* variable it does not know, or a value a switch does not take.
 #     A mistyped switch is otherwise ignored without a word, and a switch set
 #     for a change it is not for costs its whole run time.
-#   - Another worktree of this repository is running tests: its smart-test
-#     is alive, or its .ci/pytest-output.log was written in the last ten
-#     minutes. A pre-PR run beside worker test runs takes two to three times
-#     as long, and its 10 GB step gets killed. There is no switch for this:
-#     the evidence is a live process and a file time, so it lapses by itself.
-#     Not seen: a run that starts after this one, an analysis of a real
-#     repository, another clone.
+#   - Another worktree of this repository is running tests: a smart-test or
+#     a typed-self-map is alive there, or its .ci/pytest-output.log was
+#     written in the last ten minutes. A pre-PR run beside worker test runs
+#     takes two to three times as long, and its 10 GB step gets killed. There
+#     is no switch for this: the evidence is a live process and a file time,
+#     so it lapses by itself. Not seen: a run that starts after this one, an
+#     analysis of a real repository, another clone.
+#   - A log directory inside the repository that git does not ignore: its
+#     files (step 10 writes modules named numpy and torch there) would be
+#     part of the tree the checks analyse.
 #
 # Steps, in order:
 #   1. line citations (scripts/repin-line-citations --check)          STOP
 #   2. quick tests: the files given, the docs prose gates and, when a
 #      packages/*/src file changed since the merge-base with origin/dev,
 #      every call-anchor gate and the allowlist-commands live tree     STOP
-#  2b. the typed self-map (scripts/typed-self-map) (PREPR_FINAL=1)    STOP
+#  2b. the typed self-map (scripts/typed-self-map): PREPR_FINAL=1, or
+#      the change adds a function nothing else in production names     STOP
 #   3. a self-selected smart-test run (it may skip test files a
 #      recorded run vouches for, and then says so on the next line)    STOP
 #   4. docs/ARCHITECTURE.md, regenerated and committed when needed
@@ -57,26 +62,32 @@
 # fixture, a conftest). Turn step 9 on for a PR that removes or moves src
 # code or changes an analyzer: a line covered only through another package's
 # analyzer loses its coverage with no diff, and only a per-package run sees it.
-# With step 9 comes step 2b, the typed self-map: the scheduled suite's
-# self-tree validation and test-only-reachability gates, which pull-request CI
-# cannot run. It is placed early because it reads only source, takes about 17
-# minutes, and is the step that has found a product regression two hours into
-# a run. Without PREPR_FINAL it is not run, and a function nothing in
-# production calls is found by the scheduled suite after the merge.
 #
-# STEP 10 IS DECIDED FROM THE CHANGE, not by a switch. It can catch two things
-# no other local step does: an import of a library CI lacks (numpy, torch,
-# sentence_transformers) on a path the tests reach, and a test that leaves the
-# Python 3.11 tracer changed. So it runs when the change since the merge-base
-# adds such an import in a .py file, or touches a third-party dependency line
-# of a pyproject.toml. PR CI runs the manifest's tests under the same
-# conditions; for one suspect test, `COVERAGE_CORE=ctrace scripts/smart-test
-# <files>` is the same check.
+# STEP 2B, THE TYPED SELF-MAP: the scheduled suite's self-tree validation and
+# test-only-reachability gates, which pull-request CI does not run. It is
+# placed early because it reads only source, takes 15 to 20 minutes, and its
+# red invalidates every step after it. It runs with PREPR_FINAL=1, and without
+# it when the change adds a `def` under packages/*/src whose name appears
+# nowhere else in production source: the commonest way that gate goes red (a
+# function only tests call). Neither holds: it is not run, and what it would
+# have judged (a production caller REMOVED, a method reached only through a
+# receiver the map cannot type) is found by the scheduled suite after the
+# merge, which then stops merges until a fix names it.
+#
+# STEP 10 IS DECIDED FROM THE CHANGE, not by a switch. It runs the manifest's
+# tests with stand-ins that make numpy, torch and sentence_transformers fail
+# to import, as they do in CI, under the tracer CI's Python uses. It runs when
+# the change since the merge-base adds an import of one of the three in a .py
+# file, or touches a line naming one of them in a pyproject.toml or a
+# requirements file. What that rule does not see (an existing import a new
+# test newly reaches, a test that leaves the tracer changed) PR CI finds one
+# round later: it runs the manifest's tests under the same conditions. For a
+# tracer suspicion alone, `COVERAGE_CORE=ctrace scripts/smart-test <files>`.
 #
 # Environment (anything else named PREPR_* is refused):
 #   PREPR_SMART_FLAGS    extra flags for steps 3 and 8 (e.g. --no-narrow)
 #   PREPR_SELF_CLAIMS=1  step 6, for a change aimed at the claims machinery
-#   PREPR_FINAL=1        steps 2b and 9
+#   PREPR_FINAL=1        step 9, and step 2b whatever the change
 #   PREPR_PER_PACKAGE=0  step 10 off, when the change would turn it on
 set -u
 
@@ -90,14 +101,23 @@ if [ $# -lt 2 ]; then
 fi
 
 # The log directory is the caller's path, resolved before the move to the repository root.
-mkdir -p "$1" && T="$(cd "$1" && pwd)" || exit 1
+T="$(realpath -m "$1")"
 WORDS=$2; shift 2; QUICK="$*"
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT" || exit 1
+# A log directory in the tree: asked of a file inside it, since a pattern like `logs/` matches
+# no directory that does not exist yet. Nothing is written for this refusal.
+case $T in "$ROOT"|"$ROOT"/*)
+  if ! git check-ignore -q "$T/prepr.txt" 2>/dev/null; then
+    echo "prepr: REFUSED: the log directory $T is inside the repository and git does not ignore it: its files would be part of the tree the checks analyse" >&2
+    exit 2
+  fi ;;
+esac
+mkdir -p "$T" || exit 1
 # A fresh shell lacks the venv, and the `hypergumbo` on PATH may be another copy.
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 FLAGS=${PREPR_SMART_FLAGS:-}
-S=$T/prepr.txt; : > "$S"
+S=$T/prepr.txt
 say() { echo "$*" >> "$S"; }
 stop() { say "STOP: $*"; exit 1; }
 restore_manifest() { git checkout -- .ci/affected-tests.txt 2>/dev/null; }
@@ -131,14 +151,20 @@ while read -r wt; do
   [ "$(cd "$wt" && pwd -P)" = "$HERE" ] && continue
   case $wt in "$REBUILD"/*) continue ;; esac
   pid=$(cat "$wt/.ci/.smart-test.lock.pid" 2>/dev/null)
-  if [[ "$pid" =~ ^[0-9]+$ ]] && [ -d "/proc/$pid" ]; then
+  # The pid file can outlive its process and the number be given to another, so the process
+  # must BE one of the two scripts that write that file.
+  if [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaE 'smart-test|typed-self-map' "/proc/$pid/cmdline" 2>/dev/null; then
     BUSY="$BUSY $wt (a test run, pid $pid);"
-  elif [ -n "$(find "$wt/.ci/pytest-output.log" -mmin -10 2>/dev/null)" ]; then
-    BUSY="$BUSY $wt (a test run ended less than 10 minutes ago);"
+    continue
   fi
+  # Written in the last ten minutes; a time in the future is not evidence of a run.
+  written=$(stat -c %Y "$wt/.ci/pytest-output.log" 2>/dev/null) || continue
+  age=$(( $(date +%s) - written ))
+  [ "$age" -ge 0 ] && [ "$age" -lt 600 ] && BUSY="$BUSY $wt (a test run ended less than 10 minutes ago);"
 done < <(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 [ -z "$BUSY" ] || refuse "another worktree of this repository is running tests:$BUSY start the pre-PR run when they are quiet"
 
+: > "$S"
 say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)"
 
 # 1. Line citations (module_key_axis / signature_axis registries) go stale whenever a cited
@@ -172,13 +198,29 @@ restore_manifest
 # found here would otherwise surface an hour later, at the verdict.
 [ $rc = 0 ] || stop "quick tests; see $T/quick.log"
 
-# 2b. The typed self-map, with the final checks (see the header). Its own script holds the rules.
-if [ "${PREPR_FINAL:-0}" = 1 ]; then
+# 2b. The typed self-map (see the header). Its own script holds the rules of the run; whether
+# it runs is decided here. A function the change adds whose name the production source holds
+# once (its own `def`) has no production caller by name: dunder methods are left out, and a
+# name is read from the committed tree, as the diff is.
+NEWDEFS=""
+if [ -n "${BASE:-}" ]; then
+  for name in $(git diff -U0 "$BASE" HEAD -- 'packages/*/src/*.py' \
+      | sed -nE 's/^\+[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+      | grep -vE '^__.*__$' | sort -u); do
+    [ "$(git grep -ow -e "$name" HEAD -- 'packages/*/src/*.py' | wc -l)" -le 1 ] && NEWDEFS="$NEWDEFS $name"
+  done
+fi
+SELFMAP=""
+[ -z "$NEWDEFS" ] || SELFMAP="the change adds function(s) nothing else under packages/*/src names:$NEWDEFS"
+[ "${PREPR_FINAL:-0}" != 1 ] || SELFMAP="PREPR_FINAL=1"
+if [ -n "$SELFMAP" ]; then
+  say "typed self-map runs: $SELFMAP"
   scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
-  say "typed self-map rc=$rc $(date -u +%H:%M:%SZ) $(tail -1 "$T/selfmap.log" | cut -c1-300)"
+  say "typed self-map rc=$rc $(date -u +%H:%M:%SZ) $(tail -1 "$T/selfmap.log" | cut -c1-400)"
+  [ $rc != 2 ] || stop "the typed self-map did not run (its line above says why); see $T/selfmap.log"
   [ $rc = 0 ] || stop "typed self-map; see $T/selfmap.log"
 else
-  say "typed self-map skipped (PREPR_FINAL=1 runs it; without it the scheduled suite judges, after the merge, a function nothing in production calls)"
+  say "typed self-map skipped (no PREPR_FINAL=1, and every function the change adds is named elsewhere in production source; a production caller removed is not seen here: the scheduled suite judges it after the merge)"
 fi
 
 # 3. ONE RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
@@ -258,26 +300,22 @@ fi
 # 10. EACH PACKAGE ALONE, with only its manifest tests, under CI's conditions: the Python 3.11
 # tracer, and import failures for the optional libraries CI lacks. Not run by default (owner,
 # 2026-11-24): in 58 recorded runs it caught nothing the steps above had missed, and took
-# 10-20 minutes. It is decided from the change (see the header), not switched on: set by hand
-# for a change it cannot judge, it cost 50 minutes and found nothing. The stand-ins are written
-# per run, never kept in the tree, where a module named numpy would be part of the repository
-# hypergumbo analyses.
-WHY=""; WHY_NOT="not needed for this change (it adds no import of numpy, torch or sentence_transformers and touches no third-party dependency line; PR CI runs under the same conditions)"
+# 10-20 minutes. It is decided from the change (see the header), not switched on. The stand-ins
+# are written per run, never kept in the tree, where a module named numpy would be part of the
+# repository hypergumbo analyses.
+LACKED='numpy|torch|sentence[-_]transformers'
+WHY=""; WHY_NOT="not needed for this change (it adds no import of numpy, torch or sentence_transformers and touches no dependency line naming one; PR CI runs under the same conditions)"
 if [ "${PREPR_PER_PACKAGE:-}" = 0 ]; then
   WHY_NOT="off (PREPR_PER_PACKAGE=0)"
 elif [ -z "${BASE:-}" ]; then
   WHY_NOT="no merge-base with origin/dev to read the change from (PR CI runs under the same conditions)"
+# `import a, numpy`, `import numpy.linalg as la`, `from torch import nn`.
 elif git diff "$BASE" HEAD -- '*.py' \
-    | grep -qE '^\+[[:space:]]*(import|from)[[:space:]]+(numpy|torch|sentence_transformers)([[:space:].]|$)'; then
+    | grep -qE "^\+[[:space:]]*(import[[:space:]]+([^#]*[[:space:],])?($LACKED)([[:space:].,]|\$)|from[[:space:]]+($LACKED)([[:space:].]|\$))"; then
   WHY="the change adds an import of a library CI lacks"
-# A dependency line: a requirement in quotes at the start of the line, or after a key that
-# lists requirements (so not `version = ..`), and not a pin on one of this repository's own
-# packages.
-elif git diff "$BASE" HEAD -- '*pyproject.toml' | grep -E '^[+-][^+-]' \
-    | grep -E '^[+-][[:space:]]*("|[A-Za-z_.-]*(dependencies|requires)[[:space:]]*=)' \
-    | grep -oE '"[A-Za-z0-9_.-]+(\[[^]]*\])?[[:space:]]*([<>=~!@;][^"]*)?"' \
-    | grep -qvE '^"hypergumbo'; then
-  WHY="the change touches a third-party dependency line"
+elif git diff "$BASE" HEAD -- '*pyproject.toml' '*requirements*.txt' | grep -E '^[+-][^+-]' \
+    | grep -qiE "(^|[^A-Za-z0-9_-])($LACKED)([^A-Za-z0-9_-]|\$)"; then
+  WHY="the change touches a dependency line naming a library CI lacks"
 fi
 if [ -n "$WHY" ]; then
   say "each-package-alone stage runs: $WHY"
@@ -292,7 +330,9 @@ if [ -n "$WHY" ]; then
     log=$T/stub_$(echo "$d" | tr '/' '_').log
     # COVERAGE_CORE=ctrace: CI is Python 3.11, where coverage measures through sys.settrace;
     # 3.12 measures another way and hides a test that leaves the tracer changed.
-    COVERAGE_CORE=ctrace PYTHONPATH=$STUBS scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
+    # The stand-ins go FIRST on the path the caller pinned, never in its place: in a linked
+    # worktree that pin is what makes the tests import the worktree's source.
+    COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
     say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
     restore_manifest
   done

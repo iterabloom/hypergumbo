@@ -46,10 +46,12 @@ their commits by cherry-pick in a separate place.
 
 - Tests only through `scripts/smart-test <files> -n 2` (never `--full`, `--manifest`, a directory, or no
   paths); `git checkout -- .ci/affected-tests.txt` after each run. The mypy ratchet's breach is fixed, never
-  bypassed. Coverage of the files a worker changed is checked with `scripts/smart-test <every test file of
-  the change> -n 2 --gate-changed`, once per round. A worker never runs `check-package-coverage`: the
-  orchestrator's pre-PR run does, once, on the integrated tip, and it refuses to start while a worktree is
-  testing.
+  bypassed. Coverage: such a run ends with a `NOT GATED (explicit run)` notice that lists each changed source
+  file with its percent and missing lines in that run; the worker reads it on the round's last run and
+  covers every line it added (a line of older code that other tests cover may stay listed). The gate itself
+  (`--gate-changed` over a part of the tests goes red on lines the rest cover) and `check-package-coverage`
+  are the orchestrator's: its pre-PR run holds both, once, on the integrated tip, and refuses to start while
+  a worktree is testing or tested in the last ten minutes.
 - A new test starts a child process only when the child is the thing under test (CI is Python 3.11, runs as
   root, and lacks numpy and torch: see the coverage playbook).
 - One commit per sub-point, `git commit -s -F <file>`, files staged by name. Never `git stash`, `git clean`,
@@ -80,15 +82,15 @@ their commits by cherry-pick in a separate place.
 7. Write `RESULTS.md` as it goes; the final message says what was checked and what was not.
 
 Step 5 is per sub-point, not per round. A sub-point that removes or re-points resolved edges is measured
-before the next one is built on it: a rule taken from a review fixture alone was once kept for four commits,
-then found to remove 381 pairs of which 27 of 30 sampled were right, and withdrawing it took a round.
+before the next one is built on it, whatever it was derived from (a review fixture is one instance, not a
+population): withdrawing an unmeasured rule later costs every commit built above it.
 
 ## Review (orchestrator)
 
 An independent code review of each package (a sub-agent that is given the diff and the brief, not the
 worker's conclusions) is commissioned right after the worker's FIRST build, before its measurement round, and
-again on the integrated tip. A review takes about twenty minutes against a worker round of thirty minutes to
-three hours, and a finding made after the measurement invalidates the measurement.
+again on the integrated tip. A finding made after the measurement invalidates the measurement, and a review
+is the cheapest of the three.
 
 ## Integration (orchestrator)
 
@@ -100,11 +102,15 @@ three hours, and a finding made after the measurement invalidates the measuremen
    dev's head by cherry-pick instead.
 4. Run `PREPR_FINAL=1 scripts/prepr` on the integrated tip, once the workers are quiet (it refuses to start
    while a worktree is testing). In order, it runs the typed self-map gates (`scripts/typed-self-map`:
-   test-only reachability and self-tree validation, which no pull-request CI runs; first, because it is the
-   step that has found a product regression two hours into a run), the self-selected run (the whole suite,
-   for a change to a shared registry: it finds what each package's own runs cannot, a stale pin in another
-   package's test, a gate that enumerates every analyzer), and `scripts/check-package-coverage --serial` (a
-   line covered only through another package's analyzer loses its coverage with no diff).
+   test-only reachability and self-tree validation, which no pull-request CI runs; first, because a red
+   there invalidates every step after it), the self-selected run, and the final checks:
+   `scripts/check-package-coverage --serial` (a line covered only through another package's analyzer loses
+   its coverage with no diff) and the tests no package owns. Between them these run every test file, each
+   package's in a process of its own: that finds what a worker's own runs cannot (a stale pin in another
+   package's test, a gate that enumerates every analyzer). What they do not test is interference between
+   test files of different packages in one process, so a change to state shared across packages (a
+   registry, a shared fixture, a conftest) gets `scripts/smart-test --full` as well, as `scripts/prepr
+   --help` says.
 5. A new meta key is a schema patch bump.
 6. Measure the integrated tip against the base on the corpus (arms). No source edit while an arm reads the
    checkout. When comparing call edges, key on every call site (`meta.call_lines`), not on the first line of a
