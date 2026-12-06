@@ -227,7 +227,8 @@ class TestTheCountPrefersOnlyWhatIsShown:
     both take: the preferred one is shown to take it (every argument
     ``EXACT`` or ``FITS``), or both take the arguments at the same written
     types. Otherwise the preference is a guess: a tie (ADR-0064 rulings 3,
-    4). The blind read's two TCA sites."""
+    4). The blind read's TCA concatenate site; its receive site is the
+    disfavoured-overload rule's stated limit."""
 
     EFF = "lib/Effect.swift"
     VARIADIC: ClassVar[Symbol] = _method(
@@ -266,14 +267,16 @@ class TestTheCountPrefersOnlyWhatIsShown:
             (stub.id, sorted([self.COLLECTION.id, self.VARIADIC.id])),
         ]
 
-    def test_a_key_path_beside_a_value(self) -> None:
-        """``store.receive(\\.factResponse)``: the disfavoured key-path
-        overload was set aside because ``receive(_: Action)`` was UNKNOWN
-        like it; nothing shows ``Action`` takes a key path."""
+    def test_known_limit_a_key_path_binds_the_value_overload(self) -> None:
+        """The disfavoured-overload rule's stated limit (as review fixture
+        f7): ``store.receive(\\.factResponse)`` beside ``receive(_: Action)``
+        and a disfavoured ``receive(_: CaseKeyPath<Action, Value>)`` binds
+        ``receive(_: Action)``, which Swift does not run. No stated fact shows
+        ``Action`` cannot take the argument (a key path's shape is not
+        stated), so the attribute decides, before the count."""
         stub = _stub("store.receive", [{}], hint="TestStore")
         result = _link([stub], self._world(self.STORE, "TestStore", self.BY_VALUE, self.BY_CASE))
-        assert _calls(result) == []
-        assert result.refused == [(stub.id, [self.BY_VALUE.id, self.BY_CASE.id])]
+        assert _calls(result) == [self.BY_VALUE.id]
 
     def test_control_the_same_types_take_the_one_needing_no_default(self) -> None:
         """``on("a") { }`` beside ``on(_:handler:)`` and
@@ -671,71 +674,62 @@ class TestADisfavouredOverload:
         stub = _stub("ch.executeThenClose", [LAMBDA], hint="AsyncChannel")
         assert _calls(_link([stub], self._world(self.OTHER, self.MARKED))) == [self.MARKED.id]
 
-    def test_not_to_one_nothing_shows_takes_the_call(self) -> None:
-        """``f.put("hello")`` beside ``put(_: Int)`` and a disfavoured
-        ``put(_: String)``: Swift states no literal's type, so nothing shows
-        ``put(Int)`` can take the argument: a tie, both kept."""
+    def test_known_limit_put_of_a_string_literal_binds_the_int_overload(self) -> None:
+        """The rule's stated limit (review fixture f7): ``f.put("hello")``
+        beside ``put(_: Int)`` and a disfavoured ``put(_: String)`` binds
+        ``put(_: Int)``, which Swift does not run. No stated fact shows
+        ``put(Int)`` cannot take the literal (Swift states no literal's type),
+        so the attribute decides, as the ranking the declaration states."""
         as_int = _method("Fmt.put", BOOT, 2, [None], [_p("x", "Int")])
         as_string = _method("Fmt.put", BOOT, 4, [None], [_p("x", "String")],
                             attributes=["_disfavoredOverload"])
         stub = _stub("f.put", [{}], hint="Fmt")
         result = _link([stub], {"fmt": _type("Fmt", BOOT), "run": CALLER,
                                 "i": as_int, "s": as_string})
-        assert _calls(result) == []
-        assert result.refused == [(stub.id, [as_int.id, as_string.id])]
+        assert _calls(result) == [as_int.id]
 
-    def test_to_one_taking_the_same_types(self) -> None:
+    def test_to_one_no_fact_refutes(self) -> None:
         """TCA's ``store.send(.buttonTapped)`` beside ``send(_: Action)`` and
-        a disfavoured ``send(_: Action)`` returning another type: whatever
-        the disfavoured one can take, the other takes at the same written
-        type, so the attribute decides, though nothing shows either takes
-        the argument. Control: ``send(_: CaseKeyPath<Action, Void>)``
-        disfavoured meets it at another type: a tie."""
+        a disfavoured ``send(_: CaseKeyPath<Action, Void>)``: no stated fact
+        shows ``send(Action)`` cannot take ``.buttonTapped``, so it is the
+        one run."""
         plain = _method("Store.send", BOOT, 2, [None], [_p("action", "Action")])
-        same = _method("Store.send", BOOT, 4, [None], [_p("action", "Action")],
-                       attributes=["_disfavoredOverload"])
-        other = _method("Store.send", BOOT, 6, [None], [_p("action", "CaseKeyPath<Action, Void>")],
-                        attributes=["_disfavoredOverload"])
+        by_case = _method("Store.send", BOOT, 6, [None], [_p("action", "CaseKeyPath<Action, Void>")],
+                          attributes=["_disfavoredOverload"])
         stub = _stub("store.send", [{}], hint="Store")
-        world = {"store": _type("Store", BOOT), "run": CALLER, "p": plain, "s": same}
+        world = {"store": _type("Store", BOOT), "run": CALLER, "p": plain, "k": by_case}
         assert _calls(_link([stub], world)) == [plain.id]
-        result = _link([stub], {**world, "s": other})
-        assert _calls(result) == []
-        assert result.refused == [(stub.id, [plain.id, other.id])]
 
     def test_to_one_taking_any(self) -> None:
-        """NIO's ``context.fireUserInboundEventTriggered(event)`` beside
-        ``(_ event: Any)`` and a disfavoured ``(_ event: Any & Sendable)``:
-        every Swift value converts to ``Any``, so the plain one is shown to
-        take the call."""
+        """``f { }`` beside ``f(_: Any)`` and a disfavoured
+        ``f(_: () -> Void)``: every Swift value converts to ``Any``, so the
+        plain one FITS where the disfavoured one's fit is known, and it is
+        the one run. Without that fact its fit would be ``UNKNOWN`` against
+        a known verdict, and the attribute would decide nothing."""
         plain = _method("Ctx.fire", BOOT, 2, [None], [_p("event", "Any")])
-        marked = _method("Ctx.fire", BOOT, 4, [None], [_p("event", "Any & Sendable")],
+        marked = _method("Ctx.fire", BOOT, 4, [None], [_p("body", "() -> Void")],
                          attributes=["_disfavoredOverload"])
-        stub = _stub("context.fire", [{}], hint="Ctx")
+        stub = _stub("context.fire", [{"shape": "lambda", "arity": 0}], hint="Ctx")
         world = {"ctx": _type("Ctx", BOOT), "run": CALLER, "p": plain, "m": marked}
         assert _calls(_link([stub], world)) == [plain.id]
 
-    def test_to_one_shown_or_the_same_at_each_argument(self) -> None:
-        """NIO's ``context.triggerUserOutboundEvent(event, promise: p)``
-        beside ``(_: Any, promise: EventLoopPromise<Void>?)`` and a
-        disfavoured ``(_: Any & Sendable, promise: EventLoopPromise<Void>?)``:
-        the first argument is shown to fit ``Any``, the second meets the same
-        type in both, so the plain one takes whatever the other takes.
-        Control: a second parameter of another type leaves the tie."""
-        plain = _method("Ctx.trigger", BOOT, 2, [None, "promise"],
-                        [_p("event", "Any"), _p("promise", "EventLoopPromise<Void>?")])
-        marked = _method("Ctx.trigger", BOOT, 4, [None, "promise"],
-                         [_p("event", "Any & Sendable"), _p("promise", "EventLoopPromise<Void>?")],
+    def test_not_to_one_a_closure_cannot_be_passed_to(self) -> None:
+        """``b.put { }`` beside ``put(_: Box)`` (``Box`` a value type of the
+        repository) and a disfavoured ``put(_: () -> Void)``: a closure is
+        no ``Box``, a definite ``MISMATCH``, so the plain one sets nothing
+        aside and the disfavoured one is chosen."""
+        box = Symbol(
+            id=f"swift:{BOOT}:300-310:Box:struct", name="Box", kind="struct", language="swift",
+            path=BOOT, qualified_name="Lib.Box",
+            span=Span(start_line=300, end_line=310, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run",
+        )
+        plain = _method("Fmt.put", BOOT, 2, [None], [_p("x", "Box")])
+        marked = _method("Fmt.put", BOOT, 4, [None], [_p("body", "() -> Void")],
                          attributes=["_disfavoredOverload"])
-        other = _method("Ctx.trigger", BOOT, 6, [None, "promise"],
-                        [_p("event", "Any & Sendable"), _p("promise", "Promise?")],
-                        attributes=["_disfavoredOverload"])
-        stub = _stub("context.trigger", [{}, {"label": "promise"}], hint="Ctx")
-        world = {"ctx": _type("Ctx", BOOT), "run": CALLER, "p": plain, "m": marked}
-        assert _calls(_link([stub], world)) == [plain.id]
-        result = _link([stub], {**world, "m": other})
-        assert _calls(result) == []
-        assert result.refused == [(stub.id, [plain.id, other.id])]
+        stub = _stub("f.put", [{"shape": "lambda", "arity": 0}], hint="Fmt")
+        world = {"fmt": _type("Fmt", BOOT), "box": box, "run": CALLER, "p": plain, "m": marked}
+        assert _calls(_link([stub], world)) == [marked.id]
 
     def test_not_by_the_caller_itself(self) -> None:
         """TCA's ``presentation(store:state:action:body:)`` calls the
@@ -772,8 +766,8 @@ class TestADisfavouredOverload:
         (["PLAIN", "MARKED"], {"PLAIN": EXACT, "MARKED": EXACT}, 1, ["PLAIN"]),
         # the plain one only fits: shown to take the call
         (["PLAIN", "MARKED"], {"PLAIN": FITS, "MARKED": UNKNOWN}, 1, ["PLAIN"]),
-        # both unknown alike: nothing shows the plain one takes it
-        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": UNKNOWN}, 1, ["PLAIN", "MARKED"]),
+        # both unknown alike: no fact refutes the plain one, the attribute decides
+        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": UNKNOWN}, 1, ["PLAIN"]),
         # the plain one cannot take the argument: not viable
         (["PLAIN", "MARKED"], {"PLAIN": MISMATCH, "MARKED": EXACT}, 1, ["PLAIN", "MARKED"]),
         # its fit is unknown where the marked one's is known: not decided here
@@ -796,13 +790,10 @@ class TestADisfavouredOverload:
 
 
 class TestWhatTheReadingsLeaveOpen:
-    """Where the readings of a binding say nothing, nothing is set aside."""
+    """Where the readings of a binding say nothing, the count alone speaks."""
 
     LIB = "lib/Svc.swift"
     PLAIN: ClassVar[Symbol] = _method("Svc.put", LIB, 2, [None], [_p("x", "Int")])
-    MARKED: ClassVar[Symbol] = _method(
-        "Svc.put", LIB, 6, [None], [_p("x", "Double")], attributes=["_disfavoredOverload"],
-    )
 
     @staticmethod
     def _unknown(arguments: Any, candidate: Symbol) -> list[str]:
@@ -818,16 +809,3 @@ class TestWhatTheReadingsLeaveOpen:
         assert best_by_arity_shown(
             candidates, 1, None, self._unknown, lambda c: None,
         ) == best_by_arity(candidates, 1) == [self.PLAIN]
-
-    @pytest.mark.parametrize("readings", [
-        # one candidate's types are not known
-        {2: None, 6: frozenset({("Double",)})},
-        # either takes the arguments more than one way, at other types
-        {2: frozenset({("Int",), ("Float",)}), 6: frozenset({("Double",)})},
-    ])
-    def test_a_disfavoured_one_stays(self, readings: dict[int, Any]) -> None:
-        left = without_disfavoured(
-            [self.PLAIN, self.MARKED], [{}], self._unknown,
-            lambda c: readings[c.span.start_line],
-        )
-        assert left == [self.PLAIN, self.MARKED]

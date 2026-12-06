@@ -1529,8 +1529,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         member's modifiers (Swift), a :class:`_Narrowing` that also screens
         the candidates before the count: those the call reaches, its labels
         bind and no argument is a definite ``MISMATCH`` for, without a
-        ``@_disfavoredOverload`` one while another is shown to take the call
-        (``overload_arity.without_disfavoured``)."""
+        ``@_disfavoredOverload`` one while another remains that no stated
+        fact shows cannot take the call (``overload_arity.without_disfavoured``)."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
         written = written_type_arguments(edge.meta)
@@ -1583,7 +1583,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     language=language,
                 ))
                 and MISMATCH not in judge(stated, c)
-            ], stated, judge, reading, caller_id)
+            ], stated, judge, caller_id)
 
         def prefer(
             candidates: list[Symbol], count: int | None, caller_id: str | None = None,
