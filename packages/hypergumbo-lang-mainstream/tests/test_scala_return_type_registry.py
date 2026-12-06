@@ -1031,3 +1031,164 @@ class TestRuleBoundaries:
         is written in (``enclosing_class``, ADR-0064)."""
         e = _edge_case(edge_case_edges, 'this.foreach(w => w.write("elementOfThis"))', "foreach")
         assert (e.meta or {}).get("enclosing_class") == "Edges"
+
+
+# The three gaps the typer closes for a CALL a receiver is the result of: a
+# case class beside its companion object, a summoner (``Show[Int]``) and a
+# curried call. Two packages, so a companion is never the only same-named
+# object of the run.
+_GAPS = """package gaps
+
+class Built { def run(): Int = 1 }
+class Other { def run(): Int = 2 }
+
+final case class Uri(path: String = "") { def withQ(v: Int): Uri = this }
+object Uri { def unsafe(s: String): Uri = Uri(s) }
+
+final case class Tpl(q: String) { def expand(): Int = 1 }
+object Tpl {
+  def apply(a: Int, b: Int): Built = ???
+}
+
+object Twice {
+  def apply(a: Int): Built = ???
+  def apply(a: String): Other = ???
+}
+
+object Lone { def unsafe(): Int = 1 }
+
+object Pair { def apply(a: Int): Other = ??? }
+
+final case class Coded(c: Int) { def code(): Int = c }
+object Coded { def apply(s: String): Option[Coded] = ??? }
+
+class UseA {
+  def run(): Unit = {
+    Uri().withQ(1)
+    Tpl(1, 2).run()
+    Tpl("q").expand()
+    Twice(3).run()
+    Lone().run()
+    Coded("x").code()
+    Pair(2).run()
+  }
+}
+"""
+
+_GAPS_OTHER = """package other
+
+class Built { def run(): Int = 3 }
+
+object Tpl {
+  def apply(a: Int): Built = ???
+}
+
+object Pair { def apply(a: Int): Built = ??? }
+"""
+
+# No package: a name it does not import is placed by no package of its own.
+_GAPS_LOOSE = """import other.Pair
+
+final case class Loose(a: Int) { def tighten(): Int = a }
+object Loose { def apply(a: Int, b: Int): Int = a }
+
+class UseLoose {
+  def run(): Unit = {
+    Pair(1).run()
+    Loose(1).tighten()
+  }
+}
+"""
+
+
+def _gaps_root(tmp_path_factory: pytest.TempPathFactory, name: str):
+    root = tmp_path_factory.mktemp(name)
+    (root / "gaps").mkdir()
+    (root / "gaps" / "Gaps.scala").write_text(_GAPS)
+    (root / "other").mkdir()
+    (root / "other" / "Other.scala").write_text(_GAPS_OTHER)
+    (root / "Loose.scala").write_text(_GAPS_LOOSE)
+    return root
+
+
+@pytest.fixture(scope="module")
+def gap_edges(tmp_path_factory: pytest.TempPathFactory) -> list:
+    from hypergumbo_lang_mainstream.scala import analyze_scala
+
+    result = analyze_scala(_gaps_root(tmp_path_factory, "gaps"))
+    assert not result.skipped, "scala grammar unavailable -- refusing a vacuous pass"
+    return [e for e in result.edges if e.edge_type == "calls"]
+
+
+@pytest.fixture(scope="module")
+def linked_gap_edges(tmp_path_factory: pytest.TempPathFactory) -> list:
+    from _scala_linked import analyze_and_link
+
+    return [e for e in analyze_and_link(_gaps_root(tmp_path_factory, "gaps_linked")).edges
+            if e.edge_type == "calls"]
+
+
+_GAP_FILES = {"gaps/Gaps.scala": _GAPS, "Loose.scala": _GAPS_LOOSE}
+
+
+def _gap_edge(
+    edges: list, needle: str, callee: str, *, bound: bool = False, path: str = "gaps/Gaps.scala",
+):
+    """The one ``callee`` stub at ``needle`` of ``path`` (the one bound edge
+    with ``bound``): the reach assertion every test below makes before it
+    reads the edge."""
+    lines = [i for i, line in enumerate(_GAP_FILES[path].splitlines(), start=1) if needle in line]
+    assert len(lines) == 1, f"{needle!r} must occur exactly once in {path}, found {lines}"
+    hits = [e for e in edges if e.line == lines[0] and e.is_resolved == bound
+            and e.src.split(":")[1] == path
+            and e.dst.split(":")[3].rsplit(".", 1)[-1] == callee]
+    assert len(hits) == 1, f"expected one {callee} edge at {needle!r}, got {[e.dst for e in hits]}"
+    return hits[0]
+
+
+class TestCompanionApply:
+    """``Name(..)`` where a case class ``Name`` has a companion ``object Name``.
+    The run's one-per-name table holds whichever was written last, so with the
+    object below the class the call was typed by neither. The type is what the
+    companion's ``apply`` the call can be returns (by argument count), else the
+    case class its synthesised ``apply`` constructs."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Uri().withQ(1)", "withQ", "Uri"),               # companion, no apply: the case class
+        ("Tpl(1, 2).run()", "run", "gaps.Built"),         # the apply two arguments fit
+        ('Tpl("q").expand()', "expand", "Tpl"),           # no apply fits: the synthesised one
+        ("Pair(2).run()", "run", "gaps.Other"),          # this package's Pair, not other.Pair
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    def test_an_imported_companion_is_the_one_asked(self, gap_edges: list) -> None:
+        """``other.Pair``'s ``apply``, which the file imports, not ``gaps.Pair``'s:
+        both take one argument, and return different types."""
+        e = _gap_edge(gap_edges, "Pair(1).run()", "run", path="Loose.scala")
+        assert _hint(e) == "other.Built"
+
+    def test_a_name_no_package_places_asks_every_declaration(self, gap_edges: list) -> None:
+        """No package and no import says which ``Loose``: the declarations of the
+        name are asked, and no ``apply`` takes one argument."""
+        assert _hint(_gap_edge(gap_edges, "Loose(1).tighten()", "tighten", path="Loose.scala")) == "Loose"
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("Twice(3).run()", "run"),            # two applies take one argument: a tie
+        ("Lone().run()", "run"),              # an object with no class and no apply
+        ('Coded("x").code()', "code"),        # the apply that fits returns Option: not the class
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    @pytest.mark.parametrize("needle,callee,owner", [
+        ("Uri().withQ(1)", "withQ", "Uri"),
+        ("Tpl(1, 2).run()", "run", "Built"),
+        ('Tpl("q").expand()', "expand", "Tpl"),
+    ])
+    def test_the_call_binds_the_typed_member(
+        self, linked_gap_edges: list, needle: str, callee: str, owner: str,
+    ) -> None:
+        e = _gap_edge(linked_gap_edges, needle, callee, bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(f":{owner}.{callee}:method"), e.dst
