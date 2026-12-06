@@ -746,6 +746,12 @@ class Binding:
     exact: bool
 
 
+#: What a caller knows of a type NAME a parameter is written with
+#: (:func:`takes_closure`'s ``named``): ``False`` when no closure can be a
+#: value of it, ``None`` when nothing is known.
+Named = Callable[[str], Optional[bool]]
+
+
 @dataclass(frozen=True)
 class _Param:
     label: Optional[str]
@@ -754,7 +760,9 @@ class _Param:
     takes_closure: Optional[bool]
 
 
-def takes_closure(written: Optional[str], language: str = "swift") -> Optional[bool]:
+def takes_closure(
+    written: Optional[str], language: str = "swift", *, named: Optional[Named] = None,
+) -> Optional[bool]:
     """Can a parameter written ``written`` take a closure, as far as its
     spelling says? ``True`` for a function type (attributes and an optional
     mark looked through: ``@escaping (A) -> B``, ``((A) -> B)?``);
@@ -765,7 +773,12 @@ def takes_closure(written: Optional[str], language: str = "swift") -> Optional[b
     not settle -- a type parameter, a type alias, a repository type -- and
     for no type at all. An ``@autoclosure () -> R`` parameter takes an
     expression of type ``R`` (:func:`_argument_side`), so it is ``R`` that
-    is asked."""
+    is asked.
+
+    ``named``: what the caller knows of such a name (its last segment, no
+    type arguments: ``Value`` for ``Mod.Value<Int>?``), asked only for one:
+    ``False`` where the name is a class, struct or enum the run declares (a
+    closure is no value of it), ``None`` where it may be anything."""
     table = TABLES.get(language)
     text = _argument_side(written)
     if not text or table is None:
@@ -782,7 +795,9 @@ def takes_closure(written: Optional[str], language: str = "swift") -> Optional[b
     if text.startswith(("[", "(")) or "&" in text:
         return False
     head = _head(text)
-    return False if table.aliases.get(head, head) in table.builtins else None
+    if table.aliases.get(head, head) in table.builtins:
+        return False
+    return named(head.rsplit(".", 1)[-1]) if named is not None else None
 
 
 def _trailing_of(arguments: Sequence[Mapping[str, Any]]) -> Optional[int]:
@@ -810,6 +825,7 @@ def bindings(
     *,
     trailing: Optional[int] = UNSTATED,
     language: str = "swift",
+    named: Optional[Named] = None,
 ) -> Optional[list[Binding]]:
     """Every way the arguments bind the parameters by Swift's rule, or
     ``None`` when the candidate does not record its labels and parameters
@@ -826,7 +842,9 @@ def bindings(
     cannot is passed over when it has a default and fails the binding when
     it does not; one whose spelling does not say is either taken or, when it
     has a default, passed over (both bindings are returned). Parameters left
-    after the last argument must have defaults or be variadic.
+    after the last argument must have defaults or be variadic. A closure in
+    parentheses binds by its label as any argument does, and not to a
+    parameter that cannot take a closure.
 
     ``trailing``: the index of the unlabelled trailing closure, ``None`` for
     a call that writes none, :data:`UNSTATED` when the caller does not know:
@@ -836,7 +854,8 @@ def bindings(
     the two readings: a candidate either binds is kept. It is a reading of
     what the contract states, not of what was written: a contract key saying
     which closure is trailing would make it one reading. A labelled closure
-    (``} b: { }``) binds by its label either way.
+    (``} b: { }``) binds by its label either way. ``named``: what the
+    caller knows of a type name (:func:`takes_closure`).
     """
     if not isinstance(labels, list) or not isinstance(parameters, list) or len(labels) != len(
         parameters,
@@ -848,7 +867,8 @@ def bindings(
             return None
         params.append(_Param(
             label, bool(entry.get("default")) or bool(entry.get("variadic")),
-            bool(entry.get("variadic")), takes_closure(entry.get("type"), language),
+            bool(entry.get("variadic")),
+            takes_closure(entry.get("type"), language, named=named),
         ))
     found: list[Binding] = []
     if trailing == UNSTATED:
@@ -873,6 +893,7 @@ def _bound(
             return
         label = arguments[at].get("label")
         closure = at == trailing
+        lambda_ = arguments[at].get("shape") == LAMBDA_SHAPE
         if absorbing and label is None and not closure:
             step(at + 1, next_param, True, exact, (*taken, next_param))
             return
@@ -885,8 +906,8 @@ def _bound(
                 if not take and not passable:
                     return
             else:
-                take = p.label == label
-                passable = p.skippable and not take
+                passable = p.skippable and p.label != label
+                take = p.label == label and not (lambda_ and p.takes_closure is False)
                 if not take and not passable:
                     return
             if take:
@@ -906,13 +927,16 @@ def binds(
     *,
     trailing: Optional[int] = UNSTATED,
     language: str = "swift",
+    named: Optional[Named] = None,
 ) -> Optional[bool]:
     """How the arguments bind a candidate (:func:`bindings`): ``True`` when
     some binding is exact, ``False`` when every one leaves a parameter to its
     default or a variadic one empty, ``None`` when none binds. A candidate
     whose labels and parameters are not recorded one to one is read as
     declaring no parameter."""
-    found = bindings(arguments, labels, parameters, trailing=trailing, language=language)
+    found = bindings(
+        arguments, labels, parameters, trailing=trailing, language=language, named=named,
+    )
     if found is None:
         found = bindings(arguments, [], [], trailing=trailing, language=language) or []
     if not found:

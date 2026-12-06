@@ -21,9 +21,10 @@ Now:
 * a construction -- ``T(...)``, ``T.init(...)``, ``self.init(...)``,
   ``Self.init(...)``, ``super.init(...)`` -- lands on the ``init`` whose labels
   admit the call, an exact binding before one that needs defaults (Swift's
-  own ranking). Several that admit is an ambiguous record
-  (``resolution_quality="ambiguous"``, confidence scaled); none that admits
-  (a memberwise, inherited or library initialiser) keeps the old landing.
+  own ranking). A closure is no value of a type the run declares as a class,
+  struct or enum. Several that admit, or none (a memberwise, inherited or
+  library initialiser), keeps the old landing: the type for ``T(...)``, a
+  reported call for ``T.init(...)``; no init is picked by position.
 """
 from __future__ import annotations
 
@@ -305,9 +306,10 @@ func use() {
         assert _at(calls, 10) == [(10, "use", "V.init", 2)]
         assert _at(calls, 11) == [(11, "use", "W.init", 6)]
 
-    def test_an_ambiguous_explicit_init_call_says_so(self, tmp_path: Path) -> None:
+    def test_an_explicit_init_call_left_with_several_is_reported(self, tmp_path: Path) -> None:
         # ``T.init(1)`` names the init outright; two admit an unlabelled
-        # argument, so the first by position is chosen and marked ambiguous.
+        # argument and nothing says which: the call is reported, as one no
+        # init admits is, and no init is picked by position (ADR-0064).
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 struct T {
     init(_ a: Int) {}
@@ -318,10 +320,8 @@ func use() {
 }
 """})
         hits = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
-        assert [(by_id[e.dst].name, by_id[e.dst].span.start_line) for e in hits] == [
-            ("T.init", 2),
-        ]
-        assert hits[0].meta["resolution_quality"] == "ambiguous"
+        assert [e.dst for e in hits] == ["swift:external:0-0:init:unresolved"]
+        assert "resolution_quality" not in hits[0].meta
 
     def test_a_trailing_closure_never_binds_an_opaque_or_existential_parameter(
         self, tmp_path: Path,
@@ -348,7 +348,10 @@ func use() {
         ]
         assert "resolution_quality" not in hits[0].meta
 
-    def test_several_that_admit_is_ambiguous(self, tmp_path: Path) -> None:
+    def test_several_that_admit_leave_the_construction_on_the_type(self, tmp_path: Path) -> None:
+        # Two inits admit ``T(1)`` and nothing says which runs: the
+        # construction lands on the type, as one no init admits does, and no
+        # init is picked by position (ADR-0064 rulings 3, 4).
         result, by_id = _analyze(tmp_path, {"A.swift": """\
 struct T {
     init(_ a: Int) {}
@@ -364,14 +367,79 @@ func use() {
             e.line: e for e in result.edges
             if e.edge_type == "calls" and e.line in (7, 8)
         }
-        amb = edges[7]
-        assert by_id[amb.dst].name == "T.init"
-        assert by_id[amb.dst].span.start_line == 2   # the first by position
-        assert amb.meta["resolution_quality"] == "ambiguous"
+        left = edges[7]
+        assert (by_id[left.dst].name, by_id[left.dst].kind) == ("T", "struct")
+        assert "resolution_quality" not in left.meta
         sure = edges[8]
         assert by_id[sure.dst].span.start_line == 4
         assert "resolution_quality" not in sure.meta
-        assert amb.confidence < sure.confidence
+
+    def test_a_closure_is_no_value_of_a_declared_type(self, tmp_path: Path) -> None:
+        # ``Foo { Value() }``: ``Value`` is a struct this run declares, which
+        # a closure is not; only the function-typed init takes it, trailing
+        # or in parentheses.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct Value {}
+struct Foo {
+    init(_ v: Value) {}
+    init(_ build: () -> Value) {}
+}
+func use() {
+    _ = Foo { Value() }
+    _ = Foo({ Value() })
+    _ = Foo(Value())
+}
+"""})
+        calls = _calls(result, by_id)
+        assert [c for c in _at(calls, 7) if c[2] == "Foo.init"] == [(7, "use", "Foo.init", 4)]
+        assert [c for c in _at(calls, 8) if c[2] == "Foo.init"] == [(8, "use", "Foo.init", 4)]
+        # Control: a value in parentheses may be either: left on the type.
+        assert [c[2] for c in _at(calls, 9) if c[2] != "Value"] == ["Foo"]
+
+    def test_a_name_the_run_does_not_declare_as_a_value_type_may_take_a_closure(
+        self, tmp_path: Path,
+    ) -> None:
+        # A generic parameter (the type's, the init's), a protocol, a
+        # typealias (declared in ANOTHER file, and naming a function type,
+        # though a struct nested elsewhere shares its name) and a type the
+        # run does not declare may each be a closure's type: the closure
+        # binds either init, and the construction stays on the type.
+        result, by_id = _analyze(tmp_path, {
+            "B.swift": "typealias Alias = () -> Int\n",
+            "C.swift": "enum Nested {\n    struct Alias {}\n}\n",
+            "A.swift": """\
+protocol P {}
+struct G<Value> {
+    init(_ v: Value) {}
+    init(_ build: () -> Int) {}
+}
+struct H {
+    init<V>(_ v: V) {}
+    init(_ build: () -> Int) {}
+}
+struct K {
+    init(_ v: P) {}
+    init(_ build: () -> Int) {}
+}
+struct L {
+    init(_ v: Alias) {}
+    init(_ build: () -> Int) {}
+}
+struct M {
+    init(_ v: Library) {}
+    init(_ build: () -> Int) {}
+}
+func use() {
+    _ = G { 1 }
+    _ = H { 1 }
+    _ = K { 1 }
+    _ = L { 1 }
+    _ = M { 1 }
+}
+"""})
+        calls = _calls(result, by_id)
+        for line, owner in ((23, "G"), (24, "H"), (25, "K"), (26, "L"), (27, "M")):
+            assert [c[2] for c in _at(calls, line)] == [owner], (line, calls)
 
     def test_a_construction_in_another_file_is_reported_with_its_count(
         self, tmp_path: Path,

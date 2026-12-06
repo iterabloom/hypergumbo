@@ -169,11 +169,13 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      before a defaulted one; an init in the body of another same-named type
      is not a candidate, one in an extension is when the extension's module
      can see the type (``_swift_extension_reaches``). A delegating
-     ``self.init`` never runs its own init. Several in the deciding tier is
-     core ``overload_arity.choose_overload``'s ambiguous record
-     (``resolution_quality="ambiguous"``, confidence 1/sqrt(N)). None -- a
-     memberwise, inherited or library init, which has no symbol -- lands on
-     the type for ``T(...)``, and is reported for ``.init``. A type the run
+     ``self.init`` never runs its own init. A closure binds no parameter
+     whose type the run declares as a class, struct or enum
+     (``_swift_closure_named``; a generic parameter, a typealias, a protocol
+     or a type the run does not declare may take one). Several left in the
+     deciding tier, or none -- a memberwise, inherited or library init,
+     which has no symbol -- lands on the type for ``T(...)``, and is reported
+     for ``.init``: no init is picked by position (ADR-0064 rulings 3, 4). A type the run
      does not declare (an extension of ``OperationQueue``) takes only an
      exact binding among its extensions' inits, since its own are unseen.
    - The type a construction names is found by Swift's lexical scoping
@@ -260,7 +262,7 @@ from hypergumbo_core.analyze.base import (
     file_type_names,
     resolving_type_names,
 )
-from hypergumbo_core.argument_fit import AUTOCLOSURE, binds
+from hypergumbo_core.argument_fit import AUTOCLOSURE, Named, binds
 from hypergumbo_core.arguments import LAMBDA, argument_entry
 from hypergumbo_core.overload_arity import (
     OverloadChoice, choose_overload, parameter_entry, scoped_table_stable_id,
@@ -1423,7 +1425,8 @@ def _swift_type_parameter_names(
     cur: "tree_sitter.Node | None" = node
     while cur is not None:
         if cur.type in (
-            "function_declaration", "class_declaration", "protocol_declaration",
+            "function_declaration", "init_declaration", "class_declaration",
+            "protocol_declaration",
         ):
             params = find_child_by_type(cur, "type_parameters")
             for tp in (params.children if params is not None else []):
@@ -1896,6 +1899,7 @@ def _swift_closure_arity(closure: "tree_sitter.Node") -> Optional[int]:
 
 def _swift_init_binding(
     init: Symbol, arguments: tuple[list[dict[str, Any]], Optional[int]],
+    named: Optional[Named] = None,
 ) -> Optional[bool]:
     """How a call passing ``arguments`` (:func:`_swift_call_arguments`: the
     entries and the trailing closure's index) binds to the initialiser
@@ -1918,12 +1922,47 @@ def _swift_init_binding(
     calls ``self.init()``, which the compiler binds to Foundation's ``init()``
     rather than to itself -- as does ``HTTPHeaders()`` beside the variadic
     ``init(dictionaryLiteral:)``.
+
+    ``named``: what the run knows of a parameter's type name
+    (:func:`_swift_closure_named`), so that a closure does not bind a
+    parameter of a struct the run declares.
     """
     meta = init.meta or {}
     entries, trailing = arguments
     return binds(
         entries, meta.get("arg_labels", []), meta.get("parameters", []), trailing=trailing,
+        named=named,
     )
+
+
+#: The kinds of a Swift type no closure is a value of (an ``actor`` is
+#: emitted as a ``class``); a ``protocol`` is not one of them: what conforms
+#: to it is not read here.
+_SWIFT_VALUE_TYPE_KINDS: frozenset[str] = frozenset({"class", "struct", "enum"})
+
+
+def _swift_closure_named(
+    generic: "frozenset[str] | set[str]",
+    typealiases: "frozenset[str] | set[str]",
+    type_decls: dict[str, list[Symbol]],
+) -> Named:
+    """What the run knows of a type NAME an init's parameter is written
+    with (``argument_fit.takes_closure``'s ``named``): ``False`` -- no
+    closure is a value of it -- when every type the run declares under that
+    name is a class, struct or enum; ``None`` (not known) for a generic
+    parameter in scope (``generic``), a name the run declares a typealias of
+    anywhere (``typealiases``: it may name a function type, in this file or
+    another), a protocol, and a type the run does not declare."""
+
+    def named(name: str) -> Optional[bool]:
+        if name in generic or name in typealiases:
+            return None
+        decls = type_decls.get(name)
+        if decls and all(d.kind in _SWIFT_VALUE_TYPE_KINDS for d in decls):
+            return False
+        return None
+
+    return named
 
 
 def _no_module(path: str) -> str:
@@ -3708,6 +3747,8 @@ def _extract_edges_from_file(
     local_types: "set[str] | frozenset[str] | None" = None,
     module_of: "Callable[[str], str] | None" = None,
     file_imports: "dict[str, set[str]] | None" = None,
+    type_parameters: "dict[str, frozenset[str]] | None" = None,
+    typealiases: "set[str] | frozenset[str] | None" = None,
 ) -> list[Edge]:
     """Extract call and import edges from a file.
 
@@ -3730,7 +3771,11 @@ def _extract_edges_from_file(
     its path (:class:`_SwiftModules`; ``""`` for every file when not given),
     and ``file_imports`` the modules each file imports: an ``init`` declared
     in an extension is a candidate for a type of its own module or of a module
-    its file imports (:func:`_swift_extension_reaches`).
+    its file imports (:func:`_swift_extension_reaches`). ``type_parameters``:
+    the generic parameter names in scope at each init and type of the run,
+    by symbol id, and ``typealiases`` every typealias name the run declares:
+    what an init's parameter type may be, for a closure argument
+    (:func:`_swift_closure_named`).
     """
     # Every declaration of this file, by position (INV-midag): ``local_symbols``
     # keeps ONE symbol per qualified name, and overloads share one.
@@ -3751,6 +3796,10 @@ def _extract_edges_from_file(
         module_of = _no_module
     if file_imports is None:
         file_imports = {}
+    if type_parameters is None:
+        type_parameters = {}
+    if typealiases is None:
+        typealiases = frozenset()
     _caller_path = str(file_path)
     edges: list[Edge] = []
     file_id = make_file_id("swift", str(file_path))
@@ -4010,12 +4059,14 @@ def _extract_edges_from_file(
         # * A delegating ``self.init`` never runs the init it is in.
         # * An exact binding outranks one that needs defaults, as in Swift
         #   (``_swift_init_binding``).
-        # Several in the deciding tier is core's ambiguous record
-        # (``choose_overload``: the first by position, confidence 1/sqrt(N));
-        # none -- a memberwise, inherited or library init, which has no
-        # symbol -- is ``None`` and the caller falls back to its default
-        # landing (the type, or an unresolved edge).
+        # * A closure binds no parameter of a class, struct or enum the run
+        #   declares (``_swift_closure_named``).
+        # Several in the deciding tier, or none -- a memberwise, inherited or
+        # library init, which has no symbol -- is ``None``, and the caller
+        # falls back to its default landing (the type, or a reported call):
+        # no init is picked by position (ADR-0064 rulings 3, 4).
         args = _swift_call_arguments(call, source)
+        built_generic = type_parameters.get(built.id, frozenset()) if built else frozenset()
         exact: list[Symbol] = []
         loose: list[Symbol] = []
         for init in initializers.get(owner.rsplit(".", 1)[-1], ()):
@@ -4029,14 +4080,16 @@ def _extract_edges_from_file(
                 module_of, file_imports,
             ):
                 continue
-            binding = _swift_init_binding(init, args)
+            binding = _swift_init_binding(init, args, _swift_closure_named(
+                type_parameters.get(init.id, frozenset()) | built_generic,
+                typealiases, type_decls,
+            ))
             if binding is not None:
                 (exact if binding else loose).append(init)
         if built is None:
             loose = []
-        if not exact and not loose:
-            return None
-        return choose_overload([exact, loose], None)
+        choice = choose_overload([exact, loose], None)
+        return None if choice.ambiguous or choice.symbol is None else choice
 
     def _undeclared(owner: str) -> bool:
         # A type the run declares no symbol for: a library's.
@@ -4095,22 +4148,11 @@ def _extract_edges_from_file(
             return (None, None) if final_miss else (spelled, built)
         return None, None
 
-    def _constructed(
-        callee: Symbol, call: "tree_sitter.Node",
-    ) -> tuple[Symbol, float | None, bool]:
+    def _constructed(callee: Symbol, call: "tree_sitter.Node") -> Symbol:
         # WI-sogof: a bare call whose position gives a TYPE is a construction;
-        # land it on the init that runs, else keep the type. Returns the
-        # callee, the edge's ADR-0039 ``resolution_score`` (an ambiguous
-        # choice's 1/sqrt(N); ``None`` = the pathway base) and whether the
-        # init choice was ambiguous. The caller builds the meta dict itself,
-        # with literal keys, so the meta-key gate can enumerate them (a dict
-        # returned through a tuple is opaque to it).
+        # land it on the init that runs, else keep the type.
         choice = _choose_init(_swift_type_chain(callee, module_of), call, callee)
-        if choice is None or choice.symbol is None:
-            return callee, None, False
-        if not choice.ambiguous:
-            return choice.symbol, None, False
-        return choice.symbol, choice.confidence, True
+        return choice.symbol if choice is not None and choice.symbol is not None else callee
 
     # WI-kipof: this file's nominal types by name, then by the node that
     # HOLDS each declaration (a block, a type body, the file), and each type's
@@ -4348,21 +4390,15 @@ def _extract_edges_from_file(
                             ),
                         ) if _owner and (_built is not None or _undeclared(_owner)) else None
                     if _init_choice is not None and _init_choice.symbol is not None:
-                        _init_meta: dict[str, str] = {"call_construct": "function"}
-                        _init_score: float | None = None
-                        if _init_choice.ambiguous:
-                            _init_meta["resolution_quality"] = "ambiguous"
-                            _init_score = _init_choice.confidence
                         edges.append(Edge.create(
                             src=current_function.id,
                             dst=_init_choice.symbol.id,
                             edge_type="calls",
                             line=_line,
                             evidence_type="ast_call",
-                            resolution_score=_init_score,
                             origin=PASS_ID,
                             origin_run_id=run_id,
-                            meta=_init_meta,
+                            meta={"call_construct": "function"},
                             resolved_by=_init_by,
                         ))
                         resolved = True
@@ -4487,20 +4523,16 @@ def _extract_edges_from_file(
                     if not resolved:
                         _lexical = _lexical_type(callee_name, node)
                         if _lexical is not None:
-                            callee, _score, _ambiguous = _constructed(_lexical, node)
-                            _meta: dict[str, str] = {"call_construct": "function"}
-                            if _ambiguous:
-                                _meta["resolution_quality"] = "ambiguous"
+                            callee = _constructed(_lexical, node)
                             edges.append(Edge.create(
                                 src=current_function.id,
                                 dst=callee.id,
                                 edge_type="calls",
                                 line=_line,
                                 evidence_type="ast_call",
-                                resolution_score=_score,
                                 origin=PASS_ID,
                                 origin_run_id=run_id,
-                                meta=_meta,
+                                meta={"call_construct": "function"},
                                 resolved_by=resolved_by.LEXICAL_SCOPE,
                             ))
                             resolved = True
@@ -5234,6 +5266,12 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         #: closure or accessor), which no name lookup outside that body may
         #: answer with. Filled in Pass 1, where the declaration nodes are.
         self._local_types: set[str] = set()
+        #: The generic parameter names in scope at each init and type of the
+        #: run, by symbol id, and every typealias name the run declares:
+        #: whether a closure can be a value of an init parameter's type
+        #: (``_swift_closure_named``). Filled in Pass 1, where the nodes are.
+        self._type_parameters: dict[str, frozenset[str]] = {}
+        self._typealiases: set[str] = set()
         #: ADR-0064: the module of every file (``_SwiftModules``, set by
         #: :meth:`analyze` for its tree), each file's import table, and the
         #: modules each file imports (read in Pass 1, for an ``init`` declared
@@ -5275,12 +5313,20 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         }
         for sym in analysis.symbols:
             node = analysis.node_for_symbol.get(sym.id)
-            if (
-                sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS
-                and node is not None
-                and _swift_is_local_declaration(node)
-            ):
+            if node is None:
+                continue
+            if sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS and _swift_is_local_declaration(node):
                 self._local_types.add(sym.id)
+            if sym.kind == "constructor" or sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS:
+                generic = _swift_type_parameter_names(node, source)
+                if generic:
+                    self._type_parameters[sym.id] = frozenset(generic)
+        if b"typealias" in source:
+            for node in iter_tree(tree.root_node):
+                if node.type == "typealias_declaration":
+                    name = node.child_by_field_name("name")
+                    if name is not None:
+                        self._typealiases.add(_swift_name(name, source))
         return analysis
 
     def register_symbol(
@@ -5325,6 +5371,8 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             initializers=self._initializers,
             type_decls=self._type_decls,
             local_types=self._local_types,
+            type_parameters=self._type_parameters,
+            typealiases=self._typealiases,
         )
 
     def extract_usage_contexts_from_file(
@@ -5353,6 +5401,8 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         self._initializers = {}
         self._type_decls = {}
         self._local_types = set()
+        self._type_parameters = {}
+        self._typealiases = set()
         return symbols, edges, usage_contexts
 
 
