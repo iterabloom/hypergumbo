@@ -106,13 +106,22 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
 
 ``covered <base>..<branch> <new-dir>``
     Walks the range oldest first. A commit that changes a non-test file under
-    ``packages/*/src`` is measured when ``MEASURED.tsv`` holds clean rows at
-    that commit for every tree of the trees file, made with the same trees
-    file (sha256), so a row for a shorter list does not count. Prints the
-    ``git cherry-pick`` of the measured prefix (commits that change no such
-    file ride along) and names the first unmeasured commit and every one
-    after it. The safe path is the printed command; taking an unmeasured
-    commit means typing its sha. Exit 0 when the whole range is covered.
+    ``packages/*/src`` is measured when ``MEASURED.tsv`` holds, for every tree
+    of the trees file, a row that compares THAT commit with THE RANGE'S BASE:
+    clean, made with the same trees file (sha256), so a row for a shorter list
+    does not count, its ``base_commit`` the resolved left end of the range and
+    its ``commit`` the commit. A ``self`` row (one commit against itself, the
+    noise floor) never counts. Rows carry the base arm's analyzer identity and
+    the tree's commit beside them. Prints the ``git cherry-pick`` of the
+    measured prefix (commits that change no such file ride along) and names
+    the first unmeasured commit and every one after it. The safe path is the
+    printed command; taking an unmeasured commit means typing its sha. Exit 0
+    when the whole range is covered. Refused (exit 2): a ``...`` range, a
+    range whose left end is not an ancestor of its right end (reversed or
+    diverged), an empty range, and a range holding a merge commit (named; the
+    method integrates linear worker branches by cherry-pick, and a merge
+    neither cherry-picks without ``-m`` nor shows its own change to
+    ``diff-tree``).
 
 No plotting, no configuration file, standard library only.
 """
@@ -149,7 +158,8 @@ CALL_LINES_CAP = 50
 _KB_PER_GB = 1024 * 1024
 
 COLUMNS: tuple[str, ...] = (
-    "commit", "state", "analyzer_identity", "trees_sha256", "base_commit", "tree", "language",
+    "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
+    "base_analyzer_identity", "tree_commit", "tree", "language",
     "before", "after", "gained", "lost", "repointed", "repointed_retyped", "retyped",
     "pairs_before", "pairs_after",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
@@ -793,8 +803,9 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
             if language and name in listed and listed[name][0] != language:
                 continue
             out.append({"tree": name, "language": lang, "path": listed.get(name, (None, None))[1],
-                        "commit": "-", "base_commit": "-", "state": "legacy",
-                        "analyzer_identity": "-", "trees_sha256": "-"})
+                        "commit": "-", "base_commit": "-", "state": "legacy", "comparison": "-",
+                        "analyzer_identity": "-", "base_analyzer_identity": "-",
+                        "tree_commit": "-", "trees_sha256": "-"})
         return out
     bm, nm = load_manifest(base_dir), load_manifest(new_dir)
     for key in ("flags", "backend"):
@@ -812,7 +823,12 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
         out.append({"tree": tree, "language": n["language"], "path": n["path"],
                     "commit": n["commit"], "base_commit": b["commit"],
                     "state": "dirty" if (b["dirty"] or n["dirty"]) else "clean",
-                    "analyzer_identity": n["analyzer_identity"], "trees_sha256": n["trees_sha256"]})
+                    # two surveys of one commit (or an arm against itself): the
+                    # noise floor, legal to compare, never a measurement
+                    "comparison": "self" if b["commit"] == n["commit"] else "pair",
+                    "analyzer_identity": n["analyzer_identity"],
+                    "base_analyzer_identity": b["analyzer_identity"],
+                    "tree_commit": n["tree_commit"], "trees_sha256": n["trees_sha256"]})
     for tree in sorted(set(nm["trees"]) ^ set(bm["trees"])):
         print(f"{tree}: in one arm only; not compared")
     return out
@@ -829,8 +845,9 @@ def _within_kept_pairs(d: TreeDiff) -> dict[str, int]:
 
 
 def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
-    row: dict[str, Any] = {k: t[k] for k in ("commit", "state", "analyzer_identity", "trees_sha256",
-                                              "base_commit", "tree", "language")}
+    row: dict[str, Any] = {k: t[k] for k in (
+        "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
+        "base_analyzer_identity", "tree_commit", "tree", "language")}
     row.update({"before": d.before, "after": d.after, "gained": len(d.gained), "lost": len(d.lost),
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "retyped": len(d.retyped),
@@ -1036,35 +1053,57 @@ def read_rows(path: Path) -> list[dict[str, str]]:
     return [dict(zip(head, line.split("\t"), strict=False)) for line in lines[1:] if line]
 
 
+def _resolve(repo: Path, rev: str) -> str:
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+
+
 def run_covered(span: str, new_dir: Path, trees_file: Optional[Path] = None,
                 repo: Optional[Path] = None) -> int:
     repo = repo or Path.cwd()
-    if ".." not in span:
-        raise Refusal(f"{span!r}: expected <base>..<branch>")
+    if "..." in span or span.count("..") != 1:
+        raise Refusal(f"{span!r}: expected <base>..<branch> (two dots; a ... range is refused)")
+    left, right = span.split("..")
+    base, tip = _resolve(repo, left or "HEAD"), _resolve(repo, right or "HEAD")
+    proc = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, tip],  # noqa: S603, S607
+                          capture_output=True)
+    if proc.returncode != 0:
+        raise Refusal(f"{span!r}: {left} is not an ancestor of {right} (a reversed or diverged range)")
+    commits = _git(repo, "rev-list", "--reverse", f"{base}..{tip}").split()
+    if not commits:
+        raise Refusal(f"{span!r}: the range holds no commit")
+    merges = _git(repo, "rev-list", "--merges", f"{base}..{tip}").split()
+    if merges:
+        raise Refusal("the range holds merge commits (the method integrates linear worker "
+                      "branches by cherry-pick):\n  " + "\n  ".join(_subject(repo, m) for m in merges))
     if trees_file is None:
         manifest = load_manifest(new_dir)
         trees_file = Path(manifest["trees_file"])
     sha = sha256_file(trees_file)
     trees = {t for t, _, _ in read_trees(trees_file)}
+    # A row counts for commit X only when it compares X with the range's own
+    # base: clean, made with this trees file, base arm at <base>, not a
+    # comparison of one commit with itself.
     measured: dict[str, set[str]] = defaultdict(set)
     for row in read_rows(new_dir / MEASURED):
-        if row.get("state") == "clean" and row.get("trees_sha256") == sha:
+        if (row.get("state") == "clean" and row.get("trees_sha256") == sha
+                and row.get("base_commit") == base and row.get("comparison") == "pair"
+                and row.get("commit") != base):
             measured[row["commit"]].add(row["tree"])
-    commits = _git(repo, "rev-list", "--reverse", span).split()
     prefix: list[str] = []
     for i, commit in enumerate(commits):
         files = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).split("\n")
         if any(is_measured_source(f) for f in files) and not trees <= measured.get(commit, set()):
             missing = sorted(trees - measured.get(commit, set()))
-            print(f"measured prefix: {len(prefix)} of {len(commits)} commits")
+            print(f"measured prefix: {len(prefix)} of {len(commits)} commits (against {base[:12]})")
             print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
-            print(f"first unmeasured: {_subject(repo, commit)}  (no clean row for: {', '.join(missing)})")
+            print(f"first unmeasured: {_subject(repo, commit)}  (no clean row against the base "
+                  f"for: {', '.join(missing)})")
             for later in commits[i + 1:]:
                 print(f"  not covered after it: {_subject(repo, later)}")
             return 1
         prefix.append(commit)
-    print(f"covered: all {len(commits)} commits of {span}")
-    print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
+    print(f"covered: all {len(commits)} commits of {span}, each against {base[:12]}")
+    print("git cherry-pick " + " ".join(prefix))
     return 0
 
 

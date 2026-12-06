@@ -64,9 +64,11 @@ def test_a_real_survey_of_a_small_tree(tmp_path: Path, capsys: pytest.CaptureFix
     assert entry["commit"] == ma._git(REPO_ROOT, "rev-parse", "HEAD")
     data = json.loads(gzip.decompress((arm / "proj.json.gz").read_bytes()))
     assert {n["path"] for n in data["nodes"] if n.get("kind") == "function"} >= {"app/util.py"}
-    # the map is one compare reads: the arm against itself, with resolved calls in it
+    # the map is one compare reads: the arm against itself, with resolved calls in it; a
+    # comparison of one commit with itself is marked and never counts in `covered`
     assert ma.run_compare(arm, arm) == 0
     (row,) = ma.read_rows(arm / ma.MEASURED)
+    assert row["comparison"] == "self"
     assert int(row["calls_before"]) >= 2  # helper -> twice, open -> size at least
     assert (row["gained"], row["lost"], row["repointed"], row["retyped"]) == ("0", "0", "0", "0")
     assert "proj" in capsys.readouterr().out
