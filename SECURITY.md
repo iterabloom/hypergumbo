@@ -259,8 +259,10 @@ inside it, and run with that PATH:
     packages, with pip's upgrade check turned off so it makes no
     network request. Enabled by --backend scip-python, by
     HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the
-    user's config.toml or the analysed repository's own
-    .hypergumbo.toml, so a repository can turn it on for itself.
+    user's config.toml. The analysed repository's own
+    .hypergumbo.toml may not carry that key (the run refuses the
+    file), because pip and python run in the project directory,
+    where a version manager's shim lets the project pick them.
   - scip-typescript index. Static inference by the TypeScript
     compiler; runs none of the project's code and launches no
     program. Its --yarn-workspaces (and --yarn-berry-workspaces)
@@ -364,7 +366,7 @@ Each statement below was checked against the code on 2026-11-06.
 
 ### Commands that download, compile or run other programs
 
-None of these run unless you invoke them, with one exception: the analysed repository itself can switch on the scip-python backend (last row).
+None of these run unless you invoke them. The analysed repository cannot switch on any of them.
 
 | Command | What it does |
 |---|---|
@@ -374,7 +376,7 @@ None of these run unless you invoke them, with one exception: the analysed repos
 | `build-grammars` | Compiles three tree-sitter grammars (Lean, Wolfram, Circom) with your compiler, from C source that ships inside `hypergumbo-core`, through `pip install`, which can download build tools from PyPI. |
 | `add-extras` | Runs all four of the above; the rust-analyzer step runs only when the `hypergumbo[rust-analyzer]` extra is installed. Skip any of them with `--skip`. |
 | `--backend rust-analyzer` | Runs `rust-analyzer scip`, which **executes the analysed repository's `build.rs` and proc macros as you**. It is off unless you pass the flag, set `HYPERGUMBO_RUST_ANALYZER=1`, or record a per-repository grant with `hypergumbo trust-backend rust_analyzer`. No config file can switch it on, including one inside the analysed repository ([ADR-0045](docs/adr/0045-user-config-and-backend-trust.md)). Do not use it on code you don't trust. Do not export the variable from your shell profile, because that turns it on for every Rust repository. |
-| `--backend scip-python` | Runs `scip-python index`, a static analyser that does not execute the project. Besides the flag, `HYPERGUMBO_SCIP_PYTHON`, your `config.toml`, **or the analysed repository's own `.hypergumbo.toml`** can switch it on, provided the `hypergumbo[scip-python]` extra and the `scip-python` npm tool are installed. |
+| `--backend scip-python` | Runs `scip-python index`, a static analyser that does not execute the project. Besides the flag, `HYPERGUMBO_SCIP_PYTHON` or your `config.toml` can switch it on, provided the `hypergumbo[scip-python]` extra and the `scip-python` npm tool are installed. It starts `pip` and `python` with the repository as their working directory, so a version manager's shim (asdf, mise and the like) picks them from the repository's own version file: turn it on only for repositories you trust that far. The analysed repository's own `.hypergumbo.toml` may not carry the key: hypergumbo refuses that file and exits 2, naming the key and the file. |
 
 ### The tracker (`htrac`) is a separate package
 
@@ -399,13 +401,13 @@ The allowlist currently records one open finding:
 ### Analysing a repository you don't trust
 
 - Unless you turn on the rust-analyzer backend, hypergumbo parses the repository's code and never runs it.
-- Catalogue data inside the repository (the catalogue keys in `.hypergumbo.toml` and the files in `.hypergumbo/<family>.d/`) is ignored until you opt in with `--in-repo-catalogues` or `hypergumbo trust-catalogues` ([ADR-0061](docs/adr/0061-catalogue-tiers-for-every-family.md)). Its preferences do load by default, and that is how it can switch on scip-python.
+- Catalogue data inside the repository (the catalogue keys in `.hypergumbo.toml` and the files in `.hypergumbo/<family>.d/`) is ignored until you opt in with `--in-repo-catalogues` or `hypergumbo trust-catalogues` ([ADR-0061](docs/adr/0061-catalogue-tiers-for-every-family.md)). Its preferences do load by default. They cannot switch on scip-python: a `.hypergumbo.toml` that names `scip_python` under `[backends]` is refused, and the run exits 2. It can switch scip-typescript on or off, which starts nothing in the repository.
 - Its `test_input_dirs` key also loads by default: the directories it lists are classified as test code, so a taint flow from them is left out of a `verify-claims` verdict (counted as `declared_test_input_sourced`; `--include-non-production-sources` counts it again). The run names the declaration on stderr, in the sketch's Overview and in `supply_chain_summary.declared_test_inputs`.
 - It cannot turn on the rust-analyzer backend, and it cannot make hypergumbo write into it.
 - If gitleaks is installed, it runs in an empty directory of its own, so the repository's `.gitleaks.toml` and `.gitleaksignore` cannot hide secret-scan findings. Your own `GITLEAKS_CONFIG` still applies. gitleaks is handed the sketch's text, which quotes your source; hypergumbo runs `~/.local/bin/gitleaks` if present, otherwise the first `gitleaks` on your `PATH` outside the repository, and `install-gitleaks` puts 8.30.0 there only after checking the archive's SHA-256 against the one gitleaks published. A gitleaks installed any other way is not checked.
 - The repository's own `.git` cannot make git start a program. Every git command hypergumbo runs on it is given `-c` options that turn off `core.fsmonitor`, hooks, the pager, credential helpers and signature checks, and `log` and `show` get `--no-ext-diff --no-textconv`. Every transport is refused, so a partial clone cannot fetch, and `git status`, whose clean filter the repository picks through `.gitattributes`, is never run. The `GIT_*` variables that point git at another repository or name a program are not passed on. git is found on the `PATH` entries that are absolute and outside the repository.
 - The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from the filesystem root, so a `rust-toolchain.toml` or `.tool-versions` in the repository, or one another user left in the system temp directory, is not read by the rustup proxy or a version manager's shim. The cost: from there rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
-- Not closed by the above: an absolute `PATH` entry is "inside the repository" when it is inside the directory you name: analysing `repo/src` leaves an entry at `repo/bin` outside. (`install-* --check` and `add-extras` name no repository.) When a backend is on, its index run finds its program the same way, refuses one that resolves inside the repository, and hands the program a `PATH` without those entries. What the program does once started is the backend's: rust-analyzer and scip-java run the repository's build (that is what the grant grants), and scip-python, which the repository's `.hypergumbo.toml` can turn on, changes into the repository and starts `pip` and `python`, which a version manager's shim (asdf, mise and the like) picks from the repository's own version file.
+- Not closed by the above: an absolute `PATH` entry is "inside the repository" when it is inside the directory you name: analysing `repo/src` leaves an entry at `repo/bin` outside. (`install-* --check` and `add-extras` name no repository.) When a backend is on, its index run finds its program the same way, refuses one that resolves inside the repository, and hands the program a `PATH` without those entries. What the program does once started is the backend's: rust-analyzer and scip-java run the repository's build (that is what the grant grants), and scip-python, which only you can turn on, changes into the repository and starts `pip` and `python`, which a version manager's shim (asdf, mise and the like) picks from the repository's own version file.
 - It does control everything the parsers read. hypergumbo has no sandbox of its own, so a file crafted to exploit a parser bug would run with your permissions.
 
 ### Text the sketch quotes from the repository

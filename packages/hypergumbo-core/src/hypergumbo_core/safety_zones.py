@@ -1055,12 +1055,14 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
 def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``scip-python index`` over the analysed repository.
 
-    SAFETY ZONE: ``analyser_backend``. Reached only when the scip-python backend
-    is enabled -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``, or
-    ``[backends] scip_python`` in the user's config.toml OR the analysed repo's
-    own ``.hypergumbo.toml``, so a repository can turn this launch on for
-    itself. Static inference: it reads every Python file and runs none of the
-    project's code, which is why a preference opt-in is ADR-0045-consistent.
+    SAFETY ZONE: ``analyser_backend``. Reached only when the user enables the
+    scip-python backend -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``,
+    or ``[backends] scip_python`` in the user's config.toml. The analysed
+    repository's own ``.hypergumbo.toml`` may not carry the key (ADR-0045
+    ruling 3; the registration declares ``starts_programs_in_project``), so
+    a repository cannot turn this launch on for itself. Static inference: it
+    reads every Python file and runs none of the project's code, which is why
+    a preference opt-in is ADR-0045-consistent.
     It does launch programs of its own. Run without ``--environment``, which
     hypergumbo does not pass, scip-python 0.6.6 changes into the project
     directory and runs ``pip3`` (else ``pip``) ``list --format=json``, then

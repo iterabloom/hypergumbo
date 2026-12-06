@@ -11,7 +11,11 @@ against the syntax arm's item span. No measured authority is declared —
 the first two-arm table (lab notebook 2026-09-19) showed the arms agree on
 ``kind`` 4,721 times out of 4,723 — and ``executes_analysed_code`` is
 False: pyright infers, it does not run the analysed code, which is why the
-opt-in may live in a config file (ADR-0045 ruling 5).
+opt-in may live in a config file (ADR-0045 ruling 5). It declares
+``starts_programs_in_project``: scip-python runs pip and python with the
+project as their working directory, so the project's own
+``.hypergumbo.toml`` may not carry the key (ruling 3); the user's
+``config.toml`` may.
 
 When the gate is False (the default) the analyzer returns a skipped result
 with ``backend_disabled``, so the orchestrator records an honest
@@ -151,6 +155,10 @@ def analyze_python_with_scip_impl(
     # Edge.origin back to the registry reads a statement, not a coincidence.
     emits_origin="scip",
     executes_analysed_code=False,
+    # Its index run starts pip and python with the project as working
+    # directory, where a version manager's shim picks the program from the
+    # project's own version file: the project may not switch it on.
+    starts_programs_in_project=True,
     # As with the Rust SCIP arm: nothing to declare, because no tracked
     # attribute's default is a concrete value any more (INV-kubup).
     merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN, observes=()),

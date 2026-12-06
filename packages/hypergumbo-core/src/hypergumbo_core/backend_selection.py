@@ -5,7 +5,8 @@ WHY THIS MODULE EXISTS. A multi-fidelity backend (ADR-0012) can be selected
 from several places — a CLI flag, an environment variable, a project config
 file and a user config file (ADR-0045 ruling 4 fixes the order:
 **flag > env > project config > user config > built-in default**). The config
-tiers exist for non-executing backends (scip_python, scip_typescript); for
+tiers exist for non-executing backends (scip_python, scip_typescript; the
+project tier may not carry scip_python's key, ADR-0045 ruling 3); for
 rust_analyzer and scip_java, whose indexing executes code, a per-repository
 trust store fills that role instead. Before this module there was no single place that
 owned that ordering, and the CLI expressed the flag by *writing the

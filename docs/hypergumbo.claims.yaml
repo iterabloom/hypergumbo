@@ -191,8 +191,10 @@ claims:
           packages, with pip's upgrade check turned off so it makes no
           network request. Enabled by --backend scip-python, by
           HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the
-          user's config.toml or the analysed repository's own
-          .hypergumbo.toml, so a repository can turn it on for itself.
+          user's config.toml. The analysed repository's own
+          .hypergumbo.toml may not carry that key (the run refuses the
+          file), because pip and python run in the project directory,
+          where a version manager's shim lets the project pick them.
         - scip-typescript index. Static inference by the TypeScript
           compiler; runs none of the project's code and launches no
           program. Its --yarn-workspaces (and --yarn-berry-workspaces)

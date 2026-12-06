@@ -411,6 +411,10 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
         reg._ANALYZER_REGISTRY.clear()
         reg._discovered = True
         register_analyzer("scip_python", languages=["python"], backend="scip",
+                          starts_programs_in_project=True,
+                          merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
+            lambda root: AnalysisResult(symbols=[], edges=[], run=None))
+        register_analyzer("fakepref", languages=["python"], backend="scip",
                           merge=MergeAnchor(name_key=as_emitted, span_role=SPAN_ROLE_TOKEN))(
             lambda root: AnalysisResult(symbols=[], edges=[], run=None))
         register_analyzer("fakeexec", languages=["python"], backend="scip", executes_analysed_code=True)(
@@ -422,15 +426,41 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
 
     def test_it_is_read_from_both_tiers_project_winning(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
+        _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nfakepref = true\n")
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": True}
+        _write(repo / ".hypergumbo.toml", "[backends]\nfakepref = false\n")
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": False}
+
+    def test_one_that_starts_programs_in_the_project_is_read_from_the_user_tier(
+        self, tmp_path: Path,
+    ) -> None:
         _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nscip_python = true\n")
         env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
-        assert load_layered_config(repo_root=repo, environ=env).backends == {"scip_python": True}
-        _write(repo / ".hypergumbo.toml", "[backends]\nscip_python = false\n")
-        assert load_layered_config(repo_root=repo, environ=env).backends == {"scip_python": False}
+        assert load_layered_config(repo_root=tmp_path / "repo", environ=env).backends == {
+            "scip_python": True}
+
+    @pytest.mark.parametrize("value", ["true", "false"])
+    def test_one_that_starts_programs_in_the_project_is_refused_from_the_project_tier(
+        self, tmp_path: Path, value: str,
+    ) -> None:
+        """ADR-0045 ruling 3: a key, whatever its value. Control: the same
+        line for a backend that starts nothing in the project loads."""
+        repo = tmp_path / "repo"
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "x")}
+        _write(repo / ".hypergumbo.toml", f"[backends]\nfakepref = {value}\n")
+        assert load_layered_config(repo_root=repo, environ=env).backends == {"fakepref": value == "true"}
+        _write(repo / ".hypergumbo.toml", f"[backends]\nscip_python = {value}\n")
+        with pytest.raises(ConfigError) as exc:
+            load_layered_config(repo_root=repo, environ=env)
+        message = str(exc.value)
+        assert str(repo / ".hypergumbo.toml") in message and "'backends.scip_python'" in message
+        assert "cannot be set by the repository being analysed" in message
+        assert "your own config.toml" in message
 
     def test_it_must_be_a_bool(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
-        _write(repo / ".hypergumbo.toml", "[backends]\nscip_python = 'on'\n")
+        _write(tmp_path / "x" / "hypergumbo" / "config.toml", "[backends]\nscip_python = 'on'\n")
         with pytest.raises(ConfigError, match=r"backends\.scip_python.*bool"):
             load_layered_config(repo_root=repo, environ={"XDG_CONFIG_HOME": str(tmp_path / "x")})
 
@@ -443,7 +473,11 @@ class TestANonExecutingBackendIsAnOrdinaryPreference:
     def test_the_allow_list_is_derived_from_the_registry(self) -> None:
         from hypergumbo_core.analyze.registry import config_optin_backends
 
-        assert config_optin_backends() == frozenset({"scip_python"})
+        from hypergumbo_core.user_config import project_forbidden_settings
+
+        assert config_optin_backends() == frozenset({"scip_python", "fakepref"})
+        assert project_forbidden_settings() == frozenset(
+            {"backends.scip_python", "backends.fakeexec"})
 
 
 class TestAnUnknownKeyNamesItsLikelyCause:
