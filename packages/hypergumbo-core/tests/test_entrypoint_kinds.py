@@ -563,7 +563,7 @@ def _in_route_marker_pass(fn: ast.FunctionDef, kw: ast.keyword) -> bool:
 
 
 _DECORATOR_WRITERS = frozenset({
-    "python", "javascript", "typescript", "java", "kotlin", "scala", "groovy"})
+    "python", "javascript", "typescript", "java", "kotlin", "scala", "groovy", "swift"})
 
 
 def _row_can_fire(path: Path, data: dict, pat: dict) -> bool:
