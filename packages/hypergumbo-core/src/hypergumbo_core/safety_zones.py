@@ -845,7 +845,7 @@ _GIT_SUBCOMMANDS: "Mapping[str, tuple[str, ...]]" = {
 
 
 def _git_launch(
-    argv: "list[str]", cwd: Any, env: "Mapping[str, str] | None",
+    argv: "list[str]", cwd: Any, env: "Mapping[str, str] | None", *, named: bool = False,
 ) -> "tuple[list[str], dict[str, str]]":
     """The argv and environment :func:`repo_inspect_git` starts git with.
 
@@ -858,6 +858,13 @@ def _git_launch(
     every relative path in the arguments while the process itself starts
     elsewhere (:func:`repo_inspect_git`). ``env`` (the caller's, else the
     process's) is scrubbed the same way either way.
+
+    ``named`` says the caller's directory is the one the user named on the
+    command line. When it is, and it is itself a bare repository (``HEAD``,
+    ``objects/`` and ``refs/`` and no ``.git``), ``--git-dir=.`` follows the
+    ``-C``, which ``safe.bareRepository=explicit`` counts as explicit. A bare
+    repository git only finds (one committed inside the analysed tree, a
+    directory no user named) stays refused.
     """
     if not argv or os.path.basename(str(argv[0])) != "git":
         raise ValueError(f"repo_inspect_git runs git, not {argv[:1]!r}")
@@ -882,8 +889,15 @@ def _git_launch(
     child.update(_GIT_ENV_SET)
     child["PATH"] = outside_path(where, base)
     options = [word for pair in _GIT_CONFIG_OVERRIDES for word in ("-c", pair)]
-    return ([git, *options, "--no-pager", "-C", str(where), sub, *_GIT_SUBCOMMANDS[sub],
-             *argv[i + 1:]], child)
+    explicit = ["--git-dir=."] if named and _is_bare_repository(where) else []
+    return ([git, *options, "--no-pager", "-C", str(where), *explicit, sub,
+             *_GIT_SUBCOMMANDS[sub], *argv[i + 1:]], child)
+
+
+def _is_bare_repository(path: Path) -> bool:
+    """``path`` has a bare repository's layout and is no work tree's top."""
+    return (not (path / ".git").exists() and (path / "HEAD").is_file()
+            and (path / "objects").is_dir() and (path / "refs").is_dir())
 
 
 def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
@@ -895,6 +909,9 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     hardening lives here, not in the callers, and a caller cannot forget it.
     A caller passes ``["git", ("-C", dir)*, subcommand, args...]`` and its
     usual ``subprocess.run`` keywords; a caller's ``env=`` is scrubbed too.
+    ``named_by_user=True`` says that directory is the one the user named
+    (``jank``'s): a bare repository there is then named to git explicitly
+    (:func:`_git_launch`).
 
     THE SUBCOMMANDS, and who runs them (``_GIT_SUBCOMMANDS``; any other is
     refused with ``ValueError``):
@@ -992,7 +1009,8 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     program-starting key into one of them would need a new row.
     """
     _safety_zone_barrier()
-    argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"))
+    named = bool(kwargs.pop("named_by_user", False))
+    argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"), named=named)
     kwargs["cwd"] = neutral_directory()
     if "input" not in kwargs and "stdin" not in kwargs:
         kwargs["stdin"] = subprocess.DEVNULL
