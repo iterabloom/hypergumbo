@@ -8,9 +8,16 @@ in the current working directory. This module wraps that invocation in
 a single function, :func:`run_rust_analyzer_scip`, that:
 
 1. Confirms ``rust-analyzer`` is resolvable on ``PATH`` (or at the
-   explicit binary path the caller passes in).
+   explicit binary path the caller passes in), looking only outside the
+   workspace: ``hypergumbo_core.tool_path.resolve_outside`` skips every
+   relative ``PATH`` entry and every entry inside the workspace, and
+   refuses an answer that resolves inside it
+   (:class:`RustAnalyzerRefused`, with the reason).
 2. Invokes ``rust-analyzer scip <workspace>`` with stdout/stderr
-   captured, a configurable timeout, and a scratch cwd.
+   captured, a configurable timeout, a scratch cwd, and the environment
+   with that same ``PATH`` (``outside_environment``), so the ``cargo`` it
+   starts is not found inside the workspace either. What cargo then runs
+   (the workspace's ``build.rs`` and proc macros) is the trust grant's.
 3. Returns the emitted SCIP index as ``bytes`` suitable for feeding
    straight into :func:`translate_scip_to_hg`.
 
@@ -53,12 +60,13 @@ Out of scope for this module — each has SHIPPED and lives in a sibling
 
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess  # nosec B404 — required for rust-analyzer scip invocation
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
 from hypergumbo_core.safety_zones import backend_index_rust_analyzer
+from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 
 class RustAnalyzerError(Exception):
@@ -73,6 +81,10 @@ class RustAnalyzerNotInstalled(RustAnalyzerError):
     name the caller asked for so a misconfigured ``rust_analyzer_bin``
     kwarg is visible in the error text.
     """
+
+
+class RustAnalyzerRefused(RustAnalyzerNotInstalled):
+    """The binary resolves inside the analysed workspace; the message says where."""
 
 
 class RustAnalyzerInvocationFailed(RustAnalyzerError):
@@ -115,8 +127,9 @@ def run_rust_analyzer_scip(
     cwd: Path,
     rust_analyzer_bin: str = "rust-analyzer",
     timeout_sec: float = 600.0,
-    which: Optional[callable] = None,  # type: ignore[valid-type]
+    which: Optional[Which] = None,
     runner: Optional[callable] = None,  # type: ignore[valid-type]
+    environ: Optional[Mapping[str, str]] = None,
 ) -> bytes:
     """Run ``rust-analyzer scip`` on *workspace* and return the SCIP bytes.
 
@@ -125,10 +138,11 @@ def run_rust_analyzer_scip(
     expected to pass a fresh empty directory (``tempfile.mkdtemp()`` is
     the usual pattern) so the read is unambiguous.
 
-    ``rust_analyzer_bin`` is looked up via ``shutil.which`` unless it is
-    already an absolute path. The lookup is injectable via the ``which``
-    kwarg so tests can simulate a missing binary without mutating the
-    process environment.
+    ``rust_analyzer_bin`` is looked up over the ``PATH`` entries outside
+    the workspace (module docstring, step 1). The lookup is injectable via
+    the ``which`` kwarg (``which(name, path=...)``, as ``shutil.which``) so
+    tests can simulate a missing binary without mutating the process
+    environment; ``environ`` defaults to ``os.environ``.
 
     ``runner`` is an injectable ``subprocess.run`` stand-in (signature
     ``runner(cmd, *, cwd, capture_output, timeout) -> CompletedProcess``)
@@ -138,16 +152,18 @@ def run_rust_analyzer_scip(
     Raises :class:`RustAnalyzerNotInstalled`, :class:`RustAnalyzerInvocationFailed`,
     or :class:`RustAnalyzerNoOutput` per the module docstring.
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(rust_analyzer_bin)
+    env = os.environ if environ is None else environ
+    resolved, refused = resolve_outside(rust_analyzer_bin, workspace, env, which=which)
+    if refused is not None:
+        raise RustAnalyzerRefused(refused)
     if resolved is None:
         raise RustAnalyzerNotInstalled(
             f"rust-analyzer binary not found on PATH "
             f"(requested: {rust_analyzer_bin!r})",
         )
 
-    # resolved comes from shutil.which (or caller-supplied absolute
-    # path); never shell=True; args are list-form.
+    # resolved comes from resolve_outside; never shell=True; args are
+    # list-form.
     # INV-tusos: the default launcher is the declared ``analyser_backend``
     # zone wrapper, so the self-proof sees the launch; ``runner`` stays the
     # test seam.
@@ -159,6 +175,7 @@ def run_rust_analyzer_scip(
             cwd=str(cwd),
             capture_output=True,
             timeout=timeout_sec,
+            env=outside_environment(workspace, env),
         )
     except subprocess.TimeoutExpired as exc:
         raise RustAnalyzerInvocationFailed(

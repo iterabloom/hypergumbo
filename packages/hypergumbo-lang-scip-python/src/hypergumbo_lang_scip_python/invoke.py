@@ -21,7 +21,12 @@ on the first module (``normalizeNameOrVersion``). Nothing downstream reads
 it -- translation keys on the descriptors -- and a constant keeps symbol
 strings identical from one commit to the next.
 
-:func:`run_scip_python_index` confirms the binary resolves, runs it with
+:func:`run_scip_python_index` confirms the binary resolves OUTSIDE the
+project (``hypergumbo_core.tool_path.resolve_outside``: no relative
+``PATH`` entry, no entry inside the project, and an answer that resolves
+inside it is refused with :class:`ScipPythonRefused`), runs it with the
+environment whose ``PATH`` has those entries removed (so the ``node``,
+``pip`` and ``python`` it starts are not found inside the project either), and with
 stdout/stderr captured and a timeout, and returns the index bytes. Failure
 modes map to three exceptions the analyzer turns into pass-silence codes:
 not installed (``dependency_unavailable``), non-zero exit or timeout
@@ -30,13 +35,14 @@ not installed (``dependency_unavailable``), non-zero exit or timeout
 """
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from hypergumbo_core.safety_zones import backend_index_scip_python
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
+from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 
 #: V8's fatal-error text when the heap limit is reached. The default limit
@@ -53,6 +59,10 @@ class ScipPythonError(Exception):
 
 class ScipPythonNotInstalled(ScipPythonError):
     """The ``scip-python`` binary is not resolvable."""
+
+
+class ScipPythonRefused(ScipPythonNotInstalled):
+    """The binary resolves inside the analysed project; the message says where."""
 
 
 class ScipPythonInvocationFailed(ScipPythonError):
@@ -79,8 +89,9 @@ def run_scip_python_index(
     project_name: str = "hypergumbo-target",
     scip_python_bin: str = SCIP_PYTHON_BINARY,
     timeout_sec: float = 900.0,
-    which: Optional[Callable[[str], Optional[str]]] = None,
+    which: Optional[Which] = None,
     runner: Optional[Callable[..., Any]] = None,
+    environ: Optional[Mapping[str, str]] = None,
 ) -> bytes:
     """Run ``scip-python index`` on ``project`` and return the SCIP bytes.
 
@@ -89,8 +100,10 @@ def run_scip_python_index(
     minutes: ample for an ordinary project, short enough that a large
     monorepo fails visibly rather than hanging the pipeline.
     """
-    resolve = which if which is not None else shutil.which
-    resolved = resolve(scip_python_bin)
+    env = os.environ if environ is None else environ
+    resolved, refused = resolve_outside(scip_python_bin, project, env, which=which)
+    if refused is not None:
+        raise ScipPythonRefused(refused)
     if resolved is None:
         # The install steps live in the analyzer's warning, not here: this
         # message becomes the pass's skip_reason in the emitted map.
@@ -109,6 +122,7 @@ def run_scip_python_index(
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
+            env=outside_environment(project, env),
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""

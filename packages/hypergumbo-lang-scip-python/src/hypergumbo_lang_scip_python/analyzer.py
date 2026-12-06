@@ -56,6 +56,7 @@ from hypergumbo_lang_scip_python.invoke import (
     ScipPythonError,
     ScipPythonNoOutput,
     ScipPythonNotInstalled,
+    ScipPythonRefused,
     run_scip_python_index,
 )
 from hypergumbo_lang_scip_python.translate import translate_scip_python_to_hg
@@ -117,7 +118,11 @@ def analyze_python_with_scip_impl(
     except (ScipPythonError, DecodeError) as exc:
         # A backend switched on by config never meets the CLI's exit-2 gate,
         # so this warning is where that user learns how to install it.
-        steps = f"\n\n{scip_python_install_steps()}" if isinstance(exc, ScipPythonNotInstalled) else ""
+        steps = (
+            f"\n\n{scip_python_install_steps()}"
+            if isinstance(exc, ScipPythonNotInstalled) and not isinstance(exc, ScipPythonRefused)
+            else ""
+        )
         emit(f"scip-python backend did not run on {repo_root}: {exc}{steps}")
         return AnalysisResult(
             skipped=True,

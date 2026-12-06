@@ -176,7 +176,10 @@ claims:
           the rustup proxy) cannot pick the program.
 
       When an analyser backend is ENABLED, analysis subcommands also launch
-      its indexer through the declared analyser_backend zone (INV-tusos):
+      its indexer through the declared analyser_backend zone (INV-tusos).
+      Each indexer is found only on the PATH entries that are absolute and
+      outside the analysed repository, refused when what answers resolves
+      inside it, and run with that PATH:
 
         - rust-analyzer scip <workspace>. EXECUTES the analysed project's
           build.rs and proc macros. Enabled by --backend rust-analyzer, by
@@ -184,7 +187,7 @@ claims:
           repository; any one of the three suffices.
         - scip-python index. Static inference; runs none of the
           project's code. It launches its own pip and python, found on
-          PATH and run in the project directory, to list installed
+          that PATH and run in the project directory, to list installed
           packages, with pip's upgrade check turned off so it makes no
           network request. Enabled by --backend scip-python, by
           HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the

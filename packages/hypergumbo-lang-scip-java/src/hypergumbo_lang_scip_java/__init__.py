@@ -24,6 +24,7 @@ from hypergumbo_lang_scip_java.invoke import (
     ScipJavaNoBuild,
     ScipJavaNoOutput,
     ScipJavaNotInstalled,
+    ScipJavaRefused,
     run_scip_java_index,
 )
 from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
@@ -42,6 +43,7 @@ __all__ = [
     "ScipJavaNoBuild",
     "ScipJavaNoOutput",
     "ScipJavaNotInstalled",
+    "ScipJavaRefused",
     "run_scip_java_index",
     "should_use_scip_java_backend",
     "translate_scip_java_to_hg",

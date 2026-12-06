@@ -20,6 +20,7 @@ from hypergumbo_lang_scip_python.invoke import (
     ScipPythonInvocationFailed,
     ScipPythonNoOutput,
     ScipPythonNotInstalled,
+    ScipPythonRefused,
     run_scip_python_index,
 )
 from hypergumbo_lang_scip_python.translate import translate_scip_python_to_hg
@@ -37,6 +38,7 @@ __all__ = [
     "ScipPythonInvocationFailed",
     "ScipPythonNoOutput",
     "ScipPythonNotInstalled",
+    "ScipPythonRefused",
     "run_scip_python_index",
     "should_use_scip_python_backend",
     "translate_scip_python_to_hg",

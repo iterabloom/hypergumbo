@@ -34,6 +34,7 @@ from hypergumbo_lang_rust_analyzer.invoke import (
     RustAnalyzerInvocationFailed,
     RustAnalyzerNoOutput,
     RustAnalyzerNotInstalled,
+    RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
 from hypergumbo_lang_rust_analyzer.translate import (
@@ -56,6 +57,7 @@ __all__ = [
     "RustAnalyzerInvocationFailed",
     "RustAnalyzerNoOutput",
     "RustAnalyzerNotInstalled",
+    "RustAnalyzerRefused",
     "__version__",
     "reassign_rust_stable_ids",
     "run_rust_analyzer_scip",
