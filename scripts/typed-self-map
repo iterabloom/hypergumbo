@@ -101,7 +101,8 @@ for old in "$MINE"-*; do
   [ -d "$old" ] && [ ! -d "/proc/${old##*-}" ] && rm -rf "$old"
 done
 mkdir -p "$WORK" || exit 2
-MAP=$WORK/self-map.json
+# The map has a directory to itself: `run` writes the sketches and slices beside it.
+MAP=$WORK/map/self-map.json
 START=$(date +%s)
 
 # The verdict: the last line printed, and verdict.txt in the log directory when one was given
@@ -183,6 +184,7 @@ done
 for name in $(compgen -v HYPERGUMBO_); do unset "$name"; done
 REAL_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 [ -n "$LOGDIR" ] || LOGDIR=$WORK
+mkdir -p "$WORK/map"
 WITH_PARENT=()
 command -v setpriv >/dev/null 2>&1 && WITH_PARENT=(setpriv --pdeathsig TERM)
 HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=9000 \
@@ -195,12 +197,12 @@ took=$(( $(date +%s) - START ))
 rm -rf "$WORK/cache"
 NO_RESTART="Report it and do NOT start it again unasked (AGENTS.md: a run killed for low memory)"
 if [ $rc -gt 128 ]; then
-  rm -f "$MAP"
+  rm -rf "$WORK/map"
   verdict "KILLED: the map build ended on signal $((rc - 128)) after $took s (9 is the kernel's kill for memory). $NO_RESTART; log $LOGDIR/run.log"
   exit 1
 fi
 if [ $rc != 0 ] || [ ! -s "$MAP" ]; then
-  rm -f "$MAP"
+  rm -rf "$WORK/map"
   verdict "FAIL: the map build exited $rc after $took s; see $LOGDIR/run.log"
   exit 1
 fi
@@ -208,7 +210,8 @@ fi
 # 5. The two gates.
 "$PY" scripts/check-self-tree-validation "$MAP" .ci/self-tree-validation-baselines.json > "$LOGDIR/stv.log" 2>&1; stv=$?
 "$PY" scripts/check-test-only-reachability --map "$MAP" --require-pass scip_python > "$LOGDIR/reach.log" 2>&1; tor=$?
-detail="self-tree-validation rc=$stv, test-only-reachability rc=$tor ($(tail -1 "$LOGDIR/reach.log" | cut -c1-140)); map built in $took s"
+typed=$(grep -o 'Python method calls typed: .*' "$LOGDIR/reach.log" 2>/dev/null | head -1 | cut -c1-80)
+detail="self-tree-validation rc=$stv, test-only-reachability rc=$tor ($(tail -1 "$LOGDIR/reach.log" | cut -c1-140)${typed:+; $typed}); map built in $took s"
 if [ $stv != 0 ] || [ $tor != 0 ]; then
   [ $tor = 2 ] && detail="$detail; rc=2 is no map or no baseline: nothing was judged"
   # The gate's own words for a map the typed pass did not contribute to. The usual cause on a
@@ -219,6 +222,6 @@ if [ $stv != 0 ] || [ $tor != 0 ]; then
   verdict "FAIL: $detail; the map is kept at $MAP; logs in $LOGDIR"
   exit 1
 fi
-rm -f "$MAP"
+rm -rf "$WORK/map"
 if [ "$LOGDIR" = "$WORK" ]; then rm -rf "$WORK"; else rmdir "$WORK" 2>/dev/null; fi
 verdict "PASS: $detail"
