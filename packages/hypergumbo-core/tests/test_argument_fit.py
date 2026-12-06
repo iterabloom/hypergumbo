@@ -311,8 +311,11 @@ class TestTheChoice:
             [OBJECTS, STRINGS], [{"type": "String"}, untyped], _judge, typed_origins=typed,
         ) == [OBJECTS, STRINGS]
 
-    def test_the_tables_cover_the_three_languages(self) -> None:
-        assert set(TABLES) == {"java", "kotlin", "csharp"}
+    def test_the_tables_cover_the_four_languages(self) -> None:
+        assert set(TABLES) == {"java", "kotlin", "csharp", "swift"}
+        # Only Swift binds by label and screens members (WI-hinos).
+        assert {lang for lang, t in TABLES.items() if t.binds_by_label} == {"swift"}
+        assert {lang for lang, t in TABLES.items() if t.screens_members} == {"swift"}
 
 
 class TestKotlinFunctionTypes:

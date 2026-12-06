@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, MISMATCH
+from .argument_fit import EXACT, MISMATCH, TABLES
 from .paths import normalize_path
 
 if TYPE_CHECKING:
@@ -387,6 +387,44 @@ def by_type_arguments(
         or (c.meta or {})["type_arity"] == written
     ]
     return kept or list(candidates)
+
+
+#: The modifiers that make a member a TYPE member (``static func``, ``class
+#: func``) and the ones that keep it in its own file.
+_TYPE_MEMBER_WORDS = frozenset({"static", "class"})
+_FILE_PRIVATE_WORDS = frozenset({"private", "fileprivate"})
+
+
+def reaches(
+    candidate: "Symbol", *, language: str, on_type: Optional[bool], caller_path: str,
+) -> bool:
+    """Whether a call can reach ``candidate`` by its modifiers alone, in a
+    language whose table screens members (``argument_fit``'s
+    ``screens_members``: Swift); ``True`` in every other language.
+
+    * A ``private`` or ``fileprivate`` member (its modifiers, or a canonical
+      ``visibility`` of ``private``) declared in another file than the
+      caller's: no.
+    * A METHOD, when the call says what it is written on (``on_type``):
+      a call that names the type (``T.m()``) reaches type members
+      (``static`` / ``class``) and no instance member; a call on a value
+      (``x.m()``) reaches instance members and no type member. ``None``
+      (a bare call, ``self.m()``): not read. An initializer or any other
+      kind is not judged by this rule.
+
+    Definite only: what a symbol does not record (an attribute such as
+    ``@_disfavoredOverload``) is not read."""
+    table = TABLES.get(language)
+    if table is None or not table.screens_members:
+        return True
+    modifiers = set(candidate.modifiers or ())
+    if (modifiers & _FILE_PRIVATE_WORDS or candidate.visibility == "private") and (
+        candidate.path != caller_path
+    ):
+        return False
+    if candidate.kind == "method" and on_type is not None:
+        return bool(modifiers & _TYPE_MEMBER_WORDS) == on_type
+    return True
 
 
 #: The verdicts for one candidate: one per argument, as

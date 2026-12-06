@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The shared pass judges a Swift call's labels, and a tie is unresolved (WI-hinos).
+
+Before, the pass chose among a Swift type's same-named members by argument
+COUNT, preferring the one taking it with the least help, and then kept the
+one its index listed last: ``bootstrap.bind(host: h, port: p) { .. }`` (three
+arguments) ran ``bind(to:serverBackPressureStrategy:childChannelInitializer:)``,
+whose three parameters take three arguments exactly, though its label is
+``to``. Swift stubs now state their arguments (``meta["arguments"]``: label and
+closure shape), and Swift has a table (``argument_fit.TABLES``) that says:
+
+* arguments bind by the declaration's EXTERNAL labels, in order, a trailing
+  closure binding forward to a parameter that can take a closure
+  (``argument_fit.bindings``); a candidate no binding takes is dropped BEFORE
+  the count chooses (``inherited_calls._Narrowing.screen``), then a closure
+  against a parameter it cannot be passed as is a mismatch (``fits``);
+* a member's modifiers say which calls reach it (``overload_arity.reaches``):
+  ``T.m()`` a type member, ``x.m()`` an instance member, a ``private`` /
+  ``fileprivate`` one only its own file;
+* what is left several is a tie: unresolved, candidates kept (ruling 4).
+
+``@_disfavoredOverload`` is not read: the map does not record it. Each test
+has a control: the same call the facts decide, or the rule not applying.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from hypergumbo_core.analyze.base import make_unresolved_edge
+from hypergumbo_core.argument_fit import (
+    EXACT, MISMATCH, UNKNOWN, Binding, NOT_DECLARED, TypeWorld, bindings, binds,
+    cannot_bind, takes_closure, verdicts,
+)
+from hypergumbo_core.import_scope import ImportScope
+from hypergumbo_core.ir import Edge, Span, Symbol
+from hypergumbo_core.linkers.inherited_calls import link_inherited_calls
+from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
+from hypergumbo_core.overload_arity import parameter_entry, reaches
+
+LAMBDA: dict[str, Any] = {"shape": "lambda"}
+
+
+def _p(name: str, type_: str | None, default: bool = False, variadic: bool = False) -> dict[str, Any]:
+    return parameter_entry(name, type_, default=default, variadic=variadic)
+
+
+def _method(
+    name: str, path: str, line: int, labels: list[str | None], params: list[dict[str, Any]],
+    *, modifiers: list[str] | None = None, kind: str = "method",
+) -> Symbol:
+    owner, short = name.split(".")
+    return Symbol(
+        id=f"swift:{path}:{line}-{line + 2}:{name}:{kind}", name=name, kind=kind,
+        language="swift", path=path, qualified_name=f"Lib.{owner}.{short}",
+        span=Span(start_line=line, end_line=line + 2, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run", modifiers=modifiers or [],
+        meta={"arg_labels": labels, "parameters": params},
+    )
+
+
+def _type(name: str, path: str) -> Symbol:
+    return Symbol(
+        id=f"swift:{path}:1-200:{name}:class", name=name, kind="class", language="swift",
+        path=path, qualified_name=f"Lib.{name}",
+        span=Span(start_line=1, end_line=200, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+    )
+
+
+CALLER = Symbol(
+    id="swift:app/App.swift:2-20:App.run:method", name="App.run", kind="method",
+    language="swift", path="app/App.swift", qualified_name="Lib.App.run",
+    span=Span(start_line=2, end_line=20, start_col=0, end_col=0),
+    origin="test", origin_run_id="test-run", meta={"arg_labels": [], "parameters": []},
+)
+HANDLER = "@escaping @Sendable (Channel) -> EventLoopFuture<Output>"
+BOOT = "lib/Bootstrap.swift"
+WORLD = {
+    "boot": _type("ServerBootstrap", BOOT),
+    "host": _method("ServerBootstrap.bind", BOOT, 10, ["host", "port", "strategy", "childChannelInitializer"],
+                    [_p("host", "String"), _p("port", "Int"), _p("strategy", "S?", default=True),
+                     _p("initializer", HANDLER)]),
+    "vsock": _method("ServerBootstrap.bind", BOOT, 20, ["to", "strategy", "childChannelInitializer"],
+                     [_p("address", "VsockAddress"), _p("strategy", "S?", default=True),
+                      _p("initializer", HANDLER)]),
+    "unix": _method("ServerBootstrap.bind", BOOT, 30, ["unixDomainSocketPath", "cleanup"],
+                    [_p("path", "String"), _p("cleanup", "Bool")]),
+    "send": _method("ServerBootstrap.send", BOOT, 40, [None, "assert"],
+                    [_p("action", "Action"), _p("assert", "((State) -> Void)?", default=True)]),
+    "send_int": _method("ServerBootstrap.send", BOOT, 50, [None, None],
+                        [_p("action", "Action"), _p("value", "Int")]),
+    "make_static": _method("ServerBootstrap.make", BOOT, 60, [None], [_p("x", "Int")],
+                           modifiers=["static"]),
+    "make_class": _method("ServerBootstrap.make", BOOT, 70, [None], [_p("x", "Int")],
+                          modifiers=["final", "class"]),
+    "make_instance": _method("ServerBootstrap.make", BOOT, 80, [None], [_p("x", "Int")]),
+    "go": _method("ServerBootstrap.go", BOOT, 90, [None], [_p("x", "Int")]),
+    "go_private": _method("ServerBootstrap.go", "lib/Bootstrap+Ext.swift", 5, [None],
+                          [_p("x", "Int")], modifiers=["fileprivate"]),
+    "tie_a": _method("ServerBootstrap.pick", BOOT, 100, [None], [_p("x", "Action")]),
+    "tie_b": _method("ServerBootstrap.pick", BOOT, 110, [None], [_p("x", "CaseKeyPath<Action, Void>")]),
+    "app": _type("App", "app/App.swift"),
+    "run": CALLER,
+}
+
+
+def _stub(callee: str, arguments: list[dict[str, Any]], *, hint: str | None = "ServerBootstrap",
+          qualifier: str | None = None, caller: Symbol = CALLER) -> Edge:
+    return make_unresolved_edge(
+        "swift", caller.id, callee, 5, "test-pass", "test-run",
+        call_construct="method", receiver_type_hint=hint, qualifier=qualifier,
+        argument_count=len(arguments), arguments=arguments,
+    )
+
+
+def _link(stubs: list[Edge], world: dict[str, Symbol] = WORLD) -> LinkerResult:
+    """One module, ``Lib``: every file's table says so."""
+    scopes = {s.path: ImportScope(own_namespace="Lib") for s in world.values()}
+    return link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=list(world.values()), edges=stubs, import_scopes=scopes,
+    ))
+
+
+def _calls(result: LinkerResult) -> list[str]:
+    return [e.dst for e in result.edges if e.edge_type == "calls"]
+
+
+class TestThePassReadsLabels:
+    def test_the_labels_name_the_overload_before_the_count(self) -> None:
+        """``bind(host:port:) { }``: the vsock overload takes three arguments
+        exactly, the host overload only with a default; the labels say host."""
+        result = _link([_stub("bootstrap.bind", [{"label": "host"}, {"label": "port"}, LAMBDA])])
+        assert _calls(result) == [WORLD["host"].id]
+        assert result.refused == []
+
+    def test_control_the_vsock_call(self) -> None:
+        result = _link([_stub("bootstrap.bind", [{"label": "to"}, LAMBDA])])
+        assert _calls(result) == [WORLD["vsock"].id]
+
+    def test_a_trailing_closure_binds_a_function_typed_parameter(self) -> None:
+        """``send(x) { }``: the closure cannot be the ``Int``; it binds
+        ``assert:``, though that one is labelled and has a default."""
+        result = _link([_stub("store.send", [{}, LAMBDA])])
+        assert _calls(result) == [WORLD["send"].id]
+
+    def test_a_tie_is_unresolved_with_its_candidates(self) -> None:
+        stub = _stub("store.pick", [{}])
+        result = _link([stub])
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [WORLD["tie_a"].id, WORLD["tie_b"].id])]
+
+    def test_labels_no_overload_takes_leave_the_call_open(self) -> None:
+        result = _link([_stub("bootstrap.bind", [{"label": "nowhere"}])])
+        assert _calls(result) == [] and result.refused == []
+
+
+class TestTheMemberRules:
+    def test_a_call_on_the_type_reaches_type_members(self) -> None:
+        stub = _stub("ServerBootstrap.make", [{}], hint=None, qualifier="ServerBootstrap")
+        result = _link([stub])
+        # ``static`` and ``class`` are both type members: still a tie.
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [WORLD["make_static"].id, WORLD["make_class"].id])]
+
+    def test_a_call_on_a_value_reaches_instance_members(self) -> None:
+        result = _link([_stub("b.make", [{}])])
+        assert _calls(result) == [WORLD["make_instance"].id]
+
+    def test_a_fileprivate_member_of_another_file_is_not_reached(self) -> None:
+        result = _link([_stub("b.go", [{}])])
+        assert _calls(result) == [WORLD["go"].id]
+
+    def test_control_in_its_own_file_it_is(self) -> None:
+        caller = Symbol(
+            id="swift:lib/Bootstrap+Ext.swift:20-30:helper:function", name="helper",
+            kind="function", language="swift", path="lib/Bootstrap+Ext.swift",
+            qualified_name="Lib.helper",
+            span=Span(start_line=20, end_line=30, start_col=0, end_col=0),
+            origin="test", origin_run_id="test-run",
+        )
+        stub = _stub("b.go", [{}], caller=caller)
+        result = _link([stub], {**WORLD, "helper": caller})
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [WORLD["go"].id, WORLD["go_private"].id])]
+
+
+class TestReaches:
+    @pytest.mark.parametrize(("key", "on_type", "expected"), [
+        ("make_static", True, True), ("make_static", False, False),
+        ("make_class", True, True), ("make_class", False, False),
+        ("make_instance", True, False), ("make_instance", False, True),
+        ("make_static", None, True), ("make_instance", None, True),
+    ])
+    def test_static_and_instance(self, key: str, on_type: bool | None, expected: bool) -> None:
+        assert reaches(WORLD[key], language="swift", on_type=on_type,
+                       caller_path="app/App.swift") is expected
+
+    def test_access_and_other_kinds(self) -> None:
+        private = _method("ServerBootstrap.p", BOOT, 1, [], [])
+        private.visibility = "private"
+        assert reaches(private, language="swift", on_type=None, caller_path="x.swift") is False
+        assert reaches(private, language="swift", on_type=None, caller_path=BOOT) is True
+        init = _method("ServerBootstrap.init", BOOT, 1, [], [], kind="constructor")
+        assert reaches(init, language="swift", on_type=False, caller_path="x.swift") is True
+        # Control: a language whose table screens nothing.
+        assert reaches(WORLD["make_static"], language="java", on_type=False,
+                       caller_path="x.java") is True
+        assert reaches(WORLD["make_static"], language="go", on_type=False,
+                       caller_path="x.go") is True
+
+
+class TestTheBinding:
+    @pytest.mark.parametrize(("written", "expected"), [
+        ("@escaping () -> Void", True), ("((A) -> B)?", True), ("(Int) throws -> Void", True),
+        ("Int", False), ("Swift.String", False), ("[Int]", False), ("[K: V]", False),
+        ("(Int, Int)", False), ("some Reducer", False), ("any P", False), ("P & Q", False),
+        ("any Sendable", None), ("some Any", None), ("Value", None), ("Handler", None),
+        (None, None), ("@escaping", None),
+    ])
+    def test_takes_closure(self, written: str | None, expected: bool | None) -> None:
+        assert takes_closure(written) is expected
+
+    def test_takes_closure_needs_a_table(self) -> None:
+        assert takes_closure("Int", "go") is None
+
+    def test_labels_defaults_and_variadics(self) -> None:
+        labels = [None, "b", "c"]
+        params = [_p("a", "Int"), _p("b", "Int", default=True), _p("c", "Int", variadic=True)]
+        assert bindings([{}, {"label": "c"}, {}, {}], labels, params, trailing=None) == [
+            Binding((0, 2, 2, 2), False),
+        ]
+        assert bindings([{}], labels, params, trailing=None) == [Binding((0,), False)]
+        assert bindings([{}, {"label": "b"}], labels, params, trailing=None) == [
+            Binding((0, 1), False),
+        ]
+        assert bindings([{"label": "b"}], labels, params, trailing=None) == []
+        assert bindings([{}, {}], labels, params, trailing=None) == []
+
+    def test_a_variadic_then_a_trailing_closure(self) -> None:
+        labels: list[str | None] = [None, "f"]
+        params = [_p("xs", "Int", variadic=True), _p("f", "() -> Void")]
+        assert bindings([{}, {}, LAMBDA], labels, params, trailing=2) == [
+            Binding((0, 0, 1), True),
+        ]
+
+    def test_a_closure_whose_parameter_type_does_not_say_binds_both_ways(self) -> None:
+        labels = [None, "g"]
+        params = [_p("h", "Handler", default=True), _p("g", "() -> Void", default=True)]
+        assert bindings([LAMBDA], labels, params, trailing=0) == [
+            Binding((0,), False), Binding((1,), False),
+        ]
+
+    def test_a_closure_cannot_bind_a_required_value(self) -> None:
+        assert bindings([LAMBDA], [None], [_p("x", "Int")], trailing=0) == []
+
+    def test_unstated_trailing_is_read_both_ways(self) -> None:
+        """``f(x, { })`` and ``f(x) { }`` are the same list: the closure may
+        bind ``assert:`` (trailing) or a ``_`` parameter (in parentheses)."""
+        labels = [None, "assert"]
+        params = [_p("a", "Action"), _p("b", "(() -> Void)?", default=True)]
+        assert bindings([{}, LAMBDA], labels, params) == [Binding((0, 1), True)]
+        assert bindings([{}, LAMBDA], labels, params, trailing=None) == []
+        assert bindings([LAMBDA, {}], labels, params) == []
+
+    def test_binds_and_cannot_bind(self) -> None:
+        params = [_p("a", "Int"), _p("b", "Int", default=True)]
+        assert binds([{}], [None, "b"], params, trailing=None) is False
+        assert binds([{}, {"label": "b"}], [None, "b"], params, trailing=None) is True
+        assert binds([{"label": "z"}], [None, "b"], params, trailing=None) is None
+        # Not recorded one to one: read as declaring no parameter.
+        assert binds([], None, None) is True
+        assert binds([{}], ["a"], [], trailing=None) is None
+        assert cannot_bind([{"label": "z"}], [None, "b"], params) is True
+        assert cannot_bind([{}], [None, "b"], params) is False
+        assert cannot_bind([{}], None, None) is False
+        assert bindings([{}], [1], [_p("a", "Int")]) is None
+        assert bindings([{}], [None], ["a"]) is None
+
+
+_WORLD = TypeWorld(
+    argument_type=lambda written: NOT_DECLARED,
+    parameter_type=lambda written, callee: NOT_DECLARED,
+    ancestors=lambda ids: frozenset(),
+    is_class=lambda ids: False,
+)
+
+
+class TestVerdicts:
+    def _v(self, arguments: list[dict[str, Any]], labels: Any, params: Any) -> list[str]:
+        return verdicts(arguments, params, language="swift", world=_WORLD, labels=labels)
+
+    def test_by_label(self) -> None:
+        params = [_p("a", "Int"), _p("f", "(() -> Void)?", default=True)]
+        assert self._v([{}, LAMBDA], [None, "f"], params) == [UNKNOWN, EXACT]
+        # A closure against an ``Int`` in parentheses, against an optional
+        # closure as the trailing one: the binding with no mismatch stands.
+        assert self._v([{}, LAMBDA], [None, None], [_p("a", "Int"), _p("b", "Int")]) == [
+            UNKNOWN, MISMATCH,
+        ]
+
+    def test_no_binding_is_a_mismatch_even_with_no_argument(self) -> None:
+        assert self._v([], [None], [_p("a", "Int")]) == [MISMATCH]
+        assert self._v([{"label": "z"}, {}], [None], [_p("a", "Int")]) == [MISMATCH, MISMATCH]
+
+    def test_labels_not_recorded_say_nothing(self) -> None:
+        assert self._v([{}, {}], None, [_p("a", "Int")]) == [UNKNOWN, UNKNOWN]
+
+    def test_control_another_language_pairs_by_position(self) -> None:
+        assert verdicts([{"label": "a"}], [_p("a", "Int")], language="kotlin", world=_WORLD,
+                        labels=["nope"]) == [UNKNOWN]
+
+
+def _function(path: str, line: int, label: str) -> Symbol:
+    return Symbol(
+        id=f"swift:{path}:{line}-{line + 2}:helper:function", name="helper", kind="function",
+        language="swift", path=path, qualified_name="Lib.helper",
+        span=Span(start_line=line, end_line=line + 2, start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+        meta={"arg_labels": [label], "parameters": [_p("v", "Int")]},
+    )
+
+
+class TestABareCallOfADeclaredName:
+    """A bare call the file's table answers (``_declaration_named``): its
+    overloads are screened by labels before the count, as a method's are."""
+
+    WORLD: ClassVar[dict[str, Symbol]] = {
+        "x": _function("lib/Helpers.swift", 1, "x"),
+        "y": _function("lib/Helpers.swift", 5, "y"),
+        "run": CALLER,
+    }
+
+    def _bare(self, label: str) -> Edge:
+        return make_unresolved_edge(
+            "swift", CALLER.id, "helper", 5, "test-pass", "test-run",
+            argument_count=1, arguments=[{"label": label}],
+        )
+
+    def test_the_label_names_the_function(self) -> None:
+        result = _link([self._bare("y")], self.WORLD)
+        assert _calls(result) == [self.WORLD["y"].id]
+
+    def test_control_no_function_takes_the_label(self) -> None:
+        result = _link([self._bare("z")], self.WORLD)
+        assert _calls(result) == [] and result.refused == []
