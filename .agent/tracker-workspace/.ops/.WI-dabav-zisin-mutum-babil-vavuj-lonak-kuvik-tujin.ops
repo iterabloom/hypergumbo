@@ -49,3 +49,10 @@
   clock: 5  # c7e6
   nonce: c7e6  # c7e6
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-muzug-zatam-fukir-nidoj-nimur-bunun-hipod-vuruv. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: Stubs of one name from one caller collapse before the linkers run: the second call's receiver type or qualifier is lost (432 Kotlin stubs)"  # c7e6
+- op: discuss  # 9991
+  at: '2026-12-06T19:15:39Z'  # 9991
+  by: agent  # 9991
+  actor: jgstern_agent  # 9991
+  clock: 6  # 9991
+  nonce: '9991'  # 9991
+  message: "THREE MORE INSTANCES, SWIFT (2026-12-06, Swift and Scala branch): (1) two stubs of one name on one line fold into one edge and the inner typed call is lost: Alamofire URLEncodedFormEncoder.swift:859 `encode(value, as: String(boolEncoding.encode(value)))` (fixture ~/hg_wt_scratch/batch7/swift/fx/be), since both stubs share the dst swift:external:0-0:encode. (2) pair-level dedup drops a site's line (review fixture f2 `t.build()`). (3) a stub whose sites state different argument lists keeps arguments_values and no arguments key, so the pass's label screen never runs for it: swift-nio FileSystemTests.swift:2057 `temporaryFilePath(inDirectory:)` and :679 `temporaryFilePath()` are ties though one overload binds each label list (3 of 30 in the swift-nio removed sample; it is one reason that tree misses the bar's removed side). Scala saw the fold too: cats Cofree.scala:198 `foldLeft(cof, b)(f)` shares its line with `F.foldLeft` and the two stubs became one edge with only the qualifier F facts. CLOSE WHEN, added: each site of a stub is screened by its own argument list."  # 9991

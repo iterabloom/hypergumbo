@@ -34,3 +34,10 @@
   clock: 3  # fd2b
   nonce: fd2b  # fd2b
   message: "SAME MECHANISM IN SCALA (2026-12-06, read by the worker among 26 removed cats picks): cats Kleisli.scala lines 49, 62, 65, 126, 745: `run.compose(f)` and `run.andThen(f)` where `run: A => F[B]` is a class parameter of function type. The stub has no receiver hint, method-call recovery hints the enclosing class, and the call binds Kleisli's own compose / andThen (on the Swift and Scala branch: a tie among Kleisli's overloads, so dead-code reaches them on false evidence). The code states the receiver's type (a function type); those are Function1 methods. 6 of 26 on cats; http4s not swept. CLOSE WHEN, added for Scala: a member call on a parameter declared with a function type binds no repository method."  # fd2b
+- op: discuss  # 2461
+  at: '2026-12-06T19:15:33Z'  # 2461
+  by: agent  # 2461
+  actor: jgstern_agent  # 2461
+  clock: 4  # 2461
+  nonce: '2461'  # 2461
+  message: "SAME MECHANISM IN SWIFT (2026-12-06, Swift and Scala branch final tip; worker measurement, sites listed in ~/hg_wt_scratch/batch7/swift/cmpN7/tca/vsN6/gained.jsonl): a call with NO receiver fact is bound through a class the caller constructs. swift-composable-architecture Tests/ComposableArchitectureTests/StoreTests.swift:375 `.run { send in await send(true) }` (send is the closure's parameter) and :447 `.send(1),` (an implicit member of the contextual type), plus 8 more sites: recovery takes the caller's `Store(..)` construction as the hint and binds Store.send@168. Once recovery was made to ask Swift's label screen, one overload is left there and the guess binds; on dev the same sites were bound to send@286, also wrong. CLOSE WHEN, added for Swift: recovery draws no edge for a stub whose call is an implicit member or a call of a local value, shown on those 10 sites."  # 2461

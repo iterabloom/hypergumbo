@@ -1,0 +1,22 @@
+- op: create  # 268b
+  at: '2026-12-06T19:14:19Z'  # 268b
+  by: agent  # 268b
+  actor: jgstern_agent  # 268b
+  clock: 1  # 268b
+  nonce: 268b  # 268b
+  data:  # 268b
+    kind: work_item  # 268b
+    title: "swift: no argument type is stated, so a disfavoured overload is set aside for one a literal cannot be passed to, seen on put(\"hello\") with put(_: Int)"  # 268b
+    status: todo_hard  # 268b
+    priority: 3  # 268b
+    parent:  # 268b
+    tags:  # 268b
+    - swift  # 268b
+    - shared_call_resolution  # 268b
+    - batch7_followup  # 268b
+    isbefore: []  # 268b
+    duplicate_of: []  # 268b
+    not_duplicate_of: []  # 268b
+    pr_ref:  # 268b
+    description: "REPRO (fixture ~/hg_wt_scratch/batch7/review_b/f7; pinned by packages/hypergumbo-core/tests test_known_limit_put_of_a_string_literal_binds_the_int_overload): `f.put(\"hello\")` with `put(_: Int)` and `@_disfavoredOverload put(_: String)` binds put(Int). Without the attribute the call is a tie.\n\nMECHANISM: overload_arity.without_disfavoured sets a disfavoured overload aside when another candidate takes the count and no stated fact shows it cannot take the call (agent decision 2026-12-06, ADR-0064 \"Swift and Scala\"; requiring a positive fit cost 381 swift-composable-architecture pairs of which 27 of 30 sampled were right). Swift states no argument types, because a literal takes the type its context expects, so nothing refutes Int.\n\nEXTENT: the fixture. Not seen on Alamofire, TCA or swift-nio in the samples read. A definite subset is statable: a string literal against a standard-library numeric type, a numeric literal against String or Bool.\n\nCLOSE WHEN: the Swift analyzer states a literal's kind and the table reads a literal of one kind against a standard-library type of another as a mismatch, f7 binds put(String), and the three trees are re-measured against the bar."  # 268b
+    fields: {}  # 268b

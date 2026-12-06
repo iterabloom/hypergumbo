@@ -1,0 +1,22 @@
+- op: create  # 2f90
+  at: '2026-12-06T19:14:34Z'  # 2f90
+  by: agent  # 2f90
+  actor: jgstern_agent  # 2f90
+  clock: 1  # 2f90
+  nonce: 2f90  # 2f90
+  data:  # 2f90
+    kind: work_item  # 2f90
+    title: "swift: callables write no meta return_type; a declared result reaches only the analyzer's own registry"  # 2f90
+    status: todo_hard  # 2f90
+    priority: 4  # 2f90
+    parent:  # 2f90
+    tags:  # 2f90
+    - swift  # 2f90
+    - call_graph  # 2f90
+    - batch7_followup  # 2f90
+    isbefore: []  # 2f90
+    duplicate_of: []  # 2f90
+    not_duplicate_of: []  # 2f90
+    pr_ref:  # 2f90
+    description: "REPRO (read from the code, worker report 2026-12-06): no Swift function, method or protocol requirement carries meta return_type; the declared result goes to swift.py's method_return_types registry, keyed Owner.method without labels (WI-hubik: overloads collapse).\n\nMECHANISM: the registered return_type key does not list Swift as a writer, and the analyzer types call results itself, so the shared pass has nothing to read for Swift and receiver origins could not work for it.\n\nEXTENT: Swift. The ceiling measured on 2026-12-06 found about no open Swift site an origin would bind, so no call is lost today.\n\nCLOSE WHEN: Swift callables write return_type as the source writes it and the key's description lists Swift, or the reason not to is recorded on the key."  # 2f90
+    fields: {}  # 2f90

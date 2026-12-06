@@ -1,0 +1,29 @@
+- op: create  # fb1e
+  at: '2026-12-06T19:14:27Z'  # fb1e
+  by: agent  # fb1e
+  actor: jgstern_agent  # fb1e
+  clock: 1  # fb1e
+  nonce: fb1e  # fb1e
+  data:  # fb1e
+    kind: work_item  # fb1e
+    title: "swift: which of a protocol requirement and its default implementation stands for a call is not decided; they tie"  # fb1e
+    status: todo_hard  # fb1e
+    priority: 3  # fb1e
+    parent:  # fb1e
+    tags:  # fb1e
+    - swift  # fb1e
+    - shared_call_resolution  # fb1e
+    - batch7_followup  # fb1e
+    isbefore: []  # fb1e
+    duplicate_of: []  # fb1e
+    not_duplicate_of: []  # fb1e
+    pr_ref:  # fb1e
+    description: "OWNER QUESTION inside: which target should stand for a call on a value of protocol type, the requirement or the default implementation in an extension?\n\nREPRO (worker count at an earlier round of the Swift and Scala branch, files under ~/hg_wt_scratch/batch7/swift/): a protocol requirement `func f()` and `extension P { func f() { .. } }` have one name and one signature; a call `p.f()` lists both as candidates and stays unresolved. About 300 ties: swift-nio 246, Alamofire 26, swift-composable-architecture 5.\n\nMECHANISM: once the Swift analyzer recorded a requirement's labels and parameters, the requirement and its default implementation became two candidates the stated facts cannot tell apart. meta abstract is a registered key with no core reader; `dispatches_to` already ties an implementation to a requirement for types that conform.\n\nEXTENT: the three trees above. Kotlin interface defaults and Java default methods are one declaration and not affected.\n\nCLOSE WHEN: the owner rules which stands (the requirement, with a dispatch edge to the default; or both reached), it is built, and the three counts are re-taken."  # fb1e
+    fields: {}  # fb1e
+- op: discuss  # 00d7
+  at: '2026-12-06T19:59:48Z'  # 00d7
+  by: agent  # 00d7
+  actor: jgstern_agent  # 00d7
+  clock: 2  # 00d7
+  nonce: 00d7  # 00d7
+  message: "QUEUED AND ANSWERED (owner 2026-12-06, in session: \"queue them\", in answer to the agent's plain explanation and proposal). Place: after step 8 (constructions), with WI-notib. THE DESIGN THE OWNER AGREED TO: a call on a value of protocol type binds the REQUIREMENT (the declaration on the receiver's static type, as an interface call does in Java and Kotlin), and the requirement has a dispatch edge to its default implementation in an extension, the same kind of edge that links a requirement to each conforming type's implementation.\nCLOSE WHEN (replaces \"the owner rules\"): a call that ties only between a protocol requirement and its same-signature default implementation binds the requirement; the default implementation is reached from the requirement by a dispatches_to edge (dead-code-maybe does not list a default implementation whose requirement is called); the three counts are re-taken (swift-nio 246, Alamofire 26, swift-composable-architecture 5 ties at the count's time) with a seeded sample read; other languages' maps unchanged.\nNOT CHECKED YET (said to the owner): whether a dispatches_to edge from a requirement to an extension's default body already exists today; and what happens when the extension is constrained (`extension P where Self: Q`) or the default lives in an extension of a refining protocol: read and decide when building, unresolved where the facts do not say."  # 00d7

@@ -34,3 +34,10 @@
   clock: 3  # e236
   nonce: e236  # e236
   message: "ADR-0064 batch 5d (PR #2431) changes where a Swift construction lands: a type the file declares in view keeps the analyzer's bind with the initialiser chosen by labels; a construction of ANOTHER file's type is a bare call the shared lookup binds to the TYPE (1,727 sites on swift-composable-architecture + Alamofire that had landed on an initialiser), because the shared layer carries no labels. Choosing the initialiser there needs the call's labels as a stub fact and initialisers in the method index (`super.init` to another file's superclass: 10 lost)."  # e236
+- op: discuss  # feaf
+  at: '2026-12-06T19:15:37Z'  # feaf
+  by: agent  # feaf
+  actor: jgstern_agent  # feaf
+  clock: 4  # feaf
+  nonce: feaf  # feaf
+  message: "COUNTED 2026-12-06 for the generic T<X>(...) shape (worker count at an earlier round of the Swift and Scala branch; fixture ~/hg_wt_scratch/batch7/swift/fx/p2 `Box<Int>(1)` gives no stub and no edge on dev and on the branch): 362 sites on swift-nio, 255 on swift-composable-architecture, 129 on Alamofire. Mechanism as filed: the generic constructor_expression has no call arm. The branch made a STATIC call on a generic type (`A.B<Int>.make()`) state its whole type; the construction is untouched."  # feaf
