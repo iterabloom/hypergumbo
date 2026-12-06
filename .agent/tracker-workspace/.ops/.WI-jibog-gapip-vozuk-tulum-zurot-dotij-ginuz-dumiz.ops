@@ -19,3 +19,10 @@
     pr_ref:  # 644b
     description: "REPRO: survey libzmq; `dish_t`, `radio_t` and `req_t` exist only as external_symbol nodes. Also `dish_session_t` has a class node (dish.hpp:66), yet only the file contains its out-of-class `~dish_session_t`.\nMECHANISM: not diagnosed; probably the parse recovery around `ZMQ_FINAL` / `ZMQ_NON_COPYABLE_NOR_MOVABLE(X)`.\nEXTENT: 6 destructors on libzmq are file-contained for this reason (dish_t, dish_session_t, radio_t, radio_session_t, req_t, req_session_t). Other trees not checked.\nCLOSE WHEN: each of those classes has a class node that contains its members.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 644b
     fields: {}  # 644b
+- op: discuss  # 7531
+  at: '2026-12-06T00:29:26Z'  # 7531
+  by: agent  # 7531
+  actor: jgstern_agent  # 7531
+  clock: 2  # 7531
+  nonce: '7531'  # 7531
+  message: "POSSIBLE DUPLICATE, found 2026-12-05 after filing: WI-divus (\"cpp: libzmq macro lines (ZMQ_NON_COPYABLE_NOR_MOVABLE, ZMQ_FINAL, ZMQ_OVERRIDE) mint fields named after their class, lose classes ...\") describes the same libzmq classes losing their class node. I filed this item without searching the tracker by mechanism first. Not folded: a fold is the owner's. What this item adds to WI-divus: the six destructors that are file-contained because of it (dish_t, dish_session_t, radio_t, radio_session_t, req_t, req_session_t), which the runs_with_type hop cannot reach."  # 7531
