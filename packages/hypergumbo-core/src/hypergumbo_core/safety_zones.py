@@ -864,15 +864,26 @@ def _git_launch(
     ``objects/`` and ``refs/`` and no ``.git``), ``--git-dir=.`` follows the
     ``-C``, which ``safe.bareRepository=explicit`` counts as explicit. A bare
     repository git only finds (one committed inside the analysed tree, a
-    directory no user named) stays refused.
+    directory no user named) stays refused. An explicit ``--git-dir`` also
+    skips git's ownership check (``safe.directory``): a bare repository the
+    user names is read even when another user owns it. That starts nothing:
+    the ownership check guards against a repository's configuration running
+    a program, and every such key the subcommands reach is overridden or
+    closed here (the second review's sweep of a bare all-keys trap, named
+    to ``jank``, wrote no marker).
     """
     if not argv or os.path.basename(str(argv[0])) != "git":
         raise ValueError(f"repo_inspect_git runs git, not {argv[:1]!r}")
-    where = Path(os.getcwd()) / (os.getcwd() if cwd is None else cwd)
+    # The process's own working directory is read only when nothing names
+    # an absolute directory: it may have been deleted under a run that names
+    # the repository absolutely, and need not exist for that run.
+    where = None if cwd is None else Path(cwd)
     i = 1
     while i + 1 < len(argv) and argv[i] == "-C":
-        where = where / argv[i + 1]
+        where = Path(argv[i + 1]) if where is None else where / argv[i + 1]
         i += 2
+    if where is None or not where.is_absolute():
+        where = Path(os.getcwd()) / (where or "")
     sub = argv[i] if i < len(argv) else ""
     if sub not in _GIT_SUBCOMMANDS:
         raise ValueError(
@@ -1022,7 +1033,10 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     named = bool(kwargs.pop("named_by_user", False))
     argv, kwargs["env"] = _git_launch(argv, kwargs.get("cwd"), kwargs.get("env"), named=named)
     kwargs["cwd"] = neutral_directory()
-    if "input" not in kwargs and "stdin" not in kwargs:
+    # ``input=None`` is no input (``discovery._repo_git`` always passes the
+    # keyword): git's stdin is then closed, never hypergumbo's.
+    if kwargs.get("input") is None and "stdin" not in kwargs:
+        kwargs.pop("input", None)
         kwargs["stdin"] = subprocess.DEVNULL
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
 
