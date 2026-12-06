@@ -935,9 +935,10 @@ _THE_TYPE_RUNS_ONLY_WHAT_TAKES_NO_RECEIVER: Final[frozenset[str]] = frozenset({"
 
 def takes_no_receiver(meta: Mapping[str, object] | None) -> bool:
     """Does a member with ``meta`` take no receiver: the registered
-    ``meta["static"]``, which the Rust analyzer writes for an associated
-    function and the Swift analyzer for a ``static`` / ``class`` member. The
-    ONE reader of the fact; which calls may run such a member is each
+    ``meta["static"]``, which the Apex analyzer writes for a ``static``
+    method or field, the Hack analyzer on every method (``False`` too), the
+    Rust analyzer for an associated function and the Swift analyzer for a
+    ``static`` / ``class`` member. The ONE reader of the fact; which calls may run such a member is each
     language's statement (:func:`runs_on_a_value`, :func:`runs_on_the_type`).
     """
     return (meta or {}).get("static") is True

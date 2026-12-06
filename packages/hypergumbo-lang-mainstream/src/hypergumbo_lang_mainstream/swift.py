@@ -3006,6 +3006,8 @@ def _extract_parsed_symbols(
                         line_span=end_line - start_line + 1,
                         is_exported=any(m in modifiers for m in ("public", "open")),
                         qualified_name=prop_qualified,
+                        # A ``static`` / ``class var`` is a type member.
+                        meta=_swift_static_meta(modifiers) or None,
                     )
                     analysis.add_symbol(symbol, node)
                     analysis.symbol_by_name[full_name] = symbol
@@ -3069,15 +3071,19 @@ def _extract_parsed_symbols(
                     origin_run_id=run_id,
                     signature=prop_type,
                     modifiers=modifiers,
-                    meta=(
-                        {"constructed_from": _sw_cf}
-                        if (_sw_cf := constructed_from_callee(
-                            _swift_call_head(_sw_init, source)
-                            if (_sw_init := find_child_by_type(node, "call_expression"))
-                            is not None else None,
-                            source))
-                        else None
-                    ),
+                    meta={
+                        **(
+                            {"constructed_from": _sw_cf}
+                            if (_sw_cf := constructed_from_callee(
+                                _swift_call_head(_sw_init, source)
+                                if (_sw_init := find_child_by_type(node, "call_expression"))
+                                is not None else None,
+                                source))
+                            else {}
+                        ),
+                        # A ``static let`` / ``static var`` is a type member.
+                        **(_swift_static_meta(modifiers) if enclosing_type else {}),
+                    } or None,
                     stable_id=make_typed_stable_id(
                         kind, _swift_hashed_types(_swift_without_function_type_names(prop_type or "")),
                         visibility_from_modifiers(modifiers),
