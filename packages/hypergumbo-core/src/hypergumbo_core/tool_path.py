@@ -28,6 +28,24 @@ So a launch resolves the tool with :func:`resolve_outside` and runs it with
   for the child, so a ``#!/usr/bin/env node`` line in the tool resolves its
   interpreter by the same rule.
 
+WHICH REPOSITORY. Each function takes the directory its caller asks about,
+and a run also declares the repository it analyses
+(:func:`set_analysis_root`, by ``cli._main`` for every command that names
+one): an entry inside EITHER is not used. A caller asking git about
+``R/web`` (discovery's committed-directory check) would otherwise test
+``PATH`` against ``R/web`` and keep an entry at ``R/bin``, so the
+repository would supply git after all. The declaration lives here, in the
+one place every launch's ``PATH`` is filtered, rather than in an argument
+threaded through every discovery helper: a helper that forgets it cannot
+narrow the test. It is process state, read from every thread of the run
+(a context variable would not reach the analyzer pool's threads), set and
+restored by the caller (``previous = set_analysis_root(root)`` ...
+``set_analysis_root(previous)``), so two ``main()`` calls in one process,
+or one inside another, each see their own root; the test suite restores it
+after every test. The declared root is the directory the command names: a
+command naming ``R/sub`` declares ``R/sub``, and an entry at ``R/bin`` is
+then outside it (NOT CLOSED; it would take the enclosing work tree's top).
+
 The working directory is the caller's to choose: the scratch directory a
 launch already writes into, or :func:`neutral_directory` (the filesystem
 root) for a launch that writes nothing (git, an availability probe). A shim
@@ -59,18 +77,51 @@ from typing import Callable, Mapping, Optional, Tuple
 Which = Callable[..., Optional[str]]
 
 
-def _inside(path: Path, root: Path) -> bool:
-    return path == root or root in path.parents
+#: The repository the running command analyses (:func:`set_analysis_root`).
+_ANALYSIS_ROOT: Optional[Path] = None
+
+
+def set_analysis_root(root: Optional[Path]) -> Optional[Path]:
+    """Declare the repository this run analyses; return the one declared before.
+
+    Every ``PATH`` filtered here, for every launch of the run, then leaves
+    out the entries inside ``root`` as well as those inside the directory the
+    caller asks about. The caller restores what this returns when its run
+    ends, on every exit path.
+    """
+    global _ANALYSIS_ROOT
+    previous = _ANALYSIS_ROOT
+    _ANALYSIS_ROOT = None if root is None else root.resolve()
+    return previous
+
+
+def analysis_root() -> Optional[Path]:
+    """The repository the running command declared, or None."""
+    return _ANALYSIS_ROOT
+
+
+def _roots(repo_root: Optional[Path]) -> list[Path]:
+    """The directories a launch must keep out of: the one asked about and the run's."""
+    roots = [] if repo_root is None else [repo_root.resolve()]
+    declared = analysis_root()
+    if declared is not None:
+        roots.append(declared)
+    return roots
+
+
+def _inside(path: Path, roots: "list[Path]") -> bool:
+    return any(path == root or root in path.parents for root in roots)
 
 
 def outside_path(repo_root: Optional[Path], environ: Mapping[str, str]) -> str:
-    """``PATH`` with every entry that is relative, or inside ``repo_root``, removed."""
-    root = repo_root.resolve() if repo_root is not None else None
+    """``PATH`` with every entry that is relative, or inside ``repo_root`` or the
+    run's declared root, removed."""
+    roots = _roots(repo_root)
     kept = []
     for entry in environ.get("PATH", "").split(os.pathsep):
         if not entry or not os.path.isabs(entry):
             continue
-        if root is not None and _inside(Path(entry).resolve(), root):
+        if _inside(Path(entry).resolve(), roots):
             continue
         kept.append(entry)
     return os.pathsep.join(kept)
@@ -105,8 +156,9 @@ def resolve_outside(
     """``(the path which answered, None)`` for ``name``, or ``(None, why not)``.
 
     ``which`` is asked over :func:`outside_path` only. Its answer is refused
-    when it is not absolute, or when it lies inside ``repo_root`` with its
-    symlinks resolved. ``(None, None)``: not on that ``PATH`` at all.
+    when it is not absolute, or when it lies inside ``repo_root`` or the
+    run's declared root with its symlinks resolved. ``(None, None)``: not
+    on that ``PATH`` at all.
     """
     look = which if which is not None else shutil.which
     found = look(name, path=outside_path(repo_root, environ))
@@ -115,6 +167,6 @@ def resolve_outside(
     if not os.path.isabs(found):
         return None, f"'{name}' resolved to the relative path {found!r}"
     real = Path(found).resolve()
-    if repo_root is not None and _inside(real, repo_root.resolve()):
+    if _inside(real, _roots(repo_root)):
         return None, f"'{name}' resolves inside the analysed repository ({real})"
     return found, None

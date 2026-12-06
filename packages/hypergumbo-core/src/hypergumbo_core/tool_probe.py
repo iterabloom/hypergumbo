@@ -41,9 +41,11 @@ repository). The callers WITHOUT a repository root analyse none:
 ``install-gitleaks --check``, ``install-rust-analyzer --check`` and the
 ``add-extras`` status table. There the probe still drops the relative
 ``PATH`` entries and still runs from the root; an absolute ``PATH`` entry
-cannot be "inside the repository" when no repository is named. The root
-is the directory the command names: ``survey evil/src`` makes ``evil/src``
-the root, and an entry at ``evil/bin`` counts as outside it.
+cannot be "inside the repository" when no repository is named. A
+probe a run makes also keeps out of the repository the run declared
+(``tool_path.set_analysis_root``), whatever directory the caller hands it.
+That root is the directory the command names: ``survey evil/src`` makes
+``evil/src`` the root, and an entry at ``evil/bin`` counts as outside it.
 
 COST, accepted: from a neutral directory the rustup proxy answers for the
 user's DEFAULT toolchain. A repository that pins a toolchain

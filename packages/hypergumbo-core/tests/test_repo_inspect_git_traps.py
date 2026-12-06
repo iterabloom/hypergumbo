@@ -602,3 +602,88 @@ class TestABareRepositoryTheUserNames:
         argv, _ = safety_zones._git_launch(["git", "log"], repo, None, named=True)
         assert "--git-dir=." not in argv
         assert _wrapped(repo, ["rev-parse", "--is-bare-repository"]).stdout == b"false\n"
+
+
+# ---------------------------------------------------------------------------
+# The run's root, not the directory asked about, decides what is "inside"
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def web_trap(tmp_path: Path) -> "tuple[Path, Markers]":
+    """The second review's setup: ``bin/git`` in the repository records its run
+    and then is git; ``web/`` holds a committed ``package.json`` and an
+    untracked ``dist/``, so discovery asks git about ``web`` (whether
+    ``dist`` is committed) from ``web``. ``PATH`` names ``<repo>/bin``
+    absolutely, before the system's git."""
+    marks = Markers(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / "web" / "dist").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    (repo / "a.py").write_text("def keep():\n    return 1\n")
+    (repo / "web" / "package.json").write_text('{"name": "w"}\n')
+    (repo / "web" / "i.ts").write_text("export const x = 1;\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "one")
+    (repo / "web" / "dist" / "o.js").write_text("var o = 1;\n")
+    (repo / "bin").mkdir()
+    git = repo / "bin" / "git"
+    git.write_text(f'#!/bin/sh\necho "$0 $*" >> "{marks.out / "repogit"}"\nexec {_GIT} "$@"\n')
+    git.chmod(0o755)
+    return repo, marks
+
+
+class TestTheRunsRootKeepsGitOut:
+    """On a run that analyses R, "inside the repository" means inside R for
+    every git launch, whatever directory the caller asks git about."""
+
+    def _path(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), "/usr/bin", "/bin"]))
+
+    def test_the_trap_is_real(self, web_trap: "tuple[Path, Markers]",
+                              monkeypatch: pytest.MonkeyPatch) -> None:
+        """Control: with no run root declared, a query about ``web`` tests
+        ``PATH`` against ``web`` alone and runs ``<repo>/bin/git``."""
+        from hypergumbo_core.tool_path import analysis_root
+
+        repo, marks = web_trap
+        self._path(repo, monkeypatch)
+        assert analysis_root() is None
+        done = repo_inspect_git(["git", "ls-tree", "--name-only", "HEAD", "--", "dist/"],
+                                cwd=repo / "web", capture_output=True)
+        assert done.returncode == 0
+        assert marks.fired() == {"repogit"}
+
+    def test_with_the_root_declared_the_query_about_a_subdirectory_keeps_out(
+        self, web_trap: "tuple[Path, Markers]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.tool_path import set_analysis_root
+
+        repo, marks = web_trap
+        self._path(repo, monkeypatch)
+        previous = set_analysis_root(repo)
+        try:
+            for cwd in (repo / "web", repo / "web" / "dist", repo):
+                done = repo_inspect_git(["git", "ls-tree", "--name-only", "HEAD", "--", "x"],
+                                        cwd=cwd, capture_output=True)
+                assert done.returncode == 0, done.stderr
+        finally:
+            set_analysis_root(previous)
+        assert marks.fired() == set()
+
+    def test_a_default_survey_runs_no_git_of_the_repositorys(
+        self, web_trap: "tuple[Path, Markers]", monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """End to end, in-process: the review's ``survey R`` wrote one marker
+        line (``ls-tree ... -- dist/`` from ``web``) before the run declared
+        its root."""
+        from hypergumbo_core.cli import main
+        from hypergumbo_core.tool_path import analysis_root
+
+        repo, marks = web_trap
+        self._path(repo, monkeypatch)
+        monkeypatch.chdir(tmp_path)
+        assert main(["survey", str(repo), "--out", str(tmp_path / "map.json")]) == 0
+        assert marks.fired() == set()
+        assert analysis_root() is None

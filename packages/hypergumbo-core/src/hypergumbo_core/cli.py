@@ -14946,6 +14946,12 @@ def _main(argv: Optional[List[str]]) -> int:
     # the results-cache key) and is cleared on every exit path below.
     from .discovery import set_trace_deps_override
     set_trace_deps_override(getattr(args, "trace_deps", None))
+    # The repository this command analyses: every launch of the run keeps
+    # out of it (``tool_path.set_analysis_root``), whatever directory a
+    # caller then asks git or a probe about. Restored on every exit path.
+    from .tool_path import set_analysis_root
+    named = getattr(args, "path", None)
+    previous_root = set_analysis_root(Path(named) if isinstance(named, str) else None)
     try:
         result = args.func(args)
         # ADR-0047 ruling 9's offer is NOT made here (WI-kipid): a prompt
@@ -15004,6 +15010,7 @@ def _main(argv: Optional[List[str]]) -> int:
         return EXIT_INTERNAL_ERROR
     finally:
         set_trace_deps_override(None)
+        set_analysis_root(previous_root)
 
 
 
