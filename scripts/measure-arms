@@ -20,22 +20,38 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     main checkout: an after arm surveyed through it is the base analyzer, and
     the comparison then shows zero difference, a clean-looking row. So before
     each tree a probe runs in the same interpreter and environment the survey
-    will use, imports every importable ``hypergumbo*`` module, and the survey
-    refuses unless every module the checkout ships resolves inside it. A
-    ``hypergumbo*`` module the checkout does not ship (a native wheel) cannot
-    be "inside" it; it is recorded in the manifest as ``foreign_modules``,
-    not refused, since no checkout code can mean it by that name. The same
-    probe records ``compute_analyzer_identity_hash()`` as that interpreter
-    computes it. A tracked change or an untracked file under
-    ``packages/*/src`` refuses the run (the row would name a commit that is not
-    what was measured); ``--allow-dirty`` records ``dirty: true`` instead, and
-    a dirty row never counts in ``covered``. One tree at a time, each after a
-    bounded wait for ``MemAvailable``; the arm has its own ``XDG_CACHE_HOME``
-    (the results cache otherwise mixes arms) with ``HF_HOME`` kept on the real
-    one. The survey flags are ONE constant, :data:`SURVEY_FLAGS`, and go into
-    ``MANIFEST.json`` with the commit, the identity, the trees file's sha256,
-    the tree's own commit and the wall time. A tree already surveyed at the
-    same commit, identity, flags and tree commit is skipped and said.
+    will use, imports every importable ``hypergumbo*`` module and walks the
+    analyzer entry-point group the product discovers analyzers by
+    (``hypergumbo.analyzers``, ``analyze/registry.py``), and the survey
+    refuses unless every module the checkout ships, and every module an
+    analyzer entry point names, resolves inside the checkout, and unless the
+    entry points the interpreter discovers are exactly the ones the
+    checkout's ``packages/*/pyproject.toml`` declare (an analyzer the worker
+    added but never installed would otherwise be silently missing from the
+    arm). A ``hypergumbo*`` module the checkout does not ship and that
+    registers no analyzer (a native wheel) cannot be "inside" it; it is
+    recorded in the manifest as ``foreign_modules``, and ``compare`` refuses
+    two arms whose foreign modules differ and prints them when they agree.
+    The same probe records ``compute_analyzer_identity_hash()`` as that
+    interpreter computes it, and the entry points. A tracked change or an
+    untracked file under ``packages/*/src`` refuses the run (the row would
+    name a commit that is not what was measured); ``--allow-dirty`` records
+    ``dirty: true`` instead, and a dirty row never counts in ``covered``. The
+    checkout's source state and the tree's are read again after each tree: a
+    change during the survey fails that tree, which is not recorded. One tree
+    at a time, each after a bounded wait for ``MemAvailable``; the arm has its
+    own ``XDG_CACHE_HOME`` (the results cache otherwise mixes arms) with
+    ``HF_HOME`` kept on the real one. The survey flags are ONE constant,
+    :data:`SURVEY_FLAGS`, and go into ``MANIFEST.json`` with the commit, the
+    identity, the trees file's sha256, the tree's state and the wall time.
+    The tree's state (``tree_commit``) is its HEAD when the path is the top of
+    a git repository, with ``+dirty:<digest>`` of its uncommitted files, and
+    otherwise ``content:<digest>`` of its tracked and unignored files (every
+    file outside a repository): never empty, so two arms of changed trees
+    never agree by both having none. A tree already surveyed at the same
+    commit, identity, flags, path and tree state is skipped and said. Not
+    seen: a gitignored file under ``packages/*/src`` (a sourceless ``.pyc``,
+    a ``.so``), and whether the interpreter has the tree-sitter grammars.
 
 ``compare <base-dir> <new-dir>``
     THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)``,
@@ -129,7 +145,8 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     (a re-typed entry ends with its old and new types), and ``samples.txt``
     starts each line with the kind and the type(s), ``a->b`` when they differ.
     Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
-    flags and backend and, per tree, on the path and the tree's commit.
+    flags and backend and, per tree, on the path, the tree's state, the
+    language, flags, backend and foreign modules.
     Samples take the caller line and file from the NEW edge for gained and
     re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
     a blind packet (caller, line, one candidate target; never the arm), ONE
@@ -214,10 +231,35 @@ COLUMNS: tuple[str, ...] = (
     "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after", "measured_at",
 )
 
-#: Run in the interpreter and environment the survey will use: which file
-#: every importable ``hypergumbo*`` module resolves to, and the identity hash.
+#: The entry-point group the product discovers analyzers by
+#: (``hypergumbo_core.analyze.registry._load_entry_point_modules``).
+ANALYZER_GROUP = "hypergumbo.analyzers"
+
+#: Run in the interpreter and environment the survey will use (``argv[1]``:
+#: the analyzer group): which file every importable ``hypergumbo*`` module
+#: resolves to, every entry point of the group with the file of its module
+#: and of each analyzer module it lists, and the identity hash.
 PROBE = r"""
-import importlib, json, pkgutil, sys
+import importlib, importlib.metadata, importlib.util, json, pkgutil, sys
+eps = {}
+for ep in importlib.metadata.entry_points(group=sys.argv[1]):
+    rec = {"value": ep.value, "modules": {}}
+    eps[ep.name] = rec
+    try:
+        rec["modules"][ep.module] = getattr(importlib.import_module(ep.module), "__file__", None) or ""
+        listed = ep.load()
+    except Exception as exc:
+        rec["modules"][ep.module] = "!" + repr(exc)
+        continue
+    for item in listed if isinstance(listed, list) else []:
+        path = item if isinstance(item, str) else getattr(item, "module_path", None)
+        if not path:
+            continue
+        try:
+            spec = importlib.util.find_spec(path)
+            rec["modules"][path] = (spec.origin or "") if spec else "!not found"
+        except Exception as exc:
+            rec["modules"][path] = "!" + repr(exc)
 mods = {}
 for info in pkgutil.iter_modules():
     name = info.name
@@ -233,7 +275,7 @@ try:
     identity = compute_analyzer_identity_hash()
 except Exception:
     pass
-print(json.dumps({"modules": mods, "identity": identity}))
+print(json.dumps({"modules": mods, "entry_points": eps, "identity": identity}))
 """
 
 JUDGE_BRIEF = """# Judge brief: does this call run this target?
@@ -352,10 +394,26 @@ def pinned_env(root: Path, out_dir: Path, base: Optional[dict[str, str]] = None)
     return env
 
 
-def verify_interpreter(root: Path, python: str, env: dict[str, str]) -> dict[str, Any]:
+def declared_entry_points(root: Path, group: Optional[str] = None) -> dict[str, str]:
+    """The analyzer entry points the checkout's ``packages/*/pyproject.toml`` declare."""
+    import tomllib
+    group = group or ANALYZER_GROUP
+    out: dict[str, str] = {}
+    for pyproject in sorted(root.glob("packages/*/pyproject.toml")):
+        data = tomllib.loads(pyproject.read_text())
+        out.update(data.get("project", {}).get("entry-points", {}).get(group, {}))
+    return out
+
+
+def verify_interpreter(root: Path, python: str, env: dict[str, str],
+                       group: Optional[str] = None) -> dict[str, Any]:
     """Run :data:`PROBE` as the survey will run; refuse unless every module the
-    checkout ships resolves inside it. Returns the identity and foreign modules."""
-    proc = subprocess.run([python, "-c", PROBE],  # noqa: S603 - our interpreter, our probe
+    checkout ships, and every module an analyzer entry point names, resolves
+    inside the checkout, and the entry points installed are the ones the
+    checkout declares. Returns the identity, the foreign modules and the
+    analyzer entry points."""
+    group = group or ANALYZER_GROUP
+    proc = subprocess.run([python, "-c", PROBE, group],  # noqa: S603 - our interpreter, our probe
                           capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise Refusal(f"the import probe failed in {python}: {proc.stderr.strip()[-500:]}")
@@ -363,18 +421,33 @@ def verify_interpreter(root: Path, python: str, env: dict[str, str]) -> dict[str
     modules: dict[str, str] = probe["modules"]
     shipped = shipped_modules(root)
     resolved_root = root.resolve()
-    outside = []
-    for name in sorted(shipped):
-        where = modules.get(name)
+
+    def outside_of(name: str, where: Optional[str]) -> Optional[str]:
         if not where or where.startswith("!"):
-            outside.append(f"{name}: not importable ({where or 'not found'})")
-        elif not Path(where).resolve().is_relative_to(resolved_root):
-            outside.append(f"{name}: {where}")
+            return f"{name}: not importable ({where or 'not found'})"
+        if not Path(where).resolve().is_relative_to(resolved_root):
+            return f"{name}: {where}"
+        return None
+
+    outside = [o for o in (outside_of(n, modules.get(n)) for n in sorted(shipped)) if o]
+    entry_points: dict[str, Any] = probe["entry_points"]
+    for ep_name, rec in sorted(entry_points.items()):
+        outside += [f"{o} (analyzer entry point {ep_name})" for o in
+                    (outside_of(m, w) for m, w in sorted(rec["modules"].items())) if o]
     if outside:
         raise Refusal("these modules do not resolve inside " + str(root)
                       + " (the analysis would not be this checkout's code):\n  " + "\n  ".join(outside))
+    installed = {n: rec["value"] for n, rec in entry_points.items()}
+    declared = declared_entry_points(root, group)
+    if installed != declared:
+        diff = sorted(f"{n}: declared {declared.get(n)!r}, installed {installed.get(n)!r}"
+                      for n in declared.keys() | installed.keys() if declared.get(n) != installed.get(n))
+        raise Refusal(f"the {group} entry points {python} discovers are not the ones the checkout "
+                      "declares (an analyzer would be missing from the arm, or one not of this "
+                      "checkout in it; reinstall the packages):\n  " + "\n  ".join(diff))
     foreign = sorted(f"{n}: {w}" for n, w in modules.items() if n not in shipped)
-    return {"identity": probe["identity"], "foreign_modules": foreign}
+    return {"identity": probe["identity"], "foreign_modules": foreign,
+            "analyzer_entry_points": sorted(installed)}
 
 
 def dirty_paths(root: Path) -> list[str]:
@@ -408,12 +481,52 @@ def wait_for_memory(tree: str, min_gb: float, timeout_s: float,
         sleep(30)
 
 
-def tree_commit(path: Path) -> Optional[str]:
-    """The tree's own HEAD when the path is the top of a git repository."""
+def _digest(base: Path, rels: Iterable[str]) -> str:
+    h = hashlib.sha256()
+    for rel in sorted(set(rels)):
+        f = base / rel
+        h.update(f"{rel}\0{sha256_file(f) if f.is_file() else '-'}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _porcelain_paths(repo: Path, *pathspec: str) -> list[str]:
+    """Paths ``git status`` reports (tracked changes, untracked unignored files),
+    from ``-z`` output, which git never quotes."""
+    out = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", *pathspec)
+    tokens = [t for t in out.split("\0") if t]
+    paths, skip = [], False
+    for tok in tokens:
+        if skip:
+            skip = False
+            continue
+        paths.append(tok[3:])
+        skip = tok[0] in "RC"  # a rename or copy names its source next
+    return paths
+
+
+def tree_commit(path: Path) -> str:
+    """What the tree's analysed content was: its HEAD when the path is the top of
+    a git repository (with ``+dirty:<digest>`` of the changed files when it has
+    uncommitted changes), else ``content:<digest>`` of its tracked and
+    unignored files (of every file when it is in no repository). Never None,
+    so two arms of changed trees never compare equal by having no commit."""
     top = _git(path, "rev-parse", "--show-toplevel", check=False)
-    if not top or Path(top).resolve() != path.resolve():
-        return None
-    return _git(path, "rev-parse", "HEAD")
+    if top and Path(top).resolve() == path.resolve():
+        head = _git(path, "rev-parse", "HEAD")
+        changed = _porcelain_paths(path)
+        return f"{head}+dirty:{_digest(path, changed)}" if changed else head
+    if top:
+        files = [f for f in _git(path, "ls-files", "-z", "--cached", "--others",
+                                 "--exclude-standard").split("\0") if f]
+    else:
+        files = [str(f.relative_to(path)) for f in path.rglob("*") if f.is_file()]
+    return f"content:{_digest(path, files)}"
+
+
+def source_state(root: Path) -> tuple[str, list[str], str]:
+    """The checkout's HEAD, its dirty source paths and a digest of their content."""
+    dirty = dirty_paths(root)
+    return _git(root, "rev-parse", "HEAD"), dirty, _digest(root, dirty)
 
 
 def survey_command(python: str, path: str, out_json: Path) -> list[str]:
@@ -447,11 +560,11 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
                      "trees_sha256": trees_sha})
     env = pinned_env(root, out_dir)
     for tree, language, path in trees:
-        dirty = dirty_paths(root)
+        state = source_state(root)
+        commit, dirty, _ = state
         if dirty and not allow_dirty:
             raise Refusal("modified or untracked under packages/*/src (commit them, or --allow-dirty "
                           "for an exploratory arm that never counts):\n  " + "\n  ".join(dirty))
-        commit = _git(root, "rev-parse", "HEAD")
         probe = verify_interpreter(root, python, env)
         tcommit = tree_commit(Path(path))
         gz = out_dir / f"{tree}.json.gz"
@@ -475,12 +588,17 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
             print(f"{tree}: survey exited {rc} after {wall} s; see {log}"
                   + ("; killed (low memory?): not restarted, report it" if killed else ""))
             return 1
+        if source_state(root) != state or tree_commit(Path(path)) != tcommit:
+            out_json.unlink(missing_ok=True)
+            print(f"{tree}: the checkout's source or the tree changed during the survey; "
+                  "not recorded")
+            return 1
         _gzip_and_remove(out_json, gz)
         manifest["trees"][tree] = {
             "language": language, "path": path, "tree_commit": tcommit, "commit": commit,
             "dirty": bool(dirty), "flags": list(SURVEY_FLAGS), "backend": BACKEND,
             "analyzer_identity": probe["identity"], "foreign_modules": probe["foreign_modules"],
-            "trees_sha256": trees_sha, "wall_seconds": wall, "map": gz.name, "python": python,
+            "analyzer_entry_points": probe["analyzer_entry_points"], "trees_sha256": trees_sha, "wall_seconds": wall, "map": gz.name, "python": python,
         }
         _write_json(manifest_path, manifest)
         print(f"{tree}: surveyed in {wall} s at {commit[:12]}{' (dirty)' if dirty else ''}")
@@ -995,10 +1113,16 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
     out = []
     for tree in sorted(set(bm["trees"]) & set(nm["trees"])):
         b, n = bm["trees"][tree], nm["trees"][tree]
-        for key in ("path", "tree_commit", "language", "flags", "backend"):
+        for key in ("path", "tree_commit", "language", "flags", "backend", "foreign_modules"):
             if b.get(key) != n.get(key):
                 raise Refusal(f"{tree}: the arms differ in {key}: base {b.get(key)!r}, "
                               f"after {n.get(key)!r}")
+        if n.get("tree_commit") is None:
+            raise Refusal(f"{tree}: no tree commit or content digest in the manifests (surveyed "
+                          "before trees were digested): re-survey, or compare with --no-manifest")
+        if n.get("foreign_modules"):
+            print(f"{tree}: both arms ran with modules no checkout ships: "
+                  + "; ".join(n["foreign_modules"]))
         if language and n["language"] != language:
             continue
         out.append({"tree": tree, "language": n["language"], "path": n["path"],
