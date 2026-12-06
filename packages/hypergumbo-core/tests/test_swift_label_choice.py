@@ -450,19 +450,41 @@ class TestADisfavouredOverload:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
         assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))
 
-    @pytest.mark.parametrize(("members", "arg_count", "kept"), [
-        # both take one argument: the attribute decides
-        (["PLAIN", "MARKED"], 1, ["PLAIN"]),
-        # an unknown count admits both
-        (["PLAIN", "MARKED"], None, ["PLAIN"]),
-        # ``timeout:`` takes no fewer than two: none but the marked one is
-        # left, and the screen keeps every candidate for the count to judge
-        (["OTHER", "MARKED"], 1, ["OTHER", "MARKED"]),
-        (["OTHER", "MARKED"], 2, ["OTHER"]),
+    def test_not_to_one_its_closure_cannot_be_passed_to(self) -> None:
+        """A three-parameter closure: the plain overload's body takes two, a
+        MISMATCH, so it is not viable and the disfavoured one is chosen."""
+        three = _method(
+            "AsyncChannel.executeThenClose", BOOT, 320, [None],
+            [_p("body", "(A, B, C) async throws -> R")], attributes=["_disfavoredOverload"],
+        )
+        plain = _method(
+            "AsyncChannel.executeThenClose", BOOT, 300, ["isolation", None],
+            [_p("actor", "isolated (any Actor)?", default=True), _p("body", "(A, B) async throws -> R")],
+        )
+        stub = _stub("ch.executeThenClose", [{"shape": "lambda", "arity": 3}], hint="AsyncChannel")
+        assert _calls(_link([stub], self._world(plain, three))) == [three.id]
+
+    @pytest.mark.parametrize(("members", "verdicts", "count", "kept"), [
+        # both fit: the attribute decides
+        (["PLAIN", "MARKED"], {"PLAIN": EXACT, "MARKED": EXACT}, 1, ["PLAIN"]),
+        # both unknown alike: the attribute decides
+        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": UNKNOWN}, 1, ["PLAIN"]),
+        # the plain one cannot take the argument: not viable
+        (["PLAIN", "MARKED"], {"PLAIN": MISMATCH, "MARKED": EXACT}, 1, ["PLAIN", "MARKED"]),
+        # its fit is unknown where the marked one's is known: not decided here
+        (["PLAIN", "MARKED"], {"PLAIN": UNKNOWN, "MARKED": EXACT}, 1, ["PLAIN", "MARKED"]),
+        # ``timeout:`` takes no fewer than two: none but the marked one is left
+        (["OTHER", "MARKED"], {"OTHER": EXACT, "MARKED": EXACT}, 1, ["OTHER", "MARKED"]),
+        (["OTHER", "MARKED"], {"OTHER": EXACT, "MARKED": EXACT}, 2, ["OTHER"]),
     ])
     def test_without_disfavoured(
-        self, members: list[str], arg_count: int | None, kept: list[str],
+        self, members: list[str], verdicts: dict[str, str], count: int, kept: list[str],
     ) -> None:
-        candidates = [getattr(self, m) for m in members]
         names = {getattr(self, m).id: m for m in ("PLAIN", "MARKED", "OTHER")}
-        assert [names[c.id] for c in without_disfavoured(candidates, arg_count)] == kept
+
+        def judge(arguments: Any, candidate: Symbol) -> list[str]:
+            return [verdicts[names[candidate.id]]] * len(arguments)
+
+        candidates = [getattr(self, m) for m in members]
+        left = without_disfavoured(candidates, [LAMBDA] * count, judge)
+        assert [names[c.id] for c in left] == kept
