@@ -356,6 +356,23 @@ def _find_child_by_field(node: "tree_sitter.Node", field_name: str) -> Optional[
     return node.child_by_field_name(field_name)
 
 
+def _rust_written_return_type(
+    node: "tree_sitter.Node", source: bytes,
+) -> Optional[str]:
+    """The return type a ``function_item`` / ``function_signature_item``
+    declares, as the source writes it: the ``return_type`` field node's text
+    (``&mut SearcherBuilder``, ``Self``, ``crate::a::Foo``, ``Result<Foo,
+    E>``), for ``Symbol.meta["return_type"]`` (ADR-0064 step 1, ruling 3:
+    every producer writes the type as written; a reader strips what it does
+    not want). Read from the type NODE, not from ``Symbol.signature``
+    (ADR-0058). ``None`` when no return type is written or it is ``()``: the
+    function returns nothing a receiver could be."""
+    type_node = _find_child_by_field(node, "return_type")
+    if type_node is None or type_node.type == "unit_type":
+        return None
+    return node_text(type_node, source)
+
+
 def _extract_rust_signature(
     node: "tree_sitter.Node", source: bytes
 ) -> Optional[str]:
@@ -2233,6 +2250,10 @@ def _extract_parsed_symbols(
                 meta: dict[str, object] | None = None
                 if annotations:
                     meta = {"annotations": annotations}
+                declared_return = _rust_written_return_type(node, source)
+                if declared_return is not None:
+                    meta = meta or {}
+                    meta["return_type"] = declared_return
 
                 modifiers = _extract_modifiers_rust(node, source)
 
@@ -2646,6 +2667,9 @@ def _extract_parsed_symbols(
                 f_annotations = _extract_rust_annotations(node, source)
                 if f_annotations:
                     f_meta["annotations"] = f_annotations
+                f_return = _rust_written_return_type(node, source)
+                if f_return is not None:
+                    f_meta["return_type"] = f_return
                 f_sym = Symbol(
                     id=make_symbol_id(
                         "rust", str(file_path), f_start, f_end, f_name, "function",
@@ -2725,6 +2749,11 @@ def _extract_parsed_symbols(
                     modifiers=s_modifiers,
                     # The signature IS the whole content of a trait contract.
                     signature=s_signature,
+                    meta=(
+                        {"return_type": s_return}
+                        if (s_return := _rust_written_return_type(node, source)) is not None
+                        else None
+                    ),
                     stable_id=make_typed_stable_id(
                         "method", s_norm_sig,
                         visibility_from_modifiers(s_modifiers),
