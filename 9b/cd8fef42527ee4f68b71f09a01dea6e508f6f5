@@ -1,0 +1,31 @@
+Original commit body from b64300da5ed2d81f62d965531b36b191ac287b08:
+
+## What this does
+
+A merge is now pinned to the commit its CI poll passed on.
+
+`merge-pr` read a pull request's head once and polled that commit; the merge request then named no commit. A head pushed during the poll, or one the API still reported stale seconds after a push, could be merged on another commit's green, with no CI run on what was merged. The harmless side of the same defect was seen in use: a `merge-pr` started 19 seconds after a push read the previous head and returned its failed status at once.
+
+- `poll_ci` records the commit a passed poll ran on, in the function `auto-pr` and `merge-pr` both poll through. The value is emptied when the lib is sourced and by a poll that does not pass, so it only ever means "a poll passed on this commit, in this process".
+- The GitHub merge request carries it as `sha`. The forge answers 409 when the pull request's head is another commit: nothing is merged, and the run says so.
+- `merge-pr` without `--wait-for-ci` records it for a status it read green. When it cannot read the status, or does not know the state it read, it now refuses; it used to "proceed with caution", which was a merge with no verdict. Its reader of the gate job's status now takes GitHub's key as well as Forgejo's.
+- `auto-pr` needs no change: an independent review traced each of its merge sites (first poll, the exit-2 retry, the flush, the rebase path with a push that succeeded or failed) and found the pinned commit to be the pull request's head at each.
+
+## Checked
+
+- 13 tests in `tests/test_merge_pr_github_pin.py` drive the real `scripts/merge-pr` and the real lib against the harness's fake `curl`; 11 mutations each turn one red. The file is in the per-PR `forge-arms` step's glob.
+- 415 tests that touch the poll, the merge or the forge libraries pass.
+- An independent review of the first commit; its one medium and seven low findings are answered in the second.
+- This pull request's own merge is the first real use of the pin.
+
+## Not changed
+
+- `merge-pr` does not wait for the forge to show a head that was just pushed, so a stale failed status can still be returned at once. After a push by hand, re-running `auto-pr` is the route (the CI protocol).
+- The dormant Forgejo merge path is not pinned.
+- The tracker's auto-sync polls and merges with code of its own and is not pinned by this.
+
+Also here: the text of `prepr`'s refusal of `PREPR_PER_PACKAGE=1` named the trigger as it was before review narrowed it.
+
+Governance files in this change (`scripts/merge-pr`, `scripts/lib/forgejo-api.sh`) fall under the owner's standing approval for beneficial governance changes.
+
+Addresses WI-bufak-bifut-fagon-firan-kihug-zopab-zogub-botik
