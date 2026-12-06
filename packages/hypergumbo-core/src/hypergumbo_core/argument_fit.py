@@ -893,8 +893,25 @@ def bindings(
 def _bound(
     arguments: Sequence[Mapping[str, Any]], params: Sequence[_Param], trailing: Optional[int],
 ) -> list[Binding]:
-    """:func:`bindings` for a known trailing closure."""
+    """:func:`bindings` for a known trailing closure.
+
+    The unlabelled trailing closure is matched by Swift's forward scan
+    (SE-0286): to the next parameter that can take a closure, passing one
+    that requires no argument and cannot. With SE-0286's backward-compatible
+    rule: a parameter that requires no argument (a default, a variadic) is
+    skipped when a later one requires an argument, up to the parameter the
+    next trailing closure's label names (``sheet(isPresented: x) { }``
+    against ``sheet(isPresented:onDismiss:content:)`` is ``content``'s)."""
     found: list[Binding] = []
+
+    def required_later(j: int, at: int) -> bool:
+        follows = arguments[at + 1].get("label") if at + 1 < len(arguments) else None
+        for q in params[j + 1:]:
+            if follows is not None and q.label == follows:
+                return False
+            if not q.skippable:
+                return True
+        return False
 
     def step(at: int, next_param: int, absorbing: bool, exact: bool, taken: tuple[int, ...]) -> None:
         if at == len(arguments):
@@ -911,7 +928,9 @@ def _bound(
         start = next_param + 1 if absorbing else next_param
         for j in range(start, len(params)):
             p = params[j]
-            if closure:
+            if closure and p.skippable and required_later(j, at):
+                take, passable = False, True
+            elif closure:
                 take = p.takes_closure is True or (p.takes_closure is None)
                 passable = p.skippable and p.takes_closure is not True
                 if not take and not passable:
