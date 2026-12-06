@@ -1656,6 +1656,22 @@ def _swift_type_path(node: "tree_sitter.Node", source: bytes) -> str | None:
     return f"{head}.{name}" if _swift_is_type_spelling(name) else None
 
 
+def _swift_written_type(node: "tree_sitter.Node", source: bytes) -> str | None:
+    """The WHOLE type a call's receiver writes, without its type arguments
+    (``A.B`` for ``A.B``, ``A.B<Int>`` and ``A.B<Int, String>``; ``T`` for
+    ``T`` and ``T<X>``), when every name in it is spelled as a type; else
+    ``None`` (a value, or a value chain on a type: ``FileManager.default``).
+
+    A static call on a nested type states this path or nothing: its head
+    ``A`` is another type (``A.B<Int>.make()`` runs ``B``'s ``make``, never
+    ``A``'s)."""
+    if node.type == "user_type":
+        path = without_type_arguments(node_text(node, source))
+        names = path.split(".")
+        return path if all(_swift_is_type_spelling(n) for n in names) else None
+    return _swift_type_path(node, source)
+
+
 def _swift_generic_comparison_call(
     node: "tree_sitter.Node", source: bytes,
 ) -> "tuple[tree_sitter.Node, tree_sitter.Node] | None":
@@ -3184,10 +3200,10 @@ def _extract_call_target(
     call_node = _swift_call_head(call_node, source)
     generic = _swift_generic_head(call_node, source)
     if generic is not None:
-        # ``T<X>.f()`` re-read from the grammar's comparison: ``T.f()``.
+        # ``T<X>.f()`` re-read from the grammar's comparison: ``T.f()``,
+        # ``A.B<X>.f()`` as ``A.B.f()`` (the whole type, never ``A``).
         callee = call_node.children[0].children[1]
-        head_name = (_swift_type_path(generic, source) or "").split(".", 1)[0]
-        return (_swift_name(callee, source), head_name, True)
+        return (_swift_name(callee, source), _swift_type_path(generic, source), True)
     # Case 1: Direct call — call_expression has a simple_identifier child
     id_node = find_child_by_type(call_node, "simple_identifier")
     if id_node:
@@ -3219,10 +3235,9 @@ def _extract_call_target(
             elif child.type == "navigation_expression":
                 _walk_nav(child)
             elif child.type == "user_type":
-                # ``Box<A, B>.make()``: the generic type's first name.
-                type_id = find_child_by_type(child, "type_identifier")
-                if type_id is not None:
-                    receiver_parts.append(_swift_name(type_id, source))
+                # ``Box<A, B>.make()``: the generic type, ``A.B<X, Y>.make()``
+                # the whole of it (never ``A``).
+                receiver_parts.append(without_type_arguments(node_text(child, source)))
 
     _walk_nav(nav_node)
 
@@ -3470,7 +3485,11 @@ def _swift_call_type(
     if has_receiver:
         owner = env.name(receiver_hint) if receiver_hint else None
         if owner is None and receiver_hint is not None and _swift_is_type_spelling(receiver_hint):
-            owner = receiver_hint
+            # A type the receiver writes is the owner, ``A.B`` read as the
+            # registry keys it (``B``); a value chain on a type head
+            # (``FileManager.default``) is typed by its head.
+            written = _swift_written_type(_swift_nav_receiver(call, source), source)
+            owner = written.rsplit(".", 1)[-1] if written is not None else receiver_hint
         if owner is None and receiver_hint is None:
             receiver = _swift_nav_receiver(call, source)
             if receiver is not None and receiver.type == "self_expression":
@@ -4454,17 +4473,17 @@ def _extract_edges_from_file(
                             and _swift_is_type_spelling(receiver_hint)
                             and receiver_hint not in declared_names
                         ):
-                            if _receiver is not None and (
-                                _receiver.type == "simple_identifier"
-                                or (
-                                    # ``Box<A, B>.make()``: one hop, as ``Box.make()``.
-                                    _receiver.type == "user_type"
-                                    and "." not in without_type_arguments(
-                                        node_text(_receiver, source),
-                                    )
-                                )
-                            ):
-                                _qualifier = receiver_hint
+                            # A receiver that WRITES a type (``Kid``,
+                            # ``Box<A, B>``, ``A.B``, ``A.B<X>``) is a call on
+                            # that type, stated whole (``_swift_written_type``);
+                            # a value chain on a type head
+                            # (``FileManager.default``) is typed by its head.
+                            _written = (
+                                _swift_written_type(_receiver, source)
+                                if _receiver is not None else None
+                            )
+                            if _written is not None:
+                                _qualifier = _written
                             else:
                                 receiver_type = receiver_hint
                         # WI-higob: the receiver is an EXPRESSION and names
