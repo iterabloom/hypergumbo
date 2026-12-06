@@ -2,9 +2,9 @@
 """A framework row keyed on ``decorator:`` that feeds an entry point names a decorator.
 
 The matcher (``framework_patterns.Pattern.matches_all``) reads a symbol's
-``meta["decorators"]``. Six analyzers write that key -- py, js_ts, java,
-kotlin, scala, groovy -- and each writes it only from decorator or
-annotation syntax on a declaration. A ``decorator:`` row whose name is a
+``meta["decorators"]``. Seven analyzers write that key -- py, js_ts, java,
+kotlin, scala, groovy, swift -- and each writes it only from decorator,
+annotation or attribute syntax on a declaration. A ``decorator:`` row whose name is a
 CALL (``argparse.ArgumentParser``, ``kong.Parse``, Express's ``app.get``,
 Electron's ``ipcMain.handle``, akka-http's ``path``) therefore never fires,
 and a row in a YAML whose language has none of those analyzers never fires
@@ -44,9 +44,9 @@ _ENTRYPOINTS = (_PACKAGES / "hypergumbo-core" / "src" / "hypergumbo_core"
 #: Languages whose analyzer writes ``meta["decorators"]`` (from decorator or
 #: annotation syntax). Pinned against the analyzer sources below.
 DECORATOR_WRITERS = frozenset({
-    "python", "javascript", "typescript", "java", "kotlin", "scala", "groovy"})
+    "python", "javascript", "typescript", "java", "kotlin", "scala", "groovy", "swift"})
 _WRITER_FILES = {"py.py", "js_ts.py", "java.py", "kotlin.py", "scala.py",
-                 "groovy.py"}
+                 "groovy.py", "swift.py"}
 
 #: Syntax that never appears in a decorator or annotation name.
 _CALL_ONLY = re.compile(r"new |->|::|\buse |\\\(|!\$?$|^\^go\\s")
@@ -89,7 +89,7 @@ def _decorator_rows() -> list[tuple[str, str, str, frozenset[str]]]:
 
 
 def test_the_writer_list_matches_the_analyzers() -> None:
-    """The six analyzers that write meta["decorators"] are the ones listed."""
+    """The seven analyzers that write meta["decorators"] are the ones listed."""
     writers = set()
     for src in _PACKAGES.glob("*/src/*/*.py"):
         text = src.read_text()
