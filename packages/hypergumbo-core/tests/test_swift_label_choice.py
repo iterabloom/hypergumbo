@@ -170,6 +170,35 @@ class TestThePassReadsLabels:
         assert _calls(result) == [] and result.refused == []
 
 
+class TestAMismatchBeforeTheCount:
+    """A candidate an argument definitely cannot be passed to is dropped
+    BEFORE the count prefers the one needing the least help: else the count
+    keeps it alone and the judge after the count is never asked."""
+
+    SVC = "lib/Svc.swift"
+    ONE: ClassVar[Symbol] = _method("Svc.run", SVC, 2, [None], [_p("f", "(Int, Int) -> Void")])
+    TWO: ClassVar[Symbol] = _method(
+        "Svc.run", SVC, 4, [None, "tag"],
+        [_p("f", "(Int, Int, Int) -> Void"), _p("tag", "Int", default=True)],
+    )
+
+    def _world(self, *members: Symbol) -> dict[str, Symbol]:
+        return {"svc": _type("Svc", self.SVC), "run": CALLER,
+                **{str(m.span.start_line): m for m in members}}
+
+    def test_a_closure_of_another_parameter_count(self) -> None:
+        """``s.run { a, b, c in }``: ``run(_: (Int, Int) -> Void)`` takes the
+        count exactly, but not a three-parameter closure."""
+        stub = _stub("s.run", [{"shape": "lambda", "arity": 3}], hint="Svc")
+        assert _calls(_link([stub], self._world(self.ONE, self.TWO))) == [self.TWO.id]
+
+    def test_control_a_closure_that_fits_both_takes_the_one_needing_no_default(self) -> None:
+        stub = _stub("s.run", [{"shape": "lambda", "arity": 2}], hint="Svc")
+        two = _method("Svc.run", self.SVC, 4, [None, "tag"],
+                      [_p("f", "(Int, Int) -> Void"), _p("tag", "Int", default=True)])
+        assert _calls(_link([stub], self._world(self.ONE, two))) == [self.ONE.id]
+
+
 class TestTheMemberRules:
     def test_a_call_on_the_type_reaches_type_members(self) -> None:
         stub = _stub("ServerBootstrap.make", [{}], hint=None, qualifier="ServerBootstrap")
