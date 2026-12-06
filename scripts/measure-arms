@@ -102,16 +102,22 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     so a re-point from a type to its constructor counts as one; a line holding two
     different calls, one losing its target and the other gaining one, also
     counts as one re-point, which puts it in the re-pointed sample to be read.
-    MOVED LINES: when, for one caller, the destinations it lost equal the ones
-    it gained as multisets and only the lines differ (an analyzer that now
-    attributes every call of a function one line lower), those sites are
-    ``moved_lines``, neither lost nor gained. Still read as lost plus gained,
-    and only warned about: a caller that moved some lines and also lost or
-    gained a destination (a warning names the callers whose lost and gained
-    counts are both non-zero and equal), and a caller whose id changed and
-    was not matched as a rename (two overloads that both changed span: the
-    ``ambiguous_caller`` case; a warning counts the lost sites of callers gone
-    from the after arm and the gained sites of callers new in it).
+    THE INSTRUMENT COUNTS AND FLAGS; IT NEVER RECLASSIFIES. Both arms analyse
+    the same source (``compare`` refuses arms whose tree state or path
+    differ), so a line number names the same line of the same file in both:
+    a call the base resolves at line 10 and the after arm at line 20 is two
+    calls, or one call the analyzer now attributes to another line, and
+    either way the reader must see one site lost and one gained. So lost and
+    gained are raw, and what might explain them is an annotation beside the
+    count, never a subtraction from it: ``lost_dst_gained_elsewhere`` counts
+    the lost sites whose (caller, destination) the after arm has at another
+    line of that caller where the base does not (``gained_dst_lost_elsewhere``
+    the mirror); those sites are still lost or gained, sampled and judged.
+    Only warned about: callers whose lost and gained counts are both non-zero
+    and equal (the shape a line shift leaves), and a caller whose id changed
+    and was not matched as a rename (two overloads that both changed span:
+    the ``ambiguous_caller`` case; a warning counts the lost sites of callers
+    gone from the after arm and the gained sites of callers new in it).
     A node id gone from the base is a RENAME of a new id when exactly one
     node holds its (path, name, kind) in EACH arm and the two spans overlap
     (both arms analyse one tree at one commit, so a declaration sits at one
@@ -230,7 +236,7 @@ COLUMNS: tuple[str, ...] = (
     "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
     "base_analyzer_identity", "tree_commit", "tree", "language",
     "before", "after", "gained", "lost", "repointed", "repointed_retyped", "repointed_other_name",
-    "retyped", "moved_lines",
+    "retyped", "lost_dst_gained_elsewhere", "gained_dst_lost_elsewhere",
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
         "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
@@ -699,7 +705,6 @@ class Arm:
 Site = tuple[str, Any]          # (caller id, line)
 Unit = tuple[str, Any, str]     # (caller id, line, destination id)
 Repoint = tuple[str, Any, str, str]  # (caller id, line, old destination, new destination)
-Moved = tuple[str, Any, Any, str]    # (caller id, old line, new line, destination)
 
 
 @dataclass
@@ -725,9 +730,13 @@ class TreeDiff:
     repointed: list[Repoint] = field(default_factory=list)
     retyped: list[Unit] = field(default_factory=list)
     repointed_other_name: list[Repoint] = field(default_factory=list)
-    moved_lines: list[Moved] = field(default_factory=list)
-    #: callers whose lost and gained counts are both non-zero and equal (after
-    #: moved lines are taken out): likely moved too, and not shown as such
+    #: lost sites whose (caller, destination) the after arm has at another line
+    #: of the caller where the base does not, and the mirror: annotations
+    #: beside lost and gained, never taken out of them
+    lost_dst_gained_elsewhere: list[Unit] = field(default_factory=list)
+    gained_dst_lost_elsewhere: list[Unit] = field(default_factory=list)
+    #: callers whose lost and gained counts are both non-zero and equal (the
+    #: shape a line shift leaves): warned about, counted as they are
     suspect_callers: list[str] = field(default_factory=list)
     base_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
     new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
@@ -906,33 +915,20 @@ def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
     return gained, lost, repointed
 
 
-def split_moved_lines(gained: list[Unit], lost: list[Unit],
-                      ) -> tuple[list[Unit], list[Unit], list[Moved], list[str]]:
-    """Take out the callers whose lost destinations equal their gained ones as
-    multisets (only the lines differ): their sites MOVED LINES, each lost site
-    paired with a gained one of its destination in line order. Returns the
-    rest of gained and lost, the moved sites, and the callers whose remaining
-    lost and gained counts are both non-zero and equal."""
-    lost_by: dict[str, list[Unit]] = defaultdict(list)
-    gained_by: dict[str, list[Unit]] = defaultdict(list)
-    for u in lost:
-        lost_by[u[0]].append(u)
-    for u in gained:
-        gained_by[u[0]].append(u)
-    moved: list[Moved] = []
-    movers = set()
-    for src in sorted(lost_by.keys() & gained_by.keys()):
-        if Counter(u[2] for u in lost_by[src]) != Counter(u[2] for u in gained_by[src]):
-            continue
-        movers.add(src)
-        for dst in sorted({u[2] for u in lost_by[src]}):
-            olds = sorted((u[1] for u in lost_by[src] if u[2] == dst), key=repr)
-            news = sorted((u[1] for u in gained_by[src] if u[2] == dst), key=repr)
-            moved += [(src, o, n, dst) for o, n in zip(olds, news, strict=True)]
-    suspects = sorted(src for src in lost_by.keys() & gained_by.keys()
-                      if src not in movers and len(lost_by[src]) == len(gained_by[src]))
-    return ([u for u in gained if u[0] not in movers], [u for u in lost if u[0] not in movers],
-            moved, suspects)
+def dst_elsewhere(units: list[Unit], other_only: set[Unit]) -> list[Unit]:
+    """The units of ``units`` whose (caller, destination) ``other_only`` holds at
+    another line: an annotation, the units stay where they are."""
+    lines_of: dict[tuple[str, str], set[Any]] = defaultdict(set)
+    for s, ln, d in other_only:
+        lines_of[(s, d)].add(ln)
+    return [u for u in units if lines_of.get((u[0], u[2]), set()) - {u[1]}]
+
+
+def suspect_callers(gained: list[Unit], lost: list[Unit]) -> list[str]:
+    """Callers whose lost and gained counts are both non-zero and equal."""
+    n_lost = Counter(u[0] for u in lost)
+    n_gained = Counter(u[0] for u in gained)
+    return sorted(s for s in n_lost.keys() & n_gained.keys() if n_lost[s] == n_gained[s])
 
 
 def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
@@ -945,7 +941,7 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     bu, btypes, bcap, bnol = resolved_units(base, language, rename)
     nu, ntypes, ncap, nnol = resolved_units(new, language)
     gained, lost, repointed = diff_sites(bu, nu)
-    gained, lost, moved, suspects = split_moved_lines(gained, lost)
+    only_base, only_new = bu.keys() - nu.keys(), nu.keys() - bu.keys()
     retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
     inverse = {v: k for k, v in rename.items()}
     other_name = [r for r in repointed
@@ -961,7 +957,10 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
             ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype))
     return TreeDiff(rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes),
                     gained=gained, lost=lost, repointed=repointed, retyped=retyped,
-                    repointed_other_name=other_name, moved_lines=moved, suspect_callers=suspects,
+                    repointed_other_name=other_name,
+                    lost_dst_gained_elsewhere=dst_elsewhere(lost, only_new),
+                    gained_dst_lost_elsewhere=dst_elsewhere(gained, only_base),
+                    suspect_callers=suspect_callers(gained, lost),
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
                     per_type=per_type, capped_before=bcap, capped_after=ncap,
                     no_line_before=bnol, no_line_after=nnol)
@@ -977,15 +976,13 @@ def check_accounting(d: TreeDiff) -> list[str]:
     news = [(s, ln, n) for s, ln, _, n in d.repointed]
     if len(set(olds)) != len(olds) or len(set(news)) != len(news):
         bad.append("a re-pointed site is counted twice")
-    olds += [(s, o, x) for s, o, _, x in d.moved_lines]
-    news += [(s, n, x) for s, _, n, x in d.moved_lines]
     only_base = d.base_units - d.new_units
     only_new = d.new_units - d.base_units
     if set(d.lost) | set(olds) != only_base or len(d.lost) + len(olds) != len(only_base):
-        bad.append(f"lost {len(d.lost)} + re-pointed and moved {len(olds)} do not make the "
+        bad.append(f"lost {len(d.lost)} + re-pointed {len(olds)} do not make the "
                    f"{len(only_base)} sites only the base has")
     if set(d.gained) | set(news) != only_new or len(d.gained) + len(news) != len(only_new):
-        bad.append(f"gained {len(d.gained)} + re-pointed and moved {len(news)} do not make the "
+        bad.append(f"gained {len(d.gained)} + re-pointed {len(news)} do not make the "
                    f"{len(only_new)} sites only the after arm has")
     if not set(d.retyped) <= (d.base_units & d.new_units) or len(set(d.retyped)) != len(d.retyped):
         bad.append(f"re-typed {len(d.retyped)} is not a set of sites both arms have")
@@ -1041,9 +1038,9 @@ def check_self(base: Arm, language: str) -> list[str]:
     """Bookkeeping: the base arm against itself must move nothing."""
     d = compare_arms(base, base, language)
     bad = check_accounting(d)
-    if d.gained or d.lost or d.repointed or d.retyped or d.moved_lines:
+    if d.gained or d.lost or d.repointed or d.retyped:
         bad.append(f"the base against itself gives {len(d.gained)} / {len(d.lost)} / "
-                   f"{len(d.repointed)} / {len(d.retyped)} / {len(d.moved_lines)}")
+                   f"{len(d.repointed)} / {len(d.retyped)}")
     if d.renamed or d.ids_gone or d.ids_new:
         bad.append("the base against itself moves node ids")
     return bad
@@ -1075,9 +1072,6 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
             (src, line, dst), old = item, None
         elif how == "lost":
             (src, line, old), dst = item, None
-        elif how == "moved_lines":
-            src, line, new_line, old = item
-            dst = old
         else:  # retyped: one destination, two types
             src, line, old = item[0], item[1], item[2]
             dst = old
@@ -1089,13 +1083,11 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
             e = diff.base_edges[(src, line, old)]
             old_txt = f"{_where(base, inverse.get(old, old))} [{resolved_by(e)}]"
             types.append(_types_txt(diff.base_types[(src, line, old)]))
-        at = line if how != "moved_lines" else new_line
         if dst is not None:
-            e = diff.new_edges[(src, at, dst)]
+            e = diff.new_edges[(src, line, dst)]
             new_txt = f"{_where(new, dst)} [{resolved_by(e)}]"
-            types.append(_types_txt(diff.new_types[(src, at, dst)]))
-        where = line if at == line else f"{line}->{at}"
-        out.append(f"{how} {'->'.join(dict.fromkeys(types))}  {caller.get('path', '?')}:{where}  "
+            types.append(_types_txt(diff.new_types[(src, line, dst)]))
+        out.append(f"{how} {'->'.join(dict.fromkeys(types))}  {caller.get('path', '?')}:{line}  "
                    f"in {_one_line(caller.get('name', src))}  old: {old_txt}  new: {new_txt}")
     return out
 
@@ -1180,7 +1172,9 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
     row.update({"before": d.before, "after": d.after, "gained": len(d.gained), "lost": len(d.lost),
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "repointed_other_name": len(d.repointed_other_name),
-                "retyped": len(d.retyped), "moved_lines": len(d.moved_lines),
+                "retyped": len(d.retyped),
+                "lost_dst_gained_elsewhere": len(d.lost_dst_gained_elsewhere),
+                "gained_dst_lost_elsewhere": len(d.gained_dst_lost_elsewhere),
                 "pairs_before": len({(s, x) for s, _, x in d.base_edges}),
                 "pairs_after": len({(s, x) for s, _, x in d.new_edges}),
                 **_within_kept_pairs(d)})
@@ -1344,8 +1338,8 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
 
 
 #: The lists and samples a comparison writes, in this order; the packet takes
-#: the first three (a re-typed site and a moved line keep their destination).
-KINDS: tuple[str, ...] = ("gained", "lost", "repointed", "retyped", "moved_lines")
+#: the first three (a re-typed site keeps its destination).
+KINDS: tuple[str, ...] = ("gained", "lost", "repointed", "retyped")
 
 
 def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None, sample: int = 30,
@@ -1387,7 +1381,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         rows.append(_row(t, diff, now))
         if diff.suspect_callers:
             print(f"{t['tree']}: warning: {len(diff.suspect_callers)} callers lose and gain as many "
-                  "sites, not all of one destination set (moved lines read as lost plus gained?): "
+                  "sites (a line shift reads as lost plus gained, as it should): "
                   + ", ".join(diff.suspect_callers[:10])
                   + (" ..." if len(diff.suspect_callers) > 10 else ""))
         lost_gone = sum(1 for u in diff.lost if u[0] not in new.nodes)
@@ -1400,8 +1394,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         out.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
         lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
-                                       "repointed": diff.repointed, "retyped": diff.retyped,
-                                       "moved_lines": diff.moved_lines}
+                                       "repointed": diff.repointed, "retyped": diff.retyped}
         for how in KINDS:
             items = lists[how]
             with open(out / f"{how}.jsonl", "w") as fh:
@@ -1451,14 +1444,15 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
     print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
-          f"{'lost':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'moved':>6} {'kept/had':>9} {'calls':>13} {'inst':>13} "
+          f"{'lost':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'elsew':>7} {'kept/had':>9} {'calls':>13} {'inst':>13} "
           f"{'ties':>11} {'ids -/+/r':>12}")
     for r in rows:
         ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
                 f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
         print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
               f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['repointed_other_name']:>6} "
-              f"{r['retyped']:>6} {r['moved_lines']:>6} "
+              f"{r['retyped']:>6} "
+              f"{str(r['lost_dst_gained_elsewhere']) + '/' + str(r['gained_dst_lost_elsewhere']):>7} "
               f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
               f"{str(r['calls_before']) + '->' + str(r['calls_after']):>13} "
               f"{str(r['instantiates_before']) + '->' + str(r['instantiates_after']):>13} "

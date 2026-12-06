@@ -390,17 +390,35 @@ def test_a_site_reached_by_both_types_counts_once(tmp_path: Path) -> None:
     assert (row["calls_after"], row["instantiates_after"]) == ("1", "1")
 
 
-def test_a_caller_whose_lines_all_moved_is_moved_lines(tmp_path: Path) -> None:
-    """Review M5 (`line_shift`): every site of a caller one line lower read as lost plus gained."""
+STORE = nid("Store.send", path="Sources/Core/Store.swift", span="10-20")
+
+
+def test_a_loss_and_a_gain_of_one_destination_stay_a_loss_and_a_gain(tmp_path: Path) -> None:
+    """Review 2 H1 (`m1_loss_and_gain_same_dst`): the call at 10 lost its target, the
+    other call at 20 gained the same one. Both are counted; the annotation says so."""
+    base = [edge(S, STORE, 10), edge(S, EXT, 20, resolved=False), edge(S, D1, 50)]
+    new = [edge(S, EXT, 10, resolved=False), edge(S, STORE, 20), edge(S, D1, 50)]
+    row = _compare(tmp_path, base, new, NODES + [STORE], NODES + [STORE])
+    assert (row["before"], row["after"]) == ("2", "2")
+    assert (row["gained"], row["lost"], row["repointed"]) == ("1", "1", "0")
+    assert (row["lost_dst_gained_elsewhere"], row["gained_dst_lost_elsewhere"]) == ("1", "1")
+    assert "moved_lines" not in row
+    out = tmp_path / "new" / "compare_base" / "t"
+    assert not (out / "moved_lines.jsonl").exists()
+    samples = (out / "samples.txt").read_text()
+    assert "A.swift:10 " in samples and "A.swift:20 " in samples  # both sampled, to be read
+
+
+def test_a_caller_whose_lines_all_shifted_is_lost_plus_gained_and_annotated(tmp_path: Path) -> None:
+    """Review 1 M5 (`line_shift`): counted raw; the annotation is beside the count."""
     base = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 30])]
     new = [edge(S, D1, 11), edge(S, D2, 21, call_lines=[21, 31])]
     row = _compare(tmp_path, base, new)
-    assert (row["before"], row["after"]) == ("3", "3")
-    assert (row["gained"], row["lost"], row["repointed"], row["moved_lines"]) == ("0", "0", "0", "3")
-    out = tmp_path / "new" / "compare_base" / "t"
-    assert [json.loads(x) for x in (out / "moved_lines.jsonl").read_text().splitlines()] == [
-        [S, 10, 11, D1], [S, 20, 21, D2], [S, 30, 31, D2]]
-    assert "moved_lines calls  A.swift:10->11  in Caller.run" in (out / "samples.txt").read_text()
+    assert (row["gained"], row["lost"], row["repointed"]) == ("3", "3", "0")
+    assert (row["lost_dst_gained_elsewhere"], row["gained_dst_lost_elsewhere"]) == ("3", "3")
+    # control: a destination lost here and gained nowhere else is not annotated
+    row = _compare(tmp_path / "c", [edge(S, D1, 10)], [edge(S, D2, 11)])
+    assert (row["gained"], row["lost"], row["lost_dst_gained_elsewhere"]) == ("1", "1", "0")
 
 
 def test_a_caller_that_moved_and_changed_is_warned_about(
@@ -408,9 +426,9 @@ def test_a_caller_that_moved_and_changed_is_warned_about(
     base = [edge(S, D1, 10), edge(S, D2, 20)]
     new = [edge(S, D1, 11), edge(S, D3, 21)]   # one line moved, one destination changed
     row = _compare(tmp_path, base, new)
-    assert (row["gained"], row["lost"], row["moved_lines"]) == ("2", "2", "0")
-    assert f"t: warning: 1 callers lose and gain as many sites, not all of one destination set " \
-           f"(moved lines read as lost plus gained?): {S}" in capsys.readouterr().out
+    assert (row["gained"], row["lost"], row["lost_dst_gained_elsewhere"]) == ("2", "2", "1")
+    assert f"t: warning: 1 callers lose and gain as many sites (a line shift reads as lost plus " \
+           f"gained, as it should): {S}" in capsys.readouterr().out
 
 
 def test_an_unmatched_caller_rename_is_warned_about(
@@ -420,7 +438,7 @@ def test_an_unmatched_caller_rename_is_warned_about(
     c1n, c2n = nid("K.g", span="1-6"), nid("K.g", span="7-9")
     row = _compare(tmp_path, [edge(c1, D1, 3), edge(c2, D2, 7)], [edge(c1n, D1, 3), edge(c2n, D2, 7)],
                    NODES + [c1, c2], NODES + [c1n, c2n])
-    assert (row["gained"], row["lost"], row["moved_lines"]) == ("2", "2", "0")
+    assert (row["gained"], row["lost"]) == ("2", "2")
     assert ("t: warning: 2 lost sites belong to callers gone from the after arm and 2 gained "
             "sites to callers new in it") in capsys.readouterr().out
 
