@@ -5440,7 +5440,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         }
         for sym in analysis.symbols:
             node = analysis.node_for_symbol.get(sym.id)
-            if node is None:
+            if node is None:  # pragma: no cover - every symbol the extractor emits has its node
                 continue
             if sym.kind in _SWIFT_CONSTRUCTIBLE_KINDS and _swift_is_local_declaration(node):
                 self._local_types.add(sym.id)

@@ -681,6 +681,16 @@ def test_a_metatype_value_runs_the_type_member(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize(("written", "the_type"), [
+    ("Box.Type", "Box"), ("Box.Type?", "Box"), ("any P.Type", "P"),
+    ("A.B.Type", "A.B"), (".Type", None), ("Box", None), (None, None),
+])
+def test_a_metatype_spelling_names_its_type(written: str | None, the_type: str | None) -> None:
+    """The type a metatype spelling is the metatype of: an optional and an
+    existential ``any`` are read through; any other spelling names none."""
+    assert m._swift_metatype(written) == the_type
+
+
 def test_a_parameter_of_a_nested_type_is_typed_whole(tmp_path: Path) -> None:
     """``x: A.B`` types ``x`` as ``A.B``, never as its head ``A``."""
     result = _analyze(tmp_path, {"Sources/App/a.swift": _NESTED + (
