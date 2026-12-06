@@ -1002,6 +1002,8 @@ class TestRuleBoundaries:
         ('val g = _.write("placeholderNowhere")', "write"),
         ('run(_.write("placeholderNotPassing"))', "write"),
         ('ws.map(x => _.write("placeholderInLambda"))', "write"),
+        # ``mk`` is a class's ``def``, not an object whose ``apply`` takes no
+        # explicit clause: no summoner (``TestSummoner`` has the typed shape)
         ('mk[Int].write("genericNotCast")', "write"),
         ('mk()(1).write("curried")', "write"),
         ('"s".write("literal")', "write"),
@@ -1061,6 +1063,42 @@ object Pair { def apply(a: Int): Other = ??? }
 
 final case class Coded(c: Int) { def code(): Int = c }
 object Coded { def apply(s: String): Option[Coded] = ??? }
+
+trait Show[A] { def show(a: A): String }
+object Show { def apply[A](implicit ev: Show[A]): Show[A] = ev }
+trait Ord[A] { def compare(a: A, b: A): Int }
+object Ord { def apply[A](using o: Ord[A]): Ord[A] = o }
+trait Eqv[A] { def eqv(a: A, b: A): Boolean }
+object Eqv { def apply[A](x: Int): Eqv[A] = ??? }
+object Ident { def apply[A](implicit a: A): A = a }
+object NoRet { def apply[A](implicit s: Show[A]) = s }
+trait Lacks[A] { def lack(): Int }
+class Picker { def pick[A]: Built = ??? }
+object Inner {
+  val inst = new Picker { def apply: Other = ??? }
+  def make(): Unit = { def apply: Other = ??? }
+}
+
+class UseB {
+  val fieldShow = Show[Int]
+  def run(): Unit = {
+    Show[Int].show(1)
+    val s = Show[Long]; s.show(2)
+    fieldShow.show(3)
+    Ord[Int].compare(1, 2)
+    Eqv[Int].eqv(1, 2)
+    Ident[Built].run()
+    NoRet[Int].show(4)
+    Lacks[Int].lack()
+    Inner[Int].run()
+  }
+  def shadowed(xs: Seq[Int]): Unit = {
+    xs.foreach(Show => Show[Int].show(5))
+  }
+  def picked(p: Picker): Unit = {
+    p.pick[Int].run()
+  }
+}
 
 class UseA {
   def run(): Unit = {
@@ -1192,3 +1230,35 @@ class TestCompanionApply:
     ) -> None:
         e = _gap_edge(linked_gap_edges, needle, callee, bound=True)
         assert e.dst.startswith("scala:gaps/") and e.dst.endswith(f":{owner}.{callee}:method"), e.dst
+
+
+class TestSummoner:
+    """``Name[T]`` with no argument list as a receiver is ``Name.apply[T]``
+    with its implicit arguments: typed by what the ``apply`` of ``object
+    Name`` with no explicit parameter clause returns."""
+
+    @pytest.mark.parametrize("needle,callee,hint", [
+        ("Show[Int].show(1)", "show", "gaps.Show"),        # implicit clause
+        ("s.show(2)", "show", "gaps.Show"),                 # a local bound to a summoner
+        ("fieldShow.show(3)", "show", "gaps.Show"),         # a field bound to a summoner
+        ("Ord[Int].compare(1, 2)", "compare", "gaps.Ord"),  # a Scala 3 ``using`` clause
+    ])
+    def test_typed(self, gap_edges: list, needle: str, callee: str, hint: str) -> None:
+        assert _hint(_gap_edge(gap_edges, needle, callee)) == hint
+
+    @pytest.mark.parametrize("needle,callee", [
+        ("Eqv[Int].eqv(1, 2)", "eqv"),        # the apply has an explicit clause
+        ("Ident[Built].run()", "run"),        # it returns its own type parameter
+        ("NoRet[Int].show(4)", "show"),       # its return type is not written
+        ("Lacks[Int].lack()", "lack"),        # no companion object
+        ("Show[Int].show(5)", "show"),        # ``Show`` is a lambda's parameter there
+        ("p.pick[Int].run()", "run"),         # a member with type arguments is no summoner
+        ("Inner[Int].run()", "run"),          # an anonymous class's and a local apply are not the object's
+    ])
+    def test_untyped(self, gap_edges: list, needle: str, callee: str) -> None:
+        e = _gap_edge(gap_edges, needle, callee)
+        assert _hint(e) is None and _slot(e) == "external", e.dst
+
+    def test_the_call_binds_the_type_class_member(self, linked_gap_edges: list) -> None:
+        e = _gap_edge(linked_gap_edges, "Show[Int].show(1)", "show", bound=True)
+        assert e.dst.startswith("scala:gaps/") and e.dst.endswith(":Show.show:method"), e.dst
