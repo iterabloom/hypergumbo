@@ -159,10 +159,56 @@ class TestGitState:
                 cwd=repo, capture_output=True, text=True, check=True).stdout
             expected = (GIT_UNTRACKED if status.startswith("??")
                         else GIT_MODIFIED if status.strip() else GIT_COMMITTED)
-            path = repo / name
-            if name == "link.yaml":  # git_state reads a link as what it points at
-                path = repo / "link-target.yaml"
-            assert git_state(repo, path) == expected, name
+            assert git_state(repo, repo / name) == expected, name
+
+    def _committed(self, tmp_path: Path, names: "list[str]") -> Path:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        for name in names:
+            (repo / name).write_text("x: 1\n")
+        _git(repo, "--literal-pathspecs", "add", "-A")
+        _git(repo, "commit", "-q", "-m", "c")
+        return repo
+
+    def _status(self, repo: Path, name: str) -> str:
+        return subprocess.run(
+            [shutil.which("git") or "git", "--literal-pathspecs", "status", "--porcelain",
+             "--", name], cwd=repo, capture_output=True, text=True, check=True).stdout
+
+    def test_an_untracked_link_to_a_committed_file_is_untracked(self, tmp_path: Path) -> None:
+        """The link is the file asked about, not what it points at."""
+        repo = self._committed(tmp_path, ["real.yaml"])
+        os.symlink("real.yaml", repo / "cat.yaml")
+        assert self._status(repo, "cat.yaml").startswith("??")  # control
+        assert git_state(repo, repo / "cat.yaml") == GIT_UNTRACKED
+
+    def test_a_committed_file_replaced_by_a_link_to_the_same_bytes_is_modified(
+        self, tmp_path: Path,
+    ) -> None:
+        repo = self._committed(tmp_path, ["cat.yaml", "same.yaml"])
+        (repo / "cat.yaml").unlink()
+        os.symlink("same.yaml", repo / "cat.yaml")
+        assert self._status(repo, "cat.yaml").strip()  # control: a typechange
+        assert git_state(repo, repo / "cat.yaml") == GIT_MODIFIED
+
+    def test_a_name_that_reads_as_pathspec_magic_is_taken_literally(
+        self, tmp_path: Path,
+    ) -> None:
+        names = [":(exclude)c.yaml", ":!x.yaml", "*.yaml", "[ab].yaml", "a.yaml"]
+        repo = self._committed(tmp_path, names)
+        (repo / "a.yaml").write_text("x: 2\n")
+        for name in names[:-1]:
+            assert not self._status(repo, name).strip(), name  # control
+            assert git_state(repo, repo / name) == GIT_COMMITTED, name
+        assert git_state(repo, repo / "a.yaml") == GIT_MODIFIED
+
+    def test_a_name_that_is_not_utf8(self, tmp_path: Path) -> None:
+        name = os.fsdecode(b"cat\xff.yaml")
+        repo = self._committed(tmp_path, [name])
+        assert git_state(repo, repo / name) == GIT_COMMITTED
+        (repo / name).write_text("x: 2\n")
+        assert git_state(repo, repo / name) == GIT_MODIFIED
 
     def test_a_sha256_repository(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
