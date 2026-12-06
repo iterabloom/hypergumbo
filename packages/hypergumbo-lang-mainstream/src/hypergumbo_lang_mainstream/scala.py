@@ -108,8 +108,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      call is a stub with them as ``candidates`` and the type declaring them
      as ``enclosing_class``, and the shared pass, which judges Scala
      (``argument_fit.judges``), binds one or keeps the tie (ADR-0064 ruling
-     4). A call with no count (a sequence passed whole) keeps the overload
-     declared last. A name a parameter, a
+     4). A call with no count (a sequence passed whole, ``f(xs: _*)``) can be
+     any of them, so several are a tie as well. A name a parameter, a
      lambda, a ``case`` or ``for`` binder or a local ``val`` binds is a call
      of that value: no edge and no stub. A ``val`` is never a call's target
      (WI-jusus). Every other call is REPORTED with facts
@@ -1808,15 +1808,12 @@ def _scala_member_owner(node: "tree_sitter.Node", source: bytes) -> Optional[str
     ``QueryParamDecoder.emapValidatedNel.new QueryParamDecoder``.
 
     A member of an anonymous instance of ``T`` is no member of the type the
-    instance is written in. Named ``Enclosing.decode``, it shared its name
-    with ``Enclosing``'s own ``decode`` (a factory in ``T`` or its companion
-    returning ``new T { .. }``, an instance a ``val`` of any class holds), and
-    a call typed ``T`` bound the override (http4s
-    ``QueryParamDecoder[T].decode``, cats ``Semigroup[A].combine`` reaching
-    ``reverse``'s instance). Named under its own class, whose
-    ``base_classes`` are the types it instantiates, it is found from ``T``
-    the way a named subclass's override is: by dispatch, never as ``T``'s
-    own member.
+    instance is written in, nor of ``T``: named under the instance's own
+    class, whose ``base_classes`` are the types it instantiates, it shares
+    no name with the enclosing type's own members (a factory in ``T`` or its
+    companion returning ``new T { .. }``, an instance a ``val`` of any class
+    holds), and a call typed ``T`` reaches it the way it reaches a named
+    subclass's override: by dispatch, never as ``T``'s own member.
 
     ``Symbol.name`` only. The member's qualified name keeps the NAMES of the
     scopes (:func:`_scala_scope` with ``names_only``:
@@ -4220,12 +4217,10 @@ def _extract_edges_from_file(
         Several, with the count known, are a TIE (ADR-0064 ruling 4): Scala
         chooses among overloads by their first clause's parameter types,
         which this analyzer does not judge, so the call is handed over
-        (:func:`_tie_stub`). With no count (a sequence passed whole), the one
-        declared last."""
+        (:func:`_tie_stub`). With no count (a sequence passed whole,
+        ``f(xs: _*)``), every one can take the call: several are a tie too."""
         taking = _scala_taking(declared, argument_count) or declared
         fitting = [s for s in taking if s.id != caller.id] or taking
-        if argument_count is None or len(fitting) == 1:
-            return [max(fitting, key=_declared_at)]
         return sorted(fitting, key=_declared_at)
 
     def _member_named(

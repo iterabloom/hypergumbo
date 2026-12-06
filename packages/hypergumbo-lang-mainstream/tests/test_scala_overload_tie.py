@@ -117,12 +117,11 @@ def test_a_tie_in_an_enclosing_type_names_that_type(tmp_path: Path) -> None:
     assert meta["enclosing_class"] == "Outer" and lines[meta["enclosing_class_id"]] == 3
 
 
-def test_a_call_with_no_count_keeps_the_last_declared(tmp_path: Path) -> None:
-    """``put(xs: _*)`` fills a repeated parameter with any number: no count
-    to tie on, so the earlier pick stands."""
+def test_a_call_with_no_count_among_overloads_is_a_tie(tmp_path: Path) -> None:
+    """``put(xs: _*)`` passes a sequence whole: it states no count, so any
+    overload can be the callee, and which one is not chosen by position."""
     edges, lines, _ = _edges(tmp_path, "Svc.go")
-    spread = _at(edges, 21)
-    assert spread.is_resolved and lines[spread.dst] == _PUT_S
+    assert _tied(_at(edges, 21), lines) == [_PUT, _PUT_S]
 
 
 def test_a_tie_an_import_brings_in_names_the_object(tmp_path: Path) -> None:
