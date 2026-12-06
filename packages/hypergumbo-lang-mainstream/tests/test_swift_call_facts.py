@@ -18,7 +18,9 @@ unresolved with the facts the shared linkers read:
 
 * ``receiver_type_hint``: a typed receiver's type as written;
 * ``qualifier``: a receiver that names a type or a module (``Kid.make()``);
-* ``enclosing_class`` for ``self.m()``, ``Self.m()`` and a bare ``m()``, with
+* ``qualifier``: the enclosing type's name for ``Self.m()``, a call on the
+  type as ``T.m()`` is (WI-hinos);
+* ``enclosing_class`` for ``self.m()`` and a bare ``m()``, with
   ``super_receiver`` for ``super.m()``; none for a call of a local value;
 * ``stdlib_member_name`` on an untyped receiver's call whose name the
   standard library defines on its types;
@@ -350,8 +352,9 @@ def test_every_call_on_a_receiver_is_reported_with_its_facts(tmp_path: Path) -> 
         "receiver_type_hint": "Gadget", "call_construct": "method", "argument_count": 2,
     }
     made = [_facts(e) for e in calls if (e.meta or {}).get("callee_name") == "make"]
-    assert {"qualifier": "Kid", "call_construct": "method", "argument_count": 0} in made
-    assert {"enclosing_class": "Kid", "call_construct": "method", "argument_count": 0} in made
+    # ``Kid.make()`` and ``Self.make()``: both calls on the type, stated alike.
+    assert made.count({"qualifier": "Kid", "call_construct": "method", "argument_count": 0}) == 2
+    assert {"enclosing_class": "Kid", "call_construct": "method", "argument_count": 0} not in made
     # The implicit member ``.make()``: its owner is written nowhere.
     assert {"call_construct": "method", "argument_count": 0} in made
     assert _facts(_one(calls, "up")) == {
@@ -464,6 +467,29 @@ def test_the_shared_pass_binds_through_the_module_and_its_imports(tmp_path: Path
     # The library's ``append`` is a second holder of the name: unresolved,
     # though the tree's one ``append`` is ``ADecoy.Lone.append``.
     assert _resolved(data, "viaUntyped", "append") == []
+
+
+def test_self_dot_reaches_the_type_member(tmp_path: Path) -> None:
+    """WI-hinos. ``Self.wrap(x)`` is a call on the type: of a type's
+    ``static func wrap(_:)`` and ``func wrap(_:)``, it runs the static one.
+    Control: ``self.wrap(x)`` states only the enclosing type (``self`` is the
+    type itself in a static method), so the two stay tied."""
+    data = _map(tmp_path, {"Sources/App/a.swift": (
+        "final class H {\n"
+        "    static func wrap(_ v: Int) -> Int { v }\n"
+        "    func wrap(_ v: Int) -> Int { v }\n"
+        "    func onType() -> Int { Self.wrap(1) }\n"
+        "    func onValue() -> Int { self.wrap(1) }\n"
+        "}\n"
+    )})
+    nodes = {n["id"]: n for n in data["nodes"]}
+    lands = {
+        nodes[e["src"]]["name"]: e["dst"].split(":")[2]
+        for e in data["edges"]
+        if e["type"] == "calls" and e.get("is_resolved") and e["src"] in nodes
+        and nodes[e["src"]]["name"] in ("H.onType", "H.onValue")
+    }
+    assert lands == {"H.onType": "2-2"}
 
 
 def test_a_name_nothing_imports_is_bound_to_no_namesake(tmp_path: Path) -> None:

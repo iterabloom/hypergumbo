@@ -4326,9 +4326,13 @@ def _extract_edges_from_file(
                         # the call site says, and the linkers bind it (the
                         # receiver's type through the caller's file's table,
                         # the method on that type through its hierarchy):
-                        # * ``self.m()`` / ``Self.m()`` / ``super.m()``: the
-                        #   enclosing type (``enclosing_class``; the parent for
-                        #   ``super``, ``super_receiver``);
+                        # * ``self.m()`` / ``super.m()``: the enclosing type
+                        #   (``enclosing_class``; the parent for ``super``,
+                        #   ``super_receiver``);
+                        # * ``Self.m()``: a call on the type, stated as
+                        #   ``T.m()`` written with the enclosing type's name
+                        #   (``qualifier``), so it reaches type members
+                        #   (WI-hinos);
                         # * ``T.m()`` with ``T`` a type's spelling and no
                         #   variable of that name: the owner as written
                         #   (``qualifier``) -- a type, or a module;
@@ -4343,15 +4347,19 @@ def _extract_edges_from_file(
                         # through to a bare-name bind. ``call_construct`` is
                         # ``"method"``: both taint gates read it (an untyped
                         # method call matches no catalogued entry).
+                        _self_type = (
+                            _receiver is not None and receiver_hint == "Self"
+                            and _receiver.type == "simple_identifier"
+                        )
                         _self_like = _receiver is not None and (
                             _receiver.type in ("self_expression", "super_expression")
-                            or (receiver_hint == "Self" and _receiver.type == "simple_identifier")
+                            or (_self_type and _owner_type is None)
                         )
                         receiver_type = (
                             _type_of(receiver_hint, node)
-                            if receiver_hint and not _self_like else None
+                            if receiver_hint and not (_self_like or _self_type) else None
                         )
-                        _qualifier: str | None = None
+                        _qualifier: str | None = _owner_type if _self_type else None
                         # INV-kotob: the chain head ``FileManager`` in
                         # ``FileManager.default.fileExists(...)`` is the TYPE
                         # itself -- unless the file declares a variable of
@@ -4360,7 +4368,7 @@ def _extract_edges_from_file(
                         if (
                             receiver_type is None
                             and receiver_hint
-                            and not _self_like
+                            and not (_self_like or _self_type)
                             and _swift_is_type_spelling(receiver_hint)
                             and receiver_hint not in declared_names
                         ):
