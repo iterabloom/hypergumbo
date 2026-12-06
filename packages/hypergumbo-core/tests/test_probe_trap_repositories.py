@@ -26,6 +26,8 @@ with that directory) writes the marker. The probe as it is writes nothing.
 # covers: packages/hypergumbo-core/src/hypergumbo_core/rust_analyzer_install.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/scip_python_install.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/scip_java_install.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/tool_path.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/partial_install_warnings.py
 from __future__ import annotations
 
 import os
@@ -459,3 +461,152 @@ class TestTheRunDeclaresItsRoot:
         assert cli.main(["symbols", str(boom)]) == 70
         assert seen == [one.resolve(), two.resolve(), boom.resolve()]
         assert analysis_root() is None
+
+
+# ---------------------------------------------------------------------------
+# A refusal is said as a refusal
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def refused_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
+    """The second review's LOW 5: ``PATH``'s first entry is a directory
+    outside the repository whose ``rust-analyzer`` is a link to the
+    repository's own, and no other copy is on ``PATH``. A Rust repository."""
+    repo, outbin, marker = tmp_path / "repo", tmp_path / "outbin", tmp_path / "marker"
+    (repo / "src").mkdir(parents=True)
+    (repo / "Cargo.toml").write_text('[package]\nname = "t"\nversion = "0.1.0"\n')
+    (repo / "src" / "main.rs").write_text("fn main() {}\n")
+    for name in ("rust-analyzer", "scip-python", "scip-java", "scip-typescript"):
+        _evil(repo, "bin", name, marker)
+        outbin.mkdir(exist_ok=True)
+        (outbin / name).symlink_to(repo / "bin" / name)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(outbin), _SYSTEM_PATH]))
+    for var in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return {"repo": repo, "outbin": outbin, "marker": marker}
+
+
+class TestFoundOnlyInside:
+    def test_the_trap_is_real(self, refused_trap: "dict[str, Path]") -> None:
+        assert _former_probe("rust-analyzer") is True
+        assert _fired(refused_trap["marker"])
+
+    def test_a_link_that_resolves_inside(self, refused_trap: "dict[str, Path]") -> None:
+        from hypergumbo_core.tool_path import found_only_inside
+
+        said = found_only_inside("rust-analyzer", refused_trap["repo"], os.environ)
+        assert said is not None
+        assert "resolves inside the analysed repository" in said
+        assert said.endswith("hypergumbo does not run a program the analysed repository supplies")
+        assert not _fired(refused_trap["marker"])
+
+    def test_an_entry_inside_the_repository_and_a_relative_entry(
+        self, trap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hypergumbo_core.tool_path import found_only_inside
+
+        _evil(trap["repo"], "bin", "rust-analyzer", trap["marker"])
+        monkeypatch.chdir(trap["repo"])
+        for entry in (str(trap["repo"] / "bin"), "bin"):
+            env = {"PATH": os.pathsep.join([entry, _SYSTEM_PATH])}
+            said = found_only_inside("rust-analyzer", trap["repo"], env)
+            assert said is not None and "only through a PATH entry" in said, entry
+        assert not _fired(trap["marker"])
+
+    def test_a_copy_outside_or_none_at_all_says_nothing(self, trap: "dict[str, Path]") -> None:
+        from hypergumbo_core.tool_path import found_only_inside
+
+        _honest(trap["outside"], "rust-analyzer")
+        env = {"PATH": os.pathsep.join([str(trap["outside"]), _SYSTEM_PATH])}
+        assert found_only_inside("rust-analyzer", trap["repo"], env) is None
+        assert found_only_inside("no-such-tool-xyz", trap["repo"], env) is None
+
+    def test_the_repositorys_path_is_shown_not_obeyed(self, tmp_path: Path) -> None:
+        from hypergumbo_core.tool_path import found_only_inside
+
+        repo = tmp_path / "repo"
+        tool = _script(repo / "b\x1b]0;x\x07" / "rust-analyzer", "exit 0\n")
+        said = found_only_inside("rust-analyzer", repo, {"PATH": str(tool.parent)})
+        assert said is not None and "\x1b" not in said and "\\x1b]0;x\\x07" in said
+
+
+class TestTheRustAnalyzerNoticeSaysWhatRan:
+    def _notice(self, repo: Path) -> str:
+        from hypergumbo_core.partial_install_warnings import check_partial_install_warnings
+        from hypergumbo_core.profile import detect_profile
+        from hypergumbo_core.linkers.registry import LinkerContext
+
+        warnings = check_partial_install_warnings(
+            detect_profile(repo), LinkerContext(repo_root=repo, symbols=[], edges=[]), emit_warnings=False,
+            repo_root=repo)
+        return "\n".join(w.message for w in warnings if w.category == "rust_analyzer_optin")
+
+    def test_enabled_but_refused_is_not_active(
+        self, refused_trap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv("HYPERGUMBO_RUST_ANALYZER", "1")
+        said = self._notice(refused_trap["repo"])
+        assert "ACTIVE" not in said and "IS RUNNING" not in said
+        assert said.startswith("rust-analyzer backend requested for this run but NOT running: ")
+        assert "resolves inside the analysed repository" in said
+        assert not _fired(refused_trap["marker"])
+
+    def test_enabled_and_missing_is_not_active(
+        self, trap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (trap["repo"] / "a.rs").write_text("fn main() {}\n")
+        monkeypatch.setenv("PATH", _SYSTEM_PATH)
+        monkeypatch.setenv("HYPERGUMBO_RUST_ANALYZER", "1")
+        said = self._notice(trap["repo"])
+        assert "not installed, or does not answer --version" in said and "ACTIVE" not in said
+
+    def test_not_enabled_and_refused_is_not_not_installed(
+        self, refused_trap: "dict[str, Path]",
+    ) -> None:
+        said = self._notice(refused_trap["repo"])
+        assert said.startswith("rust-analyzer is not used: ")
+        assert "not installed" not in said and "rustup component add" not in said
+
+    def test_enabled_and_available_is_active(
+        self, trap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Control: the present-tense disclosure stays when the backend runs."""
+        (trap["repo"] / "a.rs").write_text("fn main() {}\n")
+        _honest(trap["outside"], "rust-analyzer")
+        monkeypatch.setenv("PATH", os.pathsep.join([str(trap["outside"]), _SYSTEM_PATH]))
+        monkeypatch.setenv("HYPERGUMBO_RUST_ANALYZER", "1")
+        assert self._notice(trap["repo"]).startswith("rust-analyzer backend ACTIVE for this run")
+
+
+@pytest.mark.parametrize("backend,check", [
+    ("rust-analyzer", "_ensure_rust_analyzer_binary_or_exit"),
+    ("scip-python", "_ensure_scip_python_binary_or_exit"),
+    ("scip-java", "_ensure_scip_java_binary_or_exit"),
+    ("scip-typescript", "_ensure_scip_typescript_binary_or_exit"),
+])
+class TestTheBackendFlagSaysARefusal:
+    def test_refused(self, refused_trap: "dict[str, Path]", backend: str, check: str,
+                     capsys: Any) -> None:
+        from hypergumbo_core import cli
+
+        with pytest.raises(SystemExit) as exit_:
+            getattr(cli, check)(refused_trap["repo"])
+        err = capsys.readouterr().err
+        assert exit_.value.code == 2
+        assert "resolves inside the analysed repository" in err
+        assert "not installed" not in err
+        assert f"holds {backend} before it on PATH" in err
+        assert not _fired(refused_trap["marker"])
+
+    def test_missing_keeps_the_install_steps(self, trap: "dict[str, Path]", backend: str,
+                                             check: str, capsys: Any,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+        from hypergumbo_core import cli
+
+        monkeypatch.setenv("PATH", str(trap["outside"]))
+        with pytest.raises(SystemExit):
+            getattr(cli, check)(trap["repo"])
+        err = capsys.readouterr().err
+        assert "is not installed" in err and "resolves inside" not in err

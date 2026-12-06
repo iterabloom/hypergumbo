@@ -170,3 +170,38 @@ def resolve_outside(
     if _inside(real, _roots(repo_root)):
         return None, f"'{name}' resolves inside the analysed repository ({real})"
     return found, None
+
+
+def found_only_inside(
+    name: str,
+    repo_root: Optional[Path],
+    environ: Mapping[str, str],
+    *,
+    which: Optional[Which] = None,
+) -> Optional[str]:
+    """Why ``name`` is not run, when the only copy found is the repository's.
+
+    A sentence for the user, or ``None`` when ``name`` resolves outside the
+    repository or is on no ``PATH`` entry at all. Two ways to get one: the
+    first hit on the outside ``PATH`` resolves inside the repository or is
+    relative (:func:`resolve_outside`'s refusal), or the name is found only
+    through an entry :func:`outside_path` leaves out. A message that said
+    "not installed" there, with install steps, sent the user to install a
+    program they have; this says where it was and why it was not run. The
+    path is the repository's text, so control characters are made visible.
+    Only looked up, never run.
+    """
+    from .terminal_text import visible
+
+    binary, refused = resolve_outside(name, repo_root, environ, which=which)
+    if binary is not None:
+        return None
+    if refused is None:
+        look = which if which is not None else shutil.which
+        found = look(name, path=environ.get("PATH", ""))
+        if found is None:
+            return None
+        refused = (f"'{name}' is found only through a PATH entry that is "
+                   f"relative or inside the analysed repository ({found})")
+    return (f"{visible(refused)}, so it is not run: hypergumbo does not run a "
+            "program the analysed repository supplies")
