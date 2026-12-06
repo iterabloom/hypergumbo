@@ -129,7 +129,8 @@ How It Works
        receiver's known type (``receiver_type``). Every other call is
        emitted unresolved with the facts the shared pass reads
        (``receiver_type_hint``, ``qualifier``, ``enclosing_class``,
-       ``super_receiver``; see ``_extract_edges_from_file``), and ``inherited_calls`` decides from
+       ``super_receiver``, and ``receiver_origin`` for a receiver that is a
+       call's result; see ``_extract_edges_from_file``), and ``inherited_calls`` decides from
        the file's table; neither the file's short-name table nor a run-wide
        lookup of the callee's name binds a call (ADR-0064). An unresolved
        call's module slot is the receiver only when that names a type
@@ -251,7 +252,8 @@ from hypergumbo_core.overload_arity import (
 from hypergumbo_core.paths import normalize_path
 from hypergumbo_core.analyze.c_family import c_family_with_guards
 from hypergumbo_core.analyze.registry import register_analyzer
-from hypergumbo_core.analyze.var_scope import ScopedVarTypes
+from hypergumbo_core.analyze.var_scope import ScopedBindings, ScopedVarTypes
+from hypergumbo_core.receiver_origin import DEPTH_CAP, call_origin
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
@@ -2711,13 +2713,19 @@ _CSHARP_TYPE_WRITING_EXPRESSIONS: dict[str, str] = {
 }
 
 
+def _initializer_value(declarator: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
+    """The value a ``variable_declarator`` binds (the node after its ``=``;
+    the grammar gives it no field name), or None for ``Foo x;``."""
+    children = declarator.children
+    equals = next((i for i, c in enumerate(children) if c.type == "="), len(children))
+    return children[equals + 1] if equals + 1 < len(children) else None
+
+
 def _initializer_type(declarator: "tree_sitter.Node", source: bytes) -> Optional[str]:
     """The type of ``var x = e`` when ``e`` writes it (a ``new``, a cast, an
     ``as``), else None. A call's result is typed apart, when this file binds
     the call (:func:`_track_csharp_return_type`)."""
-    children = declarator.children
-    equals = next((i for i, c in enumerate(children) if c.type == "="), len(children))
-    value = children[equals + 1] if equals + 1 < len(children) else None
+    value = _initializer_value(declarator)
     field = _CSHARP_TYPE_WRITING_EXPRESSIONS.get(value.type) if value is not None else None
     written = value.child_by_field_name(field) if value is not None and field is not None else None
     return _declared_type(node_text(written, source)) if written is not None else None
@@ -2765,6 +2773,25 @@ def _argument_type(text: str) -> Optional[str]:
     return element_type + re.sub(
         r"\[([^\]]*)\]", lambda m: "[" + "," * m.group(1).count(",") + "]", rank,
     )
+
+
+def _transparent(node: "tree_sitter.Node") -> "tree_sitter.Node":
+    """``node`` seen through what does not change the value's type for a
+    call on it: parentheses (``(F()).M()``) and the null-forgiving ``!``
+    (``F()!.M()``, ``x!.M()``). NOT seen through: ``await`` (the value is
+    the task's result, not the call's: a receiver reached through it is
+    typed from no declared return type), a cast and ``as`` (they write a
+    type of their own), ``?.``."""
+    while True:
+        if node.type == "parenthesized_expression":
+            inner = next((c for c in node.named_children if c.type != "comment"), None)
+        elif node.type == "postfix_unary_expression" and node.children[-1].type == "!":
+            inner = node.named_children[0] if node.named_children else None
+        else:
+            return node
+        if inner is None:
+            return node  # pragma: no cover - the grammar requires the operand
+        node = inner
 
 
 def _local_declarations(
@@ -3264,7 +3291,16 @@ def _extract_edges_from_file(
       function or a local variable of that name is in scope (then it calls
       nothing the graph holds);
     - ``base.M()``: ``enclosing_class`` and ``super_receiver``, always (the
-      walk starts at the parent, so the caller's own override is skipped).
+      walk starts at the parent, so the caller's own override is skipped);
+    - a receiver none of these says anything about, when it is a call's
+      result: ``receiver_origin`` (ADR-0064 step 1), the producing call as a
+      stub of it would state it (``call_origin_of``), for an inline call
+      (``F().M()``, ``a.B().M()``, a chain to ``DEPTH_CAP`` calls) and a
+      ``var`` local whose initializer is a call (``var_origins``, scoped as
+      ``var_types``), seen through parentheses and ``!``. Not through
+      ``await`` (the producing call's declared type is the task's), a cast,
+      ``as``, or a property read (``F().Prop.M()``: the fact has no property
+      link).
 
     Every stub of a call says how many arguments it writes
     (``argument_count``), what each is (``arguments``) and how many type
@@ -3328,6 +3364,11 @@ def _extract_edges_from_file(
     # apart from it: a call's result types a receiver here (the return type
     # of a call this file binds), never an argument.
     argument_types = ScopedVarTypes()
+    # Where each ``var`` local of no type the analyzer knows CAME FROM, when
+    # its initializer is a call (``receiver_origin``; ADR-0064 step 1),
+    # scoped as ``var_types``. Every local a scope declares hides the name
+    # here first, so an outer ``var`` of the name does not answer for it.
+    var_origins: ScopedBindings[dict[str, Any]] = ScopedBindings()
 
     def is_method_group(name: str, at: "tree_sitter.Node") -> bool:
         """``name``, which no variable in scope has, names a method: a local
@@ -3459,7 +3500,9 @@ def _extract_edges_from_file(
         it: a typed variable, parameter or field (``var_types``), ``this._f``,
         ``new T(...)``, or a call this file resolves whose declared return
         type is a type name (``GetDb().Execute()``), the overloads it is
-        left among all declaring that one."""
+        left among all declaring that one. Seen through parentheses and
+        ``!`` (:func:`_transparent`)."""
+        receiver = _transparent(receiver)
         if receiver.type == "identifier":
             return var_types.get(node_text(receiver, source)) or None
         if receiver.type == "member_access_expression":
@@ -3478,14 +3521,132 @@ def _extract_edges_from_file(
                 return _declared_return_type(called)
         return None
 
+    def known_receiver_type(
+        receiver: "tree_sitter.Node", enclosing: Optional[str],
+    ) -> tuple[Optional[str], bool]:
+        """The type of an explicit receiver this file knows, and whether it
+        was found through a ``this.`` field chain (R1, else R3)."""
+        if receiver.type == "member_access_expression" and field_type_registry:
+            chained = _resolve_member_chain(receiver, source, field_type_registry, enclosing)
+            if chained is not None:
+                return chained, True
+        return receiver_type(receiver), False
+
+    def stated_qualifier(receiver: "tree_sitter.Node", enclosing: Optional[str]) -> Optional[str]:
+        """A receiver that can name a type or a namespace path, as written,
+        when it is no variable and no member of the enclosing type known
+        here: the ``qualifier`` a stub states (``Util.Helper()``)."""
+        qualifier = _dotted_receiver(receiver, source)
+        if qualifier is not None:
+            head = qualifier.split(".", 1)[0]
+            if (
+                head in var_types or head in declared_locals
+                or f"{enclosing}.{head}" in local_symbols
+            ):
+                return None
+        return qualifier
+
+    def call_origin_of(call: "tree_sitter.Node", budget: int) -> Optional[dict[str, Any]]:
+        """The ``receiver_origin`` of a value that is the result of the
+        invocation ``call``: the call stated as its own stub states it (its
+        callee, ``argument_count``, and of ``qualifier`` /
+        ``receiver_type_hint`` / ``enclosing_class`` / ``super_receiver`` /
+        ``call_construct`` what that stub would carry), and, when its own
+        receiver is untyped and itself a call's result, that receiver's
+        origin, at most ``budget`` calls deep in all.
+
+        A bare or ``this.`` call states its enclosing type even where the
+        analyzer binds it to the type's own method: that is what the call
+        is. None (no origin at all) where a stub of ``call`` would state
+        nothing the shared pass can answer from: a call this file binds by
+        lexical scope (a local function) or one a local of that name hides,
+        a call in no type, a receiver nothing types or names that is not a
+        call's result (a property read, an indexer, a cast, ``await``), a
+        callee that is no name (a delegate's ``f()()``), a chain past the
+        cap: a chain cut short would read its last link as a call with no
+        receiver and type the wrong call."""
+        if budget <= 0:
+            return None
+        callee = get_callee_name(call)
+        if callee is None:
+            return None
+        function = call.child_by_field_name("function")
+        receiver = (
+            function.child_by_field_name("expression")
+            if function is not None and function.type == "member_access_expression"
+            else None
+        )
+        count = _argument_count(call)
+        enclosing = _get_enclosing_class(call, source)
+        if receiver is None or receiver.type in ("this", "base"):
+            if receiver is None and (
+                callee in declared_locals
+                or _local_function_in_scope(call, callee, source) is not None
+            ):
+                return None
+            if not enclosing:
+                return None
+            return call_origin(
+                callee, argument_count=count, enclosing_class=enclosing,
+                super_receiver=receiver is not None and receiver.type == "base",
+            )
+        known, _ = known_receiver_type(receiver, enclosing)
+        if known is not None:
+            return call_origin(
+                callee, argument_count=count, receiver_type_hint=_written_type(known),
+                call_construct="method",
+            )
+        qualifier = stated_qualifier(receiver, enclosing)
+        if qualifier is not None:
+            return call_origin(
+                callee, argument_count=count, qualifier=qualifier, call_construct="method",
+            )
+        inner = origin_of(receiver, budget - 1)
+        if inner is None:
+            return None
+        return call_origin(callee, argument_count=count, call_construct="method", receiver=inner)
+
+    def origin_of(receiver: "tree_sitter.Node", budget: int) -> Optional[dict[str, Any]]:
+        """Where an untyped receiver came from (:func:`call_origin_of`), seen
+        through parentheses and ``!``: an inline call, or a ``var`` local
+        bound to one (``var_origins``). None for anything else."""
+        receiver = _transparent(receiver)
+        if receiver.type == "invocation_expression":
+            return call_origin_of(receiver, budget)
+        if receiver.type == "identifier":
+            return var_origins.get(node_text(receiver, source))
+        return None
+
+    def bind_var_origin(declarator: "tree_sitter.Node", name: str) -> None:
+        """``var name = F(..)`` in a scope: where the local's value came
+        from, when the declaration writes no type and the value (seen
+        through parentheses and ``!``) is a call. A tuple deconstruction
+        (``var (a, b) = F()``) binds no single value."""
+        named = declarator.child_by_field_name("name")
+        declaration = declarator.parent
+        written = declaration.child_by_field_name("type") if declaration is not None else None
+        value = _initializer_value(declarator)
+        if (
+            named is None or node_text(named, source) != name
+            or written is None or written.type != "implicit_type" or value is None
+        ):
+            return
+        value = _transparent(value)
+        if value.type == "invocation_expression":
+            origin = call_origin_of(value, DEPTH_CAP)
+            if origin is not None:
+                var_origins[name] = origin
+
     for node in iter_tree(tree.root_node):
         var_types.close_scopes_before(node)
         declared_locals.close_scopes_before(node)
         argument_types.close_scopes_before(node)
+        var_origins.close_scopes_before(node)
         if node.type in _CSHARP_VARIABLE_SCOPE_NODES:
             var_types.open_scope(node)
             declared_locals.open_scope(node)
             argument_types.open_scope(node)
+            var_origins.open_scope(node)
         # A declaration: its type by THE RULE (``_declared_type``). A local or
         # a parameter, typed or not, hides an outer variable of its name (a
         # field's type does not reach a local that shadows it). Outside every
@@ -3498,6 +3659,9 @@ def _extract_edges_from_file(
                 declared_locals[local_name] = ""
                 var_types[local_name] = local_type or ""
                 argument_types[local_name] = argument_type or ""
+                var_origins.hide(local_name)
+                if local_type is None and node.type == "variable_declarator":
+                    bind_var_origin(node, local_name)
             elif node.type == "variable_declarator":
                 if local_type:
                     var_types[local_name] = local_type
@@ -3620,16 +3784,11 @@ def _extract_edges_from_file(
 
             # The receiver's type: a field chain from ``this`` (R1), else what
             # this file knows of the receiver (R3).
-            known_type: Optional[str] = None
             meta: dict[str, object] = {"call_construct": "method"}
-            if receiver.type == "member_access_expression" and field_type_registry:
-                known_type = _resolve_member_chain(
-                    receiver, source, field_type_registry, enclosing_cls,
-                )
-                if known_type is not None:
-                    meta["receiver"] = "field_chain"
-            if known_type is None:
-                known_type = receiver_type(receiver)
+            known_type, via_chain = known_receiver_type(receiver, enclosing_cls)
+            if via_chain:
+                meta["receiver"] = "field_chain"
+            else:
                 meta["resolution_quality"] = "type_inferred"
             if known_type is not None:
                 found = type_members(known_type, callee_name, node)
@@ -3656,14 +3815,10 @@ def _extract_edges_from_file(
             # type of that name is visible from the caller. A name this file
             # knows as a variable, or as a member of the enclosing type, is
             # not a type: the call stays unresolved with no owner.
-            qualifier = _dotted_receiver(receiver, source)
-            if qualifier is not None:
-                head = qualifier.split(".", 1)[0]
-                if (
-                    head in var_types or head in declared_locals
-                    or f"{enclosing_cls}.{head}" in local_symbols
-                ):
-                    qualifier = None
+            # A receiver that is a call's result, or a ``var`` local bound to
+            # one, says where it came from (``receiver_origin``), for the
+            # shared pass to resolve that call and read its return type.
+            qualifier = stated_qualifier(receiver, enclosing_cls)
             edges.append(make_unresolved_edge(
                 "csharp", current_function.id, callee_name, line,
                 PASS_ID, run.execution_id,
@@ -3673,6 +3828,9 @@ def _extract_edges_from_file(
                 argument_count=argument_count,
                 arguments=arguments,
                 type_argument_count=type_arguments,
+                receiver_origin=(
+                    origin_of(receiver, DEPTH_CAP) if qualifier is None else None
+                ),
             ))
 
         # Object creation expression (new ClassName())
