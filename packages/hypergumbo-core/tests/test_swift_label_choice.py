@@ -663,6 +663,25 @@ class TestADisfavouredOverload:
         assert _calls(result) == []
         assert result.refused == [(stub.id, [as_int.id, as_string.id])]
 
+    def test_to_one_taking_the_same_types(self) -> None:
+        """TCA's ``store.send(.buttonTapped)`` beside ``send(_: Action)`` and
+        a disfavoured ``send(_: Action)`` returning another type: whatever
+        the disfavoured one can take, the other takes at the same written
+        type, so the attribute decides, though nothing shows either takes
+        the argument. Control: ``send(_: CaseKeyPath<Action, Void>)``
+        disfavoured meets it at another type: a tie."""
+        plain = _method("Store.send", BOOT, 2, [None], [_p("action", "Action")])
+        same = _method("Store.send", BOOT, 4, [None], [_p("action", "Action")],
+                       attributes=["_disfavoredOverload"])
+        other = _method("Store.send", BOOT, 6, [None], [_p("action", "CaseKeyPath<Action, Void>")],
+                        attributes=["_disfavoredOverload"])
+        stub = _stub("store.send", [{}], hint="Store")
+        world = {"store": _type("Store", BOOT), "run": CALLER, "p": plain, "s": same}
+        assert _calls(_link([stub], world)) == [plain.id]
+        result = _link([stub], {**world, "s": other})
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [plain.id, other.id])]
+
     def test_the_fact_read(self) -> None:
         assert disfavoured(self.MARKED) and not disfavoured(self.PLAIN)
         assert not disfavoured(_method("A.f", BOOT, 1, [], [], attributes=["discardableResult"]))

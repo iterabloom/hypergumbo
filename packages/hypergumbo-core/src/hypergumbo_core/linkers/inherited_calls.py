@@ -1564,6 +1564,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         )
         stated = arguments
 
+        def reading(c: Symbol) -> frozenset[Any] | None:
+            if not table.binds_by_label:
+                return None
+            return bound_types(
+                stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
+                language=language,
+            )
+
         def screen(candidates: list[Symbol]) -> list[Symbol]:
             return without_disfavoured([
                 c for c in candidates
@@ -1573,18 +1581,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     language=language,
                 ))
                 and MISMATCH not in judge(stated, c)
-            ], stated, judge)
+            ], stated, judge, reading)
 
         def prefer(
             candidates: list[Symbol], count: int | None, caller_id: str | None = None,
         ) -> list[Symbol]:
             return best_by_arity_shown(
-                candidates, count, stated, judge,
-                lambda c: bound_types(
-                    stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
-                    language=language,
-                ) if table.binds_by_label else None,
-                caller_id=caller_id,
+                candidates, count, stated, judge, reading, caller_id=caller_id,
             )
 
         return _Narrowing(after, screen, prefer)

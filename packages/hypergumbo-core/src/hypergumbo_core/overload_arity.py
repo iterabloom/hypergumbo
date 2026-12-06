@@ -496,6 +496,7 @@ def without_disfavoured(
     candidates: Sequence["Symbol"],
     arguments: Sequence[Mapping[str, Any]],
     judge: "Judge",
+    reading: Optional[Callable[["Symbol"], Optional[frozenset[Any]]]] = None,
 ) -> list["Symbol"]:
     """``candidates`` without each disfavoured one that another, not
     disfavoured, is shown to beat; else all of them.
@@ -515,15 +516,25 @@ def without_disfavoured(
     beside ``put(_: Int)`` and a disfavoured ``put(_: String)`` states no
     literal's type, and whether ``put(Int)`` can take it is not known, so the
     attribute decides nothing and the later steps judge both (a tie, where
-    nothing else tells them apart)."""
+    nothing else tells them apart).
+
+    Or viable whenever the disfavoured one is: a plain candidate that meets
+    the arguments at the same written parameter types (``reading``, as
+    :func:`best_by_arity_shown` reads it) takes whatever the disfavoured one
+    takes, so that one is set aside though nothing shows either takes the
+    call (TCA's ``send(_: Action)`` beside a disfavoured ``send(_: Action)``
+    of another result)."""
     count = len(arguments)
-    plain = [
-        list(judge(arguments, c)) for c in narrow_by_arity(candidates, count)
-        if not disfavoured(c)
-    ]
-    if not any(all(verdict in _SHOWN for verdict in other) for other in plain):
+    plain = [c for c in narrow_by_arity(candidates, count) if not disfavoured(c)]
+    if any(all(verdict in _SHOWN for verdict in judge(arguments, c)) for c in plain):
+        return [c for c in candidates if not disfavoured(c)]
+    if reading is None:
         return list(candidates)
-    return [c for c in candidates if not disfavoured(c)]
+    readings = [r for r in (reading(c) for c in plain) if r is not None]
+    return [
+        c for c in candidates
+        if not disfavoured(c) or (own := reading(c)) is None or own not in readings
+    ]
 
 
 #: The verdicts that show an argument fits its parameter.
