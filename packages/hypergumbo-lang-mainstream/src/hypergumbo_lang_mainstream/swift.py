@@ -1938,14 +1938,34 @@ def _swift_call_arguments(
 
 
 def _swift_is_key_path(value: "tree_sitter.Node | None") -> bool:
-    """Is ``value`` a key-path literal: ``\\.path``, ``\\Root.a.b``, ``\\.a?.b``?
-    The grammar writes the first component as a ``key_path_expression`` and
-    each further one as a ``navigation_expression`` on it; a call on a key
-    path (``\\.a.appending(path:)``) is not one, its result being another
-    value."""
-    while value is not None and value.type == "navigation_expression":
-        value = value.child_by_field_name("target")
+    """Is ``value`` a key-path literal: ``\\.path``, ``\\Root.a.b``, ``\\.a?.b``,
+    ``\\.path[id: 0].detail``? The grammar writes the first component as a
+    ``key_path_expression``, each further one as a ``navigation_expression``
+    on it, and a subscript component as a ``call_expression`` whose
+    arguments are bracketed; a call on a key path
+    (``\\.a.appending(path:)``, parenthesised) is not one, its result being
+    another value."""
+    while value is not None and (
+        value.type == "navigation_expression" or _swift_is_subscript(value)
+    ):
+        value = (
+            value.child_by_field_name("target") if value.type == "navigation_expression"
+            else value.named_children[0]
+        )
     return value is not None and value.type == "key_path_expression"
+
+
+def _swift_is_subscript(node: "tree_sitter.Node") -> bool:
+    """A ``call_expression`` whose arguments are in brackets (``a[i]``,
+    ``\\.path[id: 0]``): a subscript, not a call."""
+    if node.type != "call_expression":
+        return False
+    suffix = find_child_by_type(node, "call_suffix")
+    if suffix is None:  # pragma: no cover - a call_expression has a call_suffix
+        return False
+    # ``g { }``: a trailing closure alone, no argument list.
+    arguments = find_child_by_type(suffix, "value_arguments")
+    return arguments is not None and arguments.children[0].type == "["
 
 
 def _swift_closure_arity(closure: "tree_sitter.Node") -> Optional[int]:

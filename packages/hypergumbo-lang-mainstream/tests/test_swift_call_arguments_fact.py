@@ -70,6 +70,11 @@ class TestTheStubStatesItsArguments:
         ("    k.m(\\.a, y: \\K.b.c, f: \\.d?.e)\n", "m",
          [KEY_PATH, {"label": "y", **KEY_PATH}, {"label": "f", **KEY_PATH}]),
         ("    k.m(\\.a.appending(path: \\.b), .c)\n", "m", [{}, {}]),
+        # A subscript component (brackets) is part of the key path; a
+        # subscript of a value is not one.
+        ("    k.m(\\.path[id: 0].detail, y: \\.xs[1])\n", "m",
+         [KEY_PATH, {"label": "y", **KEY_PATH}]),
+        ("    k.m(xs[0], y: f(0), z: g { 1 })\n", "m", [{}, {"label": "y"}, {"label": "z"}]),
     ])
     def test_entries(self, tmp_path: Path, call: str, method: str, expected: list[dict[str, str]]) -> None:
         stubs = _stubs(tmp_path / "s", call, method)
