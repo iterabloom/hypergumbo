@@ -68,5 +68,5 @@ def test_a_real_survey_of_a_small_tree(tmp_path: Path, capsys: pytest.CaptureFix
     assert ma.run_compare(arm, arm) == 0
     (row,) = ma.read_rows(arm / ma.MEASURED)
     assert int(row["calls_before"]) >= 2  # helper -> twice, open -> size at least
-    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "0")
+    assert (row["gained"], row["lost"], row["repointed"], row["retyped"]) == ("0", "0", "0", "0")
     assert "proj" in capsys.readouterr().out

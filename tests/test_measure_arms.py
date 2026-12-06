@@ -123,7 +123,7 @@ def test_identity_moves_nothing(tmp_path: Path) -> None:
     es = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 21])]
     row = _compare(tmp_path, es, es)
     assert row["calls_before"] == row["calls_after"] == "3"  # reach: three sites counted
-    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "0")
+    assert (row["gained"], row["lost"], row["repointed"]) == ("0", "0", "0")
     assert row["state"] == "clean" and row["commit"] == SHA_C
 
 
@@ -132,11 +132,11 @@ def test_one_gained_one_lost_one_repointed(tmp_path: Path) -> None:
     new = [edge(S, D1, 10), edge(S, D4, 30), edge(S, D5, 40)]
     row = _compare(tmp_path, base, new)
     assert (row["calls_before"], row["calls_after"]) == ("3", "3")
-    assert row["calls_gained"] == "1"      # D5 at 40
-    assert row["calls_lost"] == "1"        # D2 at 20
-    assert row["calls_repointed"] == "1"   # 30: D3 -> D4, once, not a loss plus a gain
+    assert row["gained"] == "1"      # D5 at 40
+    assert row["lost"] == "1"        # D2 at 20
+    assert row["repointed"] == "1"   # 30: D3 -> D4, once, not a loss plus a gain
     lists = tmp_path / "new" / "compare_base" / "t"
-    assert json.loads((lists / "calls_repointed.jsonl").read_text()) == [S, 30, D3, D4]
+    assert json.loads((lists / "repointed.jsonl").read_text()) == [S, 30, D3, D4]
 
 
 def test_a_repoint_to_another_name_is_one_repoint(tmp_path: Path) -> None:
@@ -145,7 +145,7 @@ def test_a_repoint_to_another_name_is_one_repoint(tmp_path: Path) -> None:
     ctor = nid("Box.init", kind="constructor", span="6-7")
     row = _compare(tmp_path, [edge(S, ty, 12)], [edge(S, ctor, 12)], NODES + [ty, ctor],
                    NODES + [ty, ctor])
-    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "1")
+    assert (row["gained"], row["lost"], row["repointed"]) == ("0", "0", "1")
 
 
 def test_a_merged_edge_losing_one_call_line_loses_one_site(tmp_path: Path) -> None:
@@ -153,9 +153,9 @@ def test_a_merged_edge_losing_one_call_line_loses_one_site(tmp_path: Path) -> No
     new = [edge(S, D1, 10, call_lines=[10, 30])]
     row = _compare(tmp_path, base, new)
     assert (row["calls_pairs_before"], row["calls_pairs_after"]) == ("1", "1")  # the pair is kept
-    assert (row["calls_before"], row["calls_after"], row["calls_lost"]) == ("3", "2", "1")
+    assert (row["calls_before"], row["calls_after"], row["lost"]) == ("3", "2", "1")
     summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
-    assert summary["within_kept_pairs"]["calls"] == {"lost_pair_kept": 1, "gained_pair_existed": 0}
+    assert summary["within_kept_pairs"] == {"lost_pair_kept": 1, "gained_pair_existed": 0}
 
 
 def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path) -> None:
@@ -165,19 +165,21 @@ def test_an_edge_stands_for_every_site_of_the_stub_it_supersedes(tmp_path: Path)
         other = edge(S, EXT, 40, etype="instantiates", resolved=False, superseded_by=edge_id)
         return [stub, other, dict(edge(S, D1, first), id=edge_id)]
     row = _compare(tmp_path, arm("edge:a", 10), arm("edge:b", 20))
-    assert (row["calls_before"], row["calls_after"]) == ("3", "3")  # reach: the stub's three sites
-    assert (row["calls_gained"], row["calls_lost"]) == ("0", "0")   # its first line moved, no site did
-    assert (row["calls_pairs_before"], row["instantiates_before"]) == ("1", "0")
+    # reach: the stub's three sites, and the other stub's one site whatever its type
+    assert (row["before"], row["after"]) == ("4", "4")
+    assert (row["gained"], row["lost"]) == ("0", "0")   # its first line moved, no site did
+    # a site takes the type of the edge that answers it
+    assert (row["calls_before"], row["calls_pairs_before"], row["instantiates_before"]) == ("4", "1", "0")
     lone = [dict(edge(S, D1, 10), id="edge:c"),
             edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:elsewhere")]
-    units, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": lone}),
-                                 "swift", "calls")
+    units, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": lone}),
+                                    "swift")
     assert set(units) == {(S, 10, D1)}  # control: a stub superseded by another edge adds nothing
     varied = [dict(edge(S, D1, 10), id="edge:v"),
               edge(S, EXT, 10, resolved=False, call_lines=[10, 20], superseded_by="edge:v",
                    qualifier_values=["WithCache", "WithoutCache"])]
-    units, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": varied}),
-                                 "swift", "calls")
+    units, _, _ = ma.resolved_units(ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": varied}),
+                                    "swift")
     assert set(units) == {(S, 10, D1)}  # sites that differ are not all answered by one edge
 
 
@@ -186,9 +188,9 @@ def test_resolved_by_values_is_read_beside_resolved_by(tmp_path: Path) -> None:
     new = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 25],
                                  resolved_by_values=["own_type", "receiver_origin"])]
     row = _compare(tmp_path, base, new)
-    assert row["calls_gained"] == "2"
+    assert row["gained"] == "2"
     summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
-    assert summary["within_kept_pairs"]["calls"] == {"lost_pair_kept": 0, "gained_pair_existed": 0}
+    assert summary["within_kept_pairs"] == {"lost_pair_kept": 0, "gained_pair_existed": 0}
     samples = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text()
     assert "[own_type|receiver_origin]" in samples
     one = edge(S, D1, 10, resolved_by="own_type")
@@ -204,7 +206,7 @@ def test_a_renamed_id_is_a_rename_and_its_edges_match_through_it(tmp_path: Path)
     row = _compare(tmp_path, base, new, NODES, new_nodes)
     assert row["ids_renamed"] == "2"
     assert (row["ids_gone"], row["ids_new"]) == ("0", "0")
-    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("0", "0", "0")
+    assert (row["gained"], row["lost"], row["repointed"]) == ("0", "0", "0")
     summary = json.loads((tmp_path / "new" / "compare_base" / "t" / "summary.json").read_text())
     assert summary["renamed"] == {S: moved_s, D1: moved_d1}
 
@@ -239,7 +241,7 @@ def test_external_unresolved_and_superseded_edges_are_left_out(tmp_path: Path) -
     base = [edge(S, D1, 10)]
     row = _compare(tmp_path, base, base + left_out)
     assert row["calls_before"] == "1"
-    assert (row["calls_after"], row["calls_gained"]) == ("1", "0")
+    assert (row["calls_after"], row["gained"]) == ("1", "0")
 
 
 def test_another_languages_edges_are_left_out(tmp_path: Path) -> None:
@@ -248,18 +250,68 @@ def test_another_languages_edges_are_left_out(tmp_path: Path) -> None:
     base = [edge(S, D1, 10)]
     new = base + [edge(k, D2, 5), edge(no_node, D2, 6)]
     row = _compare(tmp_path, base, new, NODES + [k], NODES + [k])
-    assert (row["calls_after"], row["calls_gained"]) == ("1", "0")
+    assert (row["calls_after"], row["gained"]) == ("1", "0")
     kotlin = ma.compare_arms(ma.Arm.of({"nodes": [node(i) for i in NODES + [k]], "edges": base}),
                              ma.Arm.of({"nodes": [node(i) for i in NODES + [k]], "edges": new}),
                              "kotlin")
-    assert kotlin.types["calls"].after == 1  # control: the kotlin caller is counted for kotlin
+    assert kotlin.after == 1  # control: the kotlin caller is counted for kotlin
 
 
 def test_instantiates_is_counted_apart(tmp_path: Path) -> None:
     base = [edge(S, D1, 10)]
     new = [edge(S, D1, 10), edge(S, D2, 11, etype="instantiates")]
     row = _compare(tmp_path, base, new)
-    assert (row["calls_gained"], row["instantiates_gained"]) == ("0", "1")
+    assert row["gained"] == "1"
+    assert (row["calls_before"], row["calls_after"]) == ("1", "1")
+    assert (row["instantiates_before"], row["instantiates_after"]) == ("0", "1")
+
+
+BOX = nid("Box", kind="class", path="B.swift", span="5-9")
+BOX_INIT = nid("Box.init", kind="constructor", path="B.swift", span="6-7")
+
+
+def test_a_retyped_edge_is_retyped_not_lost_and_gained(tmp_path: Path) -> None:
+    """Review case `retype`: calls -> instantiates at one site, one destination."""
+    row = _compare(tmp_path, [edge(S, BOX, 10)], [edge(S, BOX, 10, etype="instantiates")],
+                   NODES + [BOX], NODES + [BOX])
+    assert (row["before"], row["after"]) == ("1", "1")  # reach: the site is in both arms
+    assert (row["gained"], row["lost"], row["repointed"], row["retyped"]) == ("0", "0", "0", "1")
+    assert (row["calls_before"], row["calls_after"]) == ("1", "0")  # the per-type shift stays shown
+    assert (row["instantiates_before"], row["instantiates_after"]) == ("0", "1")
+    out = tmp_path / "new" / "compare_base" / "t"
+    assert json.loads((out / "retyped.jsonl").read_text()) == [S, 10, BOX, "calls", "instantiates"]
+    (line,) = (out / "samples.txt").read_text().splitlines()
+    assert line.startswith("retyped calls->instantiates  A.swift:10 ")
+
+
+@pytest.mark.parametrize("stub_type", ["calls", "instantiates"])
+def test_a_stub_answered_by_an_edge_of_another_type_keeps_its_sites(tmp_path: Path,
+                                                                    stub_type: str) -> None:
+    """Review cases `retype_stub` (the stub stays `calls`) and `retype_both`."""
+    def arm(etype: str, st: str) -> list[dict[str, Any]]:
+        stub = edge(S, EXT, 10, etype=st, resolved=False, call_lines=[10, 20, 30],
+                    superseded_by="edge:e")
+        return [stub, dict(edge(S, BOX, 10, etype=etype), id="edge:e")]
+    row = _compare(tmp_path, arm("calls", "calls"), arm("instantiates", stub_type),
+                   NODES + [BOX], NODES + [BOX])
+    assert (row["before"], row["after"]) == ("3", "3")
+    assert (row["gained"], row["lost"], row["repointed"], row["retyped"]) == ("0", "0", "0", "3")
+
+
+def test_a_retype_to_another_destination_is_one_repoint(tmp_path: Path) -> None:
+    """A type re-pointed to the initializer the construction selects, re-typed on the way."""
+    row = _compare(tmp_path, [edge(S, BOX, 12)],
+                   [edge(S, BOX_INIT, 12, etype="instantiates")],
+                   NODES + [BOX, BOX_INIT], NODES + [BOX, BOX_INIT])
+    assert (row["gained"], row["lost"], row["retyped"]) == ("0", "0", "0")
+    assert (row["repointed"], row["repointed_retyped"]) == ("1", "1")
+
+
+def test_a_site_reached_by_both_types_counts_once(tmp_path: Path) -> None:
+    both = [edge(S, BOX, 10), edge(S, BOX, 10, etype="instantiates")]
+    row = _compare(tmp_path, [edge(S, BOX, 10)], both, NODES + [BOX], NODES + [BOX])
+    assert (row["before"], row["after"], row["retyped"]) == ("1", "1", "1")
+    assert (row["calls_after"], row["instantiates_after"]) == ("1", "1")
 
 
 def test_gz_and_plain_maps_read_alike(tmp_path: Path) -> None:
@@ -269,7 +321,7 @@ def test_gz_and_plain_maps_read_alike(tmp_path: Path) -> None:
     assert (n / "t.json").is_file() and not (n / "t.json.gz").exists()
     assert ma.run_compare(b, n) == 0
     (row,) = rows(n)
-    assert row["calls_before"] == row["calls_after"] == "2" and row["calls_gained"] == "0"
+    assert row["calls_before"] == row["calls_after"] == "2" and row["gained"] == "0"
     # decided by the bytes: a gzipped map with a plain name, a plain one named .gz
     (tmp_path / "x.json").write_bytes((b / "t.json.gz").read_bytes())
     (tmp_path / "y.json.gz").write_bytes((n / "t.json").read_bytes())
@@ -298,14 +350,14 @@ def test_sample_lines_take_the_line_from_the_right_arm(tmp_path: Path) -> None:
     base = [edge(S, D1, 10, call_lines=[10, 20]), edge(other, D3, 7)]
     new = [edge(S, D1, 10), edge(S, D2, 20), edge(S, D4, 33)]
     row = _compare(tmp_path, base, new, NODES + [other], NODES + [other])
-    assert (row["calls_gained"], row["calls_lost"], row["calls_repointed"]) == ("1", "1", "1")
+    assert (row["gained"], row["lost"], row["repointed"]) == ("1", "1", "1")
     samples = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text().splitlines()
-    rep = next(s for s in samples if " repointed " in s)
+    rep = next(s for s in samples if s.startswith("repointed "))
     # the old edge's own line is 10; the re-pointed site is at 20
     assert "A.swift:20 " in rep and "old: T1.m1 (T.swift:10)" in rep and "new: T2.m2 (T.swift:20)" in rep
-    gained = next(s for s in samples if " gained " in s)
+    gained = next(s for s in samples if s.startswith("gained "))
     assert "A.swift:33 " in gained and "old: -" in gained
-    lost = next(s for s in samples if " lost " in s)
+    lost = next(s for s in samples if s.startswith("lost "))
     assert "B.swift:7 " in lost and "new: -" in lost
     assert len(samples) == 3  # one line per site
 
@@ -318,7 +370,7 @@ def test_a_sample_line_is_one_line_whatever_the_names(tmp_path: Path) -> None:
     n = make_arm(tmp_path / "new", {"t": (nodes, [edge(caller, impl, 2)])}, lang="rust")
     assert ma.run_compare(b, n) == 0
     samples = (n / "compare_base" / "t" / "samples.txt").read_text().splitlines()
-    assert samples == ["calls gained  I.rs:2  in run  old: -  new: ( Yes, Stmt<T>, )..execute (I.rs:5) [-]"]
+    assert samples == ["gained calls  I.rs:2  in run  old: -  new: ( Yes, Stmt<T>, )..execute (I.rs:5) [-]"]
 
 
 def test_samples_are_seeded_and_bounded(tmp_path: Path) -> None:
@@ -358,7 +410,7 @@ def test_an_arm_without_manifest_is_refused_unless_legacy(tmp_path: Path) -> Non
         ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True)
     assert ma.run_compare(tmp_path / "b", tmp_path / "n", no_manifest=True, language="swift") == 0
     (row,) = rows(tmp_path / "n")
-    assert (row["state"], row["commit"], row["calls_gained"]) == ("legacy", "-", "1")
+    assert (row["state"], row["commit"], row["gained"]) == ("legacy", "-", "1")
 
 
 def test_legacy_trees_file_gives_languages_and_filters(tmp_path: Path) -> None:
@@ -393,14 +445,15 @@ def test_the_accounting_check_refuses_a_broken_count(tmp_path: Path,
 
 
 def test_the_accounting_check_names_each_broken_identity() -> None:
-    t = ma.TypeDiff(before=1, after=1, gained=[], lost=[("s", 1, "d")],
-                    repointed=[("s", 2, "a", "b"), ("s", 2, "a", "c")],
+    d = ma.TreeDiff({}, ma.Counter(), ma.Counter(), 0, gained=[], lost=[("s", 1, "d")],
+                    repointed=[("s", 2, "a", "b"), ("s", 2, "a", "c")], retyped=[("s", 5, "x")],
                     base_edges={("s", 1, "d"): {}}, new_edges={("s", 9, "e"): {}})
-    bad = ma.check_accounting(ma.TreeDiff({"calls": t}, {}, ma.Counter(), ma.Counter(), 0))
+    bad = ma.check_accounting(d)
     assert any("after 1 != before 1 - lost 1 + gained 0" in b for b in bad)
     assert any("counted twice" in b for b in bad)
     assert any("only the base has" in b for b in bad)
     assert any("only the after arm has" in b for b in bad)
+    assert any("re-typed 1 is not a set of sites both arms have" in b for b in bad)
 
 
 def test_the_self_comparison_refuses_an_instrument_that_moves_a_map(

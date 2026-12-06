@@ -38,16 +38,25 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     same commit, identity, flags and tree commit is skipped and said.
 
 ``compare <base-dir> <new-dir>``
-    THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)`` for
-    edges of type ``calls`` and, counted apart, ``instantiates``, whose caller
-    is of the language (its node's ``language``, else the id's prefix). An
+    THE UNIT IS A RESOLVED CALL SITE: ``(caller, call line, destination)``,
+    WHATEVER THE EDGE TYPE (``calls`` or ``instantiates``), whose caller is of
+    the language (its node's ``language``, else the id's prefix). The type is
+    an attribute of the site: a site both arms have under different types is
+    RE-TYPED (its own column, list and sample; never lost, gained or
+    re-pointed), and a re-point whose two sides differ in type is counted
+    again in ``repointed_retyped``. So a build that re-types thousands of
+    ``calls`` edges to ``instantiates`` reads as that many re-typed sites,
+    not as that many losses in one column and gains in another. The row keeps
+    ``<type>_before`` / ``<type>_after`` (sites reached by an edge of that
+    type; a site reached by both counts in both) and the pairs and ties per
+    type, so the shift between types stays visible. An
     edge is resolved when ``is_resolved`` is true, its destination is a node of
     the map whose kind is not ``external_symbol`` (the stand-in an unresolved
     stub points at), and it carries no ``meta.superseded_by``. Its call lines
     are ``meta.call_lines`` when present (a merged edge stands for every line
     there) and ``line`` otherwise, which is the product's own reading
-    (``ir._edge_call_lines``), PLUS the call lines of every stub whose
-    ``meta.superseded_by`` names it and whose sites agree on every per-site
+    (``ir._edge_call_lines``), PLUS the call lines of every stub, of either
+    type, whose ``meta.superseded_by`` names it and whose sites agree on every per-site
     fact (no ``<key>_values`` on the stub). A linker that resolves a merged
     stub emits one edge carrying the stub's first line and marks the stub
     superseded by it, so that edge stands for every site of the stub; read
@@ -66,8 +75,8 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     Per (caller, line) the destinations of the two arms are diffed: when the
     base lost ``r`` destinations there and the after arm gained ``a``,
     ``min(r, a)`` are RE-POINTED (one site, counted once, never as a loss plus
-    a gain), the rest lost or gained. Pairing is by count, not by name, so a
-    re-point from a type to its constructor counts as one; a line holding two
+    a gain), the rest lost or gained. Pairing is by count, not by name or type,
+    so a re-point from a type to its constructor counts as one; a line holding two
     different calls, one losing its target and the other gaining one, also
     counts as one re-point, which puts it in the re-pointed sample to be read.
     A node id gone from the base whose (path, name, kind) is held by exactly
@@ -80,6 +89,9 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     when either fails no row is written. Ties are the sites of unresolved,
     unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
     whose sites differ, ``candidates_values``, counts once: a lower bound).
+    The lists are ``<kind>.jsonl`` for gained, lost, repointed and retyped
+    (a re-typed entry ends with its old and new types), and ``samples.txt``
+    starts each line with the kind and the type(s), ``a->b`` when they differ.
     ``summary.json`` beside the lists says how many lost sites keep their
     pair and how many gained sites belong to a pair the base had (what a pair
     count cannot see). Rows are appended to ``<new-dir>/MEASURED.tsv``; the arms must agree on
@@ -138,9 +150,10 @@ _KB_PER_GB = 1024 * 1024
 
 COLUMNS: tuple[str, ...] = (
     "commit", "state", "analyzer_identity", "trees_sha256", "base_commit", "tree", "language",
+    "before", "after", "gained", "lost", "repointed", "repointed_retyped", "retyped",
+    "pairs_before", "pairs_after",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
-        "before", "after", "gained", "lost", "repointed", "ties_before", "ties_after",
-        "pairs_before", "pairs_after")),
+        "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
     "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after", "measured_at",
 )
 
@@ -475,23 +488,46 @@ class Arm:
 
 Site = tuple[str, Any]          # (caller id, line)
 Unit = tuple[str, Any, str]     # (caller id, line, destination id)
+Repoint = tuple[str, Any, str, str]  # (caller id, line, old destination, new destination)
 
 
 @dataclass
-class TypeDiff:
+class TypeCounts:
+    """What one edge type holds in each arm: its sites, pairs and ties. A site
+    reached by both types counts in both; the type-blind columns count it once."""
     before: int = 0
     after: int = 0
-    gained: list[Unit] = field(default_factory=list)
-    lost: list[Unit] = field(default_factory=list)
-    repointed: list[tuple[str, Any, str, str]] = field(default_factory=list)
-    ties_before: int = 0
-    ties_after: int = 0
     pairs_before: int = 0
     pairs_after: int = 0
-    capped_before: int = 0
-    capped_after: int = 0
+    ties_before: int = 0
+    ties_after: int = 0
+
+
+@dataclass
+class TreeDiff:
+    renamed: dict[str, str]
+    ids_gone: Counter[tuple[str, str]]
+    ids_new: Counter[tuple[str, str]]
+    ids_unchanged: int
+    gained: list[Unit] = field(default_factory=list)
+    lost: list[Unit] = field(default_factory=list)
+    repointed: list[Repoint] = field(default_factory=list)
+    retyped: list[Unit] = field(default_factory=list)
     base_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
     new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
+    base_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
+    new_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
+    per_type: dict[str, TypeCounts] = field(default_factory=dict)
+    capped_before: int = 0
+    capped_after: int = 0
+
+    @property
+    def before(self) -> int:
+        return len(self.base_edges)
+
+    @property
+    def after(self) -> int:
+        return len(self.new_edges)
 
     @property
     def base_units(self) -> set[Unit]:
@@ -501,14 +537,10 @@ class TypeDiff:
     def new_units(self) -> set[Unit]:
         return set(self.new_edges)
 
-
-@dataclass
-class TreeDiff:
-    types: dict[str, TypeDiff]
-    renamed: dict[str, str]
-    ids_gone: Counter[tuple[str, str]]
-    ids_new: Counter[tuple[str, str]]
-    ids_unchanged: int
+    @property
+    def repointed_retyped(self) -> list[Repoint]:
+        return [r for r in self.repointed
+                if self.base_types[(r[0], r[1], r[2])] != self.new_types[(r[0], r[1], r[3])]]
 
 
 def _same_name(n: dict[str, Any]) -> tuple[Any, ...]:
@@ -542,24 +574,29 @@ def find_renames(base: Arm, new: Arm) -> dict[str, str]:
     return rename
 
 
-def resolved_units(arm: Arm, language: str, etype: str,
-                   rename: Optional[dict[str, str]] = None) -> tuple[dict[Unit, dict[str, Any]], int]:
-    """Every resolved site of the type and language, with the edge it is read from,
-    and the number of edges whose ``call_lines`` sit at the cap."""
+def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = None,
+                   ) -> tuple[dict[Unit, dict[str, Any]], dict[Unit, frozenset[str]], int]:
+    """Every resolved site of the language, whatever its edge type: the edge it is
+    read from, the edge types that reach it, and the number of edges whose
+    ``call_lines`` sit at the cap."""
     rename = rename or {}
     answered: dict[str, list[Any]] = defaultdict(list)
     capped_stub_targets: set[str] = set()
     for e in arm.edges:
         meta = e.get("meta") or {}
         sup = meta.get("superseded_by")
-        if sup and e.get("type") == etype and not any(k.endswith("_values") for k in meta):
+        # Whatever the stub's type: a stub left `calls` and superseded by an
+        # `instantiates` edge is still answered by it.
+        if sup and not any(k.endswith("_values") for k in meta):
             answered[sup] += edge_lines(e)
             if len(meta.get("call_lines") or ()) >= CALL_LINES_CAP:
                 capped_stub_targets.add(sup)
     units: dict[Unit, dict[str, Any]] = {}
+    types: dict[Unit, set[str]] = defaultdict(set)
     capped = 0
     for e in arm.edges:
-        if e.get("type") != etype or not e.get("is_resolved"):
+        etype = e.get("type")
+        if etype not in EDGE_TYPES or not e.get("is_resolved"):
             continue
         meta = e.get("meta") or {}
         if "superseded_by" in meta or not arm.is_repo_node(e["dst"]):
@@ -572,7 +609,8 @@ def resolved_units(arm: Arm, language: str, etype: str,
         src, dst = rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])
         for line in edge_lines(e) + answered.get(e.get("id", ""), []):
             units.setdefault((src, line, dst), e)
-    return units, capped
+            types[(src, line, dst)].add(str(etype))
+    return units, {u: frozenset(t) for u, t in types.items()}, capped
 
 
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
@@ -597,9 +635,9 @@ def _id_name(nid: str) -> str:
 
 
 def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
-               ) -> tuple[list[Unit], list[Unit], list[tuple[str, Any, str, str]]]:
+               ) -> tuple[list[Unit], list[Unit], list[Repoint]]:
     """Gained, lost and re-pointed sites; a re-point pairs one destination the base
-    lost at a (caller, line) with one the after arm gained there."""
+    lost at a (caller, line) with one the after arm gained there. Type-blind."""
     before: dict[Site, set[str]] = defaultdict(set)
     after: dict[Site, set[str]] = defaultdict(set)
     for s, ln, d in base_units:
@@ -608,7 +646,7 @@ def diff_sites(base_units: Iterable[Unit], new_units: Iterable[Unit],
         after[(s, ln)].add(d)
     gained: list[Unit] = []
     lost: list[Unit] = []
-    repointed: list[tuple[str, Any, str, str]] = []
+    repointed: list[Repoint] = []
     for site in sorted(set(before) | set(after), key=repr):
         removed = sorted(before.get(site, set()) - after.get(site, set()))
         added = sorted(after.get(site, set()) - before.get(site, set()))
@@ -636,49 +674,54 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     renamed_targets = set(rename.values())
     fresh = Counter((new.language_of(i), str(n.get("kind"))) for i, n in new.nodes.items()
                     if i not in base.nodes and i not in renamed_targets)
-    result = TreeDiff({}, rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes))
+    bu, btypes, bcap = resolved_units(base, language, rename)
+    nu, ntypes, ncap = resolved_units(new, language)
+    gained, lost, repointed = diff_sites(bu, nu)
+    retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
+    per_type = {}
     for etype in EDGE_TYPES:
-        bu, bcap = resolved_units(base, language, etype, rename)
-        nu, ncap = resolved_units(new, language, etype)
-        gained, lost, repointed = diff_sites(bu, nu)
-        result.types[etype] = TypeDiff(
-            before=len(bu), after=len(nu), gained=gained, lost=lost, repointed=repointed,
-            ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype),
-            pairs_before=len({(s, d) for s, _, d in bu}), pairs_after=len({(s, d) for s, _, d in nu}),
-            capped_before=bcap, capped_after=ncap, base_edges=bu, new_edges=nu)
-    return result
+        b = [u for u, ts in btypes.items() if etype in ts]
+        n = [u for u, ts in ntypes.items() if etype in ts]
+        per_type[etype] = TypeCounts(
+            before=len(b), after=len(n),
+            pairs_before=len({(s, d) for s, _, d in b}), pairs_after=len({(s, d) for s, _, d in n}),
+            ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype))
+    return TreeDiff(rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes),
+                    gained=gained, lost=lost, repointed=repointed, retyped=retyped,
+                    base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
+                    per_type=per_type, capped_before=bcap, capped_after=ncap)
 
 
-def check_accounting(diff: TreeDiff) -> list[str]:
-    """The identities every result must satisfy; the failures, empty when it holds."""
+def check_accounting(d: TreeDiff) -> list[str]:
+    """Bookkeeping: the lists must make up the two site sets. The failures, empty when it holds."""
     bad = []
-    for etype, t in diff.types.items():
-        if t.after != t.before - len(t.lost) + len(t.gained):
-            bad.append(f"{etype}: after {t.after} != before {t.before} - lost {len(t.lost)} "
-                       f"+ gained {len(t.gained)}")
-        olds = [(s, ln, o) for s, ln, o, _ in t.repointed]
-        news = [(s, ln, n) for s, ln, _, n in t.repointed]
-        if len(set(olds)) != len(olds) or len(set(news)) != len(news):
-            bad.append(f"{etype}: a re-pointed site is counted twice")
-        only_base = t.base_units - t.new_units
-        only_new = t.new_units - t.base_units
-        if set(t.lost) | set(olds) != only_base or len(t.lost) + len(olds) != len(only_base):
-            bad.append(f"{etype}: lost {len(t.lost)} + re-pointed {len(olds)} do not make the "
-                       f"{len(only_base)} sites only the base has")
-        if set(t.gained) | set(news) != only_new or len(t.gained) + len(news) != len(only_new):
-            bad.append(f"{etype}: gained {len(t.gained)} + re-pointed {len(news)} do not make the "
-                       f"{len(only_new)} sites only the after arm has")
+    if d.after != d.before - len(d.lost) + len(d.gained):
+        bad.append(f"after {d.after} != before {d.before} - lost {len(d.lost)} "
+                   f"+ gained {len(d.gained)}")
+    olds = [(s, ln, o) for s, ln, o, _ in d.repointed]
+    news = [(s, ln, n) for s, ln, _, n in d.repointed]
+    if len(set(olds)) != len(olds) or len(set(news)) != len(news):
+        bad.append("a re-pointed site is counted twice")
+    only_base = d.base_units - d.new_units
+    only_new = d.new_units - d.base_units
+    if set(d.lost) | set(olds) != only_base or len(d.lost) + len(olds) != len(only_base):
+        bad.append(f"lost {len(d.lost)} + re-pointed {len(olds)} do not make the "
+                   f"{len(only_base)} sites only the base has")
+    if set(d.gained) | set(news) != only_new or len(d.gained) + len(news) != len(only_new):
+        bad.append(f"gained {len(d.gained)} + re-pointed {len(news)} do not make the "
+                   f"{len(only_new)} sites only the after arm has")
+    if not set(d.retyped) <= (d.base_units & d.new_units) or len(set(d.retyped)) != len(d.retyped):
+        bad.append(f"re-typed {len(d.retyped)} is not a set of sites both arms have")
     return bad
 
 
 def check_self(base: Arm, language: str) -> list[str]:
-    """The base arm against itself must move nothing."""
+    """Bookkeeping: the base arm against itself must move nothing."""
     d = compare_arms(base, base, language)
     bad = check_accounting(d)
-    for etype, t in d.types.items():
-        if t.gained or t.lost or t.repointed:
-            bad.append(f"{etype}: the base against itself gives {len(t.gained)} / {len(t.lost)} / "
-                       f"{len(t.repointed)}")
+    if d.gained or d.lost or d.repointed or d.retyped:
+        bad.append(f"the base against itself gives {len(d.gained)} / {len(d.lost)} / "
+                   f"{len(d.repointed)} / {len(d.retyped)}")
     if d.renamed or d.ids_gone or d.ids_new:
         bad.append("the base against itself moves node ids")
     return bad
@@ -694,31 +737,39 @@ def _where(arm: Arm, nid: str) -> str:
     return f"{_one_line(n.get('name', nid))} ({n.get('path', '?')}:{start})"
 
 
-def sample_lines(diff: TreeDiff, base: Arm, new: Arm, etype: str, how: str,
-                 items: list[Any]) -> list[str]:
-    """One line per site, ready to read: caller file:line, old and new destination."""
+def _types_txt(types: frozenset[str]) -> str:
+    return "+".join(sorted(types))
+
+
+def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]) -> list[str]:
+    """One line per site, ready to read: the edge type(s), caller file:line, old
+    and new destination."""
     inverse = {v: k for k, v in diff.renamed.items()}
-    x = diff.types[etype]
     out = []
     for item in items:
         if how == "repointed":
             src, line, old, dst = item
         elif how == "gained":
             (src, line, dst), old = item, None
-        else:
+        elif how == "lost":
             (src, line, old), dst = item, None
+        else:  # retyped: one destination, two types
+            src, line, old = item[0], item[1], item[2]
+            dst = old
         caller_arm, caller_id = (base, inverse.get(src, src)) if how == "lost" else (new, src)
         caller = caller_arm.nodes.get(caller_id) or {}
-        old_txt = "-"
+        old_txt = new_txt = "-"
+        types = []
         if old is not None:
-            e = x.base_edges[(src, line, old)]
+            e = diff.base_edges[(src, line, old)]
             old_txt = f"{_where(base, inverse.get(old, old))} [{resolved_by(e)}]"
-        new_txt = "-"
+            types.append(_types_txt(diff.base_types[(src, line, old)]))
         if dst is not None:
-            e = x.new_edges[(src, line, dst)]
+            e = diff.new_edges[(src, line, dst)]
             new_txt = f"{_where(new, dst)} [{resolved_by(e)}]"
-        out.append(f"{etype} {how}  {caller.get('path', '?')}:{line}  in {_one_line(caller.get('name', src))}"
-                   f"  old: {old_txt}  new: {new_txt}")
+            types.append(_types_txt(diff.new_types[(src, line, dst)]))
+        out.append(f"{how} {'->'.join(dict.fromkeys(types))}  {caller.get('path', '?')}:{line}  "
+                   f"in {_one_line(caller.get('name', src))}  old: {old_txt}  new: {new_txt}")
     return out
 
 
@@ -767,29 +818,31 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
     return out
 
 
-def _within_kept_pairs(x: TypeDiff) -> dict[str, int]:
+def _within_kept_pairs(d: TreeDiff) -> dict[str, int]:
     """Lost sites whose (caller, destination) pair the after arm still has, and
     gained sites of a pair the base had: what a pair count cannot see (a merged
     edge's line gone, or a linker edge that states one site of its stub)."""
-    base_pairs = {(s, d) for s, _, d in x.base_edges}
-    new_pairs = {(s, d) for s, _, d in x.new_edges}
-    return {"lost_pair_kept": sum(1 for s, _, d in x.lost if (s, d) in new_pairs),
-            "gained_pair_existed": sum(1 for s, _, d in x.gained if (s, d) in base_pairs)}
+    base_pairs = {(s, d) for s, _, d in d.base_edges}
+    new_pairs = {(s, d) for s, _, d in d.new_edges}
+    return {"lost_pair_kept": sum(1 for s, _, d in d.lost if (s, d) in new_pairs),
+            "gained_pair_existed": sum(1 for s, _, d in d.gained if (s, d) in base_pairs)}
 
 
 def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
     row: dict[str, Any] = {k: t[k] for k in ("commit", "state", "analyzer_identity", "trees_sha256",
                                               "base_commit", "tree", "language")}
-    for etype, x in d.types.items():
+    row.update({"before": d.before, "after": d.after, "gained": len(d.gained), "lost": len(d.lost),
+                "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
+                "retyped": len(d.retyped),
+                "pairs_before": len({(s, x) for s, _, x in d.base_edges}),
+                "pairs_after": len({(s, x) for s, _, x in d.new_edges})})
+    for etype, x in d.per_type.items():
         row.update({f"{etype}_before": x.before, f"{etype}_after": x.after,
-                    f"{etype}_gained": len(x.gained), f"{etype}_lost": len(x.lost),
-                    f"{etype}_repointed": len(x.repointed), f"{etype}_ties_before": x.ties_before,
-                    f"{etype}_ties_after": x.ties_after, f"{etype}_pairs_before": x.pairs_before,
-                    f"{etype}_pairs_after": x.pairs_after})
+                    f"{etype}_pairs_before": x.pairs_before, f"{etype}_pairs_after": x.pairs_after,
+                    f"{etype}_ties_before": x.ties_before, f"{etype}_ties_after": x.ties_after})
     row.update({"ids_gone": sum(d.ids_gone.values()), "ids_new": sum(d.ids_new.values()),
-                "ids_renamed": len(d.renamed),
-                "capped_before": sum(x.capped_before for x in d.types.values()),
-                "capped_after": sum(x.capped_after for x in d.types.values()), "measured_at": now})
+                "ids_renamed": len(d.renamed), "capped_before": d.capped_before,
+                "capped_after": d.capped_after, "measured_at": now})
     return row
 
 
@@ -855,7 +908,7 @@ def write_packet(packet_dir: Path, key_dir: Path, name: str, real: list[dict[str
     return len(real), len(planted)
 
 
-def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], etype: str, how: str,
+def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: str,
                    picked: list[Any], real: list[dict[str, Any]], pool: list[dict[str, Any]]) -> None:
     """Packet items for the sampled sites: the NEW destination of a gained or
     re-pointed site, the OLD one of a lost site; and, for the first two, the
@@ -869,20 +922,25 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], etype
         arm, arm_name = (base, "base") if how == "lost" else (new, "after")
         caller = arm.nodes.get(inverse.get(src, src) if how == "lost" else src) or {}
         target_id = inverse.get(dst, dst) if how == "lost" else dst
+        types = (diff.base_types if how == "lost" else diff.new_types)[(src, line, dst)]
         item = {"tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
                 "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
                 "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
-                         "edge_type": etype, "src": src, "line": line, "dst": dst}}
+                         "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst}}
         real.append(item)
         if how == "lost":
             continue
-        x = diff.types[etype]
-        reached = {d for (s, ln, d) in x.base_units | x.new_units if s == src and ln == line}
+        reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
         want = short_name(str(item["target_name"]))
         namesakes = [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items())
                      if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
                      and short_name(str(n.get("name"))) == want]
         pool.append({"item": item, "namesakes": namesakes})
+
+
+#: The lists and samples a comparison writes, in this order; the packet takes
+#: the first three (a re-typed site keeps its destination: nothing to judge).
+KINDS: tuple[str, ...] = ("gained", "lost", "repointed", "retyped")
 
 
 def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None, sample: int = 30,
@@ -913,19 +971,23 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         out = out_root / t["tree"]
         out.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
-        for etype, x in diff.types.items():
-            for how, items in (("gained", x.gained), ("lost", x.lost), ("repointed", x.repointed)):
-                with open(out / f"{etype}_{how}.jsonl", "w") as fh:
-                    for it in items:
-                        fh.write(json.dumps(it) + "\n")
-                picked = _sample(items, sample, f"{seed}:{t['tree']}:{etype}:{how}")
-                lines += sample_lines(diff, base, new, etype, how, picked)
-                if packet is not None:
-                    collect_packet(diff, base, new, t, etype, how, picked, real, pool)
+        lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
+                                       "repointed": diff.repointed, "retyped": diff.retyped}
+        for how in KINDS:
+            items = lists[how]
+            with open(out / f"{how}.jsonl", "w") as fh:
+                for it in items:
+                    extra = ([_types_txt(diff.base_types[it]), _types_txt(diff.new_types[it])]
+                             if how == "retyped" else [])
+                    fh.write(json.dumps([*it, *extra]) + "\n")
+            picked = _sample(items, sample, f"{seed}:{t['tree']}:{how}")
+            lines += sample_lines(diff, base, new, how, picked)
+            if packet is not None and how != "retyped":
+                collect_packet(diff, base, new, t, how, picked, real, pool)
         (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
         _write_json(out / "summary.json", {
             "row": rows[-1], "renamed": diff.renamed, "ids_unchanged": diff.ids_unchanged,
-            "within_kept_pairs": {etype: _within_kept_pairs(x) for etype, x in diff.types.items()},
+            "within_kept_pairs": _within_kept_pairs(diff),
             "ids_gone": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_gone.items())},
             "ids_new": {f"{k[0]}/{k[1]}": v for k, v in sorted(diff.ids_new.items())}})
     if failures:
@@ -942,16 +1004,18 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
-    head = (f"{'tree':<22} {'lang':<7} {'state':<6} {'type':<6} {'before':>7} {'after':>7} "
-            f"{'gained':>7} {'lost':>6} {'repnt':>6} {'ties':>11} {'ids -/+/r':>12}")
-    print(head)
+    print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
+          f"{'lost':>6} {'repnt':>6} {'retyp':>6} {'calls':>13} {'inst':>13} {'ties':>11} "
+          f"{'ids -/+/r':>12}")
     for r in rows:
-        for etype, short in (("calls", "calls"), ("instantiates", "inst")):
-            print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {short:<6} "
-                  f"{r[etype + '_before']:>7} {r[etype + '_after']:>7} {r[etype + '_gained']:>7} "
-                  f"{r[etype + '_lost']:>6} {r[etype + '_repointed']:>6} "
-                  f"{str(r[etype + '_ties_before']) + '->' + str(r[etype + '_ties_after']):>11} "
-                  f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12}")
+        ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
+                f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
+        print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
+              f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['retyped']:>6} "
+              f"{str(r['calls_before']) + '->' + str(r['calls_after']):>13} "
+              f"{str(r['instantiates_before']) + '->' + str(r['instantiates_after']):>13} "
+              f"{ties:>11} "
+              f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12}")
 
 
 # --------------------------------------------------------------- covered ---
