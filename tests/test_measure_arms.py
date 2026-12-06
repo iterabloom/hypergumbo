@@ -984,13 +984,67 @@ def test_plants_default_to_one_item_in_five_and_say_when_short(
     b = make_arm(tmp_path / "base", {"t": (NODES, [])})
     n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, ln) for ln in range(10, 16)])})
     assert ma.run_compare(b, n, packet=tmp_path / "pk", key_dir=tmp_path / "k") == 0
-    assert "0 plants of the 2 asked" in capsys.readouterr().out  # D1 has no namesake
+    assert "0 plants of the 1 asked" in capsys.readouterr().out  # D1 has no namesake
     twins = [nid(f"Z{i}.m1", path=f"Z{i}.swift", span="1-2") for i in range(3)]
     n2 = make_arm(tmp_path / "new2", {"t": (NODES + twins, [edge(S, D1, ln) for ln in range(10, 21)])})
     b2 = make_arm(tmp_path / "base2", {"t": (NODES + twins, [])})
     assert ma.run_compare(b2, n2, packet=tmp_path / "pk2", key_dir=tmp_path / "k2") == 0
     key = json.loads((tmp_path / "k2" / "key_arms.json").read_text())
-    assert len(key) == 11 and sum(k["kind"] == "plant" for k in key.values()) == 3  # ceil(11 / 5)
+    assert len(key) == 11 and sum(k["kind"] == "plant" for k in key.values()) == 2  # 11 // 5
+    # Review 2 L9: a packet under five items has no plant; the lone gained item is judged
+    n3 = make_arm(tmp_path / "new3", {"t": (NODES + twins, [edge(S, D1, ln) for ln in range(10, 14)])})
+    capsys.readouterr()
+    assert ma.run_compare(b2, n3, packet=tmp_path / "pk3", key_dir=tmp_path / "k3") == 0
+    key = json.loads((tmp_path / "k3" / "key_arms.json").read_text())
+    assert [k["kind"] for k in key.values()] == ["real"] * 4
+    assert "plants of the" not in capsys.readouterr().out
+
+
+TWIN = nid("Z.m4", path="Z.swift", span="70-75")  # a namesake of D4 the call never reaches
+
+
+@pytest.mark.parametrize("arm,how", [("base", "candidates"), ("base", "candidates_values"),
+                                     ("after", "candidates"), ("control", "")])
+def test_a_tie_candidate_at_the_site_is_never_a_plant(tmp_path: Path, arm: str, how: str) -> None:
+    """Review 2 M4: 31 of 211 plants were candidates the analyzer listed for that very call."""
+    stub = (edge(S, EXT, 30, resolved=False, call_lines=[25, 30], candidates_values=[None, [TWIN]])
+            if how == "candidates_values" else edge(S, EXT, 30, resolved=False, candidates=[TWIN]))
+    other_line = edge(S, EXT, 31, resolved=False, candidates=[TWIN])  # another line's tie
+    base = [stub, other_line] if arm == "base" else [other_line]
+    new = [edge(S, D4, 30)] + ([edge(S, EXT, 30, resolved=False, candidates=[TWIN])]
+                               if arm == "after" else [])
+    if arm == "control":
+        base = [other_line]
+    _, key = _packet(tmp_path, base, new, NODES + [TWIN], plants=1)
+    assert [k["kind"] for k in key.values()] == (["plant"] if arm == "control" else ["real"])
+
+
+def test_locality_classes() -> None:
+    assert ma.locality("Sources/App/F.swift", "Sources/App/F.swift") == 0
+    assert ma.locality("Sources/App/F.swift", "Sources/App/G.swift") == 1
+    assert ma.locality("Sources/App/F.swift", "Sources/App/Sub/G.swift") == 1
+    assert ma.locality("Sources/App/F.swift", "Sources/Model/G.swift") == 2
+    assert ma.locality("src/a.rs", "src/b.rs") == 1 and ma.locality("src/a.rs", "src/x/b.rs") == 2
+    assert ma.locality("A.swift", "T.swift") == 1 and ma.locality("A.swift", "x/T.swift") == 2
+
+
+def test_a_plant_sits_in_the_locality_class_of_the_target_it_replaces(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 M4: plants leaned to far-away files (0.75 against 0.61 for real items)."""
+    own = nid("T4.m4", span="80-85")                      # in the caller's file, A.swift
+    own_twin = nid("Z.m4", span="90-95")
+    far_twin = nid("Y.m4", path="Far/Away/Y.swift", span="1-5")
+    for sd in range(6):
+        _, key = _packet(tmp_path / f"s{sd}", [], [edge(S, own, 30)], NODES + [own, own_twin, far_twin],
+                         plants=1, seed=sd)
+        (k,) = key.values()
+        assert (k["kind"], k["dst"], k["locality"], k["replaced_locality"]) == (
+            "plant", own_twin, "own_file", "own_file")
+    assert "packet locality (own_file / near / elsewhere): real -, plants 1.00/0.00/0.00 of 1" \
+        in capsys.readouterr().out
+    # control: with no namesake in its class, the next class (near, then elsewhere)
+    _, key = _packet(tmp_path / "far", [], [edge(S, own, 30)], NODES + [own, far_twin], plants=1)
+    assert [k["locality"] for k in key.values()] == ["elsewhere"]
 
 
 @pytest.mark.parametrize("key_rel", ["pk", "pk/keys", "."])
