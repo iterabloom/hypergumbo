@@ -1,0 +1,36 @@
+- op: create  # ecb8
+  at: '2026-12-06T20:43:02Z'  # ecb8
+  by: agent  # ecb8
+  actor: jgstern_agent  # ecb8
+  clock: 1  # ecb8
+  nonce: ecb8  # ecb8
+  data:  # ecb8
+    kind: work_item  # ecb8
+    title: "A pre-PR run starts beside test runs in other worktrees of the repository: nothing sees a run in another checkout"  # ecb8
+    status: todo_hard  # ecb8
+    priority: 2  # ecb8
+    parent:  # ecb8
+    tags:  # ecb8
+    - developer_experience  # ecb8
+    - process_guards_12062026  # ecb8
+    isbefore: []  # ecb8
+    duplicate_of: []  # ecb8
+    not_duplicate_of: []  # ecb8
+    pr_ref:  # ecb8
+    description: "REPRO (2026-12-06): three pre-PR runs were started while worker sub-agents ran tests in linked worktrees of the same repository. The self-selected step took 55, 37 and 30 minutes where smart-test estimated 20 to 22 at 6 idle CPUs, and the typed self-map of PR #2580 was killed for memory with a worker on the machine.\nMECHANISM: smart-test refuses a second run in ONE checkout (.ci/.smart-test.lock); nothing sees a run in another checkout of the same repository, so a pre-PR run starts beside them.\nEXTENT: linked worktrees of this repository (git worktree list). Not covered by the design below: a worker launched AFTER the pre-PR run started; a worker idle longer than the window whose next run lands during the pre-PR run; a worker's real-repository analyses (no test lock sees them); another clone of the repository; pre-PR steps continued by hand.\nDESIGN (reviewed: ~/hg_wt_scratch/infra_mech/REVIEW.md; a priority scheme and a machine-wide token were both rejected there, each for failures it adds): prepr refuses at start (exit 2) while another worktree of the repository has a live smart-test or wrote .ci/pytest-output.log in the last 10 minutes, naming the worktrees and the evidence. No switch; the evidence is live processes and file times, so it expires by itself. The summary records the load average at the start of each long step.\nCLOSE WHEN: tests show prepr exits 2 before step 1 when a linked worktree holds a live smart-test lock, and when its pytest-output.log is under 10 minutes old, and starts when the log is older and no lock is held."  # ecb8
+    fields: {}  # ecb8
+- op: update  # 91e4
+  at: '2026-12-06T22:09:07Z'  # 91e4
+  by: agent  # 91e4
+  actor: jgstern_agent  # 91e4
+  clock: 2  # 91e4
+  nonce: '91e4'  # 91e4
+  set:  # 91e4
+    status: done  # 91e4
+- op: discuss  # de15
+  at: '2026-12-06T22:09:07Z'  # de15
+  by: agent  # de15
+  actor: jgstern_agent  # de15
+  clock: 3  # de15
+  nonce: de15  # de15
+  message: "DONE by PR #2586 (dev 24feaf4f8).\nEVIDENCE, live on merged dev at 22:2xZ on 2026-12-06: with a worker sub-agent testing in the linked worktree ~/hg_wt/measure_arms (its .ci/pytest-output.log under a minute old), `scripts/prepr <dir> x` printed \"another worktree of this repository is running tests: /home/jgstern_agent/hg_wt/measure_arms (a test run ended less than 10 minutes ago); start the pre-PR run when they are quiet\" and exited 2; no step ran and no commit was made. Thirty minutes after that worktree's previous run the branch's own pre-PR run had started normally. Tests on the real script in a scratch repository with a linked worktree: refused for a live smart-test and for a live typed-self-map named by the pid file; refused for a log under ten minutes old; NOT refused for a pid file naming a dead process, for one naming some other live process (a reused number), for a log eleven minutes old, or for a log dated in the future. Each has a mutation that turns it red.\nDESIGN, as reviewed: a priority scheme (false reds from subprocess timeouts in the slowed runs) and a machine-wide token (it would not have stopped the filed case, and would have refused auto-pr's manifest run) were both rejected before the build. There is no switch: the evidence is a live process and a file time.\nNOT ASSERTED, and said in `scripts/prepr --help`: a test run that starts in another worktree AFTER the pre-PR run started; an analysis of a real repository by a worker (no test lock sees it); another clone of the repository; pre-PR steps continued by hand.\nRESIDUAL: none filed. The first of those is the orchestrator's own act (launching workers during a run)."  # de15

@@ -1,0 +1,36 @@
+- op: create  # eeeb
+  at: '2026-12-06T20:42:55Z'  # eeeb
+  by: agent  # eeeb
+  actor: jgstern_agent  # eeeb
+  clock: 1  # eeeb
+  nonce: eeeb  # eeeb
+  data:  # eeeb
+    kind: work_item  # eeeb
+    title: "prepr obeys any PREPR_ value: a switch set for a change it is not for, or mistyped, costs its run time or is ignored without a word"  # eeeb
+    status: todo_hard  # eeeb
+    priority: 2  # eeeb
+    parent:  # eeeb
+    tags:  # eeeb
+    - developer_experience  # eeeb
+    - process_guards_12062026  # eeeb
+    isbefore: []  # eeeb
+    duplicate_of: []  # eeeb
+    not_duplicate_of: []  # eeeb
+    pr_ref:  # eeeb
+    description: "REPRO (2026-12-06, PR #2582): PREPR_PER_PACKAGE=1 was set for a change to code inside optional packages. The step (each package alone under CI's conditions: the Python 3.11 tracer, import failures for numpy / torch / sentence_transformers) ran 50 minutes and found nothing. Its header says it is for a change to an optional dependency or the coverage machinery; the owner turned it off by default on 2026-11-24 after 58 runs in which it caught nothing.\nMECHANISM: prepr obeys any PREPR_* value. A switch set for a change it is not for costs its whole run time before anyone can tell, and a mistyped switch (PREPR_FINALS=1) is ignored without a word.\nEXTENT: PREPR_PER_PACKAGE, PREPR_FINAL, PREPR_SELF_CLAIMS, PREPR_SMART_FLAGS. What the per-package step can catch that no other local step does: an import of a library CI lacks on a path the tests reach, and a test that leaves the tracer changed; PR CI runs the manifest's tests under the same conditions and catches both one round later.\nDESIGN (reviewed: ~/hg_wt_scratch/infra_mech/REVIEW.md): prepr refuses, before its first step, any set PREPR_* variable it does not know (exit 2). The per-package step is no longer switched on by hand: it runs when the change since the merge-base adds an import of numpy, torch or sentence_transformers in a .py file, or changes a third-party dependency line of a pyproject.toml (not a version line, not a hypergumbo-* pin); PREPR_PER_PACKAGE=0 turns it off; any other value is refused at start.\nCLOSE WHEN: tests show prepr exits 2 before step 1 on an unknown PREPR_* variable and on PREPR_PER_PACKAGE=1; the step runs on a diff that adds such an import and on one that changes a third-party dependency line, and not on a source change without either."  # eeeb
+    fields: {}  # eeeb
+- op: update  # 8a3a
+  at: '2026-12-06T22:09:06Z'  # 8a3a
+  by: agent  # 8a3a
+  actor: jgstern_agent  # 8a3a
+  clock: 2  # 8a3a
+  nonce: 8a3a  # 8a3a
+  set:  # 8a3a
+    status: done  # 8a3a
+- op: discuss  # 49ce
+  at: '2026-12-06T22:09:06Z'  # 49ce
+  by: agent  # 49ce
+  actor: jgstern_agent  # 49ce
+  clock: 3  # 49ce
+  nonce: 49ce  # 49ce
+  message: "DONE by PR #2586 (dev 24feaf4f8). DESIGN CHANGED IN REVIEW, so the close condition is read as built: the per-package step's trigger is narrower than this item's text says. An independent review ran the first trigger (any third-party dependency line) against history: it fired on 7 of 14 pyproject commits since 2026-10-01, 6 of them dependencies CI installs anyway. As merged, the step runs when the change adds an import of numpy, torch or sentence_transformers (however written) or touches a dependency line NAMING one of them, in a pyproject.toml or a requirements file.\nEVIDENCE, live on merged dev: `PREPR_FINALS=1 scripts/prepr <dir> x` printed \"PREPR_FINALS is not a switch of prepr (known: ...)\" and exited 2 with no step run; `PREPR_PER_PACKAGE=1 scripts/prepr <dir> x` printed \"the step is no longer switched on by hand\" and exited 2. Tests that drive the real script in a scratch repository (tests/test_prepr.py): the refusal for an unknown variable and for a value a switch does not take; the step running for four ways of writing the import and for a pyproject and a requirements line naming such a library; the step NOT running for a readme change, a source change without the import, libraries with a longer name (numpydoc, torchvision), and a version bump with an internal pin and a dependency CI installs; PREPR_PER_PACKAGE=0 turning it off. Each has a mutation that turns it red. The branch's own pre-PR run printed \"each-package-alone stage not run: not needed for this change\".\nALSO FIXED THERE (found by the review): the step put its stand-in libraries in place of the caller's PYTHONPATH, so in a linked worktree it tested the main checkout's source; they now go in front.\nNOT ASSERTED: that the trigger sees every change the step could judge. It does not see an existing import that a new test newly reaches, nor a test that leaves the Python 3.11 tracer changed; PR CI runs the manifest's tests under the same conditions one round later. PREPR_SMART_FLAGS values are not validated.\nRESIDUAL: the refusal text for PREPR_PER_PACKAGE=1 still says \"a third-party dependency line\" (the earlier trigger's words); corrected in the next pull request that touches scripts/prepr. No other."  # 49ce

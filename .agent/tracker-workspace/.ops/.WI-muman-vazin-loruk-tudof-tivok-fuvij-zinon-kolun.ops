@@ -1,0 +1,21 @@
+- op: create  # a004
+  at: '2026-12-06T20:43:24Z'  # a004
+  by: agent  # a004
+  actor: jgstern_agent  # a004
+  clock: 1  # a004
+  nonce: a004  # a004
+  data:  # a004
+    kind: work_item  # a004
+    title: "check-package-coverage writes fixed /tmp/pkg-cov files: two checkouts running it at once share them"  # a004
+    status: todo_hard  # a004
+    priority: 3  # a004
+    parent:  # a004
+    tags:  # a004
+    - developer_experience  # a004
+    - process_guards_12062026  # a004
+    isbefore: []  # a004
+    duplicate_of: []  # a004
+    not_duplicate_of: []  # a004
+    pr_ref:  # a004
+    description: "REPRO (read in the code, not run): scripts/check-package-coverage writes /tmp/pkg-cov-<package>.coverage and /tmp/pkg-cov-<package>.log (lines 72 to 140), whatever checkout it runs in. Two checkouts of the repository running it at the same time (the main checkout's pre-PR run and a worker's worktree) write the same files: each run's coverage data and failure report can be the other's.\nMECHANISM: fixed file names in a shared directory, not named by checkout or process.\nEXTENT: check-package-coverage only (read). Also seen: the script takes the short names (core, mainstream, ...) and exits 1 with \"Unknown argument\" on a full package name (hypergumbo-lang-mainstream), which a worker brief of 2026-12-06 told workers to pass; whether those runs were read as coverage failures was not checked.\nCLOSE WHEN: two concurrent runs in two checkouts cannot read or write each other's files (a test starts both with a stubbed pytest), and an unknown package name names the accepted ones."  # a004
+    fields: {}  # a004

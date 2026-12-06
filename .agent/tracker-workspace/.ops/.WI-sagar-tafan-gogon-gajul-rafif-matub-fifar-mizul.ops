@@ -42,3 +42,10 @@
   clock: 4  # f2a8
   nonce: f2a8  # f2a8
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Kept separate from WI-kahar-guhar-zisoj-sasov-birak-junut-jovig-samaz: this item asks for an isolation step in the cron, WI-kahar for a per-PR job the owner filed at P4; related, not duplicates (WI-kahar's own review says so)."  # f2a8
+- op: discuss  # 3f04
+  at: '2026-12-06T22:09:07Z'  # 3f04
+  by: agent  # 3f04
+  actor: jgstern_agent  # 3f04
+  clock: 5  # 3f04
+  nonce: 3f04  # 3f04
+  message: "The texts that said otherwise are corrected (PR #2586, dev 24feaf4f8): AGENTS.md, the coverage playbook and its hook summary, check-package-coverage's header and five test docstrings now say that no CI run tests a package alone and that check-package-coverage is the only place the gap shows. The gap itself is unchanged and this item stays open."  # 3f04

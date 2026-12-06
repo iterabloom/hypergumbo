@@ -1,0 +1,21 @@
+- op: create  # 13cc
+  at: '2026-12-06T21:42:57Z'  # 13cc
+  by: agent  # 13cc
+  actor: jgstern_agent  # 13cc
+  clock: 1  # 13cc
+  nonce: 13cc  # 13cc
+  data:  # 13cc
+    kind: work_item  # 13cc
+    title: "Pull-request CI skips pytest when no .py file changed: a pull request that changes only a script under scripts/ runs none of its tests"  # 13cc
+    status: todo_hard  # 13cc
+    priority: 2  # 13cc
+    parent:  # 13cc
+    tags:  # 13cc
+    - ci_infrastructure  # 13cc
+    - process_guards_12062026  # 13cc
+    isbefore: []  # 13cc
+    duplicate_of: []  # 13cc
+    not_duplicate_of: []  # 13cc
+    pr_ref:  # 13cc
+    description: "REPRO (read in .woodpecker/woodpecker.yml, step `pytest`, the block that starts \"No .py changed anywhere in the PR\"; not run): a pull request whose diff holds no file ending in `.py` prints \"PR changes no .py files, skipping pytest\" and exits 0. The tools under scripts/ have no suffix (smart-test, prepr, auto-pr, merge-pr, typed-self-map, check-package-coverage, coverage-select, ...). A pull request that changes only such a script therefore runs none of the tests the committed manifest selects for it (the top-level test map pairs scripts/<name> with tests/test_<name>*.py), and the `forge-arms` step runs a fixed list of files. Its first test run is the scheduled suite, after the merge.\nMECHANISM: the skip decides \"no Python changed\" by file suffix; Python and shell sources without a suffix are not seen.\nEXTENT: every executable under scripts/ without a `.py` suffix (not counted here), and any other tested non-.py source (hooks under .agent/hooks/**/*.sh, .githooks/*). Not checked: how many merged pull requests of the last months were script-only, and whether the manifest of such a pull request names the script's tests.\nCLOSE WHEN: a pull request that changes only scripts/<tool> runs that tool's tests in pull-request CI (a test of the step's decision on a diff holding only `scripts/prepr` shows the manifest's tests run), and the skip still applies to a docs-only diff."  # 13cc
+    fields: {}  # 13cc

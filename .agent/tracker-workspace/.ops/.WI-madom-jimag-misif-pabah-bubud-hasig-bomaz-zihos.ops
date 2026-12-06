@@ -42,3 +42,10 @@
   clock: 4  # a39a
   nonce: a39a  # a39a
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-supuk-sunal-hupum-ganoz-zopat-zadif-zatul-kimob, WI-sodor-muhif-bagit-vivos-kinap-nabig-gapim-hotav. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: A call stub stays unresolved, not superseded, when its caller already has an edge to the answer (upper bound 20,992 of 435,816 unresolved calls on 51 repositories)"  # a39a
+- op: discuss  # 1439
+  at: '2026-12-06T21:28:41Z'  # 1439
+  by: agent  # 1439
+  actor: jgstern_agent  # 1439
+  clock: 5  # 1439
+  nonce: '1439'  # 1439
+  message: "INSTANCE READ 2026-12-06 (found by the shared comparer scripts/measure-arms on the maps of PR #2580, ~/hg_wt_scratch/batch7/base and integ): diesel `test_min_max_of_array`: the base map binds `delete(..).execute(conn)` at expressions/mod.rs:124 to RunQueryDsl::execute; the branch map binds line 110 only and line 124 has no edge. A pair count calls this unchanged (the caller-target pair survives); a site count shows one right site lost. Suspected, not confirmed: one edge per (caller, target) carrying the line of the first stub resolved. The published \"lost or re-pointed\" figures of that pull request are pair-level; at site level diesel also loses 2 sites inside kept pairs (this one read as right before) and Polly 2 that the map leaves undecided."  # 1439
