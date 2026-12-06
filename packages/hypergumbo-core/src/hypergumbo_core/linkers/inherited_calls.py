@@ -320,7 +320,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
 from ..argument_fit import (
-    MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, cannot_bind, judges, verdicts,
+    MEANT_KEY, MISMATCH, NOT_DECLARED, TABLES, Meant, TypeWorld, cannot_bind, judges,
+    verdicts,
 )
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
@@ -1526,8 +1527,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         origin is typed as a receiver's origin is, and only when the stated
         types leave a tie. In a language whose table reads labels or a
         member's modifiers (Swift), a :class:`_Narrowing` that also screens
-        the candidates before the count: those the call reaches and its labels
-        bind, without a ``@_disfavoredOverload`` one while another remains
+        the candidates before the count: those the call reaches, its labels
+        bind and no argument is a definite ``MISMATCH`` for, without a
+        ``@_disfavoredOverload`` one while another is shown to take the call
         (``overload_arity.without_disfavoured``)."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
@@ -1570,6 +1572,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
                     language=language,
                 ))
+                and MISMATCH not in judge(stated, c)
             ], stated, judge)
 
         return _Narrowing(after, screen)
@@ -2959,8 +2962,10 @@ class _Narrowing:
     shape cannot reach (``overload_arity.reaches``) are dropped before the
     count prefers the one needing the least help, so that an overload taking
     the count exactly with the wrong labels does not stand in for the one
-    the labels name (``bind(host:port:) { }`` is not ``bind(to:_:_:)``).
-    Every candidate dropped leaves the type with none, as a count none takes
+    the labels name (``bind(host:port:) { }`` is not ``bind(to:_:_:)``). A
+    candidate an argument is a definite ``MISMATCH`` for (``argument_fit``: a
+    two-parameter closure against ``(Int) -> Void``) is dropped there too,
+    before the count could keep it alone. Every candidate dropped leaves the type with none, as a count none takes
     does: the walk goes on to its ancestors."""
 
     after: Callable[[list[Symbol]], list[Symbol]]
