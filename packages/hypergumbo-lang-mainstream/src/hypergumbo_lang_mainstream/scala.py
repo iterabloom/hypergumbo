@@ -96,12 +96,18 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      only on Scala's own scoping, read by POSITION: a bare ``f(..)`` is the
      ``def`` of that name the nearest block or type around the call declares
      (the type the call is written in: ``own_type``; a local ``def``, an
-     enclosing type, the file's top: ``lexical_scope``), of its overloads the
-     ones the argument count fits best, the last declared among equals; a
-     member a one-name import of an object THIS file declares around the call
-     brings in (``import Companion._`` in a class body: ``import``);
-     ``this.m()`` the type's own ``def m``; ``this(..)`` in a secondary
-     constructor another ``def this`` the count fits. A name a parameter, a
+     enclosing type, the file's top: ``lexical_scope``); a member a
+     one-name import of an object THIS file declares around the call brings
+     in (``import Companion._`` in a class body: ``import``); ``this.m()``
+     the type's own ``def m``; ``this(..)`` in a secondary constructor
+     another ``def this``. Of overloads, the one the argument count fits
+     best; when the count leaves several, none: Scala chooses among them by
+     their first clause's parameter types, which nothing here judges, so the
+     call is a stub with them as ``candidates`` and the type declaring them
+     as ``enclosing_class``, and the shared pass, which judges Scala
+     (``argument_fit.judges``), binds one or keeps the tie (ADR-0064 ruling
+     4). A call with no count (a sequence passed whole) keeps the overload
+     declared last. A name a parameter, a
      lambda, a ``case`` or ``for`` binder or a local ``val`` binds is a call
      of that value: no edge and no stub. A ``val`` is never a call's target
      (WI-jusus). Every other call is REPORTED with facts
@@ -4032,29 +4038,63 @@ def _extract_edges_from_file(
             resolved_by=scoped,
         )
 
+    def _members_meant(
+        declared: "list[Symbol]", caller: Symbol, argument_count: "int | None",
+    ) -> "list[Symbol]":
+        """Which of the ``def`` s of one name that one scope declares a call
+        means, by position: the ones the argument count fits best
+        (``overload_arity.best_by_arity``), the caller itself left out when
+        another remains (none fitting: all of them). One is the callee.
+        Several, with the count known, are a TIE (ADR-0064 ruling 4): Scala
+        chooses among overloads by their first clause's parameter types,
+        which this analyzer does not judge, so the call is handed over
+        (:func:`_tie_stub`). With no count (a sequence passed whole), the one
+        declared last."""
+        fitting = best_by_arity(declared, argument_count, caller_id=caller.id) or declared
+        if argument_count is None or len(fitting) == 1:
+            return [max(fitting, key=_declared_at)]
+        return sorted(fitting, key=_declared_at)
+
     def _member_named(
         defs: "Iterable[tree_sitter.Node]", caller: Symbol, argument_count: "int | None",
-    ) -> "Symbol | None":
-        """The ``def`` a name means among the ``def`` s of that name one scope
-        declares, by position: the ones the argument count fits best
-        (``overload_arity.best_by_arity``), the caller itself left out when
-        another remains, and of those the one declared last. A ``val`` is
-        never a call's target (WI-jusus): ``defs`` holds ``def`` s only."""
+    ) -> "list[Symbol]":
+        """The ``def`` s a name means among the ``def`` s of that name one
+        scope declares (:func:`_members_meant`). A ``val`` is never a call's
+        target (WI-jusus): ``defs`` holds ``def`` s only."""
         declared = [s for d in defs if (s := symbol_declared_by(d, decl_index)) is not None]
         if not declared:
-            return None  # pragma: no cover - every ``def`` with a name has a symbol
-        fitting = best_by_arity(declared, argument_count, caller_id=caller.id) or declared
-        return max(fitting, key=_declared_at)
+            return []  # pragma: no cover - every ``def`` with a name has a symbol
+        return _members_meant(declared, caller, argument_count)
 
     def _own_member(
         owner: "tree_sitter.Node", name: str, caller: Symbol, argument_count: "int | None",
-    ) -> "Symbol | None":
-        """``this.name(..)``: the member ``name`` the type ``owner`` itself
-        declares in its body, found by position (:func:`_member_named`)."""
+    ) -> "list[Symbol]":
+        """``this.name(..)``: the members ``name`` the type ``owner`` itself
+        declares in its body that the call means, found by position
+        (:func:`_member_named`); empty when it declares none."""
         body = next((c for c in owner.children if c.type in _SCALA_TEMPLATE_SCOPES), None)
         defs = [c for c in body.children
                 if c.type in _SCALA_DEF_NODES and _def_name(c, source) == name] if body else []
-        return _member_named(defs, caller, argument_count) if defs else None
+        return _member_named(defs, caller, argument_count) if defs else []
+
+    def _tie_stub(
+        call: "tree_sitter.Node", callee_name: str, caller: Symbol,
+        argument_count: "int | None", tied: "list[Symbol]",
+        owner: "tree_sitter.Node | None", call_construct: "str | None" = None,
+    ) -> None:
+        """A call left among the overloads ``tied`` (:func:`_members_meant`):
+        unresolved, with them as its ``candidates``, and with the type that
+        declares them (``owner``; ``None`` at a file's top or in a block) as
+        ``enclosing_class``, its id stamped, so that the shared pass looks
+        among the same overloads, judges them, and binds one or keeps the
+        tie."""
+        name_node = find_child_by_type(owner, "identifier") if owner is not None else None
+        owner_name = node_text(name_node, source) if name_node is not None else None
+        edges.append(_class_id_stamped(make_unresolved_edge(
+            "scala", caller.id, callee_name, call.start_point[0] + 1, PASS_ID, run_id,
+            enclosing_class=owner_name, call_construct=call_construct,
+            argument_count=argument_count, candidates=[s.id for s in tied],
+        ), owner, owner_name))
 
     def _class_id_stamped(stub: Edge, owner: "tree_sitter.Node | None", name: "str | None") -> Edge:
         """``stub`` with the id of the type it is written in (``enclosing_class_id``),
@@ -4084,13 +4124,14 @@ def _extract_edges_from_file(
     def _imported_member(
         call: "tree_sitter.Node", callee_name: str, caller: Symbol,
         argument_count: "int | None",
-    ) -> "tuple[Symbol, tree_sitter.Node] | None":
+    ) -> "tuple[list[Symbol], tree_sitter.Node, tree_sitter.Node] | None":
         """``f(..)`` where an import in a scope around the call, written
         before it, brings ``f`` from an object THIS file declares around it
         (``import Companion._`` in a class's body; ``import Obj.{f => g}``):
-        the object's member, found by position, and the scope the import is
-        in. Only a one-name path, so that the object is read off the file
-        and not looked up."""
+        the object's members the call means, found by position
+        (:func:`_own_member`), the scope the import is in, and the object.
+        Only a one-name path, so that the object is read off the file and
+        not looked up."""
         cur = call.parent
         while cur is not None:
             if cur.type in _SCALA_BLOCK_SCOPES or cur.type in _SCALA_TEMPLATE_SCOPES:
@@ -4104,9 +4145,9 @@ def _extract_edges_from_file(
                     owner = _same_file_object(node_text(path[0], source), imp)
                     if owner is None:
                         continue
-                    member = _own_member(owner, original, caller, argument_count)
-                    if member is not None:
-                        return member, cur
+                    members = _own_member(owner, original, caller, argument_count)
+                    if members:
+                        return members, cur, owner
             cur = cur.parent
         return None
 
@@ -4129,9 +4170,11 @@ def _extract_edges_from_file(
             others = [s for d in (binding.defs if binding is not None else ())
                       if (s := symbol_declared_by(d, decl_index)) is not None and s != caller]
             fitting = best_by_arity(others, argument_count)
-            if fitting:
-                edges.append(_resolved(
-                    caller, max(fitting, key=_declared_at), call, resolved_by.OWN_TYPE))
+            meant = _members_meant(fitting, caller, argument_count) if fitting else []
+            if len(meant) == 1:
+                edges.append(_resolved(caller, meant[0], call, resolved_by.OWN_TYPE))
+            elif meant:
+                _tie_stub(call, callee_name, caller, argument_count, meant, None)
             return
         imported = _imported_member(call, callee_name, caller, argument_count)
         if binding is not None and imported is not None and _encloses(binding.scope, imported[1]):
@@ -4141,17 +4184,26 @@ def _extract_edges_from_file(
         ):
             return  # a local value: no declaration, and no stub
         if binding is not None and binding.defs:
-            target = _member_named(binding.defs, caller, argument_count)
-            if target is None:
+            meant = _member_named(binding.defs, caller, argument_count)
+            if not meant:
                 return  # pragma: no cover - see _member_named
+            declarer = binding.scope.parent
+            if len(meant) > 1:
+                _tie_stub(call, callee_name, caller, argument_count, meant,
+                          declarer if declarer is not None
+                          and declarer.type in _SCALA_OWNER_DEFS else None)
+                return
             owner = _this_owner(call)
-            own_body = owner is not None and binding.scope.parent == owner
+            own_body = owner is not None and declarer == owner
             edges.append(_resolved(
-                caller, target, call,
+                caller, meant[0], call,
                 resolved_by.OWN_TYPE if own_body else resolved_by.LEXICAL_SCOPE))
             return
         if imported is not None:
-            edges.append(_resolved(caller, imported[0], call, resolved_by.IMPORT))
+            if len(imported[0]) > 1:
+                _tie_stub(call, callee_name, caller, argument_count, imported[0], imported[2])
+            else:
+                edges.append(_resolved(caller, imported[0][0], call, resolved_by.IMPORT))
             return
         # The module slot: the file's import of the name, where it is in force
         # (an import in another block does not name this call's module).
@@ -4189,9 +4241,13 @@ def _extract_edges_from_file(
             if receiver_name in ("this", "super"):
                 owner = _this_owner(call)
                 if receiver_name == "this" and owner is not None:
-                    member = _own_member(owner, callee_name, caller, argument_count)
-                    if member is not None:
-                        edges.append(_resolved(caller, member, call, resolved_by.OWN_TYPE))
+                    members = _own_member(owner, callee_name, caller, argument_count)
+                    if len(members) == 1:
+                        edges.append(_resolved(caller, members[0], call, resolved_by.OWN_TYPE))
+                        return
+                    if members:
+                        _tie_stub(call, callee_name, caller, argument_count, members, owner,
+                                  call_construct="method")
                         return
                 name_node = find_child_by_type(owner, "identifier") if owner is not None else None
                 owner_name = node_text(name_node, source) if name_node is not None else None

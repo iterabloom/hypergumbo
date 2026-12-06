@@ -322,6 +322,21 @@ TABLES: Final[dict[str, LanguageTypes]] = {
         binds_by_label=True,
         screens_members=True,
     ),
+    # Scala states no arguments (``scala.py`` writes no ``meta["arguments"]``),
+    # so this table judges nothing: every call it has is ``arguments``
+    # ``None`` and keeps its candidates. Its being here is what the tie rule
+    # reads (:func:`judges`): Scala chooses among a type's overloads by their
+    # first clause's parameter types, so overloads the count leaves several
+    # of are a tie. ``implicit_operators``: Scala has user-defined implicit
+    # conversions, so (b), (c) and (d) could say nothing even if it stated
+    # types.
+    "scala": LanguageTypes(
+        builtins=frozenset(),
+        primitives=frozenset(),
+        top=frozenset(),
+        converts={},
+        implicit_operators=True,
+    ),
 }
 
 

@@ -4,7 +4,8 @@ ruling 4; INV-jutog).
 
 Where the argument count and the stated argument types leave several
 overloads of one name on one type, in a language whose overloads are chosen
-by their parameters' types (``argument_fit.judges``: Java, Kotlin, C#), no
+by their parameters' types (``argument_fit.judges``: Java, Kotlin, C#,
+Swift, Scala), no
 shared site picks one by declaration order any more: the stub stays
 unresolved and the linker reports the tied declarations
 (``LinkerResult.refused``), which the registry states on the stub as
@@ -110,10 +111,19 @@ class TestSiteTwo:
         assert _calls(result) == [] and len(result.refused) == 1
 
     def test_control_a_language_that_does_not_judge_keeps_the_last_listed(self) -> None:
-        world = _world(language="scala", ext="scala")
-        result = _link(world, [_set(world, None, language="scala")], ext="scala")
+        world = _world(language="groovy", ext="groovy")
+        result = _link(world, [_set(world, None, language="groovy")], ext="groovy")
         assert _calls(result) == [world["bytes"].id]
         assert result.refused == []
+
+    def test_a_scala_tie_on_the_count_is_unresolved_too(self) -> None:
+        """Scala chooses among overloads by their first clause's parameter
+        types and states no arguments: a tie on the count is a tie."""
+        world = _world(language="scala", ext="scala")
+        stub = _set(world, None, language="scala")
+        result = _link(world, [stub], ext="scala")
+        assert _calls(result) == []
+        assert result.refused == [(stub.id, [world["strings"].id, world["bytes"].id])]
 
     def test_a_pick_the_caller_already_reaches_is_still_a_tie(self) -> None:
         """The caller has a resolved edge to the last-listed overload: before,

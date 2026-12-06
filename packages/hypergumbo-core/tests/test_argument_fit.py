@@ -177,12 +177,21 @@ class TestUnknown:
 
     def test_a_language_with_no_table(self) -> None:
         """Only the same declaration is said; nothing is ever dropped."""
-        assert not judges("scala") and judges("java")
-        assert _fit({"type": "Base"}, "Base", "scala") == EXACT
-        assert _fit({"type": "String"}, "String", "scala") == UNKNOWN
+        assert not judges("cpp") and judges("java") and judges("scala")
+        assert _fit({"type": "Base"}, "Base", "cpp") == EXACT
+        assert _fit({"type": "String"}, "String", "cpp") == UNKNOWN
+        assert _fit({"type": "Other"}, "Base", "cpp") == UNKNOWN
+        assert _fit({"type": "String"}, "byte[]", "cpp") == UNKNOWN
+        assert _fit({"shape": "lambda"}, "String", "cpp") == UNKNOWN
+
+    def test_scala_has_a_table_that_judges_no_stated_type(self) -> None:
+        """Scala is in the tables so that a tie is a tie (:func:`judges`); its
+        table names no builtin and has implicit conversions, so no stated
+        type is a definite mismatch there."""
+        assert _fit({"type": "String"}, "Int", "scala") == UNKNOWN
         assert _fit({"type": "Other"}, "Base", "scala") == UNKNOWN
         assert _fit({"type": "String"}, "byte[]", "scala") == UNKNOWN
-        assert _fit({"shape": "lambda"}, "String", "scala") == UNKNOWN
+        assert _fit({"type": "Base"}, "Base", "scala") == EXACT
 
     def test_a_type_the_pass_already_resolved(self) -> None:
         """An origin typed from its callee's place carries its declarations."""
@@ -311,8 +320,8 @@ class TestTheChoice:
             [OBJECTS, STRINGS], [{"type": "String"}, untyped], _judge, typed_origins=typed,
         ) == [OBJECTS, STRINGS]
 
-    def test_the_tables_cover_the_four_languages(self) -> None:
-        assert set(TABLES) == {"java", "kotlin", "csharp", "swift"}
+    def test_the_tables_cover_the_five_languages(self) -> None:
+        assert set(TABLES) == {"java", "kotlin", "csharp", "swift", "scala"}
         # Only Swift binds by label and screens members (WI-hinos).
         assert {lang for lang, t in TABLES.items() if t.binds_by_label} == {"swift"}
         assert {lang for lang, t in TABLES.items() if t.screens_members} == {"swift"}
