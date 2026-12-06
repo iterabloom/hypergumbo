@@ -5658,7 +5658,9 @@ def _extract_edges_from_file(
                                 )
                             ):
                                 _declared = (kind_index or {}).get(f"{_owner[1]}::{callee_name}", [])
-                                if len(_declared) == 1 and runs_on_a_value("rust", _declared[0].meta):
+                                if len(_declared) == 1 and runs_on_a_value(
+                                    "rust", _declared[0].meta,
+                                ):
                                     edges.append(Edge.create(
                                         src=current_function.id,
                                         dst=_declared[0].id,
