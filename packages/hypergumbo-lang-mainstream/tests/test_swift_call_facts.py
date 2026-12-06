@@ -595,6 +595,8 @@ def test_a_call_on_a_nested_type_states_the_whole_type(tmp_path: Path) -> None:
             "qualifier": written, "call_construct": "method", "argument_count": 0,
         }, caller
     assert _facts(_one(_calls(result, "g4"), "init"))["qualifier"] == "A.B"
+    # The run declares ``A.B``: its stub's module slot is no library type's.
+    assert _one(_calls(result, "g1"), "make").dst == "swift:external:0-0:make:unresolved"
     assert _facts(_one(_calls(result, "A.D.viaSelf"), "make"))["qualifier"] == "D"
     assert _facts(_one(_calls(result, "g5"), "go"))["receiver_type_hint"] == "Bar"
     # Control: a value chain on a type head is typed by its head (INV-kotob).
