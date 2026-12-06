@@ -47,3 +47,23 @@ def test_a_trailing_closure_binds_a_type_alias_parameter(tmp_path: Path) -> None
         9: "swift:a.swift:2-6:T:class",
         10: "swift:a.swift:2-6:T:class",
     }
+
+
+AUTO = (
+    "final class R {\n"                                                             # 1
+    "    func v(t: @escaping @Sendable @autoclosure () -> S, n: @autoclosure () -> Int,"
+    " c: @escaping () -> Void, a: @autoclosure @escaping () -> String) { }\n"       # 2
+    "}\n"
+)
+
+
+def test_an_autoclosure_parameter_keeps_the_attribute_in_its_type(tmp_path: Path) -> None:
+    """WI-hinos. ``@autoclosure`` changes what an argument is (an expression
+    of the result type, which the compiler wraps), so the parameter's type
+    keeps it, at its head, wherever the attribute is written; ``@escaping``
+    and ``@Sendable`` change nothing the arguments are judged by and stay out."""
+    (tmp_path / "r.swift").write_text(AUTO)
+    (v,) = [s for s in analyze_swift(tmp_path).symbols if s.name == "R.v"]
+    assert [p["type"] for p in v.meta["parameters"]] == [
+        "@autoclosure () -> S", "@autoclosure () -> Int", "() -> Void", "@autoclosure () -> String",
+    ]

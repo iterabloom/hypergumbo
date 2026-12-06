@@ -219,6 +219,11 @@ class TestTheBinding:
         ("(Int, Int)", False), ("some Reducer", False), ("any P", False), ("P & Q", False),
         ("any Sendable", None), ("some Any", None), ("Value", None), ("Handler", None),
         (None, None), ("@escaping", None),
+        # An ``@autoclosure`` parameter takes an EXPRESSION of its result
+        # type (the compiler wraps it): a closure literal fits only where
+        # that result could be a function.
+        ("@autoclosure () -> String", False), ("@autoclosure () -> S", None),
+        ("@autoclosure () -> () -> Void", True), ("@autoclosure", None),
     ])
     def test_takes_closure(self, written: str | None, expected: bool | None) -> None:
         assert takes_closure(written) is expected
@@ -304,6 +309,17 @@ class TestVerdicts:
     def test_no_binding_is_a_mismatch_even_with_no_argument(self) -> None:
         assert self._v([], [None], [_p("a", "Int")]) == [MISMATCH]
         assert self._v([{"label": "z"}, {}], [None], [_p("a", "Int")]) == [MISMATCH, MISMATCH]
+
+    def test_an_autoclosure_is_judged_by_its_result(self) -> None:
+        # ``validate(contentType: @autoclosure () -> S)`` against
+        # ``validate { _, r, _ in ... }``: the trailing closure is no ``S``
+        # the spelling can show, so the verdict is unknown, never exact.
+        assert self._v([LAMBDA], ["contentType"], [_p("t", "@autoclosure () -> S")]) == [UNKNOWN]
+        assert self._v([LAMBDA], ["contentType"], [_p("t", "@autoclosure () -> [String]")]) == [
+            MISMATCH,
+        ]
+        # Control: the same spelling without the attribute is a function type.
+        assert self._v([LAMBDA], ["contentType"], [_p("t", "() -> S")]) == [EXACT]
 
     def test_labels_not_recorded_say_nothing(self) -> None:
         assert self._v([{}, {}], None, [_p("a", "Int")]) == [UNKNOWN, UNKNOWN]
