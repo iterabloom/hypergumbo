@@ -447,6 +447,35 @@ class TestTheBinding:
         assert bindings([{}, LAMBDA], labels, params, trailing=None) == []
         assert bindings([LAMBDA, {}], labels, params) == []
 
+    def test_a_defaulted_closure_parameter_before_a_required_one_is_skipped(self) -> None:
+        """SE-0286's backward-compatible forward scan: the unlabelled trailing
+        closure skips a parameter that requires no argument (a default, a
+        variadic) when a later one does, up to the parameter the next trailing
+        closure's label names. ``sheet(isPresented:onDismiss:content:)``
+        called ``sheet(isPresented: x) { }`` binds ``content``."""
+        trail = {"shape": "lambda", "trailing": True}
+        labels = ["isPresented", "onDismiss", "content"]
+        params = [_p("isPresented", "Bool"), _p("onDismiss", "(() -> Void)?", default=True),
+                  _p("content", "() -> V")]
+        assert bindings([{"label": "isPresented"}, trail], labels, params) == [
+            Binding((0, 2), False),
+        ]
+        # The next trailing closure names ``content``: nothing required before
+        # it, so the first closure is ``onDismiss``'s.
+        assert bindings(
+            [{"label": "isPresented"}, trail, {"label": "content", "shape": "lambda",
+                                               "trailing": False}],
+            labels, params,
+        ) == [Binding((0, 1, 2), True)]
+        # Control: nothing required after it, the closure takes it.
+        assert bindings([trail], [None], [_p("f", "(() -> Void)?", default=True)]) == [
+            Binding((0,), True),
+        ]
+        # Control: a closure in the parentheses is matched by label, not scanned.
+        assert bindings(
+            [{"label": "isPresented"}, {"shape": "lambda", "trailing": False}], labels, params,
+        ) == []
+
     def test_a_stated_trailing_closure_is_one_reading(self) -> None:
         """``k(1, { })`` and ``k(1) { }`` differ, and a stub that says which
         it wrote (``trailing`` on each closure entry) is read that way only:
