@@ -93,7 +93,7 @@ def is_rust_analyzer_available(
     """Return True when the ``rust-analyzer`` binary is functional.
 
     The binary must resolve outside ``repo_root`` and answer ``--version``
-    (5 s, exit 0), asked from a fresh scratch directory: the shared probe in
+    (5 s, exit 0), asked from the filesystem root: the shared probe in
     :mod:`hypergumbo_core.tool_probe`, which says why it never runs from the
     analysed repository (the rustup proxy reads that directory's
     ``rust-toolchain.toml``, whose ``path`` can name a program of the
@@ -103,7 +103,7 @@ def is_rust_analyzer_available(
     rustup-proxy-without-component case: ``~/.cargo/bin/rust-analyzer``
     exists for every rustup install, and errors (``Unknown binary
     'rust-analyzer' in official toolchain``) until the component is added.
-    From the scratch directory the proxy answers for the user's DEFAULT
+    From the root the proxy answers for the user's DEFAULT
     toolchain, so a repository that pins a toolchain with rust-analyzer
     installed only there probes as unavailable.
 

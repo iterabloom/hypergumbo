@@ -26,14 +26,17 @@ So :func:`unavailable_reason` resolves the tool with
 that are absolute and outside ``repo_root``; an answer that is relative or
 resolves inside it is refused), and :func:`version_answer` runs
 ``<binary> --version`` through the ``repo_inspection`` zone's probe wrapper
-from a FRESH scratch directory in the ``tmp_artifact`` zone with that
-``PATH`` (:func:`hypergumbo_core.tool_path.outside_environment`). A shim or
-proxy finds no version file of the repository there.
+from the filesystem root (:func:`hypergumbo_core.tool_path.neutral_directory`)
+with that ``PATH`` (:func:`hypergumbo_core.tool_path.outside_environment`).
+A shim or proxy looking upward from there reads only ``/``, which only the
+administrator can write. (A fresh directory under the system temp directory
+would have ``/tmp`` above it, where any local user can leave a
+``rust-toolchain.toml``; the root has nothing above it.)
 
 WITHOUT A REPOSITORY ROOT (the install commands' ``--check``, ``add-extras``,
 main's ``--backend`` pre-scan, the verify-claims "what could have run"
 note), the probe still drops the relative ``PATH`` entries and still runs
-from scratch, but an absolute ``PATH`` entry that happens to lie inside the
+from the root, but an absolute ``PATH`` entry that happens to lie inside the
 repository being analysed is not detected: nothing says which directory
 that is.
 
@@ -46,10 +49,9 @@ this module and still runs where its caller puts it. Every other variable of
 the user's environment (``RUSTUP_TOOLCHAIN``, ``JAVA_HOME``,
 ``NODE_OPTIONS``) passes through: those are the user's settings.
 
-The scratch directory lives under the system temp directory, so its
-ancestors are ``/tmp`` and ``/``: a version file another local user puts in
-``/tmp`` would be found there (not the analysed repository; listed as not
-closed in ``SECURITY.md``).
+What a shim still reads from the root: a version file at ``/`` itself, and
+the user's own global one (asdf's ``~/.tool-versions``, rustup's default),
+which are the user's or the administrator's choices.
 
 Each install module keeps what is its own: the tool's name, its timeout
 (scip-java's JVM gets 60 s, the rest 5 s), and scip-typescript's ``node``
@@ -62,8 +64,8 @@ import subprocess  # nosec B404 - only for its exception types; the probe runs t
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from .safety_zones import repo_inspect_probe, tmp_artifact_dir
-from .tool_path import Which, outside_environment, resolve_outside
+from .safety_zones import repo_inspect_probe
+from .tool_path import Which, neutral_directory, outside_environment, resolve_outside
 
 #: ``run(argv, **kwargs)``: :func:`hypergumbo_core.safety_zones.repo_inspect_probe`'s shape.
 Runner = Callable[..., Any]
@@ -73,18 +75,17 @@ def version_answer(
     binary: str, repo_root: Optional[Path], environ: Mapping[str, str], run: Runner,
     *, timeout: float,
 ) -> Optional[str]:
-    """Run ``binary --version`` from a fresh scratch directory with the outside ``PATH``.
+    """Run ``binary --version`` from the filesystem root with the outside ``PATH``.
 
     ``None`` when it exits 0, else why not. ``binary`` is what
     :func:`hypergumbo_core.tool_path.resolve_outside` answered; ``--version``
     is the only argument ever passed (a probe never asks a tool to index).
     """
     try:
-        with tmp_artifact_dir(prefix="hypergumbo-probe-") as neutral:
-            completed = run(
-                [binary, "--version"], capture_output=True, timeout=timeout,
-                cwd=neutral, env=outside_environment(repo_root, environ),
-            )
+        completed = run(
+            [binary, "--version"], capture_output=True, timeout=timeout,
+            cwd=neutral_directory(), env=outside_environment(repo_root, environ),
+        )
     except (subprocess.TimeoutExpired, OSError) as exc:
         return f"'{binary} --version' did not answer: {exc}"
     if completed.returncode != 0:

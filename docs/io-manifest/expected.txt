@@ -26,12 +26,9 @@
 #   to a sibling and renamed into place, so an interrupted run leaves no
 #   truncated file (safety_zones.py, `_publish_when_complete`).
 #
-# Two lines added when every availability probe began to run from a fresh
-# scratch directory of its own (tool_probe.py): `mkdir <tmp>/...` and
-# `rmdir <tmp>/...`, the probe's directory made and removed under TMPDIR.
-# Seen on a local trace of `sketch` (2026-12-06); on the runner they come
-# from the `rust-analyzer --version` probe. git's `-c` hardening options are
-# left out of the exec lines by the reducer (README).
+# git's `-c` hardening options are left out of the exec lines by the reducer
+# (README). Availability probes run from the filesystem root and make no
+# directory of their own.
 #
 # The git lines carry `-C <repo>` since git is started in the filesystem root
 # and pointed at the repository (safety_zones.repo_inspect_git: a version
@@ -49,10 +46,8 @@ exec	rust-analyzer --version
 mkdir	<cache>/hypergumbo/...
 mkdir	<home>/.rustup
 mkdir	<out>/...
-mkdir	<tmp>/...
 rename	<cache>/hypergumbo/... -> <cache>/hypergumbo/...
 rename	<out>/... -> <out>/...
-rmdir	<tmp>/...
 unlink	<tmp>/...
 write	/dev/null
 write	<cache>/hypergumbo/...

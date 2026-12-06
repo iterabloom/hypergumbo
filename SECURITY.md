@@ -39,7 +39,7 @@ Families with no site in the tree today (adding one fails the gate until it is r
 
 ### Independent check: the observed I/O manifest
 
-Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 21 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no embeddings, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
+Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 19 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no embeddings, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
 
 **Read the claims below as CLAIMS UNDER TEST, not as assurances.** They state what each entry-point category is *intended* to do. What the analysis actually reports is:
 
@@ -239,7 +239,7 @@ default (below):
     executes a project's build.rs and proc macros when it indexes,
     and a default run never asks it to. Each binary is found on the
     PATH entries that are absolute and outside the analysed
-    repository, and asked from a fresh scratch directory, so a
+    repository, and asked from the filesystem root, so a
     toolchain file of the repository (rust-toolchain.toml read by
     the rustup proxy) cannot pick the program.
 
@@ -265,8 +265,9 @@ its indexer through the declared analyser_backend zone (INV-tusos):
     project) and --infer-tsconfig (which writes into the project)
     are never passed. The scip-typescript binary and the node it
     runs are found only on the PATH entries outside the analysed
-    repository, and run from a scratch directory with that PATH,
-    for the --version probe and the index alike. ON BY DEFAULT
+    repository, and run with that PATH from outside the repository
+    (the --version probe from the filesystem root, the index from a
+    scratch directory it writes into). ON BY DEFAULT
     when the binary is installed; turned off by --backend
     tree-sitter, by HYPERGUMBO_SCIP_TYPESCRIPT=0, or by
     [backends] scip_typescript = false in the user's config.toml
@@ -400,8 +401,8 @@ The allowlist currently records one open finding:
 - It cannot turn on the rust-analyzer backend, and it cannot make hypergumbo write into it.
 - If gitleaks is installed, it runs in an empty directory of its own, so the repository's `.gitleaks.toml` and `.gitleaksignore` cannot hide secret-scan findings. Your own `GITLEAKS_CONFIG` still applies. gitleaks is handed the sketch's text, which quotes your source; hypergumbo runs `~/.local/bin/gitleaks` if present, otherwise the first `gitleaks` on your `PATH` outside the repository, and `install-gitleaks` puts 8.30.0 there only after checking the archive's SHA-256 against the one gitleaks published. A gitleaks installed any other way is not checked.
 - The repository's own `.git` cannot make git start a program. Every git command hypergumbo runs on it is given `-c` options that turn off `core.fsmonitor`, hooks, the pager, credential helpers and signature checks, and `log` and `show` get `--no-ext-diff --no-textconv`. Every transport is refused, so a partial clone cannot fetch, and `git status`, whose clean filter the repository picks through `.gitattributes`, is never run. The `GIT_*` variables that point git at another repository or name a program are not passed on. git is found on the `PATH` entries that are absolute and outside the repository.
-- The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from an empty directory of its own, so a `rust-toolchain.toml` or `.tool-versions` in the repository is not read by the rustup proxy or a version manager's shim. The cost: from that directory rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
-- Not closed by the above: an absolute `PATH` entry inside the repository is detected only where hypergumbo knows the repository's root (a default run does; `install-* --check` and `add-extras` do not). A version file in a parent of the system temp directory, which other local users can write, is read by a shim as it would be anywhere. When a backend is on, its index run finds its program on your whole `PATH`, entries inside the repository included; scip-python, which the repository's `.hypergumbo.toml` can turn on, is found that way, and it changes into the repository and starts `pip` and `python` from your `PATH`, where a relative entry resolves inside the repository.
+- The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from the filesystem root, so a `rust-toolchain.toml` or `.tool-versions` in the repository, or one another user left in the system temp directory, is not read by the rustup proxy or a version manager's shim. The cost: from there rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
+- Not closed by the above: an absolute `PATH` entry inside the repository is detected only where hypergumbo knows the repository's root (a default run does; `install-* --check` and `add-extras` do not). When a backend is on, its index run finds its program on your whole `PATH`, entries inside the repository included; scip-python, which the repository's `.hypergumbo.toml` can turn on, is found that way, and it changes into the repository and starts `pip` and `python` from your `PATH`, where a relative entry resolves inside the repository.
 - It does control everything the parsers read. hypergumbo has no sandbox of its own, so a file crafted to exploit a parser bug would run with your permissions.
 
 ### Text the sketch quotes from the repository
