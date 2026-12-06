@@ -313,6 +313,41 @@ def test_a_site_reached_by_both_types_counts_once(tmp_path: Path) -> None:
     assert (row["calls_after"], row["instantiates_after"]) == ("1", "1")
 
 
+def test_a_caller_whose_lines_all_moved_is_moved_lines(tmp_path: Path) -> None:
+    """Review M5 (`line_shift`): every site of a caller one line lower read as lost plus gained."""
+    base = [edge(S, D1, 10), edge(S, D2, 20, call_lines=[20, 30])]
+    new = [edge(S, D1, 11), edge(S, D2, 21, call_lines=[21, 31])]
+    row = _compare(tmp_path, base, new)
+    assert (row["before"], row["after"]) == ("3", "3")
+    assert (row["gained"], row["lost"], row["repointed"], row["moved_lines"]) == ("0", "0", "0", "3")
+    out = tmp_path / "new" / "compare_base" / "t"
+    assert [json.loads(x) for x in (out / "moved_lines.jsonl").read_text().splitlines()] == [
+        [S, 10, 11, D1], [S, 20, 21, D2], [S, 30, 31, D2]]
+    assert "moved_lines calls  A.swift:10->11  in Caller.run" in (out / "samples.txt").read_text()
+
+
+def test_a_caller_that_moved_and_changed_is_warned_about(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base = [edge(S, D1, 10), edge(S, D2, 20)]
+    new = [edge(S, D1, 11), edge(S, D3, 21)]   # one line moved, one destination changed
+    row = _compare(tmp_path, base, new)
+    assert (row["gained"], row["lost"], row["moved_lines"]) == ("2", "2", "0")
+    assert f"t: warning: 1 callers lose and gain as many sites, not all of one destination set " \
+           f"(moved lines read as lost plus gained?): {S}" in capsys.readouterr().out
+
+
+def test_an_unmatched_caller_rename_is_warned_about(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review M5 (`ambiguous_caller`): two overloads that both changed span stay lost plus gained."""
+    c1, c2 = nid("K.g", span="1-5"), nid("K.g", span="6-9")
+    c1n, c2n = nid("K.g", span="1-6"), nid("K.g", span="7-9")
+    row = _compare(tmp_path, [edge(c1, D1, 3), edge(c2, D2, 7)], [edge(c1n, D1, 3), edge(c2n, D2, 7)],
+                   NODES + [c1, c2], NODES + [c1n, c2n])
+    assert (row["gained"], row["lost"], row["moved_lines"]) == ("2", "2", "0")
+    assert ("t: warning: 2 lost sites belong to callers gone from the after arm and 2 gained "
+            "sites to callers new in it") in capsys.readouterr().out
+
+
 def test_gz_and_plain_maps_read_alike(tmp_path: Path) -> None:
     es = [edge(S, D1, 10), edge(S, D2, 20)]
     b = make_arm(tmp_path / "base", {"t": (NODES, es)}, gz=True)
