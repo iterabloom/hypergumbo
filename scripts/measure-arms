@@ -111,9 +111,21 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     flags and backend and, per tree, on the path and the tree's commit.
     Samples take the caller line and file from the NEW edge for gained and
     re-pointed sites and from the OLD one for lost sites. ``--packet`` writes
-    a blind packet (caller, line, one candidate target; never the arm) with
-    planted namesakes the call does not reach, and the key in ``--key-dir``,
-    which may not be the packet's directory or nest with it. ``--no-manifest``
+    a blind packet (caller, line, one candidate target; never the arm), ONE
+    ITEM PER SITE, from the sampled gained, lost and re-pointed sites, and
+    the key in ``--key-dir``, which may not be the packet's directory or nest
+    with it. A plant REPLACES the real item at a sampled site (one item in
+    five by default): a symbol of the target's call name (a constructor is
+    called by its type's name) and kind family (type or callable) that the
+    call cannot be reaching: not of the target's own qualified name (an
+    overload, or a partial type's part in another file), and not a
+    destination that caller and line reaches in either arm; a site with none
+    is passed over. A re-point whose two destinations have different call
+    names may be two calls on one line, one losing its target and the other
+    gaining one: it is counted in ``repointed_other_name``, its seeded sample
+    is ``repointed_other_name.txt`` for the orchestrator to read, and the
+    packet carries one of its two targets by a seeded draw (the key's
+    ``which``). ``--no-manifest``
     compares maps from before this instrument; such a row is ``legacy`` and
     never counts in ``covered``.
 
@@ -173,7 +185,8 @@ _KB_PER_GB = 1024 * 1024
 COLUMNS: tuple[str, ...] = (
     "commit", "state", "comparison", "analyzer_identity", "trees_sha256", "base_commit",
     "base_analyzer_identity", "tree_commit", "tree", "language",
-    "before", "after", "gained", "lost", "repointed", "repointed_retyped", "retyped",
+    "before", "after", "gained", "lost", "repointed", "repointed_retyped", "repointed_other_name",
+    "retyped",
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
         "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
@@ -536,6 +549,7 @@ class TreeDiff:
     lost: list[Unit] = field(default_factory=list)
     repointed: list[Repoint] = field(default_factory=list)
     retyped: list[Unit] = field(default_factory=list)
+    repointed_other_name: list[Repoint] = field(default_factory=list)
     base_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
     new_edges: dict[Unit, dict[str, Any]] = field(default_factory=dict)
     base_types: dict[Unit, frozenset[str]] = field(default_factory=dict)
@@ -701,6 +715,10 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     nu, ntypes, ncap = resolved_units(new, language)
     gained, lost, repointed = diff_sites(bu, nu)
     retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
+    inverse = {v: k for k, v in rename.items()}
+    other_name = [r for r in repointed
+                  if call_name(base.nodes.get(inverse.get(r[2], r[2])) or new.nodes.get(r[2]) or {})
+                  != call_name(new.nodes.get(r[3]) or {})]
     per_type = {}
     for etype in EDGE_TYPES:
         b = [u for u, ts in btypes.items() if etype in ts]
@@ -711,6 +729,7 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
             ties_before=tie_sites(base, language, etype), ties_after=tie_sites(new, language, etype))
     return TreeDiff(rename, gone, fresh, sum(1 for i in base.nodes if i in new.nodes),
                     gained=gained, lost=lost, repointed=repointed, retyped=retyped,
+                    repointed_other_name=other_name,
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
                     per_type=per_type, capped_before=bcap, capped_after=ncap)
 
@@ -903,6 +922,7 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
         "base_analyzer_identity", "tree_commit", "tree", "language")}
     row.update({"before": d.before, "after": d.after, "gained": len(d.gained), "lost": len(d.lost),
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
+                "repointed_other_name": len(d.repointed_other_name),
                 "retyped": len(d.retyped),
                 "pairs_before": len({(s, x) for s, _, x in d.base_edges}),
                 "pairs_after": len({(s, x) for s, _, x in d.new_edges}),
@@ -945,68 +965,113 @@ def _check_key_dir(packet_dir: Path, key_dir: Optional[Path]) -> None:
         raise Refusal("--key-dir must not be the packet's directory, inside it, or contain it")
 
 
-def write_packet(packet_dir: Path, key_dir: Path, name: str, real: list[dict[str, Any]],
-                 plant_pool: list[dict[str, Any]], plants: Optional[int], seed: int) -> tuple[int, int]:
-    """Shuffle real items and planted namesakes into ``packet_<name>.jsonl``; the key apart.
+#: Node kinds a construction can reach, and kinds a call can reach: a plant
+#: is of the target's family (any other kind only of the target's own kind).
+TYPE_KINDS = frozenset({"class", "struct", "enum", "interface", "protocol", "trait", "record",
+                        "object", "type", "type_alias", "actor", "union"})
+CALLABLE_KINDS = frozenset({"method", "function", "constructor", "subscript"})
 
-    With no ``plants`` given, one plant per four real items (one control in
-    every five items, the playbook's floor)."""
+
+def _family(kind: Any) -> str:
+    return "type" if kind in TYPE_KINDS else "callable" if kind in CALLABLE_KINDS else str(kind)
+
+
+def call_name(node: dict[str, Any]) -> str:
+    """The name a call is written with: the short name, and for a constructor
+    the type's (``Box.init``, ``Append.this`` and ``Ttl.Ttl`` are called as
+    ``Box``, ``Append``, ``Ttl``)."""
+    parts = re.split(r"::|\.", str(node.get("name") or ""))
+    if node.get("kind") == "constructor" and len(parts) > 1:
+        return parts[-2]
+    return parts[-1]
+
+
+def write_packet(packet_dir: Path, key_dir: Path, name: str, items: list[dict[str, Any]],
+                 plants: Optional[int], seed: int) -> tuple[int, int]:
+    """Write ``packet_<name>.jsonl`` (one item per site) and the key apart.
+
+    A plant REPLACES the real item at its site, so no site is in the packet
+    twice and a lone item is as likely a plant as a paired one; plant sites
+    are drawn, seeded, from the sampled sites, and a site with no admissible
+    plant is passed over for the next. With no ``plants`` given, one item in
+    five is a plant (the playbook's floor)."""
     _check_key_dir(packet_dir, key_dir)
     rng = random.Random(f"{seed}:packet:{name}")  # noqa: S311 - a seeded draw, not a secret
-    want = math.ceil(len(real) / 4) if plants is None else plants
-    planted: list[dict[str, Any]] = []
-    for cand in rng.sample(plant_pool, len(plant_pool)):
-        if len(planted) >= want:
+    want = math.ceil(len(items) / 5) if plants is None else plants
+    out = [dict(i) for i in items]
+    planted = 0
+    for i in rng.sample(range(len(out)), len(out)):
+        if planted >= want:
             break
-        if cand["namesakes"]:
-            dst, fields = rng.choice(cand["namesakes"])
-            planted.append(dict(cand["item"], **fields,
-                                _key=dict(cand["item"]["_key"], kind="plant", dst=dst)))
-    items = [dict(r) for r in real] + planted
-    rng.shuffle(items)
+        cands = out[i].pop("_plants")
+        if cands:
+            dst, fields = rng.choice(cands)
+            real_key = out[i]["_key"]
+            out[i] = dict(out[i], **fields, _key=dict(
+                real_key, kind="plant", dst=dst, replaces=real_key["dst"]))
+            planted += 1
+    rng.shuffle(out)
     packet_dir.mkdir(parents=True, exist_ok=True)
     key_dir.mkdir(parents=True, exist_ok=True)
     key = {}
     with open(packet_dir / f"packet_{name}.jsonl", "w") as fh:
-        for i, item in enumerate(items, 1):
-            iid = f"{name}-{i:03d}"
+        for n, item in enumerate(out, 1):
+            iid = f"{name}-{n:03d}"
             key[iid] = item.pop("_key")
+            item.pop("_plants", None)
             fh.write(json.dumps(dict(item, id=iid)) + "\n")
     (packet_dir / "BRIEF.md").write_text(JUDGE_BRIEF)
     _write_json(key_dir / f"key_{name}.json", key)
-    if len(planted) < want:
-        print(f"packet: {len(planted)} plants of the {want} asked (no other namesake to plant)")
-    return len(real), len(planted)
+    if planted < want:
+        print(f"packet: {planted} plants of the {want} asked (no other site has an admissible plant)")
+    return len(out) - planted, planted
+
+
+def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> list[tuple[str, dict[str, Any]]]:
+    """Symbols the call cannot be reaching, under the name it is written with: a
+    repository node of the after arm with the target's call name and kind
+    family, NOT of the target's own qualified name (an overload, or a partial
+    type's part in another file, could be the right answer), and not a
+    destination this caller and line reaches in either arm."""
+    want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
+    return [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items())
+            if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+            and n.get("name") != name and _family(n.get("kind")) == family
+            and call_name(n) == want]
 
 
 def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: str,
-                   picked: list[Any], real: list[dict[str, Any]], pool: list[dict[str, Any]]) -> None:
-    """Packet items for the sampled sites: the NEW destination of a gained or
-    re-pointed site, the OLD one of a lost site; and, for the first two, the
-    repository namesakes the call reaches in neither arm (the plants)."""
+                   picked: list[Any], items: list[dict[str, Any]], seen: set[Any], seed: int) -> None:
+    """Packet items for the sampled sites, one per site: the NEW destination of
+    a gained site or a re-point to a namesake, the OLD one of a lost site; for a
+    re-point to another name, one of the two by a seeded draw (the key says
+    which). Each carries its admissible plants."""
     if t["path"] is None:
         raise Refusal(f"{t['tree']}: no repository path for the packet (give --trees-file)")
     inverse = {v: k for k, v in diff.renamed.items()}
+    other_name = set(diff.repointed_other_name)
     for it in picked:
         src, line = it[0], it[1]
-        dst = it[3] if how == "repointed" else it[2]
-        arm, arm_name = (base, "base") if how == "lost" else (new, "after")
-        caller = arm.nodes.get(inverse.get(src, src) if how == "lost" else src) or {}
-        target_id = inverse.get(dst, dst) if how == "lost" else dst
-        types = (diff.base_types if how == "lost" else diff.new_types)[(src, line, dst)]
-        item = {"tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
-                "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
-                "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
-                         "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst}}
-        real.append(item)
-        if how == "lost":
+        if (t["tree"], src, line) in seen:
             continue
+        seen.add((t["tree"], src, line))
+        which = "new"
+        if how == "lost" or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
+                f"{seed}:{t['tree']}:{src}:{line}:which").random() < 0.5):
+            which = "old"
+        dst = it[2] if which == "old" else it[3] if how == "repointed" else it[2]
+        arm, arm_name = (base, "base") if which == "old" else (new, "after")
+        caller = arm.nodes.get(inverse.get(src, src) if which == "old" else src) or {}
+        target_id = inverse.get(dst, dst) if which == "old" else dst
+        types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
-        want = short_name(str(item["target_name"]))
-        namesakes = [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items())
-                     if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
-                     and short_name(str(n.get("name"))) == want]
-        pool.append({"item": item, "namesakes": namesakes})
+        items.append({
+            "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
+            "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
+            "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
+                     "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst,
+                     **({"which": which} if how == "repointed" else {})},
+            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached)})
 
 
 #: The lists and samples a comparison writes, in this order; the packet takes
@@ -1027,8 +1092,8 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         raise Refusal("no tree to compare (none is in both arms and of the language)")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, failures = [], []
-    real: list[dict[str, Any]] = []
-    pool: list[dict[str, Any]] = []
+    items_out: list[dict[str, Any]] = []
+    seen: set[Any] = set()
     out_root = new_dir / f"compare_{base_dir.resolve().name}"
     # Lists and samples go to a staging directory and replace the tree's old
     # ones only when every tree of the run passed its checks: a failed run
@@ -1060,8 +1125,13 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
             picked = _sample(items, sample, f"{seed}:{t['tree']}:{how}")
             lines += sample_lines(diff, base, new, how, picked)
             if packet is not None and how != "retyped":
-                collect_packet(diff, base, new, t, how, picked, real, pool)
+                collect_packet(diff, base, new, t, how, picked, items_out, seen, seed)
         (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        # a re-point to another name may be two calls on one line, one losing
+        # its target and the other gaining one: read apart, by the orchestrator
+        other = sample_lines(diff, base, new, "repointed", _sample(
+            diff.repointed_other_name, sample, f"{seed}:{t['tree']}:repointed_other_name"))
+        (out / "repointed_other_name.txt").write_text("\n".join(other) + ("\n" if other else ""))
         _write_json(out / "summary.json", {
             "row": rows[-1], "renamed": diff.renamed, "ids_unchanged": diff.ids_unchanged,
             "within_kept_pairs": _within_kept_pairs(diff),
@@ -1086,7 +1156,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
     _print_table(rows)
     print(f"rows appended to {new_dir / MEASURED}; samples and lists under {out_root}")
     if packet is not None and key_dir is not None:
-        n_real, n_plant = write_packet(packet, key_dir, packet_name, real, pool, plants, seed)
+        n_real, n_plant = write_packet(packet, key_dir, packet_name, items_out, plants, seed)
         print(f"packet {packet / f'packet_{packet_name}.jsonl'}: {n_real} items, {n_plant} plants; "
               f"key in {key_dir}")
     return 0
@@ -1094,13 +1164,14 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
     print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
-          f"{'lost':>6} {'repnt':>6} {'retyp':>6} {'kept/had':>9} {'calls':>13} {'inst':>13} "
+          f"{'lost':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'kept/had':>9} {'calls':>13} {'inst':>13} "
           f"{'ties':>11} {'ids -/+/r':>12}")
     for r in rows:
         ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
                 f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
         print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
-              f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['retyped']:>6} "
+              f"{r['gained']:>7} {r['lost']:>6} {r['repointed']:>6} {r['repointed_other_name']:>6} "
+              f"{r['retyped']:>6} "
               f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
               f"{str(r['calls_before']) + '->' + str(r['calls_after']):>13} "
               f"{str(r['instantiates_before']) + '->' + str(r['instantiates_after']):>13} "
