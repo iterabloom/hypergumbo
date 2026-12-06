@@ -169,7 +169,7 @@ from .analyze.base import (
     CONTENT_NAME_LANGUAGES, ArityFlags, assemble_stable_id, is_table_kind,
     layout_free, make_declaration_stable_id, make_file_stable_id, make_typed_stable_id,
 )
-from .argument_fit import EXACT, FITS, MISMATCH, TABLES, UNKNOWN
+from .argument_fit import EXACT, FITS, MISMATCH, TABLES, UNKNOWN, cannot_bind
 from .paths import normalize_path
 from .symbol_kinds import runs_on_a_value, runs_on_the_type
 
@@ -553,6 +553,40 @@ def without_disfavoured(
         )
 
     return [c for c in candidates if not beaten(c)]
+
+
+def screened(
+    candidates: Sequence["Symbol"],
+    arguments: Sequence[Mapping[str, Any]],
+    judge: "Judge",
+    *,
+    language: str,
+    on_type: Optional[bool],
+    caller_path: str,
+    caller_id: Optional[str] = None,
+) -> list["Symbol"]:
+    """The candidates a call can run before any preference among them, in a
+    language whose table binds arguments by label or screens members
+    (Swift): those the call :func:`reaches`, whose labels the arguments can
+    bind (``argument_fit.cannot_bind``), for which no argument is a definite
+    ``MISMATCH``, without a disfavoured one another sets aside
+    (:func:`without_disfavoured`).
+
+    One screen, asked by the inherited-calls pass before its count and by
+    the method-call recovery before it binds a hinted class's overload: a
+    call whose labels no overload binds (``Req().validate(status: 200)``
+    beside ``validate(_:)`` overloads) is bound by neither."""
+    table = TABLES.get(language)
+    by_label = table is not None and table.binds_by_label
+    return without_disfavoured([
+        c for c in candidates
+        if reaches(c, language=language, on_type=on_type, caller_path=caller_path)
+        and not (by_label and cannot_bind(
+            arguments, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
+            language=language,
+        ))
+        and MISMATCH not in judge(arguments, c)
+    ], arguments, judge, caller_id)
 
 
 #: The verdicts that show an argument fits its parameter.

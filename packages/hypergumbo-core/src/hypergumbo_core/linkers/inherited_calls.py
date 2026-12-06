@@ -320,8 +320,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 from .. import resolved_by
 from ..analyze.base import make_unresolved_edge
 from ..argument_fit import (
-    MEANT_KEY, MISMATCH, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, cannot_bind,
-    judges, verdicts,
+    MEANT_KEY, NOT_DECLARED, TABLES, Meant, TypeWorld, bound_types, judges, verdicts,
 )
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
@@ -335,7 +334,7 @@ from ..ir import (
 from ..member_names import member_owner
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
-    by_type_arguments, narrow_by_arity, reaches, without_disfavoured, written_type_arguments,
+    by_type_arguments, narrow_by_arity, screened, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..receiver_origin import CALL, stated as stated_origin
@@ -1575,15 +1574,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             )
 
         def screen(candidates: list[Symbol], caller_id: str | None = None) -> list[Symbol]:
-            return without_disfavoured([
-                c for c in candidates
-                if reaches(c, language=language, on_type=on_type, caller_path=caller.path)
-                and not (table.binds_by_label and cannot_bind(
-                    stated, (c.meta or {}).get("arg_labels"), (c.meta or {}).get(PARAMETERS_KEY),
-                    language=language,
-                ))
-                and MISMATCH not in judge(stated, c)
-            ], stated, judge, caller_id)
+            return screened(
+                candidates, stated, judge, language=language, on_type=on_type,
+                caller_path=caller.path, caller_id=caller_id,
+            )
 
         def prefer(
             candidates: list[Symbol], count: int | None, caller_id: str | None = None,

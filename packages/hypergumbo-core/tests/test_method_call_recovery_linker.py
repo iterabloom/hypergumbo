@@ -1184,3 +1184,60 @@ class TestAReceiverTheProducerDescribedIsNotGuessed:
         assert recovered("Frame") == ["py:s.py:10-12:Series.max:method"]
         assert recovered("Root", cycle=True) == ["py:s.py:10-12:Series.max:method"]
         assert recovered("Other", cycle=True) == []
+
+
+class TestASwiftCallIsBoundOnlyWhereItsLabelsBind:
+    """Review fixture t1 (the Alamofire ``validate(statusCode:)`` shape):
+    ``Req().validate(status: 200)`` beside ``validate(_ range: Int)`` and
+    ``validate(_ s: String, z: Int = 0)``. The labels bind neither overload,
+    so the recovery binds none: it asks the inherited-calls pass's own screen
+    (``overload_arity.screened``) in a language that binds by label."""
+
+    def _recovered(self, arguments: list[dict[str, object]]) -> tuple[list[str], object]:
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        from hypergumbo_core.overload_arity import parameter_entry
+
+        caller = _sym("swift:b.swift:1-4:c1:function", "c1", "function",
+                      language="swift", path="b.swift", start=1, end=4)
+        cls = _sym("swift:a.swift:1-5:Req:class", "Req", "class",
+                   language="swift", path="a.swift", start=1, end=5)
+        by_int = _sym("swift:a.swift:3-3:Req.validate:method", "Req.validate", "method",
+                      language="swift", path="a.swift", start=3, end=3)
+        by_int.meta = {"arg_labels": [None], "parameters": [parameter_entry("range", "Int")]}
+        by_str = _sym("swift:a.swift:4-4:Req.validate:method", "Req.validate", "method",
+                      language="swift", path="a.swift", start=4, end=4)
+        by_str.meta = {
+            "arg_labels": [None, "z"],
+            "parameters": [parameter_entry("s", "String"),
+                           parameter_entry("z", "Int", default=True)],
+        }
+        stub = make_unresolved_edge(
+            "swift", caller.id, "validate", 3, "test-pass", "test-run",
+            call_construct="method", argument_count=len(arguments), arguments=arguments,
+        )
+        edges = [
+            _edge(caller.id, cls.id, "calls", line=3),
+            _edge(cls.id, by_int.id, "contains", line=3),
+            _edge(cls.id, by_str.id, "contains", line=4),
+            stub,
+        ]
+        result = link_method_call_recovery(_ctx([caller, cls, by_int, by_str], edges))
+        return [e.dst for e in result.edges], result.refused
+
+    def test_labels_no_overload_binds_bind_nothing(self) -> None:
+        assert self._recovered([{"label": "status"}]) == ([], [])
+
+    def test_labels_one_overload_binds_bind_it(self) -> None:
+        """Control: ``z:`` after an unlabelled argument binds only the second."""
+        assert self._recovered([{}, {"label": "z"}]) == (
+            ["swift:a.swift:4-4:Req.validate:method"], [],
+        )
+
+    def test_labels_several_overloads_bind_are_a_tie(self) -> None:
+        """``validate(x)``: both take one unlabelled argument and nothing is
+        known of it, so the stub keeps both and no edge is drawn."""
+        edges, refused = self._recovered([{}])
+        assert edges == []
+        assert [ids for _, ids in refused] == [[
+            "swift:a.swift:3-3:Req.validate:method", "swift:a.swift:4-4:Req.validate:method",
+        ]]
