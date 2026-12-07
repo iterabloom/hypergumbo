@@ -1,0 +1,29 @@
+Original commit body from 4a5f0167b37341777ce537c20977308c10413e78:
+
+## What this adds
+
+`scripts/measure-arms`, one instrument for measuring an analyzer change on real trees, in place of the comparer each worker wrote for the occasion (three hand-made ones disagreed on what a moved call is).
+
+- `survey <trees-file> <out-dir>` analyses each tree with the code of the checkout the script lives in and records the commit, the analyzer identity, the Python version, the grammars (version and a digest of the installed files) and the flags. It refuses an analyzer that imports from elsewhere and re-checks the source after each tree.
+- `compare <base-dir> <new-dir>` counts resolved call SITES (caller, line, destination), type-blind: re-typed; gained (a newly resolved site apart from an extra destination at a resolved one); lost (the site apart from one of several destinations); re-pointed (exactly one destination removed and one added); a destination renamed in place kept. It counts and flags and reclassifies nothing: what might explain a loss or a gain is a count beside it, never a subtraction. It checks the pairs its sites imply against pairs read straight from the edges, draws seeded samples stratified over the kinds, and writes a blind judge packet: one item per site, planted controls placed like the real items (a namesake the call does not reach, or, where a repository has none, a labelled other-name plant that only checks the judge reads the site), the key apart.
+- `covered <base>..<branch> <arm-dir>...` prints the cherry-pick of a branch's measured prefix: a source commit counts with a clean row for every tree, compared against the range's base. It says why a commit has none, and names a dependency-pin commit apart (both arms run in one environment, so a row cannot have seen the pin).
+
+The multi-package playbook's measuring and integration steps name it. The scheduled suite runs the test that does a real survey of a three-file tree; `compare --help` defines every column.
+
+## How it was checked
+
+Four build rounds, three independent reviews and a final re-run check, each on the code as it stood. The reviews found 2 high and 11 medium defects, then 1 high and 6 medium, then 3 medium; the last check re-ran all 46 earlier cases with none broken and found six small things, three fixed here and three listed below. The high finding of the second review came from a decision of the round before (a "moved lines" column that hid a real loss and a real gain); the rule above replaced it.
+
+- Pair counts reproduce the published before / after figures of the last two analyzer pull requests on all 11 of their trees.
+- 118 mutation controls against the final worker code: 114 turn a test red; the other 4 are argued equivalent in the worker's report.
+- On a simulation of the next analyzer change (constructions re-typed, a second edge to the initializer) on swift-composable-architecture: 3,520 sites re-typed, 609 gained, all of them extra destinations at resolved sites, and a packet with its 18 controls.
+- Pre-PR run: 3,460 tests in the self-selected run, claims coverage, the I/O allowlist. Its first run caught a bare `import tomllib` (Python 3.10 has none), fixed in its own commit.
+
+## Not asserted, and left
+
+- Kotlin: no stored Kotlin map was compared.
+- What `survey` cannot see: git-ignored compiled files under `packages/*/src`.
+- Two same-name calls on one line with no stub left are not told apart; an extra and a lost destination at one site are not paired, so a replacement and an addition read alike (both stated in the docstring).
+- To be filed: a lost site whose destination was renamed in place is listed under the after arm's id; a sample budget smaller than the number of non-empty kinds does not print which kinds got no item; a missing arm directory ends in a traceback and exit 2 instead of a refusal.
+
+Addresses WI-tanof-ritor-mijir-pizaz-gojoj-tusuj-kutaf-jinuf
