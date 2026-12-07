@@ -159,9 +159,19 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     only a broken split of the two site sets (the accounting identity, after
     = before - lost + gained with re-pointed sites each counted once and both
     set differences reproduced; and the base arm against itself giving 0 / 0
-    / 0); and ONE FACT COMPUTED ANOTHER WAY, the (caller, destination) pairs
-    of each arm read straight from its raw edges with none of the site
-    machinery, against the pairs its sites imply, type-blind and per type.
+    / 0); and ONE PAIR CHECK, the (caller, destination) pairs of each arm
+    read straight from its raw edges, against the pairs its sites imply,
+    type-blind and per type. The pair check shares the edge filters and the
+    rename map with the site code and reads no lines: it catches a site
+    count that drops or invents an edge; it cannot catch a wrong filter, a
+    wrong rename or a wrong line. Beside it, per tree and arm,
+    ``same_site_sup_before`` / ``_after`` count the superseding edges that
+    share exactly one line of a stub of several lines and do not name it
+    (the stub's id is not in the edge's ``derived_from`` and the stub has no
+    ``consumed_by``): an ADR-0057 §14 same-site supersession, where the
+    expansion credits the edge the stub's other lines too and so over-counts
+    (a warning names the count when it is not 0; a linker's edge, which
+    carries the stub's first line and names the stub, is not counted).
     The lists and samples of a run are staged and replace a tree's old ones
     only when every tree passed; a failed run removes what it staged and
     names the files an earlier run left. ``lost_pair_kept`` (lost sites whose
@@ -294,7 +304,8 @@ COLUMNS: tuple[str, ...] = (
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
         "before", "after", "pairs_before", "pairs_after", "ties_before", "ties_after")),
     "ids_gone", "ids_new", "ids_renamed", "capped_before", "capped_after",
-    "no_line_before", "no_line_after", "base_arm", "new_arm", "measured_at",
+    "no_line_before", "no_line_after", "same_site_sup_before", "same_site_sup_after",
+    "base_arm", "new_arm", "measured_at",
 )
 
 #: What ``survey`` cannot see; it says so on every run and in its help.
@@ -818,6 +829,8 @@ class TreeDiff:
     per_type: dict[str, TypeCounts] = field(default_factory=dict)
     capped_before: int = 0
     capped_after: int = 0
+    same_site_sup_before: int = 0
+    same_site_sup_after: int = 0
     no_line_before: int = 0
     no_line_after: int = 0
 
@@ -989,6 +1002,30 @@ def stub_candidates(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[S
     return out
 
 
+def same_site_supersessions(arm: Arm, language: str) -> int:
+    """Superseding edges, of the language's callers, that share exactly ONE line
+    of a stub of several lines and do not name it (not in the edge's
+    ``derived_from``, no ``consumed_by`` on the stub): the expansion credits
+    such an edge the stub's other lines too. A linker's edge names its stub."""
+    by_id = {e["id"]: e for e in arm.edges if e.get("id")}
+    n = 0
+    for stub in arm.edges:
+        meta = stub.get("meta") or {}
+        sup = by_id.get(meta.get("superseded_by"))
+        lines = edge_lines(stub)
+        if sup is None or len(lines) < 2 or sup.get("src") != stub.get("src"):
+            continue
+        if arm.language_of(stub["src"]) != language:
+            continue
+        named = stub.get("id") is not None and stub.get("id") in (
+            list(sup.get("derived_from") or ()) + list((sup.get("meta") or {}).get("derived_from") or ()))
+        if named or meta.get("consumed_by"):
+            continue
+        if len(set(lines) & set(edge_lines(sup))) == 1:
+            n += 1
+    return n
+
+
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
     n = 0
     for e in arm.edges:
@@ -1079,7 +1116,9 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
                     gained_dst_lost_elsewhere=dst_elsewhere(gained, only_base),
                     suspect_callers=suspect_callers(gained, lost),
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
-                    per_type=per_type, tie_candidates=dict(ties), capped_before=bcap, capped_after=ncap,
+                    per_type=per_type, tie_candidates=dict(ties), capped_before=bcap,
+                    same_site_sup_before=same_site_supersessions(base, language),
+                    same_site_sup_after=same_site_supersessions(new, language), capped_after=ncap,
                     no_line_before=bnol, no_line_after=nnol)
 
 
@@ -1109,9 +1148,14 @@ def check_accounting(d: TreeDiff) -> list[str]:
 def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
               rename: Optional[dict[str, str]] = None) -> set[tuple[str, str]]:
     """(caller, destination) of every resolved, unsuperseded edge of the language
-    (and type, when given) whose destination is a repository node: read straight
-    from the map's edge list, with none of the site machinery (no call lines, no
-    stub expansion), so a site count that drops or invents an edge disagrees."""
+    (and type, when given) whose destination is a repository node, read straight
+    from the map's edge list with no call lines and no stub expansion.
+
+    It shares with :func:`resolved_units` the filters (each copied: resolved,
+    unsuperseded, a repository node, the language, ``call_lines == []``) and
+    the rename map, and reads no lines: it catches a site count that drops or
+    invents an edge; it cannot catch a wrong filter, a wrong rename or a
+    wrong line."""
     rename = rename or {}
     kinds = {n["id"]: n.get("kind") for n in data.get("nodes", [])}
     langs = {n["id"]: n.get("language") for n in data.get("nodes", [])}
@@ -1135,8 +1179,9 @@ def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
 
 
 def check_pairs(d: TreeDiff, base: dict[str, Any], new: dict[str, Any], language: str) -> list[str]:
-    """A fact computed another way: the pairs the sites imply against the pairs
-    of the raw edges, per arm, type-blind and per type."""
+    """The pair check: the pairs the sites imply against the pairs of the raw
+    edges (:func:`raw_pairs`, which shares the filters and renames and reads
+    no lines), per arm, type-blind and per type."""
     bad = []
     for arm, data, edges, types, rename in (
             ("base", base, d.base_edges, d.base_types, d.renamed),
@@ -1370,7 +1415,9 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
     row.update({"ids_gone": sum(d.ids_gone.values()), "ids_new": sum(d.ids_new.values()),
                 "ids_renamed": len(d.renamed), "capped_before": d.capped_before,
                 "capped_after": d.capped_after, "no_line_before": d.no_line_before,
-                "no_line_after": d.no_line_after, "base_arm": t["base_arm"], "new_arm": t["new_arm"],
+                "no_line_after": d.no_line_after, "same_site_sup_before": d.same_site_sup_before,
+                "same_site_sup_after": d.same_site_sup_after,
+                "base_arm": t["base_arm"], "new_arm": t["new_arm"],
                 "measured_at": now})
     return row
 
@@ -1634,6 +1681,11 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
                   "sites (a line shift reads as lost plus gained, as it should): "
                   + ", ".join(diff.suspect_callers[:10])
                   + (" ..." if len(diff.suspect_callers) > 10 else ""))
+        if diff.same_site_sup_before or diff.same_site_sup_after:
+            print(f"{t['tree']}: warning: {diff.same_site_sup_before} (base) / {diff.same_site_sup_after} "
+                  "(after) superseding edges share one line of a stub of several lines and do not "
+                  "name it: the expansion credits them the stub's other lines (same-site "
+                  "supersession; sites over-counted)")
         lost_gone = sum(1 for u in diff.lost if u[0] not in new.nodes)
         gained_new = sum(1 for u in diff.gained if u[0] not in base.nodes)
         if lost_gone and gained_new:

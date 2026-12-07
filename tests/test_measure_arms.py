@@ -761,6 +761,33 @@ def test_a_failed_run_removes_the_trees_it_had_already_staged(
     assert not (n / ma.MEASURED).exists()
 
 
+def test_a_same_site_supersession_is_counted_and_warned_about(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 item 4 (`p1_same_site_supersession`): another producer's edge at line 20
+    supersedes a stub of lines 10, 20, 30; the expansion invents two sites and every
+    check passes. The instrument cannot tell which lines the edge answers: it counts."""
+    stub = dict(edge(S, EXT, 10, resolved=False, call_lines=[10, 20, 30], superseded_by="e1"),
+                id="s1")
+    row = _compare(tmp_path, [edge(S, D1, 20)], [stub, dict(edge(S, D1, 20), id="e1")])
+    assert (row["gained"], row["same_site_sup_before"], row["same_site_sup_after"]) == ("2", "0", "1")
+    assert ("t: warning: 0 (base) / 1 (after) superseding edges share one line of a stub of "
+            "several lines and do not name it") in capsys.readouterr().out
+    arm = ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": []})
+    for linked in (dict(edge(S, D1, 10), id="e1", derived_from=["s1"]),  # a linker names its stub
+                   dict(edge(S, D1, 10, derived_from=["s1"]), id="e1")):
+        arm.edges = [stub, linked]
+        assert ma.same_site_supersessions(arm, "swift") == 0
+    arm.edges = [dict(stub, meta=dict(stub["meta"], consumed_by={"by": "x"})), dict(edge(S, D1, 20), id="e1")]
+    assert ma.same_site_supersessions(arm, "swift") == 0
+    arm.edges = [dict(edge(S, EXT, 20, resolved=False, superseded_by="e1"), id="s1"),
+                 dict(edge(S, D1, 20), id="e1")]  # a stub of one line
+    assert ma.same_site_supersessions(arm, "swift") == 0
+    arm.edges = [stub, dict(edge(S, D1, 20), id="e1")]
+    assert ma.same_site_supersessions(arm, "kotlin") == 0  # another language's callers
+    assert "it cannot catch a wrong filter, a wrong rename or a wrong line" in " ".join(
+        (ma.raw_pairs.__doc__ or "").split())
+
+
 def test_raw_pairs_read_the_edge_list_alone() -> None:
     data = {"nodes": [node(i) for i in NODES + [nid("K.k", lang="kotlin", path="K.kt")]],
             "edges": [edge(S, D1, 10), edge(S, D1, 11), edge(S, D2, 12, etype="instantiates"),
