@@ -33,10 +33,11 @@ A single post-analysis pass, language-agnostic. For each caller N:
      class has a ``contains`` child symbol whose short name matches
      ``unresolved_name``. If yes, emit a synthetic
      ``calls -> Class.method`` edge. An initializer
-     (``symbol_kinds.is_initializer``) is never such a child: the stub is a
-     call on an instance, and no call on an instance runs an initializer
-     (a Swift ``.init(..)`` in argument position, whose type is the
-     PARAMETER's, was bound to the enclosing call's constructed type).
+     (``symbol_kinds.is_initializer``, in every language) is never such a
+     child: the stub is a call on an instance, and no call on an instance
+     runs an initializer; a Swift ``.init(..)`` in argument position
+     constructs the PARAMETER's type, which the enclosing call's
+     constructed type is not.
   3z. Refuse outright when the unresolved edge carries a COMPLETE external
      identity key (``dst_ref`` with a module path). The producer said where
      the callee lives; a short-name match is less evidence, not more
@@ -172,7 +173,8 @@ PASS_ID = make_pass_id("method-call-recovery-linker")
 
 # Edge types that signal "this caller refers to this class": the call family,
 # ``calls`` and ``instantiates``, of which only an edge whose dst is one of the
-# run's class-like symbols (``class_ids``) counts. A construction reaches the
+# run's ``class`` symbols (``class_ids``: the kind ``class`` alone; a struct or
+# an enum constructed gives no hint) counts. A construction reaches the
 # type as ``instantiates`` where the analyzer or the inherited-calls pass draws
 # it so, and as ``calls`` where a call naming a type is not (yet) re-typed; an
 # edge to an INITIALIZER (the second edge of a construction, Ruby's
