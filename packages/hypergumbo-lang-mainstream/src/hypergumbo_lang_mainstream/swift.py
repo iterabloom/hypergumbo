@@ -2112,6 +2112,19 @@ def _swift_call_arguments(
     return entries, trailing
 
 
+def _swift_is_function_reference(call: "tree_sitter.Node") -> bool:
+    """Is ``call`` a function REFERENCE written with its argument labels,
+    ``T.init(x:)`` / ``f(_:y:)``, not a call? The grammar parses it as a
+    call whose every argument is a label with no value; a call of no
+    argument (``T.init()``) is a call."""
+    suffix = find_child_by_type(call, "call_suffix")
+    args = find_child_by_type(suffix, "value_arguments") if suffix is not None else None
+    written = [a for a in (args.children if args is not None else []) if a.type == "value_argument"]
+    return bool(written) and all(
+        [c.type for c in a.named_children] == ["value_argument_label"] for a in written
+    )
+
+
 def _swift_is_key_path(value: "tree_sitter.Node | None") -> bool:
     """Is ``value`` a key-path literal: ``\\.path``, ``\\Root.a.b``, ``\\.a?.b``,
     ``\\.path[id: 0].detail``? The grammar writes the first component as a
@@ -4856,7 +4869,9 @@ def _extract_edges_from_file(
                         if _own_type:
                             # The enclosing type, or its superclass.
                             _init_by = resolved_by.OWN_TYPE
-                        if not _delegates and _built is not None:
+                        # ``T.init(x:)`` names an init without running it:
+                        # no construction here, a reference to the init.
+                        if not _delegates and _built is not None and not _swift_is_function_reference(node):
                             _draw_construction(
                                 _built, node, current_function, _line, _init_by,
                             )
