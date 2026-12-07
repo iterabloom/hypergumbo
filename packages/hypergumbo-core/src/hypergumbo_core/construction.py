@@ -349,38 +349,48 @@ def _one_spelling(written: str) -> str:
     return _ANY_OR_SWIFT.sub("", " ".join(written.split()))
 
 
+#: The requirement's own name for an enum's raw type, which a declared
+#: ``init?(rawValue:)`` may write instead of the type.
+_RAW_VALUE_NAMES = frozenset({"RawValue", "Self.RawValue"})
+
+
 def _required_type(
-    labels: tuple[Optional[str], ...], raw_typed: bool, raw: Optional[str],
-) -> tuple[bool, Optional[str]]:
+    labels: tuple[Optional[str], ...], raw: Optional[str],
+) -> tuple[bool, frozenset[str]]:
     """The parameter type a REQUIRED supplied initializer of ``labels``
-    demands: whether the protocol fixes one, and which (``None``: fixed,
-    but the run cannot read it). ``raw_typed``: the type is an enum that
-    may have a raw type (its clause names a library type that is no known
-    protocol), ``raw`` that type when it is the clause's first name.
+    demands: whether the protocol fixes one, and its spellings. ``raw``:
+    the type is an enum whose clause's FIRST name is a library type that is
+    no protocol the row knows (``_swift_library_name``), its raw type.
 
     ============================  ==========================================
     shape                         the type its one parameter must be
     ============================  ==========================================
     ``init(from:)`` (Decodable)   ``Decoder`` (``any Decoder``, ``Swift.Decoder``)
-    ``init?(rawValue:)``, an      the enum's raw type, ``raw``: the first
-    enum with a raw type          name of its clause
+    ``init?(rawValue:)``, an      the enum's raw type, ``raw`` (``Swift.``
+    enum with a raw type          aside), or ``RawValue`` / ``Self.RawValue``
     ``init?(rawValue:)``, other   not fixed: ``RawValue`` is the type the
-    (a struct, an enum that       declared init takes
-    conforms to
-    ``RawRepresentable`` itself)
-    a literal's, ``init()``       not fixed (the literal's associated type
-                                  is the declared init's), or no parameter
+    (a struct; an enum whose      declared init takes
+    first name is a protocol,
+    known or of the repository)
+    a literal's, ``init()``,      not fixed (the associated type is the
+    ``CodingKey``'s               declared init's), or no parameter
     ============================  ==========================================
-    """
+
+    What remains: a library protocol the tables do not list, written first
+    in an enum's clause, is read as its raw type, and a declared
+    ``init?(rawValue:)`` of the conformance's type is then not the required
+    one (a lost edge, never a wrong one); a raw type the clause writes as a
+    repository ``typealias`` is read by its alias name and matches no
+    declared init (lost the same way)."""
     if labels == ("from",):
-        return True, "Decoder"
-    if labels == ("rawValue",) and raw_typed:
-        return True, raw
-    return False, None
+        return True, frozenset({"Decoder"})
+    if labels == ("rawValue",) and raw is not None:
+        return True, frozenset({_one_spelling(raw)}) | _RAW_VALUE_NAMES
+    return False, frozenset()
 
 
 def _is_the_required(
-    init: "Symbol", labels: tuple[Optional[str], ...], demanded: tuple[bool, Optional[str]],
+    init: "Symbol", labels: tuple[Optional[str], ...], demanded: tuple[bool, frozenset[str]],
 ) -> bool:
     """Whether the declared ``init`` IS the required supplied initializer of
     ``labels``: the same labels, and where the protocol fixes the parameter's
@@ -397,10 +407,7 @@ def _is_the_required(
     parameters: list[Any] = list(meta.get(PARAMETERS_KEY) or [])
     only = parameters[0] if len(parameters) == 1 else None
     written = only.get("type") if isinstance(only, Mapping) else None
-    return (
-        isinstance(written, str) and wanted is not None
-        and _one_spelling(written) == _one_spelling(wanted)
-    )
+    return isinstance(written, str) and _one_spelling(written) in wanted
 _RAW_VALUE = (_shape(("rawValue",), required=True),)
 _COLLECTION_DEFAULTS = (
     _shape((), required=True), _shape((None,), required=False),
@@ -417,6 +424,8 @@ _SWIFT_SUPPLIED_INITIALIZERS: dict[str, tuple[_SupplyShape, ...]] = {
     "Decodable": _DECODABLE,
     "Codable": _DECODABLE,
     "RawRepresentable": _RAW_VALUE,
+    # An enum conforming to ``CodingKey`` gets both synthesized.
+    "CodingKey": (_shape(("stringValue",), required=True), _shape(("intValue",), required=True)),
     "RangeReplaceableCollection": _COLLECTION_DEFAULTS,
     "SetAlgebra": _SET_DEFAULTS,
     # OptionSet gives ``init()`` itself (where its raw value is an integer).
@@ -640,10 +649,10 @@ def _swift_undeclared_may_run(
     ):
         return True
     shapes = [shape for name in names for shape in _SWIFT_SUPPLIED_INITIALIZERS.get(_last(name), ())]
-    # A raw type is written first in an enum's clause.
-    raw_typed = constructed.kind == "enum" and any(unknown(base) for base in bases)
-    raw = bases[0] if raw_typed and unknown(bases[0]) else None
-    if raw_typed:
+    # A raw type is written first in an enum's clause: a first name that is
+    # a protocol the row knows or a repository type is none.
+    raw = bases[0] if constructed.kind == "enum" and bases and unknown(bases[0]) else None
+    if constructed.kind == "enum" and any(unknown(base) for base in bases):
         shapes += _RAW_VALUE
 
     def shapes_of(inits: Iterable["Symbol"]) -> list[_SupplyShape]:
@@ -665,7 +674,7 @@ def _swift_undeclared_may_run(
         shapes += shapes_of(inherited)
     return any(
         not (required and any(
-            _is_the_required(i, labels, _required_type(labels, raw_typed, raw))
+            _is_the_required(i, labels, _required_type(labels, raw))
             for i in initializers
         ))
         and (arguments is None or not cannot_bind(arguments, list(labels), list(params)))
