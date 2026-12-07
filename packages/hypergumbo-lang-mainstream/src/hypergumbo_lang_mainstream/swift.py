@@ -102,7 +102,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    ``meta["parameters"]`` (ADR-0058's arity home). A function, method or
    function requirement also records the return type it declares, as
    written, in ``meta["return_type"]`` (ADR-0058's per-symbol home of the
-   fact; none for an initialiser or where no ``->`` is written). Every symbol's
+   fact; none for an initialiser or where no ``->`` is written), and one
+   declared ``async`` lists ``async`` in ``Symbol.modifiers``. Every symbol's
    ``qualified_name`` is its FULL declared name, the module first
    (``App.Outer.Inner.go``): the module is the build target the file belongs
    to (:class:`_SwiftModules`: a SwiftPM target by its manifest or the
@@ -2789,6 +2790,13 @@ def _extract_modifiers_swift(node: "tree_sitter.Node") -> list[str]:
     Each child is a typed wrapper (e.g. ``visibility_modifier``) whose
     single child is the keyword token (e.g. ``public``).
 
+    A declaration that says ``async`` after its parameters (a function, a
+    method, an initialiser, a function requirement) lists ``async`` too: the
+    word C# records in the same field, and Kotlin ``suspend``. It is read by
+    :func:`declares_async`, the reader the stable id hashes it by, so an
+    ``async`` closure in the body or an ``async`` function type of a
+    parameter does not make the declaration async.
+
     Returns a list of modifier strings like ``["public", "static"]``.
     """
     modifiers: list[str] = []
@@ -2802,6 +2810,8 @@ def _extract_modifiers_swift(node: "tree_sitter.Node") -> list[str]:
                 # Some modifiers appear as direct keyword children
                 elif mod_node.type in SWIFT_MODIFIER_KEYWORDS:  # pragma: no cover
                     modifiers.append(mod_node.type)
+    if declares_async(node):
+        modifiers.append("async")
     return modifiers
 
 
