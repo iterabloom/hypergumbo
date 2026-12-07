@@ -288,3 +288,50 @@ def test_a_where_clause_the_grammar_misreads_constructs_nothing(tmp_path: Path) 
     # Control: a top-level construction the grammar reads.
     assert _stubs(tmp_path, files, "A.swift", 16) == [("instantiates", "Holder")]
 
+
+
+_GENERIC = (
+    "protocol Initable { init() }\n"
+    "struct Value: Initable {\n    init() {}\n    init(v: Int) {}\n}\n"
+    "func make<Value: Initable>(_ t: Value.Type) -> Value {\n"
+    "    let a = Value.init()\n"
+    "    let b: Value = .init()\n"
+    "    let c = Value()\n"
+    "    _ = (b, c)\n"
+    "    return a\n}\n"
+    "struct Cache<Value: Initable> {\n"
+    "    func fresh() -> Value { Value.init() }\n}\n"
+    "extension Cache {\n"
+    "    func fresh2() -> Value { Value() }\n}\n"
+    "func plain() -> Value { Value.init() }\n"
+)
+
+
+def _every(tmp_path: Path, files: dict[str, str], path: str, line: int) -> list[tuple[str, str]]:
+    """``(edge type, target name)`` of every call-family edge at ``line`` of
+    ``path``, resolved or a stub."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    return sorted(
+        (e.edge_type, by_id[e.dst].name if e.dst in by_id else e.dst.split(":")[-2])
+        for e in result.edges
+        if e.edge_type in ("calls", "instantiates") and e.line == line
+        and e.src in by_id and by_id[e.src].path == path
+    )
+
+
+def test_a_generic_parameter_named_like_a_type_constructs_nothing(tmp_path: Path) -> None:
+    """Inside ``func make<Value: Initable>``, a generic type's body and an
+    extension of that type, ``Value`` is the parameter, not the file's
+    ``struct Value``: ``Value.init()``, ``let b: Value = .init()`` and
+    ``Value()`` construct no repository type and report no stub."""
+    files = {"G.swift": _GENERIC}
+    for line in (7, 8, 9, 14, 17):
+        assert _every(tmp_path / str(line), files, "G.swift", line) == [], line
+    # Control: where no parameter of that name is in scope, the struct.
+    assert _every(tmp_path / "control", files, "G.swift", 19) == [
+        ("instantiates", "Value"), ("instantiates", "Value.init"),
+    ]

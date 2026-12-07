@@ -614,6 +614,34 @@ class TestThePassDrawsTheConstruction:
             assert [d[1] for d in _drawn(symbols, edges, 2 + shift)] == ["Leaf"]
             assert [d[1] for d in _drawn(symbols, edges, 3 + shift)] == ["Leaf2", "Leaf2.init"]
 
+    def test_a_generic_parameter_named_like_a_type_constructs_nothing(
+        self, tmp_path: Path,
+    ) -> None:
+        """Another file's ``struct Value``, and ``Value`` a generic parameter
+        where the call is written: no stub is reported, so the pass binds
+        nothing to the struct."""
+        types = "struct Value {\n    init() {}\n    init(v: Int) {}\n}\n"
+        use = ("func make<Value>(_ t: Value.Type) -> Value {\n"
+               "    let a = Value.init()\n    let b: Value = .init()\n    let c = Value()\n"
+               "    _ = (b, c)\n    return a\n}\n"
+               "struct Cache<Value> {\n    func fresh() -> Value { Value.init() }\n}\n"
+               "func use() {\n    _ = Value.init()\n}\n")
+        symbols, edges = _linked(tmp_path, {"T.swift": types, "U.swift": use})
+
+        def at(line: int) -> list[tuple[str, str]]:
+            return sorted(
+                (e.edge_type, e.dst.split(":")[-2]) for e in edges
+                if e.edge_type in ("calls", "instantiates") and e.line == line
+                and e.src.split(":")[1] == "U.swift"
+            )
+
+        for line in (2, 3, 4, 9):
+            assert at(line) == [], line
+        # Control: ``use`` has no parameter of that name.
+        assert [d[:2] for d in _drawn(symbols, edges, 12)] == [
+            ("instantiates", "Value"), ("instantiates", "Value.init"),
+        ]
+
     def test_an_unlabelled_call_is_no_memberwise_one(self, tmp_path: Path) -> None:
         types = ("struct M { let a: Int; let f: () -> Void }\n"
                  "extension M { init(_ v: Int) { self.init(a: v, f: {}) } }\n")
