@@ -1025,9 +1025,10 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     asked about (``tool_path.set_analysis_root``: discovery asks about
     ``web`` when it checks ``web/dist``); that root is the repository holding
     the directory the command names (``tool_path.enclosing_repository``), so
-    an entry elsewhere in the same work tree is left out too, except in a
-    superproject above a named submodule or in a repository at or above the
-    home directory. Every
+    an entry elsewhere in the same work tree is left out too, except in the
+    limits ``tool_path``'s docstring states (a superproject above a named
+    submodule or a subdirectory holding any entry named ``.git``, a bare
+    repository, a repository at or above the home directory). Every
     other key in the shipped config reaches none of the listed commands on
     the sweep's reading of git's documentation; a new git that wires a new
     program-starting key into one of them would need a new row.
@@ -1082,12 +1083,16 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     root; the ones that name none (``install-* --check``, ``add-extras``'
     status table) have no repository to keep out; the run's declared root
     (``tool_path.set_analysis_root``) is kept out as well: the repository
-    holding the directory the command names (``tool_path.enclosing_repository``),
-    so analysing a subdirectory keeps out a ``PATH`` entry elsewhere in the
-    same repository. NOT CLOSED: a superproject's entries when a submodule is
-    named, and a repository at or above the home directory when a tree under
-    it with no ``.git`` of its own is named, are outside; a shim still reads a
-    version file at ``/`` and the user's own global one.
+    holding the directory the command names
+    (``tool_path.enclosing_repository``), declared by ``cli._main`` before
+    anything of the run can start a program, so analysing a subdirectory
+    keeps out a ``PATH`` entry elsewhere in the same repository for every
+    probe, the ``--backend`` binary check included (it is handed the
+    declared root). NOT CLOSED: the limits ``tool_path``'s docstring states
+    (a superproject above a named submodule or a subdirectory holding any
+    entry named ``.git``, the rest of a bare repository, a repository at or
+    above the home directory) are outside; a shim still reads a version
+    file at ``/`` and the user's own global one.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros

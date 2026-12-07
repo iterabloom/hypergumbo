@@ -722,7 +722,7 @@ class TestTheRunsRootKeepsGitOut:
     def test_with_the_root_declared_the_query_about_a_subdirectory_keeps_out(
         self, web_trap: "tuple[Path, Markers]", monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from hypergumbo_core.tool_path import set_analysis_root
+        from hypergumbo_core.tool_path import restore_analysis_root, set_analysis_root
 
         repo, marks = web_trap
         self._path(repo, monkeypatch)
@@ -733,7 +733,7 @@ class TestTheRunsRootKeepsGitOut:
                                         cwd=cwd, capture_output=True)
                 assert done.returncode == 0, done.stderr
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
         assert marks.fired() == set()
 
     def test_a_default_survey_runs_no_git_of_the_repositorys(
