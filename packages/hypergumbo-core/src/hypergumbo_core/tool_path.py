@@ -40,13 +40,15 @@ threaded through every discovery helper: a helper that forgets it cannot
 narrow the test. It is process state, read from every thread of the run
 (a context variable would not reach the analyzer pool's threads), set and
 restored by the caller (``previous = set_analysis_root(root)`` ...
-``set_analysis_root(previous)``), so two ``main()`` calls in one process,
+``restore_analysis_root(previous)``), so two ``main()`` calls in one process,
 or one inside another, each see their own root; the test suite restores it
 after every test.
 
 THE DECLARED ROOT is the repository that holds the directory the command
 names (:func:`enclosing_repository`): the nearest of that directory and its
-ancestors that holds a ``.git`` entry, a directory or a file. A command
+ancestors that holds an entry NAMED ``.git``, whatever it is (a directory, a
+file, a link, a dangling link, an empty file or directory: the test is
+``os.path.lexists``, not "is a repository"). A command
 naming ``R/sub`` in a clone ``R`` declares ``R``, so an entry at ``R/bin``
 is inside. With no ``.git`` entry at or above it, the named directory
 itself. The home directory and every directory above it are never taken
@@ -62,18 +64,26 @@ symlinks first, and the ancestors tested are those of the resolved path;
 the home directory is ``Path.home()`` resolved, and with none resolvable no
 directory is excepted. The rule is applied by :func:`set_analysis_root`
 itself, not by its caller, so a second place that declares a root cannot
-declare the bare directory by forgetting it. A caller restoring the value
-the function returned passes a directory the rule maps to itself (it holds
-the ``.git`` entry, or the rule gave it back unchanged), so the restore
-declares that same directory while the file system and home stay as they
-were.
+declare the bare directory by forgetting it. ``cli._main`` declares the root
+before anything of the run can start a program (the ``--backend`` binary
+check included). Restoring is :func:`restore_analysis_root`, which puts
+back exactly the value :func:`set_analysis_root` returned and applies no
+rule: the file system can change during a run (a ``.git`` removed, a
+directory deleted, a parent replaced by a link), and the rule re-applied
+then would give another directory.
 
 LIMITS of the rule. The NEAREST holder wins: a submodule or a linked work
 tree has a ``.git`` file of its own, so analysing a submodule (or a
 directory inside one) declares the submodule, and the superproject's
-``bin/`` is outside it. A repository at or above the home directory is
-never the root of a tree below it: a ``PATH`` entry elsewhere in that
-repository is outside when a subdirectory with no ``.git`` is analysed.
+``bin/`` is outside it; any entry named ``.git`` in a subdirectory (one an
+unpacked archive or a build left there; ``git clone`` cannot carry one)
+narrows the root to that subdirectory the same way. A bare repository has
+no ``.git`` entry, so naming a directory inside one (``x.git/refs``)
+declares that directory alone. A repository at or above the home
+directory is never the root of a tree below it: a ``PATH`` entry elsewhere
+in that repository is outside when a subdirectory with no ``.git`` is
+analysed, and with ``HOME`` pointing inside the analysed checkout (some CI
+setups do) the whole checkout is "at or above home".
 
 The working directory is the caller's to choose: the scratch directory a
 launch already writes into, or :func:`neutral_directory` (the filesystem
@@ -144,13 +154,24 @@ def set_analysis_root(root: Optional[Path]) -> Optional[Path]:
     :func:`enclosing_repository` of it. Every ``PATH`` filtered here, for
     every launch of the run, then leaves out the entries inside that
     repository as well as those inside the directory the caller asks about.
-    The caller restores what this returns when its run ends, on every exit
-    path.
+    The caller hands what this returns to :func:`restore_analysis_root` when
+    its run ends, on every exit path. Raises what ``Path.resolve`` raises
+    for a name that cannot be resolved (a symlink loop).
     """
     global _ANALYSIS_ROOT
     previous = _ANALYSIS_ROOT
     _ANALYSIS_ROOT = None if root is None else enclosing_repository(root)
     return previous
+
+
+def restore_analysis_root(previous: Optional[Path]) -> None:
+    """Put back exactly the root :func:`set_analysis_root` returned.
+
+    No rule is applied: the value was declared under the file system as it
+    was then, and re-deriving it now could give another directory.
+    """
+    global _ANALYSIS_ROOT
+    _ANALYSIS_ROOT = previous
 
 
 def analysis_root() -> Optional[Path]:

@@ -335,12 +335,13 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         module: str, probe: str, flag: str,
     ) -> None:
         """``--backend <name>`` checks that the backend's binary answers before
-        the run; the check is made once the command line names the
-        repository, and is handed its root."""
+        the run; the check is made once the run has declared its root, and is
+        handed that root."""
         import importlib
 
         import hypergumbo_core.cli as cli
 
+        monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
         repo = tmp_path / "repo"
         repo.mkdir()
         asked: list[Any] = []
@@ -382,8 +383,9 @@ class TestTheRunDeclaresItsRoot:
     def test_with_the_root_declared_it_keeps_out(
         self, trap: "dict[str, Path]", name: str, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from hypergumbo_core.tool_path import set_analysis_root
+        from hypergumbo_core.tool_path import restore_analysis_root, set_analysis_root
 
+        monkeypatch.setenv("HOME", str(trap["repo"].parent))  # nothing above it is taken
         _evil(trap["repo"], "bin", name, trap["marker"])
         _honest(trap["outside"], name)
         (trap["repo"] / "sub").mkdir()
@@ -394,16 +396,20 @@ class TestTheRunDeclaresItsRoot:
             assert PROBES[name](repo_root=trap["repo"] / "sub") is True
             assert PROBES[name]() is True
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
         assert not _fired(trap["marker"])
 
-    def test_no_directory_asked_about_narrows_the_test(self, tmp_path: Path) -> None:
+    def test_no_directory_asked_about_narrows_the_test(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         """The sweep over the one place every launch's ``PATH`` is filtered:
         with R declared, a caller asking about R, any directory below it, an
         unrelated directory or none at all gets no entry inside R, and a link
         from outside into R is refused."""
-        from hypergumbo_core.tool_path import outside_path, resolve_outside, set_analysis_root
+        from hypergumbo_core.tool_path import (
+            outside_path, resolve_outside, restore_analysis_root, set_analysis_root)
 
+        monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
         (repo / "web" / "dist").mkdir(parents=True)
@@ -419,7 +425,7 @@ class TestTheRunDeclaresItsRoot:
                 found, why = resolve_outside("tool", asked, env)
                 assert found is None and why is not None and "inside" in why, asked
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
         assert str(repo / "bin") in outside_path(repo / "web", env).split(os.pathsep)
 
     def test_every_analysing_subcommand_names_its_repository_as_path(self) -> None:
@@ -453,6 +459,7 @@ class TestTheRunDeclaresItsRoot:
             return 0
 
         monkeypatch.setattr(cli, "cmd_symbols", record)
+        monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
         one, two, boom = tmp_path / "one", tmp_path / "two", tmp_path / "boom"
         for d in (one, two, boom):
             d.mkdir()
@@ -497,6 +504,7 @@ def itrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
                 "HYPERGUMBO_SCIP_TYPESCRIPT"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
     monkeypatch.chdir(tmp_path)
     return {"repo": repo, "marker": marker, "out": tmp_path / "map.json"}
 
@@ -529,6 +537,103 @@ class TestASubdirectoryKeepsTheWholeRepositoryOut:
         assert main(["survey", str(itrap["repo"] / "sub"), "--out", str(itrap["out"])]) == 0
         assert itrap["out"].exists()
         assert not _fired(itrap["marker"]), itrap["marker"].read_text()
+        assert analysis_root() is None
+
+
+@pytest.mark.parametrize("named", ["sub", "nope"])
+@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java",
+                                     "scip-typescript"])
+class TestTheBackendFlagKeepsTheWholeRepositoryOut:
+    """``--backend <tool> survey R/sub`` (or ``R/nope``, which does not
+    exist): the flag's binary check, a ``--version`` probe, runs after the
+    run has declared ``R``. Every trap in ``R/bin`` records its run and
+    exits 1, so a check that ran one reads the backend as missing too."""
+
+    @pytest.fixture
+    def failing(self, itrap: "dict[str, Path]") -> "dict[str, Path]":
+        for name in ITRAP:
+            _script(itrap["repo"] / "bin" / name, f'echo "$0 $*" >> "{itrap["marker"]}"\nexit 1\n')
+        return itrap
+
+    def _run(self, trap: "dict[str, Path]", backend: str, named: str) -> int:
+        from hypergumbo_core.cli import main
+
+        with pytest.raises(SystemExit) as exited:
+            main(["--backend", backend, "survey", str(trap["repo"] / named),
+                  "--out", str(trap["out"])])
+        return int(exited.value.code or 0)
+
+    def test_the_check_runs_nothing_of_the_repository(
+        self, failing: "dict[str, Path]", backend: str, named: str, capsys: Any,
+    ) -> None:
+        from hypergumbo_core.tool_path import analysis_root
+
+        assert self._run(failing, backend, named) == 2
+        err = capsys.readouterr().err
+        assert not _fired(failing["marker"]), failing["marker"].read_text()
+        assert "inside the analysed repository" in err and "so it is not run" in err
+        assert analysis_root() is None  # restored on the check's own exit
+
+    def test_the_trap_is_real_with_nothing_declared_first(
+        self, failing: "dict[str, Path]", backend: str, named: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Control, the former order: no root declared when the check runs."""
+        import hypergumbo_core.tool_path as tool_path
+
+        monkeypatch.setattr(tool_path, "set_analysis_root", lambda root: None)
+        assert self._run(failing, backend, named) == 2
+        assert _fired(failing["marker"])
+
+
+class TestTheRootIsDeclaredBeforeAnythingStarts:
+    def test_nothing_above_the_declaration_in_main_can_start_a_program(self) -> None:
+        """The order pin. Every call ``_main`` makes before the line that
+        declares the root, by the name it is called through, is on this list,
+        each read and known to start no program. A new call placed above the
+        declaration (moving the ``--backend`` check back, say) fails here
+        until someone reads it and adds it. What this does not catch: a
+        program started inside one of the listed calls (``build_parser``,
+        ``parse_args``), at import time, or in ``main`` around ``_main``."""
+        import ast
+        import inspect
+
+        from hypergumbo_core import cli
+
+        tree = ast.parse(inspect.getsource(cli._main).lstrip())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        declared = min(n.lineno for n in calls
+                       if isinstance(n.func, ast.Name) and n.func.id == "set_analysis_root")
+
+        def name(func: ast.expr) -> str:
+            if isinstance(func, ast.Name):
+                return func.id
+            if isinstance(func, ast.Attribute):
+                return f"{name(func.value)}.{func.attr}"
+            return type(func).__name__
+
+        above = {name(n.func) for n in calls if n.lineno < declared}
+        assert above == {
+            "build_parser", "print_all_help", "_registered_subcommands",
+            "_strip_backend_flag", "Subscript.startswith", "candidate.startswith",
+            "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
+            "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
+            "parser.print_help",
+        }, above
+
+    def test_a_name_that_cannot_be_resolved_ends_in_one_line(
+        self, tmp_path: Path, capsys: Any,
+    ) -> None:
+        """A symlink loop: one line on stderr and a non-zero exit, no traceback."""
+        from hypergumbo_core.cli import main
+        from hypergumbo_core.tool_path import analysis_root
+
+        (tmp_path / "a").symlink_to(tmp_path / "b")
+        (tmp_path / "b").symlink_to(tmp_path / "a")
+        assert main(["survey", str(tmp_path / "a" / "sub")]) == 2
+        err = capsys.readouterr().err
+        assert "Traceback" not in err and len(err.strip().splitlines()) == 1, err
+        assert err.startswith("hypergumbo: error: cannot resolve the path"), err
         assert analysis_root() is None
 
 

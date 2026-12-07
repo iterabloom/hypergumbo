@@ -3735,10 +3735,12 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
     An unrecognised choice writes nothing. ``main`` never passes one: its
     pre-scan (``_strip_backend_flag``) rejects it with exit 2 first.
 
-    ``repo_root`` is the repository the command names. ``main`` calls this
-    once the command line is parsed, so the binary check (a ``--version``
-    probe) can leave out a ``PATH`` entry inside that repository, as every
-    later probe of the run does; ``None`` for a command that names none.
+    ``repo_root`` is the run's declared root (``tool_path.analysis_root``):
+    the repository holding the directory the command names. ``_main``
+    declares it before this runs and hands it here, so the binary check (a
+    ``--version`` probe) leaves out a ``PATH`` entry inside that repository,
+    as every later probe of the run does; ``None`` for a command that names
+    none.
     """
     decision = resolve_rust_analyzer_optin(flag_choice=choice, environ={})
     if decision is True:
@@ -14850,9 +14852,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def _main(argv: Optional[List[str]]) -> int:
-    """Parse ``argv`` and dispatch to the command (see ``main``)."""
-    import logging
-
+    """Parse ``argv``, declare the run's root, and dispatch (see ``main``)."""
     # Do NOT reset SIGPIPE to SIG_DFL (INV-vopuh). Python's default
     # disposition (SIG_IGN) turns a write to a closed pipe into a *catchable*
     # ``BrokenPipeError``. SIG_DFL would make an EPIPE on ANY pipe in the
@@ -14961,13 +14961,43 @@ def _main(argv: Optional[List[str]]) -> int:
             flag if flag is not None else "."
         )
 
-    # The --backend choice is applied once the command names its repository:
-    # its binary check is a --version probe, handed that root like every
-    # probe of the run (it then skips a PATH entry inside the repository).
+    if not hasattr(args, "func"):  # pragma: no cover
+        parser.print_help()  # pragma: no cover
+        return 1  # pragma: no cover
+
+    # THE RUN'S ROOT IS DECLARED BEFORE ANYTHING CAN START A PROGRAM: the
+    # repository holding the directory the command names
+    # (``tool_path.set_analysis_root``), so every launch of the run, the
+    # --backend binary check first among them, keeps out of it whatever
+    # directory a caller then asks git or a probe about. Nothing above this
+    # point starts a program (``test_probe_trap_repositories``'s order pin
+    # lists what sits here). A name that cannot be resolved (a symlink
+    # loop) ends here in one line. Restored exactly, on every exit path,
+    # the backend choice's own exits included.
+    from .tool_path import restore_analysis_root, set_analysis_root
+    named = getattr(args, "path", None)
+    try:
+        previous_root = set_analysis_root(Path(named) if isinstance(named, str) else None)
+    except (RuntimeError, OSError) as exc:
+        print(f"hypergumbo: error: cannot resolve the path {named!r}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        return _dispatch(args, backend_choice, debug_flag)
+    finally:
+        restore_analysis_root(previous_root)
+
+
+def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_flag: bool) -> int:
+    """Run the parsed command under the root ``_main`` declared (see ``_main``)."""
+    import logging
+
+    from .tool_path import analysis_root
+
+    # The --backend choice's binary check is a --version probe, handed the
+    # declared root like every probe of the run (it then skips a PATH entry
+    # inside the repository holding the named directory).
     if backend_choice is not None:
-        named = getattr(args, "path", None)
-        _apply_backend_choice(
-            backend_choice, Path(named).resolve() if isinstance(named, str) else None)
+        _apply_backend_choice(backend_choice, analysis_root())
 
     # Configure logging if --debug is set (in any position)
     if debug_flag or getattr(args, "debug", False):
@@ -14977,21 +15007,11 @@ def _main(argv: Optional[List[str]]) -> int:
             stream=sys.stderr,
         )
 
-    if not hasattr(args, "func"):  # pragma: no cover
-        parser.print_help()  # pragma: no cover
-        return 1  # pragma: no cover
-
     # ADR-0004 §"Installed dependency source": --trace-deps holds for this one
     # command (``discovery.resolve_trace_deps`` reads it for the analysis AND
     # the results-cache key) and is cleared on every exit path below.
     from .discovery import set_trace_deps_override
     set_trace_deps_override(getattr(args, "trace_deps", None))
-    # The repository this command analyses: every launch of the run keeps
-    # out of it (``tool_path.set_analysis_root``), whatever directory a
-    # caller then asks git or a probe about. Restored on every exit path.
-    from .tool_path import set_analysis_root
-    named = getattr(args, "path", None)
-    previous_root = set_analysis_root(Path(named) if isinstance(named, str) else None)
     try:
         result = args.func(args)
         # ADR-0047 ruling 9's offer is NOT made here (WI-kipid): a prompt
@@ -15050,7 +15070,6 @@ def _main(argv: Optional[List[str]]) -> int:
         return EXIT_INTERNAL_ERROR
     finally:
         set_trace_deps_override(None)
-        set_analysis_root(previous_root)
 
 
 

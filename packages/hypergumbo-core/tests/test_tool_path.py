@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import pytest
 
@@ -21,6 +21,7 @@ from hypergumbo_core.tool_path import (
     outside_environment,
     outside_path,
     resolve_outside,
+    restore_analysis_root,
     set_analysis_root,
 )
 
@@ -95,20 +96,29 @@ class TestResolveOutside:
         assert resolve_outside("tool", None, _path(str(outside))) == (str(tool), None)
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``HOME`` is the test's own temporary root, so every directory above it
+    is "home or above" and never taken as a root: a ``.git`` above pytest's
+    temporary directory (a ``--basetemp`` inside a checkout) decides nothing."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+@pytest.fixture
+def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """For the tests about home: ``HOME`` one level down, ``tmp_path/home``."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
 class TestTheDeclaredRootIsTheEnclosingRepository:
     """``set_analysis_root`` declares the repository holding the named
     directory (``enclosing_repository``): the nearest ``.git`` holder at or
-    above it, never the home directory or above from below. ``HOME`` is a
-    directory under ``tmp_path`` in every test, so the real one plays no part."""
-
-    @pytest.fixture(autouse=True)
-    def _home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-        home = tmp_path / "home"
-        home.mkdir()
-        monkeypatch.setenv("HOME", str(home))
-        assert not any(os.path.lexists(p / ".git") for p in tmp_path.resolve().parents), \
-            "a .git above the test's temporary directory would decide these tests"
-        return home
+    above it, never the home directory or above from below. ``HOME`` is under
+    ``tmp_path`` in every test, so neither the real one nor anything above
+    the temporary directory plays a part."""
 
     def test_a_subdirectory_of_a_repository_declares_the_repository(self, tmp_path: Path) -> None:
         repo = tmp_path / "R"
@@ -120,7 +130,7 @@ class TestTheDeclaredRootIsTheEnclosingRepository:
         try:
             assert analysis_root() == repo.resolve()
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
 
     def test_the_named_directory_holding_git_is_the_root_even_inside_another(
         self, tmp_path: Path,
@@ -151,7 +161,7 @@ class TestTheDeclaredRootIsTheEnclosingRepository:
             env = _path(str(_home / ".cargo" / "bin"), "/opt/a")
             assert outside_path(tree, env) == env["PATH"]
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
 
     def test_a_tree_under_a_home_repository_with_its_own_git_is_its_own_root(
         self, _home: Path,
@@ -198,6 +208,20 @@ class TestTheDeclaredRootIsTheEnclosingRepository:
         monkeypatch.setenv("HOME", str(tmp_path / "homelink"))
         assert enclosing_repository(_home / "tree") == (_home / "tree").resolve()
 
+    @pytest.mark.parametrize("entry", ["dangling link", "empty file", "empty directory"])
+    def test_any_entry_named_git_counts(self, tmp_path: Path, entry: str) -> None:
+        """``os.path.lexists``: whatever the entry is, even a link to nothing."""
+        repo = tmp_path / "R"
+        (repo / "sub").mkdir(parents=True)
+        dot_git = repo / ".git"
+        if entry == "dangling link":
+            dot_git.symlink_to(tmp_path / "nowhere")
+        elif entry == "empty file":
+            dot_git.write_text("")
+        else:
+            dot_git.mkdir()
+        assert enclosing_repository(repo / "sub") == repo.resolve()
+
     def test_with_no_home_no_directory_is_excepted(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -228,5 +252,61 @@ class TestTheDeclaredRootIsTheEnclosingRepository:
                 assert outside_path(asked, env) == str(userbin)
                 assert resolve_outside("tool", asked, env) == (str(userbin / "tool"), None)
         finally:
-            set_analysis_root(previous)
+            restore_analysis_root(previous)
         assert resolve_outside("tool", repo / "sub", env) == (str(repo / "bin" / "tool"), None)
+
+
+class TestRestoringIsRaw:
+    """``restore_analysis_root`` puts back exactly what ``set_analysis_root``
+    returned: the rule re-applied after the file system changed would give
+    another directory. Each case declares ``top/.../R``, declares another root
+    over it (as a nested run does), changes the file system, and restores."""
+
+    def _nested(self, declared: Path, change: "Callable[[], None]",
+                other: Path) -> Optional[Path]:
+        outer = set_analysis_root(declared)
+        try:
+            kept = set_analysis_root(other)
+            change()
+            restore_analysis_root(kept)
+            return analysis_root()
+        finally:
+            restore_analysis_root(outer)
+
+    def _layout(self, tmp_path: Path) -> "tuple[Path, Path, Path]":
+        top, other = tmp_path / "top", tmp_path / "other"
+        repo = top / "p" / "R"
+        (top / ".git").mkdir(parents=True)
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sub").mkdir()
+        other.mkdir()
+        return top, repo, other
+
+    def test_a_git_removed_during_the_run(self, tmp_path: Path) -> None:
+        top, repo, other = self._layout(tmp_path)
+        got = self._nested(repo / "sub", lambda: (repo / ".git").rmdir(), other)
+        assert got == repo.resolve()
+
+    def test_the_directory_deleted_during_the_run(self, tmp_path: Path) -> None:
+        top, repo, other = self._layout(tmp_path)
+
+        def delete() -> None:
+            (repo / "sub").rmdir()
+            (repo / ".git").rmdir()
+            repo.rmdir()
+
+        assert self._nested(repo / "sub", delete, other) == repo.resolve()
+
+    def test_a_parent_replaced_by_a_link_during_the_run(self, tmp_path: Path) -> None:
+        top, repo, other = self._layout(tmp_path)
+        declared = repo.resolve()
+
+        def relink() -> None:
+            (other / "R" / ".git").mkdir(parents=True)
+            (repo / "sub").rmdir()
+            (repo / ".git").rmdir()
+            repo.rmdir()
+            (top / "p").rmdir()
+            (top / "p").symlink_to(other)
+
+        assert self._nested(repo / "sub", relink, other) == declared

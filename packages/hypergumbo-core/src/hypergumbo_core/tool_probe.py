@@ -36,8 +36,8 @@ would have ``/tmp`` above it, where any local user can leave a
 EVERY CALLER THAT ANALYSES A REPOSITORY PASSES ITS ROOT: the
 partial-install warning, the backend set and each backend's gate,
 ``verify-claims``' note of the backends that could have run, and the
-``--backend`` flag's binary check (made once the command line names the
-repository). The callers WITHOUT a repository root analyse none:
+``--backend`` flag's binary check (made after ``cli._main`` has declared the
+run's root, and handed that root). The callers WITHOUT a repository root analyse none:
 ``install-gitleaks --check``, ``install-rust-analyzer --check`` and the
 ``add-extras`` status table. There the probe still drops the relative
 ``PATH`` entries and still runs from the root; an absolute ``PATH`` entry
@@ -46,10 +46,14 @@ probe a run makes also keeps out of the repository the run declared
 (``tool_path.set_analysis_root``), whatever directory the caller hands it.
 That root is the repository holding the directory the command names
 (``tool_path.enclosing_repository``): ``survey evil/src`` in a clone
-``evil`` declares ``evil``, and an entry at ``evil/bin`` is inside it. Not
-inside: a superproject's entries when a submodule is named (the nearest
-``.git`` wins), and a repository at or above the home directory when a tree
-under it with no ``.git`` of its own is named.
+``evil`` declares ``evil``, and an entry at ``evil/bin`` is inside it. The
+root is declared before anything of the run can start a program, so every
+probe of the run, the ``--backend`` binary check first, keeps out of it.
+Not inside, the limits ``tool_path``'s docstring states: a superproject's
+entries when a submodule (or a subdirectory holding any entry named
+``.git``) is named, the rest of a bare repository when a directory inside it
+is named, and a repository at or above the home directory when a tree under
+it with no ``.git`` of its own is named.
 
 COST, accepted: from a neutral directory the rustup proxy answers for the
 user's DEFAULT toolchain. A repository that pins a toolchain

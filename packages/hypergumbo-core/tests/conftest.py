@@ -213,9 +213,9 @@ def _hg_no_analysis_root_after_test() -> Iterator[None]:
     keep that directory's ``PATH`` entries out of every launch.
     """
     yield
-    from hypergumbo_core.tool_path import set_analysis_root
+    from hypergumbo_core.tool_path import restore_analysis_root
 
-    set_analysis_root(None)
+    restore_analysis_root(None)
 
 
 def pytest_configure(config):

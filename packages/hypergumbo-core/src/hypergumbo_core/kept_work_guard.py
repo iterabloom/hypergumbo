@@ -418,6 +418,8 @@ EXEMPT: dict[str, str] = {
     _CORE + "symbol_resolution.py::SymbolResolver.clear_indexes": _CLEARS,
     _CORE + "symbol_resolution.py::clear_registry_index_cache": _CLEARS,
     _CORE + "taint.py::TaintFlowFinding.__post_init__": _CONSTRUCTION,
+    _CORE + "tool_path.py::restore_analysis_root":
+        _RESTORES + " (it is the restore: it puts back what set_analysis_root returned)",
     _CORE + "tool_path.py::set_analysis_root":
         _RESTORES + " (the caller restores the value it returns)",
     _CORE + "verify_claims.py::TaintFlowConstraint.__post_init__": _CONSTRUCTION,
