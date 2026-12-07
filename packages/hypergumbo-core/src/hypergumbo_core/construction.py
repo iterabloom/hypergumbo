@@ -5,8 +5,10 @@ on the constructed type (INV-rolok, WI-satal, WI-jatob).
 THE GRAPH SHAPE. ruby resolves ``Klass.new`` to ``Klass#initialize``, and
 csharp lands a construction on a ``constructor`` symbol, so a walk over their
 ``instantiates`` edges enters the initializer. py / js_ts / java / dart / cpp /
-rust / kotlin land the edge on the TYPE node (Kotlin's construction is a call
-the inherited-calls linker binds to the type, :func:`constructed_by_a_call`), and every edge leaving a type node
+rust / kotlin / swift land the edge on the TYPE node (a Kotlin or Swift
+construction is a call bound to the type, :func:`constructed_by_a_call`: by
+the inherited-calls linker, or by the Swift analyzer where the call's own
+file declares the type), and every edge leaving a type node
 (``contains``, ``extends``, ``decorated_by``) is non-traversable, so a walk
 arrives at the type and stops. What the initializer does (open a file, launch
 a program, send a request with the constructor's arguments) is unreachable
@@ -42,7 +44,12 @@ a ``contains`` edge from the type, qualifies:
   as ``constructor`` symbols, which the predicate accepts, but the containment
   linker does not root a ``constructor`` at its class, so java and dart get no
   pairs. Kotlin's are named ``C.constructor``, which the containment linker
-  roots at ``C``, so Kotlin gets them. Rust has no initializer (``T::new`` is
+  roots at ``C``, so Kotlin gets them. Swift's are named ``T.init``, which it
+  roots at the type of that name: an init in the type's body at that type,
+  one in an ``extension`` at the FIRST type of the name, which is another
+  type's where several share it (or where a repository type shadows the
+  library type the extension extends), so a Swift construction that selects
+  no init reaches such an init too. Rust has no initializer (``T::new`` is
   an ordinary associated function), so it gets none either;
 * for :func:`runs_with_type_hops`, the member carries the symbol meta key
   ``runs_with_type`` with a value of ``RUNS_WITH_TYPE_VALUES`` (``destructor``,
@@ -54,7 +61,8 @@ a ``contains`` edge from the type, qualifies:
 
 Which kinds a construction lands on is per language
 (``_CONSTRUCTED_TYPES_BY_LANGUAGE``): a ``class`` or a ``struct`` in C++, a
-``struct`` or an ``enum`` in Rust, a ``class`` in every other language. The C++
+``struct`` or an ``enum`` in Rust, a ``class``, a ``struct`` or an ``enum`` in
+Swift, a ``class`` in every other language. The C++
 analyzer also emits ``union`` symbols, and a ``union`` is not in the table, so
 a construction landing on one reaches neither its constructors nor its
 members. A C++ constructor is the member named after its class
@@ -69,8 +77,12 @@ the same caller and line, and that construction reaches it alone
 (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
 A Kotlin call that selects an ``operator fun invoke`` the class contains
 (a companion's or an instance's, which the map does not tell apart) draws no
-such edge and so reaches every constructor, though none may run. A
-destructor is no initializer.
+such edge and so reaches every constructor, though none may run. A Swift
+construction's candidates are the inits :func:`initializers_by_name` places
+under the type, and its row (:func:`_swift_undeclared_may_run`) names the
+inits the source does not declare (memberwise, inherited, a macro's, a
+library protocol's); the Swift analyzer asks the same chooser for a
+construction it resolves in file. A destructor is no initializer.
 
 Edges and nodes arrive in three shapes across the consumers (behavior-map
 dicts, ``Edge`` objects, ``Symbol`` objects), read through one accessor each so
@@ -81,8 +93,11 @@ the rule has one home, and the constructed types are found once
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
+from .argument_fit import cannot_bind
+from .arguments import stated as stated_arguments
+from .overload_arity import PARAMETERS_KEY, narrow_by_arity
 from .symbol_kinds import is_initializer
 
 if TYPE_CHECKING:
@@ -109,12 +124,15 @@ def _node(node: Any, key: str) -> Any:
 #: language. C++ constructs a ``struct`` exactly as it does a ``class``; a
 #: ``union`` (a symbol the C++ analyzer emits) is not listed. Rust constructs
 #: a ``struct`` with a struct expression and an ``enum`` with a variant; it
-#: has no ``class``, and a ``trait`` is never constructed. Every other
-#: language keeps ``class`` alone.
+#: has no ``class``, and a ``trait`` is never constructed. Swift constructs a
+#: ``class``, a ``struct`` and an ``enum`` alike, by a call of its name (an
+#: ``actor`` is emitted as a ``class``). Every other language keeps ``class``
+#: alone.
 _CONSTRUCTED_KINDS: frozenset[str] = frozenset({"class"})
 _CONSTRUCTED_TYPES_BY_LANGUAGE: dict[str, frozenset[str]] = {
     "cpp": frozenset({"class", "struct"}),
     "rust": frozenset({"struct", "enum"}),
+    "swift": frozenset({"class", "struct", "enum"}),
 }
 
 #: The values of the symbol meta key ``runs_with_type`` (``axis_meta_keys``):
@@ -136,20 +154,17 @@ RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
 #: reaches the chosen constructor alone; one that selects none (no companion
 #: edge) reaches every constructor of the class. A language joins only with
 #: its row of ``_UNDECLARED_INITIALIZER_ROWS``.
-_CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp", "kotlin"})
+_CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp", "kotlin", "swift"})
 
 #: Languages that write a construction as a call of the type's name (Kotlin
-#: ``Request(url)``, no ``new``): a call the inherited-calls linker binds to
-#: a type of the language it constructs (:func:`constructed_by_a_call`) is an
-#: ``instantiates`` edge, as a ``new`` is in Java. Scala and Swift write a
-#: construction as a call too and are not listed. In Scala a call of a type's
-#: name runs its companion's ``apply`` (a case class's synthesized one, or one
-#: written), not a constructor, and a construction is written ``new Foo``,
-#: which is ``instantiates`` already. In Swift the call runs an ``init``, but
-#: the initializers that can compete with the declared ones (a struct's
-#: memberwise init, inherited designated inits, inits a protocol supplies) are
-#: not stated by the map, so a Swift call stays ``calls`` until they are.
-_CONSTRUCTED_BY_A_CALL_LANGUAGES: frozenset[str] = frozenset({"kotlin"})
+#: ``Request(url)``, Swift ``Session()``, no ``new``): a call the
+#: inherited-calls linker binds to a type of the language it constructs
+#: (:func:`constructed_by_a_call`) is an ``instantiates`` edge, as a ``new``
+#: is in Java. Scala writes a construction as a call too and is not listed:
+#: a call of a type's name runs its companion's ``apply`` (a case class's
+#: synthesized one, or one written), not a constructor, and a construction is
+#: written ``new Foo``, which is ``instantiates`` already.
+_CONSTRUCTED_BY_A_CALL_LANGUAGES: frozenset[str] = frozenset({"kotlin", "swift"})
 
 
 #: What a call states, as the inherited-calls pass holds it: the stub's own
@@ -157,14 +172,41 @@ _CONSTRUCTED_BY_A_CALL_LANGUAGES: frozenset[str] = frozenset({"kotlin"})
 #: read through ``arguments.stated``), or ``None``.
 _Stated = Optional[Mapping[str, Any]]
 
+class ConstructionWorld(NamedTuple):
+    """What the run knows of one language's types and initializers by name,
+    for :func:`initializers_by_name` and a row that reads more than the
+    constructed type, its initializers and the call:
+
+    * ``types_named``: the types of the language of a last name (``Result``
+      for ``Holder.Result``), so a written supertype name may be looked up;
+    * ``initializers_named``: every initializer of the language whose
+      owner's last name is the name, wherever it is declared (in a type's
+      body, in an extension of it);
+    * ``chain``: the chain of types a symbol's source writes, outermost
+      first, without the module its file's declarations are named under
+      (``Holder.Result`` of ``App.Holder.Result``; ``Holder.Result.init`` of
+      an init).
+
+    The inherited-calls pass and the Swift analyzer each build one from
+    their own tables, the same facts from each."""
+
+    types_named: Callable[[str], Sequence["Symbol"]]
+    initializers_named: Callable[[str], Sequence["Symbol"]]
+    chain: Callable[["Symbol"], str]
+
+
 #: A language's row: whether an initializer the source does not declare
 #: could run for a construction of ``constructed``, given the initializers
-#: found for it and what the call states.
-_UndeclaredInitializerRow = Callable[["Symbol", Sequence["Symbol"], _Stated], bool]
+#: found for it, what the call states and the run (``None`` when the caller
+#: has no tables to offer).
+_UndeclaredInitializerRow = Callable[
+    ["Symbol", Sequence["Symbol"], _Stated, Optional[ConstructionWorld]], bool,
+]
 
 
 def _cpp_copy_or_move_may_run(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+    world: Optional[ConstructionWorld] = None,
 ) -> bool:
     """C++'s row. C++ gives nearly every class a copy and a move constructor,
     each of one argument, so a construction passing one argument may be a
@@ -172,13 +214,15 @@ def _cpp_copy_or_move_may_run(
     does not say that a declared one-parameter constructor runs; a count the
     call does not state may be one. Measured on binaryen ``src``: of 14
     one-argument constructions read where one declared constructor took the
-    count, 3 were copies. The type and its initializers are not read."""
+    count, 3 were copies. The type, its initializers and the run are not
+    read."""
     count = (stated or {}).get("argument_count")
     return count is None or count == 1
 
 
 def _kotlin_none_competes(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+    world: Optional[ConstructionWorld] = None,
 ) -> bool:
     """Kotlin's row: none. Every constructor that can run is written, the
     primary in the class header and each secondary in the body, and each is
@@ -189,11 +233,251 @@ def _kotlin_none_competes(
     return False
 
 
+#: Swift attributes on a type that add no initializer: the language's own
+#: (availability, layout, interop, isolation, dynamic lookup). Any other
+#: attribute on a type may be a macro (``@DependencyClient``,
+#: ``@MemberwiseInit``, ``@Reducer``, ``@ObservableState``) whose expansion
+#: is not read, and is treated as one that may add an initializer.
+_SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER: frozenset[str] = frozenset({
+    "available", "frozen", "objc", "objcMembers", "nonobjc", "MainActor",
+    "preconcurrency", "usableFromInline", "dynamicMemberLookup",
+    "dynamicCallable", "propertyWrapper", "resultBuilder", "globalActor",
+    "main", "unchecked", "_fixed_layout", "_spi", "testable",
+})
+
+#: An initializer a library protocol supplies: its argument labels, its
+#: parameters as an initializer symbol states them (``arg_labels``,
+#: ``parameters``), and whether the protocol REQUIRES it. A required one
+#: (``init(from:)``, ``init?(rawValue:)``, a literal initializer) is either
+#: synthesized or written, and written it is a declared initializer: it does
+#: not compete with a declared one of the same labels. One a protocol
+#: EXTENSION gives (a collection's ``init(_:)``) runs beside the declared
+#: ones and always competes.
+_SupplyShape = tuple[tuple[Optional[str], ...], tuple[Mapping[str, Any], ...], bool]
+
+
+def _shape(
+    labels: tuple[Optional[str], ...], *, required: bool, variadic_last: bool = False,
+) -> _SupplyShape:
+    """One supplied initializer: every parameter of unknown type, none defaulted."""
+    params = tuple(
+        {
+            "name": label or f"p{i}", "type": "_", "default": False,
+            **({"variadic": True} if variadic_last and i == len(labels) - 1 else {}),
+        }
+        for i, label in enumerate(labels)
+    )
+    return labels, params, required
+
+
+_DECODABLE = (_shape(("from",), required=True),)
+_RAW_VALUE = (_shape(("rawValue",), required=True),)
+_COLLECTION_DEFAULTS = (
+    _shape((), required=True), _shape((None,), required=False),
+    _shape(("repeating", "count"), required=False),
+)
+_SET_DEFAULTS = (
+    _shape((), required=True), _shape((None,), required=False),
+    _shape(("arrayLiteral",), required=False, variadic_last=True),
+)
+
+#: Library protocols whose conformance supplies initializers a type need not
+#: declare, with each one's shape.
+_SWIFT_SUPPLIED_INITIALIZERS: dict[str, tuple[_SupplyShape, ...]] = {
+    "Decodable": _DECODABLE,
+    "Codable": _DECODABLE,
+    "RawRepresentable": _RAW_VALUE,
+    "RangeReplaceableCollection": _COLLECTION_DEFAULTS,
+    "SetAlgebra": _SET_DEFAULTS,
+    # OptionSet gives ``init()`` itself (where its raw value is an integer).
+    "OptionSet": (_shape((), required=False),) + _SET_DEFAULTS[1:] + _RAW_VALUE,
+    **{
+        f"ExpressibleBy{kind}Literal": (_shape((label,), required=True),)
+        for kind, label in (
+            ("Array", "arrayLiteral"), ("Dictionary", "dictionaryLiteral"),
+            ("String", "stringLiteral"), ("Integer", "integerLiteral"),
+            ("Float", "floatLiteral"), ("Boolean", "booleanLiteral"),
+            ("Nil", "nilLiteral"), ("UnicodeScalar", "unicodeScalarLiteral"),
+            ("ExtendedGraphemeCluster", "extendedGraphemeClusterLiteral"),
+            ("StringInterpolation", "stringInterpolation"),
+        )
+    },
+}
+
+#: Library protocols whose extensions give a conforming type more
+#: initializers than are listed by label here (the integer and
+#: floating-point families: ``init(_:)``, ``init(exactly:)``,
+#: ``init(clamping:)``, ``init(truncatingIfNeeded:)`` and their generic
+#: forms): any call may run one of them.
+_SWIFT_INITIALIZER_FAMILIES: frozenset[str] = frozenset({
+    "BinaryInteger", "FixedWidthInteger", "SignedInteger", "UnsignedInteger",
+    "SignedNumeric", "Numeric", "BinaryFloatingPoint", "FloatingPoint",
+})
+
+#: Library protocols known to give a conforming type no initializer, so a
+#: class whose clause names one first has no library superclass by it. A
+#: library name in none of the three tables, first in a class's clause, may
+#: be its superclass (``NSObject``, ``UIViewController``), whose initializers
+#: the class may inherit.
+_SWIFT_PROTOCOLS_SUPPLYING_NONE: frozenset[str] = frozenset({
+    "Sendable", "Equatable", "Hashable", "Comparable", "Identifiable",
+    "Error", "LocalizedError", "CustomNSError", "CustomStringConvertible",
+    "CustomDebugStringConvertible", "CustomReflectable", "CaseIterable",
+    "Encodable", "Sequence", "Collection", "BidirectionalCollection",
+    "RandomAccessCollection", "MutableCollection", "IteratorProtocol",
+    "AsyncSequence", "AsyncIteratorProtocol", "Actor", "AnyObject",
+    "ObservableObject", "Strideable", "AdditiveArithmetic",
+    "TextOutputStream", "TextOutputStreamable", "LosslessStringConvertible",
+    "NSObjectProtocol",
+})
+
+#: Every library protocol a Swift row can name; a library name outside it is
+#: not known to be a protocol.
+_SWIFT_KNOWN_PROTOCOLS: frozenset[str] = (
+    _SWIFT_PROTOCOLS_SUPPLYING_NONE | frozenset(_SWIFT_SUPPLIED_INITIALIZERS)
+    | _SWIFT_INITIALIZER_FAMILIES
+)
+
+#: How deep a row follows a type's repository protocols to what they refine.
+_SWIFT_SUPERTYPE_DEPTH = 8
+
+
+def _inside(member: "Symbol", owner: "Symbol") -> bool:
+    """Whether ``member`` is written inside ``owner``'s body: the same file,
+    and its span within the owner's."""
+    inner, outer = member.span, owner.span
+    return (
+        member.path == owner.path and inner is not None and outer is not None
+        and (outer.start_line, outer.start_col) <= (inner.start_line, inner.start_col)
+        and (inner.end_line, inner.end_col) <= (outer.end_line, outer.end_col)
+    )
+
+
+def _start(symbol: "Symbol") -> tuple[int, int]:
+    """Where ``symbol``'s span starts (``(0, 0)`` with no span): the later of
+    two nested declarations is the inner one."""
+    span = symbol.span
+    return (span.start_line, span.start_col) if span is not None else (0, 0)
+
+
+def _last(name: str) -> str:
+    """The last segment of a dotted type name (``Decodable`` of ``Swift.Decodable``)."""
+    return name.rsplit(".", 1)[-1]
+
+
+def _swift_supertypes(
+    constructed: "Symbol", world: Optional[ConstructionWorld],
+) -> tuple[list[str], list["Symbol"]]:
+    """Every supertype name of ``constructed``: its ``base_classes``, then
+    what each repository protocol among them refines, breadth first and
+    bounded; and the repository protocols met on the way."""
+    names: list[str] = []
+    protocols: list["Symbol"] = []
+    queue = [(name, 0) for name in (constructed.meta or {}).get("base_classes") or []]
+    while queue:
+        name, depth = queue.pop(0)
+        if name in names:
+            continue
+        names.append(name)
+        if world is None or depth >= _SWIFT_SUPERTYPE_DEPTH:
+            continue
+        for found in world.types_named(_last(name)):
+            if found.kind == "protocol" and found not in protocols:
+                protocols.append(found)
+                queue += [
+                    (base, depth + 1) for base in (found.meta or {}).get("base_classes") or []
+                ]
+    return names, protocols
+
+
+def _swift_undeclared_may_run(
+    constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+    world: Optional[ConstructionWorld] = None,
+) -> bool:
+    """Swift's row: whether an initializer the source does not declare may
+    run for a call of the type's name. Each rule is Swift's own:
+
+    * An attribute on the type that is not the language's own
+      (``_SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER``) may be a macro whose
+      expansion adds initializers (``@DependencyClient``, ``@MemberwiseInit``,
+      ``@Reducer``): not known, so it competes.
+    * A ``struct`` whose BODY declares no init has the memberwise
+      initializer (and ``init()`` when every stored property has a value);
+      an init declared in an extension does not take it away.
+    * A ``class`` whose body declares no designated init (none, or only
+      ``convenience`` ones) inherits its superclass's designated inits, or
+      has ``init()``. One whose clause names first a library type that is no
+      known protocol (``NSObject``) may inherit that superclass's
+      convenience inits, which the run does not see.
+    * A conformance, written on the type or on any extension of it
+      (``base_classes``), directly or through a repository protocol that
+      refines it, to a library protocol that supplies initializers
+      (``_SWIFT_SUPPLIED_INITIALIZERS``: ``init(from:)`` of ``Decodable``,
+      ``init(_:)`` of a ``RangeReplaceableCollection``, ...), whose labels
+      the call's arguments can bind (``argument_fit.cannot_bind``; any, when
+      the call states none). A required one is answered by a declared init
+      of the same labels. An integer or floating-point protocol supplies
+      too many to list: any call competes.
+    * An ``enum`` whose clause names anything that is neither a repository
+      protocol nor a known library protocol may have a raw type, and with it
+      ``init?(rawValue:)``.
+    * An initializer an extension of a repository protocol among the type's
+      supertypes declares, whose labels the call can bind.
+
+    Failable, ``convenience`` and ``required`` inits are declared ones,
+    candidates like any other. ``world`` ``None``: no repository type is
+    seen, so every supertype the clause names is a library one."""
+    decorators = (constructed.meta or {}).get("decorators") or []
+    if any(
+        not isinstance(d, Mapping) or d.get("name") not in _SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER
+        for d in decorators
+    ):
+        return True
+    own = [i for i in initializers if _inside(i, constructed)]
+    if constructed.kind == "struct" and not own:
+        return True
+    bases = list((constructed.meta or {}).get("base_classes") or [])
+
+    def in_repository(name: str) -> bool:
+        return world is not None and bool(world.types_named(_last(name)))
+
+    def unknown(name: str) -> bool:
+        return _last(name) not in _SWIFT_KNOWN_PROTOCOLS and not in_repository(name)
+
+    if constructed.kind == "class" and (
+        all("convenience" in (i.modifiers or []) for i in own)
+        or (bases and unknown(bases[0]))
+    ):
+        return True
+    names, protocols = _swift_supertypes(constructed, world)
+    if any(_last(name) in _SWIFT_INITIALIZER_FAMILIES for name in names):
+        return True
+    shapes = [shape for name in names for shape in _SWIFT_SUPPLIED_INITIALIZERS.get(_last(name), ())]
+    if constructed.kind == "enum" and any(unknown(base) for base in bases):
+        shapes += _RAW_VALUE
+    for protocol in protocols:
+        for init in world.initializers_named(protocol.name) if world is not None else ():
+            if not _inside(init, protocol):
+                meta = init.meta or {}
+                shapes.append((
+                    tuple(meta.get("arg_labels") or ()),
+                    tuple(meta.get(PARAMETERS_KEY) or ()), False,
+                ))
+    declared = {tuple((i.meta or {}).get("arg_labels") or ()) for i in initializers}
+    arguments = stated_arguments(stated)
+    return any(
+        not (required and labels in declared)
+        and (arguments is None or not cannot_bind(arguments, list(labels), list(params)))
+        for labels, params, required in shapes
+    )
+
+
 #: The row of each language that draws the chosen-initializer edge
 #: (:func:`undeclared_initializer_competes`).
 _UNDECLARED_INITIALIZER_ROWS: dict[str, _UndeclaredInitializerRow] = {
     "cpp": _cpp_copy_or_move_may_run,
     "kotlin": _kotlin_none_competes,
+    "swift": _swift_undeclared_may_run,
 }
 
 
@@ -225,6 +509,7 @@ def rules_out_by_stated_types(language: str) -> bool:
 
 def undeclared_initializer_competes(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
+    world: Optional[ConstructionWorld] = None,
 ) -> bool:
     """Whether an initializer the source does NOT declare could run for a
     construction of the type ``constructed``, whose declared initializers
@@ -234,11 +519,50 @@ def undeclared_initializer_competes(
 
     The constructed type's language picks the row
     (``_UNDECLARED_INITIALIZER_ROWS``), a function of the type, its
-    initializers and the call's facts (C++: :func:`_cpp_copy_or_move_may_run`).
+    initializers, the call's facts and the run's tables (``world``; C++:
+    :func:`_cpp_copy_or_move_may_run`, Swift: :func:`_swift_undeclared_may_run`).
     A language with no row knows of no undeclared initializer, and none
     competes."""
     row = _UNDECLARED_INITIALIZER_ROWS.get(constructed.language or "")
-    return row is not None and row(constructed, initializers, stated)
+    return row is not None and row(constructed, initializers, stated, world)
+
+
+def initializers_by_name(
+    constructed: "Symbol", world: ConstructionWorld,
+) -> Optional[list["Symbol"]]:
+    """The initializers of ``constructed`` in a language whose initializers
+    are named after their type and may be declared in an ``extension`` in
+    any file (Swift's ``T.init``), read from ``world``; ``None`` when they
+    cannot be told, and then no initializer is chosen.
+
+    An initializer written inside the body of a type of the name belongs to
+    the innermost such type around it. One inside none is an extension's:
+    an extension is written at file scope and names its type by the whole
+    chain (``extension Holder.Result``), so its initializer belongs to the
+    type whose chain is its owner's (``world.chain``). An extension whose
+    chain no type of the run has extends a type the run does not declare (a
+    library type a repository type of the same last name shadows: Swift's
+    ``Result`` beside ``PathMonitor.Result``), and its initializers are no
+    candidate. Two types of one chain (one declared twice under ``#if``, or
+    in two modules) cannot be told apart by an extension, so where an
+    extension declares one for that chain, ``None``.
+
+    The containment linker's ``contains`` edges are not read: it roots an
+    extension's member at the FIRST type of the owner's last name, which is
+    another type's where several hold it."""
+    holders = list(world.types_named(_last(constructed.name)))
+    own: list["Symbol"] = []
+    extension: list["Symbol"] = []
+    for init in world.initializers_named(_last(constructed.name)):
+        around = [h for h in holders if _inside(init, h)]
+        if around:
+            if max(around, key=_start) is constructed:
+                own.append(init)
+        elif world.chain(init).rsplit(".", 1)[0] == world.chain(constructed):
+            extension.append(init)
+    if extension and sum(world.chain(h) == world.chain(constructed) for h in holders) != 1:
+        return None
+    return own + extension
 
 
 def chosen_initializer(
@@ -249,16 +573,39 @@ def chosen_initializer(
     screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
     prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
     after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    world: Optional[ConstructionWorld] = None,
 ) -> Optional["Symbol"]:
     """The ONE declared initializer of the type ``constructed`` that a
-    construction stating ``stated`` selects, or ``None``.
+    construction stating ``stated`` selects, or ``None``: the one
+    :func:`initializers_left` leaves, when it leaves one."""
+    left = initializers_left(
+        constructed, initializers, stated, screen=screen, prefer=prefer, after=after, world=world,
+    )
+    return left[0] if len(left) == 1 else None
+
+
+def initializers_left(
+    constructed: "Symbol",
+    initializers: Sequence["Symbol"],
+    stated: _Stated,
+    *,
+    screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
+    after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    world: Optional[ConstructionWorld] = None,
+) -> list["Symbol"]:
+    """The declared initializers of the type ``constructed`` a construction
+    stating ``stated`` may run: one is the choice (:func:`chosen_initializer`),
+    several a tie, none no choice.
 
     ``initializers`` are the type's own, as the caller finds them (the
     inherited-calls pass: the ones the method index puts under it by its own
-    name, and the ones declared under its qualified name). In order:
+    name and the ones declared under its qualified name; in Kotlin the ones
+    written in the type's body; in Swift :func:`initializers_by_name`). In
+    order:
 
     1. none when an undeclared initializer competes
-       (:func:`undeclared_initializer_competes`);
+       (:func:`undeclared_initializer_competes`, which may ask ``world``);
     2. ``screen``: what the call can run at all, in a language whose table
        reads a call's labels or a member's modifiers (the inherited-calls
        pass's ``overload_arity.screened``: labels, static or instance,
@@ -275,13 +622,24 @@ def chosen_initializer(
     Exactly one left is the choice; none or several choose nothing (a tie
     stays a tie), and the construction then reaches every initializer of its
     type (:func:`initializer_hops`)."""
-    if undeclared_initializer_competes(constructed, initializers, stated):
-        return None
-    # Imported here, not at the top: ``slice`` imports this module, the schema
-    # generator imports ``slice`` with no site-packages on the path, and
-    # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.
-    from .overload_arity import narrow_by_arity
+    if undeclared_initializer_competes(constructed, initializers, stated, world):
+        return []
+    return initializers_taking(initializers, stated, screen=screen, prefer=prefer, after=after)
 
+
+def initializers_taking(
+    initializers: Sequence["Symbol"],
+    stated: _Stated,
+    *,
+    screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
+    after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+) -> list["Symbol"]:
+    """Steps 2 to 4 of :func:`initializers_left`: of ``initializers``, the
+    ones a call stating ``stated`` can take by its screen, its count and its
+    stated types, with no question of an undeclared one. Asked alone where
+    the call runs an initializer of a type it does not construct (a Swift
+    ``self.init(..)`` delegating, ``super.init(..)``)."""
     count = (stated or {}).get("argument_count")
     candidates = list(initializers)
     if screen is not None:
@@ -292,7 +650,7 @@ def chosen_initializer(
     )
     if len(candidates) > 1 and after is not None:
         candidates = after(candidates)
-    return candidates[0] if len(candidates) == 1 else None
+    return candidates
 
 
 def _is_constructed_type(node: Any) -> bool:

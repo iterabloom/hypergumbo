@@ -244,13 +244,13 @@ table unless said otherwise:
   (``type_visibility.visible_declarations``): ``same_module``, ``import`` or
   ``qualified``. Not visible, or two candidates: unresolved. A call bound to
   a type it constructs, in a language that constructs so
-  (``construction.constructed_by_a_call``; Kotlin, not Scala or Swift), is
+  (``construction.constructed_by_a_call``; Kotlin and Swift, not Scala), is
   drawn ``instantiates``, as a ``new`` is: one pair, one record, so the pair
   sets that say a pair is already held read the calls and the constructions
   for it (``held``), and no ``calls`` record of the pair is drawn. A
   construction bound to its type gets a second ``instantiates`` edge
   straight to the one initializer it selects, in a language whose walks
-  read it (``construction.chooses_initializer``; C++, Kotlin), and there
+  read it (``construction.chooses_initializer``; C++, Kotlin, Swift), and there
   every site of one (caller, type) pair is drawn so the folded edge lists
   each line. One chooser selects it (``construction.chosen_initializer``):
   of the initializers the method index puts under the type and the ones
@@ -258,10 +258,14 @@ table unless said otherwise:
   constructor in the type's body: the constructors and every ``operator
   fun invoke`` the type contains within its own span, a companion's or an
   instance's, which the map does not tell apart, an ``invoke`` chosen
-  drawing nothing), none when an initializer the source
-  does not declare competes (``construction.undeclared_initializer_competes``:
-  C++'s implicit copy constructor for one argument; none in Kotlin, where
-  every constructor that can run is written), else the call's screen
+  drawing nothing; in Swift, whose ``init`` may be written in an extension
+  in any file, the ones ``construction.initializers_by_name`` places under
+  the type, none where it cannot place them), none when an initializer the
+  source does not declare competes
+  (``construction.undeclared_initializer_competes``: C++'s implicit copy
+  constructor for one argument; none in Kotlin, where every constructor
+  that can run is written; in Swift a memberwise or inherited init, a
+  macro's, or one a protocol supplies), else the call's screen
   where its language's table reads labels or modifiers (``argument_fit``)
   before the count, then the stated types; one left is chosen.
 
@@ -349,7 +353,8 @@ from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
 from ..construction import (
-    chooses_initializer, chosen_initializer, constructed_by_a_call, rules_out_by_stated_types,
+    ConstructionWorld, chooses_initializer, chosen_initializer, constructed_by_a_call,
+    initializers_by_name, rules_out_by_stated_types,
 )
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1767,6 +1772,44 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                     members_written_in.setdefault(owner.id, []).append(member)
         return members_written_in.get(constructed.id, [])
 
+    worlds: dict[str, ConstructionWorld] = {}
+
+    def named_after_the_type(language: str) -> ConstructionWorld:
+        """The run's types and initializers of ``language`` by name, for a
+        language whose initializers are named after their type
+        (``_INITIALIZERS_NAMED_AFTER_THE_TYPE``): every type by its last
+        name, every initializer by its owner's last name (``Bag`` for
+        ``Bag.init``, ``Inner`` for ``Outer.Inner.init``), and a symbol's
+        chain without the module its file's table names
+        (``ImportScope.own_namespace``). Built at the first construction of
+        the language that asks."""
+        if language not in worlds:
+            types: dict[str, list[Symbol]] = {}
+            inits: dict[str, list[Symbol]] = {}
+            for symbol in ctx.symbols:
+                if symbol.language != language:
+                    continue
+                if symbol.kind in type_kinds:
+                    types.setdefault(short_name(symbol.name), []).append(symbol)
+                elif is_initializer(symbol.kind, symbol.name, language):
+                    owner = symbol.name.rsplit(".", 1)[0]
+                    inits.setdefault(owner.rsplit(".", 1)[-1], []).append(symbol)
+            def chain(symbol: Symbol) -> str:
+                # The qualified name without the module the file's
+                # declarations are named under (the table's own namespace).
+                scope = ctx.import_scopes.get(symbol.path)
+                module = scope.own_namespace if scope is not None else None
+                qualified = symbol.qualified_name or symbol.name
+                return qualified[len(module) + 1:] if module and qualified.startswith(
+                    f"{module}.") else qualified
+
+            worlds[language] = ConstructionWorld(
+                types_named=lambda name: types.get(name, []),
+                initializers_named=lambda name: inits.get(name, []),
+                chain=chain,
+            )
+        return worlds[language]
+
     def chosen_initializer_edge(
         stub: Edge, constructed: Symbol, scoped: str, ledger: _Ledger,
     ) -> Edge | None:
@@ -1790,7 +1833,15 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         type's body (Kotlin) the candidates are the ones written there
         instead (:func:`written_in_the_type`), and an ``invoke`` among them
         (a companion's or an instance's, which the map does not tell apart),
-        chosen, draws nothing.
+        chosen, draws nothing. In a language whose initializers are named
+        after the type and may be declared in an extension in any file
+        (Swift's ``T.init``), they are the ones
+        ``construction.initializers_by_name`` places under the type, read
+        from every initializer and every type of that name: none is chosen
+        where it cannot place them (an extension's initializer beside a
+        namesake of the type, or one that names another type of the name).
+        The Swift row of the competitor rule reads the run through a
+        ``construction.ConstructionWorld`` over the same tables.
 
         In a language that writes a construction as a call, a (caller,
         initializer) pair the run already holds, as ``calls`` or as
@@ -1799,8 +1850,15 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         language = constructed.language or ""
         if not chooses_initializer(language):
             return None
+        world: ConstructionWorld | None = None
         if language in _INITIALIZERS_WRITTEN_IN_THE_TYPE:
             initializers = {member.id: member for member in written_in_the_type(constructed)}
+        elif language in _INITIALIZERS_NAMED_AFTER_THE_TYPE:
+            world = named_after_the_type(language)
+            placed = initializers_by_name(constructed, world)
+            if placed is None:
+                return None
+            initializers = {member.id: member for member in placed}
         else:
             initializers = {
                 member.id: member
@@ -1833,7 +1891,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             screen = _without_a_mismatch(screen, arguments, argument_types.judge_for(caller))
         chosen = chosen_initializer(
             constructed, list(initializers.values()), stub.meta,
-            screen=screen, prefer=prefer, after=narrow,
+            screen=screen, prefer=prefer, after=narrow, world=world,
         )
         if chosen is None or _is_invoke_operator(chosen):
             return None
@@ -2229,6 +2287,13 @@ _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 #: body): a construction's candidates are the ones the type contains within
 #: its own span (``written_in_the_type`` in :func:`link_inherited_calls`).
 _INITIALIZERS_WRITTEN_IN_THE_TYPE = frozenset({"kotlin"})
+
+#: Languages whose initializers are named after their type's last name and
+#: may be declared in an ``extension`` of it in any file (Swift's
+#: ``Bag.init``): a construction's candidates are placed by
+#: ``construction.initializers_by_name`` (``chosen_initializer_edge`` in
+#: :func:`link_inherited_calls`).
+_INITIALIZERS_NAMED_AFTER_THE_TYPE = frozenset({"swift"})
 
 
 def _evidence_of(stub: Edge) -> str:

@@ -23,9 +23,9 @@ defined in another file at the first namesake of its owner.
 
 The chooser's own tests use Swift-shaped symbols (the fixture language of
 the overload tests, a language with labels) and give the chooser the screen
-and preference the inherited-calls pass gives it. Swift is not a language
-that draws the second edge (``chooses_initializer``); C++ and Kotlin are,
-and the pass tests here are C++ (Kotlin's: ``test_kotlin_constructions``). Each test has a control.
+and preference the inherited-calls pass gives it. The pass tests here are
+C++ and Swift (Kotlin's: ``test_kotlin_constructions``; Swift's competitor
+row and candidates: ``test_swift_constructions``). Each test has a control.
 """
 from __future__ import annotations
 
@@ -124,12 +124,14 @@ class TestTheScreenComesFirst:
         assert _choose([INITIAL_STATE, REDUCER], [{"label": "reducer"}]) == REDUCER
 
     def test_an_initializer_private_to_another_file_is_refused(self) -> None:
+        # Beside a designated init in the class's body, so that no
+        # inherited init competes (Swift's row).
         hidden = _init(10, ["initialState"], ["State"], path="Sources/Other.swift",
                        modifiers=["private"])
-        assert _choose([hidden], [{"label": "initialState"}]) is None
+        assert _choose([REDUCER, hidden], [{"label": "initialState"}]) is None
         # Control: the same initializer, not private.
         visible = _init(10, ["initialState"], ["State"], path="Sources/Other.swift")
-        assert _choose([visible], [{"label": "initialState"}]) == visible
+        assert _choose([REDUCER, visible], [{"label": "initialState"}]) == visible
 
 
 def test_two_that_fit_are_none() -> None:
@@ -265,7 +267,7 @@ class TestThePassHandsTheRowTheConstruction:
 
         asked: list[Any] = []
 
-        def row(constructed: Symbol, initializers: Any, stated: Any) -> bool:
+        def row(constructed: Symbol, initializers: Any, stated: Any, world: Any = None) -> bool:
             asked.append((constructed, list(initializers), stated))
             return competes
 
@@ -340,17 +342,11 @@ class TestThePassBindsTheCallerIntoTheScreenAndThePreference:
     beside ``init(_ s: String)``; the argument's type is not stated. The
     pass hands the screen and the preference the caller's id
     (``_Narrowing``): among initializers that take the call equally well,
-    the one the call is written in is set aside while another remains. The
-    test registers Swift for its own run; the Swift analyzer emits no
-    ``instantiates`` stub today."""
+    the one the call is written in is set aside while another remains."""
 
     CALLER = _init(5, [None], ["Int"])
 
-    def _chosen(self, monkeypatch: Any, other: Symbol) -> list[str]:
-        from hypergumbo_core import construction
-
-        monkeypatch.setattr(construction, "_CHOSEN_INITIALIZER_LANGUAGES",
-                            frozenset({"cpp", "swift"}))
+    def _chosen(self, other: Symbol) -> list[str]:
         stub = make_unresolved_edge(
             "swift", self.CALLER.id, "Store", 6, "test-pass", "test-run",
             instantiates=True, argument_count=1, arguments=[{}],
@@ -360,27 +356,23 @@ class TestThePassBindsTheCallerIntoTheScreenAndThePreference:
             edges=[stub], import_scopes={SWIFT_FILE: ImportScope()},
         )).edges]
 
-    def test_the_preference_sets_the_caller_aside(self, monkeypatch: Any) -> None:
+    def test_the_preference_sets_the_caller_aside(self) -> None:
         other = _init(20, [None], ["String"])
-        assert self._chosen(monkeypatch, other) == [STORE.id, other.id]
+        assert self._chosen(other) == [STORE.id, other.id]
 
-    def test_the_screen_does_not_let_the_caller_set_a_disfavoured_one_aside(
-        self, monkeypatch: Any,
-    ) -> None:
+    def test_the_screen_does_not_let_the_caller_set_a_disfavoured_one_aside(self) -> None:
         """``@_disfavoredOverload init(_ s: String)``: the caller is the only
         one not disfavoured, and the screen does not count it
         (``overload_arity.without_disfavoured``), so the disfavoured one stays
         and the preference then sets the caller aside."""
         other = _init(20, [None], ["String"])
         other.meta = {**(other.meta or {}), "decorators": [{"name": "_disfavoredOverload"}]}
-        assert self._chosen(monkeypatch, other) == [STORE.id, other.id]
+        assert self._chosen(other) == [STORE.id, other.id]
 
 
 class TestThePassHandsTheScreenToTheChooser:
-    """Through the inherited-calls pass, for a language with labels. Only
-    C++ draws the second edge in the product; here the test registers Swift
-    for its own run, to show the pass screens the call before the count. The
-    Swift analyzer emits no ``instantiates`` stub today."""
+    """Through the inherited-calls pass, for a language with labels (Swift):
+    the pass screens the call before the count."""
 
     MAKER = Symbol(
         id=f"swift:{SWIFT_FILE}:50-60:make:function", name="make", kind="function",
@@ -389,11 +381,7 @@ class TestThePassHandsTheScreenToTheChooser:
         origin="test", origin_run_id="test-run",
     )
 
-    def _link(self, monkeypatch: Any, label: str) -> list[str]:
-        from hypergumbo_core import construction
-
-        monkeypatch.setattr(construction, "_CHOSEN_INITIALIZER_LANGUAGES",
-                            frozenset({"cpp", "swift"}))
+    def _link(self, label: str) -> list[str]:
         stub = make_unresolved_edge(
             "swift", self.MAKER.id, "Store", 55, "test-pass", "test-run",
             instantiates=True, argument_count=1, arguments=[{"label": label}],
@@ -403,11 +391,11 @@ class TestThePassHandsTheScreenToTheChooser:
             edges=[stub], import_scopes={SWIFT_FILE: ImportScope()},
         )).edges]
 
-    def test_the_wrong_label_chooses_nothing(self, monkeypatch: Any) -> None:
-        assert self._link(monkeypatch, "reducer") == [STORE.id]
+    def test_the_wrong_label_chooses_nothing(self) -> None:
+        assert self._link("reducer") == [STORE.id]
 
-    def test_control_the_right_label_chooses_the_initializer(self, monkeypatch: Any) -> None:
-        assert self._link(monkeypatch, "initialState") == [STORE.id, INITIAL_STATE.id]
+    def test_control_the_right_label_chooses_the_initializer(self) -> None:
+        assert self._link("initialState") == [STORE.id, INITIAL_STATE.id]
 
 
 def test_an_out_of_line_constructor_only_the_method_index_credits_is_a_candidate() -> None:
