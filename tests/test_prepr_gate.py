@@ -638,10 +638,30 @@ def test_neither_the_tracker_nor_auto_pr_knows_the_gate() -> None:
 # ---------------------------------------------------------------------------------------
 # (4) A pre-PR run killed with SIGKILL leaves the gate free; its running step ends.
 
-def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed) -> None:
+def _path_without_setpriv(where: Path, path: str) -> str:
+    """A PATH with every program of this one but setpriv (each name's first, as PATH finds it)."""
+    where.mkdir(parents=True, exist_ok=True)
+    for directory in path.split(os.pathsep):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            if name != "setpriv" and not (where / name).exists() and not (where / name).is_symlink():
+                (where / name).symlink_to(Path(directory) / name)
+    assert shutil.which("setpriv", path=str(where)) is None  # reach
+    return str(where)
+
+
+@pytest.mark.parametrize("setpriv", ["setpriv", "no setpriv"])
+def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed, setpriv: str) -> None:
+    """Without setpriv the parent-death signal is set by the helper's Python wrapper: the
+    same behaviour on every machine."""
     b = bed()
+    extra = ({} if setpriv == "setpriv"
+             else {"PATH": _path_without_setpriv(b.tmp / "bin", b.env()["PATH"])})
     prepr = b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")),
-                    SELF_SLEEPER=str(b.file("sleeper")))
+                    SELF_SLEEPER=str(b.file("sleeper")), **extra)
     assert _until(lambda: b.file("self-started").exists() and b.read("sleeper").strip())
     b.sleepers.append(int(b.read("sleeper")))
     step = int(b.read("self-started"))

@@ -62,11 +62,22 @@
 # between two reads).
 
 # WITH_PARENT starts a command so that the kernel sends it SIGTERM when the calling shell
-# dies, whatever killed the shell (setpriv is util-linux; without it the command is started
-# as before: CI images may lack it).
+# dies, whatever killed the shell: the parent-death signal, set by setpriv (util-linux) or,
+# where an image lacks it, by a small Python wrapper that sets it with prctl and then execs
+# the command, so the behaviour is the same on every machine. The wrapper also checks that
+# its parent did not die before the signal was set (it then ends itself). The one definition:
+# scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage and prepr's
+# steps take it from here.
 WITH_PARENT=()
 if command -v setpriv >/dev/null 2>&1; then
     WITH_PARENT=(setpriv --pdeathsig TERM)
+elif command -v python3 >/dev/null 2>&1; then
+    WITH_PARENT=(python3 -I -c 'import ctypes, os, signal, sys
+parent = os.getppid()
+ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+if os.getppid() != parent:
+    os.kill(os.getpid(), signal.SIGTERM)
+os.execvp(sys.argv[1], sys.argv[1:])')
 fi
 
 # The descriptor of `runs` a guarded run holds; a helper detached to outlive the run closes
