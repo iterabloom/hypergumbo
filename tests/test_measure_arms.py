@@ -74,7 +74,8 @@ def edge(src: str, dst: str, line: int, etype: str = "calls", resolved: bool = T
 
 
 def write_map(path: Path, nodes: list[str], edges: list[dict[str, Any]], gz: bool = True) -> Path:
-    data = json.dumps({"nodes": [node(i) for i in nodes], "edges": edges}).encode()
+    data = json.dumps({"nodes": [node(i) if isinstance(i, str) else i for i in nodes],
+                       "edges": edges}).encode()
     path.write_bytes(gzip.compress(data) if gz else data)
     return path
 
@@ -496,6 +497,8 @@ def test_samples_are_stratified_over_the_four_kinds() -> None:
     assert ma.stratify({"a": 3, "b": 2, "c": 0, "d": 1}, 10) == {"a": 3, "b": 2, "c": 0, "d": 1}
     assert ma.stratify({"a": 50, "b": 30, "c": 20, "d": 0}, 10) == {"a": 5, "b": 3, "c": 2, "d": 0}
     assert ma.stratify({"a": 5, "b": 5, "c": 5, "d": 5}, 2) == {"a": 1, "b": 1, "c": 0, "d": 0}
+    # review 3 L4: under a budget smaller than the non-empty kinds, the RAREST get one each
+    assert ma.stratify({"a": 5, "b": 9, "c": 1, "d": 3}, 2) == {"a": 0, "b": 0, "c": 1, "d": 1}
     assert sum(ma.stratify({"a": 7, "b": 13, "c": 1, "d": 2}, 10).values()) == 10
 
 
@@ -1049,10 +1052,12 @@ def test_the_packet_is_blind_and_a_plant_replaces_the_item_at_its_site(tmp_path:
         assert not {"kind", "how", "arm", "src", "dst", "_key", "_plants"} & set(item)
         assert item["repo"] == "/repo" and item["caller_file"] == "A.swift"
     (plant,) = (i for i in items if key[i["id"]]["kind"] == "plant")
-    assert key[plant["id"]]["dst"] == twin and key[plant["id"]]["replaces"] == D4
-    assert plant["target_file"] == "Z.swift" and plant["call_lines"] == [30]
-    lost = next(i for i in items if key[i["id"]]["how"] == "lost_site")
-    assert lost["target_name"] == "T2.m2" and key[lost["id"]]["arm"] == "base"
+    pk = key[plant["id"]]
+    real_at = {20: {D2}, 30: {D3, D4}, 40: {D5}}  # the real item of each site, either side of 30
+    assert plant["call_lines"] == [pk["line"]] and pk["replaces"] in real_at[pk["line"]]
+    assert pk["dst"] not in real_at[pk["line"]]
+    lost = [i for i in items if key[i["id"]]["how"] == "lost_site" and key[i["id"]]["kind"] == "real"]
+    assert all(i["target_name"] == "T2.m2" and key[i["id"]]["arm"] == "base" for i in lost)
     assert (tmp_path / "pk" / "BRIEF.md").read_text() == ma.JUDGE_BRIEF
     assert not list((tmp_path / "pk").glob("key*"))
 
@@ -1137,6 +1142,14 @@ def _f2(wrong: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[st
             NODES + [ROW, ROW_INIT, wrong])
 
 
+def _two_extra(wrong: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """The initializer call kept, the type and a wrong second type added at its line."""
+    return ([edge(S, ROW_INIT, 10)],
+            [edge(S, ROW_INIT, 10), edge(S, ROW, 10, etype="instantiates"),
+             edge(S, wrong, 10, etype="instantiates")],
+            NODES + [ROW, ROW_INIT, wrong])
+
+
 def test_a_wrong_extra_target_counts_alike_whatever_its_id(tmp_path: Path) -> None:
     """Review 2 M2: the pairing of a removed id with an added one went by sorted id, so a
     wrong type named Aaa hid in a re-point and Widget did not. One removed and two added
@@ -1165,26 +1178,27 @@ def test_a_renamed_wrong_target_gives_the_same_packet_apart_from_its_name(tmp_pa
 
 
 def test_a_site_with_several_items_gives_one_drawn_by_the_seed(tmp_path: Path) -> None:
-    """Every item of the site comes up at some seed: none is pinned by an order."""
-    base, new, nodes = _f2(WIDGET)
+    """Every item of the site comes up at some seed: none is pinned by an order. Two
+    extra destinations at a site whose initializer call is kept: one kind, two items."""
+    base, new, nodes = _two_extra(WIDGET)
     drawn = set()
     for sd in range(16):
         items, key = _packet(tmp_path / f"s{sd}", base, new, nodes, plants=0, seed=sd)
         (k,) = key.values()
-        assert len(items) == 1 and len(k["site_draw"]["of"]) == 3
+        assert len(items) == 1 and len(k["site_draw"]["of"]) == 2
         assert k["site_draw"]["of"][k["site_draw"]["drawn"]] == {"how": k["how"], "dst": k["dst"]}
         drawn.add(k["dst"])
-    assert drawn == {ROW_INIT, ROW, WIDGET}
+    assert drawn == {ROW, WIDGET}
 
 
 def test_a_sites_items_are_drawn_from_in_place_order_not_id_order(tmp_path: Path) -> None:
     """Two types in the caller's file: by id, span "120-160" sorts before "13-20"; by
     place, line 13 comes first. The draw goes over the items in place order."""
     first = nid("Widget", kind="struct", path="Sources/App/Feature.swift", span="13-20")
-    base, new, nodes = _f2(first)
+    base, new, nodes = _two_extra(first)
     _, key = _packet(tmp_path, base, new, nodes, plants=0)
     (k,) = key.values()
-    assert [o["dst"] for o in k["site_draw"]["of"]] == [first, ROW, ROW_INIT]
+    assert [o["dst"] for o in k["site_draw"]["of"]] == [first, ROW]
 
 
 def test_samples_are_drawn_in_place_order_whatever_the_names(tmp_path: Path) -> None:
@@ -1201,6 +1215,67 @@ def test_samples_are_drawn_in_place_order_whatever_the_names(tmp_path: Path) -> 
     names = [f"C{c}.run" for c in "abcdefghij"]
     first, second = drawn(tmp_path / "1", names), drawn(tmp_path / "2", names[::-1])
     assert len(first) == 2 and first == second
+
+
+def _opaque(i: int, cid: str, path: str, name: str, span: tuple[int, int] = (1, 99)) -> dict[str, Any]:
+    return {"id": cid, "language": "swift", "path": path, "kind": "method", "name": name,
+            "span": {"start_line": span[0], "end_line": span[1]}}
+
+
+def _opaque_arms(d: Path, rename_last: bool, extra: bool) -> tuple[Path, Path]:
+    """Six callers C1..C6 with opaque ids (c1..c6, or c6 renamed a0 at the same place),
+    each calling X_i at line 10; the after arm adds W_i there (an extra destination) or,
+    with ``extra`` false, the base has no call at all (a new site)."""
+    nodes, be, ne = [], [], []
+    for i in range(1, 7):
+        c = "a0" if (rename_last and i == 6) else f"c{i}"
+        nodes += [_opaque(i, c, f"App/C{i}.swift", f"C{i}.run"),
+                  _opaque(i, f"x{i}", f"Core/X{i}.swift", f"X{i}.f", (1, 3)),
+                  _opaque(i, f"w{i}", f"Core/W{i}.swift", f"W{i}.g", (1, 3))]
+        if extra:
+            be.append(edge(c, f"x{i}", 10))
+            ne += [edge(c, f"x{i}", 10), edge(c, f"w{i}", 10)]
+        else:
+            ne.append(edge(c, f"x{i}", 10))
+    return (make_arm(d / "base", {"t": (nodes, be)}), make_arm(d / "new", {"t": (nodes, ne)}))
+
+
+def test_a_sample_goes_by_place_with_opaque_ids(tmp_path: Path) -> None:
+    """Review 3 L3 and the surviving control: with ids of the form lang:path:span:name a
+    rename never changes id order, so the earlier test could not tell. Opaque ids can."""
+    def drawn(d: Path, rename_last: bool) -> list[str]:
+        b, n = _opaque_arms(d, rename_last, extra=True)
+        assert ma.run_compare(b, n, sample=1) == 0
+        return [ln.split()[2] for ln in (n / "compare_base" / "t" / "samples.txt").read_text().splitlines()]
+    plain, renamed = drawn(tmp_path / "p", False), drawn(tmp_path / "r", True)
+    assert len(plain) == 2 and plain == renamed
+
+
+def test_the_packet_and_its_plant_positions_go_by_place_with_opaque_ids(tmp_path: Path) -> None:
+    """Review 3 L3 (`pkorder_plain` / `pkorder_renamed`): the plant sat at C5 with ids
+    c1..c6 and at C4 with c6 renamed a0, and the packet order changed."""
+    def packet(d: Path, rename_last: bool) -> list[tuple[str, str]]:
+        b, n = _opaque_arms(d, rename_last, extra=False)
+        assert ma.run_compare(b, n, packet=d / "pk", key_dir=d / "k", plants=1) == 0
+        key = json.loads((d / "k" / "key_arms.json").read_text())
+        items = [json.loads(x) for x in (d / "pk" / "packet_arms.jsonl").read_text().splitlines()]
+        return [(i["caller_file"], key[i["id"]]["kind"]) for i in items]
+    plain, renamed = packet(tmp_path / "p", False), packet(tmp_path / "r", True)
+    assert [k for _, k in plain].count("plant") == 1 and plain == renamed
+
+
+def test_a_site_serves_one_kind_so_the_rarest_kind_is_read(tmp_path: Path) -> None:
+    """Review 3 L4 (`r2_f2`): g.xtra 2 and l.one 1 at one site; the packet's one item per
+    site dropped the only lost item. Rarest first, a site serving one kind only: the lost
+    item takes that site, and the extra destination is read at another site."""
+    other = nid("Other.run", path="B.swift", span="1-50")
+    base = [edge(S, ROW_INIT, 10), edge(other, D1, 20)]
+    new = [edge(S, ROW, 10, etype="instantiates"), edge(S, WIDGET, 10, etype="instantiates"),
+           edge(other, D1, 20), edge(other, D2, 20)]
+    nodes = NODES + [ROW, ROW_INIT, WIDGET, other]
+    for sd in range(5):
+        _, key = _packet(tmp_path / f"s{sd}", base, new, nodes, sample=1, plants=0, seed=sd)
+        assert sorted(k["how"] for k in key.values()) == ["gained_extra_dst", "lost_one_dst"]
 
 
 def test_plants_default_to_one_item_in_five_and_say_when_short(

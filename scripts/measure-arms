@@ -113,10 +113,11 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     ``repointed_other_name`` below). With any other counts nothing is paired:
     every removed destination is lost and every added one gained, so no
     count depends on which removed id would go with which added one, or on
-    how node ids sort. Samples and the packet order sites and destinations by
-    place (file, line, span, kind), never by id; where a site has several
-    sampled items, the one it gives the packet is drawn by the seed, and the
-    key records the draw (``site_draw``).
+    how node ids sort. Samples, the packet's sites, its plant positions and
+    every seed go by place (file, span, line, kind), then by name; an id is
+    opaque and only breaks a tie of place and name. Where a site has
+    several sampled items, the one it gives the packet is drawn by the seed,
+    and the key records the draw (``site_draw``).
     GAINED AND LOST SAY WHAT KIND: ``gained_new_site`` (the base resolves no
     destination at that caller and line: a newly resolved call) and
     ``gained_extra_dst`` (the base already resolves one there and this is
@@ -209,8 +210,13 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     (``gained_new_site`` ... ``lost_one_dst``, ``repointed``, ``retyped``) and
     the type(s), ``a->b`` when they differ. ``--sample N`` reads N re-pointed
     and N re-typed sites, and 2N gained and lost sites together, STRATIFIED
-    over their four kinds: each kind in proportion to its count, at least one
-    when it has any.
+    over their four kinds, filled RAREST KIND FIRST, a site serving one kind
+    only: one item of each non-empty kind, then the rest in proportion to
+    the counts. So every non-empty kind is read (in the samples and in the
+    packet) whenever 2N is at least the number of non-empty kinds and each
+    kind has a site no rarer kind took; with a smaller budget the rarest
+    kinds get one each and the commonest none, and a kind whose every site a
+    rarer kind took gets none (its sites are read under the rarer kind).
     Rows go to ``MEASURED.tsv`` in ``--out`` (default the after arm; give
     another directory to leave stored arms untouched), the lists to
     ``compare_<base>`` there (``compare_<base>_to_<new>`` under another
@@ -1369,16 +1375,19 @@ def _place(node: Optional[dict[str, Any]]) -> tuple[Any, ...]:
 
 
 def position_key(base: Arm, new: Arm) -> Callable[[Any], tuple[Any, ...]]:
-    """An order of sites and their items by place (the caller's file, the line,
-    then each destination's file, span and kind), the ids only to break a tie
-    of places: renaming a node moves nothing in a sample or the packet."""
+    """An order of sites and their items by place (the caller's file and span,
+    the line, then each destination's file, span and kind), then by name, the
+    ids only to break a tie of place and name: an id is opaque, and renaming
+    a node moves nothing in a sample or the packet."""
     def node_of(nid: Any) -> Optional[dict[str, Any]]:
         return new.nodes.get(nid) or base.nodes.get(nid)
 
     def key(item: Any) -> tuple[Any, ...]:
         src, line, *dsts = item
-        dst_ids = [d for d in dsts if isinstance(d, str) and (d in new.nodes or d in base.nodes)]
-        return (_place(node_of(src)), repr(line), *(_place(node_of(d)) for d in dst_ids), repr(item))
+        nodes = [node_of(src)] + [node_of(d) for d in dsts
+                                  if isinstance(d, str) and (d in new.nodes or d in base.nodes)]
+        return (_place(nodes[0]), repr(line), *(_place(n) for n in nodes[1:]),
+                *(str((n or {}).get("name")) for n in nodes), repr(item))
     return key
 
 
@@ -1388,14 +1397,15 @@ STRATA: tuple[str, ...] = ("gained_new_site", "gained_extra_dst", "lost_site", "
 
 def stratify(sizes: dict[str, int], budget: int) -> dict[str, int]:
     """How many items each kind gets of ``budget``: all of every kind when they
-    fit; else at least one of each kind that has any (in :data:`STRATA` order
-    while the budget lasts), the rest in proportion to the items left (largest
-    remainder, ties in kind order). So 600 extra destinations cannot crowd 9
-    new sites out of what is read."""
+    fit; else one of each kind that has any, RAREST KIND FIRST while the
+    budget lasts (so with a budget under the number of non-empty kinds, the
+    rarest kinds get one each and the commonest none), the rest in
+    proportion to the items left (largest remainder, ties in kind order). So
+    600 extra destinations cannot crowd 9 new sites out of what is read."""
     if sum(sizes.values()) <= budget:
         return dict(sizes)
     alloc = dict.fromkeys(sizes, 0)
-    for k in sizes:
+    for k in sorted(sizes, key=lambda k: (sizes[k], list(sizes).index(k))):
         if sizes[k] and budget > sum(alloc.values()):
             alloc[k] = 1
     left = budget - sum(alloc.values())
@@ -1716,8 +1726,8 @@ def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> lis
     a ``meta.candidates`` entry of an unresolved stub there (a tie's
     candidate can be the right answer)."""
     want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
-    return [(i, _target_fields(new, i)) for i, n in sorted(new.nodes.items(),
-                                                            key=lambda kv: (_place(kv[1]), kv[0]))
+    return [(i, _target_fields(new, i)) for i, n in sorted(
+                new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0]))
             if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
             and n.get("name") != name and _family(n.get("kind")) == family
             and call_name(n) == want]
@@ -1759,9 +1769,11 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
     fields_of: dict[str, dict[str, Any]] = {}
     for it in picked:
         src, line = it[0], it[1]
+        cnode = new.nodes.get(src) or base.nodes.get(inverse.get(src, src)) or {}
+        place = (t["tree"], str(cnode.get("path")), repr(line), str(cnode.get("name")))
         which = "new"
         if how.startswith("lost") or (how == "repointed" and it in other_name and random.Random(  # noqa: S311
-                f"{seed}:{t['tree']}:{src}:{line}:which").random() < 0.5):
+                ":".join((str(seed), *place, "which"))).random() < 0.5):
             which = "old"
         dst = it[2] if which == "old" else it[3] if how == "repointed" else it[2]
         arm, arm_name = (base, "base") if which == "old" else (new, "after")
@@ -1770,13 +1782,14 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
         types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
         reached |= {diff.renamed.get(d, d) for d in reached} | diff.tie_candidates.get((src, line), set())
-        by_site[(t["tree"], src, line)].append({
+        by_site[(*place, src)].append({
             "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
             "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
             "_key": {"kind": "real", "how": how, "arm": arm_name, "tree": t["tree"],
                      "edge_type": _types_txt(types), "src": src, "line": line, "dst": dst,
                      **({"which": which} if how == "repointed" else {})},
-            "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id))),
+            "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id)),
+                       str((arm.nodes.get(target_id) or {}).get("name"))),
             "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached),
             "_weak": weak_candidates(new, arm.nodes.get(target_id) or {}, caller.get("path"), reached,
                                      fields_of)})
@@ -1792,9 +1805,10 @@ def draw_per_site(by_site: dict[Any, list[dict[str, Any]]], seed: int) -> list[d
     and two gained ones at one line) gives one, drawn by the seed over its
     items in kind and place order, never by id; the key records the draw."""
     out = []
-    for site in sorted(by_site, key=repr):
+    for site in sorted(by_site):  # (tree, caller file, line, caller name, caller id): by place
         cands = sorted(by_site[site], key=lambda c: (c["_order"], repr(c["_key"])))
-        pick = random.Random(f"{seed}:{site}:site").randrange(len(cands)) if len(cands) > 1 else 0  # noqa: S311
+        pick = (random.Random(":".join((str(seed), *site[:-1], "site"))).randrange(len(cands))  # noqa: S311
+                if len(cands) > 1 else 0)
         item = dict(cands[pick])
         item.pop("_order")
         if len(cands) > 1:
@@ -1883,8 +1897,12 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         # gained and lost: one sample of 2 x --sample, stratified over the four kinds
         alloc = stratify({k: len(v) for k, v in strata.items()}, 2 * sample)
         order = position_key(base, new)
-        picked_by = {k: _sample(v, alloc[k], f"{seed}:{t['tree']}:{k}", order)
-                     for k, v in strata.items()}
+        picked_by = {}
+        taken: set[Site] = set()
+        for k in sorted(STRATA, key=lambda k: (len(strata[k]), STRATA.index(k))):
+            free = [u for u in strata[k] if (u[0], u[1]) not in taken]
+            picked_by[k] = _sample(free, alloc[k], f"{seed}:{t['tree']}:{k}", order)
+            taken |= {(u[0], u[1]) for u in picked_by[k]}
         picked_by["repointed"] = _sample(diff.repointed, sample, f"{seed}:{t['tree']}:repointed", order)
         in_place = set(diff.dst_in_place.values())
         picked_by["retyped"] = _sample([u for u in diff.retyped if u[2] not in in_place], sample,
