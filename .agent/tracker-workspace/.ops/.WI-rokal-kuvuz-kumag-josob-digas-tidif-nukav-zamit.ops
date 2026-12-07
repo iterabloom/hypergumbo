@@ -1,0 +1,22 @@
+- op: create  # 9aca
+  at: '2026-12-07T15:51:15Z'  # 9aca
+  by: agent  # 9aca
+  actor: jgstern_agent  # 9aca
+  clock: 1  # 9aca
+  nonce: 9aca  # 9aca
+  data:  # 9aca
+    kind: work_item  # 9aca
+    title: "swift: Self(..), Self.init(..) and a self.init delegation inside an extension of a type declared in another file draw nothing"  # 9aca
+    status: todo_hard  # 9aca
+    priority: 3  # 9aca
+    parent:  # 9aca
+    tags:  # 9aca
+    - swift  # 9aca
+    - analysis_quality  # 9aca
+    - step8_followup  # 9aca
+    isbefore: []  # 9aca
+    duplicate_of: []  # 9aca
+    not_duplicate_of: []  # 9aca
+    pr_ref:  # 9aca
+    description: "REPRO: file A declares `struct T { init(a: Int) }`; file B has `extension T { static func make() -> T { Self(a: 1) } ; init(b: Int) { self.init(a: b) } }`. Neither the construction nor the delegation in B is drawn. In the declaring file both are.\nMECHANISM: `Self` is resolved by the analyzer from the enclosing declaration in the SAME file (resolved_by own_type); an extension in another file has no declaration there, and the shared pass is not told what `Self` names.\nEXTENT: fixtures (worker D7; the review widened it to Self.init and the delegation). Not counted on the three trees.\nCLOSE WHEN: the three shapes in an extension in another file (same module, and another module that imports the type's) bind as they do in the declaring file, by the visibility rule constructions use.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 9aca
+    fields: {}  # 9aca

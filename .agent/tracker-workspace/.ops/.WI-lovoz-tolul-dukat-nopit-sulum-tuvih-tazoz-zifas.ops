@@ -1,0 +1,22 @@
+- op: create  # fea8
+  at: '2026-12-07T15:51:30Z'  # fea8
+  by: agent  # fea8
+  actor: jgstern_agent  # fea8
+  clock: 1  # fea8
+  nonce: fea8  # fea8
+  data:  # fea8
+    kind: work_item  # fea8
+    title: "swift: a closure argument against init(_ c: Cfg) chooses the init across files and nothing in one file"  # fea8
+    status: todo_hard  # fea8
+    priority: 3  # fea8
+    parent:  # fea8
+    tags:  # fea8
+    - swift  # fea8
+    - analysis_quality  # fea8
+    - step8_followup  # fea8
+    isbefore: []  # fea8
+    duplicate_of: []  # fea8
+    not_duplicate_of: []  # fea8
+    pr_ref:  # fea8
+    description: "REPRO (worker D5, pinned in test_swift_constructions.py's untested-shapes test): `struct S { init(_ c: Cfg) {} }`, a call `S { .. }` / `S({ .. })`: in the declaring file no init is drawn; from another file the init is chosen.\nMECHANISM: in file the analyzer consults its own record of the struct's declarations (\"struct oracle\") and refuses a closure for a non-function parameter; the shared pass has no such record and binds on count and labels.\nEXTENT: one shape, fixtures only. One of the two answers is wrong for any given program; which depends on `Cfg` (a function type alias makes the across-file answer right).\nCLOSE WHEN: one construction has one answer wherever the type is declared for this shape, with the parameter's written type read the same way by both.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # fea8
+    fields: {}  # fea8

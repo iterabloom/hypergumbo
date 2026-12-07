@@ -1,0 +1,22 @@
+- op: create  # e4fc
+  at: '2026-12-07T15:52:00Z'  # e4fc
+  by: agent  # e4fc
+  actor: jgstern_agent  # e4fc
+  clock: 1  # e4fc
+  nonce: e4fc  # e4fc
+  data:  # e4fc
+    kind: work_item  # e4fc
+    title: "swift: T.init(..) of a library type that a repository extension gives an init is a calls edge to that init and no instantiates; with no such init it is an instantiates stub"  # e4fc
+    status: todo_hard  # e4fc
+    priority: 3  # e4fc
+    parent:  # e4fc
+    tags:  # e4fc
+    - swift  # e4fc
+    - analysis_quality  # e4fc
+    - step8_followup  # e4fc
+    isbefore: []  # e4fc
+    duplicate_of: []  # e4fc
+    not_duplicate_of: []  # e4fc
+    pr_ref:  # e4fc
+    description: "REPRO (review fixture fx/q7, H.swift:15-16): `OperationQueue.init(name: \"w\")` with a repository `extension OperationQueue { init(name:) }` draws `calls -> OperationQueue.init` (0.85) and no instantiates; `OperationQueue.init(mid: 3)` with no visible init draws an unresolved `instantiates` to the stand-in.\nMECHANISM: the explicit-init path binds a repository extension's init as a member call before the construction path sees it; the construction path only handles what is left.\nEXTENT: the 7 edges of this shape on the three trees are all fully labelled calls (review); their targets were read right. The defect is the edge TYPE and the missing type record, not the target.\nCLOSE WHEN: both spellings of one construction are instantiates (to the stand-in of the library type, plus the init where one is chosen), and the 7 real edges keep their targets.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # e4fc
+    fields: {}  # e4fc

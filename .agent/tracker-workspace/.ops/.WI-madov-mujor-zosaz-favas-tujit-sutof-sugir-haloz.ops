@@ -1,0 +1,22 @@
+- op: create  # 8233
+  at: '2026-12-07T15:50:53Z'  # 8233
+  by: agent  # 8233
+  actor: jgstern_agent  # 8233
+  clock: 1  # 8233
+  nonce: '8233'  # 8233
+  data:  # 8233
+    kind: work_item  # 8233
+    title: "swift: the memberwise initializer competes on the call's labels alone, not on the struct's stored-property names (57 swift-nio constructions stay on the type)"  # 8233
+    status: todo_hard  # 8233
+    priority: 3  # 8233
+    parent:  # 8233
+    tags:  # 8233
+    - swift  # 8233
+    - analysis_quality  # 8233
+    - step8_followup  # 8233
+    isbefore: []  # 8233
+    duplicate_of: []  # 8233
+    not_duplicate_of: []  # 8233
+    pr_ref:  # 8233
+    description: "REPRO (swift-nio, on the branch of PR #2598): `CircularBuffer<Int>(initialCapacity: 4)`: the struct's body declares no init, an extension declares `init(initialCapacity:)`. The construction draws the type edge and no initializer edge.\nMECHANISM: Swift's row of undeclared competitors (construction.py, _swift_undeclared_may_run) lets the memberwise initializer of a struct whose body declares no init compete for ANY call that labels every argument. The memberwise initializer's labels are the stored properties' names; the row does not read them, so a labelled call it could never take is refused too.\nEXTENT: 57 ceiling rows on swift-nio (worker's count, p2/ceiling/); Alamofire and swift-composable-architecture not counted for this shape. The refusal is the safe side: no wrong edge.\nCLOSE WHEN: the memberwise shape the row compares is the struct's stored-property labels (those the analyzer can read in the struct's body), a fixture of the shape above draws the extension's init, a struct whose stored properties DO match the call still refuses, and the three trees are re-measured.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 8233
+    fields: {}  # 8233
