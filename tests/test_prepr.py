@@ -1120,3 +1120,21 @@ def test_help_says_what_to_run_again_after_which_fix(flag: str) -> None:
                    "THE SUMMARY'S SECOND LINE", "WHY THIS ORDER", "PKGCOV_DIR",
                    "exit 3", "Exit 0 means DONE and nothing else"):
         assert phrase in flat, phrase
+
+
+def test_what_prepr_says_of_pull_request_ci_is_what_the_two_workflow_files_show() -> None:
+    """The comment at the claims steps named a backstop as "PR CI (Woodpecker)" (the code
+    review's M4). Both workflow files exist; the comment says what each holds, and which of
+    them is the live pull-request CI is not its to say."""
+    root = PREPR.parent.parent
+    text = " ".join(line.lstrip("# ") for line in PREPR.read_text().splitlines())
+    woodpecker = (root / ".woodpecker" / "woodpecker.yml").read_text()
+    github = (root / ".github" / "workflows" / "ci.yml").read_text()
+    assert "PR CI (Woodpecker)" not in text and "PR CI runs it too: Woodpecker" not in text
+    assert ".woodpecker/woodpecker.yml has a claims-coverage step" in text
+    assert "- name: claims-coverage" in woodpecker
+    assert ".github/workflows/ci.yml has none." in text and "check-claims-coverage" not in github
+    assert ".woodpecker/woodpecker.yml has no self-claims step" in text
+    assert "check-self-claims" not in woodpecker
+    assert ".github/workflows/ci.yml has one (its self-claims-gate job" in text
+    assert "\n  self-claims-gate:\n" in github and "./scripts/check-self-claims" in github

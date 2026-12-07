@@ -567,12 +567,14 @@ step scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
 say "check-claims-coverage rc=$rc"
 [ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
 
-# 5. check-self-claims (8-12 min) is off by default (owner, 2026-11-19): PR CI (Woodpecker) has
-# no self-claims arm; the full-suite cron runs it three times a day, and a drift there stops
-# merges until a fix names it (scheduled-gate). Step 4 is the cheap guard for the commonest
-# drift, an uncatalogued import, and PR CI runs it too: Woodpecker's claims-coverage step, when
-# a file under packages/*/src or docs/io-primitives-overlays, docs/hypergumbo.claims.yaml or the
-# script changed.
+# 5. check-self-claims (8-12 min) is off by default (owner, 2026-11-19). Of the two pull-request
+# workflow files, .woodpecker/woodpecker.yml has no self-claims step and
+# .github/workflows/ci.yml has one (its self-claims-gate job, when a file of its claims surface
+# changed); the full-suite cron runs it three times a day, and a drift there stops merges until
+# a fix names it (scheduled-gate). Step 4 is the cheap guard for the commonest drift, an
+# uncatalogued import: .woodpecker/woodpecker.yml has a claims-coverage step (when a file under
+# packages/*/src or docs/io-primitives-overlays, docs/hypergumbo.claims.yaml or the script
+# changed); .github/workflows/ci.yml has none.
 if [ "${PREPR_SELF_CLAIMS:-0}" = 1 ]; then
   phase "self-claims"
   step scripts/check-self-claims > "$T/selfclaims.log" 2>&1; rc=$?
