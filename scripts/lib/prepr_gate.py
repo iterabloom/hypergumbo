@@ -17,9 +17,11 @@ barrier waits for. This module is the same turnstile for the two Python callers:
   start (4 GB for minutes) while one is going: a rebuild beside the typed self-map is how
   that map was killed for memory.
 
-UNLIKE THE SHELL SIDE, NO HOLDER CHECK: a survey waits for ANY pre-PR run of the
+UNLIKE THE SHELL SIDE, NO OWN-CHECKOUT CASE: a survey waits for ANY pre-PR run of the
 repository, its own checkout's included, and a rebuild gives way to any. A pre-PR run
-never starts either itself, so nothing of its own is held back. The state file (pid,
+never starts either itself, so nothing of its own is held back. The shell side's case 3
+holds here too: a survey a test started inside an admitted run (a process above it holds
+``runs``) does not wait (:func:`in_a_run`). The state file (pid,
 checkout, step) is shown only when its pid holds the gate, read from the kernel
 (:func:`holds`: the descriptor's link and its ``fdinfo`` lock line), as the shell side does.
 
@@ -49,11 +51,14 @@ class GaveUp(Exception):
 
 def gate_dir(checkout: Path) -> Optional[Path]:
     """``<git common dir>/hypergumbo-test-gate`` of the repository ``checkout`` is in;
-    None when it is in none."""
+    None when it is in none. Asked with ``GIT_DIR``, ``GIT_COMMON_DIR`` and ``GIT_WORK_TREE``
+    unset: a git hook sets them, and the gate belongs to the checkout, not to the caller."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")}
     proc = subprocess.run(  # noqa: S603 - fixed argv
         ["git", "-C", str(checkout), "rev-parse",  # noqa: S607 - git from PATH, as every script here
          "--path-format=absolute", "--git-common-dir"],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=env)
     common = proc.stdout.strip()
     return Path(common) / "hypergumbo-test-gate" if proc.returncode == 0 and common else None
 
@@ -98,6 +103,26 @@ def holds(pid: object, path: Path, kinds: tuple[str, ...] = ("WRITE",)) -> bool:
     return False
 
 
+def _parent(pid: int) -> int:
+    """The parent of ``pid`` (0 when it cannot be read); the command name may hold ") "."""
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def in_a_run(runs: Path) -> bool:
+    """Whether a process above this one holds a lock on ``runs``: this was started (by a
+    test) inside a run that already passed the gate, and waiting would stall that run and,
+    through it, the pre-PR run's start barrier (the shell side's case 3)."""
+    pid = _parent(os.getpid())
+    while pid > 1:
+        if holds(pid, runs, ("READ", "WRITE")):
+            return True
+        pid = _parent(pid)
+    return False
+
+
 def describe(directory: Path) -> str:
     """The state file's account of the pre-PR run when its pid holds the gate."""
     try:
@@ -137,10 +162,12 @@ def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = print,
               sleep: Callable[[float], None] = time.sleep,
               clock: Callable[[], float] = time.monotonic) -> Optional[int]:
     """The turnstile. Returns the descriptor of ``runs``, held shared (the caller closes it
-    when its run ends), or None when ``checkout`` is in no repository. Raises
+    when its run ends), or None when ``checkout`` is in no repository or a process above
+    this one holds ``runs`` (:func:`in_a_run`). Raises
     :class:`GaveUp` after ``HG_TEST_GATE_GIVE_UP`` seconds with the gate still held."""
     directory = gate_dir(checkout)
     if directory is None:
+        say(f"{who}: {checkout} is in no git repository: this waits for no pre-PR run")
         return None
     give_up = seconds("HG_TEST_GATE_GIVE_UP", GIVE_UP_DEFAULT)
     note = seconds("HG_TEST_GATE_NOTE_EVERY", NOTE_DEFAULT)
@@ -156,6 +183,8 @@ def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = print,
                 break
             except BlockingIOError:
                 pass
+            if in_a_run(directory / "runs"):
+                return None
             now = clock()
             what = describe(directory)
             if not said:

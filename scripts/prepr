@@ -34,8 +34,8 @@
 # to its end it holds a lock in the repository's git directory
 # (scripts/lib/test-gate.sh says how), and in every OTHER checkout of the
 # repository these wait until it has ended, then start by themselves:
-# scripts/smart-test (an explicit run of a few files too; not --manifest,
-# which runs no tests, so auto-pr is never held), scripts/typed-self-map,
+# scripts/smart-test (an explicit run of a few files too, and --manifest
+# with test files or --background, which run them), scripts/typed-self-map,
 # scripts/check-package-coverage, and measure-arms survey (before each tree,
 # in every checkout, this one's too). A graph rebuild gives way (it does not
 # start), and one that is running when the pre-PR run starts is stopped. A
@@ -43,10 +43,14 @@
 # gives up, and what to do: run it in the background and keep writing code;
 # kill nothing; no pytest started directly), a line when the step it waits
 # behind changes (at most one in ten minutes), and a line when it starts; it
-# gives up after 3 hours with exit 75, having run nothing. Its own steps, in
-# its own checkout, never wait: the lock's holder is read from the kernel and
-# compared with the run's checkout, so no variable opens it. The tracker's
-# sync runs no tests and is not held.
+# gives up after 3 hours with exit 75, having run nothing. A run passes
+# without waiting in three cases only: it starts no pytest (`smart-test
+# --manifest` alone, auto-pr's run); its checkout is this run's (its own
+# steps: the lock's holder is read from the kernel and compared with the
+# run's checkout); or a run above it, of which it is part, already holds its
+# place. All three are read from the kernel or from what the run will do, so
+# no variable opens it (CI, SMART_TEST_ACTIVE, SMART_TEST_TARGET_ROOT,
+# GIT_DIR: each waits). The tracker's sync runs no tests and is not held.
 #
 # ITS START WAITS for the runs that are already going (the lock admits no new
 # one meanwhile): up to 20 minutes (PREPR_START_WAIT), saying so at once on
@@ -58,7 +62,8 @@
 #
 # NOT COVERED: runs in the pre-PR run's own checkout (they are its own steps,
 # or started there by hand); another clone (it has a git directory of its
-# own); pytest started directly (`python -m pytest`, `SMART_TEST_ACTIVE=1
+# own); a checkout in no git repository (the run says it does not wait);
+# pytest started directly (`python -m pytest`, `SMART_TEST_ACTIVE=1
 # pytest`); `hypergumbo run` or any other analysis started by hand; a worktree
 # whose scripts predate the lock, when its run starts after this one; a file
 # system on which flock is not local (not checked). check-package-coverage
@@ -209,7 +214,7 @@ old_style_runs() {
   local wt pid
   while read -r wt; do
     [ -d "$wt" ] || continue
-    [ "$(cd "$wt" && pwd -P)" = "$HERE" ] && continue
+    [ "$wt" -ef "$HERE" ] && continue
     case $wt in "$REBUILD"/*) continue ;; esac
     [ -f "$wt/scripts/lib/test-gate.sh" ] && continue
     pid=$(cat "$wt/.ci/.smart-test.lock.pid" 2>/dev/null | head -1)

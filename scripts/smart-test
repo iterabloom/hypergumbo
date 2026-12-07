@@ -629,13 +629,20 @@ if [[ -n "${CI:-}" ]] || [[ -n "$STARTED_UNDER_SMART_TEST" ]] || [[ "$TARGET_MOD
     SELECT_PASS_CACHE=false
 fi
 # ── The test gate: wait while a pre-PR run of another checkout is going ──
-# (scripts/lib/test-gate.sh; scripts/prepr --help, WHAT WAITS). After the
-# arguments are read, so that --manifest (no tests: auto-pr's run) passes,
-# and before the mypy ratchet, which is a minute of one core. Not in CI, not
-# in a run a test started, not in target mode (another repository). A run in
-# the pre-PR run's own checkout passes: its holder is read from the kernel.
-if [[ -z "${CI:-}" ]] && [[ -z "$STARTED_UNDER_SMART_TEST" ]] && [[ "$TARGET_MODE" != "true" ]] \
-        && [[ "$MANIFEST_ONLY" != "true" ]] && declare -F test_gate_pass >/dev/null; then
+# (scripts/lib/test-gate.sh, which names the three cases that pass without
+# waiting; scripts/prepr --help, WHAT WAITS). After the arguments are read and
+# before the mypy ratchet, which is a minute of one core. Case 1 is decided
+# here, from what this run will do: `--manifest` with no test files and no
+# --background writes the manifest and exits before any pytest (auto-pr's
+# run); with either it reaches pytest and waits like any run. Cases 2 and 3
+# are read from the kernel by test_gate_pass. No variable opens it: in CI no
+# pre-PR run holds the gate and passing costs one lock; a run a test started
+# passes only when a run above it holds `runs`; in target mode the gate is
+# that of REPO_ROOT's repository.
+if [[ "$MANIFEST_ONLY" == "true" ]] && [[ "$HAS_EXPLICIT_TESTS" != "true" ]] \
+        && [[ "$BACKGROUND" != "true" ]]; then
+    :  # case 1: no pytest
+elif declare -F test_gate_pass >/dev/null; then
     test_gate_pass smart-test "$REPO_ROOT" "$REPO_ROOT/$LOCKFILE.pid" || exit $?
 fi
 

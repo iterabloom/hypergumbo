@@ -443,6 +443,138 @@ def test_the_manifest_run_in_a_worktree_does_not_wait(bed) -> None:
     b.file("release").touch()
 
 
+def _held_by_a_pre_pr_run(b: Bed) -> None:
+    b.prepr(SELF_STARTED=str(b.file("self-started")), SELF_RELEASE=str(b.file("release")))
+    assert _until(b.file("self-started").exists), b.read("prepr.out")
+
+
+# Each door the gate once had: with the gate held by a pre-PR run in the main checkout, a run
+# in the worktree waits whatever the variable says, and `--manifest` with a test file (which
+# runs it) waits like any run.
+DOORS = {
+    "CI=false": ({"CI": "false"}, []),
+    "CI=1": ({"CI": "1"}, []),
+    "SMART_TEST_ACTIVE=1": ({"SMART_TEST_ACTIVE": "1"}, []),
+    "GIT_DIR elsewhere": ({"GIT_DIR": "ELSEWHERE/.git"}, []),
+    "GIT_COMMON_DIR elsewhere": ({"GIT_COMMON_DIR": "ELSEWHERE/.git"}, []),
+    "--manifest with a test file": ({}, ["--manifest"]),
+    "target mode on the worktree": ({"SMART_TEST_TARGET_ROOT": "WT"}, []),
+}
+
+
+@pytest.mark.parametrize("door", list(DOORS))
+def test_no_variable_or_flag_opens_the_gate(bed, door: str) -> None:
+    b = bed()
+    elsewhere = b.tmp / "elsewhere"
+    _git(b.tmp, "init", "-q", str(elsewhere))
+    extra, flags = DOORS[door]
+    extra = {k: v.replace("ELSEWHERE", str(elsewhere)).replace("WT", str(b.wt))
+             for k, v in extra.items()}
+    # Target mode is the main checkout's real script pointed at the worktree.
+    script = (b.main / "scripts" / "real-smart-test" if "SMART_TEST_TARGET_ROOT" in extra
+              else b.wt / "scripts" / "smart-test")
+    _held_by_a_pre_pr_run(b)
+    done = subprocess.run(["bash", str(script), *flags, "tests/test_mark.py", "-n0", "-p",
+                           "no:cacheprovider"], cwd=b.wt,
+                          env=b.env(HG_TEST_GATE_GIVE_UP="2", **extra), capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 75, done.stdout + done.stderr
+    assert "smart-test: WAITING: the pre-PR run of " in done.stderr, done.stderr
+    assert not b.file("mark").exists(), "the test ran beside the pre-PR run"
+    b.file("release").touch()
+
+
+# A stand-in pre-PR run in the main checkout: the gate taken with the helper's own functions,
+# its state written, then whatever a case adds, then a wait for the release file.
+HOLDER = """source scripts/lib/test-gate.sh
+test_gate_take "$PWD" || exit 1
+test_gate_step "a step"
+{more}
+touch {took}
+until [ -e {release} ]; do sleep 0.1; done
+"""
+
+
+def _stand_in(b: Bed, more: str = "") -> None:
+    holder = b.file("holder.sh")
+    holder.write_text(HOLDER.format(more=more, took=b.file("took"), release=b.file("release")))
+    b._start(["bash", str(holder)], b.main, "holder.out", b.env())
+    assert _until(b.file("took").exists), b.read("holder.out")
+
+
+def test_a_child_of_the_pre_pr_run_in_another_checkout_does_not_open_the_gate(bed) -> None:
+    """Every child of prepr not started through `step` shares the gate's lock; one that has
+    changed directory to a worktree (the start barrier's subshells did, for a moment) is not
+    the pre-PR run, and a run in that worktree still waits."""
+    b = bed()
+    _stand_in(b, more=f'( cd "{b.wt}" && touch {b.file("in-wt")} && sleep 120 ) &')
+    assert _until(b.file("in-wt").exists)
+    done = subprocess.run(["bash", str(b.wt / "scripts" / "smart-test"), "tests/test_mark.py",
+                           "-n0", "-p", "no:cacheprovider"], cwd=b.wt,
+                          env=b.env(HG_TEST_GATE_GIVE_UP="2"), capture_output=True, text=True,
+                          timeout=120)
+    assert done.returncode == 75 and "WAITING" in done.stderr, done.stdout + done.stderr
+    assert not b.file("mark").exists()
+    b.file("release").touch()
+
+
+# A run started (by a test) inside a run that holds `runs`: the outer holds the lock in a
+# process that then starts the inner through Python's subprocess, which closes descriptors.
+NESTED = """exec 7>>"$RUNS_FILE"; flock -s 7
+exec python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)' "$@"
+"""
+
+
+@pytest.mark.parametrize("whose", ["this repository's", "another repository's"])
+def test_a_run_inside_a_run_that_holds_runs_does_not_wait(bed, whose: str) -> None:
+    b = bed()
+    _stand_in(b)
+    runs = b.gate.parent / "runs"
+    if whose != "this repository's":
+        other = b.tmp / "other-repo"
+        _git(b.tmp, "init", "-q", str(other))
+        runs = other / ".git" / "hypergumbo-test-gate" / "runs"
+        runs.parent.mkdir(parents=True)
+    runs.touch()
+    done = subprocess.run(["bash", "-c", NESTED, "outer", "bash", str(b.wt / "scripts" / "smart-test"),
+                           "tests/test_mark.py", "-n0", "-p", "no:cacheprovider"], cwd=b.wt,
+                          env=b.env(HG_TEST_GATE_GIVE_UP="2", RUNS_FILE=str(runs)),
+                          capture_output=True, text=True, timeout=120)
+    if whose == "this repository's":
+        assert done.returncode == 0 and "WAITING" not in done.stderr, done.stdout + done.stderr
+        assert b.file("mark").exists()
+    else:
+        assert done.returncode == 75 and "WAITING" in done.stderr, done.stdout + done.stderr
+        assert not b.file("mark").exists()
+    b.file("release").touch()
+
+
+def test_a_checkout_in_no_repository_does_not_wait_and_says_so(tmp_path: Path) -> None:
+    done = subprocess.run(["bash", "-c", f'source "{SCRIPTS}/lib/test-gate.sh"; '
+                           'test_gate_pass a-run "$1"', "x", str(tmp_path)],
+                          capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)})
+    assert done.returncode == 0, done.stderr
+    assert done.stderr == f"a-run: {tmp_path} is in no git repository: this run waits for no pre-PR run\n"
+
+
+def test_every_run_prepr_starts_goes_through_step() -> None:
+    """`step` closes the gate's descriptor and starts the command under WITH_PARENT: a test run
+    started otherwise would hold the gate after prepr had ended."""
+    started = []
+    for n, line in enumerate((SCRIPTS / "prepr").read_text().splitlines(), 1):
+        code = line.split(" #", 1)[0]
+        if code.lstrip().startswith("#"):
+            continue
+        for script in ("scripts/smart-test", "scripts/typed-self-map", "scripts/check-package-coverage"):
+            at = code.find(script)
+            while at >= 0:
+                started.append(n)
+                assert code[:at].rstrip().endswith("step"), f"scripts/prepr:{n} starts {script} without step"
+                at = code.find(script, at + 1)
+    assert len(started) >= 6, started  # reach
+
+
 def test_a_gate_held_in_one_repository_holds_nothing_in_another(bed, tmp_path: Path) -> None:
     """The real repository's gate is not this test's to touch: a scratch gate is held, and
     a run in a second scratch repository starts at once."""

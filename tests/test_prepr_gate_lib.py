@@ -81,10 +81,58 @@ def holder(tmp_path: Path) -> Iterator[subprocess.Popen[bytes]]:
     proc.wait()
 
 
-def test_no_repository_no_gate(tmp_path: Path, no_seams: None) -> None:
+def test_no_repository_no_gate_and_the_run_says_so(tmp_path: Path, no_seams: None) -> None:
     assert prepr_gate.gate_dir(tmp_path) is None
-    assert prepr_gate.pass_gate(tmp_path, "x") is None
+    said: list[str] = []
+    assert prepr_gate.pass_gate(tmp_path, "x", say=said.append) is None
+    assert said == [f"x: {tmp_path} is in no git repository: this waits for no pre-PR run"]
     assert prepr_gate.pre_pr_run(tmp_path) is None
+
+
+def test_the_gate_is_the_checkouts_whatever_git_dir_says(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A git hook sets GIT_DIR (and its kin) for what it runs: the gate is still the one of
+    the checkout the run is about."""
+    repo = _repo(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    subprocess.run(["git", "init", "-q", str(elsewhere)], check=True)
+    for name in ("GIT_DIR", "GIT_COMMON_DIR"):
+        monkeypatch.setenv(name, str(elsewhere / ".git"))
+    assert prepr_gate.gate_dir(repo) == (repo / ".git" / "hypergumbo-test-gate").resolve()
+
+
+# A process that holds `runs` and starts this file's probe through subprocess (which closes
+# descriptors): the probe asks in_a_run, as a survey started inside an admitted run would.
+IN_A_RUN = """exec 7>>"$1"; flock -s 7; shift
+exec python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)' "$@"
+"""
+PROBE = ("import sys; sys.path.insert(0, sys.argv[1]); import prepr_gate; from pathlib import Path; "
+         "sys.exit(0 if prepr_gate.in_a_run(Path(sys.argv[2])) else 1)")
+
+
+def test_a_process_above_that_holds_runs_is_seen(tmp_path: Path) -> None:
+    runs, other = tmp_path / "runs", tmp_path / "other-runs"
+    runs.touch()
+    other.touch()
+    for held, asked, want in ((runs, runs, 0), (other, runs, 1)):
+        done = subprocess.run(["bash", "-c", IN_A_RUN, "x", str(held), sys.executable, "-c", PROBE,
+                               str(_LIB), str(asked)], capture_output=True, text=True, timeout=60)
+        assert done.returncode == want, (held, done.stderr)
+    assert not prepr_gate.in_a_run(runs), "nothing above this test holds it"
+
+
+def test_a_survey_inside_an_admitted_run_does_not_wait(
+        tmp_path: Path, no_seams: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path)
+    held = _Held(_gate(repo))
+    monkeypatch.setattr(prepr_gate, "in_a_run", lambda runs: True)
+    monkeypatch.setenv("HG_TEST_GATE_GIVE_UP", "2")
+    said: list[str] = []
+    try:
+        assert prepr_gate.pass_gate(repo, "survey", say=said.append, sleep=lambda s: None) is None
+    finally:
+        held.release()
+    assert not said
 
 
 def test_with_no_pre_pr_run_a_run_passes_at_once_and_holds_runs_shared(
