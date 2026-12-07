@@ -67,9 +67,10 @@ for the type) the
 inherited-calls linker also draws an ``instantiates`` edge straight to it at
 the same caller and line, and that construction reaches it alone
 (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
-A Kotlin call that selects a companion's ``operator fun invoke`` draws no
-such edge and so reaches every constructor, though none runs. A destructor is
-no initializer.
+A Kotlin call that selects an ``operator fun invoke`` the class contains
+(a companion's or an instance's, which the map does not tell apart) draws no
+such edge and so reaches every constructor, though none may run. A
+destructor is no initializer.
 
 Edges and nodes arrive in three shapes across the consumers (behavior-map
 dicts, ``Edge`` objects, ``Symbol`` objects), read through one accessor each so
