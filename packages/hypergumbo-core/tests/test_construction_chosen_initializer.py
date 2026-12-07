@@ -313,7 +313,8 @@ def test_the_stated_types_are_asked_only_of_several() -> None:
 class TestThePassHandsTheScreenToTheChooser:
     """Through the inherited-calls pass, for a language with labels. Only
     C++ draws the second edge in the product; here the test registers Swift
-    for its own run, to show the pass screens the call before the count."""
+    for its own run, to show the pass screens the call before the count. The
+    Swift analyzer emits no ``instantiates`` stub today."""
 
     MAKER = Symbol(
         id=f"swift:{SWIFT_FILE}:50-60:make:function", name="make", kind="function",

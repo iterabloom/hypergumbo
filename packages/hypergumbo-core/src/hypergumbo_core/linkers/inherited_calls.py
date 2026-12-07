@@ -252,8 +252,8 @@ table unless said otherwise:
   under its qualified name, none when an initializer the source
   does not declare competes (``construction.undeclared_initializer_competes``:
   C++'s implicit copy constructor for one argument), else the call's screen
-  (labels, modifiers) before the count, then the stated types; one left is
-  chosen.
+  where its language's table reads labels or modifiers (``argument_fit``)
+  before the count, then the stated types; one left is chosen.
 
 A receiver stated by where it came from
 ---------------------------------------
@@ -277,8 +277,10 @@ receiver itself:
    a builtin value there types nothing.
 2. The result's type, from the ONE declaration the producing call reached:
    a type (a Kotlin, Scala or Swift bare call naming a type constructs it)
-   is the type, read off the construction's edge to the type and never off
-   a second edge to the initializer it selected (``_what_the_call_made``); a callable's ``meta["return_type"]`` is asked which
+   is the type. An edge the answer drew to a type stands for the type, a
+   ``calls`` edge or an ``instantiates`` one; an ``instantiates`` edge to an
+   initializer names code a construction ran, not what it made, and is not
+   read (``_what_the_call_made``). A callable's ``meta["return_type"]`` is asked which
    declaration it means FROM THE CALLEE'S PLACE (``_type_meant`` with the
    callee as the asker and its file's table: okhttp's ``fun code(..):
    Builder`` is ``Response.Builder`` because it is declared inside
@@ -1342,13 +1344,11 @@ def _rust_return_type(callee: Symbol) -> tuple[str, bool] | None:
 
 def _what_the_call_made(drawn: Iterable[Edge], types: Mapping[str, Symbol]) -> set[str]:
     """The ids of what a producing call resolved to, read off the edges its
-    answer drew: the target of a ``calls`` edge, and of a construction the
-    TYPE it made, the dst of its ``instantiates`` edge to a type (``types``,
-    the run's type index). A construction that selected one initializer
-    draws a second ``instantiates`` edge, straight to that initializer
-    (``chosen_initializer_edge``): it names the code the construction ran,
-    not the value it made, so it is never read here, and the receiver of
-    ``A().run()`` is typed ``A`` whether or not an initializer was chosen."""
+    answer drew. The target of a ``calls`` edge is what the call made. An
+    ``instantiates`` edge to a type (``types``, the run's type index) is
+    what a construction made; one to anything else (an initializer,
+    ``chosen_initializer_edge``) is code the construction ran, and is not
+    read."""
     return {
         e.dst for e in drawn
         if e.edge_type == "calls" or (e.edge_type == "instantiates" and e.dst in types)
@@ -1793,8 +1793,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         caller, with the machinery a stub of it gets (``answer``) and a
         scratch ledger: ONE, or the overloads of one callable it tied among
         (ADR-0064 ruling 4), or none. A producing call on a receiver of its own is answered
-        only through that receiver's type. A construction counts once, by
-        the type it made (``_what_the_call_made``)."""
+        only through that receiver's type. The edges the answer drew are read
+        by ``_what_the_call_made``."""
         language = caller.language or ""
         producing = make_unresolved_edge(
             language, caller.id, origin["callee"], line, PASS_ID, run.execution_id,

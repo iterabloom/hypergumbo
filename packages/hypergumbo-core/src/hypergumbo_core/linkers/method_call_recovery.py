@@ -49,8 +49,8 @@ A single post-analysis pass, language-agnostic. For each caller N:
      written on the caller's parent (``super.m()``), which a class the caller
      constructs is not.
   3x. Skip an unresolved edge an earlier linker already resolved (a resolved
-     edge of the call family names it in ``derived_from``; a construction
-     written as a call is answered by ``instantiates``): the stub stays in the
+     edge of the call family, ``calls`` or ``instantiates``, names it in
+     ``derived_from``): the stub stays in the
      graph beside its answer, and a class the caller constructs is no second
      answer (``Protocol.read(new RedisInputStream(is))``, bound to
      ``Protocol.read`` through its ``qualifier``, was also given
@@ -488,9 +488,8 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
     class_hints: dict[NodeId, list[Edge]] = defaultdict(list)
     unresolved: dict[NodeId, list[tuple[str, Edge]]] = defaultdict(list)
     resolved_targets: dict[str, set[str]] = defaultdict(set)
-    # A stub any resolved edge of the call family names is answered: a
-    # construction written as a call (``Foo(x)``) is answered by an
-    # ``instantiates`` edge.
+    # A stub any resolved edge of the call family names, ``calls`` or
+    # ``instantiates``, is answered.
     family = call_family_edge_types()
     answered = {
         stub for e in ctx.edges if e.edge_type in family and e.is_resolved
