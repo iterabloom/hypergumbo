@@ -118,6 +118,9 @@
 # fixture, a conftest). Turn step 9 on for a PR that removes or moves src
 # code or changes an analyzer: a line covered only through another package's
 # analyzer loses its coverage with no diff, and only a per-package run sees it.
+# check-package-coverage keeps its coverage data and logs under
+# <log-dir>/pkgcov (PKGCOV_DIR), in a directory of its own run
+# (check-package-coverage --help says why).
 #
 # STEP 2B, THE TYPED SELF-MAP: the scheduled suite's self-tree validation and
 # test-only-reachability gates, which pull-request CI does not run. It is
@@ -406,7 +409,7 @@ say "manifest commit rc=$rc $(git log --oneline -1)"
 if [ "${PREPR_FINAL:-0}" = 1 ]; then
   phase "final checks"
   say "final checks starting $(date -u +%H:%M:%SZ) load $(load)"
-  step scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
+  PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial > "$T/pkgcov.log" 2>&1; rc=$?
   say "check-package-coverage --serial rc=$rc $(tail -1 "$T/pkgcov.log" | cut -c1-110)"
   restore_manifest
   [ $rc = 0 ] || stop "package coverage; see $T/pkgcov.log"

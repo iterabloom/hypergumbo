@@ -4,8 +4,9 @@
 Each case copies the script into a scratch git repository whose ``scripts/``
 holds stand-ins for the tools prepr calls (smart-test, the checks, the
 architecture generator). Every stand-in appends its name, arguments and the
-two environment variables the per-package step sets to a calls file, and
-exits 1 when its command line matches ``FAIL_ON``. So a case reads which
+three environment variables prepr sets for a step (the two of the per-package
+step, and the final checks' PKGCOV_DIR) to a calls file, and exits 1 when its
+command line matches ``FAIL_ON``. So a case reads which
 steps ran, with what, and what the summary's last line (the verdict) says.
 
 The stand-in smart-test writes ``.ci/affected-tests.txt`` on ``--manifest``
@@ -33,7 +34,7 @@ TOOLS = ("repin-line-citations", "generate-architecture", "check-claims-coverage
 STUB = r'''#!/bin/bash
 name=$(basename "$0")
 line="$name $*"
-echo "$line|PYTHONPATH=${PYTHONPATH:-}|COVERAGE_CORE=${COVERAGE_CORE:-}" >> "$CALLS"
+echo "$line|PYTHONPATH=${PYTHONPATH:-}|COVERAGE_CORE=${COVERAGE_CORE:-}|PKGCOV_DIR=${PKGCOV_DIR:-}" >> "$CALLS"
 if [ "$name" = smart-test ] && [ "${1:-}" = --manifest ]; then
   printf '# Mode: stub\npackages/hypergumbo-core/tests/test_a.py\ntests/test_b.py\n' > .ci/affected-tests.txt
 fi
@@ -200,6 +201,14 @@ def test_the_final_checks_run_every_package_alone_then_the_unowned_tests(tmp_pat
     pkgcov = names.index("check-package-coverage --serial")
     unowned = names.index("smart-test tests/ packages/hypergumbo/tests -n 3")
     assert names.index("smart-test --manifest") < pkgcov < unowned
+
+
+def test_the_final_checks_keep_package_coverage_in_the_log_directory(tmp_path: Path) -> None:
+    """WI-muman: check-package-coverage's data and logs went to fixed /tmp files."""
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1")
+    assert rc == 0, summary
+    (pkgcov,) = [c for c in calls if c.startswith("check-package-coverage")]
+    assert pkgcov.endswith(f"|PKGCOV_DIR={tmp_path / 'logs' / 'pkgcov'}"), pkgcov
 
 
 def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> None:
