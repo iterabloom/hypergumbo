@@ -1184,16 +1184,17 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("base_classes", AXIS_SYMBOL_META,
                 "Supertype names on class / interface Symbols, as the "
                 "analyzer reads them (swift: every dotted segment kept, "
-                "``Swift.Decodable``, type arguments left out): the "
-                "declaration's own clause first, in order, then the "
-                "conformances written on every extension of the type in any "
-                "file (swift) and the bases and protocols of the class's "
-                "other parts in its file (objc); the class of a Haskell "
-                "``instance`` Symbol. A swift extension's conformance is "
-                "listed only when exactly one type the extension can see "
-                "answers its name, and a conditional one (``where Element: "
-                "Decodable``) is listed like any other. The inheritance "
-                "linker and framework_patterns' ``base_class:`` rows read it."),
+                "``Swift.Decodable``, type arguments left out); the class "
+                "of a Haskell ``instance`` Symbol. swift: the declaration's "
+                "own clause first, in order, then the conformances written "
+                "on every extension of the type in any file, each listed "
+                "only when exactly one type the extension's own file can "
+                "see (its module, or a module that file imports) answers "
+                "its name; a conditional one (``where Element: "
+                "Decodable``) is listed like any other. objc: the bases and "
+                "protocols of every part of the class in one file, the "
+                "first part's (in span order) first. The inheritance linker "
+                "and framework_patterns' ``base_class:`` rows read it."),
     MetaKeySpec("anonymous", AXIS_SYMBOL_META,
                 "The source gives this type no name; ``name`` is the "
                 "analyzer's label. True on the type Symbol of an anonymous "
