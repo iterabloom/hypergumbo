@@ -99,7 +99,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
    (``_swift_return_type_name``), each class-level property's type the
    field-type registry (``_register_swift_field_type``), and each
    declaration's argument labels ``meta["arg_labels"]`` and parameters
-   ``meta["parameters"]`` (ADR-0058's arity home). Every symbol's
+   ``meta["parameters"]`` (ADR-0058's arity home). A function, method or
+   function requirement also records the return type it declares, as
+   written, in ``meta["return_type"]`` (ADR-0058's per-symbol home of the
+   fact; none for an initialiser or where no ``->`` is written). Every symbol's
    ``qualified_name`` is its FULL declared name, the module first
    (``App.Outer.Inner.go``): the module is the build target the file belongs
    to (:class:`_SwiftModules`: a SwiftPM target by its manifest or the
@@ -2020,15 +2023,20 @@ def _swift_callable_meta(
     """A callable's meta: the labels a call must supply to reach it
     (``arg_labels``, INV-fatap), its parameters (ADR-0058's arity home), and
     when they hold, that it is a type member (``static``) and its attributes
-    (``decorators``). One writer for a method, a function, an initialiser
-    and a protocol's function requirement, the overloads the pass chooses
-    among."""
+    (``decorators``), and the return type it declares as written
+    (``return_type``, ADR-0058's home of the fact; read by
+    :func:`_swift_return_type_text`, the one reader the ``signature`` text
+    uses too; none for an initialiser or where no ``->`` is written). One
+    writer for a method, a function, an initialiser and a protocol's
+    function requirement, the overloads the pass chooses among."""
     attributes = _swift_attributes(node, source)
+    return_type = _swift_return_type_text(node, source)
     return {
         "arg_labels": _swift_parameter_labels(node, source),
         "parameters": _swift_parameter_entries(node, source),
         **_swift_static_meta(modifiers),
         **({"decorators": attributes} if attributes else {}),
+        **({"return_type": return_type} if return_type else {}),
     }
 
 

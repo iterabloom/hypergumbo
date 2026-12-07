@@ -36,9 +36,9 @@ WHICH PAIRS. A member is a default implementation of a requirement when:
 * it has the requirement's signature: one kind, one short name, the same
   argument labels (``meta["arg_labels"]``), the same static-ness
   (``meta["static"]``), the same parameter types AS WRITTEN (whitespace
-  aside, ``meta["parameters"]``) and the same RETURN TYPE as written (the
-  ``signature`` text after the arrow that follows the parameter list,
-  whitespace and a leading ``Self.`` aside; none on both sides agrees). A
+  aside, ``meta["parameters"]``) and the same RETURN TYPE as written
+  (``meta["return_type"]``, whitespace and a leading ``Self.`` aside; none
+  on both sides agrees). A
   member of another return type cannot witness the requirement
   (``func value() -> String`` beside ``func value() -> Int``): it is an
   overload a call binds statically. Labels alone are not enough: a protocol may
@@ -127,23 +127,13 @@ def _written(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def return_type_written(signature: Optional[str]) -> str:
-    """The return type a Swift ``signature`` text writes (``(x: Int) ->
-    [String]``: the text after the arrow that follows the parameter list),
-    whitespace and a leading ``Self.`` dropped; ``""`` for none."""
-    text = signature or ""
-    start = text.find("(")
-    depth = 0
-    for at in range(max(start, 0), len(text)):
-        if text[at] == "(":
-            depth += 1
-        elif text[at] == ")":
-            depth -= 1
-            if depth == 0:
-                rest = text[at + 1:].strip()
-                written = _written(rest[2:]) if rest.startswith("->") else ""
-                return written[len("Self."):] if written.startswith("Self.") else written
-    return ""
+def return_type_written(member: "Symbol") -> str:
+    """The return type ``member`` declares, as written
+    (``meta["return_type"]``, ADR-0058's home of the fact), whitespace and a
+    leading ``Self.`` dropped; ``""`` for none."""
+    declared = (member.meta or {}).get("return_type")
+    written = _written(declared) if isinstance(declared, str) else ""
+    return written[len("Self."):] if written.startswith("Self.") else written
 
 
 def _signature(member: "Symbol") -> tuple[Any, ...]:
@@ -159,7 +149,7 @@ def _signature(member: "Symbol") -> tuple[Any, ...]:
             _written(str(p.get("type") or "")) if isinstance(p, dict) else None
             for p in parameters
         ),
-        return_type_written(member.signature),
+        return_type_written(member),
     )
 
 
