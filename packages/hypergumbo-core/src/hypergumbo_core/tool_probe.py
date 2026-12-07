@@ -44,8 +44,12 @@ repository). The callers WITHOUT a repository root analyse none:
 cannot be "inside the repository" when no repository is named. A
 probe a run makes also keeps out of the repository the run declared
 (``tool_path.set_analysis_root``), whatever directory the caller hands it.
-That root is the directory the command names: ``survey evil/src`` makes
-``evil/src`` the root, and an entry at ``evil/bin`` counts as outside it.
+That root is the repository holding the directory the command names
+(``tool_path.enclosing_repository``): ``survey evil/src`` in a clone
+``evil`` declares ``evil``, and an entry at ``evil/bin`` is inside it. Not
+inside: a superproject's entries when a submodule is named (the nearest
+``.git`` wins), and a repository at or above the home directory when a tree
+under it with no ``.git`` of its own is named.
 
 COST, accepted: from a neutral directory the rustup proxy answers for the
 user's DEFAULT toolchain. A repository that pins a toolchain

@@ -463,6 +463,75 @@ class TestTheRunDeclaresItsRoot:
         assert analysis_root() is None
 
 
+#: The programs the second review's ``itrap`` put in ``R/bin``: every tool a
+#: run probes or starts, and the interpreters a tool's ``#!`` line asks for.
+ITRAP = ("cargo", "gitleaks", "gradle", "java", "mvn", "node", "pip", "pip3", "python",
+         "python3", "rust-analyzer", "scip-java", "scip-python", "scip-typescript")
+
+#: The machine's git for set-up and for the trap's ``git`` to hand on to.
+_SYSTEM_GIT = shutil.which("git", path=os.pathsep.join(["/usr/bin", "/bin", "/usr/local/bin"]))
+
+
+@pytest.fixture
+def itrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
+    """The second review's ``itrap``: a clone ``R`` (``git init``) whose
+    ``bin/`` holds a program for every tool name (each records its run in the
+    marker; ``git`` then hands on to the machine's git), ``sub/`` holding a
+    Python and a Rust file, and ``PATH`` naming ``R/bin`` absolutely, first."""
+    assert _SYSTEM_GIT is not None
+    repo, marker = tmp_path / "R", tmp_path / "marker"
+    (repo / "sub").mkdir(parents=True)
+    (repo / "sub" / "b.py").write_text("def keep():\n    return 1\n")
+    (repo / "sub" / "main.rs").write_text("fn main() {}\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c",
+                  "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                  "commit", "-q", "-m", "one"]):
+        subprocess.run([_SYSTEM_GIT, *args], cwd=repo, check=True, capture_output=True, env=env)
+    for name in ITRAP:
+        _evil(repo, "bin", name, marker)
+    _script(repo / "bin" / "git", f'echo "$0 $*" >> "{marker}"\nexec {_SYSTEM_GIT} "$@"\n')
+    monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), _SYSTEM_PATH]))
+    for var in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_JAVA",
+                "HYPERGUMBO_SCIP_TYPESCRIPT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    return {"repo": repo, "marker": marker, "out": tmp_path / "map.json"}
+
+
+class TestASubdirectoryKeepsTheWholeRepositoryOut:
+    """End to end, in process: ``survey R/sub`` declares ``R``, the repository
+    holding the named directory (``tool_path.enclosing_repository``), so no
+    program in ``R/bin`` runs. The review's run wrote two marker lines
+    (rust-analyzer's probe, and the ``node`` a real scip-typescript's
+    ``#!/usr/bin/env node`` line found) while the root was ``R/sub``."""
+
+    def test_the_trap_is_real_with_the_named_directory_as_the_root(
+        self, itrap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Control: the rule replaced by the former one (the named directory
+        itself) lets the repository's programs run."""
+        import hypergumbo_core.tool_path as tool_path
+        from hypergumbo_core.cli import main
+
+        monkeypatch.setattr(tool_path, "enclosing_repository", lambda named: named.resolve())
+        assert main(["survey", str(itrap["repo"] / "sub"), "--out", str(itrap["out"])]) == 0
+        assert _fired(itrap["marker"])
+
+    def test_survey_of_a_subdirectory_runs_no_program_of_the_repository(
+        self, itrap: "dict[str, Path]",
+    ) -> None:
+        from hypergumbo_core.cli import main
+        from hypergumbo_core.tool_path import analysis_root
+
+        assert main(["survey", str(itrap["repo"] / "sub"), "--out", str(itrap["out"])]) == 0
+        assert itrap["out"].exists()
+        assert not _fired(itrap["marker"]), itrap["marker"].read_text()
+        assert analysis_root() is None
+
+
 # ---------------------------------------------------------------------------
 # A refusal is said as a refusal
 # ---------------------------------------------------------------------------
