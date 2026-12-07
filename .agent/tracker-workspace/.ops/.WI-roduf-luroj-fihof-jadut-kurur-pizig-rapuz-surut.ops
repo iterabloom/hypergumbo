@@ -1,0 +1,21 @@
+- op: create  # ad1e
+  at: '2026-12-07T07:36:42Z'  # ad1e
+  by: agent  # ad1e
+  actor: jgstern_agent  # ad1e
+  clock: 1  # ad1e
+  nonce: ad1e  # ad1e
+  data:  # ad1e
+    kind: work_item  # ad1e
+    title: "dead-code-maybe --exclude-annotated reads a language's own attributes as framework signals (Java @Override, Python @property, ...; Swift handled in step 8)"  # ad1e
+    status: todo_hard  # ad1e
+    priority: 3  # ad1e
+    parent:  # ad1e
+    tags:  # ad1e
+    - analysis_quality  # ad1e
+    - step8_followup  # ad1e
+    isbefore: []  # ad1e
+    duplicate_of: []  # ad1e
+    not_duplicate_of: []  # ad1e
+    pr_ref:  # ad1e
+    description: "OBSERVED: `dead-code-maybe --exclude-annotated` leaves out a candidate that carries ANY decorator, or whose containing type does (`cli.py`, `_has_annotation_signal`): it reads every decorator as \"a framework may call this\". A language's own attributes register nothing: Swift `@inlinable` excluded 37 swift-nio candidates on dev. Step 8's Swift part writes a type's attributes too, which would have dropped 2 / 17 / 41 more candidates (Alamofire / swift-composable-architecture / swift-nio) through `@available`, `@usableFromInline`, `@_spi`; that part therefore adds one table of Swift's own attributes that the filter reads. THIS ITEM IS THE OTHER LANGUAGES: Java `@Override` / `@Deprecated` / `@SuppressWarnings`, Kotlin `@JvmStatic` / `@Suppress`, Python `@staticmethod` / `@property` / `@functools.wraps`, C# `[Obsolete]`, Rust `#[inline]` / `#[derive]`: each excludes its candidate today if the analyzer writes it into `decorators` or `annotations`. Not measured in any of them.\nCLOSE WHEN: per language whose analyzer writes decorators or annotations, the count of candidates the flag excludes through a language-own attribute is tabled on one tree, and the filter reads a per-language table (or the owner rules the flag's meaning to be \"any attribute\").\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # ad1e
+    fields: {}  # ad1e

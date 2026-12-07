@@ -1,0 +1,21 @@
+- op: create  # adc8
+  at: '2026-12-07T07:36:49Z'  # adc8
+  by: agent  # adc8
+  actor: jgstern_agent  # adc8
+  clock: 1  # adc8
+  nonce: adc8  # adc8
+  data:  # adc8
+    kind: work_item  # adc8
+    title: "swift: a conformance on an extension of a library type has no carrier, and none is stated where several types answer the name"  # adc8
+    status: todo_soft  # adc8
+    priority: 3  # adc8
+    parent:  # adc8
+    tags:  # adc8
+    - analysis_quality  # adc8
+    - step8_followup  # adc8
+    isbefore: []  # adc8
+    duplicate_of: []  # adc8
+    not_duplicate_of: []  # adc8
+    pr_ref:  # adc8
+    description: "OBSERVED, to decide: a conformance written on an extension of a LIBRARY type (`extension Swift.Bool: Alamofire.EmptyResponse`, `extension Result: _ErrorMechanism` on Swift's own Result in swift-composable-architecture Cancellation.swift:245) cannot be stated: the type has no symbol, and `base_classes` lives on repository symbols. Counted by the design review on the source: 17 / 5 / 30 such extensions on Alamofire / swift-composable-architecture / swift-nio, 16 / 5 / 30 of them naming a REPOSITORY protocol. So \"which types conform to EmptyResponse\" misses them, and a protocol-extension method called on such a value has no ancestor to be found through.\nOPTIONS seen, none built: an `implements` edge from the external stand-in of the library type; nothing (state the limit).\nALSO UNSTATED, same step: where several types answer an extension's written name, no conformance is stated on any (35 extensions on swift-composable-architecture, 89 on swift-nio, an upper bound counted by last segment).\nCLOSE WHEN: the owner rules on a carrier (then one of the Alamofire extensions draws it) or rules it out of scope.\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # adc8
+    fields: {}  # adc8

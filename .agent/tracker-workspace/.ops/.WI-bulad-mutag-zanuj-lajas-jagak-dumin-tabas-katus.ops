@@ -1,0 +1,21 @@
+- op: create  # bd27
+  at: '2026-12-07T07:36:20Z'  # bd27
+  by: agent  # bd27
+  actor: jgstern_agent  # bd27
+  clock: 1  # bd27
+  nonce: bd27  # bd27
+  data:  # bd27
+    kind: work_item  # bd27
+    title: "inheritance linker: a qualified base whose last segment an in-tree non-class symbol shares gets no edge (6 swift-nio types conforming to Swift.Error)"  # bd27
+    status: todo_hard  # bd27
+    priority: 3  # bd27
+    parent:  # bd27
+    tags:  # bd27
+    - analysis_quality  # bd27
+    - step8_followup  # bd27
+    isbefore: []  # bd27
+    duplicate_of: []  # bd27
+    not_duplicate_of: []  # bd27
+    pr_ref:  # bd27
+    description: "REPRO: `struct IOError: Swift.Error { enum Error {} }`: the inheritance linker draws NO edge for the base (without the nested enum it draws one to an external `Swift.Error`). Seen on swift-nio: 6 types (IO.swift:46 IOError, ByteBuffer-lengthPrefix.swift:16, SocketOptionProvider.swift:171, NonBlockingFileIO.swift:50, Thread.swift:61, NIOWebSocketFrameAggregator.swift:23) whose wrong edge to `Swift` goes away once the name is read whole and is not replaced.\nMECHANISM: `linkers/inheritance.py`: `_qualifier_fit` returns no candidate when no class or interface carries the name (an enum is not in its index), and `_external_base_edge` then drops the base because its last segment is an in-tree name.\nEXTENT: Swift, 6 on swift-nio. Other languages with qualified bases not checked.\nCLOSE WHEN: a qualified base that no in-tree class or interface fits gets its qualified external edge whatever other symbols share its last segment; the six swift-nio types have an edge to `Swift.Error` (or their real base).\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # bd27
+    fields: {}  # bd27
