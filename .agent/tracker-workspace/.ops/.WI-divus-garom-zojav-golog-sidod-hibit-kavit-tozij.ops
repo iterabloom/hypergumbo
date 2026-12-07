@@ -84,3 +84,10 @@
   clock: 10  # b282
   nonce: b282  # b282
   message: "FOLDS IN WI-jibog-gapip-vozuk-tulum-zurot-dotij-ginuz-dumiz (owner 2026-12-05, in session: \"please fold WI-jibog into WI-divus\"). Shared root: cpp.py `_cpp_macro_respelling` decides the macro-line blanking on the damaged first parse, so the macro line of a class whose head was misread stays and the re-read loses that class and nests the next (the diagnosis note of 2026-12-05 above has the run and the counts).\n\nCARRIED OVER from WI-jibog, so nothing is lost:\n- Its instances: libzmq dish_t (src/dish.hpp:19), radio_t (src/radio.hpp:20), req_t (src/req.hpp:15) have no class node; dish_session_t, radio_session_t, req_session_t have one without `zmq::`. 49 out-of-class methods of the six are contained only by their file; six are destructors the runs_with_type hop of PR #2576 cannot reach.\n- Its close condition, ADDED TO THIS ITEM'S: each of those six classes has a class node, qualified `zmq::`, that contains its members (in-class and out-of-class).\n- Its origin: found while building WI-jatob's type-used hop; it is one of the 17 follow-ups named in WI-jatob's closing note, which now points here."  # b282
+- op: discuss  # a2f7
+  at: '2026-12-07T01:36:04Z'  # a2f7
+  by: agent  # a2f7
+  actor: jgstern_agent  # a2f7
+  clock: 11  # a2f7
+  nonce: a2f7  # a2f7
+  message: "Counted again 2026-12-07 on dev 9bcd8fef4 (step 8 core worker, map ~/hg_wt_scratch/step8/core/maps/base/cpp_libzmq.json.gz): 59 `field` nodes on libzmq whose last two name segments are equal (`req_session_t::req_session_t:field` from `ZMQ_NON_COPYABLE_NOR_MOVABLE (req_session_t)` at src/req.hpp:84); 0 on binaryen src, sherpa-onnx csrc, grpc src/cpp. A consequence one step away is noted on WI-godon: the classes that lose `zmq::` do not contain their out-of-line member definitions."  # a2f7

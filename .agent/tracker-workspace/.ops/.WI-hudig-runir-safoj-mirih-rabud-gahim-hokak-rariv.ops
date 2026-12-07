@@ -1,0 +1,21 @@
+- op: create  # 9e5a
+  at: '2026-12-06T22:52:21Z'  # 9e5a
+  by: agent  # 9e5a
+  actor: jgstern_agent  # 9e5a
+  clock: 1  # 9e5a
+  nonce: 9e5a  # 9e5a
+  data:  # 9e5a
+    kind: work_item  # 9e5a
+    title: "The tracker's auto-sync merges its pull request without naming the commit its poll passed on"  # 9e5a
+    status: todo_hard  # 9e5a
+    priority: 3  # 9e5a
+    parent:  # 9e5a
+    tags:  # 9e5a
+    - ci_infrastructure  # 9e5a
+    - process_guards_12062026  # 9e5a
+    isbefore: []  # 9e5a
+    duplicate_of: []  # 9e5a
+    not_duplicate_of: []  # 9e5a
+    pr_ref:  # 9e5a
+    description: "REPRO (read in the code, not run): packages/hypergumbo-tracker/src/hypergumbo_tracker/sync.py polls CI for the tracker pull request it opened and then merges it with a request that names no commit. The shared shell lib pins a merge to the commit its poll passed on since PR #2588 (scripts/lib/forgejo-api.sh poll_ci, scripts/lib/github-api.sh _github_do_merge); the tracker's sync has its own poll and its own merge request and was not changed.\nMECHANISM: two implementations of \"poll, then merge\"; the pin was added to one.\nEXTENT: every tracker auto-sync and `tracker reconcile` flush. The pull request holds tracker data only and its branch is one the sync itself made and pushed, so a head that moves under it needs another writer to that branch: no failing scenario was shown. Not checked: whether the sync re-pushes its branch between the poll and the merge.\nCLOSE WHEN: the sync's merge request carries the commit its poll passed on (a test with the sync's HTTP layer faked shows the `sha`, and a 409 ends the sync without a merge and with words that say the head moved), or a written decision that the sync's branch has one writer and needs none."  # 9e5a
+    fields: {}  # 9e5a

@@ -1,0 +1,21 @@
+- op: create  # fb22
+  at: '2026-12-07T01:35:55Z'  # fb22
+  by: agent  # fb22
+  actor: jgstern_agent  # fb22
+  clock: 1  # fb22
+  nonce: fb22  # fb22
+  data:  # fb22
+    kind: work_item  # fb22
+    title: "receiver_type_dispatch binds a stub the inherited-calls pass already answered: one call, two targets, seen on okhttp (18 stubs)"  # fb22
+    status: todo_hard  # fb22
+    priority: 2  # fb22
+    parent:  # fb22
+    tags:  # fb22
+    - analysis_quality  # fb22
+    - step8_followup  # fb22
+    isbefore: []  # fb22
+    duplicate_of: []  # fb22
+    not_duplicate_of: []  # fb22
+    pr_ref:  # fb22
+    description: "REPRO (2026-12-07, found by the step 8 core worker; map ~/hg_wt_scratch/step8/core/maps/base/kotlin_okhttp.json.gz, dev 9bcd8fef4, `--backend tree-sitter`): resolved `calls` edges from the inherited-calls pass and from receiver_type_dispatch name the SAME stub in `derived_from`, with different destinations. StateMachineDnsCall.kt:102 is bound to the member `Dns.Callback.onFailure` (Dns.kt) and to the extension `onFailure` declared in -StateMachineDnsCall.kt; MessageDeflaterInflaterTest.kt:37 and :47 to `MessageInflater.inflate` and to a test-file extension `MessageInflater.inflate`. One call, two targets.\nMECHANISM: receiver_type_dispatch (priority 19) checks only whether the (caller, target) PAIR is already held; it reads no set of stubs an earlier pass answered (single_holder_name and method_call_recovery do: `derived_from` of resolved call-family edges). In Kotlin a member wins over an applicable extension, so where the pass bound the member the extension bind is a second, wrong answer, unless the member does not take the call.\nEXTENT: okhttp 18 stubs. 0 on detekt, Polly, Alamofire, swift-composable-architecture, swift-nio, cats. Not judged: whether, at each of the 18, the member takes the call (arity and parameter types not read), i.e. which of the two targets is right. Not measured: other trees and languages with extension or UFCS calls (C#, Swift, Scala, D, Rust traits).\nCLOSE WHEN: no stub on okhttp is answered by both linkers with different targets, or each such pair is read in the source and the extension is shown to be the callee (then the first bind is the wrong one and the item is retitled to it)."  # fb22
+    fields: {}  # fb22
