@@ -122,7 +122,9 @@ Order
 Priority 36: after ``inherited_calls`` (18), ``receiver_type_dispatch`` (19),
 ``rust_trait_dispatch`` (23) and ``method_call_recovery`` (35), each of which
 has better evidence than a name. A stub one of them resolved is recognised by
-the resolved edge that names it in ``derived_from``.
+the resolved edge that names it in ``derived_from``, an edge of the call
+family (``axis_meta_keys.call_family_edge_types``): a construction written as
+a call is answered by an ``instantiates`` edge.
 """
 
 from __future__ import annotations
@@ -131,6 +133,7 @@ import time
 from typing import Callable
 
 from .. import resolved_by
+from ..axis_meta_keys import call_family_edge_types
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, receiver_varies_by_site,
     stated_module_of,
@@ -256,10 +259,17 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
     refused: list[tuple[str, list[str]]] = []
     resolved_stubs: set[str] = set()
     existing_call_pairs: set[tuple[str, str]] = set()
+    family = call_family_edge_types()
     for edge in ctx.edges:
-        if edge.edge_type == "calls" and edge.is_resolved:
+        if not edge.is_resolved or edge.edge_type not in family:
+            continue
+        # A stub is answered by any edge of the call family that names it: a
+        # construction written as a call (``Foo(x)``) is answered by an
+        # ``instantiates`` edge. A pair is held only by the ``calls`` edge
+        # this pass would otherwise draw.
+        resolved_stubs.update(edge.derived_from or ())
+        if edge.edge_type == "calls":
             existing_call_pairs.add((edge.src, edge.dst))
-            resolved_stubs.update(edge.derived_from or ())
 
     for edge in ctx.edges:
         if (
