@@ -371,6 +371,7 @@ from ..overload_arity import (
     by_type_arguments, screened, written_type_arguments,
 )
 from ..paths import is_header_file
+from ..protocol_defaults import is_protocol, requirement_standing_for
 from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, runs_on_a_value, type_like_kind_names
 from ..type_visibility import (
@@ -1783,11 +1784,27 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     def named_after_the_type(language: str) -> ConstructionWorld:
         """The run's types and initializers of ``language`` by name
         (``construction.world_of``), for a language whose initializers are
-        named after their type (``_INITIALIZERS_NAMED_AFTER_THE_TYPE``).
-        Built at the first construction of the language that asks."""
+        named after their type (``_INITIALIZERS_NAMED_AFTER_THE_TYPE``) and
+        for its protocols' default implementations. Built at the first ask."""
         if language not in worlds:
             worlds[language] = world_of(ctx.symbols, ctx.import_scopes, language, type_kinds)
         return worlds[language]
+
+    def requirement_standing(tied: list[str], owner_id: str, start_id: str) -> Symbol | None:
+        """Which of a tie stands for the call (``_try_resolve``'s
+        ``standing``): the protocol requirement, when the walk started at a
+        protocol (the receiver's static type, or the type a bare call is
+        written in) and the tie, found on a protocol, is that requirement and
+        its default implementations (``protocol_defaults``). A walk from a
+        concrete type keeps the tie: there Swift runs a default, not the
+        requirement."""
+        owner, start = class_symbols.get(owner_id), class_symbols.get(start_id)
+        if owner is None or not is_protocol(start) or not is_protocol(owner):
+            return None
+        return requirement_standing_for(
+            [symbol_by_id[member_id] for member_id in tied], owner,
+            named_after_the_type(owner.language or ""),
+        )
 
     def chosen_initializer_edge(
         stub: Edge, constructed: Symbol, scoped: str, ledger: _Ledger,
@@ -1911,6 +1928,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             settled_type_ids=settled,
             member_index=member_index,
             narrow=narrowing(edge, caller) if caller is not None else None,
+            standing=requirement_standing,
         )
         if isinstance(emitted, _Tie):
             ledger.refused.append((edge.id, emitted.ids))
@@ -2215,6 +2233,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             super_receiver=bool(meta.get("super_receiver")),
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
+            standing=requirement_standing,
         )
         if isinstance(emitted, _Tie):
             # The enclosing or receiving type's own overloads tie: the call
@@ -3006,6 +3025,7 @@ def _try_resolve(
     super_receiver: bool = False,
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
+    standing: _Standing | None = None,
 ) -> Edge | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
@@ -3030,6 +3050,11 @@ def _try_resolve(
     class ids the producer threaded alongside the name hints; a Site resolver
     prefers a valid, same-language id over the re-globalized name (skipping the
     ambiguity guard) to recover the recall the guard sacrifices.
+
+    ``standing``: which member of a tie stands for the call, asked before the
+    tie is returned (:data:`_Standing`; a protocol requirement beside its
+    default implementations, ``protocol_defaults``). A member that stands
+    is drawn in place of the Site's pick, on the Site's own terms.
     """
     method_short = _extract_method_short_name(callee_short)
     if call_language(src_lang) == "rust" and (edge.meta or {}).get("call_construct") == "method":
@@ -3041,6 +3066,7 @@ def _try_resolve(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
             ties if judges(call_language(src_lang)) else None,
         )
+    answered = existing_call_pairs
     if ties:
         existing_call_pairs = _TiesAnswerNothing(existing_call_pairs, ties)
     emitted = _dispatched_to_a_site(
@@ -3059,8 +3085,58 @@ def _try_resolve(
             tied for found in emitted.ids for tied in ties.get(found, [found])
         }))
     if emitted is not None and emitted.dst in ties:
-        return _Tie(ties[emitted.dst])
+        stands = (
+            standing(
+                ties[emitted.dst],
+                _owner_of(method_index, {callee_short, method_short}, emitted.dst),
+                _walk_start(emitted),
+            )
+            if standing is not None else None
+        )
+        if stands is None:
+            return _Tie(ties[emitted.dst])
+        if answered.answered(edge, stands.id):
+            return None
+        return _redrawn(emitted, stands)
     return emitted
+
+
+#: Which member of a tie stands for the call: given the tied members' ids,
+#: the id of the type the tie was found on and the id of the type the Site's
+#: walk started from, the member that stands, or ``None`` (the tie stays).
+#: Built per run by :func:`link_inherited_calls` (``requirement_standing``).
+_Standing = Callable[[list[str], str, str], "Symbol | None"]
+
+
+def _owner_of(index: _TypeHierarchyIndex, names: set[str], member_id: str) -> str:
+    """The type the index files ``member_id`` under, among the entries of
+    ``names`` (the tie was found there)."""
+    return next(
+        class_id
+        for name in sorted(names)
+        for class_id, method in index.methods_by_short_name.get(name, [])
+        if method.id == member_id
+    )
+
+
+def _walk_start(drawn: Edge) -> str:
+    """The type a Site's walk started from: each Site names the stub and that
+    type in ``derived_from`` (Site 1 the enclosing type, Site 2 the receiver's
+    type, Site 3 the field's type), wherever on the chain the member was found."""
+    derived = drawn.derived_from
+    assert derived is not None, "every Site names the stub and its start"
+    return derived[1]
+
+
+def _redrawn(drawn: Edge, target: Symbol) -> Edge:
+    """The Site's edge ``drawn``, to ``target`` instead: same caller, line,
+    confidence, evidence, derivation and mark."""
+    return Edge.create(
+        src=drawn.src, dst=target.id, edge_type=drawn.edge_type, line=drawn.line,
+        confidence=drawn.confidence, origin=drawn.origin, origin_run_id=drawn.origin_run_id,
+        evidence_type=drawn.evidence_type, is_resolved=True,
+        derived_from=list(drawn.derived_from), resolved_by=drawn.resolved_by,
+    )
 
 
 def _dispatched_to_a_site(
