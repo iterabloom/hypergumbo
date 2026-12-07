@@ -82,7 +82,7 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     are ``meta.call_lines`` when that is a list (a merged edge stands for
     every line there; an EMPTY list is no site at all) and ``line``
     otherwise, which is the product's own reading (``ir._edge_call_lines``),
-    PLUS the call lines of every stub, of either type, whose
+    PLUS the call lines of every stub, of any type, whose
     ``meta.superseded_by`` names it, whose caller is the edge's caller, and
     whose sites do not differ about the receiver by the product's own test
     (``ir.receiver_varies_by_site``: a ``<key>_values`` list for a key of
@@ -108,12 +108,21 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     where exactly ONE destination was removed and exactly ONE added is
     RE-POINTED (counted once, never as a loss plus a gain), whatever the
     names and types, so a re-point from a type to its constructor counts as
-    one; a line holding two different calls, one losing its target and the
-    other gaining one, also reads as one re-point (see
-    ``repointed_other_name`` below). With any other counts nothing is paired:
-    every removed destination is lost and every added one gained, so no
-    count depends on which removed id would go with which added one, or on
-    how node ids sort. Samples, the packet's sites, its plant positions and
+    one. A line holding two calls, one losing its target and the other
+    gaining one, also reads as one re-point: ``repointed_other_name`` flags
+    it when the two destinations have different call names, and
+    ``repointed_open_stub`` when either arm holds an unresolved, unsuperseded
+    stub of either destination's call name at that caller and line (two
+    calls of one name, one of them unresolved); two calls of one name, each
+    resolved in one arm only and with no stub left, are not told apart. With
+    any other counts nothing is paired: every removed destination is lost
+    and every added one gained, so no count depends on which removed id
+    would go with which added one, or on how node ids sort. Nor can the
+    kinds tell a replacement from an addition: at a site that goes from
+    ``{Row.init}`` to ``{Row, Widget}`` (nothing kept) and at one that goes
+    from ``{Row.init, Log.write}`` to ``{Log.write, Row, Widget}`` (one
+    kept), both read ``g.xtra 2, l.one 1``; an extra destination and a lost
+    one at a site are not paired. Samples, the packet's sites, its plant positions and
     every seed go by place (file, span, line, kind), then by name; an id is
     opaque and only breaks a tie of place and name. Where a site has
     several sampled items, the one it gives the packet is drawn by the seed,
@@ -179,13 +188,16 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     rename map with the site code and reads no lines: it catches a site
     count that drops or invents an edge; it cannot catch a wrong filter, a
     wrong rename or a wrong line. Beside it, per tree and arm,
-    ``same_site_sup_before`` / ``_after`` count the superseding edges that
-    share exactly one line of a stub of several lines and do not name it
-    (the stub's id is not in the edge's ``derived_from`` and the stub has no
-    ``consumed_by``): an ADR-0057 §14 same-site supersession, where the
-    expansion credits the edge the stub's other lines too and so over-counts
-    (a warning names the count when it is not 0; a linker's edge, which
-    carries the stub's first line and names the stub, is not counted).
+    ``same_site_sup_before`` / ``_after`` count STUBS of several lines that
+    are superseded by an edge which shares exactly one of their lines and
+    does not name them (the stub's id is not in the edge's ``derived_from``
+    and the stub has no ``consumed_by``); one edge superseding two such
+    stubs counts two. That is the shape of an ADR-0057 §14 same-site
+    supersession, where the expansion credits the edge the stub's other
+    lines too, so the sites MAY be over-counted; a warning names the counts
+    and the cause when either is not 0. A linker's edge carries the stub's
+    first line and names the stub, so it is not counted; an edge that does
+    not name its stub cannot be told from a same-site supersession.
     The lists and samples of a run are staged and replace a tree's old ones
     only when every tree passed; a failed run removes what it staged and
     names the files an earlier run left. ``lost_pair_kept`` (lost sites whose
@@ -307,6 +319,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -330,7 +343,7 @@ COLUMNS: tuple[str, ...] = (
     "base_analyzer_identity", "tree_commit", "tree", "language",
     "before", "after", "gained", "gained_new_site", "gained_extra_dst",
     "lost", "lost_site", "lost_one_dst", "repointed", "repointed_retyped", "repointed_other_name",
-    "repointed_renamed", "dst_renamed_in_place", "lost_dst_renamed_here", "gained_dst_renamed_here",
+    "repointed_renamed", "repointed_open_stub", "dst_renamed_in_place", "lost_dst_renamed_here", "gained_dst_renamed_here",
     "retyped", "lost_dst_gained_elsewhere", "gained_dst_lost_elsewhere",
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
@@ -339,6 +352,40 @@ COLUMNS: tuple[str, ...] = (
     "no_line_before", "no_line_after", "same_site_sup_before", "same_site_sup_after",
     "base_arm", "new_arm", "measured_at",
 )
+
+#: The table's abbreviations: printed under the table, by ``compare --help``,
+#: and at the end of this module's docstring.
+TABLE_KEY: tuple[tuple[str, str], ...] = (
+    ("before, after", "resolved sites in the base and the after arm"),
+    ("gained", "sites only the after arm resolves: g.new + g.xtra"),
+    ("g.new", "gained where the base resolves nothing at that caller and line"),
+    ("g.xtra", "gained where the base resolves another destination there"),
+    ("lost", "sites only the base resolves: l.site + l.one"),
+    ("l.site", "lost where the after arm resolves nothing there"),
+    ("l.one", "lost where the after arm still resolves another destination there"),
+    ("repnt", "re-pointed sites: exactly one destination removed and one added"),
+    ("other", "re-points whose two destinations have different call names"),
+    ("rp.rt", "re-points whose two sides differ in edge type"),
+    ("rp.ren", "re-points whose two destinations an overlap rename matches"),
+    ("rp.os", "re-points at a site holding an unresolved stub of that call name (two calls)"),
+    ("in.pl", "kept sites whose destination is renamed in place (not sampled)"),
+    ("rn.here", "lost / gained sites that are the two ends of an overlap rename at one site"),
+    ("retyp", "sites both arms resolve, under other edge types"),
+    ("elsew", "lost / gained sites whose (caller, destination) the other arm has at another line"),
+    ("kept/had", "lost sites whose pair the after arm keeps / gained sites of a pair the base had"),
+    ("calls, inst", "sites reached by a calls / an instantiates edge, before->after"),
+    ("ties", "sites of unresolved stubs listing candidates, calls plus instantiates, before->after"),
+    ("ids -/+/r", "node ids gone from the base / new in the after arm / matched as renames"),
+    ("no line", "edges with no line at all (never a site), before->after"),
+)
+
+
+def table_key() -> str:
+    width = max(len(k) for k, _ in TABLE_KEY)
+    return "\n".join(f"  {k:<{width}}  {v}" for k, v in TABLE_KEY)
+
+
+__doc__ = (__doc__ or "") + "\nThe table ``compare`` prints, column by column:\n\n" + table_key() + "\n"
 
 #: What ``survey`` cannot see; it says so on every run and in its help.
 UNCHECKED = ("git-ignored compiled files under packages/*/src (a sourceless .pyc, a .so): "
@@ -457,13 +504,22 @@ def checkout_root() -> Path:
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
-    # every path is read from -z output, which git never quotes
+    # Every path is read from -z output, which git never quotes, and as bytes:
+    # a name that is not UTF-8 decodes with surrogateescape (as os.fsdecode
+    # does), so it is neither a crash nor skipped; shown() prints it.
     proc = subprocess.run(["git", "-C", str(cwd), *args],  # noqa: S603, S607
-                          capture_output=True, text=True)
+                          capture_output=True)
+    out = proc.stdout.decode("utf-8", "surrogateescape")
     if check and proc.returncode != 0:
-        raise Refusal(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
+        raise Refusal(f"git {' '.join(args)} failed in {cwd}: "
+                      f"{proc.stderr.decode('utf-8', 'surrogateescape').strip()}")
     # rstrip, not strip: a porcelain status line starts with a space.
-    return proc.stdout.rstrip() if proc.returncode == 0 else ""
+    return out.rstrip() if proc.returncode == 0 else ""
+
+
+def shown(text: str) -> str:
+    """Text read from git, printable: a byte that is not UTF-8 shows as ``\\xNN``."""
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def sha256_file(path: Path) -> str:
@@ -616,7 +672,7 @@ def _digest(base: Path, rels: Iterable[str]) -> str:
     h = hashlib.sha256()
     for rel in sorted(set(rels)):
         f = base / rel
-        h.update(f"{rel}\0{sha256_file(f) if f.is_file() else '-'}\n".encode())
+        h.update(f"{rel}\0{sha256_file(f) if f.is_file() else '-'}\n".encode("utf-8", "surrogateescape"))
     return h.hexdigest()[:16]
 
 
@@ -865,6 +921,9 @@ class TreeDiff:
     #: kept sites whose destination is renamed in place, (caller, line, base
     #: id, after id): counted and listed apart, in no sample and no packet
     dst_renamed_in_place: list[Repoint] = field(default_factory=list)
+    #: re-points at a site where either arm holds an unresolved, unsuperseded
+    #: stub of either destination's call name (two calls of one name)
+    repointed_open_stub: list[Repoint] = field(default_factory=list)
     #: lost and gained sites whose destination is one end of an overlap rename
     #: whose other end is lost or gained at the same site: annotations
     lost_dst_renamed_here: list[Unit] = field(default_factory=list)
@@ -1080,10 +1139,12 @@ def stub_candidates(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[S
 
 
 def same_site_supersessions(arm: Arm, language: str) -> int:
-    """Superseding edges, of the language's callers, that share exactly ONE line
-    of a stub of several lines and do not name it (not in the edge's
-    ``derived_from``, no ``consumed_by`` on the stub): the expansion credits
-    such an edge the stub's other lines too. A linker's edge names its stub."""
+    """Stubs of several lines, of the language's callers, superseded by an edge
+    that shares exactly ONE of their lines and does not name them (not in the
+    edge's ``derived_from``, no ``consumed_by`` on the stub): the expansion
+    credits such an edge the stub's other lines too. A stub is counted, not
+    an edge: one edge superseding two such stubs counts two. A linker's edge
+    names its stub."""
     by_id = {e["id"]: e for e in arm.edges if e.get("id")}
     n = 0
     for stub in arm.edges:
@@ -1101,6 +1162,21 @@ def same_site_supersessions(arm: Arm, language: str) -> int:
         if len(set(lines) & set(edge_lines(sup))) == 1:
             n += 1
     return n
+
+
+def open_stub_names(arm: Arm, rename: Optional[dict[str, str]] = None) -> dict[Site, set[str]]:
+    """Per (caller, line): the call names of the unresolved, unsuperseded stubs
+    there (the call name of the stub's destination node, else of the last part
+    of its id)."""
+    rename = rename or {}
+    out: dict[Site, set[str]] = defaultdict(set)
+    for e in arm.edges:
+        if is_resolved(e) or "superseded_by" in (e.get("meta") or {}):
+            continue
+        target = arm.nodes.get(e["dst"]) or {"name": str(e["dst"]).split(":")[-2:][0]}
+        for line in edge_lines(e):
+            out[(rename.get(e["src"], e["src"]), line)].add(call_name(target))
+    return out
 
 
 def tie_sites(arm: Arm, language: str, etype: str) -> int:
@@ -1194,6 +1270,11 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     back = {v: k for k, v in in_place.items()}
     other_name = [r for r in repointed
                   if call_name(base.nodes.get(back.get(r[2], r[2])) or {}) != call_name(new.nodes.get(r[3]) or {})]
+    stubs = open_stub_names(base, rename)
+    for site, names in open_stub_names(new).items():
+        stubs[site] |= names
+    open_stub = [r for r in repointed if stubs.get((r[0], r[1]), set()) & {
+        call_name(base.nodes.get(back.get(r[2], r[2])) or {}), call_name(new.nodes.get(r[3]) or {})}]
     kept_in_place = sorted(((s, ln, back[d], d) for s, ln, d in bu.keys() & nu.keys() if d in back),
                            key=repr)
     gained_at = {(s, ln, d) for s, ln, d in gained}
@@ -1217,6 +1298,7 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
                     lost_dst_gained_elsewhere=dst_elsewhere(lost, only_new),
                     gained_dst_lost_elsewhere=dst_elsewhere(gained, only_base),
                     dst_in_place=in_place, dst_renamed_in_place=kept_in_place,
+                    repointed_open_stub=open_stub,
                     lost_dst_renamed_here=lost_here, gained_dst_renamed_here=gained_here,
                     suspect_callers=suspect_callers(gained, lost),
                     base_edges=bu, new_edges=nu, base_types=btypes, new_types=ntypes,
@@ -1332,6 +1414,7 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
     and new destination."""
     inverse = {v: k for k, v in diff.renamed.items()}
     back = {v: k for k, v in diff.dst_in_place.items()}
+    open_stub = set(diff.repointed_open_stub)
     out = []
     for item in items:
         if how == "repointed":
@@ -1355,8 +1438,9 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
             e = diff.new_edges[(src, line, dst)]
             new_txt = f"{_where(new, dst)} [{resolved_by(e)}]"
             types.append(_types_txt(diff.new_types[(src, line, dst)]))
+        mark = "  [open stub of this name here]" if how == "repointed" and item in open_stub else ""
         out.append(f"{how} {'->'.join(dict.fromkeys(types))}  {caller.get('path', '?')}:{line}  "
-                   f"in {_one_line(caller.get('name', src))}  old: {old_txt}  new: {new_txt}")
+                   f"in {_one_line(caller.get('name', src))}  old: {old_txt}  new: {new_txt}{mark}")
     return out
 
 
@@ -1432,6 +1516,9 @@ def _map_names(arm: Path) -> set[str]:
 def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manifest: bool,
                trees_file: Optional[Path]) -> list[dict[str, Any]]:
     """The trees to compare, each with its language, path and row fields."""
+    if no_manifest and (base_dir / MANIFEST).is_file() and (new_dir / MANIFEST).is_file():
+        raise Refusal("--no-manifest with two arms that have manifests: compare them by their "
+                      "manifests (--no-manifest is for arms made before this instrument)")
     if no_manifest:
         listed = {t: (lang, p) for t, lang, p in read_trees(trees_file)} if trees_file else {}
         names = sorted(_map_names(base_dir) & _map_names(new_dir))
@@ -1520,6 +1607,7 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "repointed_other_name": len(d.repointed_other_name),
                 "repointed_renamed": len(d.repointed_renamed),
+                "repointed_open_stub": len(d.repointed_open_stub),
                 "dst_renamed_in_place": len(d.dst_renamed_in_place),
                 "lost_dst_renamed_here": len(d.lost_dst_renamed_here),
                 "gained_dst_renamed_here": len(d.gained_dst_renamed_here),
@@ -1865,9 +1953,11 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
                   f"counts and lines: {out_root / t['tree'] / SUSPECTS}")
         if diff.same_site_sup_before or diff.same_site_sup_after:
             print(f"{t['tree']}: warning: {diff.same_site_sup_before} (base) / {diff.same_site_sup_after} "
-                  "(after) superseding edges share one line of a stub of several lines and do not "
-                  "name it: the expansion credits them the stub's other lines (same-site "
-                  "supersession; sites over-counted)")
+                  "(after) stubs of several lines are superseded by an edge that shares one of "
+                  "their lines and does not name them (no derived_from, no consumed_by): the "
+                  "expansion credits that edge the stub's other lines, so sites may be over-counted "
+                  "(a same-site supersession has this shape; so does any edge that does not name "
+                  "its stub)")
         lost_gone = sum(1 for u in diff.lost if u[0] not in new.nodes)
         gained_new = sum(1 for u in diff.gained if u[0] not in base.nodes)
         if lost_gone and gained_new:
@@ -1882,6 +1972,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         lists: dict[str, list[Any]] = {"gained": diff.gained, "lost": diff.lost,
                                        "repointed": diff.repointed, "retyped": diff.retyped}
         here = set(diff.lost_dst_renamed_here) | set(diff.gained_dst_renamed_here)
+        open_stub = set(diff.repointed_open_stub)
         for how in KINDS:
             with open(out / f"{how}.jsonl", "w") as fh:
                 for it in lists[how]:
@@ -1890,6 +1981,8 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
                              else [])
                     if it in here:
                         extra.append("dst_renamed_here")
+                    if how == "repointed" and it in open_stub:
+                        extra.append("open_stub")
                     fh.write(json.dumps([*it, *extra]) + "\n")
         with open(out / IN_PLACE, "w") as fh:
             for r in diff.dst_renamed_in_place:
@@ -1940,6 +2033,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
     staging.rmdir()
     append_rows(dest / MEASURED, rows)
     _print_table(rows)
+    print(table_key())
     print(f"rows written to {dest / MEASURED}; samples and lists under {out_root}")
     if packet is not None and key_dir is not None:
         n_real, strong, weak = write_packet(packet, key_dir, packet_name, draw_per_site(by_site, seed),
@@ -1950,15 +2044,13 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
-    """The row, read at a glance. ``rp.rt``: re-points whose two sides differ in
-    type (an initializer call that became a type-only edge shows here);
-    ``rp.ren``: re-points to a node the rename rules match; ``elsew``: the
-    lost / gained annotation; ``no line``: edges with no line, before->after."""
+    """The row, read at a glance; :data:`TABLE_KEY` defines every column, and
+    the run prints it under the table."""
     def arrow(r: dict[str, Any], a: str, b: str) -> str:
         return f"{r[a]}->{r[b]}"
     print(f"{'tree':<22} {'lang':<7} {'state':<11} {'before':>7} {'after':>7} {'gained':>7} "
           f"{'g.new':>6} {'g.xtra':>6} {'lost':>6} {'l.site':>6} {'l.one':>6} {'repnt':>6} "
-          f"{'other':>6} {'rp.rt':>6} {'rp.ren':>6} {'in.pl':>6} {'rn.here':>7} {'retyp':>6} "
+          f"{'other':>6} {'rp.rt':>6} {'rp.ren':>6} {'rp.os':>6} {'in.pl':>6} {'rn.here':>7} {'retyp':>6} "
           f"{'elsew':>7} {'kept/had':>9} "
           f"{'calls':>13} {'inst':>13} {'ties':>11} {'ids -/+/r':>12} {'no line':>8}")
     for r in rows:
@@ -1968,7 +2060,7 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
               f"{r['gained']:>7} {r['gained_new_site']:>6} {r['gained_extra_dst']:>6} "
               f"{r['lost']:>6} {r['lost_site']:>6} {r['lost_one_dst']:>6} {r['repointed']:>6} "
               f"{r['repointed_other_name']:>6} {r['repointed_retyped']:>6} {r['repointed_renamed']:>6} "
-              f"{r['dst_renamed_in_place']:>6} "
+              f"{r['repointed_open_stub']:>6} {r['dst_renamed_in_place']:>6} "
               f"{str(r['lost_dst_renamed_here']) + '/' + str(r['gained_dst_renamed_here']):>7} "
               f"{r['retyped']:>6} "
               f"{str(r['lost_dst_gained_elsewhere']) + '/' + str(r['gained_dst_lost_elsewhere']):>7} "
@@ -2047,8 +2139,6 @@ def why_not(commit: str, tree: str, rows: list[dict[str, str]], base: str, sha: 
     for r in mine:
         if r.get("comparison") == "self":
             reasons.append("a self-comparison (one commit against itself)")
-        elif r.get("comparison") != "pair":
-            reasons.append("a legacy row (--no-manifest)")
         elif r.get("base_commit") != base:
             reasons.append(f"against another base, {str(r.get('base_commit'))[:12]}")
         elif r.get("state") != "clean":
@@ -2104,7 +2194,7 @@ def run_covered(span: str, sources: list[Path], trees_file: Optional[Path] = Non
             print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
             print(f"{'first unmeasured' if missing else 'first not covered'}: {_subject(repo, commit)}")
             if pins:
-                print("  dependency change: needs other evidence (" + ", ".join(pins) + "): both arms "
+                print("  dependency change: needs other evidence (" + shown(", ".join(pins)) + "): both arms "
                       "of a comparison run in one environment, so no row can have seen it")
             for t in missing:
                 print(f"  {t}: {why_not(commit, t, all_rows, base, sha)}")
@@ -2123,7 +2213,7 @@ def run_covered(span: str, sources: list[Path], trees_file: Optional[Path] = Non
 
 
 def _subject(repo: Path, commit: str) -> str:
-    return _git(repo, "log", "-1", "--format=%H %s", commit)
+    return shown(_git(repo, "log", "-1", "--format=%H %s", commit))
 
 
 # ------------------------------------------------------------------ main ---
@@ -2139,7 +2229,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="survey with uncommitted source; the rows are 'dirty' and never count")
     s.add_argument("--min-available-gb", type=float, default=6.0)
     s.add_argument("--mem-wait-minutes", type=float, default=15.0)
-    c = sub.add_parser("compare", help="compare two arms' resolved call sites")
+    c = sub.add_parser("compare", help="compare two arms' resolved call sites",
+                       formatter_class=argparse.RawDescriptionHelpFormatter,
+                       epilog="The table, column by column:\n" + table_key())
     c.add_argument("base_dir", type=Path)
     c.add_argument("new_dir", type=Path)
     c.add_argument("--language")
@@ -2178,7 +2270,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                                trees_file=a.trees_file, out=a.out)
         return run_covered(a.range, a.sources, a.trees_file, a.repo)
     except Refusal as exc:
-        print(f"measure-arms: refused: {exc}", file=sys.stderr)
+        print(f"measure-arms: refused: {shown(str(exc))}", file=sys.stderr)
+        return 2
+    except Exception:  # an internal error: exit 2, never the "not covered" 1
+        traceback.print_exc()
+        print("measure-arms: internal error (exit 2)", file=sys.stderr)
         return 2
 
 
