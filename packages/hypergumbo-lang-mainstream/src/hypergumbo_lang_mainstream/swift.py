@@ -1581,7 +1581,11 @@ def _swift_type_parameter_names(
 
     WI-higob. ``func map<U>(...) -> U`` returns a name that is a type only
     INSIDE the declaration; at a call site it names nothing, so registering it
-    puts a meaningless module in the slot. The constraint in ``<V: Codable>`` is
+    puts a meaningless module in the slot. Every enclosing node's own
+    ``type_parameters`` is read, whatever declares them: a function, an
+    init, a type, a protocol REQUIREMENT (``protocol_function_declaration``:
+    swift-nio's ``Selectable.withUnsafeHandle<T>`` returns ``T``), a
+    subscript, a typealias. The constraint in ``<V: Codable>`` is
     nested under a ``user_type`` rather than being a direct child, so reading
     the first ``type_identifier`` of each ``type_parameter`` takes the parameter
     name and never its bound.
@@ -1589,12 +1593,9 @@ def _swift_type_parameter_names(
     names: set[str] = set()
     cur: "tree_sitter.Node | None" = node
     while cur is not None:
-        if cur.type in (
-            "function_declaration", "init_declaration", "class_declaration",
-            "protocol_declaration",
-        ):
-            params = find_child_by_type(cur, "type_parameters")
-            for tp in (params.children if params is not None else []):
+        params = find_child_by_type(cur, "type_parameters")
+        if params is not None:
+            for tp in params.children:
                 if tp.type == "type_parameter":
                     ident = find_child_by_type(tp, "type_identifier")
                     if ident is not None:
