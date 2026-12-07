@@ -344,7 +344,8 @@ class TestTheRequirementDispatchesToItsDefaults:
         edge = edges[0]
         assert edge.evidence_type == "type_hierarchy"
         assert edge.confidence == 0.85 and edge.rank_score == 0.85
-        assert edge.derived_from == [edge.src, edge.dst]
+        assert edge.derived_from is not None
+        assert [symbols[i].name for i in edge.derived_from] == ["P.f", "P.f", "P"]
         assert edge.line == 2
 
     def test_beside_the_conforming_types_implementation(self, tmp_path: Path) -> None:
@@ -379,8 +380,8 @@ class TestTheRequirementDispatchesToItsDefaults:
         ``P.f``. A refining protocol's extension member is not paired here
         either; the hierarchy walk already reaches it, as a child type's
         member of the name (``Q`` extends ``P``): those edges, older than
-        this rule, name an inheritance edge in ``derived_from``; no edge of
-        this rule (the two ends alone) is drawn."""
+        this rule, name inheritance edges in ``derived_from``; no edge of
+        this rule (which names the protocol, a symbol) is drawn."""
         protocol = (
             "protocol P {\n    func f(_ v: Int)\n}\n"
             "extension P {\n    func f(_ v: String) {}\n    func g() {}\n}\n"
@@ -390,7 +391,7 @@ class TestTheRequirementDispatchesToItsDefaults:
         symbols, edges = _dispatched(tmp_path, {"P.swift": protocol})
         assert ("P.f@P.swift:2", "Q.f@P.swift:10") in _pairs(symbols, edges)
         assert ("P.f@P.swift:2", "P.f@P.swift:5") not in _pairs(symbols, edges)
-        assert [e for e in edges if len(e.derived_from or []) == 2] == []
+        assert [e for e in edges if any(i in symbols for i in (e.derived_from or [])[2:])] == []
 
 
 GREETER = """\
