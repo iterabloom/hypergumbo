@@ -56,11 +56,15 @@ Which kinds a construction lands on is per language
 analyzer also emits ``union`` symbols, and a ``union`` is not in the table, so
 a construction landing on one reaches neither its constructors nor its
 members. A C++ constructor is the member named after its class
-(``is_initializer``). When the argument count admits one
-constructor the inherited-calls linker also draws an ``instantiates`` edge
-straight to it at the same caller and line, and that construction reaches it
-alone (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every
-constructor. A destructor is no initializer.
+(``is_initializer``). When a construction selects exactly one declared
+constructor (:func:`chosen_initializer`, the one chooser: none when an
+undeclared initializer competes, :func:`undeclared_initializer_competes`;
+else the call's screen, then its argument count, then its stated types, over
+the type's initializers, :func:`contained_initializers` among them) the
+inherited-calls linker also draws an ``instantiates`` edge straight to it at
+the same caller and line, and that construction reaches it alone
+(``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.
+A destructor is no initializer.
 
 Edges and nodes arrive in three shapes across the consumers (behavior-map
 dicts, ``Edge`` objects, ``Symbol`` objects), read through one accessor each so
@@ -70,10 +74,14 @@ the rule has one home, and the constructed types are found once
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Optional
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Optional
 
+from .overload_arity import narrow_by_arity
 from .symbol_kinds import is_initializer
+
+if TYPE_CHECKING:
+    from .ir import Symbol
 
 _EDGE_ATTR = {"type": "edge_type", "src": "src", "dst": "dst", "line": "line"}
 
@@ -115,23 +123,25 @@ RUNS_WITH_TYPE_VALUES: frozenset[str] = frozenset({
     "destructor", "operator", "conversion", "trait_impl",
 })
 
-#: Languages in which a construction whose argument count admits exactly one
-#: declared constructor is drawn a second ``instantiates`` edge straight to it
-#: (C++ ``C x(1)`` -> ``C::C(int)``, at the same caller and line) by the
-#: inherited-calls linker, where it binds the construction to its type. Such a
-#: construction reaches the chosen constructor alone; one the count does not
-#: choose (no companion edge) reaches every constructor of the class. A count
-#: of one never chooses in C++ (``count_can_choose``).
+#: Languages in which a construction that selects exactly one declared
+#: initializer (:func:`chosen_initializer`) is drawn a second
+#: ``instantiates`` edge straight to it (C++ ``C x(1, 2)`` ->
+#: ``C::C(int, int)``, at the same caller and line) by the inherited-calls
+#: linker, where it binds the construction to its type. Such a construction
+#: reaches the chosen constructor alone; one that selects none (no companion
+#: edge) reaches every constructor of the class. A language joins only with
+#: its row of ``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``.
 _CHOSEN_INITIALIZER_LANGUAGES: frozenset[str] = frozenset({"cpp"})
 
 
-#: Argument counts an initializer with NO declaration takes, per language. C++
-#: gives nearly every class a copy and a move constructor, each of one
-#: argument, so a construction passing one argument may be a copy
-#: (``features(features)`` in a member-initializer list) and its count does
-#: not say that a declared one-parameter constructor runs. Measured on
-#: binaryen ``src``: of 14 one-argument constructions read where one declared
-#: constructor took the count, 3 were copies.
+#: Argument counts an initializer with NO declaration takes, per language
+#: (:func:`undeclared_initializer_competes`). C++ gives nearly every class a
+#: copy and a move constructor, each of one argument, so a construction
+#: passing one argument may be a copy (``features(features)`` in a
+#: member-initializer list) and its count does not say that a declared
+#: one-parameter constructor runs. Measured on binaryen ``src``: of 14
+#: one-argument constructions read where one declared constructor took the
+#: count, 3 were copies.
 _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES: dict[str, frozenset[int]] = {
     "cpp": frozenset({1}),
 }
@@ -139,22 +149,75 @@ _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES: dict[str, frozenset[int]] = {
 
 def chooses_initializer(language: str) -> bool:
     """Whether a construction in ``language`` is drawn a second ``instantiates``
-    edge straight to the one initializer its argument count admits
+    edge straight to the one initializer it selects
     (``_CHOSEN_INITIALIZER_LANGUAGES``). The linker that draws the edge and the
     walks that read it ask here, so the set has one home."""
     return language in _CHOSEN_INITIALIZER_LANGUAGES
 
 
-def count_can_choose(language: str, argument_count: Optional[int]) -> bool:
-    """Whether ``argument_count`` arguments can single out one DECLARED
-    initializer of a type of ``language``: the language draws the second edge,
-    the count is known, and no undeclared initializer takes that count
-    (``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``)."""
-    return (
-        chooses_initializer(language)
-        and argument_count is not None
-        and argument_count not in _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES.get(language, ())
+def undeclared_initializer_competes(language: str, argument_count: Optional[int]) -> bool:
+    """Whether an initializer the source does NOT declare could take a
+    construction of a type of ``language`` passing ``argument_count``
+    arguments. Then no declared initializer is known to be the one that runs,
+    and none is chosen, whatever the declared ones say.
+
+    Per language (``_COUNTS_AN_UNDECLARED_INITIALIZER_TAKES``): C++'s implicit
+    copy and move constructors take one argument, so a count of one competes,
+    and so does a count the call does not state (it may be one). A language
+    with no row knows of no undeclared initializer, and none competes."""
+    takes = _COUNTS_AN_UNDECLARED_INITIALIZER_TAKES.get(language)
+    if takes is None:
+        return False
+    return argument_count is None or argument_count in takes
+
+
+def chosen_initializer(
+    initializers: Sequence["Symbol"],
+    argument_count: Optional[int],
+    *,
+    language: str,
+    screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
+    after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+) -> Optional["Symbol"]:
+    """The ONE declared initializer of a constructed type that a construction
+    passing ``argument_count`` arguments selects, or ``None``.
+
+    ``initializers`` are the type's own, as the caller finds them (the
+    inherited-calls pass: the ones the type contains,
+    :func:`contained_initializers`, whatever they are named; the ones the
+    method index puts under it; the ones declared under its qualified name).
+    In order:
+
+    1. none when an undeclared initializer competes
+       (:func:`undeclared_initializer_competes`);
+    2. ``screen``: what the call can run at all, in a language whose table
+       reads a call's labels or a member's modifiers (the inherited-calls
+       pass's ``overload_arity.screened``: labels, static or instance,
+       access). It runs BEFORE the count, so a lone initializer taking the
+       count with the wrong labels is not chosen;
+    3. the count: ``prefer`` where the language ranks the ones that take it
+       and the facts show the preferred one can (``best_by_arity_shown``),
+       else every one that can take it (``overload_arity.narrow_by_arity``;
+       one of unknown arity can take any count), with no preference;
+    4. ``after``, over the ones still several: the stated types
+       (``overload_arity.best_by_arguments``).
+
+    Exactly one left is the choice; none or several choose nothing (a tie
+    stays a tie), and the construction then reaches every initializer of its
+    type (:func:`initializer_hops`)."""
+    if undeclared_initializer_competes(language, argument_count):
+        return None
+    candidates = list(initializers)
+    if screen is not None:
+        candidates = screen(candidates)
+    candidates = (
+        prefer(candidates, argument_count) if prefer is not None
+        else narrow_by_arity(candidates, argument_count)
     )
+    if len(candidates) > 1 and after is not None:
+        candidates = after(candidates)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _is_constructed_type(node: Any) -> bool:
@@ -187,6 +250,26 @@ def _constructed_types(by_id: Mapping[Any, Any], edges: list[Any]) -> set[str]:
     return constructed
 
 
+def _contained(
+    by_id: Mapping[Any, Any], edges: Iterable[Any], accept: Callable[[Any], bool],
+    owners: Optional[set[str]] = None,
+) -> dict[str, list[Any]]:
+    """``owner id -> [member nodes]``: the members each owner ``contains``
+    (of ``owners`` only, when given) that ``accept`` takes, in edge order. A
+    ``contains`` edge whose member has no node names nothing."""
+    members: dict[str, list[Any]] = {}
+    for edge in edges:
+        if _edge(edge, "type") != "contains":
+            continue
+        owner = _edge(edge, "src") or ""
+        if owners is not None and owner not in owners:
+            continue
+        member = by_id.get(_edge(edge, "dst") or "")
+        if member is not None and accept(member):
+            members.setdefault(owner, []).append(member)
+    return members
+
+
 def _members_of_constructed_types(
     nodes: Iterable[Any], edges: list[Any], accept: Callable[[Any], bool],
 ) -> dict[str, list[str]]:
@@ -196,17 +279,21 @@ def _members_of_constructed_types(
     constructed = _constructed_types(by_id, edges)
     if not constructed:
         return {}
-    members: dict[str, list[str]] = {}
-    for edge in edges:
-        if _edge(edge, "type") != "contains":
-            continue
-        owner = _edge(edge, "src") or ""
-        if owner not in constructed:
-            continue
-        member = by_id.get(_edge(edge, "dst") or "")
-        if member is not None and accept(member):
-            members.setdefault(owner, []).append(_node(member, "id"))
-    return members
+    return {
+        owner: [_node(member, "id") for member in members]
+        for owner, members in _contained(by_id, edges, accept, constructed).items()
+    }
+
+
+def contained_initializers(
+    symbols: Iterable["Symbol"], edges: Iterable[Any],
+) -> dict[str, list["Symbol"]]:
+    """``type id -> [initializer symbols]``: the initializers each type
+    ``contains`` (:func:`symbol_kinds.is_initializer`), found by containment,
+    whatever the language names them (C++ ``C::C``, Swift ``T.init``, Kotlin
+    ``C.constructor``, any ``constructor`` symbol)."""
+    by_id = {symbol.id: symbol for symbol in symbols}
+    return _contained(by_id, edges, _is_initializer_node)
 
 
 def _is_initializer_node(node: Any) -> bool:
