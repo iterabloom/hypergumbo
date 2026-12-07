@@ -12,8 +12,12 @@ pass now answers it (``delegation_edges``): the enclosing type for
 ``self.init``, the superclass named first in the class's clause for
 ``super.init``, chosen by ``construction.initializers_taking`` (labels, count,
 stated types; ``@_disfavoredOverload`` decides nothing), unresolved with its
-candidates when several take it, unresolved when the superclass chain may
-reach a library class.
+candidates when several take it. As Swift's own rules say: a ``self.init``
+is unresolved where the type's row of undeclared competitors (a struct's
+memberwise init, a class's inherited inits) says another may take it, as for
+a construction; a ``super.init`` runs only a DESIGNATED init of the
+superclass (its body's non-``convenience`` ones, else the next class's up),
+and is unresolved at a class the run does not declare.
 
 Each test asserts the stub reaches the pass as a delegation, and has a control.
 """
@@ -22,9 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hypergumbo_core.construction import (
-    ConstructionWorld, initializers_taking, swift_superclass_chain_leaves_the_repository,
-)
+from hypergumbo_core.construction import initializers_taking
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.containment import link_containment
 from hypergumbo_core.linkers.inheritance import link_inheritance
@@ -168,17 +170,117 @@ class TestADelegationAcrossFilesBinds:
         assert _runs(symbols, edges, "Sub.swift", 12) == []
 
 
-class TestADelegationStaysOpen:
-    def test_a_superclass_chain_reaching_a_library_class(self, tmp_path: Path) -> None:
-        base = "import Foundation\nclass Base: NSObject {\n    init(x: Int) { super.init() }\n}\n"
-        sub = "class Sub: Base {\n    init() { super.init(x: 1) }\n}\n"
+_CONVENIENCE = """\
+class Base {
+    init(x: Int) { }
+}
+class MidConv: Base {
+    convenience init(x: String) { self.init(x: Int(x)!) }
+}
+class SubC: Base {
+    convenience init(x: String) { self.init(x: Int(x)!) }
+}
+"""
+
+_CONVENIENCE_USE = """\
+class LeafConv: MidConv {
+    init(v: Int) { super.init(x: v) }
+}
+extension SubC {
+    convenience init(z: Int) { self.init(x: z) }
+}
+"""
+
+
+class TestADelegationRunsWhatSwiftRuns:
+    """The review's ``fx/b2``, ``fx/b3``, ``fx/b4``: an initializer the source
+    does not declare may take a ``self.init``; ``super.init`` runs a
+    designated one only."""
+
+    def test_super_init_skips_the_superclass_convenience_init(self, tmp_path: Path) -> None:
+        """``MidConv`` declares only a convenience ``init(x: String)``; it
+        inherits ``Base.init(x: Int)``, the one ``super.init(x: v)`` runs."""
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": _CONVENIENCE, "B.swift": _CONVENIENCE_USE},
+        )
+        assert _delegation(symbols, stubs, "B.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "B.swift", 2) == ["Base.init@A.swift:2"]
+
+    def test_self_init_with_an_inherited_designated_init_draws_nothing(
+        self, tmp_path: Path,
+    ) -> None:
+        """``SubC``'s body declares only a convenience init, so it inherits
+        ``Base.init(x: Int)``, which ``self.init(x: z)`` runs: the row says an
+        undeclared initializer competes, and nothing is drawn (not
+        ``SubC.init(x: String)``)."""
+        symbols, stubs, edges, passed = _linked(
+            tmp_path, {"A.swift": _CONVENIENCE, "B.swift": _CONVENIENCE_USE},
+        )
+        assert not _delegation(symbols, stubs, "B.swift", 5).get("super_receiver")
+        assert _runs(symbols, edges, "B.swift", 5) == []
+        assert _refused(passed, stubs, symbols, "B.swift", 5) == []
+
+    def test_self_init_beside_the_memberwise_init_draws_nothing(self, tmp_path: Path) -> None:
+        """``Point``'s body declares no init: it has the memberwise
+        ``init(x: Double, y: Double)``, which inits written in an extension do
+        not take away; each extension init's ``self.init(x:y:)`` runs it, not
+        the other extension init (``fx/b3``)."""
+        point = "struct Point { var x: Double; var y: Double }\n"
+        ext = (
+            "extension Point {\n"
+            "    init(x: Int, y: Int) { self.init(x: Double(x), y: Double(y)) }\n"
+            "    init(x: Float, y: Float) { self.init(x: Double(x), y: Double(y)) }\n"
+            "}\n"
+        )
+        symbols, stubs, edges, passed = _linked(tmp_path, {"A.swift": point, "B.swift": ext})
+        for line in (2, 3):
+            _delegation(symbols, stubs, "B.swift", line)
+            assert _runs(symbols, edges, "B.swift", line) == []
+            assert _refused(passed, stubs, symbols, "B.swift", line) == []
+
+    def test_control_a_struct_whose_body_declares_the_init(self, tmp_path: Path) -> None:
+        """The same calls on a struct whose body declares ``init(x:y:)``:
+        no memberwise init, and the body's is drawn."""
+        point = (
+            "struct Point {\n    var x: Double; var y: Double\n"
+            "    init(x: Double, y: Double) { self.x = x; self.y = y }\n}\n"
+        )
+        ext = (
+            "extension Point {\n"
+            "    init(x: Int, y: Int) { self.init(x: Double(x), y: Double(y)) }\n"
+            "}\n"
+        )
+        symbols, stubs, edges, _ = _linked(tmp_path, {"A.swift": point, "B.swift": ext})
+        _delegation(symbols, stubs, "B.swift", 2)
+        assert _runs(symbols, edges, "B.swift", 2) == ["Point.init@A.swift:3"]
+
+    def test_a_designated_init_under_a_library_class_binds(self, tmp_path: Path) -> None:
+        """``ObjBase: NSObject`` declares a designated ``init(x:)``, so it
+        inherits none of ``NSObject``'s: ``super.init(x: 1)`` runs it (``fx/b4``)."""
+        base = "import Foundation\nclass ObjBase: NSObject {\n    init(x: Int) { super.init() }\n}\n"
+        sub = "class ObjSub: ObjBase {\n    init() { super.init(x: 1) }\n}\n"
         symbols, stubs, edges, _ = _linked(tmp_path, {"Base.swift": base, "Sub.swift": sub})
         assert _delegation(symbols, stubs, "Sub.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "Sub.swift", 2) == ["ObjBase.init@Base.swift:3"]
+
+    def test_control_a_superclass_declaring_none_under_a_library_class(
+        self, tmp_path: Path,
+    ) -> None:
+        """``Base: NSObject`` declares no designated init: it inherits
+        ``NSObject``'s, which the run does not see, and nothing is drawn;
+        its convenience init is no candidate."""
+        base = (
+            "import Foundation\nclass Base: NSObject {\n"
+            "    convenience init(x: Int) { self.init() }\n}\n"
+        )
+        sub = "class Sub: Base {\n    init(y: Int) { super.init(x: y) }\n}\n"
+        symbols, stubs, edges, passed = _linked(tmp_path, {"Base.swift": base, "Sub.swift": sub})
+        assert _delegation(symbols, stubs, "Sub.swift", 2).get("super_receiver") is True
         assert _runs(symbols, edges, "Sub.swift", 2) == []
-        # Control: the same superclass with a repository root binds.
-        base = "class Root {}\nclass Base: Root {\n    init(x: Int) {}\n}\n"
-        symbols, _, edges, _ = _linked(tmp_path, {"Base.swift": base, "Sub.swift": sub})
-        assert _runs(symbols, edges, "Sub.swift", 2) == ["Base.init@Base.swift:3"]
+        assert _refused(passed, stubs, symbols, "Sub.swift", 2) == []
+
+
+class TestADelegationStaysOpen:
 
     def test_a_library_superclass(self, tmp_path: Path) -> None:
         sub = "import UIKit\nclass Sub: UIViewController {\n    init() { super.init(nibName: nil, bundle: nil) }\n}\n"
@@ -222,14 +324,13 @@ class TestADelegationStaysOpen:
         assert _runs(symbols, edges, "Sources/C/Sub.swift", 4) == []
         assert _runs(symbols, edges, "Sources/D/Sub.swift", 3) == ["Base.init@Sources/A/Base.swift:2"]
 
-    def test_an_extension_that_may_extend_the_superclass_chooses_nothing(
+    def test_an_extension_of_the_superclass_adds_no_candidate(
         self, tmp_path: Path,
     ) -> None:
         """``D`` imports ``A`` alone, so ``Base`` is ``A``'s; another file of
         ``D`` imports ``A`` and ``B`` and extends ``Base``, which there names
-        neither: its initializer may be the superclass's, so nothing is
-        chosen (``initializers_by_name`` answers ``None``). Control: without
-        that extension the call binds."""
+        neither. An extension of a class adds convenience inits only, which a
+        ``super.init`` never runs: the call binds with and without it."""
         base = "open class Base {\n    public init(x: Int) {}\n}\n"
         sub = "import A\nclass Sub: Base {\n    init() { super.init(x: 1) }\n}\n"
         ext = "import A\nimport B\nextension Base {\n    convenience init(x: Int, y: Int = 0) { self.init(x: x) }\n}\n"
@@ -245,7 +346,7 @@ class TestADelegationStaysOpen:
         assert _runs(symbols, edges, "Sources/D/Sub.swift", 3) == ["Base.init@Sources/A/Base.swift:2"]
         symbols, stubs, edges, _ = _linked(tmp_path / "two", {**files, "Sources/D/Ext.swift": ext})
         _delegation(symbols, stubs, "Sources/D/Sub.swift", 3)
-        assert _runs(symbols, edges, "Sources/D/Sub.swift", 3) == []
+        assert _runs(symbols, edges, "Sources/D/Sub.swift", 3) == ["Base.init@Sources/A/Base.swift:2"]
 
     def test_an_extension_of_a_type_two_modules_declare(self, tmp_path: Path) -> None:
         """``self.init`` in an extension in module ``A`` of ``Grown``, which
@@ -302,26 +403,11 @@ class TestADelegationStaysOpen:
                     and symbols.get(e.src) is not None and symbols[e.src].path == "Ext.swift"]
 
 
-def _class(name: str, bases: list[str], path: str = "T.swift") -> Symbol:
-    return Symbol(
-        id=f"swift:{path}:1-3:{name}:class", name=name, kind="class", language="swift",
-        path=path, qualified_name=name, span=Span(start_line=1, end_line=3, start_col=0, end_col=1),
-        origin="test", origin_run_id="test-run", meta={"base_classes": bases},
-    )
-
-
-def _world(*types: Symbol) -> ConstructionWorld:
-    return ConstructionWorld(
-        types_named=lambda name: [t for t in types if t.name == name],
-        initializers_named=lambda name: [],
-        chain=lambda symbol: symbol.qualified_name or symbol.name,
-    )
-
-
 class TestTheRules:
-    def test_initializers_taking_has_no_competitor_row(self) -> None:
-        """A struct with no init in its body has a memberwise one, which the
-        construction row weighs; a delegation's choice does not."""
+    def test_initializers_taking_chooses_among_what_it_is_given(self) -> None:
+        """``initializers_taking`` weighs no undeclared initializer: its caller
+        does (a ``self.init``) or has none to weigh (a ``super.init``'s
+        designated candidates)."""
         init = Symbol(
             id="swift:T.swift:5-5:S.init:constructor", name="S.init", kind="constructor",
             language="swift", path="T.swift", qualified_name="S.init",
@@ -332,16 +418,3 @@ class TestTheRules:
         stated = {"argument_count": 1, "arguments": [{"label": "a"}]}
         assert initializers_taking([init], stated) == [init]
         assert initializers_taking([init], {"argument_count": 2}) == []
-
-    def test_the_superclass_chain_leaves_the_repository(self) -> None:
-        root = _class("Root", [])
-        mid = _class("Mid", ["Root"])
-        lib = _class("Lib", ["NSObject"])
-        leaf = _class("Leaf", ["Lib", "Sendable"])
-        world = _world(root, mid, lib, leaf)
-        assert not swift_superclass_chain_leaves_the_repository(mid, world)
-        assert swift_superclass_chain_leaves_the_repository(lib, world)
-        assert swift_superclass_chain_leaves_the_repository(leaf, world)
-        # A known protocol first is no superclass; no world sees no type.
-        assert not swift_superclass_chain_leaves_the_repository(_class("P", ["Sendable"]), world)
-        assert swift_superclass_chain_leaves_the_repository(mid, None)
