@@ -189,7 +189,10 @@ class ConstructionWorld(NamedTuple):
     * ``sees``: whether the file at the first path can name what the file at
       the second declares (one module, or the first imports the second's);
       ``None`` where the builder cannot tell, and then
-      :func:`initializers_by_name` asks no file what it sees.
+      :func:`initializers_by_name` asks no file what it sees;
+    * ``same_module``: whether the two files are of one module, whose own
+      declaration of a name shadows an imported one's; ``None`` where the
+      builder cannot tell.
 
     The inherited-calls pass and the Swift analyzer each build one from
     their own tables, the same facts from each."""
@@ -198,6 +201,7 @@ class ConstructionWorld(NamedTuple):
     initializers_named: Callable[[str], Sequence["Symbol"]]
     chain: Callable[["Symbol"], str]
     sees: Optional[Callable[[str, str], bool]] = None
+    same_module: Optional[Callable[[str, str], bool]] = None
 
 
 #: A language's row: whether an initializer the source does not declare
@@ -585,13 +589,17 @@ def initializers_by_name(
     candidate. Two types of one chain (one declared twice under ``#if``, or
     in two modules: swift-nio's ``NIOFS`` and ``_NIOFileSystem``, two apps of
     one repository) are told apart by the CALL: where an extension declares
-    an init for that chain, the holder is the one type of the chain the
-    call's file (``caller_path``) sees (``world.sees``: its own module, or a
-    module it imports), and its extension inits are those of extensions that
-    see it and no other type of the chain, in files the call sees. None or
-    several seen (both modules imported; one module, as a tree with no
-    manifest is, whose every file sees each), or no call or ``sees`` to ask:
-    ``None``.
+    an init for that chain, the holder is the type the chain names in the
+    call's file (``caller_path``; :func:`_named_in`: a type of the file's own
+    module shadows an imported one, else the one type of a module it
+    imports), and its extension inits are those, in files the call sees,
+    whose extension names it the same way from its own file. An extension
+    whose own file leaves the name undecided, and which sees the holder,
+    may extend it: its initializer is an unseen competitor, and none is
+    chosen (an unresolved call beats a guess among the rest). Undecided in
+    the call's file (two of its own module, as in a tree with no manifest;
+    two imported and none its own), or no call, ``sees`` or ``same_module``
+    to ask: ``None``.
 
     The containment linker's ``contains`` edges are not read: it roots an
     extension's member at the FIRST type of the owner's last name, which is
@@ -609,16 +617,41 @@ def initializers_by_name(
     namesakes = [h for h in holders if world.chain(h) == world.chain(constructed)]
     if extension and len(namesakes) != 1:
         sees = world.sees
-        if sees is None or caller_path is None or [
-            h for h in namesakes if sees(caller_path, h.path)
-        ] != [constructed]:
+        if sees is None or caller_path is None or _named_in(
+            caller_path, namesakes, world,
+        ) is not constructed:
             return None
-        extension = [
-            init for init in extension
-            if sees(caller_path, init.path)
-            and [h for h in namesakes if sees(init.path, h.path)] == [constructed]
-        ]
+        decided: list["Symbol"] = []
+        for init in extension:
+            if not sees(caller_path, init.path):
+                continue
+            extended = _named_in(init.path, namesakes, world)
+            if extended is constructed:
+                decided.append(init)
+            elif extended is None and sees(init.path, constructed.path):
+                # It may extend the type constructed: an unseen competitor.
+                return None
+        extension = decided
     return own + extension
+
+
+def _named_in(
+    path: str, namesakes: Sequence["Symbol"], world: ConstructionWorld,
+) -> Optional["Symbol"]:
+    """The one of ``namesakes`` (types of one chain) that the chain names
+    in the file at ``path``, or ``None`` when it is undecided there: Swift
+    looks in the file's own module first, so a type of its own module
+    shadows an imported one; only where the module declares none does it
+    take the one type of a module the file imports. Two of its own module,
+    or none and two imported, decide nothing; so does a world that cannot
+    tell modules (no ``same_module`` or ``sees``)."""
+    for near in (world.same_module, world.sees):
+        if near is None:
+            return None
+        seen = [h for h in namesakes if near(path, h.path)]
+        if seen:
+            return seen[0] if len(seen) == 1 else None
+    return None
 
 
 def chosen_initializer(

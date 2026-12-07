@@ -260,8 +260,9 @@ table unless said otherwise:
   instance's, which the map does not tell apart, an ``invoke`` chosen
   drawing nothing; in Swift, whose ``init`` may be written in an extension
   in any file, the ones ``construction.initializers_by_name`` places under
-  the type, of two types of one chain the one the caller's file sees (its
-  table's own namespace, or one it opens), none where it cannot place them),
+  the type, of two types of one chain the one the caller's file names (its
+  table's own namespace first, else the one module it opens), none where it
+  cannot place them or an extension's type is undecided),
   none when an initializer the
   source does not declare competes
   (``construction.undeclared_initializer_competes``: C++'s implicit copy
@@ -1808,25 +1809,35 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 return qualified[len(module) + 1:] if module and qualified.startswith(
                     f"{module}.") else qualified
 
-            def sees(path: str, declared: str) -> bool:
-                # One module, or ``path`` imports ``declared``'s (the tables'
-                # own namespace and open imports). The analyzer gives every
-                # file a table, and the pass binds no Swift call of a file
-                # without one, so both are there; were one not, the file
-                # sees nothing it can be shown to.
+            def modules(path: str, declared: str) -> tuple[str, str, frozenset[str]] | None:
+                # The two files' modules and the first's open imports (the
+                # tables' own namespace and wildcard modules). The analyzer
+                # gives every file a table, and the pass binds no Swift call
+                # of a file without one, so both are there; were one not,
+                # the file is of no module and sees nothing.
                 scope, other = ctx.import_scopes.get(path), ctx.import_scopes.get(declared)
                 if scope is None or other is None:  # pragma: no cover - every Swift file has a table
-                    return False
+                    return None
                 return (
-                    scope.own_namespace == other.own_namespace
-                    or other.own_namespace in scope.wildcard_modules
+                    scope.own_namespace or "", other.own_namespace or "",
+                    frozenset(scope.wildcard_modules),
                 )
+
+            def same_module(path: str, declared: str) -> bool:
+                both = modules(path, declared)
+                return both is not None and both[0] == both[1]
+
+            def sees(path: str, declared: str) -> bool:
+                # One module, or ``path`` imports ``declared``'s.
+                both = modules(path, declared)
+                return both is not None and (both[0] == both[1] or both[1] in both[2])
 
             worlds[language] = ConstructionWorld(
                 types_named=lambda name: types.get(name, []),
                 initializers_named=lambda name: inits.get(name, []),
                 chain=chain,
                 sees=sees,
+                same_module=same_module,
             )
         return worlds[language]
 
