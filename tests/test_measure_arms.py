@@ -753,7 +753,12 @@ def test_a_dirty_arm_makes_a_dirty_row(tmp_path: Path) -> None:
     b = make_arm(tmp_path / "base", {"t": (NODES, es)})
     n = make_arm(tmp_path / "new", {"t": (NODES, es)}, dirty=True)
     assert ma.run_compare(b, n) == 0
-    assert rows(n)[0]["state"] == "dirty"
+    assert rows(n)[0]["state"] == "dirty:after"
+    b2 = make_arm(tmp_path / "base2", {"t": (NODES, es)}, dirty=True)
+    assert ma.run_compare(b2, n, out=tmp_path / "o") == 0
+    assert rows(tmp_path / "o")[0]["state"] == "dirty:both"
+    assert ma.run_compare(b2, b, out=tmp_path / "o2") == 0
+    assert rows(tmp_path / "o2")[0]["state"] == "dirty:base"
 
 
 def test_trees_in_one_arm_only_are_not_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1126,20 +1131,22 @@ def test_covered_prints_the_measured_prefix_and_stops_at_the_first_unmeasured(
         _row(c3, "b", sha, base=c3, comparison="self"),       # the commit against itself
         _row(c4, "a", sha, base=b0), _row(c4, "b", sha, base=b0)])
     span = f"{_git(repo, 'rev-parse', 'HEAD~5')}..HEAD"
-    assert ma.run_covered(span, arm, trees, repo=repo) == 1
+    assert ma.run_covered(span, [arm], trees, repo=repo) == 1
     out = capsys.readouterr().out
     assert f"git cherry-pick {c1} {c2}\n" in out
-    assert (f"first unmeasured: {c3} change packages/p/src/m.py  (no clean row against the base "
-            "for: b)") in out
+    assert f"first unmeasured: {c3} change packages/p/src/m.py\n" in out
+    assert (f"  b: rows exist, none counts: a self-comparison (one commit against itself); "
+            f"against another base, {c2[:12]}; dirty (an arm surveyed with uncommitted source); "
+            "made with another trees file\n") in out
     assert f"not covered after it: {c4}" in out and f"not covered after it: {c5}" in out
     ma.append_rows(arm / ma.MEASURED, [_row(c3, "b", sha, base=b0)])
-    assert ma.run_covered(span, arm, trees, repo=repo) == 0
+    assert ma.run_covered(span, [arm], trees, repo=repo) == 0
     assert f"git cherry-pick {c1} {c2} {c3} {c4} {c5}" in capsys.readouterr().out
     # a shorter trees file is satisfied by its own rows only
-    assert ma.run_covered(span, arm, short, repo=repo) == 1
+    assert ma.run_covered(span, [arm], short, repo=repo) == 1
     assert "nothing to cherry-pick" in capsys.readouterr().out
     # the rows answer only for their own base: from c1, nothing is measured
-    assert ma.run_covered(f"{c1}..HEAD", arm, trees, repo=repo) == 1
+    assert ma.run_covered(f"{c1}..HEAD", [arm], trees, repo=repo) == 1
     out = capsys.readouterr().out
     assert "measured prefix: 1 of 4" in out and f"first unmeasured: {c3}" in out
 
@@ -1155,14 +1162,14 @@ def test_a_self_comparison_never_counts_in_covered(repo: Path, tmp_path: Path) -
     assert ma.run_compare(arm, arm) == 0
     (row,) = rows(arm)
     assert (row["comparison"], row["base_commit"], row["commit"]) == ("self", c1, c1)
-    assert ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo) == 1
+    assert ma.run_covered(f"{b0}..HEAD", [arm], trees, repo=repo) == 1
     # control: the same arm against a base arm at b0 counts
     base = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])}, commit=b0,
                     trees_sha=ma.sha256_file(trees))
     assert ma.run_compare(base, arm) == 0
     assert rows(arm)[-1]["comparison"] == "pair"
     assert rows(arm)[-1]["base_analyzer_identity"] == "i" * 16
-    assert ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo) == 0
+    assert ma.run_covered(f"{b0}..HEAD", [arm], trees, repo=repo) == 0
 
 
 def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, tmp_path: Path) -> None:
@@ -1173,20 +1180,29 @@ def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, 
     arm = tmp_path / "arm"
     arm.mkdir()
     ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", ma.sha256_file(trees), base=b0)])
-    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 0  # control
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 0  # control
     with pytest.raises(ma.Refusal, match="not an ancestor"):
-        ma.run_covered(f"{c1}..{b0}", arm, trees, repo=repo)
+        ma.run_covered(f"{c1}..{b0}", [arm], trees, repo=repo)
     with pytest.raises(ma.Refusal, match="holds no commit"):
-        ma.run_covered(f"{c1}..{c1}", arm, trees, repo=repo)
-    with pytest.raises(ma.Refusal, match="two dots"):
-        ma.run_covered(f"{b0}...{c1}", arm, trees, repo=repo)
+        ma.run_covered(f"{c1}..{c1}", [arm], trees, repo=repo)
+    with pytest.raises(ma.Refusal) as refused:
+        ma.run_covered(f"{b0}...{c1}", [arm], trees, repo=repo)
+    assert "a ... range is refused" in str(refused.value)
+    # diverged and non-empty: the left end is not an ancestor, and the range holds a commit
+    _git(repo, "checkout", "-q", "-b", "elsewhere", b0)
+    off = _commit(repo, "docs/off.md", "o\n")
+    _git(repo, "checkout", "-q", "main")
+    assert _git(repo, "rev-list", f"{off}..{c1}")  # control: the range is not empty
+    with pytest.raises(ma.Refusal) as refused:
+        ma.run_covered(f"{off}..{c1}", [arm], trees, repo=repo)
+    assert "is not an ancestor of" in str(refused.value)
     _git(repo, "checkout", "-q", "-b", "side", b0)
     side = _commit(repo, "packages/p/src/n.py", "s\n")
     _git(repo, "checkout", "-q", "main")
     _git(repo, "merge", "-q", "--no-ff", "-m", "evil merge", "side")
     merge = _git(repo, "rev-parse", "HEAD")
     with pytest.raises(ma.Refusal, match=f"merge commits.*\\n  {merge} evil merge"):
-        ma.run_covered(f"{b0}..HEAD", arm, trees, repo=repo)
+        ma.run_covered(f"{b0}..HEAD", [arm], trees, repo=repo)
     assert side  # the side commit is in the range too; the merge is what is refused
 
 
@@ -1198,9 +1214,9 @@ def test_covered_sees_a_non_ascii_source_path(repo: Path, tmp_path: Path) -> Non
     c1 = _commit(repo, "packages/p/src/p/donn\u00e9es.yaml", "x: 1\n")
     arm = tmp_path / "arm"
     arm.mkdir()
-    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 1
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
     ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", ma.sha256_file(trees), base=b0)])
-    assert ma.run_covered(f"{b0}..{c1}", arm, trees, repo=repo) == 0  # control
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 0  # control
 
 
 def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Path) -> None:
@@ -1211,14 +1227,104 @@ def test_covered_reads_the_trees_file_from_the_manifest(repo: Path, tmp_path: Pa
     (arm / ma.MANIFEST).write_text(json.dumps({"trees_file": str(trees)}))
     head = _git(repo, "rev-parse", "HEAD")
     _commit(repo, "docs/y.md", "y\n")
-    assert ma.run_covered(f"{head}..HEAD", arm, repo=repo) == 0
+    assert ma.run_covered(f"{head}..HEAD", [arm], repo=repo) == 0
     assert ma.read_rows(arm / "absent.tsv") == []
     with pytest.raises(ma.Refusal, match=r"expected <base>\.\.<branch>"):
-        ma.run_covered("HEAD", arm, repo=repo)
+        ma.run_covered("HEAD", [arm], repo=repo)
+
+
+def _cov_setup(repo: Path, tmp_path: Path) -> tuple[Path, str, str]:
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /r/t\n")
+    return trees, ma.sha256_file(trees), _git(repo, "rev-parse", "HEAD")
+
+
+def test_covered_merges_the_rows_of_every_source(repo: Path, tmp_path: Path,
+                                                capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 M5: compare writes into each after arm, so c1's rows sit in arm c1 and
+    c2's in arm c2; covered read one directory and called c1 unmeasured."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    c2 = _commit(repo, "packages/p/src/m.py", "2\n")
+    a1, a2 = tmp_path / "a1", tmp_path / "a2"
+    a1.mkdir()
+    a2.mkdir()
+    ma.append_rows(a1 / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
+    ma.append_rows(a2 / ma.MEASURED, [_row(c2, "t", sha, base=b0)])
+    assert ma.run_covered(f"{b0}..{c2}", [a2], trees, repo=repo) == 1
+    assert ma.run_covered(f"{b0}..{c2}", [a1, a2 / ma.MEASURED], trees, repo=repo) == 0
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    capsys.readouterr()
+    assert ma.run_covered(f"{b0}..{c2}", [a1, a2, empty], trees, repo=repo) == 0
+    assert f"{empty}: no MEASURED.tsv" in capsys.readouterr().out
+    with pytest.raises(ma.Refusal, match="no such directory or file"):
+        ma.run_covered(f"{b0}..{c2}", [tmp_path / "nope"], trees, repo=repo)
+    with pytest.raises(ma.Refusal, match="give --trees-file"):
+        ma.run_covered(f"{b0}..{c2}", [a1], repo=repo)
+
+
+@pytest.mark.parametrize("rows_for,says", [
+    ("none", "  t: no row\n"),
+    ("self", "  t: rows exist, none counts: a self-comparison (one commit against itself)\n"),
+    ("other_base", "  t: rows exist, none counts: against another base, "),
+    ("dirty_base", "  t: rows exist, none counts: dirty:base (an arm surveyed with uncommitted source)\n"),
+    ("legacy", "  t: rows exist, none counts: a legacy row (--no-manifest)\n"),
+    ("rebased", "  2 rows are for commits not in this range: a rebase gives the same patches new ids"),
+])
+def test_covered_says_why_a_commit_is_not_covered(repo: Path, tmp_path: Path, rows_for: str, says: str,
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 M5: six situations used to print one message."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    made = {"none": [], "self": [_row(c1, "t", sha, base=c1, comparison="self")],
+            "other_base": [_row(c1, "t", sha, base="f" * 40)],
+            "dirty_base": [_row(c1, "t", sha, base=b0, state="dirty:base")],
+            "legacy": [_row(c1, "t", "-", base="-", state="legacy", comparison="-")],
+            "rebased": [_row("e" * 40, "t", sha, base=b0), _row("d" * 40, "t", sha, base=b0)]}
+    ma.append_rows(arm / ma.MEASURED, made[rows_for])
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
+    out = capsys.readouterr().out
+    assert says in out
+    assert ("rows are for commits not in this range" in out) == (rows_for == "rebased")
+
+
+@pytest.mark.parametrize("rel", ["packages/p/pyproject.toml", 'packages/p/src/p/we"ird.py'])
+def test_covered_needs_rows_for_a_pin_and_for_a_quoted_path(repo: Path, tmp_path: Path, rel: str) -> None:
+    """Review 2 M6 (a grammar pin in pyproject.toml rode along) and L7 (a path holding a
+    double quote was still quoted by diff-tree, and failed the match)."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    c1 = _commit(repo, rel, "x\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 0  # control
+    assert ma.changed_paths(repo, c1) == [rel]
+
+
+def test_covered_names_its_repository(repo: Path, tmp_path: Path,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 L6: run outside a repository, covered refused with git's raw message."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    elsewhere = tmp_path / "not_a_repo"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(ma.Refusal, match="not a git repository \\(give --repo\\)"):
+        ma.run_covered(f"{b0}..{b0}", [arm], trees)
+    c1 = _commit(repo, "docs/a.md", "a\n")
+    assert ma.main(["covered", f"{b0}..{c1}", str(arm), "--trees-file", str(trees),
+                    "--repo", str(repo)]) == 0
 
 
 @pytest.mark.parametrize("path,measured", [
     ("packages/hypergumbo-core/src/hypergumbo_core/ir.py", True),
+    ("packages/hypergumbo-lang-mainstream/pyproject.toml", True),   # a grammar pin (review 2 M6)
+    ("pyproject.toml", False),
     ("packages/hypergumbo-core/tests/test_ir.py", False),
     ("packages/x/src/x/tests/helper.py", False),
     ("packages/x/src/x/test_mod.py", True),   # a production module named test_* (review L2)

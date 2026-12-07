@@ -205,9 +205,15 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     compares maps from before this instrument; such a row is ``legacy`` and
     never counts in ``covered``.
 
-``covered <base>..<branch> <new-dir>``
-    Walks the range oldest first. A commit that changes a file under ``packages/*/src``
-    (not in a ``tests`` directory, not a ``conftest.py``; paths read unquoted) is measured when ``MEASURED.tsv`` holds, for every tree
+``covered <base>..<branch> <dir-or-tsv>... [--repo PATH]``
+    Reads the rows of every directory (its ``MEASURED.tsv``) and TSV given,
+    merged: ``compare`` writes into each after arm by default, so a range of
+    several measured commits needs every after arm named (or one shared
+    ``--out``). Walks the range oldest first. A commit that changes a file
+    under ``packages/*/src`` (not in a ``tests`` directory, not a
+    ``conftest.py``) or a ``pyproject.toml`` under ``packages/`` (a grammar
+    pin changes every map; paths read with ``-z``, never quoted) is measured
+    when the rows hold, for every tree
     of the trees file, a row that compares THAT commit with THE RANGE'S BASE:
     clean, made with the same trees file (sha256), so a row for a shorter list
     does not count, its ``base_commit`` the resolved left end of the range and
@@ -215,7 +221,13 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     noise floor) never counts. Rows carry the base arm's analyzer identity and
     the tree's commit beside them. Prints the ``git cherry-pick`` of the
     measured prefix (commits that change no such file ride along) and names
-    the first unmeasured commit and every one after it. The safe path is the
+    the first unmeasured commit and every one after it, and says, per tree,
+    why no row counts from the rows that exist: none; self-comparisons only;
+    against another base (named; a branch name given as the left end
+    resolves to where it is now); a dirty arm (``dirty:base``,
+    ``dirty:after``, ``dirty:both``); another trees file; and, when the
+    commit has no row at all, how many rows are for commits outside the
+    range (a rebase gives the same patches new ids). The safe path is the
     printed command; taking an unmeasured commit means typing its sha. Exit 0
     when the whole range is covered. Refused (exit 2): a ``...`` range, a
     range whose left end is not an ancestor of its right end (reversed or
@@ -1266,7 +1278,8 @@ def _arm_trees(base_dir: Path, new_dir: Path, language: Optional[str], no_manife
             continue
         out.append({"tree": tree, "language": n["language"], "path": n["path"],
                     "commit": n["commit"], "base_commit": b["commit"],
-                    "state": "dirty" if (b["dirty"] or n["dirty"]) else "clean",
+                    "state": ("dirty:both" if b["dirty"] and n["dirty"] else "dirty:base" if b["dirty"]
+                              else "dirty:after" if n["dirty"] else "clean"),
                     # two surveys of one commit (or an arm against itself): the
                     # noise floor, legal to compare, never a measurement
                     "comparison": "self" if b["commit"] == n["commit"] else "pair",
@@ -1665,8 +1678,12 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
 
 def is_measured_source(path: str) -> bool:
     """A file under ``packages/*/src`` that is not in a ``tests`` directory and
-    not a ``conftest.py``: a change there needs its rows. A production module
-    named ``test_*`` (``test_masking.py``) is measured like any other."""
+    not a ``conftest.py``, or a ``pyproject.toml`` under ``packages/`` (a
+    grammar pin or an entry point changes every map): a change there needs
+    its rows. A production module named ``test_*`` (``test_masking.py``) is
+    measured like any other."""
+    if path.startswith("packages/") and path.endswith("/pyproject.toml"):
+        return True
     if not re.match(r"packages/[^/]+/src/", path):
         return False
     return "/tests/" not in path and path.rsplit("/", 1)[-1] != "conftest.py"
@@ -1684,9 +1701,58 @@ def _resolve(repo: Path, rev: str) -> str:
     return _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
 
 
-def run_covered(span: str, new_dir: Path, trees_file: Optional[Path] = None,
+def changed_paths(repo: Path, commit: str) -> list[str]:
+    """The paths a commit changes, from ``-z`` output (never quoted)."""
+    out = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", "--root", commit)
+    return [p for p in out.split("\0") if p]
+
+
+def gather_rows(sources: list[Path]) -> tuple[list[dict[str, str]], Optional[Path]]:
+    """Every row of every source (a directory's ``MEASURED.tsv``, or a TSV
+    named directly), and the trees file the first directory's manifest
+    names."""
+    out: list[dict[str, str]] = []
+    trees_file = None
+    for src in sources:
+        if src.is_dir():
+            if not (src / MEASURED).is_file():
+                print(f"{src}: no {MEASURED}")
+            out += read_rows(src / MEASURED)
+            if trees_file is None and (src / MANIFEST).is_file():
+                named = load_manifest(src).get("trees_file")
+                trees_file = Path(named) if named else None
+        elif src.is_file():
+            out += read_rows(src)
+        else:
+            raise Refusal(f"{src}: no such directory or file")
+    return out, trees_file
+
+
+def why_not(commit: str, tree: str, rows: list[dict[str, str]], base: str, sha: str) -> str:
+    """Why no row counts for this commit and tree, from the rows that exist."""
+    mine = [r for r in rows if r.get("commit") == commit and r.get("tree") == tree]
+    if not mine:
+        return "no row"
+    reasons = []
+    for r in mine:
+        if r.get("comparison") == "self":
+            reasons.append("a self-comparison (one commit against itself)")
+        elif r.get("comparison") != "pair":
+            reasons.append("a legacy row (--no-manifest)")
+        elif r.get("base_commit") != base:
+            reasons.append(f"against another base, {str(r.get('base_commit'))[:12]}")
+        elif r.get("state") != "clean":
+            reasons.append(f"{r.get('state')} (an arm surveyed with uncommitted source)")
+        elif r.get("trees_sha256") != sha:
+            reasons.append("made with another trees file")
+    return "rows exist, none counts: " + "; ".join(sorted(set(reasons)))
+
+
+def run_covered(span: str, sources: list[Path], trees_file: Optional[Path] = None,
                 repo: Optional[Path] = None) -> int:
     repo = repo or Path.cwd()
+    if not _git(repo, "rev-parse", "--show-toplevel", check=False):
+        raise Refusal(f"{repo}: not a git repository (give --repo)")
     if "..." in span or span.count("..") != 1:
         raise Refusal(f"{span!r}: expected <base>..<branch> (two dots; a ... range is refused)")
     left, right = span.split("..")
@@ -1702,29 +1768,36 @@ def run_covered(span: str, new_dir: Path, trees_file: Optional[Path] = None,
     if merges:
         raise Refusal("the range holds merge commits (the method integrates linear worker "
                       "branches by cherry-pick):\n  " + "\n  ".join(_subject(repo, m) for m in merges))
+    all_rows, listed = gather_rows(sources)
+    trees_file = trees_file or listed
     if trees_file is None:
-        manifest = load_manifest(new_dir)
-        trees_file = Path(manifest["trees_file"])
+        raise Refusal("no trees file: give --trees-file, or a directory with a MANIFEST.json")
     sha = sha256_file(trees_file)
     trees = {t for t, _, _ in read_trees(trees_file)}
     # A row counts for commit X only when it compares X with the range's own
     # base: clean, made with this trees file, base arm at <base>, not a
     # comparison of one commit with itself.
     measured: dict[str, set[str]] = defaultdict(set)
-    for row in read_rows(new_dir / MEASURED):
+    for row in all_rows:
         if (row.get("state") == "clean" and row.get("trees_sha256") == sha
                 and row.get("base_commit") == base and row.get("comparison") == "pair"
                 and row.get("commit") != base):
             measured[row["commit"]].add(row["tree"])
     prefix: list[str] = []
     for i, commit in enumerate(commits):
-        files = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).split("\n")
-        if any(is_measured_source(f) for f in files) and not trees <= measured.get(commit, set()):
+        if any(is_measured_source(f) for f in changed_paths(repo, commit)) and not (
+                trees <= measured.get(commit, set())):
             missing = sorted(trees - measured.get(commit, set()))
             print(f"measured prefix: {len(prefix)} of {len(commits)} commits (against {base[:12]})")
             print(("git cherry-pick " + " ".join(prefix)) if prefix else "nothing to cherry-pick")
-            print(f"first unmeasured: {_subject(repo, commit)}  (no clean row against the base "
-                  f"for: {', '.join(missing)})")
+            print(f"first unmeasured: {_subject(repo, commit)}")
+            for t in missing:
+                print(f"  {t}: {why_not(commit, t, all_rows, base, sha)}")
+            elsewhere = sum(1 for r in all_rows if r.get("commit") not in {base, *commits, "-", ""})
+            if not any(r.get("commit") == commit for r in all_rows) and elsewhere:
+                print(f"  {elsewhere} rows are for commits not in this range: a rebase gives the same "
+                      "patches new ids, and rows made before it do not count after it "
+                      "(re-measure the rebased commits)")
             for later in commits[i + 1:]:
                 print(f"  not covered after it: {_subject(repo, later)}")
             return 1
@@ -1768,10 +1841,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     c.add_argument("--trees-file", type=Path, help="with --no-manifest: languages and repository paths")
     c.add_argument("--out", type=Path,
                    help="where MEASURED.tsv and the lists go (default: the after arm)")
-    v = sub.add_parser("covered", help="which commits of a range have their rows")
+    v = sub.add_parser(
+        "covered", help="which commits of a range have their rows",
+        description="Rows are read from every directory (its MEASURED.tsv) and TSV given. compare "
+                    "writes into each after arm by default, so give every after arm, or the one "
+                    "--out the compares shared.")
     v.add_argument("range")
-    v.add_argument("new_dir", type=Path)
+    v.add_argument("sources", nargs="+", type=Path, help="arm directories or MEASURED.tsv files")
     v.add_argument("--trees-file", type=Path)
+    v.add_argument("--repo", type=Path, help="the repository of the range (default: here)")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "survey":
@@ -1782,7 +1860,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                seed=a.seed, packet=a.packet, plants=a.plants, key_dir=a.key_dir,
                                packet_name=a.packet_name, no_manifest=a.no_manifest,
                                trees_file=a.trees_file, out=a.out)
-        return run_covered(a.range, a.new_dir, a.trees_file)
+        return run_covered(a.range, a.sources, a.trees_file, a.repo)
     except Refusal as exc:
         print(f"measure-arms: refused: {exc}", file=sys.stderr)
         return 2
