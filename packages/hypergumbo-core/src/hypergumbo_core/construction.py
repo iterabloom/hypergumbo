@@ -97,6 +97,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .argument_fit import cannot_bind
 from .arguments import stated as stated_arguments
+from .language_attributes import is_language_attribute
 from .symbol_kinds import is_initializer
 
 if TYPE_CHECKING:
@@ -231,18 +232,6 @@ def _kotlin_none_competes(
     run, an ``operator fun invoke``, is a candidate, not a competitor.)"""
     return False
 
-
-#: Swift attributes on a type that add no initializer: the language's own
-#: (availability, layout, interop, isolation, dynamic lookup). Any other
-#: attribute on a type may be a macro (``@DependencyClient``,
-#: ``@MemberwiseInit``, ``@Reducer``, ``@ObservableState``) whose expansion
-#: is not read, and is treated as one that may add an initializer.
-_SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER: frozenset[str] = frozenset({
-    "available", "frozen", "objc", "objcMembers", "nonobjc", "MainActor",
-    "preconcurrency", "usableFromInline", "dynamicMemberLookup",
-    "dynamicCallable", "propertyWrapper", "resultBuilder", "globalActor",
-    "main", "unchecked", "_fixed_layout", "_spi", "testable",
-})
 
 #: An initializer a library protocol supplies: its argument labels, its
 #: parameters as an initializer symbol states them (``arg_labels``,
@@ -403,9 +392,11 @@ def _swift_undeclared_may_run(
     run for a call of the type's name. Each rule is Swift's own:
 
     * An attribute on the type that is not the language's own
-      (``_SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER``) may be a macro whose
-      expansion adds initializers (``@DependencyClient``, ``@MemberwiseInit``,
-      ``@Reducer``): not known, so it competes.
+      (``language_attributes.is_language_attribute``, the table
+      ``dead-code-maybe --exclude-annotated`` reads too) may be a macro
+      whose expansion adds initializers (``@DependencyClient``,
+      ``@MemberwiseInit``, ``@Reducer``): what it adds is not known, so it
+      competes.
     * A ``struct`` whose BODY declares no init has the memberwise
       initializer (and ``init()`` when every stored property has a value);
       an init declared in an extension does not take it away. The
@@ -449,7 +440,7 @@ def _swift_undeclared_may_run(
 
     decorators = (constructed.meta or {}).get("decorators") or []
     if any(
-        not isinstance(d, Mapping) or d.get("name") not in _SWIFT_ATTRIBUTES_ADDING_NO_INITIALIZER
+        not isinstance(d, Mapping) or not is_language_attribute("swift", str(d.get("name")))
         for d in decorators
     ):
         return True
