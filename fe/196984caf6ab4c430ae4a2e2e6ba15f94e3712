@@ -1,0 +1,21 @@
+Original commit body from 9eecb0cebe3f797a01bec615f319702f9e58889e:
+
+## What this fixes
+
+The scheduled full suite is red at 0107d8e7d in its top-level step (`test-agent-infra`): `tests/test_measure_arms.py::test_survey_writes_the_manifest_and_skips_a_done_tree` asserted that the survey manifest lists the `tree-sitter` distribution, "a core dependency". That step installs no hypergumbo package and no grammar, so the script's probe found none (`assert 'tree-sitter' in set()`). Pull-request CI installs the packages, so the test passed when it was merged.
+
+## The change
+
+Test only. The fixture's stand-in checkout carries a grammar distribution of its own on the path the survey pins, and the test asserts that one by name and version. What the manifest records no longer depends on the machine that runs the test.
+
+## Checked
+
+- The mechanism, without the scheduled environment: the script's probe started with no site-packages reports no grammar on an empty path, and exactly the stand-in with the fixture's directory on the path.
+- The changed file and its two neighbours pass (195 tests); the pre-PR run passed.
+
+## Not asserted
+
+- That the scheduled step is green with this change: it was not run in that environment. The next scheduled run shows it. The assertions of that test after the red one had not been reached there before; they read nothing installed.
+
+Fixes-scheduled-run: test-agent-infra
+Addresses WI-kogor-lagit-nohuz-kukob-movup-bijup-jodoz-tusot
