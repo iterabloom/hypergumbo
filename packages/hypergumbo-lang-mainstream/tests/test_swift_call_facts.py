@@ -606,7 +606,11 @@ def test_a_call_on_a_nested_type_states_the_whole_type(tmp_path: Path) -> None:
         assert _facts(_one(_calls(result, caller), "make")) == {
             "qualifier": written, "call_construct": "method", "argument_count": 0,
         }, caller
-    assert _facts(_one(_calls(result, "g4"), "init"))["qualifier"] == "A.B"
+    # ``A.B<Int>.init()`` constructs ``A.B``: an ``instantiates`` stub of
+    # the whole spelling, no member call on ``A``.
+    g4 = [e for e in result.edges if e.edge_type == "instantiates" and e.line == 4
+          and e.src.endswith(":g4:function")]
+    assert [(e.meta or {}).get("callee_name") for e in g4] == ["A.B"]
     # The run declares ``A.B``: its stub's module slot is no library type's.
     assert _one(_calls(result, "g1"), "make").dst == "swift:external:0-0:make:unresolved"
     assert _facts(_one(_calls(result, "A.D.viaSelf"), "make"))["qualifier"] == "D"

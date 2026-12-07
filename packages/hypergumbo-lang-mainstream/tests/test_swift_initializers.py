@@ -701,8 +701,10 @@ func use() {
     _ = Outer.Inner.init(a: 1)
 }
 """})
-        calls = _calls(result, by_id)
-        assert _at(calls, 4) == [(4, "Inner.make", "Inner.init", 3)]
+        # ``Self.init(a: 2)`` in a static member constructs ``Inner``.
+        assert _at(_built(result, by_id), 4) == [
+            (4, "Inner.make", "Inner", 2), (4, "Inner.make", "Inner.init", 3),
+        ]
         # ``Other.Inner.init(a:)`` admits the labels too but is another type's.
         assert _at(_built(result, by_id), 13) == [
             (13, "use", "Inner", 2), (13, "use", "Inner.init", 3),

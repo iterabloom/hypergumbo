@@ -204,12 +204,12 @@ def test_a_local_type_never_answers_for_a_type_of_another_file(
     assert f"Shadow@{other_file}:1" in calls[("elsewhere", 6)]
     assert f"Shadow.init@{other_file}:2" in calls[("elsewhere", 6)]
     assert not any("@m.swift" in t for t in calls[("elsewhere", 6)]), calls[("elsewhere", 6)]
-    # ADR-0064 (batch 5d): ``Shadow.init`` names a type no position of this
-    # file gives, so the analyzer chooses no init among the run's; it reports
-    # the call with its owner as written, and no linker chooses an init.
-    assert calls[("elsewhere", 7)] == ["swift:external:0-0:init:unresolved"]
-    stub = next(e for e in edges if e.line == 7 and e.edge_type == "calls")
-    assert (stub.meta or {}).get("qualifier") == "Shadow"
+    # ``Shadow.init(..)`` names a type no position of this file gives: it is
+    # reported as a construction of ``Shadow``, which the shared lookup binds
+    # as it binds ``Shadow(x: 2)``, never to the local type.
+    assert f"Shadow@{other_file}:1" in calls[("elsewhere", 7)]
+    assert f"Shadow.init@{other_file}:2" in calls[("elsewhere", 7)]
+    assert not any("@m.swift" in t for t in calls[("elsewhere", 7)]), calls[("elsewhere", 7)]
 
 
 def test_a_local_type_is_not_reached_from_outside_its_function(tmp_path: Path) -> None:
