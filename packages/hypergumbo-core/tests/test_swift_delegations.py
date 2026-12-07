@@ -609,3 +609,60 @@ class TestTheDelegationShapesTheRecheckNamed:
         _delegation(symbols, stubs, "E.swift", 2)
         assert _runs(symbols, edges, "E.swift", 2) == []
         assert _refused(passed, stubs, symbols, "E.swift", 2) == []
+
+
+class TestARawValueInitTheRowMustNotLose:
+    """The second re-check's ``fx/q_enum``: a declared ``init?(rawValue:)``
+    the required-type rule must keep. ``RawValue`` / ``Self.RawValue`` is the
+    raw type spelled by the requirement's own name (E11, E12); a clause whose
+    first name is a known library protocol (E6b, CK4: ``CodingKey``) or a
+    repository protocol names no raw type, so the declared init is the
+    conformance's."""
+
+    _TYPES = (
+        "import Foundation\n"                                                         # 1
+        "protocol RepoProto {}\n"                                                     # 2
+        "enum E11: String { case a; init?(rawValue: RawValue) { self = .a } }\n"      # 3
+        "enum E12: String { case a; init?(rawValue: Self.RawValue) { self = .a } }\n"  # 4
+        "enum CK4: CodingKey { case a; init?(rawValue: String) { self = .a } }\n"     # 5
+        "enum E6b: RawRepresentable, URLRequestConvertible { case a\n"               # 6
+        "    init?(rawValue: String) { self = .a }; var rawValue: String { \"a\" } }\n"  # 7
+        "enum E5: RepoProto, RawRepresentable { case a\n"                             # 8
+        "    init?(rawValue: String) { self = .a }; var rawValue: String { \"a\" } }\n"  # 9
+        "enum K: String, CodingKey { case a; init?(rawValue: String) { self = .a } }\n"  # 10
+        "enum Level: Int { case a; init?(rawValue: String) { return nil } }\n"        # 11
+        "enum E6: URLRequestConvertible, RawRepresentable { case a\n"                # 12
+        "    init?(rawValue: String) { self = .a }; var rawValue: String { \"a\" } }\n"  # 13
+    )
+    _USE = (
+        "func use(s: String, i: Int) {\n"            # 1
+        "    _ = E11(rawValue: s)\n"                 # 2
+        "    _ = E12(rawValue: s)\n"                 # 3
+        "    _ = CK4(rawValue: s)\n"                 # 4
+        "    _ = E6b(rawValue: s)\n"                 # 5
+        "    _ = E5(rawValue: s)\n"                  # 6
+        "    _ = K(rawValue: s)\n"                   # 7
+        "    _ = Level(rawValue: i)\n"               # 8
+        "    _ = E6(rawValue: s)\n"                  # 9
+        "}\n"
+    )
+
+    def test_constructions(self, tmp_path: Path) -> None:
+        symbols, _, edges, _ = _linked(tmp_path, {"A.swift": self._TYPES, "B.swift": self._USE})
+        chosen = {line: _chosen(symbols, edges, "B.swift", line) for line in range(2, 10)}
+        assert chosen == {
+            2: ["E11.init@A.swift:3"],
+            3: ["E12.init@A.swift:4"],
+            4: ["CK4.init@A.swift:5"],
+            5: ["E6b.init@A.swift:7"],
+            6: ["E5.init@A.swift:9"],
+            # Control: a String raw type and its declared String init.
+            7: ["K.init@A.swift:10"],
+            # Control: an Int raw type beside a String init: the synthesized
+            # one competes and nothing is chosen.
+            8: [],
+            # Limit, pinned: a library protocol the table does not list,
+            # written first, is read as the raw type, and the declared init
+            # is lost (never a wrong edge).
+            9: [],
+        }

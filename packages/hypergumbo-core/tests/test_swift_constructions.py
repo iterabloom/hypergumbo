@@ -241,11 +241,26 @@ class TestTheCompetitorRow:
         assert _competes(level, [_init("Level", 3, ["rawValue"], types=["String"])], _call("rawValue"))
         assert not _competes(level, [_init("Level", 3, ["rawValue"], types=["Int"])], _call("rawValue"))
         assert not _competes(level, [_init("Level", 3, ["rawValue"], types=["Swift.Int"])], _call("rawValue"))
-        # An enum whose library name is not first in its clause: no raw type
-        # the run can read, so no declared init is the required one.
+        # The requirement's own name for the raw type is the raw type.
+        for written in ("RawValue", "Self.RawValue"):
+            assert not _competes(level, [_init("Level", 3, ["rawValue"], types=[written])],
+                                 _call("rawValue")), written
+        # A first name that is a repository protocol, or a library protocol
+        # the row knows (``CodingKey``), is no raw type: the declared init is
+        # the conformance's.
         proto = _type("P", "protocol", path="P.swift")
         late = _type("E", "enum", bases=["P", "Int"])
-        assert _competes(late, [_init("E", 3, ["rawValue"], types=["Int"])], _call("rawValue"), proto)
+        assert not _competes(late, [_init("E", 3, ["rawValue"], types=["String"])],
+                             _call("rawValue"), proto)
+        keyed = _type("CK", "enum", bases=["CodingKey"])
+        assert not _competes(keyed, [_init("CK", 3, ["rawValue"], types=["String"])], _call("rawValue"))
+        # ``CodingKey`` supplies ``init?(stringValue:)`` and ``init?(intValue:)``:
+        # a call of either competes where the enum declares neither, and a
+        # declared one answers it.
+        assert _competes(keyed, [], _call("stringValue"))
+        assert _competes(keyed, [], _call("intValue"))
+        assert not _competes(keyed, [_init("CK", 3, ["stringValue"], types=["String"])],
+                             _call("stringValue"))
         # Where the protocol fixes no type (a struct's ``RawValue``, an enum
         # with no raw type conforming itself (swift-nio's ``HTTPMethod``), a
         # literal's associated type), the declared init decides it.
