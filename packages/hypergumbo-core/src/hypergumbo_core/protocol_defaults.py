@@ -56,10 +56,14 @@ EFFECTS. An ``async`` member (``async`` in ``Symbol.modifiers``) is no
 default of a synchronous requirement: it cannot witness it (swift-nio's
 ``Channel.writeAndFlush`` and its ``async`` overload in an extension of
 ``Channel``), and a call between the two stays a tie. A synchronous member
-is paired with an ``async`` requirement, which it may witness. ``throws`` is
-not recorded and decides nothing: a throwing member cannot witness a
-non-throwing requirement, so a member that differs from a requirement by
-throwing alone is paired with it.
+is paired with an ``async`` requirement, which it may witness.
+
+NOT TOLD APART: ``throws``. A throwing member cannot witness a non-throwing
+requirement (a non-throwing one may witness a throwing requirement). No
+analyzer records a callable's ``throws`` where a reader can see it, the
+Swift analyzer included, so the pairing cannot tell: a member that differs
+from a requirement by throwing alone is paired with it, and for a throwing
+member of a non-throwing requirement that dispatch edge is wrong.
 
 A member of a protocol's extension that matches no requirement is no default
 implementation: Swift dispatches it statically, and a call binds it directly.
