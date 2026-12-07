@@ -198,6 +198,21 @@ class TestATypesAttributesAreItsDecorators:
         assert types["P"]["decorators"] == [{"name": "objc"}]
         assert types["E"]["decorators"] == [{"name": "frozen"}]
 
+    def test_a_type_and_a_callable_write_one_attribute_alike(self, tmp_path: Path) -> None:
+        """The attribute's name alone, its dotted qualifier kept: no argument
+        list, no type arguments; a type and a callable write it the same."""
+        written = ["@Generic<Int>", "@objc(NameX)", "@Reducer(state: .equatable)",
+                   "@available(iOS 13, *)", "@Foo.Bar", "@Outer<A>.Inner<B>"]
+        text = "".join(f"{a} struct T{i} {{}}\n" for i, a in enumerate(written))
+        text += "struct Fns {\n" + "".join(
+            f"    {a} func f{i}() {{}}\n" for i, a in enumerate(written)) + "}\n"
+        (tmp_path / "A.swift").write_text(text)
+        names = {s.name: [d["name"] for d in (s.meta or {}).get("decorators", [])]
+                 for s in analyze_swift(tmp_path).symbols}
+        expected = ["Generic", "objc", "Reducer", "available", "Foo.Bar", "Outer.Inner"]
+        assert [names[f"T{i}"] for i in range(len(written))] == [[n] for n in expected]
+        assert [names[f"Fns.f{i}"] for i in range(len(written))] == [[n] for n in expected]
+
     def test_control_a_type_with_no_attribute_states_none(self, tmp_path: Path) -> None:
         types = _types(tmp_path, {"A.swift": "public struct S {}\nclass Base {}\n"})
         assert "S" in types
