@@ -80,3 +80,18 @@
   clock: 9  # 78d3
   nonce: 78d3  # 78d3
   message: "SEEN AGAIN (WI-fivor worker, 2026-12-05, fixture ~/hg_wt_scratch/fivor/xl): a MODULE-qualified external superclass `class V: UIKit.UIView {}` gives base_classes ['UIKit'] and an extends edge to swift:external:0-0:UIKit -- the module is kept and the class dropped, the same first-segment read this item names, here on an external base."  # 78d3
+- op: update  # af0c
+  at: '2026-12-07T11:00:16Z'  # af0c
+  by: agent  # af0c
+  actor: jgstern_agent  # af0c
+  clock: 10  # af0c
+  nonce: af0c  # af0c
+  set:  # af0c
+    status: done  # af0c
+- op: discuss  # d995
+  at: '2026-12-07T11:00:16Z'  # d995
+  by: agent  # d995
+  actor: jgstern_agent  # d995
+  clock: 11  # d995
+  nonce: d995  # d995
+  message: "DONE. The filed repro re-run 2026-12-07 on merged dev 4c911b1b7 (PR #2596, which reads a Swift supertype's name whole; SCHEMA 0.27.1). Fixture ~/hg_wt_scratch/step8/postmerge_2596/lonoh/a.swift, the item's two lines (`class Outer { class Base {} }`, `class D: Outer.Base {}`); `python -m hypergumbo_core run <dir> --out lonoh.json`, rc 0. Observed: D has base_classes ['Outer.Base']; the one inheritance edge is `extends swift:a.swift:2-2:D:class -> swift:a.swift:1-1:Base:class` (0.95). There is no edge from D to Outer. Before, per the item: base_classes ['Outer'] and an extends edge D -> Outer. Production-path tests: packages/hypergumbo-lang-mainstream/tests/test_swift_supertypes.py. On three real trees the same change corrected 5 Alamofire and 3 swift-composable-architecture edges and gave one swift-nio class its real superclass (ADR-0064, section \"Swift conformances written on extensions\").\nNOT ASSERTED: that the nested class is found when it is declared in another file or module than the subclass (the fixture is one file); any Swift tree beyond the three measured; that a qualified name whose first segment is a typealias or a generic application resolves.\nRESIDUAL: WI-bulad-mutag-zanuj-lajas-jagak-dumin-tabas-katus (the inheritance linker gives no edge for a qualified base whose last segment an in-tree non-class symbol shares: 6 swift-nio types conforming to Swift.Error lost a wrong edge and gained none)."  # d995
