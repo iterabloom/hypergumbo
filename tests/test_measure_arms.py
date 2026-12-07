@@ -492,6 +492,16 @@ def test_a_caller_whose_lines_all_shifted_is_lost_plus_gained_and_annotated(tmp_
     assert (row["gained"], row["lost"], row["lost_dst_gained_elsewhere"]) == ("1", "1", "0")
 
 
+def test_a_shift_over_adjacent_lines_reads_as_the_site_rule_gives(tmp_path: Path) -> None:
+    """Review 2 M3 (`m2_shift_adjacent_lines`): each call one line lower onto its
+    neighbour's line. Counted raw by the site rule, with the annotation beside it."""
+    row = _compare(tmp_path, [edge(S, D1, 10), edge(S, D2, 11), edge(S, D3, 12)],
+                   [edge(S, D1, 11), edge(S, D2, 12), edge(S, D3, 13)])
+    assert (row["gained_new_site"], row["lost_site"], row["repointed"], row["repointed_other_name"]) == (
+        "1", "1", "2", "2")  # 13 new, 10 gone, 11 and 12 each one removed and one added
+    assert (row["lost_dst_gained_elsewhere"], row["gained_dst_lost_elsewhere"]) == ("1", "1")
+
+
 def test_a_caller_that_moved_and_changed_is_warned_about(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     base = [edge(S, D1, 10), edge(S, D2, 20)]
@@ -1102,6 +1112,32 @@ def test_a_site_with_several_items_gives_one_drawn_by_the_seed(tmp_path: Path) -
     assert drawn == {ROW_INIT, ROW, WIDGET}
 
 
+def test_a_sites_items_are_drawn_from_in_place_order_not_id_order(tmp_path: Path) -> None:
+    """Two types in the caller's file: by id, span "120-160" sorts before "13-20"; by
+    place, line 13 comes first. The draw goes over the items in place order."""
+    first = nid("Widget", kind="struct", path="Sources/App/Feature.swift", span="13-20")
+    base, new, nodes = _f2(first)
+    _, key = _packet(tmp_path, base, new, nodes, plants=0)
+    (k,) = key.values()
+    assert [o["dst"] for o in k["site_draw"]["of"]] == [first, ROW, ROW_INIT]
+
+
+def test_samples_are_drawn_in_place_order_whatever_the_names(tmp_path: Path) -> None:
+    """Decision 3: no result depends on id order. Ten callers at lines 1..10 gain a site
+    each; in the second run their names sort the other way. The same places are drawn."""
+    def drawn(d: Path, names: list[str]) -> list[str]:
+        callers = [nid(n, span=f"{i}-{i}") for i, n in enumerate(names, start=1)]
+        new = [edge(c, D1, i) for i, c in enumerate(callers, start=1)]
+        b = make_arm(d / "base", {"t": (NODES + callers, [])})
+        n = make_arm(d / "new", {"t": (NODES + callers, new)})
+        assert ma.run_compare(b, n, sample=1) == 0
+        lines = (n / "compare_base" / "t" / "samples.txt").read_text().splitlines()
+        return [ln.split()[2] for ln in lines]
+    names = [f"C{c}.run" for c in "abcdefghij"]
+    first, second = drawn(tmp_path / "1", names), drawn(tmp_path / "2", names[::-1])
+    assert len(first) == 2 and first == second
+
+
 def test_plants_default_to_one_item_in_five_and_say_when_short(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     b = make_arm(tmp_path / "base", {"t": (NODES, [])})
@@ -1306,14 +1342,6 @@ def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, 
     with pytest.raises(ma.Refusal) as refused:
         ma.run_covered(f"{b0}...{c1}", [arm], trees, repo=repo)
     assert "a ... range is refused" in str(refused.value)
-    # diverged and non-empty: the left end is not an ancestor, and the range holds a commit
-    _git(repo, "checkout", "-q", "-b", "elsewhere", b0)
-    off = _commit(repo, "docs/off.md", "o\n")
-    _git(repo, "checkout", "-q", "main")
-    assert _git(repo, "rev-list", f"{off}..{c1}")  # control: the range is not empty
-    with pytest.raises(ma.Refusal) as refused:
-        ma.run_covered(f"{off}..{c1}", [arm], trees, repo=repo)
-    assert "is not an ancestor of" in str(refused.value)
     _git(repo, "checkout", "-q", "-b", "side", b0)
     side = _commit(repo, "packages/p/src/n.py", "s\n")
     _git(repo, "checkout", "-q", "main")
@@ -1322,6 +1350,25 @@ def test_covered_refuses_merges_reversed_empty_and_three_dot_ranges(repo: Path, 
     with pytest.raises(ma.Refusal, match=f"merge commits.*\\n  {merge} evil merge"):
         ma.run_covered(f"{b0}..HEAD", [arm], trees, repo=repo)
     assert side  # the side commit is in the range too; the merge is what is refused
+
+
+def test_covered_refuses_a_diverged_range_that_holds_commits(repo: Path, tmp_path: Path) -> None:
+    """Review 2 item 7: a reversed range is empty anyway, so only a diverged, non-empty
+    range tests the ancestor check."""
+    trees = tmp_path / "trees.txt"
+    trees.write_text("t swift /r/t\n")
+    b0 = _git(repo, "rev-parse", "HEAD")
+    c1 = _commit(repo, "packages/p/src/m.py", "1\n")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", ma.sha256_file(trees), base=b0)])
+    _git(repo, "checkout", "-q", "-b", "elsewhere", b0)
+    off = _commit(repo, "docs/off.md", "o\n")
+    _git(repo, "checkout", "-q", "main")
+    assert _git(repo, "rev-list", f"{off}..{c1}")  # control: the range is not empty
+    with pytest.raises(ma.Refusal) as refused:
+        ma.run_covered(f"{off}..{c1}", [arm], trees, repo=repo)
+    assert "is not an ancestor of" in str(refused.value)
 
 
 def test_covered_sees_a_non_ascii_source_path(repo: Path, tmp_path: Path) -> None:
@@ -1586,6 +1633,17 @@ def test_dirty_paths_see_tracked_and_untracked_source_only(tmp_path: Path) -> No
                                     "packages/hypergumbo_fakeb/src/hypergumbo_fakeb/new.py"]
 
 
+def test_dirty_paths_read_a_quoted_or_non_ascii_name_as_itself(tmp_path: Path) -> None:
+    """Decision 5 (paths with -z everywhere): `git status --porcelain` without -z wrote
+    `"packages/.../we\\"ird.py"`, which failed the src match, so the tree read as clean."""
+    root = _scratch_repo(_standin_checkout(tmp_path / "co"))
+    src = root / "packages" / "hypergumbo_fakea" / "src" / "hypergumbo_fakea"
+    (src / 'we"ird.py').write_text("")
+    (src / "donn\u00e9es.py").write_text("")
+    assert ma.dirty_paths(root) == ['packages/hypergumbo_fakea/src/hypergumbo_fakea/donn\u00e9es.py',
+                                    'packages/hypergumbo_fakea/src/hypergumbo_fakea/we"ird.py']
+
+
 def test_tree_commit_is_the_head_of_a_top_else_a_content_digest(tmp_path: Path) -> None:
     """Review L1: a tree that is not a repository's top compared None with None."""
     root = _scratch_repo(_standin_checkout(tmp_path / "co"))
@@ -1650,6 +1708,7 @@ def test_survey_writes_the_manifest_and_skips_a_done_tree(
     assert entry["python_version"] == ".".join(map(str, sys.version_info[:3]))
     assert isinstance(entry["grammars"], dict)
     assert all(g.lower().replace("_", "-").startswith("tree-sitter") for g in entry["grammars"])
+    assert "tree-sitter" in {g.lower().replace("_", "-") for g in entry["grammars"]}  # a core dependency
     assert "survey: not checked: git-ignored compiled files under packages/*/src" in \
         capsys.readouterr().out
     assert ma.run_survey(s["trees"], s["out"], root=s["root"], wait=s["wait"]) == 0

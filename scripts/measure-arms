@@ -419,8 +419,8 @@ def checkout_root() -> Path:
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
-    # core.quotepath=off: a non-ASCII path is printed as itself, not quoted
-    proc = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(cwd), *args],  # noqa: S603, S607
+    # every path is read from -z output, which git never quotes
+    proc = subprocess.run(["git", "-C", str(cwd), *args],  # noqa: S603, S607
                           capture_output=True, text=True)
     if check and proc.returncode != 0:
         raise Refusal(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
@@ -547,9 +547,7 @@ def verify_interpreter(root: Path, python: str, env: dict[str, str],
 
 def dirty_paths(root: Path) -> list[str]:
     """Tracked changes and untracked, unignored files under ``packages/*/src``."""
-    out = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "packages")
-    paths = [line[3:] for line in out.splitlines() if line.strip()]
-    return [p for p in paths if re.match(r"packages/[^/]+/src/", p)]
+    return [p for p in _porcelain_paths(root, "packages") if re.match(r"packages/[^/]+/src/", p)]
 
 
 def mem_available_kb() -> int:
