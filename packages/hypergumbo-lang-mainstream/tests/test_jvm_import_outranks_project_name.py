@@ -29,11 +29,11 @@ def _write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _calls(result, name: str) -> list:
-    """Every calls edge whose dst names ``name`` (a project symbol's name may be
-    qualified by its type: ``Launcher.start``)."""
+def _calls(result, name: str, types: tuple[str, ...] = ("calls",)) -> list:
+    """Every edge of ``types`` whose dst names ``name`` (a project symbol's
+    name may be qualified by its type: ``Launcher.start``)."""
     by_id = {s.id for s in result.symbols}
-    edges = [e for e in result.edges if e.edge_type == "calls"
+    edges = [e for e in result.edges if e.edge_type in types
              and e.dst.split(":")[-2].split(".")[-1] == name]
     return [(e, e.dst in by_id) for e in edges]
 
@@ -372,7 +372,8 @@ class Use {{
 }}
 """)
         for name in ("File", "launch", "start"):
-            calls = _calls(result, name)
+            # ``File("x")`` is a construction: its edge is ``instantiates`` (WI-bajik).
+            calls = _calls(result, name, ("calls", "instantiates"))
             assert calls, (name, "reach")
             assert any(resolved for _, resolved in calls) is bound, (name, [e.dst for e, _ in calls])
 

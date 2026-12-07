@@ -242,16 +242,25 @@ table unless said otherwise:
   in a language that writes a construction as a call (Kotlin ``Request(url)``)
   a bare call may name a type too. The mark is the rule that scoped it
   (``type_visibility.visible_declarations``): ``same_module``, ``import`` or
-  ``qualified``. Not visible, or two candidates: unresolved. A construction
-  bound to its type gets a second ``instantiates`` edge straight to the one
-  initializer it selects, in a language whose walks read it
-  (``construction.chooses_initializer``; C++), and there every site of one
-  (caller, type) pair is drawn so the folded edge lists each line. One
-  chooser selects it (``construction.chosen_initializer``): of the
-  initializers the method index puts under the type and the ones declared
-  under its qualified name, none when an initializer the source
+  ``qualified``. Not visible, or two candidates: unresolved. A call bound to
+  a type it constructs, in a language that constructs so
+  (``construction.constructed_by_a_call``; Kotlin, not Scala or Swift), is
+  drawn ``instantiates``, as a ``new`` is: one pair, one record, so the pair
+  sets that say a pair is already held read the calls and the constructions
+  for it (``held``), and no ``calls`` record of the pair is drawn. A
+  construction bound to its type gets a second ``instantiates`` edge
+  straight to the one initializer it selects, in a language whose walks
+  read it (``construction.chooses_initializer``; C++, Kotlin), and there
+  every site of one (caller, type) pair is drawn so the folded edge lists
+  each line. One chooser selects it (``construction.chosen_initializer``):
+  of the initializers the method index puts under the type and the ones
+  declared under its qualified name (in Kotlin, which writes every
+  constructor in the type's body: the constructors and the companion's
+  ``operator fun invoke`` the type contains within its own span, an
+  ``invoke`` chosen drawing nothing), none when an initializer the source
   does not declare competes (``construction.undeclared_initializer_competes``:
-  C++'s implicit copy constructor for one argument), else the call's screen
+  C++'s implicit copy constructor for one argument; Kotlin's synthesized
+  constructor of a class that writes none), else the call's screen
   where its language's table reads labels or modifiers (``argument_fit``)
   before the count, then the stated types; one left is chosen.
 
@@ -313,8 +322,8 @@ Anything else (a producing call that resolves to nothing or to two targets,
 a callable with no declared return type, a type two declarations or none
 answer from the callee's place, an origin the reader refuses: malformed or
 deeper than its cap) types nothing, and the stub goes on as a stub without
-the key does. A construction reaches a type here, never a constructor
-symbol: the steps that answer a call do not look up constructors.
+the key does. A construction types its result by the type edge it drew,
+never by the edge to the constructor it selected (``_what_the_call_made``).
 
 The name of this module is narrower than what it now does; it stays until the
 pilot of ADR-0064 has settled what belongs here.
@@ -338,12 +347,12 @@ from ..argument_fit import (
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
-from ..construction import chooses_initializer, chosen_initializer
+from ..construction import chooses_initializer, chosen_initializer, constructed_by_a_call
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import (
-    PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id, receiver_varies_by_site,
+    PASS_VERSION, AnalysisRun, Edge, Span, Symbol, make_pass_id, receiver_varies_by_site,
 )
 from ..member_names import member_owner
 from ..overload_arity import (
@@ -1632,32 +1641,67 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             narrow=narrowing(stub, caller),
         )
 
+    def constructs(stub: Edge, target: Symbol) -> bool:
+        """Whether the stub, bound to ``target``, is a construction: a
+        ``new`` (an ``instantiates`` stub), or a call that names a type in a
+        language that constructs so (``construction.constructed_by_a_call``;
+        Kotlin ``Request(url)``)."""
+        if stub.edge_type == "instantiates":
+            return True
+        caller = symbol_by_id.get(stub.src)
+        return caller is not None and constructed_by_a_call(target, caller.language or "")
+
+    def held(stub: Edge, target: Symbol, ledger: _Ledger, *, retyped: bool) -> bool:
+        """Whether the run already holds the stub's pair with ``target``:
+        among the constructions for a construction, the calls otherwise, and
+        for a call re-typed as a construction among both, so that one pair
+        never has a ``calls`` record and an ``instantiates`` one. Answered
+        here, the stub is stated as consumed against the pair."""
+        construction = retyped or stub.edge_type == "instantiates"
+        pairs = ledger.constructions if construction else ledger.calls
+        return pairs.answered(stub, target.id) or (
+            retyped and ledger.calls.answered(stub, target.id)
+        )
+
     def bound_to(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> Edge | None:
         """The stub's edge to the declaration it names, or ``None`` when that
-        pair is already held (the stub is then stated as consumed)."""
-        constructs = stub.edge_type == "instantiates"
-        pairs = ledger.constructions if constructs else ledger.calls
+        pair is already held (the stub is then stated as consumed). A call
+        that constructs (:func:`constructs`) is drawn ``instantiates``."""
+        retyped = stub.edge_type != "instantiates" and constructs(stub, target)
+        construction = retyped or stub.edge_type == "instantiates"
         pair = (stub.src, target.id)
-        if pairs.answered(stub, target.id) and pair not in ledger.constructions_bound_here:
+        if pair not in ledger.constructions_bound_here and held(
+            stub, target, ledger, retyped=retyped,
+        ):
             return None
-        pairs.add(pair)
-        if constructs and chooses_initializer(target.language or ""):
+        (ledger.constructions if construction else ledger.calls).add(pair)
+        if construction and chooses_initializer(target.language or ""):
             ledger.constructions_bound_here.add(pair)
         return Edge.create(
-            src=stub.src, dst=target.id, edge_type=stub.edge_type,
+            src=stub.src, dst=target.id,
+            edge_type="instantiates" if construction else stub.edge_type,
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type="ast_new" if constructs else "ast_call",
+            evidence_type="ast_new" if construction else "ast_call",
             is_resolved=True, derived_from=[stub.id, target.id],
             resolved_by=scoped,
         )
 
-    def named_declaration_edge(
+    def bound_edges(stub: Edge, target: Symbol, scoped: str, ledger: _Ledger) -> list[Edge]:
+        """The stub's edges to the declaration ``target``: :func:`bound_to`'s
+        and, for a construction, the second one straight to the initializer
+        it selects (:func:`chosen_initializer_edge`)."""
+        drawn = [bound_to(stub, target, scoped, ledger)]
+        if constructs(stub, target):
+            drawn.append(chosen_initializer_edge(stub, target, scoped, ledger))
+        return [edge for edge in drawn if edge is not None]
+
+    def named_declaration_edges(
         stub: Edge, caller: Symbol, table: ImportScope, ledger: _Ledger,
-    ) -> Edge | None:
+    ) -> list[Edge]:
         """The stub bound to the declaration its bare name means from the
-        caller's file, or ``None`` (``_declaration_named``)."""
+        caller's file, or ``[]`` (``_declaration_named``)."""
         answer = named_declaration(stub, caller, table, ledger)
-        return None if answer is None else bound_to(stub, *answer, ledger)
+        return [] if answer is None else bound_edges(stub, *answer, ledger)
 
     initializers_by_declared_owner: dict[tuple[str, str], list[Symbol]] | None = None
 
@@ -1679,7 +1723,41 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             (constructed.language or "", constructed.qualified_name or ""), [],
         )
 
-    def chosen_initializer_edge(stub: Edge, constructed: Symbol, scoped: str) -> Edge | None:
+    members_written_in: dict[str, list[Symbol]] | None = None
+
+    def written_in_the_type(constructed: Symbol) -> list[Symbol]:
+        """The initializers a construction of ``constructed`` may run, in a
+        language that writes every one in the type's body
+        (``_INITIALIZERS_WRITTEN_IN_THE_TYPE``): the ``constructor`` members
+        the type ``contains`` whose span lies inside its own, and an
+        ``operator fun invoke`` so contained (a companion's, which a call of
+        the type's name runs instead of a constructor when it takes the
+        arguments). A ``contains`` edge to a member outside the type's span
+        (the containment linker roots a member of another file at the first
+        namesake of its owner) is not read. Built at the first construction
+        that asks."""
+        nonlocal members_written_in
+        if members_written_in is None:
+            members_written_in = {}
+            for e in ctx.edges:
+                if e.edge_type != "contains":
+                    continue
+                owner, member = symbol_by_id.get(e.src), symbol_by_id.get(e.dst)
+                if (
+                    owner is not None and member is not None
+                    and owner.language in _INITIALIZERS_WRITTEN_IN_THE_TYPE
+                    and member.path == owner.path and _within(member.span, owner.span)
+                    and (
+                        is_initializer(member.kind, member.name, member.language or "")
+                        or _is_invoke_operator(member)
+                    )
+                ):
+                    members_written_in.setdefault(owner.id, []).append(member)
+        return members_written_in.get(constructed.id, [])
+
+    def chosen_initializer_edge(
+        stub: Edge, constructed: Symbol, scoped: str, ledger: _Ledger,
+    ) -> Edge | None:
         """A construction's second edge, straight to the ONE initializer of
         the constructed type it selects (``construction.chosen_initializer``:
         no undeclared initializer competing, the call's screen in a language
@@ -1696,20 +1774,32 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         roots a member defined in another file at the FIRST type of its
         owner's name in the language (``containment._find_parent``), so a
         namesake's constructor would be a candidate, and drawn when it alone
-        takes the count."""
-        if not chooses_initializer(constructed.language or ""):
+        takes the count. In a language that writes every initializer in the
+        type's body (Kotlin) the candidates are the ones written there
+        instead (:func:`written_in_the_type`), and a companion's ``invoke``
+        among them, chosen, draws nothing: no constructor runs.
+
+        In a language that writes a construction as a call, a (caller,
+        initializer) pair the run already holds, as ``calls`` or as
+        ``instantiates``, is not drawn again (the stub is stated as consumed
+        against it), as :func:`bound_to` does for the type."""
+        language = constructed.language or ""
+        if not chooses_initializer(language):
             return None
-        initializers = {
-            member.id: member
-            for owner_id, member in method_index.methods_by_short_name.get(
-                short_name(constructed.name), (),
-            )
-            if owner_id == constructed.id and is_initializer(
-                member.kind, member.name, member.language or "",
-            )
-        }
-        for member in initializers_declared_under(constructed):
-            initializers.setdefault(member.id, member)
+        if language in _INITIALIZERS_WRITTEN_IN_THE_TYPE:
+            initializers = {member.id: member for member in written_in_the_type(constructed)}
+        else:
+            initializers = {
+                member.id: member
+                for owner_id, member in method_index.methods_by_short_name.get(
+                    short_name(constructed.name), (),
+                )
+                if owner_id == constructed.id and is_initializer(
+                    member.kind, member.name, member.language or "",
+                )
+            }
+            for member in initializers_declared_under(constructed):
+                initializers.setdefault(member.id, member)
         caller = symbol_by_id.get(stub.src)
         narrow = narrowing(stub, caller) if caller is not None else None
         screen: Callable[[list[Symbol]], list[Symbol]] | None = None
@@ -1723,7 +1813,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             constructed, list(initializers.values()), stub.meta,
             screen=screen, prefer=prefer, after=narrow,
         )
-        if chosen is None:
+        if chosen is None or _is_invoke_operator(chosen):
+            return None
+        if stub.edge_type != "instantiates" and held(stub, chosen, ledger, retyped=True):
             return None
         return Edge.create(
             src=stub.src, dst=chosen.id, edge_type="instantiates",
@@ -1907,12 +1999,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             ):
                 found = named_declaration(edge, constructor, table, ledger)
                 if found is not None:
-                    return [
-                        drawn for drawn in (
-                            bound_to(edge, *found, ledger),
-                            chosen_initializer_edge(edge, *found),
-                        ) if drawn is not None
-                    ]
+                    return bound_edges(edge, *found, ledger)
             return []
 
         # Dispatch by hint kind, in specificity order:
@@ -2008,9 +2095,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             or enclosing_class or qualifier
         ):
             if bare_name and scope is not None:
-                bound = named_declaration_edge(edge, src_sym, scope, ledger)
-                if bound is not None:
-                    return [bound]
+                return named_declaration_edges(edge, src_sym, scope, ledger)
             return []
 
         # WHICH type the name means (ADR-0064). The hint is a name, and a name
@@ -2078,9 +2163,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if isinstance(emitted, _NameUnsettled):
             unsettled, emitted = emitted, None
         if emitted is None and bare_name and scope is not None:
-            bound = named_declaration_edge(edge, src_sym, scope, ledger)
-            if bound is not None:
-                return [bound]
+            bound = named_declaration_edges(edge, src_sym, scope, ledger)
+            if bound:
+                return bound
         if emitted is None:
             if unsettled is not None:
                 ledger.refuse_by_name(edge, unsettled)
@@ -2116,6 +2201,27 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
 #: not whichever one a run-wide name match finds. Scala's ``Foo(x)`` is a
 #: case class's or a companion object's ``apply``.
 _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
+
+#: Languages that write every initializer of a type in the type's body
+#: (Kotlin: the primary constructor in the header, a secondary one in the
+#: body): a construction's candidates are the ones the type contains within
+#: its own span (``written_in_the_type`` in :func:`link_inherited_calls`).
+_INITIALIZERS_WRITTEN_IN_THE_TYPE = frozenset({"kotlin"})
+
+
+def _within(inner: Span | None, outer: Span | None) -> bool:
+    """Whether the span ``inner`` lies inside ``outer`` (lines and columns)."""
+    if inner is None or outer is None:
+        return False
+    return (outer.start_line, outer.start_col) <= (inner.start_line, inner.start_col) and (
+        (inner.end_line, inner.end_col) <= (outer.end_line, outer.end_col)
+    )
+
+
+def _is_invoke_operator(symbol: Symbol) -> bool:
+    """A Kotlin ``operator fun invoke``, which a call of its owner's name runs
+    (``V(x)`` where ``V``'s companion declares it)."""
+    return short_name(symbol.name) == "invoke" and "operator" in (symbol.modifiers or [])
 
 
 _Answer = TypeVar("_Answer")

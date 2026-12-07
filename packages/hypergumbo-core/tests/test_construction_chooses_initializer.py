@@ -78,8 +78,9 @@ def _targets(edges: list[Edge]) -> list[tuple[str, int | None]]:
     return [(edge.dst, edge.line) for edge in edges]
 
 
-def test_only_cpp_chooses() -> None:
+def test_cpp_and_kotlin_choose() -> None:
     assert chooses_initializer("cpp")
+    assert chooses_initializer("kotlin")
     assert not chooses_initializer("java")
     assert not chooses_initializer("")
 

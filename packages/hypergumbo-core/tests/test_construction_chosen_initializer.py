@@ -24,8 +24,8 @@ defined in another file at the first namesake of its owner.
 The chooser's own tests use Swift-shaped symbols (the fixture language of
 the overload tests, a language with labels) and give the chooser the screen
 and preference the inherited-calls pass gives it. Swift is not a language
-that draws the second edge (``chooses_initializer``); only C++ is, and the
-pass tests are C++. Each test has a control.
+that draws the second edge (``chooses_initializer``); C++ and Kotlin are,
+and the pass tests here are C++ (Kotlin's: ``test_kotlin_constructions``). Each test has a control.
 """
 from __future__ import annotations
 

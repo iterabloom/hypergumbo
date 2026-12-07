@@ -72,10 +72,12 @@ def _edges(root: Path) -> list[Edge]:
     return analyze_and_link(root).edges
 
 
-def _mark(edges: list[Edge], line: int, dst_name: str, evidence: str) -> str:
+def _mark(
+    edges: list[Edge], line: int, dst_name: str, evidence: str, edge_type: str = "calls",
+) -> str:
     hits = [
         e for e in edges
-        if e.edge_type == "calls" and e.is_resolved and e.line == line
+        if e.edge_type == edge_type and e.is_resolved and e.line == line
         and e.dst.split(":")[-2] == dst_name and e.evidence_type == evidence
     ]
     assert len(hits) == 1, [(e.line, e.dst, e.evidence_type) for e in edges]
@@ -88,7 +90,8 @@ def test_every_route_of_one_file(tmp_path: Path) -> None:
     assert _mark(edges, 14, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 15, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 16, "Svc.run", "ast_call") == "receiver_type"
-    assert _mark(edges, 17, "Svc", "ast_call") == "import"
+    # A construction is ``instantiates`` (WI-bajik).
+    assert _mark(edges, 17, "Svc", "ast_new", "instantiates") == "import"
     assert _mark(edges, 18, "Svc.stop", "ast_call") == "receiver_type"
     assert _mark(edges, 19, "Svc.make", "ast_call") == "qualified"
     assert _mark(edges, 20, "Svc.build", "ast_call") == "qualified"
