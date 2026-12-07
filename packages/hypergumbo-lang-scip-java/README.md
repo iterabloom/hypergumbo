@@ -46,8 +46,10 @@ benchmarks (jedis ran faster with the backend than without).
 On okhttp one Gradle task fails under Gradle 9.6.1
 (`:okcurl:scipPrintDependencies`); the index is aggregated from what
 compiled (672 files), and the failure is a warning on the run. Of the
-1,228 index-only records, 358 are Kotlin primary constructors, which the
-Kotlin syntax arm does not model; 129 are companion objects; most of the
+1,228 index-only records, 358 were Kotlin primary constructors, which the
+Kotlin syntax arm did not model at the time of that run (it emits them
+now, and the two fold where scip-java's definition lies within the
+parameter list's lines); 129 are companion objects; most of the
 rest are declarations the syntax arm did not produce at all (191 in
 `URLConnectionTest.kt`, 134 in `CacheTest.kt`) and explicit property
 accessors (`get() = ...`).
