@@ -77,6 +77,9 @@ from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent
                       / "packages" / "hypergumbo-core" / "src"))
+# The test gate's Python side (scripts/lib is no package).
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import prepr_gate  # noqa: E402
 
 from hypergumbo_core import graph_rows, graph_select
 from hypergumbo_core import budget_report, pass_cache
@@ -1136,8 +1139,10 @@ def _graph_rebuild(args: argparse.Namespace, work: Path, say) -> int:
 
     IT GIVES WAY. One rebuild at a time (a lock). It waits for the process
     ``--after-pid`` to be gone (the smart-test that started it) and ``--settle``
-    seconds more, then does not start while a smart-test run holds the checkout or
-    memory is short, and smart-test stops it when a run starts: SIGTERM ends
+    seconds more, then does not start while a smart-test run holds the checkout, a
+    pre-PR run of the repository is going (any checkout's: scripts/lib/prepr_gate.py;
+    the rebuild beside the typed self-map is how that map was killed for memory) or
+    memory is short, and smart-test (and a pre-PR run) stops it when a run starts: SIGTERM ends
     the analysis and removes the checkout. Nothing is lost but the time; the
     next run starts it again.
 
@@ -1195,6 +1200,10 @@ def _graph_rebuild(args: argparse.Namespace, work: Path, say) -> int:
         running = _test_run_pid(root)
         if running is not None:
             say(f"not started: a test run (pid {running}) has the checkout")
+            return 2
+        pre_pr = prepr_gate.pre_pr_run(root)
+        if pre_pr is not None:
+            say(f"not started: {pre_pr} has the machine")
             return 2
         free = _free_mb()
         if free is not None and free < args.min_free_mb:

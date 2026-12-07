@@ -56,8 +56,11 @@ def test_a_real_survey_of_a_small_tree(tmp_path: Path, capsys: pytest.CaptureFix
     trees = tmp_path / "trees.txt"
     trees.write_text(f"proj python {tree}\n")
     arm = tmp_path / "arm"
-    # --allow-dirty: the test must not depend on the state of the checkout it runs in
-    assert ma.run_survey(trees, arm, allow_dirty=True, min_gb=0, mem_wait_s=0) == 0, \
+    # --allow-dirty: the test must not depend on the state of the checkout it runs in.
+    # No test gate: the checkout is the real repository's, whose pre-PR run may be the one
+    # running this test (tests/test_prepr_gate_lib.py has the gate's cases).
+    assert ma.run_survey(trees, arm, allow_dirty=True, min_gb=0, mem_wait_s=0,
+                         gate=lambda root, who: None) == 0, \
         (arm / "proj.survey.log").read_text()
     entry = json.loads((arm / ma.MANIFEST).read_text())["trees"]["proj"]
     assert re.fullmatch(r"[0-9a-f]{16}", entry["analyzer_identity"])

@@ -41,7 +41,11 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     change during the survey fails that tree, which is not recorded. One tree
     at a time, each after a bounded wait for ``MemAvailable``; the arm has its
     own ``XDG_CACHE_HOME`` (the results cache otherwise mixes arms) with
-    ``HF_HOME`` kept on the real one. The survey flags are ONE constant,
+    ``HF_HOME`` kept on the real one. Before each tree, and before its memory
+    wait, the tree waits while a pre-PR run of the repository is going (in
+    any of its checkouts, this one's too: ``scripts/lib/prepr_gate.py``), and
+    holds the gate's ``runs`` lock while it is analysed, so a pre-PR run that
+    starts meanwhile waits for the tree; after 3 hours it gives up, exit 75. The survey flags are ONE constant,
     :data:`SURVEY_FLAGS`, and go into ``MANIFEST.json`` with the commit, the
     identity, the trees file's sha256, the tree's state and the wall time.
     The tree's state (``tree_commit``) is its HEAD when the path is the top of
@@ -325,6 +329,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+
+# scripts/lib is no package: the test gate's Python side is imported from there.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import prepr_gate  # noqa: E402
 
 #: The survey command's flags, the one place they are written. ``compare``
 #: refuses two arms whose manifests record different flags.
@@ -735,7 +743,8 @@ def _gzip_and_remove(src: Path, dst: Path) -> None:
 def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
                python: Optional[str] = None, allow_dirty: bool = False,
                min_gb: float = 6.0, mem_wait_s: float = 900.0,
-               wait: Callable[..., None] = wait_for_memory) -> int:
+               wait: Callable[..., None] = wait_for_memory,
+               gate: Callable[[Path, str], Optional[int]] = prepr_gate.pass_gate) -> int:
     root = root or checkout_root()
     python = python or sys.executable
     trees = read_trees(trees_file)
@@ -771,14 +780,22 @@ def run_survey(trees_file: Path, out_dir: Path, *, root: Optional[Path] = None,
                 and old.get("grammar_digests") == probe["grammar_digests"]):
             print(f"{tree}: already surveyed at {commit[:12]} with these flags; skipped")
             continue
-        wait(tree, min_gb, mem_wait_s)
-        out_json = out_dir / f"{tree}.json"
-        log = out_dir / f"{tree}.survey.log"
-        start = time.monotonic()
-        with open(log, "w") as fh:
-            rc = subprocess.run(survey_command(python, path, out_json),  # noqa: S603 - fixed argv
-                                stdout=fh,
-                                stderr=subprocess.STDOUT, env=env).returncode
+        try:
+            runs = gate(root, f"measure-arms survey ({tree})")
+        except ValueError as exc:
+            raise Refusal(str(exc)) from exc
+        try:
+            wait(tree, min_gb, mem_wait_s)
+            out_json = out_dir / f"{tree}.json"
+            log = out_dir / f"{tree}.survey.log"
+            start = time.monotonic()
+            with open(log, "w") as fh:
+                rc = subprocess.run(survey_command(python, path, out_json),  # noqa: S603 - fixed argv
+                                    stdout=fh, stderr=subprocess.STDOUT, env=env,
+                                    pass_fds=() if runs is None else (runs,)).returncode
+        finally:
+            if runs is not None:
+                os.close(runs)
         wall = round(time.monotonic() - start, 1)
         if rc != 0:
             killed = rc < 0 or rc == 137
@@ -2294,6 +2311,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     except Refusal as exc:
         print(f"measure-arms: refused: {shown(str(exc))}", file=sys.stderr)
         return 2
+    except prepr_gate.GaveUp as exc:
+        print(str(exc), file=sys.stderr)
+        return 75
     except Exception:  # an internal error: exit 2, never the "not covered" 1
         traceback.print_exc()
         print("measure-arms: internal error (exit 2)", file=sys.stderr)
