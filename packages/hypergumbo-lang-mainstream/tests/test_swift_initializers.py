@@ -620,6 +620,20 @@ struct T {
         assert _at(calls, 4) == [(4, "S.init", "S.init", 2)]
         assert _at(calls, 9) and not [c for c in _at(calls, 9) if c[3] is not None]
 
+    def test_a_delegation_whose_exact_binding_is_shown_takes_it(self, tmp_path: Path) -> None:
+        # ``self.init({ })``: the closure is shown to fit ``init(_ f: () ->
+        # Void)``, so Swift's rank holds over ``init(_:b:)``, which needs its
+        # default and writes another type: the delegation runs the exact one.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct C {
+    init(_ f: () -> Void) {}
+    init(_ f: (() -> Void)?, b: Int = 0) {}
+    init(z: Int) { self.init({ }) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 4) == [(4, "C.init", "C.init", 2)]
+
     def test_a_key_path_fit_is_no_ground_for_the_rank(self, tmp_path: Path) -> None:
         # ``P(\\.a)``: ``init(_: KeyPath<R, Int>)`` binds exactly and the
         # literal's fit for it is read from the type's NAME, which may only

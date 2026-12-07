@@ -257,6 +257,24 @@ def test_a_construction_the_syntax_shows(tmp_path: Path) -> None:
     assert _stubs(tmp_path, files, "A.swift", 5) == [("calls", "Self")]
 
 
+def test_a_written_type_is_read_through_try_and_await(tmp_path: Path) -> None:
+    """``let p: Plain = try .init(a: 1)`` and ``try await .init(..)``: the
+    declaration's written type is the one constructed, ``try`` and ``await``
+    in front of the call looked through."""
+    files = {"A.swift": (
+        "struct Plain { init(a: Int) throws {} }\n"
+        "func f() async throws {\n"
+        "    let p: Plain = try .init(a: 1)\n"
+        "    _ = p\n"
+        "    let q: Plain = try await .init(a: 2)\n"
+        "    _ = q\n"
+        "}\n"
+    )}
+    plain = [("instantiates", "Plain", 1), ("instantiates", "Plain.init", 1)]
+    assert _at(tmp_path, files, "A.swift", 3) == plain
+    assert _at(tmp_path, files, "A.swift", 5) == plain
+
+
 def test_a_member_a_local_type_does_not_declare_constructs_nothing(tmp_path: Path) -> None:
     """``let m: Outer.Missing = .init(x: 2)`` where ``Outer`` is a type local
     to the function: no extension can add a member to a local type, so the
