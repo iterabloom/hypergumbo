@@ -556,3 +556,38 @@ class TestTheDeclaredReturnTypeOnTheSymbol:
             ("S.plain", 15): None,
             ("free", 17): "Bool",
         }
+
+
+class TestAnAsyncDeclarationListsAsync:
+    """A declaration that says ``async`` after its parameters lists ``async``
+    in ``Symbol.modifiers``; one whose body holds an ``async`` closure or
+    whose parameter is of an ``async`` function type does not."""
+
+    def test_async_in_modifiers(self, tmp_path: Path) -> None:
+        (tmp_path / "a.swift").write_text(
+            "protocol P {\n"                                            # 1
+            "    func r() async throws -> Int\n"                        # 2
+            "    func q() -> Int\n"                                     # 3
+            "}\n"                                                       # 4
+            "struct S {\n"                                              # 5
+            "    init() async {}\n"                                     # 6
+            "    public func f() async -> Int { 1 }\n"                  # 7
+            "    func g() -> Int { let c = { () async in 1 }; return 1 }\n"  # 8
+            "}\n"                                                       # 9
+            "func h(x: () async -> Void) {}\n"                          # 10
+            "func k() async {}\n"                                       # 11
+        )
+        listed = {
+            (s.name, s.span.start_line): s.modifiers
+            for s in analyze_swift(tmp_path).symbols
+            if s.kind in ("function", "method", "constructor")
+        }
+        assert listed == {
+            ("P.r", 2): ["async"],
+            ("P.q", 3): [],
+            ("S.init", 6): ["async"],
+            ("S.f", 7): ["public", "async"],
+            ("S.g", 8): [],
+            ("h", 10): [],
+            ("k", 11): ["async"],
+        }

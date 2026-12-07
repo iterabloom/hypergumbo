@@ -490,3 +490,45 @@ def test_a_member_filed_under_no_tied_name_has_no_owner() -> None:
     from hypergumbo_core.linkers.type_hierarchy import build_method_index
 
     assert _owner_of(build_method_index([], {}, {}), {"f"}, "swift:x:1-1:P.f:method") is None
+
+
+class TestAnAsyncMemberWitnessesNoSynchronousRequirement:
+    """An ``async`` member of the requirement's signature is no default of a
+    synchronous requirement (the review's ``fx/a8``); a synchronous member
+    may witness an ``async`` requirement (SE-0296)."""
+
+    _ASYNC_DEFAULT = (
+        "protocol Chan {\n    func write(_ v: Int) -> Int\n}\n"
+        "extension Chan {\n    func write(_ v: Int) async -> Int { 0 }\n}\n"
+    )
+
+    def test_no_dispatch_edge_and_the_calls_stay_open(self, tmp_path: Path) -> None:
+        use = (
+            "func useAsync(c: Chan) async -> Int { await c.write(1) }\n"
+            "func useSync(c: Chan) -> Int { c.write(1) }\n"
+        )
+        symbols, stubs, edges, passed = _linked(
+            tmp_path / "linked", {"Chan.swift": self._ASYNC_DEFAULT, "U.swift": use},
+        )
+        for caller in ("useAsync", "useSync"):
+            assert _stub(symbols, stubs, caller).get("receiver_type_hint") == "Chan"
+            assert _at(symbols, edges, caller) == []
+            assert _refused(symbols, stubs, passed, caller) == ["Chan.write@2", "Chan.write@5"]
+        symbols, drawn = _dispatched(tmp_path / "dispatched", {"Chan.swift": self._ASYNC_DEFAULT})
+        assert _pairs(symbols, drawn) == []
+
+    def test_control_both_async_are_paired(self, tmp_path: Path) -> None:
+        protocol = (
+            "protocol Chan {\n    func write(_ v: Int) async -> Int\n}\n"
+            "extension Chan {\n    func write(_ v: Int) async -> Int { 0 }\n}\n"
+        )
+        symbols, drawn = _dispatched(tmp_path, {"Chan.swift": protocol})
+        assert _pairs(symbols, drawn) == [("Chan.write@Chan.swift:2", "Chan.write@Chan.swift:5")]
+
+    def test_control_a_synchronous_default_of_an_async_requirement(self, tmp_path: Path) -> None:
+        protocol = (
+            "protocol Chan {\n    func write(_ v: Int) async -> Int\n}\n"
+            "extension Chan {\n    func write(_ v: Int) -> Int { 0 }\n}\n"
+        )
+        symbols, drawn = _dispatched(tmp_path, {"Chan.swift": protocol})
+        assert _pairs(symbols, drawn) == [("Chan.write@Chan.swift:2", "Chan.write@Chan.swift:5")]

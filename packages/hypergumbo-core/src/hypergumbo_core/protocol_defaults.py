@@ -51,13 +51,14 @@ WHICH PAIRS. A member is a default implementation of a requirement when:
   a typealias, a renamed generic parameter) is not paired, and a call
   between the two stays a tie.
 
-NOT TOLD APART: EFFECTS. An ``async`` member cannot witness a synchronous
-requirement (swift-nio's ``Channel.writeAndFlush`` and its ``async``
-overload in an extension of ``Channel``), and a throwing one a non-throwing
-requirement. The Swift analyzer records effects nowhere a reader can see
-(not in ``signature``, ``modifiers`` or ``meta``; ``async`` enters the
-stable id's hash only), so a member that differs from a requirement by its
-effects alone is paired with it.
+EFFECTS. An ``async`` member (``async`` in ``Symbol.modifiers``) is no
+default of a synchronous requirement: it cannot witness it (swift-nio's
+``Channel.writeAndFlush`` and its ``async`` overload in an extension of
+``Channel``), and a call between the two stays a tie. A synchronous member
+is paired with an ``async`` requirement, which it may witness. ``throws`` is
+not recorded and decides nothing: a throwing member cannot witness a
+non-throwing requirement, so a member that differs from a requirement by
+throwing alone is paired with it.
 
 A member of a protocol's extension that matches no requirement is no default
 implementation: Swift dispatches it statically, and a call binds it directly.
@@ -160,7 +161,8 @@ def default_implementations(
     """Of ``members``, the default implementations of ``requirement``, a
     requirement of ``protocol`` (module docstring, "Which pairs"): each
     written outside every body of a type of the protocol's chain, in an
-    extension of ``protocol`` itself, with the requirement's signature."""
+    extension of ``protocol`` itself, with the requirement's signature, and
+    not ``async`` where the requirement is synchronous."""
     if not is_requirement(requirement, protocol):
         return []
     own_chain = world.chain(protocol)
@@ -169,6 +171,8 @@ def default_implementations(
     found: list["Symbol"] = []
     for member in members:
         if member is requirement or _signature(member) != signature:
+            continue
+        if "async" in member.modifiers and "async" not in requirement.modifiers:
             continue
         if any(_inside(member, t) for t in namesakes):
             continue
