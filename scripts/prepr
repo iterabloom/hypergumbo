@@ -30,11 +30,17 @@
 # pass cache's environment id: the Python version and the installed
 # distributions, hypergumbo_core/run_state.py; unknown when it cannot be
 # read), switches= (PREPR_FINAL, PREPR_SELF_CLAIMS, PREPR_PER_PACKAGE,
-# PREPR_SMART_FLAGS), quick= (the quick files) and rerun= (the log
-# directory of the run this one leans on, or none). A step a rerun may lean
-# on adds a line `vouch<TAB><step><TAB><what><TAB><commit><TAB><log dir>`
-# when it passes: the commit it really ran at and the log directory of the
-# run that ran it.
+# PREPR_SMART_FLAGS), quick= (the quick files), rerun= (the log directory
+# of the run this one leans on, or none) and dirty= (the first path `git
+# status --porcelain --untracked-files=all` names at the start, tracker data,
+# the manifest and docs/ARCHITECTURE.md aside; empty when the tree is clean).
+# A step a rerun may lean on adds a line
+# `vouch<TAB><step><TAB><what><TAB><commit><TAB><log dir>` when it passes: the
+# commit it really ran at and the log directory of the run that ran it. A
+# pass of a dirty tree is not a pass of a commit: no vouch line is written
+# while the tree is dirty, at the start or when the step passes (a line
+# `no vouch for <step>: the working tree is not clean (<path>)` stands in its
+# place; the step's own rc line stays).
 #
 # IT REFUSES TO START, before any step, in five cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
@@ -203,8 +209,10 @@
 #     docs/ARCHITECTURE.md (prepr's own commits) and tracker data aside, is a
 #     test file (tests/test_*.py or tests/BRANCHES_test_*.py, at the top or in
 #     a package) or a tests/conftest.py, and still exists;
-#   - the working tree is clean (untracked files that git does not ignore
-#     included; tracker data aside);
+#   - that run's record says its tree was clean (dirty= empty; a record
+#     without the field is refused), and this working tree is clean
+#     (untracked files that git does not ignore included; tracker data
+#     aside): a rerun leans only on runs of a clean tree and runs on one;
 #   - the self-selected run passed there, or was itself vouched for there
 #     (reruns chain: the vouch carries the commit the run really ran at);
 #   - at least one test file changed since that pass.
@@ -323,11 +331,15 @@ EOF
 SWITCHES="PREPR_FINAL=${PREPR_FINAL:-0} PREPR_SELF_CLAIMS=${PREPR_SELF_CLAIMS:-0} PREPR_PER_PACKAGE=${PREPR_PER_PACKAGE:-decided} PREPR_SMART_FLAGS=$FLAGS"
 RERUN=""
 [ -z "${PREPR_RERUN:-}" ] || RERUN=$(realpath -m "$PREPR_RERUN")
-RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}"
-
-# PREPR_RERUN (AFTER A LATE STOP in the header). What may differ from a pass without touching it:
-# prepr's own commits (the manifest, docs/ARCHITECTURE.md) and tracker data, as for the pass cache.
+# What may differ from a pass without touching it: prepr's own commits (the manifest,
+# docs/ARCHITECTURE.md) and tracker data, as for the pass cache.
 INERT='^(\.ci/affected-tests\.txt|docs/ARCHITECTURE\.md)$|(^|/)\.ops/.*\.ops$'
+# The first path that makes the tree differ from HEAD (THE SUMMARY'S SECOND LINE: dirty=).
+dirty_path() { git status --porcelain --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1; }
+DIRTY=$(dirty_path)
+RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}${TAB}dirty=$(clean "$DIRTY")"
+
+# PREPR_RERUN (AFTER A LATE STOP in the header).
 TEST_FILE='^(packages/[^/]+/)?tests/(test_|BRANCHES_test_)[^/]*\.py$'
 CONFTEST='^(packages/[^/]+/)?tests/conftest\.py$'
 changed_since() { git diff --no-renames --name-only "$1" "$HEAD_SHA" -- | grep -vE "$INERT"; }
@@ -347,10 +359,20 @@ leaned_on() {
   done
   return 0
 }
+# vouch <step> <what> <commit> <log dir>: the line a rerun leans on, written only while the tree
+# is that commit (clean at the start and now): a pass of a dirty tree is not a pass of a commit.
+vouch() {
+  local now; now=$(dirty_path)
+  if [ -n "$DIRTY$now" ]; then
+    say "no vouch for $1$([ "$2" = - ] || printf ' %s' "$2"): the working tree is not clean (${now:-$DIRTY}): a pass of a dirty tree is not a pass of a commit"
+    return 0
+  fi
+  say "vouch${TAB}$1${TAB}$2${TAB}$3${TAB}$4"
+}
 # Copy the pass leaned on into this run's summary (so a rerun of this one can lean on it too) and
 # name it in the verdict: lean <step> <what> <name in the verdict> [<more about it>].
 lean() {
-  say "vouch${TAB}$1${TAB}$2${TAB}$LEAN_SHA${TAB}$LEAN_DIR"
+  vouch "$1" "$2" "$LEAN_SHA" "$LEAN_DIR"
   NOT_HERE+=("$3, passed at ${LEAN_SHA:0:12} in $LEAN_DIR${4:+, $4}")
 }
 VOUCHES=""; SEL_SHA=""; SEL_DIR=""; RUN_FILES=""
@@ -364,10 +386,12 @@ if [ -n "$RERUN" ]; then
   for field in root env base_tree switches quick; do
     [ "$(field_of "$THEIRS" $field)" = "$(field_of "$RECORD" $field)" ] || refuse "PREPR_RERUN: $field differs: '$(field_of "$THEIRS" $field)' in $EARLIER, '$(field_of "$RECORD" $field)' here; run prepr in full"
   done
+  printf '%s\n' "$THEIRS" | tr '\t' '\n' | grep -q '^dirty=' || refuse "PREPR_RERUN: the record in $EARLIER has no dirty= field (a run that predates it): run prepr in full"
+  their_dirty=$(field_of "$THEIRS" dirty)
+  [ -z "$their_dirty" ] || refuse "PREPR_RERUN: $EARLIER ran on a working tree that was not clean (its record's dirty=$their_dirty): what passed there is not a pass of a commit, and a rerun leans only on runs of a clean tree; run prepr in full"
   head=$(field_of "$THEIRS" head)
   git merge-base --is-ancestor "$head" HEAD 2>/dev/null || refuse "PREPR_RERUN: head $head of $EARLIER is not an ancestor of HEAD (rebased, reset or gone): run prepr in full"
-  dirty=$(git status --porcelain --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1)
-  [ -z "$dirty" ] || refuse "PREPR_RERUN: the working tree is not clean ($dirty): a rerun judges commits only; commit it or remove it"
+  [ -z "$DIRTY" ] || refuse "PREPR_RERUN: the working tree is not clean ($DIRTY): a rerun leans only on runs of a clean tree, and runs on one; commit what belongs to the change, then run prepr in full"
   VOUCHES=$(grep -a "^vouch$TAB" "$EARLIER")
   IFS=$'\t' read -r _ _ _ SEL_SHA SEL_DIR < <(printf '%s\n' "$VOUCHES" | grep -a "^vouch${TAB}selected$TAB" | tail -1)
   [ -n "$SEL_SHA" ] || refuse "PREPR_RERUN: the self-selected run did not pass in $EARLIER, and nothing there vouches for it: run prepr in full"
@@ -584,7 +608,7 @@ else
   grep -a '^Pass cache' "$T/selected.log" | head -1 | cut -c1-200 | sed 's/^/  /' >> "$S"
   restore_manifest
   [ $rc = 0 ] || stop "self-selected run; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
-  say "vouch${TAB}selected${TAB}-${TAB}$HEAD_SHA${TAB}$T"
+  vouch selected - "$HEAD_SHA" "$T"
 fi
 
 # 8. Regenerate docs/ARCHITECTURE.md only when CI's own check (1 s) would fail, or the doc is
@@ -631,7 +655,7 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
     fi
     PKGCOV_DIR=$T/pkgcov step scripts/check-package-coverage --serial "$pkg" > "$T/pkgcov_$pkg.log" 2>&1; rc=$?
     say "check-package-coverage --serial $pkg rc=$rc $(tail -1 "$T/pkgcov_$pkg.log" | cut -c1-110)"
-    if [ $rc = 0 ]; then say "vouch${TAB}pkgcov${TAB}$d${TAB}$(git rev-parse HEAD)${TAB}$T"; else red="$red $pkg"; fi
+    if [ $rc = 0 ]; then vouch pkgcov "$d" "$(git rev-parse HEAD)" "$T"; else red="$red $pkg"; fi
   done
   restore_manifest
   [ -z "$red" ] || stop "package coverage:$red; see $T/pkgcov_<package>.log"
@@ -690,7 +714,7 @@ if [ -n "$WHY" ]; then
     # worktree that pin is what makes the tests import the worktree's source.
     COVERAGE_CORE=ctrace PYTHONPATH=$STUBS${PYTHONPATH:+:$PYTHONPATH} step scripts/smart-test $files -n 3 > "$log" 2>&1; rc=$?
     say "$d rc=$rc $(date -u +%H:%M:%SZ) $(verdict_of "$log")"
-    [ $rc != 0 ] || say "vouch${TAB}alone${TAB}$d${TAB}$(git rev-parse HEAD)${TAB}$T"
+    [ $rc != 0 ] || vouch alone "$d" "$(git rev-parse HEAD)" "$T"
     restore_manifest
   done
 else
