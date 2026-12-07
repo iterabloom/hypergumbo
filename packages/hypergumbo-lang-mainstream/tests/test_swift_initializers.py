@@ -595,6 +595,31 @@ func use(x: Int) {
         assert _at(built, 15) == [(15, "use", "B", 5), (15, "use", "B.init", 6)]
         assert _at(built, 16) == [(16, "use", "C", 9), (16, "use", "C.init", 10)]
 
+    def test_a_delegation_ranks_an_exact_binding_where_the_facts_show_it(
+        self, tmp_path: Path,
+    ) -> None:
+        # ``self.init(a: z)``: ``init(a:)`` binds exactly and ``init(a:b:)``
+        # only with its default. In ``S`` both write ``a: Int``, so Swift's
+        # rank holds (``_swift_not_outranked``) and the delegation runs
+        # ``init(a:)``. In ``T`` the defaulted one writes ``a: String``, and
+        # nothing states ``z``'s type: the rank is a guess, so the defaulted
+        # one stays beside the exact one and the call is reported.
+        result, by_id = _analyze(tmp_path, {"A.swift": """\
+struct S {
+    init(a: Int) {}
+    init(a: Int, b: Int = 0) {}
+    init(z: Int) { self.init(a: z) }
+}
+struct T {
+    init(a: Int) {}
+    init(a: String, b: Int = 0) {}
+    init(z: Int) { self.init(a: z) }
+}
+"""})
+        calls = _calls(result, by_id)
+        assert _at(calls, 4) == [(4, "S.init", "S.init", 2)]
+        assert _at(calls, 9) and not [c for c in _at(calls, 9) if c[3] is not None]
+
     def test_a_key_path_fit_is_no_ground_for_the_rank(self, tmp_path: Path) -> None:
         # ``P(\\.a)``: ``init(_: KeyPath<R, Int>)`` binds exactly and the
         # literal's fit for it is read from the type's NAME, which may only
