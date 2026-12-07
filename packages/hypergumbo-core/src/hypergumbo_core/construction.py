@@ -535,6 +535,22 @@ def _swift_library_name(name: str, world: Optional[ConstructionWorld]) -> bool:
     )
 
 
+def attribute_may_add_initializers(declared: "Symbol") -> bool:
+    """Whether the Swift type ``declared`` carries an attribute that is not
+    the language's own (``language_attributes.is_language_attribute``, the
+    table ``dead-code-maybe --exclude-annotated`` reads too): it may be a
+    macro whose expansion adds initializers (``@DependencyClient``,
+    ``@MemberwiseInit``, ``@Reducer``), and what it adds is not known. The
+    first rule of Swift's competitor row (:func:`_swift_undeclared_may_run`),
+    asked also by the ``super.init`` walk (the inherited-calls pass's
+    ``_designated_initializers``), so the two read one rule."""
+    decorators = (declared.meta or {}).get("decorators") or []
+    return any(
+        not isinstance(d, Mapping) or not is_language_attribute("swift", str(d.get("name")))
+        for d in decorators
+    )
+
+
 def _swift_undeclared_may_run(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
     world: Optional[ConstructionWorld] = None,
@@ -542,12 +558,10 @@ def _swift_undeclared_may_run(
     """Swift's row: whether an initializer the source does not declare may
     run for a call of the type's name. Each rule is Swift's own:
 
-    * An attribute on the type that is not the language's own
-      (``language_attributes.is_language_attribute``, the table
-      ``dead-code-maybe --exclude-annotated`` reads too) may be a macro
-      whose expansion adds initializers (``@DependencyClient``,
-      ``@MemberwiseInit``, ``@Reducer``): what it adds is not known, so it
-      competes.
+    * An attribute on the type that is not the language's own may be a
+      macro whose expansion adds initializers
+      (:func:`attribute_may_add_initializers`): what it adds is not known,
+      so it competes.
     * A ``struct`` whose BODY declares no init has the memberwise
       initializer (and ``init()`` when every stored property has a value);
       an init declared in an extension does not take it away. The
@@ -594,11 +608,7 @@ def _swift_undeclared_may_run(
     # schema generator imports this module with no site-packages on the path.
     from .overload_arity import PARAMETERS_KEY
 
-    decorators = (constructed.meta or {}).get("decorators") or []
-    if any(
-        not isinstance(d, Mapping) or not is_language_attribute("swift", str(d.get("name")))
-        for d in decorators
-    ):
+    if attribute_may_add_initializers(constructed):
         return True
     own = [i for i in initializers if _inside(i, constructed)]
     arguments = stated_arguments(stated)

@@ -529,3 +529,41 @@ class TestARequiredShapeIsADeclaredInitOfItsType:
         use = "func use() -> Method { Method(rawValue: \"GET\") }\n"
         symbols, _, edges, _ = _linked(tmp_path, {"A.swift": method, "B.swift": use})
         assert _chosen(symbols, edges, "B.swift", 1) == ["Method.init@A.swift:3"]
+
+
+class TestTheSuperInitWalkStopsAtAMacro:
+    """The re-check's ``fx/n_e10b``: a class an attribute may give
+    initializers (``construction.attribute_may_add_initializers``, the
+    competitor row's rule) ends the ``super.init`` walk with nothing drawn,
+    the superclass itself or one above it."""
+
+    _BASE = "class Base {\n    init() { }\n    init(x: Int) { }\n}\n"
+
+    def test_the_superclass_carries_a_macro(self, tmp_path: Path) -> None:
+        mid = "import MemberwiseInit\n@MemberwiseInit\nclass Mid: Base { let x: Int }\n"
+        leaf = "class Leaf: Mid {\n    init() { super.init(x: 1) }\n}\n"
+        symbols, stubs, edges, passed = _linked(
+            tmp_path, {"A.swift": self._BASE, "M.swift": mid, "L.swift": leaf},
+        )
+        assert _delegation(symbols, stubs, "L.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "L.swift", 2) == []
+        assert _refused(passed, stubs, symbols, "L.swift", 2) == []
+
+    def test_a_class_above_the_superclass_carries_a_macro(self, tmp_path: Path) -> None:
+        top = "import MemberwiseInit\n@MemberwiseInit\nclass Top: Base { let x: Int }\n"
+        mid = "class Mid: Top { }\n"
+        leaf = "class Leaf: Mid {\n    init() { super.init(x: 1) }\n}\n"
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": self._BASE, "T.swift": top, "M.swift": mid, "L.swift": leaf},
+        )
+        assert _delegation(symbols, stubs, "L.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "L.swift", 2) == []
+
+    def test_control_a_language_attribute_does_not_stop_it(self, tmp_path: Path) -> None:
+        mid = "import Foundation\n@objcMembers\nclass Mid: Base { }\n"
+        leaf = "class Leaf: Mid {\n    init() { super.init(x: 1) }\n}\n"
+        symbols, stubs, edges, _ = _linked(
+            tmp_path, {"A.swift": self._BASE, "M.swift": mid, "L.swift": leaf},
+        )
+        assert _delegation(symbols, stubs, "L.swift", 2).get("super_receiver") is True
+        assert _runs(symbols, edges, "L.swift", 2) == ["Base.init@A.swift:3"]
