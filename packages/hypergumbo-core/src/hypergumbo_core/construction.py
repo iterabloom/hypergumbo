@@ -888,8 +888,11 @@ def initializers_taking(
 
     The caller weighs the initializers the source does not declare first,
     or knows there are none: a Swift ``super.init(..)``, whose candidates
-    are the superclass's designated initializers, every one of them
-    declared (the inherited-calls pass, ``delegation_edges``)."""
+    are the designated initializers the superclass's body declares or
+    inherits, the walk having stopped with none at a class the run cannot
+    see or whose attribute may add initializers
+    (:func:`attribute_may_add_initializers`; the inherited-calls pass,
+    ``delegation_edges``)."""
     # Imported here, not at the top: ``slice`` imports this module, the schema
     # generator imports ``slice`` with no site-packages on the path, and
     # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.
