@@ -167,7 +167,9 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      (WI-sogof); a call in no function is anchored on its enclosing class or
      protocol body, else the file (INV-bamij).
    - A construction of a type this file declares in view -- ``T(...)`` once
-     ``T`` resolves to a type, ``T.init(...)`` -- is an ``instantiates`` edge
+     ``T`` resolves to a type, ``T.init(...)``, ``Self.init(...)`` and a
+     ``self.init(...)`` outside an initializer (on the metatype, in a type
+     member) -- is an ``instantiates`` edge
      to the type, and a second, same caller and line, to the ``init`` the
      core's chooser selects (``construction.chosen_initializer``, the rule the
      inherited-calls pass applies across files): among the inits
@@ -189,8 +191,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      one): the analyzer's own oracle, which the pass does not have. Several
      left, or none, leave the type edge alone: no init is picked by
      position (ADR-0064 rulings 3, 4).
-   - ``self.init`` / ``Self.init`` / ``super.init`` run an init without
-     constructing, where the call's POSITION gives the type (the enclosing
+   - ``self.init`` in an initializer and ``super.init`` run an init without
+     constructing (a delegation), where the call's POSITION gives the type (the enclosing
      type's declaration -- in an extension, the extended type where this file
      declares it in view -- or the class's superclass): a ``calls`` edge to
      the init the analyzer's own rule chooses among that type's
@@ -4851,12 +4853,22 @@ def _extract_edges_from_file(
                             _receiver.type in ("self_expression", "super_expression")
                             or node_text(_receiver, source) == "Self"
                         )
+                        # Only ``self.init`` written in an initializer, and
+                        # ``super.init`` (which Swift allows nowhere else),
+                        # delegate. ``Self.init(..)``, and ``self.init(..)``
+                        # on the metatype in a type member, construct the
+                        # enclosing type as ``T(..)`` does.
+                        _delegates = _receiver is not None and (
+                            _receiver.type == "super_expression"
+                            or (_receiver.type == "self_expression"
+                                and current_function.kind == "constructor")
+                        )
                         if _own_type:
                             # The enclosing type, or its superclass.
                             _init_by = resolved_by.OWN_TYPE
-                        elif _built is not None:
+                        if not _delegates and _built is not None:
                             _draw_construction(
-                                _built, node, current_function, _line, resolved_by.QUALIFIED,
+                                _built, node, current_function, _line, _init_by,
                             )
                             resolved = True
                         if not resolved:

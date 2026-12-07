@@ -7,8 +7,9 @@
 (``construction.chosen_initializer``), a second to the init: the candidates
 ``construction.initializers_by_name`` places under the type, the competitor
 row with the run's tables (an extension's conformance in another file
-included), the analyzer's own screen. ``self.init`` / ``Self.init`` run an
-init without constructing and stay ``calls``.
+included), the analyzer's own screen. ``Self.init(..)`` is such a
+construction; ``self.init`` in an initializer and ``super.init`` run an init
+without constructing and stay ``calls``.
 """
 from __future__ import annotations
 
@@ -83,12 +84,26 @@ def test_an_extension_of_a_shadowed_library_type_is_not_the_nested_types(
     assert _at(tmp_path, files, "A.swift", 7) == [("instantiates", "Result", 2)]
 
 
-def test_self_init_runs_an_init_without_constructing(tmp_path: Path) -> None:
+def test_self_init_in_an_initializer_runs_an_init_without_constructing(tmp_path: Path) -> None:
+    """Only ``self.init`` in an initializer (and ``super.init``) delegates.
+    ``Self.init(a: 1)`` constructs ``S`` as ``S(a: 1)`` does, and so does
+    ``self.init`` on the metatype in a static member; this replaces a pin
+    that held ``Self.init`` in a static member as a delegating ``calls``."""
     files = {"A.swift": "struct S {\n    init(a: Int) {}\n"
                         "    static func make() -> S { Self.init(a: 1) }\n"
-                        "    init(b: Int) { self.init(a: b) }\n}\n"}
-    assert _at(tmp_path, files, "A.swift", 3) == [("calls", "S.init", 2)]
+                        "    init(b: Int) { self.init(a: b) }\n"
+                        "    static func meta() -> S { self.init(a: 2) }\n"
+                        "    func copy() -> S { Self.init(a: 3) }\n"
+                        "    static func plain() -> S { S(a: 4) }\n}\n"
+                        "class C {\n    init(a: Int) {}\n"
+                        "    class func make() -> C { Self.init(a: 1) }\n}\n"}
+    constructs = [("instantiates", "S", 1), ("instantiates", "S.init", 2)]
+    for line in (3, 5, 6, 7):
+        assert _at(tmp_path, files, "A.swift", line) == constructs, line
     assert _at(tmp_path, files, "A.swift", 4) == [("calls", "S.init", 2)]
+    assert _at(tmp_path, files, "A.swift", 11) == [
+        ("instantiates", "C", 9), ("instantiates", "C.init", 10),
+    ]
 
 
 def _tie(tmp_path: Path, files: dict[str, str], path: str, line: int) -> list[list[int]]:
