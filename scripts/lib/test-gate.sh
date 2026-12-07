@@ -29,11 +29,11 @@
 # `runs` lock, so the two can never wait for each other.
 #
 # WHO PASSES WITHOUT WAITING: a run in the checkout of the pre-PR run that holds the gate.
-# That holder is read from the kernel, never from a variable or a file anyone can write:
-# /proc/locks says the gate is held WRITE (its pid there is the `flock` helper that took it,
-# long gone), the `lock:` lines of /proc/<pid>/fdinfo/* name the processes that hold that
-# open file, and /proc/<pid>/cwd of the holder is compared with the run's checkout by device
-# and inode (two spellings of one directory, through a symlink, are one checkout). prepr
+# That holder is read from the kernel, never from a variable or a file anyone can write: a
+# process whose descriptor is the gate file and carries a `lock:` line in its fdinfo
+# (test_gate_holders), and /proc/<pid>/cwd of the holder is compared with the run's checkout
+# by the shell's -ef (two spellings of one directory, through a symlink, are one checkout;
+# both sides are stat-ed through the same view, so overlayfs does not matter). prepr
 # `cd`s to its checkout, so its children pass; a worker passes only by running in the
 # orchestrator's checkout, where it would test the orchestrator's code. When the holder
 # cannot be read, the run waits, and reads again at each pass.
@@ -86,29 +86,23 @@ test_gate_seconds() {
     fi
 }
 
-# The file's lock id as /proc/locks prints it: major:minor in hex, the inode in decimal.
-test_gate_lock_id() {
-    local d i
-    d=$(stat -L -c %d "$1" 2>/dev/null) && i=$(stat -L -c %i "$1" 2>/dev/null) || return 1
-    printf '%02x:%02x:%s\n' $(( ((d >> 8) & 0xfff) | ((d >> 32) & ~0xfff) )) \
-        $(( (d & 0xff) | ((d >> 12) & ~0xff) )) "$i"
-}
-
-# The pids whose open descriptors carry a <WRITE|READ> flock on <file>, one a line. Waiters
-# are not holders (they are `->` lines in /proc/locks and carry no fdinfo lock line).
+# The pids that hold a <WRITE|READ|ANY> flock on <file>, one a line, read from /proc alone: a
+# process holds it when one of its descriptors IS that file (the link /proc/<pid>/fd/<n> reads
+# the file's canonical path) and that descriptor's /proc/<pid>/fdinfo/<n> has a `lock:` line of
+# that kind. Only a descriptor whose open file holds the lock has one: a waiter and a plain
+# opener have none. Never by the device and inode /proc/locks prints: on overlayfs (CI's
+# containers) and btrfs they are not the numbers stat gives. One `find` walks /proc, pruned to
+# the fd directories (a glob of every descriptor of every process could pass ARG_MAX).
 test_gate_holders() {
-    local id
-    id=$(test_gate_lock_id "$1") || return 0
-    grep -qE "^[0-9]+: FLOCK +ADVISORY +$2 [0-9]+ $id " /proc/locks 2>/dev/null || return 0
-    grep -lsE "^lock:.*FLOCK +ADVISORY +$2 [0-9]+ $id " /proc/[0-9]*/fdinfo/* 2>/dev/null \
-        | cut -d/ -f3 | sort -un || true
-}
-
-# Whether two paths are one directory (device and inode; never by spelling).
-test_gate_same_dir() {
-    local a b
-    a=$(stat -L -c '%d:%i' "$1" 2>/dev/null) && b=$(stat -L -c '%d:%i' "$2" 2>/dev/null) || return 1
-    [ "$a" = "$b" ]
+    local path kind=$2 pid fd
+    path=$(realpath -e -- "$1" 2>/dev/null) || return 0
+    [ "$kind" != ANY ] || kind='(READ|WRITE)'
+    find /proc -maxdepth 3 \( -path '/proc/*/*' ! -path '/proc/[0-9]*/fd' ! -path '/proc/[0-9]*/fd/*' -prune \) \
+            -o -path '/proc/[0-9]*/fd/*' -printf '%p\t%l\n' 2>/dev/null \
+        | W=$path awk -F'\t' '$2 == ENVIRON["W"] { print $1 }' \
+        | while IFS=/ read -r _ _ pid _ fd; do
+            grep -qsE "^lock:.*FLOCK +ADVISORY +$kind " "/proc/$pid/fdinfo/$fd" && echo "$pid"
+        done | sort -un
 }
 
 test_gate_clock() { date -u -d "@$1" +%H:%MZ; }
@@ -178,7 +172,7 @@ test_gate_pass() {
             for h in $holders; do
                 # The holder's checkout is this run's, or this process shares the holder's
                 # open file (it inherited it: a descendant of the pre-PR run).
-                if test_gate_same_dir "/proc/$h/cwd" "$root" || [ "$h" = "$BASHPID" ]; then
+                if [ "/proc/$h/cwd" -ef "$root" ] || [ "$h" = "$BASHPID" ]; then
                     own=$h
                 fi
             done
