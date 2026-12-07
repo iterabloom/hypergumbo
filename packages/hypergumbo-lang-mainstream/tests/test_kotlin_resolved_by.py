@@ -90,8 +90,8 @@ def test_every_route_of_one_file(tmp_path: Path) -> None:
     assert _mark(edges, 14, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 15, "Main.helper", "ast_call") == "own_type"
     assert _mark(edges, 16, "Svc.run", "ast_call") == "receiver_type"
-    # A construction is ``instantiates`` (WI-bajik).
-    assert _mark(edges, 17, "Svc", "ast_new", "instantiates") == "import"
+    # A construction is ``instantiates``, with the call's evidence (WI-bajik).
+    assert _mark(edges, 17, "Svc", "ast_call", "instantiates") == "import"
     assert _mark(edges, 18, "Svc.stop", "ast_call") == "receiver_type"
     assert _mark(edges, 19, "Svc.make", "ast_call") == "qualified"
     assert _mark(edges, 20, "Svc.build", "ast_call") == "qualified"
