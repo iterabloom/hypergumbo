@@ -33,7 +33,9 @@
 # PREPR_SMART_FLAGS), quick= (the quick files), rerun= (the log directory
 # of the run this one leans on, or none) and dirty= (the first path `git
 # status --porcelain --untracked-files=all` names at the start, tracker data,
-# the manifest and docs/ARCHITECTURE.md aside; empty when the tree is clean).
+# the manifest and docs/ARCHITECTURE.md aside; empty when the tree is clean)
+# and pythonpath= (PYTHONPATH as given, not resolved: in a linked worktree
+# the pin decides whether the tests import its source or the main checkout's).
 # A step a rerun may lean on adds a line
 # `vouch<TAB><step><TAB><what><TAB><commit><TAB><log dir>` when it passes: the
 # commit it really ran at and the log directory of the run that ran it. A
@@ -202,8 +204,8 @@
 # PREPR_RERUN=<log dir> is checked by this script, not claimed by its caller.
 # It is REFUSED (exit 2, naming the field or the file) unless all hold:
 #   - that directory is not this run's, and its prepr.txt has a record line
-#     whose root, env, base_tree, switches and quick equal this run's (env not
-#     unknown);
+#     whose root, env, base_tree, switches, quick and pythonpath equal this
+#     run's (env not unknown);
 #   - its head, and the commit of each pass it vouches for, is an ancestor of
 #     HEAD;
 #   - every path changed since each of those passes, the manifest,
@@ -345,7 +347,7 @@ INERT='^(\.ci/affected-tests\.txt|docs/ARCHITECTURE\.md)$|(^|/)\.ops/.*\.ops$'
 # The first path that makes the tree differ from HEAD (THE SUMMARY'S SECOND LINE: dirty=).
 dirty_path() { git status --porcelain --untracked-files=all | cut -c4- | grep -vE "$INERT" | head -1; }
 DIRTY=$(dirty_path)
-RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}${TAB}dirty=$(clean "$DIRTY")"
+RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TAB}env=$ENV_ID${TAB}switches=$(clean "$SWITCHES")${TAB}quick=$(clean "$QUICK")${TAB}rerun=${RERUN:-none}${TAB}dirty=$(clean "$DIRTY")${TAB}pythonpath=$(clean "${PYTHONPATH:-}")"
 
 # PREPR_RERUN (AFTER A LATE STOP in the header).
 TEST_FILE='^(packages/[^/]+/)?tests/(test_|BRANCHES_test_)[^/]*\.py$'
@@ -391,7 +393,7 @@ if [ -n "$RERUN" ]; then
   THEIRS=$(grep -a "^record$TAB" "$EARLIER")
   [ "$(printf '%s' "$THEIRS" | grep -c '^record')" = 1 ] || refuse "PREPR_RERUN: $EARLIER has no record line (a run that predates reruns): run prepr in full"
   [ "$ENV_ID" != unknown ] || refuse "PREPR_RERUN: this run's environment id could not be read (with $PY, from packages/hypergumbo-core/src/hypergumbo_core/run_state.py): run prepr in full"
-  for field in root env base_tree switches quick; do
+  for field in root env base_tree switches quick pythonpath; do
     [ "$(field_of "$THEIRS" $field)" = "$(field_of "$RECORD" $field)" ] || refuse "PREPR_RERUN: $field differs: '$(field_of "$THEIRS" $field)' in $EARLIER, '$(field_of "$RECORD" $field)' here; run prepr in full"
   done
   printf '%s\n' "$THEIRS" | tr '\t' '\n' | grep -q '^dirty=' || refuse "PREPR_RERUN: the record in $EARLIER has no dirty= field (a run that predates it): run prepr in full"
