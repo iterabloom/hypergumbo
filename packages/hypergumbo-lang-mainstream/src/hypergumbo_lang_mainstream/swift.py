@@ -191,6 +191,21 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      one): the analyzer's own oracle, which the pass does not have. Several
      left, or none, leave the type edge alone: no init is picked by
      position (ADR-0064 rulings 3, 4).
+   - Constructions the SYNTAX shows, whichever file declares the type: a
+     generic ``T<X>(..)`` (``constructor_expression``: Swift writes no type
+     arguments on a function call), ``T.init(..)`` on a type's spelling,
+     ``Self(..)`` (where this file declares the enclosing type), and an
+     implicit ``.init(..)`` that initializes a declaration with a written
+     named type (``let x: T = .init(..)``, a property or a local; not an
+     optional, whose ``.init`` may be ``Optional``'s). The type this file
+     declares in view is drawn as above; any other is an unresolved
+     ``instantiates`` stub of the spelled name, which the pass binds as a
+     bare ``T(..)`` and a library type's stays on the stand-in
+     (``_construct_spelled``). An implicit ``.init`` in argument or return
+     position states no type and is reported as before; a function reference
+     ``T.init(x:)`` runs nothing and is no construction; a top-level
+     statement the grammar could not read (a multi-line ``where`` clause
+     recovered as ``Content == WithViewStore<..> { body }``) draws none.
    - ``self.init`` in an initializer and ``super.init`` run an init without
      constructing (a delegation), where the call's POSITION gives the type (the enclosing
      type's declaration -- in an extension, the extended type where this file
@@ -2080,7 +2095,10 @@ def _swift_call_arguments(
     its parameter list states their count (``arity``,
     :func:`_swift_closure_arity`).
     """
-    suffix = find_child_by_type(_swift_call_head(call, source), "call_suffix")
+    # A generic construction ``T<X>(..) { }`` (``constructor_expression``)
+    # holds its arguments and closures in one ``constructor_suffix``.
+    suffix_type = "constructor_suffix" if call.type == "constructor_expression" else "call_suffix"
+    suffix = find_child_by_type(_swift_call_head(call, source), suffix_type)
     args = find_child_by_type(suffix, "value_arguments") if suffix is not None else None
     entries: list[dict[str, Any]] = []
     for arg in (args.children if args is not None else []):
@@ -2096,7 +2114,7 @@ def _swift_call_arguments(
             ))
     trailing: Optional[int] = None
     pending: str | None = None
-    closures = find_child_by_type(call, "call_suffix")
+    closures = find_child_by_type(call, suffix_type)
     for child in closures.children if closures is not None else []:
         if child.type == "simple_identifier":
             pending = _swift_name(child, source)
@@ -2110,6 +2128,40 @@ def _swift_call_arguments(
             ))
             pending = None
     return entries, trailing
+
+
+def _swift_written_type_of_value(call: "tree_sitter.Node", source: bytes) -> str | None:
+    """The type written on the declaration ``call`` initializes, ``T`` in
+    ``let x: T = .init(..)`` (a property or a local; a ``try`` / ``await``
+    in front is looked through), without its type arguments; ``None`` when
+    the call is no declaration's value, or the declaration writes no type
+    or one that is not a named type (an optional, whose ``.init`` may be
+    ``Optional``'s, a collection, a tuple, a function type)."""
+    value = call
+    while value.parent is not None and value.parent.type in ("try_expression", "await_expression"):
+        value = value.parent
+    decl = value.parent
+    if decl is None or decl.type != "property_declaration":
+        return None
+    for clause in _swift_declaration_clauses(decl):
+        if clause and clause[-1].id == value.id:
+            written = next((c for c in clause if c.type == "type_annotation"), None)
+            named = list(written.named_children) if written is not None else []
+            if len(named) == 1 and named[0].type == "user_type":
+                return without_type_arguments(node_text(named[0], source))
+    return None
+
+
+def _swift_in_unread_top_level(node: "tree_sitter.Node") -> bool:
+    """Is ``node`` inside a top-level statement the parser could not read?
+    A generic declaration's ``where`` clause the grammar does not take
+    (``Content == WithViewStore<..> { body }``) is recovered as a
+    top-level expression, its type and the declaration's body read as a
+    construction with a trailing closure."""
+    top = node
+    while top.parent is not None and top.parent.parent is not None:
+        top = top.parent
+    return top.parent is not None and top.has_error
 
 
 def _swift_is_function_reference(call: "tree_sitter.Node") -> bool:
@@ -4571,9 +4623,53 @@ def _extract_edges_from_file(
                     resolved_by=by,
                 ))
 
+    def _construct_spelled(
+        spelled: str, call: "tree_sitter.Node", caller: Symbol, line: int,
+    ) -> None:
+        # A construction the SYNTAX shows, of the type spelled ``spelled``
+        # (``T`` or ``A.B``, type arguments dropped): ``T<X>(..)``,
+        # ``T.init(..)``, ``let x: T = .init(..)``. The type this file
+        # declares where the call sees it is drawn (``_draw_construction``);
+        # a spelling that names no type (a ``U`` a local ``T`` does not
+        # declare) draws nothing; any other is reported as an
+        # ``instantiates`` stub of that name, which the pass binds as a
+        # bare ``T(..)`` (a library type's stays on the stand-in).
+        segments = spelled.split(".")
+        if all(_swift_is_type_spelling(seg) for seg in segments) and segments[0] not in declared_names:
+            built, final_miss = _lexical_walk(spelled, call)
+            if built is not None:
+                _draw_construction(built, call, caller, line, resolved_by.LEXICAL_SCOPE)
+                return
+            if final_miss:
+                return
+        arguments = _swift_call_arguments(call, source)[0]
+        edges.append(make_unresolved_edge(
+            "swift", caller.id, spelled, line, PASS_ID, run_id,
+            instantiates=True, argument_count=len(arguments), arguments=arguments,
+        ))
+
     def _undeclared(owner: str) -> bool:
         # A type the run declares no symbol for: a library's.
         return owner.rsplit(".", 1)[-1] not in type_decls
+
+    def _own_type_at(at: "tree_sitter.Node") -> tuple[str | None, Symbol | None]:
+        # The type ``self`` / ``Self`` is at ``at``: the enclosing type's
+        # declaration (inside an extension, the extended type where this
+        # file declares it in view, ``_lexical_type``), spelled, and its
+        # symbol when known.
+        owner = ".".join(_get_swift_type_ancestors(at, source)) or None
+        built = enclosing_declared_symbol(at, decl_index, _SWIFT_TYPE_DECL_NODES)
+        if built is None and owner is not None:
+            # In an ``extension``, which has no symbol: the type it
+            # extends, where this file declares it in view.
+            decl = at.parent
+            while decl is not None and decl.type not in _SWIFT_ID_TYPE_SCOPE_NODES:
+                decl = decl.parent
+            built = _lexical_type(owner, decl) if decl is not None else None
+        # The type's own chain when its declaration is known: a LOCAL
+        # type's holds its function (``Host.f.K``), which the type
+        # ancestors (``Host.K``) do not.
+        return (_swift_type_chain(built, module_of) if built is not None else owner), built
 
     def _init_owner(call: "tree_sitter.Node") -> tuple[str | None, Symbol | None]:
         # WI-sogof: the type an explicit ``.init(...)`` constructs, and its
@@ -4590,19 +4686,7 @@ def _extract_edges_from_file(
             return None, None
         spelled = _swift_name(receiver, source)
         if receiver.type == "self_expression" or spelled == "Self":
-            owner = ".".join(_get_swift_type_ancestors(call, source)) or None
-            built = enclosing_declared_symbol(call, decl_index, _SWIFT_TYPE_DECL_NODES)
-            if built is None and owner is not None:
-                # In an ``extension``, which has no symbol: the type it
-                # extends, where this file declares it in view.
-                decl = call.parent
-                while decl is not None and decl.type not in _SWIFT_ID_TYPE_SCOPE_NODES:
-                    decl = decl.parent
-                built = _lexical_type(owner, decl) if decl is not None else None
-            # The type's own chain when its declaration is known: a LOCAL
-            # type's holds its function (``Host.f.K``), which the type
-            # ancestors (``Host.K``) do not.
-            return (_swift_type_chain(built, module_of) if built is not None else owner), built
+            return _own_type_at(call)
         if receiver.type == "super_expression":
             decl = call.parent
             while decl is not None and decl.type != "class_declaration":
@@ -4887,6 +4971,16 @@ def _extract_edges_from_file(
                                 ),
                             ) if _owner and (_built is not None or _undeclared(_owner)) else None
                     if (
+                        _is_init_call and not resolved and not _own_type and _owner
+                        and _built is None
+                        and (_init_choice is None or not (_init_choice.ambiguous or _init_choice.symbol))
+                        and not _swift_is_function_reference(node)
+                    ):
+                        # ``T.init(..)`` of a type this file does not declare
+                        # in view constructs it, as ``T(..)`` does.
+                        _construct_spelled(_owner, node, current_function, _line)
+                        resolved = True
+                    if (
                         _init_choice is not None and not _init_choice.ambiguous
                         and _init_choice.symbol is not None
                     ):
@@ -4902,6 +4996,15 @@ def _extract_edges_from_file(
                             resolved_by=_init_by,
                         ))
                         resolved = True
+
+                    # ``let x: T = .init(..)``: the declaration's written type
+                    # is the one constructed. In argument or return position
+                    # an implicit ``.init`` states no type and is reported.
+                    if not resolved and _implicit == "init":
+                        _written = _swift_written_type_of_value(node, source)
+                        if _written is not None:
+                            _construct_spelled(_written, node, current_function, _line)
+                            resolved = True
 
                     if not resolved and has_receiver:
                         # ADR-0064: a call on a receiver is REPORTED, with what
@@ -5035,6 +5138,17 @@ def _extract_edges_from_file(
                         edges.append(_stub)
                         resolved = True
 
+                    # ``Self(..)`` constructs the enclosing type, where this
+                    # file declares it in view (in a protocol's extension
+                    # ``Self`` is the conforming type, which nothing names).
+                    if not resolved and not has_receiver and callee_name == "Self":
+                        _self_built = _own_type_at(node)[1]
+                        if _self_built is not None and _self_built.kind in _SWIFT_CONSTRUCTIBLE_KINDS:
+                            _draw_construction(
+                                _self_built, node, current_function, _line, resolved_by.OWN_TYPE,
+                            )
+                            resolved = True
+
                     # WI-kipof: a bare ``T(...)`` names the type its position
                     # sees -- the innermost block, type body or file of this
                     # file declaring ``T`` -- and constructs it
@@ -5071,6 +5185,20 @@ def _extract_edges_from_file(
                             ),
                             argument_count=_arg_count, arguments=_arguments,
                         ))
+
+        # A generic construction ``T<X>(..)``: Swift writes no type arguments
+        # on a function call, so the syntax alone says it constructs ``T``.
+        elif node.type == "constructor_expression":
+            _built_type = find_child_by_type(node, "user_type")
+            _caller = (
+                _get_enclosing_function(node, source, decl_index)
+                or enclosing_declared_symbol(node, decl_index, _TYPE_BODY_NODES)
+            )
+            if _built_type is not None and not (_caller is None and _swift_in_unread_top_level(node)):
+                _construct_spelled(
+                    without_type_arguments(node_text(_built_type, source)), node,
+                    _caller or file_anchor, node.start_point[0] + 1,
+                )
 
         # Function references in non-call contexts (INV-dinur).
         # Pattern 1: value_argument with bare simple_identifier — map(process)
