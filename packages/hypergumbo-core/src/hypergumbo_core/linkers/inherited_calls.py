@@ -271,6 +271,18 @@ table unless said otherwise:
   macro's, or one a protocol supplies), else the call's screen
   where its language's table reads labels or modifiers (``argument_fit``)
   before the count, then the stated types; one left is chosen.
+* A Swift DELEGATION, ``self.init(..)`` / ``super.init(..)`` in an
+  initializer (an ``init`` stub with ``enclosing_class`` and no qualifier or
+  receiver type), runs an initializer and constructs nothing: when the
+  delegated-to type is declared in another file than the call (in the
+  call's own file the analyzer binds it), a ``calls`` edge to the ONE
+  initializer of that type that takes the call (``delegation_edges``;
+  ``construction.initializers_taking``: the chooser above without its
+  competitor row), else unresolved, its candidates stated when several take
+  it. ``self.init``: the enclosing type. ``super.init``: the first name of the
+  class's clause when one repository class the file sees answers it, none
+  when its superclass chain may reach a library class, whose initializers
+  may be inherited and are not seen.
 
 A receiver stated by where it came from
 ---------------------------------------
@@ -356,8 +368,9 @@ from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
 from ..construction import (
-    ConstructionWorld, chooses_initializer, chosen_initializer, constructed_by_a_call,
-    initializers_by_name, rules_out_by_stated_types, world_of,
+    ConstructionWorld, _inside, _last, _named_in, _start, chooses_initializer,
+    chosen_initializer, constructed_by_a_call, initializers_by_name, initializers_taking,
+    rules_out_by_stated_types, swift_superclass_chain_leaves_the_repository, world_of,
 )
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1806,6 +1819,77 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             named_after_the_type(owner.language or ""),
         )
 
+    def delegation_edges(stub: Edge, caller: Symbol, ledger: _Ledger) -> list[Edge] | None:
+        """A Swift delegation, ``self.init(..)`` / ``super.init(..)`` in an
+        initializer, to an initializer declared in ANOTHER file than the
+        call: a ``calls`` edge (it constructs nothing) to the ONE initializer
+        of the delegated-to type that takes it (``construction.initializers_taking``:
+        the call's screen with ``@_disfavoredOverload`` read by no one, the
+        count, the stated types; no competitor row), or ``[]`` with the
+        candidates stated when several do. ``None``: the stub is no
+        delegation (an ``init`` called on the type the enclosing type names,
+        from an initializer, ``enclosing_class`` stated and no receiver
+        type or qualifier: the stub the Swift analyzer writes for one).
+
+        The delegated-to type: for ``self.init`` the enclosing type, the one
+        whose body holds the initializer, else the one the extension's chain
+        names from the caller's file (``construction._named_in``); its
+        candidates are its body's initializers and its extensions' the
+        caller's file sees (``construction.initializers_by_name``), the
+        caller left out. For ``super.init`` (``super_receiver``) the
+        enclosing class's superclass: the first name of its clause, when
+        exactly one repository CLASS the caller's file sees answers it (its
+        own module's before an imported one's); none when that class's
+        superclass chain may reach a library class
+        (``construction.swift_superclass_chain_leaves_the_repository``), whose
+        initializers it may inherit and the run does not see. A type
+        declared in the caller's own file was the analyzer's to answer
+        (``_choose_init``, its own rule): ``[]``."""
+        meta = stub.meta or {}
+        language = caller.language or ""
+        if (
+            language not in _INITIALIZERS_NAMED_AFTER_THE_TYPE
+            or stub_callee_name(stub) != "init" or not meta.get("enclosing_class")
+            or meta.get("qualifier") or meta.get("receiver_type_hint")
+            or not is_initializer(caller.kind, caller.name, language)
+        ):
+            return None
+        world = named_after_the_type(language)
+        target = _enclosing_type(caller, world)
+        if target is not None and meta.get("super_receiver"):
+            target = _superclass(target, caller.path, world)
+            if target is not None and swift_superclass_chain_leaves_the_repository(target, world):
+                return []
+        if target is None or target.path == caller.path:
+            return []
+        placed = initializers_by_name(target, world, caller.path)
+        if placed is None:
+            return []
+        narrow = narrowing(stub, caller)
+        screen: Callable[[list[Symbol]], list[Symbol]] | None = None
+        prefer: Callable[[list[Symbol], int | None], list[Symbol]] | None = None
+        if isinstance(narrow, _Narrowing):
+            screen = partial(narrow.screen, caller_id=caller.id, disfavour=False)
+            prefer = partial(narrow.prefer, caller_id=caller.id)
+        left = initializers_taking(
+            [init for init in placed if init.id != caller.id], stub.meta,
+            screen=screen, prefer=prefer, after=narrow,
+        )
+        if len(left) != 1:
+            if left:
+                ledger.refused.append((stub.id, [init.id for init in left]))
+            return []
+        chosen = left[0]
+        if ledger.calls.answered(stub, chosen.id):
+            return []
+        ledger.calls.add((stub.src, chosen.id))
+        return [Edge.create(
+            src=stub.src, dst=chosen.id, edge_type="calls", line=stub.line,
+            confidence=_SITE_1_CONFIDENCE, origin=PASS_ID, origin_run_id=run.execution_id,
+            evidence_type=_evidence_of(stub), is_resolved=True,
+            derived_from=[stub.id, target.id], resolved_by=resolved_by.OWN_TYPE,
+        )]
+
     def chosen_initializer_edge(
         stub: Edge, constructed: Symbol, scoped: str, ledger: _Ledger,
     ) -> Edge | None:
@@ -2107,6 +2191,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         src_lang = src_sym.language if src_sym else None
         if src_sym is None or src_lang is None:
             return []
+        delegated = delegation_edges(edge, src_sym, ledger)
+        if delegated is not None:
+            return delegated
         if not judges(call_language(src_lang)) and tied_callables(
             meta, lambda i: symbol_by_id[i].qualified_name if i in symbol_by_id else None,
         ):
@@ -2295,6 +2382,44 @@ _INITIALIZERS_WRITTEN_IN_THE_TYPE = frozenset({"kotlin"})
 #: ``construction.initializers_by_name`` (``chosen_initializer_edge`` in
 #: :func:`link_inherited_calls`).
 _INITIALIZERS_NAMED_AFTER_THE_TYPE = frozenset({"swift"})
+
+
+def _enclosing_type(caller: Symbol, world: ConstructionWorld) -> Symbol | None:
+    """The type a Swift member ``caller`` belongs to: the innermost type of
+    its chain whose body holds it, else (a member of an extension) the type
+    the chain names from the caller's own file (``construction._named_in``),
+    or ``None``."""
+    owner = world.chain(caller).rsplit(".", 1)[0]
+    holders = [t for t in world.types_named(_last(owner)) if world.chain(t) == owner]
+    around = [t for t in holders if _inside(caller, t)]
+    if around:
+        return max(around, key=_start)
+    if len(holders) == 1:
+        return holders[0]
+    return _named_in(caller.path, holders, world)
+
+
+def _superclass(own: Symbol, path: str, world: ConstructionWorld) -> Symbol | None:
+    """The superclass of the Swift class ``own`` as the file at ``path``
+    sees it: the first name of its clause (``base_classes``, the
+    declaration's own entries first), when it names a repository CLASS that
+    file sees, one only, or one of its own module before imported ones
+    (``construction._named_in``); else ``None`` (a library superclass, a
+    first name that is a protocol, a struct)."""
+    bases = (own.meta or {}).get("base_classes") or []
+    if own.kind != "class" or not bases:
+        return None
+    written = without_type_arguments(str(bases[0]))
+    classes = [
+        t for t in world.types_named(_last(written))
+        if t.kind == "class" and t is not own
+        and (written == world.chain(t) or written.endswith("." + world.chain(t))
+             or world.chain(t).endswith("." + written))
+    ]
+    seen = [t for t in classes if world.sees is not None and world.sees(path, t.path)]
+    if len(seen) == 1:
+        return seen[0]
+    return _named_in(path, seen, world) if seen else None
 
 
 def _evidence_of(stub: Edge) -> str:
