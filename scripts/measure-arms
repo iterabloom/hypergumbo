@@ -184,9 +184,14 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     Ties are the sites of unresolved,
     unsuperseded stubs whose ``meta.candidates`` lists a refused choice (a stub
     whose sites differ, ``candidates_values``, counts once: a lower bound).
-    The lists are ``<kind>.jsonl`` for gained, lost, repointed and retyped
-    (a gained or lost entry ends with its kind, a re-typed one with its old
-    and new types), and ``samples.txt`` starts each line with the kind
+    Per tree, ``compare_<base>/<tree>/`` holds ``gained.jsonl``,
+    ``lost.jsonl``, ``repointed.jsonl`` and ``retyped.jsonl`` (a gained or
+    lost entry ends with its kind, a re-typed one with its old and new
+    types), ``samples.txt``, ``repointed_other_name.txt``,
+    ``suspect_callers.tsv`` (each suspect caller with its lost and gained
+    counts and lines; the warning names the file) and ``summary.json`` (the
+    row, the renames, the node ids gone and new). ``samples.txt`` starts each
+    line with the kind
     (``gained_new_site`` ... ``lost_one_dst``, ``repointed``, ``retyped``) and
     the type(s), ``a->b`` when they differ. ``--sample N`` reads N re-pointed
     and N re-typed sites, and 2N gained and lost sites together, STRATIFIED
@@ -936,10 +941,10 @@ def find_renames(base: Arm, new: Arm) -> dict[str, str]:
 
 
 def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = None,
-                   ) -> tuple[dict[Unit, dict[str, Any]], dict[Unit, frozenset[str]], int]:
+                   ) -> tuple[dict[Unit, dict[str, Any]], dict[Unit, frozenset[str]], int, int]:
     """Every resolved site of the language, whatever its edge type: the edge it is
-    read from, the edge types that reach it, and the number of edges whose
-    ``call_lines`` sit at the cap."""
+    read from, the edge types that reach it, the number of edges whose
+    ``call_lines`` sit at the cap, and the number of edges with no line."""
     rename = rename or {}
     answered: dict[str, list[Any]] = defaultdict(list)
     capped_stub_targets: set[str] = set()
@@ -1075,6 +1080,22 @@ def dst_elsewhere(units: list[Unit], other_only: set[Unit]) -> list[Unit]:
     for s, ln, d in other_only:
         lines_of[(s, d)].add(ln)
     return [u for u in units if lines_of.get((u[0], u[2]), set()) - {u[1]}]
+
+
+SUSPECTS = "suspect_callers.tsv"
+
+
+def write_suspects(path: Path, d: TreeDiff) -> None:
+    """One line per suspect caller: its lost and gained counts and lines, and
+    how many of its lost sites the annotation marks."""
+    marked = Counter(u[0] for u in d.lost_dst_gained_elsewhere)
+    lines = ["caller\tlost\tgained\tlost_lines\tgained_lines\tlost_dst_gained_elsewhere"]
+    for src in d.suspect_callers:
+        lost = sorted((u[1] for u in d.lost if u[0] == src), key=repr)
+        gained = sorted((u[1] for u in d.gained if u[0] == src), key=repr)
+        lines.append(f"{src}\t{len(lost)}\t{len(gained)}\t{','.join(map(str, lost))}\t"
+                     f"{','.join(map(str, gained))}\t{marked[src]}")
+    path.write_text("\n".join(lines) + "\n")
 
 
 def suspect_callers(gained: list[Unit], lost: list[Unit]) -> list[str]:
@@ -1678,9 +1699,8 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
         rows.append(_row(t, diff, now))
         if diff.suspect_callers:
             print(f"{t['tree']}: warning: {len(diff.suspect_callers)} callers lose and gain as many "
-                  "sites (a line shift reads as lost plus gained, as it should): "
-                  + ", ".join(diff.suspect_callers[:10])
-                  + (" ..." if len(diff.suspect_callers) > 10 else ""))
+                  "sites (a line shift reads as lost plus gained, as it should); each with its "
+                  f"counts and lines: {out_root / t['tree'] / SUSPECTS}")
         if diff.same_site_sup_before or diff.same_site_sup_after:
             print(f"{t['tree']}: warning: {diff.same_site_sup_before} (base) / {diff.same_site_sup_after} "
                   "(after) superseding edges share one line of a stub of several lines and do not "
@@ -1718,6 +1738,7 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
             if packet is not None and how != "retyped":
                 collect_packet(diff, base, new, t, how, picked_by[how], by_site, seed)
         (out / "samples.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        write_suspects(out / SUSPECTS, diff)
         # a re-point to another name may be two calls on one line, one losing
         # its target and the other gaining one: read apart, by the orchestrator
         other = sample_lines(diff, base, new, "repointed", _sample(
@@ -1755,22 +1776,30 @@ def run_compare(base_dir: Path, new_dir: Path, *, language: Optional[str] = None
 
 
 def _print_table(rows: list[dict[str, Any]]) -> None:
-    print(f"{'tree':<22} {'lang':<7} {'state':<6} {'before':>7} {'after':>7} {'gained':>7} "
-          f"{'g.new':>6} {'g.xtra':>6} {'lost':>6} {'l.site':>6} {'l.one':>6} {'repnt':>6} {'other':>6} {'retyp':>6} {'elsew':>7} {'kept/had':>9} {'calls':>13} {'inst':>13} "
-          f"{'ties':>11} {'ids -/+/r':>12}")
+    """The row, read at a glance. ``rp.rt``: re-points whose two sides differ in
+    type (an initializer call that became a type-only edge shows here);
+    ``rp.ren``: re-points to a node the rename rules match; ``elsew``: the
+    lost / gained annotation; ``no line``: edges with no line, before->after."""
+    def arrow(r: dict[str, Any], a: str, b: str) -> str:
+        return f"{r[a]}->{r[b]}"
+    print(f"{'tree':<22} {'lang':<7} {'state':<11} {'before':>7} {'after':>7} {'gained':>7} "
+          f"{'g.new':>6} {'g.xtra':>6} {'lost':>6} {'l.site':>6} {'l.one':>6} {'repnt':>6} "
+          f"{'other':>6} {'rp.rt':>6} {'rp.ren':>6} {'retyp':>6} {'elsew':>7} {'kept/had':>9} "
+          f"{'calls':>13} {'inst':>13} {'ties':>11} {'ids -/+/r':>12} {'no line':>8}")
     for r in rows:
         ties = (f"{int(r['calls_ties_before']) + int(r['instantiates_ties_before'])}->"
                 f"{int(r['calls_ties_after']) + int(r['instantiates_ties_after'])}")
-        print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<6} {r['before']:>7} {r['after']:>7} "
+        print(f"{r['tree']:<22} {r['language']:<7} {r['state']:<11} {r['before']:>7} {r['after']:>7} "
               f"{r['gained']:>7} {r['gained_new_site']:>6} {r['gained_extra_dst']:>6} "
-              f"{r['lost']:>6} {r['lost_site']:>6} {r['lost_one_dst']:>6} {r['repointed']:>6} {r['repointed_other_name']:>6} "
+              f"{r['lost']:>6} {r['lost_site']:>6} {r['lost_one_dst']:>6} {r['repointed']:>6} "
+              f"{r['repointed_other_name']:>6} {r['repointed_retyped']:>6} {r['repointed_renamed']:>6} "
               f"{r['retyped']:>6} "
               f"{str(r['lost_dst_gained_elsewhere']) + '/' + str(r['gained_dst_lost_elsewhere']):>7} "
               f"{str(r['lost_pair_kept']) + '/' + str(r['gained_pair_existed']):>9} "
-              f"{str(r['calls_before']) + '->' + str(r['calls_after']):>13} "
-              f"{str(r['instantiates_before']) + '->' + str(r['instantiates_after']):>13} "
-              f"{ties:>11} "
-              f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12}")
+              f"{arrow(r, 'calls_before', 'calls_after'):>13} "
+              f"{arrow(r, 'instantiates_before', 'instantiates_after'):>13} {ties:>11} "
+              f"{str(r['ids_gone']) + '/' + str(r['ids_new']) + '/' + str(r['ids_renamed']):>12} "
+              f"{arrow(r, 'no_line_before', 'no_line_after'):>8}")
 
 
 # --------------------------------------------------------------- covered ---

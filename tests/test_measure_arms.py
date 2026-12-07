@@ -498,8 +498,12 @@ def test_a_caller_that_moved_and_changed_is_warned_about(
     new = [edge(S, D1, 11), edge(S, D3, 21)]   # one line moved, one destination changed
     row = _compare(tmp_path, base, new)
     assert (row["gained"], row["lost"], row["lost_dst_gained_elsewhere"]) == ("2", "2", "1")
-    assert f"t: warning: 1 callers lose and gain as many sites (a line shift reads as lost plus " \
-           f"gained, as it should): {S}" in capsys.readouterr().out
+    where = tmp_path / "new" / "compare_base" / "t" / "suspect_callers.tsv"
+    assert ("t: warning: 1 callers lose and gain as many sites (a line shift reads as lost plus "
+            f"gained, as it should); each with its counts and lines: {where}") in capsys.readouterr().out
+    assert where.read_text().splitlines() == [
+        "caller\tlost\tgained\tlost_lines\tgained_lines\tlost_dst_gained_elsewhere",
+        f"{S}\t2\t2\t10,20\t11,21\t1"]
 
 
 def test_an_unmatched_caller_rename_is_warned_about(
@@ -560,6 +564,53 @@ def test_sample_lines_take_the_line_from_the_right_arm(tmp_path: Path) -> None:
     lost = next(s for s in samples if s.startswith("lost_site "))
     assert "B.swift:7 " in lost and "new: -" in lost
     assert len(samples) == 3  # one line per site
+
+
+def test_a_lost_sample_takes_the_site_line_not_the_old_edge_line(tmp_path: Path) -> None:
+    """The site at 20 of a merged edge whose own line is 10: the sample says 20."""
+    row = _compare(tmp_path, [edge(S, D1, 10, call_lines=[10, 20])], [edge(S, D1, 10)])
+    assert row["lost"] == "1"
+    (line,) = (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text().splitlines()
+    assert line.startswith("lost_site calls  A.swift:20 ")
+
+
+def _table(out: str) -> dict[str, str]:
+    """The printed row of a one-tree compare, by column."""
+    lines = out.splitlines()
+    i = next(n for n, x in enumerate(lines) if x.startswith("tree "))
+    head = lines[i].replace("ids -/+/r", "ids").replace("no line", "no_line").split()
+    return dict(zip(head, lines[i + 1].split(), strict=True))
+
+
+def test_the_table_shows_retyped_repoints_renamed_repoints_and_no_line_edges(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 L2 (`d_init_to_inst_type_only`): an initializer call that became a type-only
+    edge printed as a plain re-point; `no_line_after 1` was in the TSV only."""
+    nodes = NODES + [ROW, ROW_INIT]
+    no_line = {"src": S, "dst": D2, "type": "calls", "is_resolved": True, "meta": {}}
+    _compare(tmp_path, [edge(S, ROW_INIT, 10)], [edge(S, ROW, 10, etype="instantiates"), no_line],
+             nodes, nodes)
+    t = _table(capsys.readouterr().out)
+    assert (t["repnt"], t["rp.rt"], t["rp.ren"], t["no_line"], t["state"]) == ("1", "1", "0", "0->1", "clean")
+
+
+def test_the_list_files_are_the_ones_the_docstring_names(tmp_path: Path) -> None:
+    _compare(tmp_path, [edge(S, D1, 10)], [edge(S, D2, 10)])
+    made = {p.name for p in (tmp_path / "new" / "compare_base" / "t").iterdir()}
+    assert made == {"gained.jsonl", "lost.jsonl", "repointed.jsonl", "retyped.jsonl", "samples.txt",
+                    "repointed_other_name.txt", "suspect_callers.tsv", "summary.json"}
+    doc = ma.__doc__ or ""
+    assert all(f"``{name}``" in doc for name in made)
+
+
+def test_help_and_code_agree_on_the_plant_rate_and_the_unit_has_four_parts(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 2 L1 (help said one per four items, code took ceil(n / 5)) and L4."""
+    import inspect
+    with pytest.raises(SystemExit):
+        ma.main(["compare", "--help"])
+    assert "one item in five, rounded down; none under five" in " ".join(capsys.readouterr().out.split())
+    assert str(inspect.signature(ma.resolved_units).return_annotation).endswith("int, int]")
 
 
 def test_a_sample_line_is_one_line_whatever_the_names(tmp_path: Path) -> None:
