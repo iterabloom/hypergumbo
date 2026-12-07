@@ -154,3 +154,43 @@ def test_control_without_the_attribute_the_labels_still_tie(tmp_path: Path) -> N
     assert _tie(tmp_path, files, "A.swift", 4) == [[2, 3]]
     assert _at(tmp_path, files, "A.swift", 8) == [("instantiates", "Del", 1)]
 
+
+_PACKAGE = (
+    "// swift-tools-version:5.9\nimport PackageDescription\n"
+    "let package = Package(name: \"Q\", targets: [\n"
+    "  .target(name: \"Low\"), .target(name: \"High\", dependencies: [\"Low\"]),\n"
+    "  .target(name: \"Ext\", dependencies: [\"High\"]),\n])\n"
+)
+
+
+def test_a_delegation_runs_only_an_extension_init_both_files_see(tmp_path: Path) -> None:
+    """An init an extension declares is a delegation's candidate when the
+    extension sees the type AND the call's file sees the extension.
+    ``High`` imports ``Low``, whose ``extension Result`` extends Swift's
+    ``Result`` (it cannot see ``High.Result``); ``Ext`` extends ``High.U``,
+    and ``High`` does not import ``Ext``. Neither is run by ``High``."""
+    (tmp_path / "Package.swift").write_text(_PACKAGE)
+    files = {
+        "Low/L.swift": "extension Result { public init(x: Int) { fatalError() } }\n",
+        "High/H.swift": "import Low\n"
+                        "public enum Result { case ok }\n"
+                        "extension Result { init(y: Int) { self.init(x: y) } }\n"
+                        "public struct U {\n    init(a: Int) {}\n"
+                        "    init(z: Int) { self.init(b: z) }\n"
+                        "    init(w: Int) { self.init(own: w) }\n}\n"
+                        "extension U { init(own: Int) { self.init(a: own) } }\n",
+        "Ext/E.swift": "import High\nextension U { public init(b: Int) { fatalError() } }\n",
+    }
+    for rel, text in files.items():
+        (tmp_path / "Sources" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "Sources" / rel).write_text(text)
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    resolved = {
+        e.line: by_id[e.dst].span.start_line for e in result.edges
+        if e.edge_type == "calls" and e.dst in by_id and by_id[e.src].path == "Sources/High/H.swift"
+    }
+    assert 3 not in resolved and 6 not in resolved
+    # Control: an extension of the same module, which the call sees.
+    assert resolved[7] == 9
+
