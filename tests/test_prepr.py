@@ -508,8 +508,9 @@ def test_help_states_the_verdicts_and_the_final_check_rule(flag: str) -> None:
     for phrase in ("DONE", "STOP", "FAILED", "REFUSED", "THE FINAL CHECKS", "smart-test --full",
                    "PREPR_FINAL=1", "typed self-map", "WHAT WAITS FOR A PRE-PR RUN",
                    "ITS START WAITS", "NOT COVERED", "Another pre-PR run of this repository",
-                   "PREPR_START_WAIT", "exit 75", "in the background"):
-        assert phrase in proc.stdout, phrase
+                   "PREPR_START_WAIT", "exit 75", "in the background", "hypergumbo-test-gate/",
+                   "no variable opens it", "--manifest with test files or --background"):
+        assert phrase in " ".join(proc.stdout.split()), phrase
     assert "set -u" not in proc.stdout
 
 

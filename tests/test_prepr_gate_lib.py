@@ -272,7 +272,8 @@ def test_a_survey_behind_a_pre_pr_run_gives_up_with_exit_75(
         held.release()
     out = capsys.readouterr()
     assert rc == 75, out
-    assert "measure-arms survey (one): WAITING: a pre-PR run of this repository" in out.out
+    assert "measure-arms survey (one): WAITING: a pre-PR run of this repository" in out.err
+    assert "WAITING" not in out.out
     assert "measure-arms survey (one): GAVE UP after 1 s" in out.err
     assert not survey_setup["calls"], "the tree was analysed"
 

@@ -64,7 +64,11 @@
 # or started there by hand); another clone (it has a git directory of its
 # own); a checkout in no git repository (the run says it does not wait);
 # pytest started directly (`python -m pytest`, `SMART_TEST_ACTIVE=1
-# pytest`); `hypergumbo run` or any other analysis started by hand; a worktree
+# pytest`); `hypergumbo run` or any other analysis started by hand; removing,
+# moving or changing the mode of the files under <git dir>/hypergumbo-test-gate/
+# while a run holds them (a new run then locks a fresh file, or, when it
+# cannot open the gate, says so and does not wait); the pytests of a
+# check-package-coverage killed in its default parallel mode (they run on); a worktree
 # whose scripts predate the lock, when its run starts after this one; a file
 # system on which flock is not local (not checked). check-package-coverage
 # and typed-self-map run by hand do not announce themselves as this run does:

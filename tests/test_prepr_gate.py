@@ -863,6 +863,12 @@ def test_the_gate_take_waits_out_a_run_in_its_turnstile(bed) -> None:
 # ---------------------------------------------------------------------------------------
 # (5) What waits and what does not, where the workers and the orchestrator read it.
 
+def test_check_package_coverage_says_what_its_with_parent_covers() -> None:
+    header = " ".join(line.lstrip("# ") for line in
+                      (SCRIPTS / "check-package-coverage").read_text().splitlines())
+    assert "in --serial mode only" in header and "In the default parallel mode" in header
+
+
 def test_the_playbook_and_agents_md_say_what_waits() -> None:
     playbook = (REPO / ".agent" / "agent_playbooks_protocols_sops_skills"
                 / "multi-package-worktree-playbook.md").read_text()
