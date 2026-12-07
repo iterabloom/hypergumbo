@@ -54,9 +54,11 @@
 #
 # ITS START WAITS for the runs that are already going (the lock admits no new
 # one meanwhile): up to 20 minutes (PREPR_START_WAIT), saying so at once on
-# stderr and as the first line of its summary, and then it starts and says
-# how long it waited; if they are still going then, it is REFUSED (exit 2),
-# naming them, and the summary keeps its waiting line. A worktree whose
+# stderr; once it starts, the head line of its summary says how long it
+# waited and for what. If they are still going then, it is REFUSED (exit 2),
+# naming them; like every refusal, that adds its line to the summary and
+# leaves an earlier run's lines in place, and the runs queued behind it start
+# saying that the pre-PR run gave way. A worktree whose
 # scripts predate the lock (no scripts/lib/test-gate.sh) is waited for while
 # its smart-test or typed-self-map is alive at the start.
 #
@@ -238,18 +240,20 @@ while :; do
   if [ -z "$WAITED_FOR" ]; then
     WAITED_FOR=${LIVE:-runs that have just ended}
     WAITED_FOR=${WAITED_FOR%; }
-    : > "$S"
-    say "waiting up to $(test_gate_span "$WAIT_S") for test runs of this repository to end (none starts meanwhile): $WAITED_FOR"
-    echo "prepr: $(tail -1 "$S")" >&2
+    # On stderr only: the summary is truncated when the steps start, so a refusal at the bound
+    # leaves an earlier run's summary in place, as every refusal does.
+    echo "prepr: waiting up to $(test_gate_span "$WAIT_S") for test runs of this repository to end (none starts meanwhile): $WAITED_FOR" >&2
   fi
   LEFT=$((BEGAN + WAIT_S - $(date +%s)))
+  # "gave way": the runs queued behind this one say so, not that it ended.
+  [ $LEFT -gt 0 ] || phase "gave way"
   [ $LEFT -gt 0 ] || refuse "after $(test_gate_span "$WAIT_S") these runs are still going: ${LIVE%; }; nothing ran, and the runs queued behind this one now start; start the pre-PR run when they end"
   [ $LEFT -gt 5 ] && LEFT=5
   if [ $GOT = 1 ]; then sleep "$LEFT"; else flock -x -w "$LEFT" "$RUNS" && GOT=1; fi
 done
 flock -u "$RUNS"; exec {RUNS}>&-
 
-[ -n "$WAITED_FOR" ] || : > "$S"
+: > "$S"
 say "branch $(git branch --show-current) head $(git log --oneline -1) started $(date -u +%H:%M:%SZ)${WAITED_FOR:+ after waiting $(test_gate_span $(( $(date +%s) - BEGAN ))) for: $WAITED_FOR}"
 
 # 1. Line citations (module_key_axis / signature_axis registries) go stale whenever a cited

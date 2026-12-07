@@ -129,16 +129,27 @@ def in_a_run(runs: Path) -> bool:
     return False
 
 
+def _state(directory: Path) -> dict[str, str]:
+    """The state file's keys (empty when it cannot be read)."""
+    try:
+        return dict(line.split("=", 1) for line in
+                    (directory / "state").read_text().splitlines() if "=" in line)
+    except OSError:
+        return {}
+
+
+def _verified_pid(directory: Path) -> Optional[str]:
+    """The state file's pid when that process holds the gate, read from the kernel."""
+    pid = _state(directory).get("pid")
+    return pid if pid and holds(pid, directory / "gate") else None
+
+
 def describe(directory: Path) -> str:
     """The state file's account of the pre-PR run when its pid holds the gate."""
-    try:
-        state = dict(line.split("=", 1) for line in
-                     (directory / "state").read_text().splitlines() if "=" in line)
-        if holds(state["pid"], directory / "gate"):
-            return (f"the pre-PR run of {state['checkout']} (pid {state['pid']}, at "
-                    f"\"{state['step']}\")")
-    except (OSError, KeyError, ValueError):
-        pass
+    state = _state(directory)
+    if _verified_pid(directory) and "checkout" in state and "step" in state:
+        return (f"the pre-PR run of {state['checkout']} (pid {state['pid']}, at "
+                f"\"{state['step']}\")")
     return "a pre-PR run of this repository"
 
 
@@ -182,6 +193,7 @@ def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = _to_stde
     try:
         began = clock()
         said = ""
+        seen: Optional[str] = None
         last_note = began
         while True:
             try:
@@ -193,6 +205,7 @@ def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = _to_stde
                 return None
             now = clock()
             what = describe(directory)
+            seen = _verified_pid(directory) or seen
             if not said:
                 say(f"{who}: WAITING: {what} has the machine. This starts by itself when it "
                     f"ends; it gives up after {span(give_up)} (exit 75). Run this command in the "
@@ -207,7 +220,11 @@ def pass_gate(checkout: Path, who: str, *, say: Callable[[str], None] = _to_stde
                              "nothing ran; run this again later, in the background")
             sleep(min(2.0, give_up - (now - began)))
         if said:
-            say(f"{who}: the pre-PR run ended; waited {span(clock() - began)}; starting")
+            state = _state(directory)
+            ended = ("gave way (REFUSED at its start: the runs it waited for were still going)"
+                     if seen and state.get("pid") == seen and state.get("step") == "gave way"
+                     else "ended")
+            say(f"{who}: the pre-PR run {ended}; waited {span(clock() - began)}; starting")
         runs = os.open(directory / "runs", os.O_RDWR | os.O_CREAT, 0o644)
         fcntl.flock(runs, fcntl.LOCK_SH)
         fcntl.flock(gate, fcntl.LOCK_UN)

@@ -370,13 +370,11 @@ def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed)
     hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
     assert _until(b.file("held").exists), b.read("hold.log")
     prepr = b.prepr(PREPR_START_WAIT="90")
-    assert _until(lambda: b.summary()[:1] and b.summary()[0].startswith("waiting up to")), \
-        b.read("prepr.out")
-    first = b.summary()[0]
-    assert first.startswith("waiting up to 1 min for test runs of this repository to end "
+    assert _until(lambda: "prepr: waiting up to" in b.read("prepr.out")), b.read("prepr.out")
+    first = next(line for line in b.read("prepr.out").splitlines() if "waiting up to" in line)
+    assert first.startswith("prepr: waiting up to 1 min for test runs of this repository to end "
                             "(none starts meanwhile): "), first
     assert str(b.wt) in first and "smart-test since" in first, first
-    assert f"prepr: {first}" in b.read("prepr.out"), "said at once on stderr"
     assert not b.steps(), "a step ran beside the live run"
     queued = b.smart_test(b.worktrees[1], "tests/test_mark.py", log="queued.log")
     assert _until(lambda: _waiting_line(b.read("queued.log")))
@@ -384,20 +382,25 @@ def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed)
     assert hold.wait(timeout=120) == 0, b.read("hold.log")
     assert prepr.wait(timeout=120) == 0, b.summary()
     summary = b.summary()
-    assert summary[1].startswith("branch ") and " after waiting " in summary[1], summary
-    assert str(b.wt) in summary[1] and summary[-1].startswith("DONE"), summary
+    assert summary[0].startswith("branch ") and " after waiting " in summary[0], summary
+    assert str(b.wt) in summary[0] and summary[-1].startswith("DONE"), summary
     assert queued.wait(timeout=120) == 0, b.read("queued.log")
     assert b.read("mark").startswith("DONE"), "the queued run ran after the pre-PR run"
 
 
 def test_at_its_bound_the_start_is_refused_naming_the_run_and_nothing_ran(bed) -> None:
+    """The refusal adds its line: an earlier run's summary in that log directory stays."""
     b = bed()
+    b.logs.mkdir()
+    (b.logs / "prepr.txt").write_text("branch x head y started 01:00:00Z\nDONE 01:30:00Z\n")
     hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
     assert _until(b.file("held").exists), b.read("hold.log")
     prepr = b.prepr(PREPR_START_WAIT="2")
     assert prepr.wait(timeout=120) == 2
     summary = b.summary()
-    assert summary[0].startswith("waiting up to 2 s"), summary
+    assert summary[:2] == ["branch x head y started 01:00:00Z", "DONE 01:30:00Z"], summary
+    assert len(summary) == 3, summary
+    assert "prepr: waiting up to 2 s" in b.read("prepr.out"), b.read("prepr.out")
     assert summary[-1].startswith("REFUSED: after 2 s these runs are still going: "), summary
     assert str(b.wt) in summary[-1] and "the runs queued behind this one now start" in summary[-1]
     assert not b.steps()
@@ -862,6 +865,54 @@ def test_the_gate_take_waits_out_a_run_in_its_turnstile(bed) -> None:
 
 # ---------------------------------------------------------------------------------------
 # (5) What waits and what does not, where the workers and the orchestrator read it.
+
+def test_the_pid_file_says_queued_before_the_waiting_line_is_printed(tmp_path: Path) -> None:
+    """A second run started on seeing the WAITING line must find the first one queued. The
+    line is held back by a full stderr pipe: what the pid file says meanwhile is what a run
+    started at that moment would read."""
+    repo = _scratch_repo(tmp_path / "repo")
+    pidfile = tmp_path / "run.pid"
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    try:
+        while True:
+            os.write(write_end, b"x" * 4096)
+    except BlockingIOError:
+        pass
+    os.set_blocking(write_end, True)
+    fd = os.open(_gate_of(repo), os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("HG_TEST_GATE_")}
+    proc = subprocess.Popen(["bash", "-c", f'source "{SCRIPTS}/lib/test-gate.sh"; '
+                             'test_gate_pass a-run "$1" "$2"', "x", str(repo), str(pidfile)],
+                            env={**clean, "HG_TEST_GATE_GIVE_UP": "30"}, stderr=write_end,
+                            start_new_session=True)
+    os.close(write_end)
+    try:
+        assert _until(lambda: "waiting " in (pidfile.read_text() if pidfile.exists() else ""), 10), \
+            "the WAITING line went out before the pid file said the run is queued"
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=30)
+        os.close(read_end)
+        os.close(fd)
+
+
+def test_runs_queued_behind_a_refused_pre_pr_run_say_it_gave_way(bed) -> None:
+    b = bed(worktrees=2)
+    hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
+    assert _until(b.file("held").exists), b.read("hold.log")
+    prepr = b.prepr(PREPR_START_WAIT="6")
+    assert _until(lambda: "prepr: waiting up to" in b.read("prepr.out")), b.read("prepr.out")
+    queued = b.smart_test(b.worktrees[1], "tests/test_mark.py", log="queued.log")
+    assert _until(lambda: _waiting_line(b.read("queued.log")))
+    assert prepr.wait(timeout=120) == 2
+    assert queued.wait(timeout=120) == 0, b.read("queued.log")
+    assert "smart-test: the pre-PR run gave way at " in b.read("queued.log"), b.read("queued.log")
+    assert "the pre-PR run ended" not in b.read("queued.log")
+    b.file("let-go").touch()
+    assert hold.wait(timeout=120) == 0
+
 
 def test_check_package_coverage_says_what_its_with_parent_covers() -> None:
     header = " ".join(line.lstrip("# ") for line in
