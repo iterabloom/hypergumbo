@@ -310,6 +310,72 @@ def test_the_stated_types_are_asked_only_of_several() -> None:
     assert asked == [2]
 
 
+def test_the_stated_types_narrow_what_the_preference_leaves() -> None:
+    """``prefer`` (the count's preference) runs first; ``after`` (the stated
+    types) is asked of exactly the ones it leaves, when several."""
+    one = _init(10, [None], ["A"])
+    two = _init(20, [None], ["B"])
+    three = _init(30, [None], ["C"])
+    asked: list[list[Symbol]] = []
+
+    def prefer(candidates: list[Symbol], count: int | None) -> list[Symbol]:
+        return [c for c in candidates if c is not three]
+
+    def after(candidates: list[Symbol]) -> list[Symbol]:
+        asked.append(list(candidates))
+        return [c for c in candidates if c is not one]
+
+    java = _type("java")
+    stated = {"argument_count": 1}
+    assert chosen_initializer(java, [one, two, three], stated, prefer=prefer,
+                              after=after) == two
+    assert asked == [[one, two]]
+    # Control: a preference that leaves one is not asked about again.
+    assert chosen_initializer(java, [one, three], stated, prefer=prefer, after=after) == one
+    assert asked == [[one, two]]
+
+
+class TestThePassBindsTheCallerIntoTheScreenAndThePreference:
+    """``Store(y)`` written inside ``init(_ x: Int)`` of ``Store`` itself,
+    beside ``init(_ s: String)``; the argument's type is not stated. The
+    pass hands the screen and the preference the caller's id
+    (``_Narrowing``): among initializers that take the call equally well,
+    the one the call is written in is set aside while another remains. The
+    test registers Swift for its own run; the Swift analyzer emits no
+    ``instantiates`` stub today."""
+
+    CALLER = _init(5, [None], ["Int"])
+
+    def _chosen(self, monkeypatch: Any, other: Symbol) -> list[str]:
+        from hypergumbo_core import construction
+
+        monkeypatch.setattr(construction, "_CHOSEN_INITIALIZER_LANGUAGES",
+                            frozenset({"cpp", "swift"}))
+        stub = make_unresolved_edge(
+            "swift", self.CALLER.id, "Store", 6, "test-pass", "test-run",
+            instantiates=True, argument_count=1, arguments=[{}],
+        )
+        return [edge.dst for edge in link_inherited_calls(LinkerContext(
+            repo_root=Path("/"), symbols=[STORE, self.CALLER, other],
+            edges=[stub], import_scopes={SWIFT_FILE: ImportScope()},
+        )).edges]
+
+    def test_the_preference_sets_the_caller_aside(self, monkeypatch: Any) -> None:
+        other = _init(20, [None], ["String"])
+        assert self._chosen(monkeypatch, other) == [STORE.id, other.id]
+
+    def test_the_screen_does_not_let_the_caller_set_a_disfavoured_one_aside(
+        self, monkeypatch: Any,
+    ) -> None:
+        """``@_disfavoredOverload init(_ s: String)``: the caller is the only
+        one not disfavoured, and the screen does not count it
+        (``overload_arity.without_disfavoured``), so the disfavoured one stays
+        and the preference then sets the caller aside."""
+        other = _init(20, [None], ["String"])
+        other.meta = {**(other.meta or {}), "decorators": [{"name": "_disfavoredOverload"}]}
+        assert self._chosen(monkeypatch, other) == [STORE.id, other.id]
+
+
 class TestThePassHandsTheScreenToTheChooser:
     """Through the inherited-calls pass, for a language with labels. Only
     C++ draws the second edge in the product; here the test registers Swift
