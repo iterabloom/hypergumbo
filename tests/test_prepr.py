@@ -742,7 +742,7 @@ def test_a_rerun_after_a_test_fix_runs_that_file_in_place_of_the_self_selected_r
     selected_at = _record(first)["head"]
     _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
-    assert rc == 0, summary
+    assert rc == 3, summary  # exit 0 is DONE and nothing else: a caller gating on 0 stops here
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py"], calls
     assert "smart-test" not in _names(calls), "the self-selected run ran"
     assert _ran(calls, "check-claims-coverage") and _ran(calls, "smart-test --manifest"), calls
@@ -761,7 +761,7 @@ def test_a_rerun_after_a_package_conftest_fix_runs_that_package_in_every_shape(
     assert rc == 0, first
     _commit(repo, {"packages/hypergumbo-core/tests/conftest.py": "X = 1\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
-    assert rc == 0, summary
+    assert rc == 3, summary
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py",
                                    "packages/hypergumbo-core/tests/test_call_anchor_gate.py"]
     assert "smart-test" not in _names(calls), "the self-selected run ran"
@@ -780,7 +780,7 @@ def test_a_package_that_did_not_pass_there_runs_again(tmp_path: Path) -> None:
     assert rc == 1 and first[-1].startswith("STOP: package coverage"), first
     _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
-    assert rc == 0, summary
+    assert rc == 3, summary
     assert _ran(calls, "check-package-coverage --serial hypergumbo-lang-mainstream"), calls
     assert not _ran(calls, "check-package-coverage --serial hypergumbo-core"), calls
 
@@ -792,7 +792,7 @@ def test_a_package_whose_tests_name_a_changed_tests_directory_runs_again(tmp_pat
     assert rc == 0, first
     _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
-    assert rc == 0, summary
+    assert rc == 3, summary
     for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):
         assert _ran(calls, f"check-package-coverage --serial {pkg}"), (pkg, calls)
 
@@ -805,7 +805,7 @@ def test_a_rerun_restricts_each_package_alone_to_the_directories_that_changed(
     assert _ran(calls, "smart-test packages/hypergumbo-core/tests/test_a.py -n 3"), calls  # reach
     _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
-    assert rc == 0, summary
+    assert rc == 3, summary
     alone = [c.split("|")[0] for c in calls if "COVERAGE_CORE=ctrace" in c]
     assert alone == ["smart-test tests/test_b.py -n 3"], calls
     assert "each package alone for packages/hypergumbo-core/tests, passed at " in summary[-1]
@@ -826,7 +826,7 @@ def test_a_rerun_runs_the_test_files_that_import_a_changed_one(tmp_path: Path, l
     assert rc == 0, first
     _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2")
-    assert rc == 0, summary
+    assert rc == 3, summary
     # test_c imports an importer; test_d names another module, which a word match tells apart.
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py", "tests/test_b.py",
                                    "tests/test_c.py"], calls
@@ -855,7 +855,7 @@ def test_a_rerun_runs_each_package_alone_again_where_the_manifest_changed(tmp_pa
     _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2",
                                 MANIFEST_EXTRA="packages/hypergumbo-core/tests/test_call_anchor_gate.py")
-    assert rc == 0, summary
+    assert rc == 3, summary
     alone = [c.split("|")[0] for c in calls if "COVERAGE_CORE=ctrace" in c]
     assert alone == ["smart-test packages/hypergumbo-core/tests/test_a.py "
                      "packages/hypergumbo-core/tests/test_call_anchor_gate.py -n 3",
@@ -888,10 +888,10 @@ def test_reruns_chain_on_the_commit_the_self_selected_run_really_ran_at(tmp_path
     selected_at = _record(first)["head"]
     _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_one(): pass\n"})
     rc, second, _calls = _rerun(repo, tmp_path, "logs1", "logs2")
-    assert rc == 0, second
+    assert rc == 3, second
     _commit(repo, {"tests/test_b.py": "def test_two(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs2", "logs3")
-    assert rc == 0, summary
+    assert rc == 3, summary
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py", "tests/test_b.py"]
     assert (f"self-selected run, passed at {selected_at[:12]} in {tmp_path / 'logs1'}, "
             "in its place 2 test file(s) ran") in summary[-1], summary[-1]
@@ -1016,7 +1016,7 @@ def test_tracker_data_does_not_make_the_tree_dirty(tmp_path: Path) -> None:
     ops.parent.mkdir(parents=True)
     ops.write_text("op\n")
     rc, summary, _calls = _rerun(repo, tmp_path, "logs1", "logs2")
-    assert rc == 0, summary
+    assert rc == 3, summary
 
 
 def test_a_rerun_whose_earlier_head_is_not_an_ancestor_is_refused(tmp_path: Path) -> None:
@@ -1117,5 +1117,6 @@ def test_help_says_what_to_run_again_after_which_fix(flag: str) -> None:
                    "A package's conftest.py: every test under its directory, in every shape",
                    "Anything else (a source file", "run prepr again in full",
                    "PREPR_RERUN=<the stopped run's log dir>", "PARTIAL:", "NOT BUILT",
-                   "THE SUMMARY'S SECOND LINE", "WHY THIS ORDER", "PKGCOV_DIR"):
+                   "THE SUMMARY'S SECOND LINE", "WHY THIS ORDER", "PKGCOV_DIR",
+                   "exit 3", "Exit 0 means DONE and nothing else"):
         assert phrase in flat, phrase
