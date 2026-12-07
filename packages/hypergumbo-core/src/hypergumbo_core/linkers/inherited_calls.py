@@ -248,9 +248,8 @@ table unless said otherwise:
   (``construction.chooses_initializer``; C++), and there every site of one
   (caller, type) pair is drawn so the folded edge lists each line. One
   chooser selects it (``construction.chosen_initializer``): of the
-  initializers the type contains, whatever they are named, the ones the
-  method index puts under it and the ones declared under its qualified
-  name, none when an initializer the source
+  initializers the method index puts under the type and the ones declared
+  under its qualified name, none when an initializer the source
   does not declare competes (``construction.undeclared_initializer_competes``:
   C++'s implicit copy constructor for one argument), else the call's screen
   (labels, modifiers) before the count, then the stated types; one left is
@@ -337,7 +336,7 @@ from ..argument_fit import (
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
-from ..construction import chooses_initializer, chosen_initializer, contained_initializers
+from ..construction import chooses_initializer, chosen_initializer
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
 from ..import_scope import MODULES_ARE_FILES, ImportScope
@@ -1661,9 +1660,6 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         return None if answer is None else bound_to(stub, *answer, ledger)
 
     initializers_by_declared_owner: dict[tuple[str, str], list[Symbol]] | None = None
-    #: ``type id -> [initializers it contains]``, built at the first
-    #: construction that asks (``construction.contained_initializers``).
-    initializers_by_container: dict[str, list[Symbol]] | None = None
 
     def initializers_declared_under(constructed: Symbol) -> list[Symbol]:
         """The initializers of ``constructed``'s language whose qualified name
@@ -1693,33 +1689,25 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         when it selects none or several: the construction then reaches every
         initializer of the type.
 
-        The candidates are every initializer the type may own, from three
-        readings that each miss some: the ones the containment linker roots
-        at it, whatever the language names them (``T.init``,
-        ``C.constructor``, a ``constructor`` symbol); the ones the method
-        index puts under it by the type's own name (C++ ``C::C``: an
-        out-of-line definition ``ns::C::C`` of a class whose qualified name
-        omits ``ns`` is rooted at its FILE by containment, and only the index
-        credits it to ``C``); and the ones declared under its qualified name.
-        Each settles an owner among namesakes its own way, and a constructor
-        one credits to a namesake must still count against a choice here: a
-        candidate too many costs a choice, one too few draws a wrong edge."""
-        nonlocal initializers_by_container
+        The candidates are the initializers the method index puts under the
+        type by the type's own name (C++ ``C::C``, an out-of-line
+        ``ns::C::C`` included) and the ones declared under its qualified
+        name. The containment linker's ``contains`` edges are not read: it
+        roots a member defined in another file at the FIRST type of its
+        owner's name in the language (``containment._find_parent``), so a
+        namesake's constructor would be a candidate, and drawn when it alone
+        takes the count."""
         if not chooses_initializer(constructed.language or ""):
             return None
-        if initializers_by_container is None:
-            initializers_by_container = contained_initializers(ctx.symbols, ctx.edges)
         initializers = {
             member.id: member
-            for member in initializers_by_container.get(constructed.id, ())
-        }
-        for owner_id, member in method_index.methods_by_short_name.get(
-            short_name(constructed.name), (),
-        ):
+            for owner_id, member in method_index.methods_by_short_name.get(
+                short_name(constructed.name), (),
+            )
             if owner_id == constructed.id and is_initializer(
                 member.kind, member.name, member.language or "",
-            ):
-                initializers.setdefault(member.id, member)
+            )
+        }
         for member in initializers_declared_under(constructed):
             initializers.setdefault(member.id, member)
         caller = symbol_by_id.get(stub.src)
