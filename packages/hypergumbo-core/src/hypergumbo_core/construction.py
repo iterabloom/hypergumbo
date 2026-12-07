@@ -59,8 +59,9 @@ members. A C++ constructor is the member named after its class
 (``is_initializer``). When a construction selects exactly one declared
 constructor (:func:`chosen_initializer`, the one chooser: none when an
 undeclared initializer competes, :func:`undeclared_initializer_competes`;
-else the call's screen, then its argument count, then its stated types, over
-the initializers the inherited-calls linker finds for the type) the
+else the call's screen where its language has one, then its argument count,
+then its stated types, over the initializers the inherited-calls linker finds
+for the type) the
 inherited-calls linker also draws an ``instantiates`` edge straight to it at
 the same caller and line, and that construction reaches it alone
 (``_CHOSEN_INITIALIZER_LANGUAGES``); otherwise it reaches every constructor.

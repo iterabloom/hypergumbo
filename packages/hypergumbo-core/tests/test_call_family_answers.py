@@ -4,23 +4,20 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/method_call_recovery.py
 """A construction answers a call as a call does (the call family).
 
-A construction written as a call (Kotlin ``Request.Builder()``, Swift
-``Store(..)``) is a ``calls`` stub, and once it is bound to a type its answer
-is a construction: an ``instantiates`` edge to the type, and, when exactly one
-declared initializer takes the call, a second ``instantiates`` edge to it (C++
-has both since the construction choice was built). The readers of "what did
-this call draw" and "is this stub answered" must read the CALL FAMILY
-(``axis_meta_keys.call_family_edge_types``), not ``calls`` alone:
+The readers of "what did this call draw" and "is this stub answered" read
+the CALL FAMILY (``axis_meta_keys.call_family_edge_types``), not ``calls``
+alone:
 
-* a receiver produced by a construction (``A().run()``) is typed by the
-  construction's TYPE edge, never by the initializer edge
-  (``inherited_calls._what_the_call_made``); reading ``calls`` alone types it
-  from nothing, and reading both edges finds two targets;
-* a stub some edge of the call family names in ``derived_from`` is answered,
-  and neither the name step (``single_holder_name``) nor the recovery
-  (``method_call_recovery``) binds it a second time.
+* what a producing call made (``inherited_calls._what_the_call_made``): the
+  target of a ``calls`` edge, or of an ``instantiates`` edge to a type; an
+  ``instantiates`` edge to an initializer is code a construction ran, not
+  what it made, and is not read;
+* a stub some resolved edge of the call family names in ``derived_from`` is
+  answered, and neither the name step (``single_holder_name``) nor the
+  recovery (``method_call_recovery``) binds it a second time.
 
-No analyzer draws these shapes yet, so every fixture is built by hand: the
+No producer draws a construction for a ``calls`` stub, or mints a producing
+stub as ``instantiates``, today, so these fixtures are built by hand: the
 edges and stubs are given to the linkers directly, and the producing call of
 a receiver origin is made a construction stub where the pass mints it. Each
 test has a control that differs by the one thing under test.
@@ -100,7 +97,9 @@ class TestWhatTheCallMade:
 class TestAReceiverProducedByAConstruction:
     """``A().run()`` with the producing call ``A()`` answered as a
     construction: the pass draws ``instantiates`` to ``A`` and to ``A()``
-    (C++ chooses an initializer), and ``run`` is Site 2's on ``A``."""
+    (C++ chooses an initializer), and ``run`` is Site 2's on ``A``. The pass
+    mints a producing stub as ``calls`` today; the test mints it as
+    ``instantiates``."""
 
     @staticmethod
     def _link(monkeypatch: pytest.MonkeyPatch, constructs: bool) -> list[Edge]:
@@ -141,7 +140,8 @@ KOTLIN_FILE = "src/main.kt"
 
 class TestAStubAnsweredByAConstruction:
     """A ``calls`` stub ``Foo(x)`` that an earlier linker answered with an
-    ``instantiates`` edge (``derived_from`` names the stub)."""
+    ``instantiates`` edge (``derived_from`` names the stub), a shape no
+    linker draws today."""
 
     @staticmethod
     def _answer(stub: Edge, target: Symbol) -> Edge:
