@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from hypergumbo_core.language_attributes import (
+    SWIFT_EVERY_MEMBER_ATTRIBUTES,
     SWIFT_LANGUAGE_ATTRIBUTES,
     SWIFT_RUNTIME_REACHED_ATTRIBUTES,
     is_language_attribute,
@@ -44,3 +45,10 @@ def test_an_attribute_a_runtime_calls_through_still_signals() -> None:
     assert signalling_decorators("swift", decorators) == [
         {"name": "IBAction"}, {"name": "objc"}, "main",
     ]
+
+
+def test_on_a_type_only_an_attribute_that_exposes_every_member_signals() -> None:
+    assert SWIFT_EVERY_MEMBER_ATTRIBUTES <= SWIFT_RUNTIME_REACHED_ATTRIBUTES
+    decorators = ["dynamicMemberLookup", "main", "objc", "objcMembers", "Reducer"]
+    assert signalling_decorators("swift", decorators, on_type=True) == ["objcMembers", "Reducer"]
+    assert signalling_decorators("java", decorators, on_type=True) == decorators

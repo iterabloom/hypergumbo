@@ -20,8 +20,12 @@ Two readers need that line drawn, and draw it with this table:
   EXCEPT the ones that hand the declaration to a caller the run does not
   see (:data:`SWIFT_RUNTIME_REACHED_ATTRIBUTES`: the Objective-C runtime,
   Interface Builder, the program's launch, a dynamic member or call
-  written as plain syntax). Those stay signals wherever they stand: no
-  rule of the run reaches an ``@IBAction`` or a ``@main`` type otherwise.
+  written as plain syntax). On a callable they stay signals: no rule of
+  the run reaches an ``@IBAction`` otherwise. On a TYPE, whose attributes
+  are read for every member, only the one that hands EVERY member to the
+  runtime signals (:data:`SWIFT_EVERY_MEMBER_ATTRIBUTES`, ``@objcMembers``):
+  ``@dynamicMemberLookup`` reaches one subscript and ``@main`` one
+  ``main()``, not the type's other members.
 * A construction's competitor row (``construction.py``) asks whether an
   attribute on a type may add initializers the source does not write: a
   macro may; a language attribute does not.
@@ -111,8 +115,13 @@ SWIFT_RUNTIME_REACHED_ATTRIBUTES: frozenset[str] = frozenset({
     "dynamicCallable", "dynamicMemberLookup",
 })
 
+#: The language attributes that, written on a type, hand every member of
+#: it to a runtime caller.
+SWIFT_EVERY_MEMBER_ATTRIBUTES: frozenset[str] = frozenset({"objcMembers"})
+
 _LANGUAGE_ATTRIBUTES: dict[str, frozenset[str]] = {"swift": SWIFT_LANGUAGE_ATTRIBUTES}
 _RUNTIME_REACHED: dict[str, frozenset[str]] = {"swift": SWIFT_RUNTIME_REACHED_ATTRIBUTES}
+_EVERY_MEMBER: dict[str, frozenset[str]] = {"swift": SWIFT_EVERY_MEMBER_ATTRIBUTES}
 
 
 def is_language_attribute(language: str | None, name: str) -> bool:
@@ -124,14 +133,17 @@ def is_language_attribute(language: str | None, name: str) -> bool:
     return name in own or name.startswith("_")
 
 
-def signalling_decorators(language: str | None, decorators: Iterable[Any]) -> list[Any]:
+def signalling_decorators(
+    language: str | None, decorators: Iterable[Any], *, on_type: bool = False,
+) -> list[Any]:
     """The entries of a ``meta["decorators"]`` list that signal a caller
     outside the call graph, in order: every entry but the language's own
     attributes, which signal only when they hand the declaration to a
-    runtime caller (:data:`SWIFT_RUNTIME_REACHED_ATTRIBUTES`). An entry is
-    a ``{"name": ...}`` record or a bare name; one whose name is missing is
-    kept."""
-    reached = _RUNTIME_REACHED.get(language or "", frozenset())
+    runtime caller (:data:`SWIFT_RUNTIME_REACHED_ATTRIBUTES`), or, read
+    ``on_type`` for a member of the type that carries them, every member
+    (:data:`SWIFT_EVERY_MEMBER_ATTRIBUTES`). An entry is a ``{"name": ...}``
+    record or a bare name; one whose name is missing is kept."""
+    reached = (_EVERY_MEMBER if on_type else _RUNTIME_REACHED).get(language or "", frozenset())
     kept: list[Any] = []
     for entry in decorators:
         name = entry.get("name") if isinstance(entry, dict) else entry

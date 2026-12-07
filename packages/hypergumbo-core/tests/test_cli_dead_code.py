@@ -821,6 +821,10 @@ class TestDeadCodeMaybe:
             swift("Mixed.go", "method", 31, []),
             swift("Panel", "class", 40, ["MainActor"]),
             swift("Panel.tapped", "method", 41, ["IBAction"]),
+            swift("Env", "struct", 50, ["dynamicMemberLookup"]),
+            swift("Env.live", "method", 51, []),
+            swift("Bridge", "class", 60, ["objcMembers"]),
+            swift("Bridge.ping", "method", 61, []),
             {"id": "py:a.py:1-5:legacy:function", "name": "legacy", "kind": "function",
              "language": "python", "path": "a.py", "span": {"start_line": 1, "end_line": 5},
              "meta": {"decorators": [{"name": "available"}]}},
@@ -828,7 +832,7 @@ class TestDeadCodeMaybe:
         edges = [
             {"id": f"e{i}", "src": nodes[i]["id"], "dst": nodes[i + 1]["id"],
              "type": "contains", "line": 1, "confidence": 1.0}
-            for i in (0, 2, 4, 6, 8)
+            for i in (0, 2, 4, 6, 8, 10, 12)
         ]
         bm_path = _make_behavior_map(tmp_path, nodes, edges)
         args = argparse.Namespace(
@@ -843,9 +847,12 @@ class TestDeadCodeMaybe:
         finally:
             sys.stdout = old_stdout
         dead_names = {d["name"] for d in json.loads(captured.getvalue())["dead_candidates"]}
-        assert {"Storage.dump", "Spi.run"} <= dead_names
-        # A runtime calls an ``@IBAction``: the language's, and still a signal.
-        assert not {"Feature.reduce", "Mixed.go", "Panel.tapped", "legacy"} & dead_names
+        # ``@dynamicMemberLookup`` reaches one subscript, not every member.
+        assert {"Storage.dump", "Spi.run", "Env.live"} <= dead_names
+        # A runtime calls an ``@IBAction``, and every member of an
+        # ``@objcMembers`` type: the language's, and still signals.
+        assert not {"Feature.reduce", "Mixed.go", "Panel.tapped", "Bridge.ping",
+                    "legacy"} & dead_names
 
     def test_path_shape_boost_api_dir(self, tmp_path: Path) -> None:
         """Candidates in api/ dir get a path_shape_boost of 1."""
