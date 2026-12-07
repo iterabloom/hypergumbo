@@ -25,10 +25,10 @@ One section per close condition of the item (WI-ruvab): (1) a run in a linked wo
 waits and says why; (2) a pre-PR run waits for the runs already going, with no
 ten-minute window, and is not held by a run queued behind it; (3) the pre-PR run's own
 steps and ``smart-test --manifest`` (auto-pr's run) are not delayed, nor is anything in
-another repository; (4) a SIGKILLed pre-PR run leaves the gate free. (5) prepr's help is
-pinned in ``test_prepr.py``.
+another repository; (4) a SIGKILLed pre-PR run leaves the gate free; (5) the multi-package
+playbook and AGENTS.md say what waits (prepr's help is pinned in ``test_prepr.py``).
 """
-# covers: scripts/prepr, scripts/lib/test-gate.sh, scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage
+# covers: scripts/prepr, scripts/lib/test-gate.sh, scripts/smart-test, scripts/typed-self-map, scripts/check-package-coverage, AGENTS.md, .agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md
 from __future__ import annotations
 
 import fcntl
@@ -481,3 +481,20 @@ def test_a_sigkilled_pre_pr_run_leaves_the_gate_free_and_its_step_ends(bed) -> N
                          timeout=120)
     assert run.returncode == 0 and "WAITING" not in run.stderr, run.stderr
 
+
+# ---------------------------------------------------------------------------------------
+# (5) What waits and what does not, where the workers and the orchestrator read it.
+
+def test_the_playbook_and_agents_md_say_what_waits() -> None:
+    playbook = (REPO / ".agent" / "agent_playbooks_protocols_sops_skills"
+                / "multi-package-worktree-playbook.md").read_text()
+    flat = " ".join(playbook.split())
+    assert ("A test run started while the orchestrator's pre-PR run is going waits for it: run tests "
+            "in the background and keep writing code.") in flat
+    for said in ("gives up after 3 hours with exit 75", "Do not kill it",
+                 "pytest started directly", "No message to the workers"):
+        assert said in flat, said
+    assert "ten minutes" not in flat and "once the workers are quiet" not in flat
+    agents = " ".join((REPO / "AGENTS.md").read_text().split())
+    assert "waits up to 20 minutes for the runs already going" in agents
+    assert "while another worktree of the repository is running tests" not in agents
