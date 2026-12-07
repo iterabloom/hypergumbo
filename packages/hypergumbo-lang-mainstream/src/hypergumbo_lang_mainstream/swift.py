@@ -1947,8 +1947,11 @@ def _swift_static_meta(modifiers: list[str]) -> dict[str, bool]:
 def _swift_attributes(node: "tree_sitter.Node", source: bytes) -> list[dict[str, str]]:
     """A declaration's attributes in the registered ``meta["decorators"]``:
     ``{"name": <attribute name>}`` for each ``@attribute`` among its
-    modifiers, in order, without the ``@`` or the arguments
-    (``@available(*, deprecated)`` is ``available``).
+    modifiers, in order, without the ``@``, the arguments or the type
+    arguments, its dotted qualifier kept (:func:`_swift_user_type_name`:
+    ``@available(*, deprecated)`` is ``available``, ``@Generic<Int>`` is
+    ``Generic``, ``@Foo.Bar`` is ``Foo.Bar``). A type and a callable write
+    theirs alike; the name is what ``language_attributes`` looks up.
 
     WI-hinos. Swift's attributes are its decorators. The shared pass reads
     ``_disfavoredOverload`` (``overload_arity.disfavoured``): an overload so
@@ -1961,7 +1964,7 @@ def _swift_attributes(node: "tree_sitter.Node", source: bytes) -> list[dict[str,
                     continue
                 named = find_child_by_type(attribute, "user_type")
                 if named is not None:
-                    names.append({"name": node_text(named, source)})
+                    names.append({"name": _swift_user_type_name(named, source)})
     return names
 
 

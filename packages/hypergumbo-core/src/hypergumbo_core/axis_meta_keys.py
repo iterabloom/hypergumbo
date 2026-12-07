@@ -1270,7 +1270,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("decorators", AXIS_SYMBOL_META,
                 "List of decorator names on function / method / "
                 "class Symbols. Used by framework_patterns to "
-                "identify Flask routes, FastAPI handlers, etc."),
+                "identify Flask routes, FastAPI handlers, etc. swift: "
+                "``{\"name\": ...}`` per attribute, on a type as on a "
+                "callable, the name alone with its dotted qualifier kept "
+                "(``@Generic<Int>`` is ``Generic``, ``@objc(Name)`` is "
+                "``objc``)."),
     MetaKeySpec("visibility_signal", AXIS_SYMBOL_META,
                 "Which signal determined the canonical ``Symbol.visibility`` "
                 "level (INV-jusot) — one of 'language_modifier' (an explicit "
