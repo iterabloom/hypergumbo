@@ -42,3 +42,10 @@
   nonce: 2f44  # 2f44
   set:  # 2f44
     parent: WI-mofil-tidog-forob-tovah-givud-lijog-vuvug-gutid  # 2f44
+- op: discuss  # a060
+  at: '2026-12-07T08:21:01Z'  # a060
+  by: agent  # a060
+  actor: jgstern_agent  # a060
+  clock: 5  # a060
+  nonce: a060  # a060
+  message: "Counted again 2026-12-07 (step 8's Swift build, dev f6034c5e4 plus the conformance step; maps ~/hg_wt_scratch/step8/swift/arms/{base,c1d}/): swift-nio has 37 edges whose module or receiver hint is a generic parameter in scope at the call, the same before and after: `bench.setUp()` with `bench: B` where `B: Benchmark` gives a stub `swift:B:0-0:setUp`; `T.atomic_create`; `channel.register` with `C`; `withUnsafeHandle` with `S`. The conformance step fixes ONE path of this (a protocol requirement's own generic parameter, read once extension conformances let a call reach the requirement: every enclosing node's type parameters are now in scope for a function's return); the value-typed-by-a-parameter and static-receiver paths are as they were. A test to close on: `func f<B: P>(b: B) { b.m() }`."  # a060

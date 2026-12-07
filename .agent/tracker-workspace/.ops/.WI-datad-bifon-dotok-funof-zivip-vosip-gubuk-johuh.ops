@@ -1,0 +1,21 @@
+- op: create  # 91e3
+  at: '2026-12-07T08:20:54Z'  # 91e3
+  by: agent  # 91e3
+  actor: jgstern_agent  # 91e3
+  clock: 1  # 91e3
+  nonce: '91e3'  # 91e3
+  data:  # 91e3
+    kind: work_item  # 91e3
+    title: "dead-code-maybe lists Swift deinit declarations, which the runtime runs (4 of 20 sampled candidates)"  # 91e3
+    status: todo_hard  # 91e3
+    priority: 3  # 91e3
+    parent:  # 91e3
+    tags:  # 91e3
+    - analysis_quality  # 91e3
+    - step8_followup  # 91e3
+    isbefore: []  # 91e3
+    duplicate_of: []  # 91e3
+    not_duplicate_of: []  # 91e3
+    pr_ref:  # 91e3
+    description: "REPRO: `python -m hypergumbo_core dead-code-maybe --input <map>` on swift-nio or swift-composable-architecture (maps ~/hg_wt_scratch/step8/swift/arms/c1d/): Swift `deinit` declarations are listed as dead candidates. 4 of a seeded 20 candidates read on 2026-12-07 were `deinit`s (list: ~/hg_wt_scratch/step8/swift/r2/returned_sample20.txt).\nMECHANISM: a `deinit` is run by the runtime when the last reference goes, with no call naming it; nothing marks it as run with its type. C++ destructors and Rust `Drop` are reached through `meta.runs_with_type` since `dead-code-maybe` 0.7.0; Swift writes no such fact.\nEXTENT: Swift, both modes of the command. Not counted per tree. Other languages with runtime-run finalizers (Kotlin/Java `finalize`, Python `__del__`, C# finalizers) not checked.\nCLOSE WHEN: no `deinit` of a constructed Swift type is listed, by the same fact C++ destructors carry, and the count before and after is given for the three Swift trees."  # 91e3
+    fields: {}  # 91e3
