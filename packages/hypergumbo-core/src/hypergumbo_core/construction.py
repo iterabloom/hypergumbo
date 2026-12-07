@@ -203,6 +203,24 @@ def chooses_initializer(language: str) -> bool:
     return language in _CHOSEN_INITIALIZER_LANGUAGES
 
 
+def rules_out_by_stated_types(language: str) -> bool:
+    """Whether a construction in ``language`` drops an initializer its stated
+    argument types definitely contradict (an ``argument_fit`` ``MISMATCH``,
+    never an unknown), also when it is the only one the count leaves.
+
+    Keyed on the languages that write a construction as a call
+    (``_CONSTRUCTED_BY_A_CALL_LANGUAGES``): there a call of the type's name
+    may run something that is no constructor (a companion's ``invoke``, an
+    extension ``invoke`` on the companion declared anywhere), so a
+    constructor the arguments cannot take is not what ran. C++ is not: a
+    declaration or ``new`` always runs a constructor, and its implicit
+    conversions (a converting constructor, a user conversion operator) are
+    not modelled, so a mismatch there may be a conversion. (The C++ analyzer
+    states no argument types for a construction, so on C++ the key decides
+    nothing yet; it is the rule for when it does.)"""
+    return language in _CONSTRUCTED_BY_A_CALL_LANGUAGES
+
+
 def undeclared_initializer_competes(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
 ) -> bool:
