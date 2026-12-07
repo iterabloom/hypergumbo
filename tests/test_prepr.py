@@ -788,7 +788,31 @@ def test_a_rerun_after_a_test_fix_runs_that_file_in_place_of_the_self_selected_r
     assert (f"not run here: self-selected run, passed at {selected_at[:12]} in "
             f"{tmp_path / 'logs1'}, in its place 1 test file(s) ran") in verdict
     assert "PR CI runs the manifest's tests (not run: self-claims" in verdict, verdict
+    assert "by name, with no coverage gate" in verdict, verdict  # an explicit run
     assert _record(summary)["rerun"] == str(tmp_path / "logs1")
+
+
+def test_a_relative_prepr_rerun_is_read_from_the_callers_directory(tmp_path: Path) -> None:
+    """As the log directory is: it was read from the repository root, and refused there."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w")
+    assert rc == 0, first
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, _calls = _run(repo, tmp_path, "logs2", "w", PREPR_RERUN="logs1")  # cwd: tmp_path
+    assert rc == 3, summary
+    assert _record(summary)["rerun"] == str(tmp_path / "logs1")
+
+
+def test_the_smart_flags_do_not_reach_a_reruns_changed_files_run(tmp_path: Path) -> None:
+    """An explicit run narrows nothing; the header says so. The manifest still gets them."""
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_SMART_FLAGS="--no-narrow")
+    assert rc == 0, first
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_SMART_FLAGS="--no-narrow")
+    assert rc == 3, summary
+    assert "smart-test --no-pass-cache tests/test_b.py" in _names(calls), calls
+    assert "smart-test --manifest --no-narrow" in _names(calls), calls
 
 
 def test_a_rerun_after_a_package_conftest_fix_runs_that_package_in_every_shape(
@@ -960,10 +984,13 @@ def test_a_rerun_whose_changed_tests_go_red_stops_there(tmp_path: Path) -> None:
     ({"packages/hypergumbo-core/src/hypergumbo_core/io_primitives/python.yaml": "x: 1\n"},
      "io_primitives/python.yaml changed"),
     ({"conftest.py": "X = 1\n"}, "conftest.py changed"),
+    ({"tests/conftest.py": "X = 1\n"}, "tests/conftest.py changed"),
     ({"pyproject.toml": PYPROJECT + "\n"}, "pyproject.toml changed"),
     ({"tests/helpers.py": "X = 1\n"}, "tests/helpers.py changed"),
     ({"packages/hypergumbo-core/tests/test_a.py": None}, "test_a.py was deleted or renamed"),
-], ids=["a source file", "a catalogue", "the root conftest", "a pyproject", "a test helper",
+], ids=["a source file", "a catalogue", "the root conftest",
+        "the top-level tests conftest (smart-test reads it as a root conftest)", "a pyproject",
+        "a test helper",
         "a deleted test file"])
 def test_a_rerun_after_any_other_change_is_refused_naming_it(
         tmp_path: Path, change: dict[str, str | None], says: str) -> None:
@@ -1161,7 +1188,9 @@ def test_help_says_what_to_run_again_after_which_fix(flag: str) -> None:
     assert proc.returncode == 0
     flat = " ".join(proc.stdout.split())
     for phrase in ("AFTER A LATE STOP: WHAT TO RUN AGAIN", "A test file: that file, the test files that import it, and its package's steps",
-                   "A package's conftest.py: every test under its directory, in every shape",
+                   "A package's conftest.py (packages/<package>/tests/conftest.py): every test file under its directory",
+                   "the top-level tests/conftest.py", "a rerun's changed-files run gets none",
+                   "a relative path is read from the caller's directory",
                    "Anything else (a source file", "run prepr again in full",
                    "PREPR_RERUN=<the stopped run's log dir>", "PARTIAL:", "NOT BUILT",
                    "THE SUMMARY'S SECOND LINE", "WHY THIS ORDER", "PKGCOV_DIR",

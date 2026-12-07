@@ -198,13 +198,17 @@
 #     conditions in step 11). PREPR_RERUN does that: PREPR_RERUN=<the stopped
 #     run's log dir> scripts/prepr <a new log dir> "<words>" [quick files:
 #     the same as there].
-#   - A package's conftest.py: every test under its directory, in every shape
-#     the package's tests run in (the combined run, the package alone, CI's
-#     conditions). PREPR_RERUN does that too.
+#   - A package's conftest.py (packages/<package>/tests/conftest.py): every
+#     test file under its directory, run by name in place of the self-selected
+#     run; its package alone in step 10 (with PREPR_FINAL=1); its directory
+#     under CI's conditions in step 11 (when the change calls for that step).
+#     PREPR_RERUN does that too. The combined run is not repeated: PR CI's
+#     manifest run is the backstop the verdict names.
 #   - Anything else (a source file, a catalogue or other data file under
-#     packages/*/src, a pyproject.toml, the root conftest.py, a helper or a
-#     fixture under tests, a test file deleted or renamed, a script, a doc):
-#     run prepr again in full. PREPR_RERUN refuses it.
+#     packages/*/src, a pyproject.toml, the root conftest.py, the top-level
+#     tests/conftest.py (smart-test reads it as a root conftest), a helper or
+#     a fixture under tests, a test file deleted or renamed, a script, a
+#     doc): run prepr again in full. PREPR_RERUN refuses it.
 # PREPR_RERUN=<log dir> is checked by this script, not claimed by its caller.
 # It is REFUSED (exit 2, naming the field or the file) unless all hold:
 #   - that directory is not this run's, and its prepr.txt has a record line
@@ -215,7 +219,7 @@
 #   - every path changed since each of those passes, the manifest,
 #     docs/ARCHITECTURE.md (prepr's own commits) and tracker data aside, is a
 #     test file (tests/test_*.py or tests/BRANCHES_test_*.py, at the top or in
-#     a package) or a tests/conftest.py, and still exists;
+#     a package) or a package's tests/conftest.py, and still exists;
 #   - that run's record says its tree was clean (dirty= empty; a record
 #     without the field is refused), and this working tree is clean
 #     (untracked files that git does not ignore included; tracker data
@@ -232,8 +236,11 @@
 #     "test_x::test_name" strings the call-anchor gates import by name; a file
 #     that only mentions it runs too; a module name computed at run time is
 #     not seen; another .py file under a tests directory that names one, a
-#     conftest or a helper, is refused); and, for a changed conftest.py,
-#     every test file under its directory: named, with the pass cache off;
+#     conftest or a helper, is refused); and, for a changed package
+#     conftest.py, every test file under its directory. It is an explicit
+#     smart-test run of those files: the pass cache off, no narrowing, no
+#     coverage gate, and no PREPR_SMART_FLAGS (the verdict says "by name, with
+#     no coverage gate");
 #   - step 10's one check-package-coverage call names the packages whose
 #     tests changed since they passed, that did not pass there, or whose tests
 #     name a changed package's tests directory (no call when there is none);
@@ -257,12 +264,15 @@
 # self-selected run passed, the earlier rerun's included.
 #
 # Environment (anything else named PREPR_* is refused):
-#   PREPR_SMART_FLAGS    extra flags for steps 7 and 9 (e.g. --no-narrow)
+#   PREPR_SMART_FLAGS    extra flags for the self-selected run (step 7) and the
+#                        manifest (step 9), e.g. --no-narrow; a rerun's
+#                        changed-files run gets none (an explicit run)
 #   PREPR_SELF_CLAIMS=1  step 5, for a change aimed at the claims machinery
 #   PREPR_FINAL=1        step 10, and step 6 whatever the change
 #   PREPR_PER_PACKAGE=0  step 11 off, when the change would turn it on
 #   PREPR_RERUN=<dir>    the log directory of a run that stopped late; after a
-#                        fix to test files only (AFTER A LATE STOP, above)
+#                        fix to test files only (AFTER A LATE STOP, above); a
+#                        relative path is read from the caller's directory
 #   PREPR_START_WAIT=<s> how long the start waits for live runs (default 1200;
 #                        a positive whole number of seconds; a test seam)
 set -u
@@ -276,8 +286,11 @@ if [ $# -lt 2 ]; then
   exit 2
 fi
 
-# The log directory is the caller's path, resolved before the move to the repository root.
+# The log directory and PREPR_RERUN are the caller's paths, resolved before the move to the
+# repository root.
 T="$(realpath -m "$1")"
+RERUN=""
+[ -z "${PREPR_RERUN:-}" ] || RERUN=$(realpath -m "$PREPR_RERUN")
 WORDS=$2; shift 2; QUICK="$*"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT" || exit 1
@@ -344,8 +357,6 @@ EOF
 )
 [[ "$ENV_ID" =~ ^[0-9a-f]{64}$ ]] || ENV_ID=unknown
 SWITCHES="PREPR_FINAL=${PREPR_FINAL:-0} PREPR_SELF_CLAIMS=${PREPR_SELF_CLAIMS:-0} PREPR_PER_PACKAGE=${PREPR_PER_PACKAGE:-decided} PREPR_SMART_FLAGS=$FLAGS"
-RERUN=""
-[ -z "${PREPR_RERUN:-}" ] || RERUN=$(realpath -m "$PREPR_RERUN")
 # What may differ from a pass without touching it: prepr's own commits (the manifest,
 # docs/ARCHITECTURE.md) and tracker data, as for the pass cache.
 INERT='^(\.ci/affected-tests\.txt|docs/ARCHITECTURE\.md)$|(^|/)\.ops/.*\.ops$'
@@ -356,7 +367,9 @@ RECORD="record${TAB}root=$ROOT${TAB}head=$HEAD_SHA${TAB}base_tree=$BASE_TREE${TA
 
 # PREPR_RERUN (AFTER A LATE STOP in the header).
 TEST_FILE='^(packages/[^/]+/)?tests/(test_|BRANCHES_test_)[^/]*\.py$'
-CONFTEST='^(packages/[^/]+/)?tests/conftest\.py$'
+# A package's conftest; the top-level tests/conftest.py is not one: smart-test reads it as a root
+# conftest, which selects every package's suite.
+CONFTEST='^packages/[^/]+/tests/conftest\.py$'
 changed_since() { git diff --no-renames --name-only "$1" "$HEAD_SHA" -- | grep -vE "$INERT"; }
 tests_dir_of() { sed -nE 's#^((packages/[^/]+/)?tests)/.*#\1#p'; }
 # Whether the earlier run's pass of step $1 for the tests directory $2 holds here: it passed there,
@@ -415,7 +428,7 @@ if [ -n "$RERUN" ]; then
     git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || refuse "PREPR_RERUN: $step passed at $sha in $dir, which is not an ancestor of HEAD: run prepr in full"
     while read -r path; do
       if [[ ! $path =~ $TEST_FILE && ! $path =~ $CONFTEST ]]; then
-        refuse "PREPR_RERUN: $path changed since $step passed at ${sha:0:12} and is neither a test file nor a tests/conftest.py: run prepr in full"
+        refuse "PREPR_RERUN: $path changed since $step passed at ${sha:0:12} and is neither a test file nor a package's tests/conftest.py: run prepr in full"
       fi
       [ -f "$path" ] || refuse "PREPR_RERUN: $path was deleted or renamed since $step passed at ${sha:0:12}: a rerun runs changed test files, and cannot run that one; run prepr in full"
     done < <(changed_since "$sha")
@@ -629,7 +642,7 @@ if [ -n "$RERUN" ]; then
   restore_manifest
   [ $rc = 0 ] || stop "the changed test files; see $T/selected.log ($(grep -a '^FAILED ' "$T/selected.log" | head -3 | tr '\n' ' '))"
   LEAN_SHA=$SEL_SHA; LEAN_DIR=$SEL_DIR
-  lean selected - "self-selected run" "in its place $n test file(s) ran (those changed since, their importers, a changed conftest's directory)"
+  lean selected - "self-selected run" "in its place $n test file(s) ran (those changed since, their importers, a changed conftest's directory) by name, with no coverage gate"
 else
   phase "self-selected run"
   say "self-selected run starting $(date -u +%H:%M:%SZ) load $(load)"
