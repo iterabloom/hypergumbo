@@ -89,3 +89,53 @@ def test_self_init_runs_an_init_without_constructing(tmp_path: Path) -> None:
                         "    init(b: Int) { self.init(a: b) }\n}\n"}
     assert _at(tmp_path, files, "A.swift", 3) == [("calls", "S.init", 2)]
     assert _at(tmp_path, files, "A.swift", 4) == [("calls", "S.init", 2)]
+
+
+def _tie(tmp_path: Path, files: dict[str, str], path: str, line: int) -> list[list[int]]:
+    """The candidate lines of each unresolved call-family stub at ``line``."""
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    return [
+        sorted(by_id[c].span.start_line for c in (e.meta or {}).get("candidates") or ())
+        for e in result.edges
+        if e.edge_type in ("calls", "instantiates") and not e.is_resolved and e.line == line
+        and by_id[e.src].path == path
+    ]
+
+
+_DISFAVOURED = (
+    "struct Del {\n"
+    "    init(a: Int) {}\n"
+    "    @_disfavoredOverload init(a: String) {}\n"
+    "    init(z: Int) { self.init(a: z) }\n"
+    "    init(y: String) { self.init(a: y) }\n"
+    "}\n"
+    "func use(q: Q) {\n"
+    "    _ = Del(a: q)\n"
+    "}\n"
+)
+
+
+def test_a_disfavoured_init_decides_no_delegation(tmp_path: Path) -> None:
+    """``@_disfavoredOverload`` is the type checker's tie-break among
+    overloads it has typed; with the argument's type unknown it does not say
+    which init a delegating ``self.init`` runs: a tie, as the analyzer
+    answered before constructions asked the core."""
+    files = {"A.swift": _DISFAVOURED}
+    for line in (4, 5):
+        assert _at(tmp_path, files, "A.swift", line) == []
+        assert _tie(tmp_path, files, "A.swift", line) == [[2, 3]]
+
+
+def test_a_disfavoured_init_decides_no_construction(tmp_path: Path) -> None:
+    files = {"A.swift": _DISFAVOURED}
+    assert _at(tmp_path, files, "A.swift", 8) == [("instantiates", "Del", 1)]
+
+
+def test_control_without_the_attribute_the_labels_still_tie(tmp_path: Path) -> None:
+    files = {"A.swift": _DISFAVOURED.replace("@_disfavoredOverload ", "")}
+    assert _tie(tmp_path, files, "A.swift", 4) == [[2, 3]]
+    assert _at(tmp_path, files, "A.swift", 8) == [("instantiates", "Del", 1)]
+
