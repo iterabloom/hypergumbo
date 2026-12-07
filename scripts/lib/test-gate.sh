@@ -28,15 +28,24 @@
 # barrier on `runs` waits only for what was already live: a run queued at the gate holds no
 # `runs` lock, so the two can never wait for each other.
 #
-# WHO PASSES WITHOUT WAITING: a run in the checkout of the pre-PR run that holds the gate.
-# That holder is read from the kernel, never from a variable or a file anyone can write: a
-# process whose descriptor is the gate file and carries a `lock:` line in its fdinfo
-# (test_gate_holders), and /proc/<pid>/cwd of the holder is compared with the run's checkout
-# by the shell's -ef (two spellings of one directory, through a symlink, are one checkout;
-# both sides are stat-ed through the same view, so overlayfs does not matter). prepr
-# `cd`s to its checkout, so its children pass; a worker passes only by running in the
-# orchestrator's checkout, where it would test the orchestrator's code. When the holder
-# cannot be read, the run waits, and reads again at each pass.
+# WHO PASSES WITHOUT WAITING, in exactly three cases, each decided from the kernel or from
+# what the run will do, never from a variable or a flag alone:
+#   1. it starts no pytest (smart-test --manifest with no test files and no --background:
+#      auto-pr's run; the caller decides it, before calling);
+#   2. its checkout is the pre-PR run's (test_gate_own): the state file's pid must be a
+#      holder of the gate, read from the kernel (a process whose descriptor is the gate file
+#      and carries a `lock:` line in its fdinfo: test_gate_holders), and its /proc/<pid>/cwd
+#      is compared with the run's checkout by the shell's -ef (two spellings of one
+#      directory are one checkout; both sides are stat-ed through the same view, so
+#      overlayfs does not matter). prepr `cd`s to its checkout, so its steps pass; a worker
+#      passes only by running in the orchestrator's checkout, where it would test the
+#      orchestrator's code;
+#   3. an ancestor process holds `runs` (test_gate_in_a_run): a run a test started inside a
+#      run that already passed.
+# The gate is keyed on the run's checkout (its git common directory, asked with GIT_DIR and
+# its kin unset): a run pointed at another repository waits for that one's pre-PR run. When
+# the holder cannot be read, the run waits, and reads again at each pass. Only a checkout in
+# no git repository does not wait, and the run says so.
 #
 # NEVER CALL flock ON A DESCRIPTOR YOU INHERITED: `-s` on an inherited exclusive lock
 # downgrades it for its owner, and `-u` releases it for everyone. Every function here opens
@@ -65,10 +74,12 @@ fi
 TEST_GATE_RUNS_FD=""
 
 # The gate directory of the repository <checkout> belongs to; nothing printed and 1 when it
-# is in no repository.
+# is in no repository. Asked with GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE unset: a git hook
+# sets them, and the gate belongs to the checkout the run tests, not to the caller's.
 test_gate_dir() {
     local common
-    common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    common=$(env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE \
+        git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
     [ -n "$common" ] || return 1
     printf '%s/hypergumbo-test-gate\n' "$common"
 }
@@ -144,15 +155,56 @@ test_gate_describe_holder() {
     echo "a pre-PR run of this repository (its process could not be read)"
 }
 
+# CASE 2: whether <root> is the checkout of the pre-PR run: the state file's pid, verified to be
+# one of the gate's <holders> (prepr's own shell writes it), has its cwd there. Only that one
+# process counts: any child of prepr not started through `step` shares the lock too, and one
+# that has changed directory (a subshell of the start barrier) would otherwise open the gate
+# for the checkout it visits.
+test_gate_own() {
+    local pid
+    pid=$(test_gate_state "$1" "$2" pid) || return 1
+    [ "/proc/$pid/cwd" -ef "$3" ]
+}
+
+# The parent of process <pid>, from /proc/<pid>/stat (the command name may hold ") ").
+test_gate_parent() {
+    sed -n 's/.*) [A-Za-z] \([0-9][0-9]*\) .*/\1/p' "/proc/$1/stat" 2>/dev/null
+}
+
+# CASE 3: whether a process above this one holds a lock on <runs file>: this run was started
+# (by a test) inside a run that already passed the gate, and waiting would stall that run and,
+# through it, the pre-PR run's start barrier. Each ancestor is asked whether one of its
+# descriptors is the runs file with a lock line in its fdinfo; nothing is inherited for it
+# (Python's subprocess closes descriptors).
+test_gate_in_a_run() {
+    local path p
+    path=$(realpath -e -- "$1" 2>/dev/null) || return 1
+    p=$(test_gate_parent "$BASHPID")
+    while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+        find "/proc/$p/fd" -mindepth 1 -maxdepth 1 -printf '%f\t%l\n' 2>/dev/null \
+            | W=$path awk -F'\t' '$2 == ENVIRON["W"] { print $1 }' \
+            | while read -r fd; do
+                grep -qsE '^lock:.*FLOCK +ADVISORY +(READ|WRITE) ' "/proc/$p/fdinfo/$fd" && echo yes
+            done | grep -q yes && return 0
+        p=$(test_gate_parent "$p")
+    done
+    return 1
+}
+
 # THE TURNSTILE: test_gate_pass <name> <checkout> [<pid file>]. Returns 0 admitted (holding
-# `runs` shared on TEST_GATE_RUNS_FD, unless the run is in the pre-PR run's own checkout), 75
-# after giving up, 2 on a seam's bad value. Prints to stderr. While it waits, the pid file
+# `runs` shared on TEST_GATE_RUNS_FD, unless case 2 or 3 let it by), 75 after giving up, 2 on a
+# seam's bad value. While the gate is held it passes without waiting only in case 2 (its
+# checkout is the pre-PR run's) or case 3 (an ancestor holds `runs`); case 1 (the run starts
+# no pytest) is the caller's to decide, before calling. No variable is read for any of them. Prints to stderr. While it waits, the pid file
 # (the checkout lock's, when the caller has one) gets a second line, `waiting <checkout>`,
 # so that a second run in the same checkout is told the first is queued, not stuck.
 test_gate_pass() {
-    local who=$1 root=$2 pidfile=${3:-} dir g give_up note began now left chunk holders h
-    local own said="" step said_step="" last_note
-    dir=$(test_gate_dir "$root") || return 0
+    local who=$1 root=$2 pidfile=${3:-} dir g give_up note began now left chunk holders
+    local said="" step said_step="" last_note
+    if ! dir=$(test_gate_dir "$root"); then
+        echo "$who: $root is in no git repository: this run waits for no pre-PR run" >&2
+        return 0
+    fi
     give_up=$(test_gate_seconds HG_TEST_GATE_GIVE_UP 10800) || return 2
     note=$(test_gate_seconds HG_TEST_GATE_NOTE_EVERY 600) || return 2
     if ! mkdir -p "$dir" 2>/dev/null || ! exec {g}<>"$dir/gate"; then
@@ -168,16 +220,9 @@ test_gate_pass() {
             if [ -z "$holders" ] && flock -n -s "$g"; then
                 break
             fi
-            own=""
-            for h in $holders; do
-                # The holder's checkout is this run's, or this process shares the holder's
-                # open file (it inherited it: a descendant of the pre-PR run).
-                if [ "/proc/$h/cwd" -ef "$root" ] || [ "$h" = "$BASHPID" ]; then
-                    own=$h
-                fi
-            done
-            if [ -n "$own" ]; then
-                # The pre-PR run's own steps: no turnstile, no runs lock.
+            if test_gate_own "$dir" "$holders" "$root" || test_gate_in_a_run "$dir/runs"; then
+                # The pre-PR run's own steps, or a run inside an admitted one: no turnstile, no
+                # runs lock of its own.
                 exec {g}>&-
                 [ -z "$said" ] || { [ -z "$pidfile" ] || echo $$ > "$pidfile"; }
                 return 0
