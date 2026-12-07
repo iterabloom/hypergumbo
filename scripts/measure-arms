@@ -586,7 +586,10 @@ def pinned_env(root: Path, out_dir: Path, base: Optional[dict[str, str]] = None)
 
 def declared_entry_points(root: Path, group: Optional[str] = None) -> dict[str, str]:
     """The analyzer entry points the checkout's ``packages/*/pyproject.toml`` declare."""
-    import tomllib
+    try:
+        import tomllib
+    except ImportError:  # Python 3.10: the backport the packages already depend on
+        import tomli as tomllib
     group = group or ANALYZER_GROUP
     out: dict[str, str] = {}
     for pyproject in sorted(root.glob("packages/*/pyproject.toml")):
