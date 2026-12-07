@@ -1,0 +1,35 @@
+Original commit body from 8435e8f44e5bc7f89e368002a0b0d0c227c5ecae:
+
+## What this fixes
+
+hypergumbo never starts a program that lives inside the repository it analyses: a `PATH` entry inside it is dropped, and a program that resolves into it is refused. "Inside" was tested against the directory named on the command line. So `hypergumbo survey repo/src`, in a clone `repo` with `repo/bin` on an absolute `PATH` entry, still started `repo/bin/git` and `repo/bin/rust-analyzer`. A trap from the second security review showed it (2 marker lines for `survey R/sub`, none for `survey R`).
+
+## The rule (the owner's decision)
+
+- The run's repository is the **nearest of the named directory and the directories above it that holds an entry named `.git`**; the named directory when none does. It is found by reading the file system: no program is started to decide which programs may start.
+- **The home directory and anything above it is never taken as the repository of a tree below it.** A user whose home directory is a dotfiles repository keeps `~/.cargo/bin` and `~/.local/bin` when analysing a tree under it that has no `.git` of its own. A command that names the home directory itself declares it, as before.
+- **The repository is declared before anything can start a program.** An independent check of the first build found one launch that escaped: `--backend <tool>` checked for its program before the declaration, and was handed only the named directory, so `--backend rust-analyzer survey R/sub` ran `R/bin/rust-analyzer --version`. The declaration now comes straight after argument parsing; a test lists the only calls allowed above it.
+- Restoring the root after a command stores back exactly what was there (it re-applied the rule before, which is not a no-op when the file system changed during the run).
+- A named path that cannot be resolved (a symlink loop) ends in one line and exit 2, found by `ELOOP` and not by the interpreter's `resolve()` raising, which differs by Python version.
+
+## Checked
+
+- A test per clause of the rule, each red under its mutation; tests set the home directory to their own temporary root, so they do not depend on what lies above pytest's temporary directory (shown with a temporary directory inside a directory that holds `.git`).
+- End to end, with trap programs at `R/bin` first on `PATH`: `survey R/sub`, and `--backend` for each of rust-analyzer, scip-python, scip-typescript and scip-java on `R/sub` and on a path that does not exist: no marker line. The same runs on the commit before the fix write one each. Re-run by hand outside the test suite as well, with the earlier commit as the control.
+- The independent check tried symlinks on both sides, relative paths, odd `HOME` values, a bare repository, `sketch` and `jank`, and the five commands that name their repository by another argument: no marker in any.
+- The pre-PR checks, in two passes. The first pass ran the typed self-map (self-tree validation passes; no new test-only-reachable callable) and the self-selected tests (50,115 passed), then stopped at the claims-coverage check: `_dispatch(args: argparse.Namespace, ..)` gives the parsed arguments a written type, so `args.func(args)` became a call on a receiver the I/O catalogue had no entry for, and one such name withholds every self-claim verdict. Fixed by a dated completeness entry for `argparse.Namespace` (an attribute holder with no I/O of its own); the last code commit of this branch. The second pass, on that commit: the self-selected tests again (50,115 passed), claims coverage and the I/O allowlist pass, every package alone at 100% coverage, and the tests no package owns (3,477 passed). The typed self-map was not repeated on the last commit: it reads no catalogue file.
+
+## Not closed (stated in `SECURITY.md`)
+
+- The nearest `.git` wins: analysing a submodule or a linked work tree leaves its superproject's programs outside; so does a subdirectory of an unpacked archive that holds an entry named `.git` of its own.
+- A repository at or above the home directory: a tree under it with no `.git` of its own is its own root. That includes `HOME` set inside the analysed checkout, as some CI setups do.
+- A directory inside a bare repository is not recognised as part of it.
+
+## Not asserted
+
+- A real `git submodule` or `git worktree` layout end to end (the tests use a `.git` file).
+- What a backend does once started; index runs.
+- Python 3.13, where a symlink loop no longer raises on resolution: the loop is detected explicitly for that reason, but no 3.13 interpreter was available to run it.
+- That nothing above the declaration can start a program through a listed call or at import time: the pin lists calls, it does not follow them.
+
+Addresses WI-notib-sibug-zuhok-jadug-litub-saraj-nuhar-fotob
