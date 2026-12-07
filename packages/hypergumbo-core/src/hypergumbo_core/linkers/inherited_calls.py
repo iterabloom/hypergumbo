@@ -1655,8 +1655,10 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         """Whether the run already holds the stub's pair with ``target``:
         among the constructions for a construction, the calls otherwise, and
         for a call re-typed as a construction among both, so that one pair
-        never has a ``calls`` record and an ``instantiates`` one. Answered
-        here, the stub is stated as consumed against the pair."""
+        never has a ``calls`` record and an ``instantiates`` one. A pair held
+        states the stub as consumed against it (``_AnsweredPairs.answered``),
+        whether or not the caller then draws its edge (a later site of a pair
+        bound here is drawn and stated both)."""
         construction = retyped or stub.edge_type == "instantiates"
         pairs = ledger.constructions if construction else ledger.calls
         return pairs.answered(stub, target.id) or (
@@ -1670,8 +1672,11 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         retyped = stub.edge_type != "instantiates" and constructs(stub, target)
         construction = retyped or stub.edge_type == "instantiates"
         pair = (stub.src, target.id)
-        if pair not in ledger.constructions_bound_here and held(
-            stub, target, ledger, retyped=retyped,
+        # ``held`` first: a pair already held states the stub as consumed
+        # even where the edge is drawn below (a later site of a pair bound
+        # here), so a stub record no drawn edge names is still demoted.
+        if held(stub, target, ledger, retyped=retyped) and (
+            pair not in ledger.constructions_bound_here
         ):
             return None
         (ledger.constructions if construction else ledger.calls).add(pair)
