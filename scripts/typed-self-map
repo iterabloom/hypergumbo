@@ -197,8 +197,7 @@ for name in $(compgen -v HYPERGUMBO_); do unset "$name"; done
 REAL_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 [ -n "$LOGDIR" ] || LOGDIR=$WORK
 mkdir -p "$WORK/map"
-WITH_PARENT=()
-command -v setpriv >/dev/null 2>&1 && WITH_PARENT=(setpriv --pdeathsig TERM)
+# WITH_PARENT comes from scripts/lib/test-gate.sh (step 1b): the build ends when this script dies.
 HYPERGUMBO_SCIP_PYTHON=1 NODE_OPTIONS=--max-old-space-size=9000 \
   XDG_CACHE_HOME="$WORK/cache" HF_HOME="${HF_HOME:-$REAL_CACHE/huggingface}" \
   setsid ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$PY" -m hypergumbo_core run . --out "$MAP" > "$LOGDIR/run.log" 2>&1 &
