@@ -1,0 +1,22 @@
+- op: create  # e507
+  at: '2026-12-07T15:51:52Z'  # e507
+  by: agent  # e507
+  actor: jgstern_agent  # e507
+  clock: 1  # e507
+  nonce: e507  # e507
+  data:  # e507
+    kind: work_item  # e507
+    title: "swift: which module a file can see is approximated: a construction's candidates include an extension init of a module the file does not import; @_exported is not followed; Xcode targets are told apart by folder name"  # e507
+    status: todo_hard  # e507
+    priority: 3  # e507
+    parent:  # e507
+    tags:  # e507
+    - swift  # e507
+    - analysis_quality  # e507
+    - step8_followup  # e507
+    isbefore: []  # e507
+    duplicate_of: []  # e507
+    not_duplicate_of: []  # e507
+    pr_ref:  # e507
+    description: "REPRO: (a) review fixture fx/q7, Sources/High/H.swift:12: `T(m: 1)` in module High (imports Low only) draws `instantiates -> Mid's T.init(m:)`, declared in an extension in module Mid. Re-run on the tip of PR #2598 2026-12-07: still drawn. Swift would not compile the call. (b) `@_exported import` re-exports are not followed, so a type seen only through one is not seen. (c) With no Package.swift, apps are told apart only by an .xcodeproj target named like its folder or a Sources/<T> layout; file membership in the project is not read. (d) _swift_extended_type (an extension's conformance) and the analyzer's delegation filter do not apply \"the file's own module first\".\nMECHANISM: visibility (construction.py ConstructionWorld.sees / same_module; swift.py _swift_sees) is asked only where two types share a name; with one type of the name every extension init is a candidate. The module table comes from Package.swift targets and folder names.\nEXTENT: (a) yields a wrong edge only for input that does not compile; (b), (c), (d) are narrower than Swift (a missing initializer edge, not a wrong one) by the re-check's reading. Not counted on the three trees.\nCLOSE WHEN: a construction's extension candidates are those the calling file can see whether or not the name is shared (fixture fx/q7 draws no init at H.swift:12), and (b) to (d) are each built or stated in the ADR as limits.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # e507
+    fields: {}  # e507

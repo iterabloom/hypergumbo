@@ -1,0 +1,22 @@
+- op: create  # 6ccc
+  at: '2026-12-07T15:52:07Z'  # 6ccc
+  by: agent  # 6ccc
+  actor: jgstern_agent  # 6ccc
+  clock: 1  # 6ccc
+  nonce: 6ccc  # 6ccc
+  data:  # 6ccc
+    kind: work_item  # 6ccc
+    title: "swift: an attribute spelled @_Name reads as the language's own, so a macro named with a leading underscore would not refuse a chosen initializer"  # 6ccc
+    status: todo_hard  # 6ccc
+    priority: 4  # 6ccc
+    parent:  # 6ccc
+    tags:  # 6ccc
+    - swift  # 6ccc
+    - analysis_quality  # 6ccc
+    - step8_followup  # 6ccc
+    isbefore: []  # 6ccc
+    duplicate_of: []  # 6ccc
+    not_duplicate_of: []  # 6ccc
+    pr_ref:  # 6ccc
+    description: "REPRO: by the code, hypergumbo_core/language_attributes.py (the rule that any name starting with `_` is the compiler's): a type marked with a repository macro `@_MyMacro` is treated as carrying no macro; the construction row then chooses an initializer the macro may add a rival to, and `dead-code-maybe --exclude-annotated` lists its members.\nMECHANISM: underscored attributes (`@_spi`, `@_alwaysEmitIntoClient`, `@_disfavoredOverload`) are compiler attributes by convention, and the table accepts the whole prefix instead of listing them.\nEXTENT: on Alamofire, swift-composable-architecture and swift-nio every `@_X` is a compiler attribute (two independent readings); no other tree checked. This is the unsafe direction of the table (a false \"nothing registered here\").\nCLOSE WHEN: the underscored compiler attributes are listed by name, an unknown `@_Name` reads as a macro, and the three trees show no change.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # 6ccc
+    fields: {}  # 6ccc

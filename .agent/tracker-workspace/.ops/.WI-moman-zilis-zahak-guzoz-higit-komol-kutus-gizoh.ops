@@ -33,3 +33,10 @@
   clock: 3  # fc5c
   nonce: fc5c  # fc5c
   message: "PARTLY ADDRESSED 2026-12-06 (Swift and Scala branch): the shared pass now screens out a `private` or `fileprivate` Swift member for a call written in another file (overload_arity.reaches), and the recovery linker asks the same screen. Not addressed: typealiases are still not followed, the DocC snapshot duplicates stand, and Scala has no such screen (WI-gifut)."  # fc5c
+- op: discuss  # 4cad
+  at: '2026-12-07T15:53:29Z'  # 4cad
+  by: agent  # 4cad
+  actor: jgstern_agent  # 4cad
+  clock: 4  # 4cad
+  nonce: 4cad  # 4cad
+  message: "INSTANCE AND OWNER QUESTION, 2026-12-07 (typealiases; found building PR #2598, Swift constructions). The Swift analyzer makes NO symbol for a `typealias`: it only collects the name (swift.py, `typealias_declaration`, the `_typealiases` set). CONSEQUENCE measured on swift-nio: `public typealias ChannelDuplexHandler = ChannelInboundHandler & ChannelOutboundHandler` (Sources/NIOCore/TypeAssistedChannelHandler.swift:108) is named first in the inheritance clause of many handler classes; the construction rule asks whether a class's first base could be a library superclass, finds no repository symbol of that name (the map has only an external stand-in `ChannelDuplexHandler`), and refuses a chosen initializer: 57 constructions that the in-file reading had bound to an initializer now reach the type alone, 4 more lost a site, and 77 ceiling rows stay on the type. A fix was started and STOPPED because it needs a fact the map does not hold. THE SMALLEST FACT, as the builder proposed: a Swift `type_alias` symbol (the kind is registered; TypeScript emits `kind=\"type\"` with no target, Kotlin none) carrying the names its target writes (each member of `A & B`, or the one named type). Carrying them in `base_classes` would make the inheritance linker draw edges from the alias; a new key avoids that. A new symbol kind in Swift maps also adds nodes and dead-code candidates. OWNER'S CALL: whether Swift typealiases become symbols, and which key carries what they name. Not built; not queued."  # 4cad

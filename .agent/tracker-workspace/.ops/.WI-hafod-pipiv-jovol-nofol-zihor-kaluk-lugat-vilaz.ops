@@ -1,0 +1,21 @@
+- op: create  # 665e
+  at: '2026-12-07T14:34:23Z'  # 665e
+  by: agent  # 665e
+  actor: jgstern_agent  # 665e
+  clock: 1  # 665e
+  nonce: 665e  # 665e
+  data:  # 665e
+    kind: work_item  # 665e
+    title: "flaky: test_jank_history TestAPartialClone::test_the_way_out_it_names_works failed once in a loaded pre-PR run (a refetch that succeeded, then git log could not fetch a blob)"  # 665e
+    status: todo_hard  # 665e
+    priority: 3  # 665e
+    parent:  # 665e
+    tags:  # 665e
+    - flaky_test  # 665e
+    - ci_infrastructure  # 665e
+    isbefore: []  # 665e
+    duplicate_of: []  # 665e
+    not_duplicate_of: []  # 665e
+    pr_ref:  # 665e
+    description: "REPRO (once, 2026-12-07 14:17-14:25Z, in a pre-PR self-selected run of 13,180 tests at `-n auto` on a 6-CPU machine, branch jgstern-agent/feat/swift-constructions at e7b277790, which touches no jank or git code): `packages/hypergumbo-core/tests/test_jank_history.py::TestAPartialClone::test_the_way_out_it_names_works` failed. The test's own `git -C <partial> fetch -q --refetch --no-filter origin` returned 0; the next line, `history.read_history(<partial>)`, raised HistoryError: \"warning: lazy fetching disabled; some objects may not be available / fatal: could not fetch 6046f50a942d73caa13d2055c54fef686110e1bc from promisor remote\". Full output: ~/hg_wt_scratch/next_pr/swift_ctor/selected.log (lines 25-80). NOT REPRODUCED: the same file alone, three times in a row on the same head minutes later (`scripts/smart-test packages/hypergumbo-core/tests/test_jank_history.py -n 2`): 18 passed each time; and the test passed inside the 49,939-test run of the same morning (09:22Z).\n\nMECHANISM: not known. What the output shows: after a refetch that reported success, `git log --raw --numstat` still needed an object the partial clone did not have. Candidates, none checked: the refetch's pack not yet visible to the next git process under load; a background `git maintenance` / auto-gc in the fixture clone; the fixture's `clones` being shared with a test that runs at the same time on another xdist worker (the failing id shows gw0 and a per-test tmp path, so probably not).\n\nEXTENT: one test, one failure seen. It stopped a pre-PR run 19 minutes of typed self-map and 7 minutes of tests in (the run ends at the first failure), which cost one more pass of about 40 minutes. The class TestAPartialClone has other tests that fetch; none failed.\n\nCLOSE WHEN: the mechanism is found and the test (or the code, if the product can meet the same state after a user's own refetch) is fixed; or the test passes 30 consecutive times beside a loaded machine (a `-n auto` run of the core package going at the same time) with a note saying so."  # 665e
+    fields: {}  # 665e
