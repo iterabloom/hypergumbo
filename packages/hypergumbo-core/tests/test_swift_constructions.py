@@ -126,10 +126,40 @@ class TestTheCompetitorRow:
     def test_a_class_whose_first_supertype_may_be_a_library_class(self) -> None:
         designated = _init("C", 3, ["x"])
         assert _competes(_type("C", "class", bases=["NSObject"]), [designated], _call("x"))
-        # Controls: a known protocol first, and a repository class first.
+        # Control: a known protocol first.
         assert not _competes(_type("C", "class", bases=["Equatable"]), [designated], _call("x"))
+
+    def test_an_init_a_repository_ancestor_declares_competes(self) -> None:
+        """A subclass may inherit its superclass's inits (its convenience ones
+        once it overrides every designated one), which are not its own
+        candidates: one whose labels the call binds competes. This replaces a
+        control that held a class with a repository superclass and a
+        designated init of its own as never refused: right only where the
+        superclass declares no init the call can take."""
+        designated = _init("C", 3, ["x"])
         base = _type("Base", "class", path="B.swift")
-        assert not _competes(_type("C", "class", bases=["Base"]), [designated], _call("x"), base)
+        grand = _type("Grand", "class", path="G.swift")
+        c = _type("C", "class", bases=["Base"])
+        takes_x = _init("Base", 2, ["x"], path="B.swift", modifiers=["convenience"])
+        assert _competes(c, [designated], _call("x"), base, takes_x)
+        # Up the chain: the superclass's superclass.
+        mid = _type("Base", "class", path="B.swift", bases=["Grand"])
+        assert _competes(c, [designated], _call("x"), mid, grand, _init("Grand", 2, ["x"], path="G.swift"))
+        # Controls: no ancestor init the labels bind; no ancestor init.
+        assert not _competes(c, [designated], _call("x"), base, _init("Base", 2, ["y"], path="B.swift"))
+        assert not _competes(c, [designated], _call("x"), base)
+
+    def test_an_ancestors_conformance_is_the_subclasss(self) -> None:
+        """A protocol extension's init reaches a subclass through its
+        superclass's conformance, as through its own."""
+        proto = _type("PE", "protocol", path="P.swift")
+        from_extension = _init("PE", 30, [None], path="X.swift")
+        base = _type("B5", "class", path="B.swift", bases=["PE"])
+        d5 = _type("D5", "class", bases=["B5"])
+        own = _init("D5", 3, [None])
+        assert _competes(d5, [own], _call(None), base, proto, from_extension)
+        # Control: the superclass conforms to nothing.
+        assert not _competes(d5, [own], _call(None), _type("B5", "class", path="B.swift"))
 
     def test_an_attribute_not_the_languages_own_may_be_a_macro(self) -> None:
         own = _init("S", 3, ["c"])
@@ -385,4 +415,27 @@ class TestThePassDrawsTheConstruction:
         }
         symbols, edges = _linked(tmp_path, files)
         assert _drawn(symbols, edges, 2) == [("instantiates", "Del", 1)]
+
+    def test_an_inherited_init_refuses_in_file_and_across(self, tmp_path: Path) -> None:
+        """The review's shapes: ``D3("s")`` runs ``B3``'s convenience init,
+        which ``D3`` inherits by overriding every designated one; ``D5(v)``
+        may run ``PE``'s extension init through ``B5``'s conformance."""
+        types = ("class B3 { init(_ a: Int) {}\n"
+                 "    convenience init(_ s: String) { self.init(0) } }\n"
+                 "class D3: B3 { override init(_ a: Int) { super.init(a) } }\n"
+                 "protocol PE { init() }\n"
+                 "extension PE { init(_ v: Int) { self.init() } }\n"
+                 "class B5: PE { required init() {} }\n"
+                 "class D5: B5 { init(_ s: String) { super.init() }\n"
+                 "    required init() { super.init() } }\n"
+                 "class B6 { init(k: Int) {} }\n"
+                 "class D6: B6 { init(_ s: String) { super.init(k: 0) } }\n")
+        use = 'func use(v: V) {\n    _ = D3("s")\n    _ = D5(v)\n    _ = D6("s")\n}\n'
+        for files, shift in (({"T.swift": types, "U.swift": use}, 0),
+                             ({"T.swift": types + use}, types.count("\n"))):
+            symbols, edges = _linked(tmp_path / str(shift), files)
+            assert [d[1] for d in _drawn(symbols, edges, 2 + shift)] == ["D3"]
+            assert [d[1] for d in _drawn(symbols, edges, 3 + shift)] == ["D5"]
+            # Control: no ancestor init the labels bind.
+            assert [d[1] for d in _drawn(symbols, edges, 4 + shift)] == ["D6", "D6.init"]
 

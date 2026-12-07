@@ -366,12 +366,16 @@ def _last(name: str) -> str:
 
 def _swift_supertypes(
     constructed: "Symbol", world: Optional[ConstructionWorld],
-) -> tuple[list[str], list["Symbol"]]:
+) -> tuple[list[str], list["Symbol"], list["Symbol"]]:
     """Every supertype name of ``constructed``: its ``base_classes``, then
-    what each repository protocol among them refines, breadth first and
-    bounded; and the repository protocols met on the way."""
+    the supertypes of each repository protocol and each repository CLASS
+    among them (what a protocol refines, a superclass's own superclass and
+    conformances), breadth first and bounded; the repository protocols met
+    on the way; and the repository classes (the superclass chain, a name
+    several classes of the run share counting each)."""
     names: list[str] = []
     protocols: list["Symbol"] = []
+    classes: list["Symbol"] = []
     queue = [(name, 0) for name in (constructed.meta or {}).get("base_classes") or []]
     while queue:
         name, depth = queue.pop(0)
@@ -381,12 +385,14 @@ def _swift_supertypes(
         if world is None or depth >= _SWIFT_SUPERTYPE_DEPTH:
             continue
         for found in world.types_named(_last(name)):
-            if found.kind == "protocol" and found not in protocols:
-                protocols.append(found)
-                queue += [
-                    (base, depth + 1) for base in (found.meta or {}).get("base_classes") or []
-                ]
-    return names, protocols
+            met = protocols if found.kind == "protocol" else classes if found.kind == "class" else None
+            if met is None or found in met or found is constructed:
+                continue
+            met.append(found)
+            queue += [
+                (base, depth + 1) for base in (found.meta or {}).get("base_classes") or []
+            ]
+    return names, protocols, classes
 
 
 def _swift_undeclared_may_run(
@@ -422,6 +428,13 @@ def _swift_undeclared_may_run(
       ``init?(rawValue:)``.
     * An initializer an extension of a repository protocol among the type's
       supertypes declares, whose labels the call can bind.
+    * An initializer a repository ANCESTOR class declares (its body, its
+      extensions; its conformances are among the supertypes above), whose
+      labels the call can bind: a subclass inherits its superclass's
+      designated inits when it declares none, and its convenience inits
+      when it overrides every designated one, and which of the two holds is
+      not proved here. Where an ancestor's inits cannot be told apart
+      (:func:`initializers_by_name` answers ``None``), it competes.
 
     Failable, ``convenience`` and ``required`` inits are declared ones,
     candidates like any other. ``world`` ``None``: no repository type is
@@ -452,20 +465,30 @@ def _swift_undeclared_may_run(
         or (bases and unknown(bases[0]))
     ):
         return True
-    names, protocols = _swift_supertypes(constructed, world)
+    names, protocols, ancestors = _swift_supertypes(constructed, world)
     if any(_last(name) in _SWIFT_INITIALIZER_FAMILIES for name in names):
         return True
     shapes = [shape for name in names for shape in _SWIFT_SUPPLIED_INITIALIZERS.get(_last(name), ())]
     if constructed.kind == "enum" and any(unknown(base) for base in bases):
         shapes += _RAW_VALUE
+
+    def declared(inits: Iterable["Symbol"]) -> list[_SupplyShape]:
+        return [
+            (tuple((i.meta or {}).get("arg_labels") or ()),
+             tuple((i.meta or {}).get(PARAMETERS_KEY) or ()), False)
+            for i in inits
+        ]
+
     for protocol in protocols:
-        for init in world.initializers_named(protocol.name) if world is not None else ():
-            if not _inside(init, protocol):
-                meta = init.meta or {}
-                shapes.append((
-                    tuple(meta.get("arg_labels") or ()),
-                    tuple(meta.get(PARAMETERS_KEY) or ()), False,
-                ))
+        if world is not None:
+            shapes += declared(
+                i for i in world.initializers_named(protocol.name) if not _inside(i, protocol)
+            )
+    for ancestor in ancestors:
+        inherited = initializers_by_name(ancestor, world) if world is not None else None
+        if inherited is None:
+            return True
+        shapes += declared(inherited)
     declared = {tuple((i.meta or {}).get("arg_labels") or ()) for i in initializers}
     arguments = stated_arguments(stated)
     return any(
