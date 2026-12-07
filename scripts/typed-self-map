@@ -23,7 +23,7 @@
 # ADDS an analyzer package, that package is imported from the worktree but is registered
 # only if it is installed, so its analyzers are missing from this map.
 #
-# WHO RUNS IT. scripts/prepr, right after its quick tests and before its self-selected run,
+# WHO RUNS IT. scripts/prepr, after its cheap checks and right before its self-selected run,
 # when PREPR_FINAL=1 or when the change adds a function nothing else in production names.
 # It takes 15 to 20 minutes on six cores against the one to two hours that follow it, and
 # the steps prepr runs after it change no source. It can be run by hand at any time.
