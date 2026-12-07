@@ -1214,3 +1214,19 @@ def test_what_prepr_says_of_pull_request_ci_is_what_the_two_workflow_files_show(
     assert "check-self-claims" not in woodpecker
     assert ".github/workflows/ci.yml has one (its self-claims-gate job" in text
     assert "\n  self-claims-gate:\n" in github and "./scripts/check-self-claims" in github
+
+
+def test_no_text_that_states_prepr_s_order_puts_the_typed_self_map_first() -> None:
+    """The cheap checks that stop a run come first now (WI-jufat); the hook summary and the
+    typed-self-map header still said the map ran first, or right after the quick tests."""
+    root = PREPR.parent.parent
+    paths = (".agent/hooks/_shared/on_transcript_change.py", "scripts/typed-self-map",
+             ".agent/agent_playbooks_protocols_sops_skills/multi-package-worktree-playbook.md",
+             "AGENTS.md")
+    flat = {path: " ".join(re.sub(r'"\s*\n\s*"', "", (root / path).read_text())
+                           .replace("#", " ").split()) for path in paths}
+    for path, text in flat.items():
+        for wrong in ("the typed self-map first", "right after its quick tests"):
+            assert wrong not in text, (path, wrong)
+    assert "(the typed self-map before the selection, then every package alone" in flat[paths[0]]
+    assert "scripts/prepr, after its cheap checks and right before its self-selected run" in flat[paths[1]]
