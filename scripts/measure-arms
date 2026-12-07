@@ -1805,28 +1805,32 @@ def locality_shares(items: list[dict[str, Any]]) -> str:
     return "/".join(f"{n[c] / len(items):.2f}" for c in range(3)) + f" of {len(items)}"
 
 
-def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str]) -> list[tuple[str, dict[str, Any]]]:
+def plant_candidates(new: Arm, target: dict[str, Any], reached: set[str],
+                     reached_names: frozenset[str] = frozenset()) -> list[tuple[str, dict[str, Any]]]:
     """Symbols the call cannot be reaching, under the name it is written with: a
     repository node of the after arm with the target's call name and kind
     family, NOT of the target's own qualified name (an overload, or a partial
     type's part in another file, could be the right answer), and not in
     ``reached``: a destination this caller and line reaches in either arm, or
     a ``meta.candidates`` entry of an unresolved stub there (a tie's
-    candidate can be the right answer)."""
+    candidate can be the right answer), and not of the qualified name of any
+    destination reached there (``reached_names``: an overload of it can be)."""
     want, name, family = call_name(target), target.get("name"), _family(target.get("kind"))
     return [(i, _target_fields(new, i)) for i, n in sorted(
                 new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0]))
             if new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
-            and n.get("name") != name and _family(n.get("kind")) == family
-            and call_name(n) == want]
+            and n.get("name") != name and n.get("name") not in reached_names
+            and _family(n.get("kind")) == family and call_name(n) == want]
 
 
 def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached: set[str],
+                    reached_names: frozenset[str],
                     fields_of: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
     """WEAK plants, for where :func:`plant_candidates` gives too few: a
     repository node of the after arm of the target's kind family and of the
     target's locality class (:func:`locality`) relative to the caller, with
-    ANOTHER call name, not in ``reached``. Such a plant is plainly wrong to
+    ANOTHER call name, not in ``reached`` and not of the qualified name of a
+    destination reached there (an overload of it). Such a plant is plainly wrong to
     anyone who reads the call, so it checks only that the judge reads the
     site, not that the judge can tell a near miss."""
     want, family = call_name(target), _family(target.get("kind"))
@@ -1834,6 +1838,7 @@ def weak_candidates(new: Arm, target: dict[str, Any], caller_file: Any, reached:
     out = []
     for i, n in sorted(new.nodes.items(), key=lambda kv: (_place(kv[1]), str(kv[1].get("name")), kv[0])):
         if (new.is_repo_node(i) and n.get("kind") != "file" and i not in reached
+                and n.get("name") not in reached_names
                 and _family(n.get("kind")) == family and call_name(n) != want
                 and locality(caller_file, n.get("path")) == cls):
             if i not in fields_of:
@@ -1870,6 +1875,8 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
         types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
         reached |= {diff.renamed.get(d, d) for d in reached} | diff.tie_candidates.get((src, line), set())
+        names = frozenset(str((new.nodes.get(d) or base.nodes.get(back.get(d, d)) or {}).get("name"))
+                          for d in reached)
         by_site[(*place, src)].append({
             "tree": t["tree"], "repo": t["path"], "caller_file": caller.get("path"),
             "call_lines": [line], "caller": caller.get("name"), **_target_fields(arm, target_id),
@@ -1878,9 +1885,9 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
                      **({"which": which} if how == "repointed" else {})},
             "_order": (PACKET_KINDS.index(how), _place(arm.nodes.get(target_id)),
                        str((arm.nodes.get(target_id) or {}).get("name"))),
-            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached),
+            "_plants": plant_candidates(new, arm.nodes.get(target_id) or {}, reached, names),
             "_weak": weak_candidates(new, arm.nodes.get(target_id) or {}, caller.get("path"), reached,
-                                     fields_of)})
+                                     names, fields_of)})
 
 
 #: The kinds a packet item can be, in the order a site's items are drawn from.

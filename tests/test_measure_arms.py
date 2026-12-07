@@ -305,12 +305,21 @@ def test_a_destination_renamed_in_place_is_kept_counted_and_listed_apart(tmp_pat
     assert (row["pairs_before"], row["pairs_after"]) == ("1", "1")
 
 
-def test_a_place_held_twice_is_not_a_rename_in_place(tmp_path: Path) -> None:
+@pytest.mark.parametrize("twin_in", ["base", "after"])
+def test_a_place_held_twice_is_not_a_rename_in_place(tmp_path: Path, twin_in: str) -> None:
     """Exactly one node at that place and kind in each arm, or it stays a re-point."""
     twin = nid("T.g", path="T.swift", span="30-32")
     row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_NEW_NAME, 10)],
-                   NODES + [T_F], NODES + [T_F_NEW_NAME, twin])
+                   NODES + [T_F] + ([twin] if twin_in == "base" else []),
+                   NODES + [T_F_NEW_NAME] + ([twin] if twin_in == "after" else []))
     assert (row["repointed"], row["dst_renamed_in_place"]) == ("1", "0")
+
+
+def test_a_retyped_site_of_a_destination_renamed_in_place_is_in_no_sample(tmp_path: Path) -> None:
+    row = _compare(tmp_path, [edge(S, T_F, 10)], [edge(S, T_F_NEW_NAME, 10, etype="instantiates")],
+                   NODES + [T_F], NODES + [T_F_NEW_NAME])
+    assert (row["retyped"], row["dst_renamed_in_place"]) == ("1", "1")
+    assert (tmp_path / "new" / "compare_base" / "t" / "samples.txt").read_text() == ""
 
 
 def test_an_overlap_rename_at_a_site_with_another_change_is_annotated_on_both_units(
@@ -1246,6 +1255,22 @@ def test_a_site_with_several_items_gives_one_drawn_by_the_seed(tmp_path: Path) -
     assert drawn == {ROW, WIDGET}
 
 
+def test_a_site_draw_is_seeded_by_place_not_by_caller_id(tmp_path: Path) -> None:
+    """Review 3 L3: the site draw was seeded with the caller id string."""
+    def drawn(d: Path, cid: str) -> list[str]:
+        nodes = [_opaque(0, cid, "App/C.swift", "C.run"), _opaque(0, "x", "Core/X.swift", "X.f", (1, 3)),
+                 _opaque(0, "w", "Core/W.swift", "W.g", (1, 3)), _opaque(0, "v", "Core/V.swift", "V.h", (1, 3))]
+        out = []
+        for sd in range(8):
+            _, key = _packet(d / f"s{sd}", [edge(cid, "x", 10)],
+                             [edge(cid, "x", 10), edge(cid, "w", 10), edge(cid, "v", 10)], nodes,
+                             plants=0, seed=sd)
+            (k,) = key.values()
+            out.append(k["dst"])
+        return out
+    assert drawn(tmp_path / "c", "c1") == drawn(tmp_path / "a", "a0")
+
+
 def test_a_sites_items_are_drawn_from_in_place_order_not_id_order(tmp_path: Path) -> None:
     """Two types in the caller's file: by id, span "120-160" sorts before "13-20"; by
     place, line 13 comes first. The draw goes over the items in place order."""
@@ -1433,6 +1458,19 @@ def test_where_no_namesake_exists_the_plant_is_an_other_name_plant_labelled_so(
     out = capsys.readouterr().out
     assert "0 same-name plants, 1 other-name plants" in out
     assert "same-name plants -, other-name plants 1.00/0.00/0.00 of 1" in out
+
+
+def test_an_other_name_plant_has_another_call_name_and_is_not_reached(tmp_path: Path) -> None:
+    """The overload (the target's own qualified name) is no plant of either kind, and a
+    destination the base reaches at that line is no other-name plant."""
+    own = nid("T4.m4", span="80-85")
+    overload = nid("T4.m4", span="120-125")
+    reached = nid("R.r", span="130-135")
+    for sd in range(8):
+        _, key = _packet(tmp_path / f"s{sd}", [edge(S, reached, 30)], [edge(S, own, 30)],
+                         NODES + [own, overload, reached], plants=1, seed=sd)
+        (k,) = key.values()
+        assert k["kind"] == "plant" and k["dst"] not in {own, overload, reached}
 
 
 def test_a_same_name_plant_comes_first_in_its_class(tmp_path: Path) -> None:
@@ -2190,6 +2228,17 @@ def test_the_probe_digests_a_grammar_rebuilt_under_the_same_version(tmp_path: Pa
     assert probe() == (version, first)  # control: the same files, the same digest
     (pkg / "__init__.py").write_text("LANGUAGE = 2\n")
     assert probe()[0] == "0.1.0" and probe()[1] != first
+
+
+def test_arms_without_grammar_digests_are_refused(tmp_path: Path) -> None:
+    es = [edge(S, D1, 10)]
+    b = make_arm(tmp_path / "base", {"t": (NODES, es)})
+    n = make_arm(tmp_path / "new", {"t": (NODES, es)})
+    m = json.loads((n / ma.MANIFEST).read_text())
+    del m["trees"]["t"]["grammar_digests"]
+    (n / ma.MANIFEST).write_text(json.dumps(m))
+    with pytest.raises(ma.Refusal, match="versions and digests"):
+        ma.run_compare(b, n)
 
 
 def test_survey_help_names_what_it_does_not_check(capsys: pytest.CaptureFixture[str]) -> None:
