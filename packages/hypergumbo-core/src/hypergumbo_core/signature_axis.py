@@ -62,7 +62,8 @@ that go, rust, scala, swift and fsharp populate in Pass 1 and that the base anal
 aggregates across files into ``_method_return_type_registry`` (objc keeps a
 same-shaped registry on its own ``FileAnalysis``) -- or in the
 registered ``return_type`` / ``inferred_return_type`` meta keys, which java,
-luau, apex and (since WI-ribak) python populate. A field's declared type lives
+kotlin, luau, apex, rust, csharp, swift and (since WI-ribak) python populate.
+A field's declared type lives
 in ``FileAnalysis.class_field_types`` (csharp, cpp, go, rust, swift).
 Parameters live in the
 ``parameters`` / ``params`` meta keys. When this axis was declared Python read
@@ -266,7 +267,8 @@ FACT_HOMES: Final[dict[str, FactHome]] = {
             "repository always beats a catalogue guess (WI-lalot). The "
             "registered meta keys return_type / inferred_return_type "
             "(the axis_meta_keys.py specs of those two names) are the per-Symbol half, "
-            "populated by java, kotlin, luau, apex, rust and csharp; inferred_return_type's own "
+            "populated by java, kotlin, luau, apex, rust, csharp and swift; "
+            "inferred_return_type's own "
             "description names Python as an intended producer."
         ),
     ),

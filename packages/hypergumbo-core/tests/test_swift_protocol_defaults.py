@@ -427,10 +427,18 @@ class TestTheReturnTypeIsPartOfThePair:
         assert _pairs(symbols, drawn) == [("P.value@P.swift:3", "P.value@P.swift:6")]
 
     def test_the_written_return_type(self) -> None:
-        assert return_type_written("(_: Int) -> [String: Int]") == "[String:Int]"
-        assert return_type_written("(x: (Int) -> Int)") == ""
-        assert return_type_written("(x: (Int) -> Int) -> Self.Value") == "Value"
-        assert return_type_written("()") == return_type_written(None) == ""
+        def declaring(meta: Optional[dict[str, Any]]) -> Symbol:
+            return Symbol(
+                id="swift:T.swift:1-1:P.f:method", name="P.f", kind="method",
+                language="swift", path="T.swift",
+                span=Span(start_line=1, end_line=1, start_col=0, end_col=1),
+                origin="test", origin_run_id="test-run", meta=meta,
+            )
+
+        assert return_type_written(declaring({"return_type": "[String: Int]"})) == "[String:Int]"
+        assert return_type_written(declaring({"return_type": "Self.Value"})) == "Value"
+        assert return_type_written(declaring({"return_type": "(Int) -> Int"})) == "(Int)->Int"
+        assert return_type_written(declaring({})) == return_type_written(declaring(None)) == ""
 
 
 GREETER = """\

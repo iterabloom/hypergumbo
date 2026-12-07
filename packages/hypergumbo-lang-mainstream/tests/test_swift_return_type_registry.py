@@ -491,8 +491,11 @@ class TestAProtocolRequirement:
                 {"name": "name", "type": "String", "default": False},
                 {"name": "n", "type": "Int", "default": False},
             ],
+            "return_type": "URLSession",
         }
-        assert by_name["Maker.shared"] == {"arg_labels": [], "parameters": [], "static": True}
+        assert by_name["Maker.shared"] == {
+            "arg_labels": [], "parameters": [], "static": True, "return_type": "FileManager",
+        }
         # Control: a property requirement records no parameters, and a type
         # property only that it is one.
         assert by_name["Maker.count"] is None
@@ -506,3 +509,50 @@ class TestAProtocolRequirement:
             "}\n"
         )})
         assert _call(edges, "dataTask").dst == "swift:URLSession:0-0:dataTask:unresolved"
+
+
+class TestTheDeclaredReturnTypeOnTheSymbol:
+    """Each callable that writes ``->`` records the type as written in
+    ``meta["return_type"]`` (ADR-0058's per-symbol home); an initialiser and
+    a function that writes no arrow record none."""
+
+    SOURCE = (
+        "protocol P {\n"                                       # 1
+        "    func req() -> Int\n"                              # 2
+        "}\n"                                                  # 3
+        "extension P {\n"                                      # 4
+        "    func ext() -> Self.Value { fatalError() }\n"      # 5
+        "}\n"                                                  # 6
+        "struct S {\n"                                         # 7
+        "    init(x: Int) {}\n"                                # 8
+        "    func method() -> [String: Int] { [:] }\n"         # 9
+        "    func generic<T>(_ t: T) -> Array<T> { [t] }\n"    # 10
+        "    func optional() -> String? { nil }\n"             # 11
+        "    func opaque() -> some Collection { [1] }\n"       # 12
+        "    func existential() -> any Error { fatalError() }\n"  # 13
+        "    func callback() -> (Int) -> Void { { _ in } }\n"  # 14
+        "    func plain() {}\n"                                # 15
+        "}\n"                                                  # 16
+        "func free() -> Bool { true }\n"                       # 17
+    )
+
+    def test_each_written_return_type(self, tmp_path: Path) -> None:
+        (tmp_path / "a.swift").write_text(self.SOURCE)
+        declared = {
+            (s.name, s.span.start_line): (s.meta or {}).get("return_type")
+            for s in analyze_swift(tmp_path).symbols
+            if s.kind in ("function", "method", "constructor")
+        }
+        assert declared == {
+            ("P.req", 2): "Int",
+            ("P.ext", 5): "Self.Value",
+            ("S.init", 8): None,
+            ("S.method", 9): "[String: Int]",
+            ("S.generic", 10): "Array<T>",
+            ("S.optional", 11): "String?",
+            ("S.opaque", 12): "some Collection",
+            ("S.existential", 13): "any Error",
+            ("S.callback", 14): "(Int) -> Void",
+            ("S.plain", 15): None,
+            ("free", 17): "Bool",
+        }
