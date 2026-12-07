@@ -357,7 +357,7 @@ from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
 from ..construction import (
     ConstructionWorld, chooses_initializer, chosen_initializer, constructed_by_a_call,
-    initializers_by_name, rules_out_by_stated_types,
+    initializers_by_name, rules_out_by_stated_types, world_of,
 )
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1781,64 +1781,12 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     worlds: dict[str, ConstructionWorld] = {}
 
     def named_after_the_type(language: str) -> ConstructionWorld:
-        """The run's types and initializers of ``language`` by name, for a
-        language whose initializers are named after their type
-        (``_INITIALIZERS_NAMED_AFTER_THE_TYPE``): every type by its last
-        name, every initializer by its owner's last name (``Bag`` for
-        ``Bag.init``, ``Inner`` for ``Outer.Inner.init``), and a symbol's
-        chain without the module its file's table names
-        (``ImportScope.own_namespace``). Built at the first construction of
-        the language that asks."""
+        """The run's types and initializers of ``language`` by name
+        (``construction.world_of``), for a language whose initializers are
+        named after their type (``_INITIALIZERS_NAMED_AFTER_THE_TYPE``).
+        Built at the first construction of the language that asks."""
         if language not in worlds:
-            types: dict[str, list[Symbol]] = {}
-            inits: dict[str, list[Symbol]] = {}
-            for symbol in ctx.symbols:
-                if symbol.language != language:
-                    continue
-                if symbol.kind in type_kinds:
-                    types.setdefault(short_name(symbol.name), []).append(symbol)
-                elif is_initializer(symbol.kind, symbol.name, language):
-                    owner = symbol.name.rsplit(".", 1)[0]
-                    inits.setdefault(owner.rsplit(".", 1)[-1], []).append(symbol)
-            def chain(symbol: Symbol) -> str:
-                # The qualified name without the module the file's
-                # declarations are named under (the table's own namespace).
-                scope = ctx.import_scopes.get(symbol.path)
-                module = scope.own_namespace if scope is not None else None
-                qualified = symbol.qualified_name or symbol.name
-                return qualified[len(module) + 1:] if module and qualified.startswith(
-                    f"{module}.") else qualified
-
-            def modules(path: str, declared: str) -> tuple[str, str, frozenset[str]] | None:
-                # The two files' modules and the first's open imports (the
-                # tables' own namespace and wildcard modules). The analyzer
-                # gives every file a table, and the pass binds no Swift call
-                # of a file without one, so both are there; were one not,
-                # the file is of no module and sees nothing.
-                scope, other = ctx.import_scopes.get(path), ctx.import_scopes.get(declared)
-                if scope is None or other is None:  # pragma: no cover - every Swift file has a table
-                    return None
-                return (
-                    scope.own_namespace or "", other.own_namespace or "",
-                    frozenset(scope.wildcard_modules),
-                )
-
-            def same_module(path: str, declared: str) -> bool:
-                both = modules(path, declared)
-                return both is not None and both[0] == both[1]
-
-            def sees(path: str, declared: str) -> bool:
-                # One module, or ``path`` imports ``declared``'s.
-                both = modules(path, declared)
-                return both is not None and (both[0] == both[1] or both[1] in both[2])
-
-            worlds[language] = ConstructionWorld(
-                types_named=lambda name: types.get(name, []),
-                initializers_named=lambda name: inits.get(name, []),
-                chain=chain,
-                sees=sees,
-                same_module=same_module,
-            )
+            worlds[language] = world_of(ctx.symbols, ctx.import_scopes, language, type_kinds)
         return worlds[language]
 
     def chosen_initializer_edge(

@@ -204,6 +204,73 @@ class ConstructionWorld(NamedTuple):
     same_module: Optional[Callable[[str, str], bool]] = None
 
 
+def world_of(
+    symbols: Iterable["Symbol"], import_scopes: Mapping[str, Any], language: str,
+    type_kinds: Iterable[str],
+) -> ConstructionWorld:
+    """The run's :class:`ConstructionWorld` for ``language``, built from its
+    symbols and the import tables its analyzer handed over (a file's
+    ``ImportScope``: ``own_namespace``, the module its declarations are named
+    under, and ``wildcard_modules``, the modules it opens): every type of
+    ``type_kinds`` by its last name, every initializer by its owner's last
+    name (``Bag`` for ``Bag.init``, ``Inner`` for ``Outer.Inner.init``), and
+    a symbol's chain without the module its file's table names. One builder
+    for the inherited-calls pass and the type-hierarchy linker, so a
+    construction's initializer and a protocol's default implementation are
+    placed under their type by one rule."""
+    kinds = frozenset(type_kinds)
+    types: dict[str, list["Symbol"]] = {}
+    inits: dict[str, list["Symbol"]] = {}
+    for symbol in symbols:
+        if symbol.language != language:
+            continue
+        if symbol.kind in kinds:
+            types.setdefault(_last(symbol.name), []).append(symbol)
+        elif is_initializer(symbol.kind, symbol.name, language):
+            owner = symbol.name.rsplit(".", 1)[0]
+            inits.setdefault(owner.rsplit(".", 1)[-1], []).append(symbol)
+
+    def chain(symbol: "Symbol") -> str:
+        # The qualified name without the module the file's declarations are
+        # named under (the table's own namespace).
+        scope = import_scopes.get(symbol.path)
+        module = scope.own_namespace if scope is not None else None
+        qualified = symbol.qualified_name or symbol.name
+        return qualified[len(module) + 1:] if module and qualified.startswith(
+            f"{module}.") else qualified
+
+    def modules(path: str, declared: str) -> Optional[tuple[str, str, frozenset[str]]]:
+        # The two files' modules and the first's open imports (the tables'
+        # own namespace and wildcard modules). The analyzer gives every file
+        # a table, and the pass binds no Swift call of a file without one,
+        # so both are there; were one not, the file is of no module and sees
+        # nothing.
+        scope, other = import_scopes.get(path), import_scopes.get(declared)
+        if scope is None or other is None:  # pragma: no cover - every Swift file has a table
+            return None
+        return (
+            scope.own_namespace or "", other.own_namespace or "",
+            frozenset(scope.wildcard_modules),
+        )
+
+    def same_module(path: str, declared: str) -> bool:
+        both = modules(path, declared)
+        return both is not None and both[0] == both[1]
+
+    def sees(path: str, declared: str) -> bool:
+        # One module, or ``path`` imports ``declared``'s.
+        both = modules(path, declared)
+        return both is not None and (both[0] == both[1] or both[1] in both[2])
+
+    return ConstructionWorld(
+        types_named=lambda name: types.get(name, []),
+        initializers_named=lambda name: inits.get(name, []),
+        chain=chain,
+        sees=sees,
+        same_module=same_module,
+    )
+
+
 #: A language's row: whether an initializer the source does not declare
 #: could run for a construction of ``constructed``, given the initializers
 #: found for it, what the call states and the run (``None`` when the caller
