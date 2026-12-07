@@ -1241,3 +1241,30 @@ class TestASwiftCallIsBoundOnlyWhereItsLabelsBind:
         assert [ids for _, ids in refused] == [[
             "swift:a.swift:3-3:Req.validate:method", "swift:a.swift:4-4:Req.validate:method",
         ]]
+
+
+class TestNoCallOnAnInstanceRunsAnInitializer:
+    """A class the caller constructs never answers a stub with its
+    initializer: a Swift ``.init(..)`` in argument position (Alamofire
+    ``Session(.., interceptor: .init(..))``) names the parameter's type, which
+    the enclosing construction's type is not."""
+
+    def test_an_initializer_is_no_recovered_member(self) -> None:
+        caller = _sym("swift:T.swift:1-9:t:function", "t", "function",
+                      language="swift", path="T.swift", start=1, end=9)
+        cls = _sym("swift:S.swift:1-30:Session:class", "Session", "class",
+                   language="swift", path="S.swift", start=1, end=30)
+        init = _sym("swift:S.swift:2-4:Session.init:constructor", "Session.init",
+                    "constructor", language="swift", path="S.swift", start=2, end=4)
+        request = _sym("swift:S.swift:10-12:Session.request:method", "Session.request",
+                       "method", language="swift", path="S.swift", start=10, end=12)
+        edges = [
+            _edge(caller.id, cls.id, "instantiates", line=3),
+            _edge(cls.id, init.id, "contains", line=2),
+            _edge(cls.id, request.id, "contains", line=10),
+            _edge(caller.id, "swift:external:0-0:init:unresolved", "calls", line=3),
+            # Control: a method of the class is still recovered.
+            _edge(caller.id, "swift:external:0-0:request:unresolved", "calls", line=4),
+        ]
+        result = link_method_call_recovery(_ctx([caller, cls, init, request], edges))
+        assert [e.dst for e in result.edges] == [request.id]

@@ -32,7 +32,11 @@ A single post-analysis pass, language-agnostic. For each caller N:
   3. For each (class_hint, unresolved_name) pair, look up whether the
      class has a ``contains`` child symbol whose short name matches
      ``unresolved_name``. If yes, emit a synthetic
-     ``calls -> Class.method`` edge.
+     ``calls -> Class.method`` edge. An initializer
+     (``symbol_kinds.is_initializer``) is never such a child: the stub is a
+     call on an instance, and no call on an instance runs an initializer
+     (a Swift ``.init(..)`` in argument position, whose type is the
+     PARAMETER's, was bound to the enclosing call's constructed type).
   3z. Refuse outright when the unresolved edge carries a COMPLETE external
      identity key (``dst_ref`` with a module path). The producer said where
      the callee lives; a short-name match is less evidence, not more
@@ -144,6 +148,7 @@ from typing import TYPE_CHECKING
 from .. import resolved_by
 from ..axis_meta_keys import call_family_edge_types
 from ..member_names import member_short_name
+from ..symbol_kinds import is_initializer
 from ..argument_fit import TABLES, judges
 from ..arguments import stated as stated_arguments
 from ..candidates import tied_callables
@@ -165,12 +170,13 @@ if TYPE_CHECKING:
 
 PASS_ID = make_pass_id("method-call-recovery-linker")
 
-# Edge types that signal "this caller refers to this class"; only an edge whose
-# dst is a ``class`` symbol counts. Object creation reaches a class dst under
-# two labels: dart/csharp/java/py/js_ts/php/cpp/verilog emit ``instantiates``,
-# while kotlin and swift, where construction is call syntax (``Foo()``), emit
-# ``calls``. ruby emits ``instantiates`` with ``Klass#initialize`` as dst
-# (INV-kahig), a method, so it never supplies a hint here.
+# Edge types that signal "this caller refers to this class": the call family,
+# ``calls`` and ``instantiates``, of which only an edge whose dst is one of the
+# run's class-like symbols (``class_ids``) counts. A construction reaches the
+# type as ``instantiates`` where the analyzer or the inherited-calls pass draws
+# it so, and as ``calls`` where a call naming a type is not (yet) re-typed; an
+# edge to an INITIALIZER (the second edge of a construction, Ruby's
+# ``Klass#initialize``) names no class and supplies no hint.
 _CLASS_HINT_EDGE_TYPES = call_family_edge_types()
 
 
@@ -718,6 +724,7 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
                 members = [
                     member for member in class_methods.get(hint.dst, {}).get(name, [])
                     if not _is_a_property_no_call_reaches(member)
+                    and not is_initializer(member.kind, member.name, member.language or "")
                 ]
                 labelled = by_label(ucall, members)
                 overloads = labelled if labelled is not None else by_arguments(
