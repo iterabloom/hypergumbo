@@ -1,0 +1,49 @@
+Original commit body from 888d5dacea71fdb0a403ac67e00287b1bf38ba97:
+
+## What this does
+
+Swift lets a conformance be written on an extension, in any file: `extension Session: RequestDelegate { .. }`. The map recorded that nowhere: an extension has no symbol, and only the declaration's own clause reached the type. So inheritance edges, protocol-witness dispatch, calls to protocol-extension members and the framework rows keyed on a base type all missed it.
+
+- **An extension's conformances join the type's `base_classes`**, after the declaration's own entries. Stated only when exactly one type the extension can see answers its written name (a type of its own module, or of a module its file imports).
+- **A supertype name is read whole**: `Swift.Error` was read as `Swift`.
+- **A type's attributes are its `decorators`**, as a callable's are.
+
+`SCHEMA_VERSION` 0.27.1. This is the first half of the Swift part of "a construction reaches the constructor it selects" (the rule for choosing an initializer must know when a library protocol supplies one); it ships on its own because it changes more than constructions.
+
+## Why the existing key, not a new one
+
+A new key that only the construction rule read would have given one concept two names and left every other reader wrong. An independent design review compared the two: nothing reads a Swift type's first `base_classes` entry as "the superclass", no identity scheme hashes the key, and the readers that gain the entries get more correct (the call pass judged that Alamofire's `Session` is not a `RequestDelegate`).
+
+## Measured
+
+Three trees (Alamofire, swift-composable-architecture, swift-nio), each stage against the one before, with `scripts/measure-arms`.
+
+- **Call sites:** 7 gained on swift-nio, none lost anywhere. Each is a call that now reaches a protocol-extension member; where the extension declares a static and an instance member of one name, the one the call's form runs is bound. All 7 read right by the builder and by a reviewer; a blind judge with planted wrong targets: 4 of 4 right, 3 of 3 plants rejected.
+- **Inheritance edges to repository protocols:** +9 / +2 / +34, each read: 41 right, 4 wrong (below). To external protocols: +30 / +100 / +302. `dispatches_to`: +22 / 0 / +209.
+- **`dead-code-maybe`:** 40 fewer candidates on swift-nio, each reached through a protocol witness; none added on any tree.
+- **Reading names whole:** 5 Alamofire and 3 swift-composable-architecture edges corrected, one swift-nio class given its real superclass, and 6 wrong swift-nio edges to `Swift` gone with nothing in their place.
+- No other language's analyzer, linker or reader changed, except one filter (next section).
+
+## One reader changed on purpose
+
+`dead-code-maybe --exclude-annotated` leaves out a candidate that carries any decorator, or whose type does. With attributes written on types it would have dropped 2 / 17 / 41 candidates through `@available`, `@usableFromInline` and `@_spi`, which register nothing. It now reads a table of Swift's own attributes (`language_attributes.py`; written from memory, and its docstring says so): a language attribute is no signal, except those that hand a declaration to a runtime caller (`@objc`, `@IBAction`, `@main`), and on a type only `@objcMembers` reaches every member. A name missing from the table reads as a macro, the safe side.
+
+The effect under that flag: 119 candidates return on the three trees that `@inlinable` and the like had been hiding. Of a seeded 20 read: 6 are unused, 4 are `deinit`s, and 10 are used through calls the graph misses. So the flag was hiding real gaps of the call graph; they are in the default mode's list today as well.
+
+## What gets worse or stays wrong
+
+- **4 wrong `implements` edges on swift-nio, and 40 `dispatches_to` behind them.** Two modules declare protocols of one name, and the inheritance linker binds a bare supertype name across modules by its name fallback. The mechanism is older than this change (6 such edges exist from declaration clauses); this change gives it more input.
+- A conditional conformance (`where Element: Decodable`) is listed like any other.
+- Not stated: a conformance on an extension of a library type (no symbol to carry it), or of a name several types answer; a module's own type is skipped when the module also imports a namesake.
+- A value typed by a generic parameter still uses the parameter as its module (37 swift-nio edges, the same before and after); one path of that defect, exposed by this change, is fixed here.
+
+## Checks
+
+Built in a worktree, read by an independent reviewer (1 high: the condition tying an extension to a type was reversed, and could state a conformance of Swift's own `Result` on a repository `Result`; 1 medium: the filter above), fixed, then a re-run of the reviewer's fixtures on the fixed code: ship. The pre-PR run with the final checks passed: the typed self-map (self-tree validation, and no new test-only callable among functions or methods), 49,939 tests in the self-selected run, every package alone at 100% coverage, the tests no package owns (3,401), claims coverage and the I/O allowlist.
+
+## Not asserted
+
+- Any Swift tree other than these three, or one that uses the Vapor or SwiftUI rows these entries now reach.
+- That the attribute table is complete or right: no language reference was on disk.
+
+Addresses WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil
