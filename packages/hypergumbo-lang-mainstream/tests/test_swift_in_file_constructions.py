@@ -194,3 +194,97 @@ def test_a_delegation_runs_only_an_extension_init_both_files_see(tmp_path: Path)
     # Control: an extension of the same module, which the call sees.
     assert resolved[7] == 9
 
+
+def _stubs(tmp_path: Path, files: dict[str, str], path: str, line: int) -> list[tuple[str, str]]:
+    """``(edge type, callee name)`` of each unresolved call-family stub at
+    ``line`` of ``path`` (a top-level statement's is the file anchor's)."""
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_swift(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    return sorted(
+        (e.edge_type, e.dst.split(":")[-2])
+        for e in result.edges
+        if e.edge_type in ("calls", "instantiates") and not e.is_resolved and e.line == line
+        and (by_id[e.src].path == path if e.src in by_id else e.src == f"swift:{path}:1-1:file:file")
+    )
+
+
+_SYNTACTIC = (
+    "struct Box<V> { init(v: V) {} }\n"
+    "struct Plain { init(a: Int) {} }\n"
+    "enum Outer { struct In<V> { init() {} } }\n"
+    "protocol P { init(a: Int) }\n"
+    "extension P { static func mk() -> Self { Self(a: 1) } }\n"
+    "func use() {\n"
+    "    _ = Box<Int>(v: 1)\n"
+    "    let p: Plain = .init(a: 3)\n"
+    "    let q: Plain? = .init(a: 4)\n"
+    "    _ = Outer.In<Int>()\n"
+    "    let r: Outer.In<Int> = .init()\n"
+    "    _ = Array<Int>(repeating: 0, count: 1)\n"
+    "    let u: URL = .init(string: \"\")\n"
+    "}\n"
+    "func takes(_ p: Plain) -> Plain { .init(a: 6) }\n"
+    "struct Q { var p: Plain = .init(a: 5)\n"
+    "    static func m() -> Q { Self() }\n    init() {} }\n"
+)
+
+
+def test_a_construction_the_syntax_shows(tmp_path: Path) -> None:
+    """``T<X>(..)`` (Swift writes no type arguments on a function call),
+    ``Self(..)``, and ``.init(..)`` initializing a declaration with a written
+    type construct the type."""
+    files = {"A.swift": _SYNTACTIC}
+    box = [("instantiates", "Box", 1), ("instantiates", "Box.init", 1)]
+    plain = [("instantiates", "Plain", 2), ("instantiates", "Plain.init", 2)]
+    inner = [("instantiates", "In", 3), ("instantiates", "In.init", 3)]
+    assert _at(tmp_path, files, "A.swift", 7) == box
+    assert _at(tmp_path, files, "A.swift", 8) == plain
+    assert _at(tmp_path, files, "A.swift", 10) == inner
+    assert _at(tmp_path, files, "A.swift", 11) == inner
+    assert _at(tmp_path, files, "A.swift", 16) == plain  # a property's value
+    assert _at(tmp_path, files, "A.swift", 17) == [("instantiates", "Q", 16), ("instantiates", "Q.init", 18)]
+    # A library type's: an ``instantiates`` stub of its name.
+    assert _stubs(tmp_path, files, "A.swift", 12) == [("instantiates", "Array")]
+    assert _stubs(tmp_path, files, "A.swift", 13) == [("instantiates", "URL")]
+    # Controls: an optional's ``.init`` may be ``Optional``'s; one in return
+    # position states no type; ``Self`` in a protocol's extension is the
+    # conforming type, which nothing names. Each is reported as before.
+    for line in (9, 15):
+        assert _at(tmp_path, files, "A.swift", line) == [], line
+        assert _stubs(tmp_path, files, "A.swift", line) == [("calls", "init")], line
+    assert _stubs(tmp_path, files, "A.swift", 5) == [("calls", "Self")]
+
+
+_UNREAD_WHERE = (
+    "public struct Each<S, A, Data: Collection, ID: Hashable, Content: View>: View {\n"
+    "  let content: Content\n"
+    "  public init<E>(\n"
+    "    _ store: Store<Data, (id: ID, action: A)>\n"
+    "  )\n"
+    "  where\n"
+    "    Data == Array<S>,\n"
+    "    Content == WithViewStore<\n"
+    "      Array<S>, (id: ID, action: A),\n"
+    "      ForEach<Array<S>, ID, E>\n"
+    "    >\n"
+    "  {\n"
+    "    self.content = 1\n"
+    "  }\n"
+    "}\n"
+    "let global = Holder<Int>(v: 1)\n"
+)
+
+
+def test_a_where_clause_the_grammar_misreads_constructs_nothing(tmp_path: Path) -> None:
+    """swift-composable-architecture's ``Deprecations.swift`` shape: the
+    grammar does not take the multi-line ``where`` clause and recovers
+    ``ForEach<..>`` and the init's body as a top-level construction with a
+    trailing closure. A top-level statement it could not read draws no
+    construction."""
+    files = {"A.swift": _UNREAD_WHERE}
+    assert _stubs(tmp_path, files, "A.swift", 10) == []
+    # Control: a top-level construction the grammar reads.
+    assert _stubs(tmp_path, files, "A.swift", 16) == [("instantiates", "Holder")]
+

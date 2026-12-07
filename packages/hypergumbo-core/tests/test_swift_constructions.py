@@ -493,12 +493,13 @@ class TestThePassDrawsTheConstruction:
             assert drawn(4) == [("instantiates", "M1"), ("instantiates", "M1.init")]
             assert drawn(5) == [("instantiates", "M1")]
         # A function reference names an init without running it: no
-        # construction. Across files ``S1.init(..)`` is reported unbound.
+        # construction (across files it is reported, unbound).
         assert [d[:2] for d in _drawn(*in_file, 6 + shift)] == [("calls", "S1.init")]
-        assert [d[:2] for d in _drawn(*in_file, 7 + shift)] == [
-            ("instantiates", "S1"), ("instantiates", "S1.init"),
-        ]
-        assert _drawn(*across, 6) == [] and _drawn(*across, 7) == []
+        assert _drawn(*across, 6) == []
+        for linked, at in ((across, 0), (in_file, shift)):
+            assert [d[:2] for d in _drawn(*linked, 7 + at)] == [
+                ("instantiates", "S1"), ("instantiates", "S1.init"),
+            ]
         # A local function named as a type: Swift calls the function. In one
         # file the analyzer's declared-name rule answers the file's type
         # (a pin of that rule's answer, not of the construction's); across
@@ -514,4 +515,19 @@ class TestThePassDrawsTheConstruction:
         assert [d[:2] for d in _drawn(*across, 10)] == [
             ("instantiates", "W2"), ("instantiates", "W2.init"),
         ]
+
+    def test_a_construction_the_syntax_shows_across_files(self, tmp_path: Path) -> None:
+        """``T<X>(..)``, ``T.init(..)`` and ``let x: T = .init(..)`` of
+        another file's type are reported as ``instantiates`` stubs, which the
+        pass binds as a bare ``T(..)``: the type, and the init it selects."""
+        types = ("struct Box<V> { init(v: V) {} }\n"
+                 "struct Plain { init(a: Int) {} }\n")
+        use = ("func use() {\n    _ = Box<Int>(v: 1)\n    _ = Plain.init(a: 2)\n"
+               "    let p: Plain = .init(a: 3)\n    takes(.init(a: 4))\n}\n")
+        symbols, edges = _linked(tmp_path, {"T.swift": types, "U.swift": use})
+        assert [d[1] for d in _drawn(symbols, edges, 2)] == ["Box", "Box.init"]
+        assert [d[1] for d in _drawn(symbols, edges, 3)] == ["Plain", "Plain.init"]
+        assert [d[1] for d in _drawn(symbols, edges, 4)] == ["Plain", "Plain.init"]
+        # Control: an implicit ``.init`` in argument position states no type.
+        assert _drawn(symbols, edges, 5) == []
 
