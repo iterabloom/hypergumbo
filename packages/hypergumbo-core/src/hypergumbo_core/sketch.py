@@ -5700,16 +5700,17 @@ def _estimate_test_coverage(
     as tested.
 
     This is a static approximation; actual coverage requires execution.
-    See INV-gifoh: the methodology (transitive BFS over ``calls`` edges,
-    test set = path-heuristic OR ``test_*`` concept) is the same one used
+    See INV-gifoh: the methodology (transitive BFS over the edges
+    ``reach_by_tests.walked_by_tests`` names, test set = path-heuristic OR ``test_*`` concept) is the same one used
     by ``cmd_test_coverage``, so the percentages reported by ``sketch``
     and ``test-coverage`` agree on identical input.
 
     Args:
         symbols: All symbols from analysis (including test symbols).
-        edges: All edges from analysis. Only ``edge_type == "calls"``
-            edges contribute to transitive reach; ``references`` /
-            ``inherits`` / ``imports`` / others are filtered out.
+        edges: All edges from analysis. The call family (``calls``,
+            ``instantiates``) and the anchor edges contribute to transitive
+            reach (``reach_by_tests.walked_by_tests``); ``references`` /
+            ``inherits`` / others do not.
 
     Returns:
         (tested_count, total_count, percentage) or None if no targets.
@@ -5729,21 +5730,12 @@ def _estimate_test_coverage(
     if not target_symbol_ids:
         return None
 
-    # Extract calls edges only: non-`calls` edges (references, inherits,
-    # imports) do NOT widen transitive reach, and counting them would put
-    # sketch's figure well above test-coverage's on the same input
-    # (INV-gifoh).
-    call_edges = [
-        (getattr(edge, "src", None), getattr(edge, "dst", None))
-        for edge in edges
-        if getattr(edge, "edge_type", None) == "calls"
-    ]
-    # WI-fakuh: the same anchor contract test-coverage and dead-code read --
-    # module-level code and class bodies run with their container, so a test
-    # reaches its own test module's and class's.
-    from .anchor_execution import anchor_execution_edges
+    # The one definition test-coverage reads (INV-gifoh): the call family
+    # and the anchor edges (WI-fakuh). ``references`` / ``inherits`` do not
+    # widen reach.
+    from .reach_by_tests import walked_by_tests
 
-    call_edges += anchor_execution_edges(symbols, edges)
+    call_edges = walked_by_tests(symbols, edges)
 
     # Use shared helper for transitive BFS
     tests_per_target = compute_transitive_test_coverage(
