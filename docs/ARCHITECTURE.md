@@ -530,6 +530,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `highsev_root_review.py` | High-severity net-new root-review collator (Layer 1 of the root-review helper). |
 | `io-manifest` | Release gate: the I/O the installed CLI was OBSERVED to perform. |
 | `measure-analyzer-scaling.py` | Split the analyzer phase into FIXED cost and PER-FILE cost. |
+| `measure-arms` | Before/after measurement of an analyzer change: survey arms, compare their call sites, list measured commits. |
 | `measure-blind-language-signal.py` | Measure candidate signals for "this language's I/O is structurally invisible". |
 | `measure-call-construct-census.py` | Per-language census of ``meta.call_construct`` on the call edges of a behavior map. |
 | `measure-call-escape-cause.py` | Why does a §3a escape site whose CFG node is a CALL still escape? |
@@ -573,6 +574,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `show-site` | Print the code around one I/O allowlist site, for a human reviewing the sheet. |
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
+| `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
 | `verify-tracker-pr` | Check if a tracker sync PR's ops data is already |
 | `yaml-catalog-index` | Index hypergumbo's YAML catalogs (canonical-registry view). |
 
@@ -1080,8 +1082,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: b7028cfd430d
-  commit_count: 10969
+  commit: ebb8b61435d7
+  commit_count: 11016
   hypergumbo: 10.0.0
   python: 3.12.3
 -->
