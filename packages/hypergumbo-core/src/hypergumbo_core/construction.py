@@ -408,7 +408,11 @@ def _swift_undeclared_may_run(
       ``@Reducer``): not known, so it competes.
     * A ``struct`` whose BODY declares no init has the memberwise
       initializer (and ``init()`` when every stored property has a value);
-      an init declared in an extension does not take it away.
+      an init declared in an extension does not take it away. The
+      memberwise initializer labels every parameter with its property's
+      name, so it competes only for a call whose every argument is labelled
+      or is the trailing closure (a call of no argument included; one whose
+      arguments are not stated, too): ``S(x)`` cannot be it.
     * A ``class`` whose body declares no designated init (none, or only
       ``convenience`` ones) inherits its superclass's designated inits, or
       has ``init()``. One whose clause names first a library type that is no
@@ -450,7 +454,11 @@ def _swift_undeclared_may_run(
     ):
         return True
     own = [i for i in initializers if _inside(i, constructed)]
-    if constructed.kind == "struct" and not own:
+    arguments = stated_arguments(stated)
+    if constructed.kind == "struct" and not own and (
+        arguments is None
+        or all(a.get("label") or a.get("trailing") is True for a in arguments)
+    ):
         return True
     bases = list((constructed.meta or {}).get("base_classes") or [])
 
@@ -490,7 +498,6 @@ def _swift_undeclared_may_run(
             return True
         shapes += declared(inherited)
     declared = {tuple((i.meta or {}).get("arg_labels") or ()) for i in initializers}
-    arguments = stated_arguments(stated)
     return any(
         not (required and labels in declared)
         and (arguments is None or not cannot_bind(arguments, list(labels), list(params)))

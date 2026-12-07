@@ -114,6 +114,20 @@ class TestTheCompetitorRow:
         # Control: an init in the body takes the memberwise one away.
         assert not _competes(s, [_init("S", 3, ["a"]), in_extension], _call("text"))
 
+    def test_the_memberwise_init_takes_only_labelled_arguments(self) -> None:
+        """The memberwise initializer labels every parameter: a call with an
+        unlabelled argument that is not the trailing closure cannot run it."""
+        s = _type("S")
+        unlabelled = _init("S", 30, [None], path="E.swift")
+        assert not _competes(s, [unlabelled], _call(None))
+        trailing = {"argument_count": 2, "arguments": [
+            {"label": "a"}, {"shape": "lambda", "trailing": True},
+        ]}
+        assert _competes(s, [unlabelled], trailing)
+        # Controls: a call of no argument, and one whose arguments are not stated.
+        assert _competes(s, [unlabelled], _call())
+        assert _competes(s, [unlabelled], {"argument_count": 1})
+
     def test_a_class_with_no_designated_init_in_its_body_inherits(self) -> None:
         c = _type("C", "class", bases=["Base"])
         base = _type("Base", "class", path="B.swift")
@@ -438,4 +452,13 @@ class TestThePassDrawsTheConstruction:
             assert [d[1] for d in _drawn(symbols, edges, 3 + shift)] == ["D5"]
             # Control: no ancestor init the labels bind.
             assert [d[1] for d in _drawn(symbols, edges, 4 + shift)] == ["D6", "D6.init"]
+
+    def test_an_unlabelled_call_is_no_memberwise_one(self, tmp_path: Path) -> None:
+        types = ("struct M { let a: Int; let f: () -> Void }\n"
+                 "extension M { init(_ v: Int) { self.init(a: v, f: {}) } }\n")
+        use = "func use() {\n    _ = M(1)\n    _ = M(a: 1) { }\n}\n"
+        symbols, edges = _linked(tmp_path, {"T.swift": types, "U.swift": use})
+        assert [d[1] for d in _drawn(symbols, edges, 2)] == ["M", "M.init"]
+        # Control: labelled, with a trailing closure: the memberwise one may run.
+        assert [d[1] for d in _drawn(symbols, edges, 3)] == ["M"]
 
