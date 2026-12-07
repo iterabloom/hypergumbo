@@ -12,12 +12,14 @@
 #
 # THE VERDICT is the last line of prepr.txt: DONE (every step passed, exit 0),
 # PARTIAL: (a run under PREPR_RERUN: every step it ran passed, and it names
-# each step it did not run here and the earlier pass it leans on; exit 0;
+# each step it did not run here and the earlier pass it leans on; exit 3;
 # never a word beginning with DONE, so nothing that looks for DONE takes it
 # for one), STOP: <step> (a step that later steps depend on went red; the run
 # ended there, exit 1), FAILED: <n> step(s) (a step went red that nothing
 # after it depends on; the run went on, exit 1), or REFUSED: <why> (it did
-# not start: no step ran, exit 2). A DONE or PARTIAL line ends in one
+# not start: no step ran, exit 2). Exit 0 means DONE and nothing else: a
+# caller that gates on `rc -eq 0` stops at a PARTIAL, and one that ran with
+# PREPR_RERUN accepts 3 by asking for it. A DONE or PARTIAL line ends in one
 # parenthesis naming each optional long step that did not run and why: its
 # switch is off (and which switch runs it), or the change does not call for
 # it ("every optional step ran" when none): a dropped switch never hides
@@ -760,6 +762,6 @@ NOTE="(every optional step ran)"
 [ ${#OFF[@]} = 0 ] || NOTE="(not run: $(joined "${OFF[@]}"))"
 if [ ${#NOT_HERE[@]} != 0 ]; then
   say "PARTIAL: $(date -u +%H:%M:%SZ) not run here: $(joined "${NOT_HERE[@]}"); PR CI runs the manifest's tests $NOTE"
-  exit 0
+  exit 3
 fi
 say "DONE $(date -u +%H:%M:%SZ) $NOTE"
