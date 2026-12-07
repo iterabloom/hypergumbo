@@ -92,6 +92,7 @@ the rule has one home, and the constructed types are found once
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
@@ -313,10 +314,12 @@ def _kotlin_none_competes(
 #: parameters as an initializer symbol states them (``arg_labels``,
 #: ``parameters``), and whether the protocol REQUIRES it. A required one
 #: (``init(from:)``, ``init?(rawValue:)``, a literal initializer) is either
-#: synthesized or written, and written it is a declared initializer: it does
-#: not compete with a declared one of the same labels. One a protocol
-#: EXTENSION gives (a collection's ``init(_:)``) runs beside the declared
-#: ones and always competes.
+#: synthesized or written, and written it is a declared initializer: a
+#: declared one of the same labels whose parameter is of the type the
+#: protocol demands (:func:`_required_type`) is it, and nothing competes;
+#: one of another type is an overload beside it, and it competes. One a
+#: protocol EXTENSION gives (a collection's ``init(_:)``) runs beside the
+#: declared ones and always competes.
 _SupplyShape = tuple[tuple[Optional[str], ...], tuple[Mapping[str, Any], ...], bool]
 
 
@@ -335,6 +338,69 @@ def _shape(
 
 
 _DECODABLE = (_shape(("from",), required=True),)
+
+#: The one spelling of a parameter type a required shape is compared by:
+#: whitespace collapsed, a leading ``any`` and ``Swift.`` dropped
+#: (``any Swift.Decoder`` is ``Decoder``).
+_ANY_OR_SWIFT = re.compile(r"^(?:any\s+)?(?:Swift\.)?")
+
+
+def _one_spelling(written: str) -> str:
+    return _ANY_OR_SWIFT.sub("", " ".join(written.split()))
+
+
+def _required_type(
+    labels: tuple[Optional[str], ...], raw_typed: bool, raw: Optional[str],
+) -> tuple[bool, Optional[str]]:
+    """The parameter type a REQUIRED supplied initializer of ``labels``
+    demands: whether the protocol fixes one, and which (``None``: fixed,
+    but the run cannot read it). ``raw_typed``: the type is an enum that
+    may have a raw type (its clause names a library type that is no known
+    protocol), ``raw`` that type when it is the clause's first name.
+
+    ============================  ==========================================
+    shape                         the type its one parameter must be
+    ============================  ==========================================
+    ``init(from:)`` (Decodable)   ``Decoder`` (``any Decoder``, ``Swift.Decoder``)
+    ``init?(rawValue:)``, an      the enum's raw type, ``raw``: the first
+    enum with a raw type          name of its clause
+    ``init?(rawValue:)``, other   not fixed: ``RawValue`` is the type the
+    (a struct, an enum that       declared init takes
+    conforms to
+    ``RawRepresentable`` itself)
+    a literal's, ``init()``       not fixed (the literal's associated type
+                                  is the declared init's), or no parameter
+    ============================  ==========================================
+    """
+    if labels == ("from",):
+        return True, "Decoder"
+    if labels == ("rawValue",) and raw_typed:
+        return True, raw
+    return False, None
+
+
+def _is_the_required(
+    init: "Symbol", labels: tuple[Optional[str], ...], demanded: tuple[bool, Optional[str]],
+) -> bool:
+    """Whether the declared ``init`` IS the required supplied initializer of
+    ``labels``: the same labels, and where the protocol fixes the parameter's
+    type (``demanded``, :func:`_required_type`), that type written; a type
+    not written or not readable is not it."""
+    from .overload_arity import PARAMETERS_KEY
+
+    meta = init.meta or {}
+    if tuple(meta.get("arg_labels") or ()) != labels:
+        return False
+    fixed, wanted = demanded
+    if not fixed:
+        return True
+    parameters: list[Any] = list(meta.get(PARAMETERS_KEY) or [])
+    only = parameters[0] if len(parameters) == 1 else None
+    written = only.get("type") if isinstance(only, Mapping) else None
+    return (
+        isinstance(written, str) and wanted is not None
+        and _one_spelling(written) == _one_spelling(wanted)
+    )
 _RAW_VALUE = (_shape(("rawValue",), required=True),)
 _COLLECTION_DEFAULTS = (
     _shape((), required=True), _shape((None,), required=False),
@@ -502,7 +568,11 @@ def _swift_undeclared_may_run(
       ``init(_:)`` of a ``RangeReplaceableCollection``, ...), whose labels
       the call's arguments can bind (``argument_fit.cannot_bind``; any, when
       the call states none). A required one is answered by a declared init
-      of the same labels. An integer or floating-point protocol supplies
+      of the same labels whose parameter is of the type the protocol demands
+      (:func:`_required_type`: ``Decoder`` for ``init(from:)``, an enum's
+      raw type for ``init?(rawValue:)``); a declared one of another type, or
+      of a type not written, is an overload, and the synthesized one still
+      competes. An integer or floating-point protocol supplies
       too many to list: any call competes.
     * An ``enum`` whose clause names anything that is neither a repository
       protocol nor a known library protocol may have a raw type, and with it
@@ -560,7 +630,10 @@ def _swift_undeclared_may_run(
     ):
         return True
     shapes = [shape for name in names for shape in _SWIFT_SUPPLIED_INITIALIZERS.get(_last(name), ())]
-    if constructed.kind == "enum" and any(unknown(base) for base in bases):
+    # A raw type is written first in an enum's clause.
+    raw_typed = constructed.kind == "enum" and any(unknown(base) for base in bases)
+    raw = bases[0] if raw_typed and unknown(bases[0]) else None
+    if raw_typed:
         shapes += _RAW_VALUE
 
     def shapes_of(inits: Iterable["Symbol"]) -> list[_SupplyShape]:
@@ -580,9 +653,11 @@ def _swift_undeclared_may_run(
         if inherited is None:
             return True
         shapes += shapes_of(inherited)
-    declared = {tuple((i.meta or {}).get("arg_labels") or ()) for i in initializers}
     return any(
-        not (required and labels in declared)
+        not (required and any(
+            _is_the_required(i, labels, _required_type(labels, raw_typed, raw))
+            for i in initializers
+        ))
         and (arguments is None or not cannot_bind(arguments, list(labels), list(params)))
         for labels, params, required in shapes
     )
