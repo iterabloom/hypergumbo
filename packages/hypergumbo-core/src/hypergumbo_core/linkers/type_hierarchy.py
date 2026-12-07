@@ -22,12 +22,14 @@ How It Works
 4. A protocol requirement also dispatches to each DEFAULT IMPLEMENTATION an
    extension of the protocol writes (Swift's `extension P { func f() {..} }`
    for `protocol P { func f() }`; `protocol_defaults` says which pairs),
-   whether or not a type conforms, with the same confidence, evidence and
-   rank; `derived_from` names the two ends and then the protocol both are
-   placed under (where rule 3 names the inheritance edges), since no
-   inheritance edge leads from a protocol to its extension. A call on a
-   value of the protocol binds the requirement (the inherited-calls pass),
-   and this edge reaches the default it may run
+   whether or not a type conforms, with the confidence and evidence of rule
+   3 and its rank formula taken over the requirement's defaults alone (its
+   edges to conforming types' implementations are counted apart);
+   `derived_from` names the two ends and then the protocol both are placed
+   under (where rule 3 names the inheritance edges), since no inheritance
+   edge leads from a protocol to its extension. A call on a value of the
+   protocol binds the requirement (the inherited-calls pass), and this edge
+   reaches the default it may run
 
 Use Case
 --------

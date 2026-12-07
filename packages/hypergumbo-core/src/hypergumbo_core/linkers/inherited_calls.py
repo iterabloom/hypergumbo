@@ -386,7 +386,9 @@ from ..overload_arity import (
     by_type_arguments, screened, written_type_arguments,
 )
 from ..paths import is_header_file
-from ..protocol_defaults import is_protocol, requirement_standing_for
+from ..protocol_defaults import (
+    is_protocol, requirement_standing_for, supplies_defaults_in_extensions,
+)
 from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, runs_on_a_value, type_like_kind_names
 from ..type_visibility import (
@@ -1805,7 +1807,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             worlds[language] = world_of(ctx.symbols, ctx.import_scopes, language, type_kinds)
         return worlds[language]
 
-    def requirement_standing(tied: list[str], owner_id: str, start_id: str) -> Symbol | None:
+    def requirement_standing(
+        tied: list[str], owner_id: str | None, start_id: str,
+    ) -> Symbol | None:
         """Which of a tie stands for the call (``_try_resolve``'s
         ``standing``): the protocol requirement, when the walk started at a
         protocol (the receiver's static type, or the type a bare call is
@@ -1813,7 +1817,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         its default implementations (``protocol_defaults``). A walk from a
         concrete type keeps the tie: there Swift runs a default, not the
         requirement."""
-        owner, start = class_symbols.get(owner_id), class_symbols.get(start_id)
+        owner = class_symbols.get(owner_id) if owner_id is not None else None
+        start = class_symbols.get(start_id)
         if owner is None or not is_protocol(start) or not is_protocol(owner):
             return None
         return requirement_standing_for(
@@ -2024,7 +2029,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             settled_type_ids=settled,
             member_index=member_index,
             narrow=narrowing(edge, caller) if caller is not None else None,
-            standing=requirement_standing,
+            standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
         )
         if isinstance(emitted, _Tie):
             ledger.refused.append((edge.id, emitted.ids))
@@ -2332,7 +2337,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             super_receiver=bool(meta.get("super_receiver")),
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
-            standing=requirement_standing,
+            standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
         )
         if isinstance(emitted, _Tie):
             # The enclosing or receiving type's own overloads tie: the call
@@ -3273,17 +3278,21 @@ def _try_resolve(
 #: the id of the type the tie was found on and the id of the type the Site's
 #: walk started from, the member that stands, or ``None`` (the tie stays).
 #: Built per run by :func:`link_inherited_calls` (``requirement_standing``).
-_Standing = Callable[[list[str], str, str], "Symbol | None"]
+_Standing = Callable[[list[str], "str | None", str], "Symbol | None"]
 
 
-def _owner_of(index: _TypeHierarchyIndex, names: set[str], member_id: str) -> str:
+def _owner_of(index: _TypeHierarchyIndex, names: set[str], member_id: str) -> str | None:
     """The type the index files ``member_id`` under, among the entries of
-    ``names`` (the tie was found there)."""
+    ``names`` (the tie was found there); ``None`` when it files it under
+    none of them."""
     return next(
-        class_id
-        for name in sorted(names)
-        for class_id, method in index.methods_by_short_name.get(name, [])
-        if method.id == member_id
+        (
+            class_id
+            for name in sorted(names)
+            for class_id, method in index.methods_by_short_name.get(name, [])
+            if method.id == member_id
+        ),
+        None,
     )
 
 
