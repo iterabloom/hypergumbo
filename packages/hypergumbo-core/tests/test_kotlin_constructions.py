@@ -474,3 +474,27 @@ def test_a_member_with_no_span_is_not_written_in_the_type() -> None:
     # Control: a span inside is, one that ends after is not.
     assert _within(Span(start_line=1, end_line=1, start_col=7, end_col=15), outer)
     assert not _within(Span(start_line=5, end_line=10, start_col=0, end_col=1), outer)
+
+
+def test_a_re_typed_construction_keeps_the_confidence_of_its_bind(tmp_path: Path) -> None:
+    """The name bind of ``K(5)`` is as certain as it was when it was drawn
+    ``calls``: both edges keep the call's evidence (``ast_call``, 0.85).
+    ``ast_new`` (0.95) is the evidence of a ``new``, which Kotlin does not
+    write."""
+    symbols, edges = _linked(tmp_path, _SHAPES)
+    drawn = [
+        e for e in edges
+        if e.is_resolved and e.edge_type == "instantiates" and e.line == _LINE["K(5)"]
+        and symbols[e.src].name == "use"
+    ]
+    assert sorted(symbols[e.dst].name for e in drawn) == ["K", "K.constructor"]
+    assert {(e.evidence_type, e.confidence) for e in drawn} == {("ast_call", 0.85)}
+    # Control: a ``new`` (an ``instantiates`` stub) keeps ``ast_new``.
+    own = _decl("class", "kotlin", "Foo", "app/Foo.kt")
+    caller = _decl("function", "kotlin", "run", "app/Run.kt", lines=(10, 20))
+    stub = make_unresolved_edge("kotlin", caller.id, "Foo", 12, "test-pass", "test-run", instantiates=True)
+    (edge,) = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=[own, caller], edges=[stub],
+        import_scopes={caller.path: ImportScope(own_namespace="app")},
+    )).edges
+    assert (edge.edge_type, edge.evidence_type, edge.confidence) == ("instantiates", "ast_new", 0.95)

@@ -1689,7 +1689,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             src=stub.src, dst=target.id,
             edge_type="instantiates" if construction else stub.edge_type,
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type="ast_new" if construction else "ast_call",
+            evidence_type=_evidence_of(stub),
             is_resolved=True, derived_from=[stub.id, target.id],
             resolved_by=scoped,
         )
@@ -1842,7 +1842,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         return Edge.create(
             src=stub.src, dst=chosen.id, edge_type="instantiates",
             line=stub.line, origin=PASS_ID, origin_run_id=run.execution_id,
-            evidence_type="ast_new", is_resolved=True,
+            evidence_type=_evidence_of(stub), is_resolved=True,
             derived_from=[stub.id, constructed.id], resolved_by=scoped,
         )
 
@@ -2229,6 +2229,16 @@ _BARE_CALL_MAY_NAME_A_TYPE = frozenset({"kotlin", "scala", "swift"})
 #: body): a construction's candidates are the ones the type contains within
 #: its own span (``written_in_the_type`` in :func:`link_inherited_calls`).
 _INITIALIZERS_WRITTEN_IN_THE_TYPE = frozenset({"kotlin"})
+
+
+def _evidence_of(stub: Edge) -> str:
+    """The evidence of an edge the pass binds a stub to: the syntax the stub
+    states, not what the edge is. A ``new`` (an ``instantiates`` stub, C++'s
+    construction included) is ``ast_new``; a call is ``ast_call``, also when
+    it is drawn ``instantiates`` because it constructs (Kotlin
+    ``Request(url)``): the name bind is as certain as when it was drawn
+    ``calls``, and the confidence the evidence gives it stays what it was."""
+    return "ast_new" if stub.edge_type == "instantiates" else "ast_call"
 
 
 def _without_a_mismatch(
