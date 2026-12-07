@@ -6,7 +6,9 @@ holds stand-ins for the tools prepr calls (smart-test, the checks, the
 architecture generator). Every stand-in appends its name, arguments and the
 three environment variables prepr sets for a step (the two of the per-package
 step, and the final checks' PKGCOV_DIR) to a calls file, and exits 1 when its
-command line matches ``FAIL_ON`` (and writes the file ``TOUCH`` when it matches
+command line matches ``FAIL_ON``; the stand-in check-package-coverage says
+PASSED or FAILED for each package it is given, as the real one does, FAILED
+for a package matching ``PKG_RED`` (and writes the file ``TOUCH`` when it matches
 ``TOUCH_ON``: a file that appears in the tree while the run goes). So a case reads which steps ran, with what,
 and what the summary's last line (the verdict) says. The repository holds
 ``run_state.py`` (the pass cache's environment id, which the record line
@@ -60,6 +62,18 @@ fi
 if [ "$name" = smart-test ] && [ $# -eq 0 ] && [ -n "${PASS_LINE:-}" ]; then echo "$PASS_LINE"; fi
 if [ -n "${REFUSE_ON:-}" ] && echo "$line" | grep -qE -e "$REFUSE_ON"; then echo "stub: NOT RUN"; exit 2; fi
 if [ -n "${FAIL_ON:-}" ] && echo "$line" | grep -qE -e "$FAIL_ON"; then echo "❌ stub red"; exit 1; fi
+if [ "$name" = check-package-coverage ]; then
+  rc=0
+  for a in "$@"; do
+    case $a in --*) continue ;; esac
+    if [ -n "${PKG_RED:-}" ] && echo "$a" | grep -qE -e "$PKG_RED"; then
+      echo "[$a] ❌ FAILED (packages/$a/tests)"; rc=1
+    else
+      echo "[$a] ✅ PASSED (packages/$a/tests)"
+    fi
+  done
+  [ $rc = 0 ] && echo "✅ stub green" || echo "❌ stub red"; exit $rc
+fi
 echo "✅ stub green"
 '''
 
@@ -137,7 +151,7 @@ def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[
     calls.write_text("")
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH",
-                              "MANIFEST_EXTRA")}
+                              "MANIFEST_EXTRA", "PKG_RED")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
@@ -148,6 +162,12 @@ def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[
 
 def _ran(calls: list[str], prefix: str) -> list[str]:
     return [c.split("|")[0] for c in calls if c.startswith(prefix)]
+
+
+def _pkgcov(calls: list[str]) -> list[list[str]]:
+    """The packages each check-package-coverage call named."""
+    return [[a for a in c.split()[1:] if not a.startswith("--")]
+            for c in _ran(calls, "check-package-coverage")]
 
 
 def test_a_green_run_ends_done_and_commits_the_manifest(tmp_path: Path) -> None:
@@ -234,21 +254,38 @@ def test_the_final_checks_run_every_package_alone_then_the_unowned_tests(tmp_pat
     rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1")
     assert rc == 0, summary
     names = [c.split("|")[0] for c in calls]
-    pkgcov = [names.index(f"check-package-coverage --serial {pkg}")
-              for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream")]
+    # ONE call: each package's import probe and start-up are paid once (the code review's L8).
+    pkgcov = names.index("check-package-coverage --serial hypergumbo-core hypergumbo-lang-mainstream")
     unowned = names.index("smart-test tests/ packages/hypergumbo/tests -n 3")
-    assert names.index("smart-test --manifest") < pkgcov[0] < pkgcov[1] < unowned
-    assert "check-package-coverage --serial hypergumbo" not in names, names  # its tests: unowned
+    assert names.index("smart-test --manifest") < pkgcov < unowned
+    assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
+    for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):  # a pass per package
+        assert any(line.startswith(f"vouch\tpkgcov\tpackages/{pkg}/tests\t") for line in summary)
 
 
 def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> None:
     """Every package runs before the stop, so each package's pass is on record."""
     rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
-                              FAIL_ON="^check-package-coverage --serial hypergumbo-core")
+                              PKG_RED="hypergumbo-core")
     assert rc == 1
     assert summary[-1].startswith("STOP: package coverage: hypergumbo-core;"), summary
-    assert _ran(calls, "check-package-coverage --serial hypergumbo-lang-mainstream"), calls
+    assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
+    vouched = [line.split("\t")[2] for line in summary if line.startswith("vouch\tpkgcov\t")]
+    assert vouched == ["packages/hypergumbo-lang-mainstream/tests"], summary
     assert not _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls
+
+
+@pytest.mark.parametrize("how", ["FAIL_ON", "REFUSE_ON"], ids=["exit 1", "exit 2"])
+def test_package_coverage_that_names_no_package_passed_stops_naming_them_all(
+        tmp_path: Path, how: str) -> None:
+    """An exit with no line per package (an unknown package directory exits 2) is red for
+    every package it was given, and vouches for none."""
+    rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
+                              **{how: "^check-package-coverage"})
+    assert rc == 1, summary
+    assert summary[-1].startswith(
+        "STOP: package coverage: hypergumbo-core hypergumbo-lang-mainstream;"), summary
+    assert not [line for line in summary if line.startswith("vouch\tpkgcov")], summary
 
 
 def test_each_package_alone_runs_under_ci_stand_ins_kept_out_of_the_tree(tmp_path: Path) -> None:
@@ -714,7 +751,7 @@ def test_the_final_checks_keep_package_coverage_in_the_log_directory(tmp_path: P
     rc, summary, calls = _run(_repo(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1")
     assert rc == 0, summary
     pkgcov = [c for c in calls if c.startswith("check-package-coverage")]
-    assert len(pkgcov) == 2, calls  # reach: one per package
+    assert len(pkgcov) == 1, calls  # reach: one call
     for call in pkgcov:
         assert call.endswith(f"|PKGCOV_DIR={tmp_path / 'logs' / 'pkgcov'}"), call
 
@@ -765,24 +802,35 @@ def test_a_rerun_after_a_package_conftest_fix_runs_that_package_in_every_shape(
     assert _changed_run(calls) == ["packages/hypergumbo-core/tests/test_a.py",
                                    "packages/hypergumbo-core/tests/test_call_anchor_gate.py"]
     assert "smart-test" not in _names(calls), "the self-selected run ran"
-    assert _ran(calls, "check-package-coverage --serial hypergumbo-core"), calls
-    assert not _ran(calls, "check-package-coverage --serial hypergumbo-lang-mainstream"), calls
+    assert _pkgcov(calls) == [["hypergumbo-core"]], calls
     assert _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls  # the unowned tests
     assert _ran(calls, "typed-self-map"), calls  # its switch is on: never skipped
     assert "check-package-coverage of hypergumbo-lang-mainstream, passed at " in summary[-1]
+
+
+def test_a_rerun_that_leans_on_every_package_makes_no_package_coverage_call(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1")
+    assert rc == 0, first
+    _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
+    rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
+    assert rc == 3, summary
+    assert _pkgcov(calls) == [], calls
+    for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):
+        assert f"check-package-coverage of {pkg}, passed at " in summary[-1], summary[-1]
+    assert _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls  # the unowned tests
 
 
 def test_a_package_that_did_not_pass_there_runs_again(tmp_path: Path) -> None:
     """The 2026-12-04 shape: the per-package step stopped on one package; the fix is elsewhere."""
     repo = _repo(tmp_path)
     rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
-                             FAIL_ON="^check-package-coverage --serial hypergumbo-lang-mainstream")
+                             PKG_RED="hypergumbo-lang-mainstream")
     assert rc == 1 and first[-1].startswith("STOP: package coverage"), first
     _commit(repo, {"tests/test_b.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
     assert rc == 3, summary
-    assert _ran(calls, "check-package-coverage --serial hypergumbo-lang-mainstream"), calls
-    assert not _ran(calls, "check-package-coverage --serial hypergumbo-core"), calls
+    assert _pkgcov(calls) == [["hypergumbo-lang-mainstream"]], calls
 
 
 def test_a_package_whose_tests_name_a_changed_tests_directory_runs_again(tmp_path: Path) -> None:
@@ -793,8 +841,7 @@ def test_a_package_whose_tests_name_a_changed_tests_directory_runs_again(tmp_pat
     _commit(repo, {"packages/hypergumbo-core/tests/test_a.py": "def test_fixed(): pass\n"})
     rc, summary, calls = _rerun(repo, tmp_path, "logs1", "logs2", PREPR_FINAL="1")
     assert rc == 3, summary
-    for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):
-        assert _ran(calls, f"check-package-coverage --serial {pkg}"), (pkg, calls)
+    assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
 
 
 def test_a_rerun_restricts_each_package_alone_to_the_directories_that_changed(
@@ -961,7 +1008,7 @@ def test_a_rerun_of_a_run_on_a_dirty_tree_is_refused(tmp_path: Path, how: str) -
                     else "packages/hypergumbo-core/src/a.py")
     stray.write_text("def test_covers_a_line(): pass\n")
     rc, first, _calls = _run(repo, tmp_path, "logs1", "w", PREPR_FINAL="1",
-                             FAIL_ON="^check-package-coverage --serial hypergumbo-lang-mainstream")
+                             PKG_RED="hypergumbo-lang-mainstream")
     assert rc == 1 and first[-1].startswith("STOP: package coverage"), first  # reach
     assert _record(first)["dirty"] == str(stray.relative_to(repo)), first
     assert not _vouches(first), first  # nothing vouched for

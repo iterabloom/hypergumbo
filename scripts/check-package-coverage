@@ -20,7 +20,10 @@
 #   ./scripts/check-package-coverage hypergumbo-core   # the same: a full name maps to its short one
 #   ./scripts/check-package-coverage --quick   # Skip extended1 (faster)
 #   ./scripts/check-package-coverage --serial  # Run sequentially (old behavior)
-# Any other argument exits 2, naming the accepted ones.
+# Any other argument exits 2, naming the accepted ones. Each package's result
+# is a line `[<short name>] ✅ PASSED (<tests dir>)` or `... ❌ FAILED (...)`:
+# prepr's final checks run every package in one call and read each one's pass
+# from it.
 #
 # EACH RUN HAS A DIRECTORY OF ITS OWN for its coverage data and its logs:
 #   ${PKGCOV_DIR:-${XDG_CACHE_HOME:-~/.cache}/hypergumbo-pkgcov}/<checkout key>.XXXXXX
@@ -247,10 +250,10 @@ if [[ "$MODE" == "serial" ]]; then
         echo "[$pkg] Testing $test_dir with coverage for $src_dir..."
 
         if run_package "$pkg"; then
-            echo "[$pkg] ✅ PASSED"
+            echo "[$pkg] ✅ PASSED ($test_dir)"
             PASSED+=("$pkg")
         else
-            echo "[$pkg] ❌ FAILED"
+            echo "[$pkg] ❌ FAILED ($test_dir)"
             FAILED+=("$pkg")
             echo ""
             report_failure "$pkg"
@@ -276,11 +279,12 @@ else
     for pkg in "${TARGETS[@]}"; do
         [[ -z "$pkg" ]] && continue
         pid="${PIDS[$pkg]}"
+        IFS=' ' read -r test_dir src_dir <<< "${PACKAGES[$pkg]}"
         if wait "$pid"; then
-            echo "[$pkg] ✅ PASSED"
+            echo "[$pkg] ✅ PASSED ($test_dir)"
             PASSED+=("$pkg")
         else
-            echo "[$pkg] ❌ FAILED"
+            echo "[$pkg] ❌ FAILED ($test_dir)"
             FAILED+=("$pkg")
         fi
     done
