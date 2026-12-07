@@ -374,3 +374,15 @@ class TestThePassDrawsTheConstruction:
         assert _drawn(symbols, edges, 2) == [
             ("instantiates", "Twin", 2), ("instantiates", "Twin.init", 2),
         ]
+
+    def test_a_disfavoured_init_decides_no_construction(self, tmp_path: Path) -> None:
+        """Across files the pass's initializer screen does not read
+        ``@_disfavoredOverload`` either: an argument of unknown type ties."""
+        files = {
+            "T.swift": "struct Del {\n    init(a: Int) {}\n"
+                       "    @_disfavoredOverload init(a: String) {}\n}\n",
+            "U.swift": "func use(q: Q) {\n    _ = Del(a: q)\n    _ = Del(a: 1)\n}\n",
+        }
+        symbols, edges = _linked(tmp_path, files)
+        assert _drawn(symbols, edges, 2) == [("instantiates", "Del", 1)]
+

@@ -426,7 +426,7 @@ def _swift_undeclared_may_run(
     Failable, ``convenience`` and ``required`` inits are declared ones,
     candidates like any other. ``world`` ``None``: no repository type is
     seen, so every supertype the clause names is a library one."""
-    # Imported here, as the count rule is (``initializers_taking``): the
+    # Imported here, as the count rule is (``initializers_left``): the
     # schema generator imports this module with no site-packages on the path.
     from .overload_arity import PARAMETERS_KEY
 
@@ -627,22 +627,6 @@ def initializers_left(
     type (:func:`initializer_hops`)."""
     if undeclared_initializer_competes(constructed, initializers, stated, world):
         return []
-    return initializers_taking(initializers, stated, screen=screen, prefer=prefer, after=after)
-
-
-def initializers_taking(
-    initializers: Sequence["Symbol"],
-    stated: _Stated,
-    *,
-    screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
-    prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
-    after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
-) -> list["Symbol"]:
-    """Steps 2 to 4 of :func:`initializers_left`: of ``initializers``, the
-    ones a call stating ``stated`` can take by its screen, its count and its
-    stated types, with no question of an undeclared one. Asked alone where
-    the call runs an initializer of a type it does not construct (a Swift
-    ``self.init(..)`` delegating, ``super.init(..)``)."""
     # Imported here, not at the top: ``slice`` imports this module, the schema
     # generator imports ``slice`` with no site-packages on the path, and
     # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.

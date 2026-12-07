@@ -1573,7 +1573,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         the candidates before the count: those the call reaches, its labels
         bind and no argument is a definite ``MISMATCH`` for, without a
         ``@_disfavoredOverload`` one while another remains that no stated
-        fact shows cannot take the call (``overload_arity.without_disfavoured``)."""
+        fact shows cannot take the call (``overload_arity.without_disfavoured``;
+        not for an initializer, whose screen is asked with ``disfavour=False``)."""
         nonlocal argument_types
         arguments = stated_arguments(edge.meta)
         written = written_type_arguments(edge.meta)
@@ -1617,10 +1618,12 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
                 language=language,
             )
 
-        def screen(candidates: list[Symbol], caller_id: str | None = None) -> list[Symbol]:
+        def screen(
+            candidates: list[Symbol], caller_id: str | None = None, disfavour: bool = True,
+        ) -> list[Symbol]:
             return screened(
                 candidates, stated, judge, language=language, on_type=on_type,
-                caller_path=caller.path, caller_id=caller_id,
+                caller_path=caller.path, caller_id=caller_id, disfavour=disfavour,
             )
 
         def prefer(
@@ -1877,8 +1880,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         prefer: Callable[[list[Symbol], int | None], list[Symbol]] | None = None
         if isinstance(narrow, _Narrowing) and caller is not None:
             # The screen and the count's preference of the call, from where
-            # it is written (``_Narrowing``; Swift).
-            screen = partial(narrow.screen, caller_id=caller.id)
+            # it is written (``_Narrowing``; Swift). An initializer's screen
+            # does not read ``@_disfavoredOverload`` (``overload_arity.screened``).
+            screen = partial(narrow.screen, caller_id=caller.id, disfavour=False)
             prefer = partial(narrow.prefer, caller_id=caller.id)
         arguments = stated_arguments(stub.meta)
         if (

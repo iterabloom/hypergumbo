@@ -571,13 +571,21 @@ def screened(
     on_type: Optional[bool],
     caller_path: str,
     caller_id: Optional[str] = None,
+    disfavour: bool = True,
 ) -> list["Symbol"]:
     """The candidates a call can run before any preference among them, in a
     language whose table binds arguments by label or screens members
     (Swift): those the call :func:`reaches`, whose labels the arguments can
     bind (``argument_fit.cannot_bind``), for which no argument is a definite
     ``MISMATCH``, without a disfavoured one another sets aside
-    (:func:`without_disfavoured`).
+    (:func:`without_disfavoured`) unless ``disfavour`` is false.
+
+    An INITIALIZER's screen passes ``disfavour=False``: where the argument
+    types are not known, ``@_disfavoredOverload`` is the type checker's
+    tie-break among overloads it has typed, not a fact about which
+    initializer a construction or a delegating ``self.init`` runs, so it
+    leaves the candidates a tie (TCA's ``Deprecations.swift`` delegations).
+    A method call keeps the rule.
 
     One screen, asked by the inherited-calls pass before its count and by
     the method-call recovery before it binds a hinted class's overload: a
@@ -585,7 +593,7 @@ def screened(
     beside ``validate(_:)`` overloads) is bound by neither."""
     table = TABLES.get(language)
     by_label = table is not None and table.binds_by_label
-    return without_disfavoured([
+    left = [
         c for c in candidates
         if reaches(c, language=language, on_type=on_type, caller_path=caller_path)
         and not (by_label and cannot_bind(
@@ -593,7 +601,8 @@ def screened(
             language=language,
         ))
         and MISMATCH not in judge(arguments, c)
-    ], arguments, judge, caller_id)
+    ]
+    return without_disfavoured(left, arguments, judge, caller_id) if disfavour else left
 
 
 #: The verdicts that show an argument fits its parameter.
