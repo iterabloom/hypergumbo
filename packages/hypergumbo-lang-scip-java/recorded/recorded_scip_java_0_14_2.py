@@ -245,19 +245,19 @@ EDGE_COUNTS: Dict[str, Dict[str, int]] = {
 }
 
 #: Under the declared anchors, against the live syntax arms (``java`` for
-#: Java files, ``kotlin`` for Kotlin files) on the same sample.
+#: Java files, ``kotlin`` for Kotlin files) on the same sample. The three
+#: Kotlin primary constructors (``Call``, ``Circle``, ``Square``) pair with
+#: the syntax arm's primary-constructor symbols: scip-java defines each on
+#: the class's line, inside the parameter list's lines.
 PAIRING: Dict[str, Dict[str, int]] = {
     "maven_sample": {"scip_symbols": 24, "paired": 24, "ambiguous": 0, "syntax_only": 0},
-    "gradle_sample": {"scip_symbols": 30, "paired": 25, "ambiguous": 0, "syntax_only": 0},
+    "gradle_sample": {"scip_symbols": 30, "paired": 28, "ambiguous": 0, "syntax_only": 0},
 }
 
 #: (kind, name, line) of the records only this arm holds, and why.
 INDEX_ONLY: Dict[str, List[Tuple[str, str, int, str]]] = {
     "maven_sample": [],
     "gradle_sample": [
-        ("constructor", "<init>", 4, "Kotlin primary constructor: the syntax arm models none"),
-        ("constructor", "<init>", 8, "Kotlin primary constructor: the syntax arm models none"),
-        ("constructor", "<init>", 22, "Kotlin primary constructor: the syntax arm models none"),
         ("class", "Companion", 17, "companion object: the syntax arm models none"),
         ("method", "copy", 22, "a data class's generated copy (not folded)"),
     ],

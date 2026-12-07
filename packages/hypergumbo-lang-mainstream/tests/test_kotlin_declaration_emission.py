@@ -76,8 +76,10 @@ def test_secondary_constructors_are_symbols(tmp_path: Path) -> None:
     result = _analyze(tmp_path, _CLASS)
     ctors = sorted((s for s in result.symbols if s.kind == "constructor"),
                    key=lambda s: s.span.start_line)
-    assert [c.name for c in ctors] == ["C.constructor", "C.constructor"]
-    first, second = ctors
+    # The primary constructor is one too (test_kotlin_primary_constructor).
+    assert [c.name for c in ctors] == ["C.constructor"] * 3
+    primary, first, second = ctors
+    assert primary.signature == "(a: Int, b: String, c: Long)"
     assert first.signature == "(x: Long)"
     assert first.qualified_name == "p.C.constructor"
     assert [p["name"] for p in first.meta["parameters"]] == ["x"]

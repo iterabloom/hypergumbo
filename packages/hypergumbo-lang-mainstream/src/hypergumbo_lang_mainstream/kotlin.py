@@ -22,9 +22,11 @@ This analyzer uses tree-sitter to parse Kotlin files and extract:
   (history: WI-finam, WI-zopan).
 - Interface declarations (interface)
 - Method declarations (inside classes/objects)
-- Secondary constructors (``constructor(..)`` in a class body), each a
-  ``kind="constructor"`` symbol named ``C.constructor``; a primary
-  constructor has no symbol (see OVERLOADS BY ARGUMENT COUNT below)
+- Constructors, each a ``kind="constructor"`` symbol named
+  ``C.constructor``: a secondary one (``constructor(..)`` in a class body)
+  and a primary one written in the source (``class C(a: Int)``, ``class C
+  private constructor(..)``); a class that writes no parameter list has
+  none (see OVERLOADS BY ARGUMENT COUNT below)
 - Annotations on classes, functions, methods, objects, and properties
   (meta.decorators), which
   also become ``decorated_by`` edges (``_extract_annotation_edges``)
@@ -280,12 +282,14 @@ method, local function, abstract interface member) declares its parameters in
 from its ``function_value_parameters`` node (``_kt_parameters_meta``; never
 from ``signature``, ADR-0058): ``p: Int = 0`` has ``default``, ``vararg xs:
 T`` is ``variadic``, an extension's receiver is not a parameter. A list that
-does not parse writes no key (unknown arity, never excluded). A secondary
-constructor is a symbol of its own (``kind="constructor"``, named
-``C.constructor``) and declares its parameters the same way; a primary
-constructor has no symbol (its parameters sit on the class declaration). A
-construction ``C(x)`` goes to the class, which declares no parameters, so a
-construction is never narrowed. Every stub a call makes carries ``argument_count``
+does not parse writes no key (unknown arity, never excluded). A constructor
+is a symbol of its own (``kind="constructor"``, named ``C.constructor``) and
+declares its parameters the same way: a secondary one from its
+``function_value_parameters``, a primary one from its ``class_parameters``
+(``_kt_primary_constructor_symbol``; a ``val`` / ``var`` parameter is also
+the class's field). A constructor the language synthesizes (a class with no
+parameter list and no secondary constructor) is not source and has no
+symbol. Every stub a call makes carries ``argument_count``
 (``_kt_argument_count``: a trailing lambda is one, named arguments count, a
 spread makes it unknown), which the shared linkers read to leave out the
 overloads that cannot take it. The bind made here, the enclosing type's own
@@ -2192,6 +2196,7 @@ def _extract_parsed_symbols(
     # Extract package once for qualified_name population (ADR-0032).
     package_name = _extract_kotlin_package(tree.root_node, source)
     analysis.package = package_name
+    primaries: list[Symbol] = []
 
     for node in iter_tree(tree.root_node):
         # Function declaration, and a secondary constructor (WI-kafum):
@@ -2562,6 +2567,17 @@ def _extract_parsed_symbols(
                 if scope == "field":
                     analysis.symbol_by_name[full_name] = symbol
 
+        # A primary constructor written in the source (``class C(a: Int)``,
+        # ``class C private constructor(..)``) is a ``constructor`` symbol
+        # (:func:`_kt_primary_constructor_symbol`), kept apart until the walk
+        # is over (below).
+        elif node.type == "primary_constructor":
+            primary = _kt_primary_constructor_symbol(
+                node, source, file_path, run, package_name, file_stable_id,
+            )
+            if primary is not None:
+                primaries.append(primary)
+
         # A primary-constructor ``val`` / ``var`` parameter (``class C(val a:
         # Int)``) declares a property of ``C`` as ``val a: Int`` in its body
         # does, and is emitted and hashed as that field (WI-kafum); a plain
@@ -2592,8 +2608,13 @@ def _extract_parsed_symbols(
 
     # Two overloads on one line are two symbols with one location id: the
     # later takes its ``@<column>`` (ADR-0036 Ruling 1), before an edge reads one.
-    distinguish_same_line_ids(analysis.symbols)
+    # The primary constructors come last, so a secondary constructor on the
+    # primary's line keeps the plain id and the primary takes its column; and
+    # they are added after the doc comments are read, since the comment above
+    # the class line is the class's.
+    distinguish_same_line_ids([*analysis.symbols, *primaries])
     populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+    analysis.symbols.extend(primaries)
 
     return analysis
 
@@ -2650,6 +2671,121 @@ def _kt_property_symbol(
         qualified_name=_make_kotlin_qualified_name(
             package_name, _get_kotlin_class_ancestors(node, source), name,
         ),
+    )
+
+
+def _kt_class_parameters(parameters: "tree_sitter.Node", source: bytes) -> list[_KtParameter]:
+    """The parameters of a primary constructor's ``class_parameters`` node, in
+    order.
+
+    Unlike a ``function_value_parameters`` list (:func:`_kt_declared_parameters`),
+    the grammar writes everything of one parameter INSIDE its
+    ``class_parameter`` node: its ``modifiers`` (``vararg``, annotations), its
+    ``val`` / ``var``, its name (the first identifier), its type (the first
+    type node) and, after ``=``, its default.
+    """
+    found: list[_KtParameter] = []
+    for parameter in parameters.children:
+        if parameter.type != "class_parameter":
+            continue
+        name: str | None = None
+        type_text: str | None = None
+        vararg = default = False
+        for part in parameter.children:
+            if part.type == "modifiers":
+                vararg = _kt_is_vararg(part)
+            elif part.type == "identifier" and name is None:
+                name = node_text(part, source)
+            elif part.type in _KT_TYPE_SLOT_NODES and type_text is None:
+                type_text = node_text(part, source)
+            elif part.type == "=":
+                default = True
+        found.append(_KtParameter(name, type_text, vararg, default))
+    return found
+
+
+def _kt_primary_constructor_symbol(
+    node: "tree_sitter.Node", source: bytes, file_path: Path, run: AnalysisRun,
+    package_name: Optional[str], file_stable_id: str,
+) -> Symbol | None:
+    """The ``constructor`` symbol of the primary constructor a class writes
+    (``class C(a: Int)``, ``class C private constructor(a: Int)``, ``class C
+    @Inject constructor(..)``), declared by its ``primary_constructor`` node.
+
+    It is named, qualified, hashed and described as a secondary constructor
+    is (``C.constructor``, ``p.C.constructor``, the typed formula over its
+    parameter list and full scope chain, ``meta["parameters"]``): the
+    parameters with their defaults and ``vararg``, a ``val`` / ``var`` one
+    included (it is also its class's field), the modifiers and annotations
+    written before ``constructor``, which are the constructor's and not the
+    class's. A list that does not parse writes no ``parameters`` key (unknown
+    arity, never excluded). A class with no parameter list has no such node,
+    and so no symbol: the constructor Kotlin synthesizes is not source.
+
+    What runs on construction stays anchored where it was: a default value,
+    a property initializer and an ``init`` block are drawn from the class
+    (:func:`_get_enclosing_function` stops at a ``fun`` only). It is not
+    registered under its name in the file's table, and it states no doc
+    comment: the one above the class line is the class's.
+    """
+    if node.parent is None or node.parent.type != "class_declaration":
+        # A parameter list the parser did not place in a class: the class
+        # was lost to a parse error and emits no symbol, so neither does its
+        # constructor (nor is it credited to a class around it).
+        return None
+    owner = _get_enclosing_class(node, source)
+    parameters_node = find_child_by_type(node, "class_parameters")
+    if owner is None or parameters_node is None:  # pragma: no cover - grammar fallback
+        return None
+    declared = _kt_class_parameters(parameters_node, source)
+    signature = "(" + ", ".join(
+        f"{_KT_VARARG_PREFIX if p.vararg else ''}{p.name}: {p.type_text}"
+        for p in declared if p.name and p.type_text
+    ) + ")"
+    modifiers = _extract_modifiers(node)
+    meta: dict[str, object] = {}
+    annotations = _extract_annotations(node, source)
+    if annotations:
+        meta["decorators"] = annotations
+    if not parameters_node.has_error:
+        meta["parameters"] = [
+            parameter_entry(p.name or "", p.type_text, default=p.default, variadic=p.vararg)
+            for p in declared
+        ]
+    norm_sig = normalize_with_type_parameters(normalize_kotlin_signature, signature, node, source)
+    full_name = f"{owner}.{_KOTLIN_CONSTRUCTOR_NAME}"
+    start_line = node.start_point[0] + 1
+    end_line = node.end_point[0] + 1
+    return Symbol(
+        id=make_symbol_id("kotlin", str(file_path), start_line, end_line, full_name, "constructor"),
+        name=full_name,
+        kind="constructor",
+        language="kotlin",
+        path=str(file_path),
+        span=Span(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=node.start_point[1],
+            end_col=node.end_point[1],
+        ),
+        origin=PASS_ID,
+        origin_run_id=run.execution_id,
+        stable_id=make_typed_stable_id(
+            "constructor", norm_sig, visibility_from_modifiers(modifiers),
+            name=_KOTLIN_CONSTRUCTOR_NAME,
+            qualified_name=".".join((*_kotlin_scope(node, source), _KOTLIN_CONSTRUCTOR_NAME)),
+            file_stable_id=file_stable_id,
+        ) if norm_sig else None,
+        signature=signature,
+        modifiers=modifiers,
+        meta=meta or None,
+        shape_id=_analyzer.compute_shape_id(node),
+        is_exported=not any(m in modifiers for m in ("private", "internal", "protected")),
+        line_span=end_line - start_line + 1,
+        qualified_name=_make_kotlin_qualified_name(
+            package_name, _get_kotlin_class_ancestors(node, source), _KOTLIN_CONSTRUCTOR_NAME,
+        ),
+        cyclomatic_complexity=compute_cyclomatic_complexity(node, "kotlin"),
     )
 
 
