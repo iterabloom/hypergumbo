@@ -83,7 +83,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
-from .overload_arity import narrow_by_arity
 from .symbol_kinds import is_initializer
 
 if TYPE_CHECKING:
@@ -278,6 +277,11 @@ def chosen_initializer(
     type (:func:`initializer_hops`)."""
     if undeclared_initializer_competes(constructed, initializers, stated):
         return None
+    # Imported here, not at the top: ``slice`` imports this module, the schema
+    # generator imports ``slice`` with no site-packages on the path, and
+    # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.
+    from .overload_arity import narrow_by_arity
+
     count = (stated or {}).get("argument_count")
     candidates = list(initializers)
     if screen is not None:
