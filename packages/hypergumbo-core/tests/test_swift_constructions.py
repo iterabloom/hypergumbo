@@ -14,9 +14,11 @@ decide which inits are in question:
 
 * the candidates (``construction.initializers_by_name``): an init written in
   a type's body is that type's (the innermost one around it); one written in
-  an ``extension`` is the type's whose chain the extension names, and none
-  is chosen where two types share that chain; an extension of a library type
-  a repository type shadows gives no candidate;
+  an ``extension`` is the type's whose chain the extension names; where two
+  types share that chain the holder is the one the call's file sees (its
+  module, or one it imports), and none is chosen where it sees both or
+  neither; an extension of a library type a repository type shadows gives no
+  candidate;
 * the competitor row (``construction._swift_undeclared_may_run``): a struct's
   memberwise init, a class's inherited ones, a macro's, and the ones a
   library protocol supplies, each by its own rule.
@@ -274,6 +276,40 @@ class TestTheCandidates:
         own = _init("Twin", 3, ["a"])
         assert initializers_by_name(twin, _world(twin, other, own)) == [own]
 
+    def test_two_types_of_one_chain_the_call_sees_one_of(self) -> None:
+        """Two modules each declare ``FileType`` and an extension init of it
+        (swift-nio's ``NIOFS`` and ``_NIOFileSystem``). The call's file sees
+        one of them (its own module, or one it imports): that one's inits,
+        its extension's included. Seeing both, or none: nothing."""
+        mine = _type("FileType", path="A/T.swift", lines=(1, 3))
+        theirs = _type("FileType", path="B/T.swift", lines=(1, 3))
+        own = _init("FileType", 2, [None], path="A/T.swift")
+        extension = _init("FileType", 5, ["mode"], path="A/T.swift")
+        other_own = _init("FileType", 2, [None], path="B/T.swift")
+        other_extension = _init("FileType", 5, ["mode"], path="B/T.swift")
+        # ``X`` extends ``A``'s type; only a file importing ``X`` runs its init.
+        elsewhere = _init("FileType", 1, ["raw"], path="X/E.swift")
+        imports = {"C/U.swift": {"A", "B"}, "D/U.swift": {"A"}, "E/U.swift": set(),
+                   "X/E.swift": {"A"}, "Y/U.swift": {"A", "X"}}
+
+        def sees(path: str, declared: str) -> bool:
+            module = declared.split("/")[0]
+            return path.split("/")[0] == module or module in imports.get(path, set())
+
+        world = _world(
+            mine, theirs, own, extension, other_own, other_extension, elsewhere,
+        )._replace(sees=sees)
+        for caller in ("A/U.swift", "D/U.swift"):
+            assert initializers_by_name(mine, world, caller) == [own, extension], caller
+        assert initializers_by_name(mine, world, "Y/U.swift") == [own, extension, elsewhere]
+        assert initializers_by_name(theirs, world, "B/U.swift") == [other_own, other_extension]
+        # Controls: a file that imports both modules, or neither; a caller
+        # not stated; a world that cannot tell who sees what.
+        assert initializers_by_name(mine, world, "C/U.swift") is None
+        assert initializers_by_name(mine, world, "E/U.swift") is None
+        assert initializers_by_name(mine, world) is None
+        assert initializers_by_name(mine, world._replace(sees=None), "A/U.swift") is None
+
     def test_an_init_belongs_to_the_innermost_type_around_it(self) -> None:
         outer = _type("Inner", lines=(1, 10))
         inner = _type("Inner.Inner", lines=(3, 6))
@@ -421,6 +457,83 @@ class TestThePassDrawsTheConstruction:
         assert _drawn(symbols, edges, 2) == [
             ("instantiates", "Twin", 2), ("instantiates", "Twin.init", 2),
         ]
+
+    def test_two_modules_of_one_type_name_the_calls_file_sees_one(
+        self, tmp_path: Path,
+    ) -> None:
+        """swift-nio's shape: modules ``A`` and ``B`` each declare
+        ``FileType``, with an init in its body and one in an extension. A
+        call in ``A`` (in the type's file, or another), or in a module that
+        imports only ``A``, runs ``A``'s; one in a module importing both
+        chooses nothing."""
+        twin = ("public struct FileType {\n    init(_ w: Int) {}\n}\n"
+                "extension FileType {\n    public init(mode: Int) { self.init(0) }\n"
+                "    static let one = FileType(1)\n}\n")
+        use = "func use() {\n    _ = FileType(mode: 1)\n}\n"
+        files = {
+            "Package.swift": (
+                "// swift-tools-version:5.9\nimport PackageDescription\n"
+                "let package = Package(name: \"Q\", targets: [\n"
+                "  .target(name: \"A\"), .target(name: \"B\"),\n"
+                "  .target(name: \"C\", dependencies: [\"A\", \"B\"]),\n"
+                "  .target(name: \"D\", dependencies: [\"A\"]),\n])\n"
+            ),
+            "Sources/A/T.swift": twin, "Sources/B/T.swift": twin,
+            "Sources/A/U.swift": use, "Sources/D/U.swift": "import A\n" + use,
+            "Sources/C/U.swift": "import A\nimport B\n" + use,
+        }
+        symbols, edges = _linked(tmp_path, files)
+
+        def drawn(path: str, line: int) -> list[tuple[str, str]]:
+            return sorted(
+                (symbols[e.dst].path, f"{symbols[e.dst].name}@{symbols[e.dst].span.start_line}")
+                for e in edges
+                if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+                and e.src.split(":")[1] == path and e.line == line
+            )
+
+        for module in ("A", "B"):
+            # In the type's own file (the analyzer's in-file construction).
+            assert drawn(f"Sources/{module}/T.swift", 6) == [
+                (f"Sources/{module}/T.swift", "FileType.init@2"),
+                (f"Sources/{module}/T.swift", "FileType@1"),
+            ], module
+        # Across files: its own module, and one importing only ``A``.
+        assert drawn("Sources/A/U.swift", 2) == [
+            ("Sources/A/T.swift", "FileType.init@5"), ("Sources/A/T.swift", "FileType@1"),
+        ]
+        assert drawn("Sources/D/U.swift", 3) == [
+            ("Sources/A/T.swift", "FileType.init@5"), ("Sources/A/T.swift", "FileType@1"),
+        ]
+        # Control: a file importing both modules runs no init the run can name.
+        assert not [d for d in drawn("Sources/C/U.swift", 4) if ".init@" in d[1]]
+
+    def test_two_apps_of_one_type_name_each_runs_its_own(self, tmp_path: Path) -> None:
+        """swift-composable-architecture's shape: two Xcode apps each declare
+        ``Transcription`` with an extension init. Each app's call runs its
+        own app's init, in the type's file and in another."""
+        types = ("struct Transcription {\n    var text: String\n}\n"
+                 "extension Transcription {\n    init(_ r: Int) { self.text = \"\" }\n}\n"
+                 "func make(r: Int) -> Transcription { Transcription(r) }\n")
+        files: dict[str, str] = {}
+        for app in ("AppOne", "AppTwo"):
+            files[f"{app}/{app}.xcodeproj/project.pbxproj"] = (
+                "/* Begin PBXNativeTarget section */\n"
+                f"\t\tAAA /* {app} */ = {{\n\t\t\tisa = PBXNativeTarget;\n"
+                f"\t\t\tbuildPhases = (\n\t\t\t);\n\t\t\tname = {app};\n\t\t}};\n"
+            )
+            files[f"{app}/{app}/Models.swift"] = types
+            files[f"{app}/{app}/Use.swift"] = "func use(r: Int) {\n    _ = Transcription(r)\n}\n"
+        symbols, edges = _linked(tmp_path, files)
+        for app in ("AppOne", "AppTwo"):
+            models = f"{app}/{app}/Models.swift"
+            for path, line in ((models, 7), (f"{app}/{app}/Use.swift", 2)):
+                assert sorted(
+                    (symbols[e.dst].path, symbols[e.dst].name)
+                    for e in edges
+                    if e.is_resolved and e.edge_type == "instantiates" and e.dst in symbols
+                    and symbols[e.src].path == path and e.line == line
+                ) == [(models, "Transcription"), (models, "Transcription.init")], (path, line)
 
     def test_a_disfavoured_init_decides_no_construction(self, tmp_path: Path) -> None:
         """Across files the pass's initializer screen does not read

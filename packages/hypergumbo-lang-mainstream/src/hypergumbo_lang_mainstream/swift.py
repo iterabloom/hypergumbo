@@ -175,7 +175,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      inherited-calls pass applies across files): among the inits
      ``construction.initializers_by_name`` places under the type (its body's,
      and its extensions' wherever they are, an extension placed by the chain
-     it names), none where an init the source does not declare may run
+     it names; of two types of one chain, the one the call's file sees,
+     ``_swift_sees``), none where an init the source does not declare may run
      (``construction``'s Swift row: a struct's memberwise init, a class's
      inherited ones, a macro's, a library protocol's, read from the type's
      ``base_classes`` and ``decorators``); then the call's screen
@@ -4575,6 +4576,7 @@ def _extract_edges_from_file(
         types_named=lambda name: type_decls.get(name, []),
         initializers_named=lambda name: initializers.get(name, []),
         chain=lambda symbol: _swift_type_chain(symbol, module_of),
+        sees=lambda path, declared: _swift_sees(path, declared, module_of, file_imports),
     )
 
     def _construction_init(
@@ -4586,7 +4588,7 @@ def _extract_edges_from_file(
         # ``construction.initializers_by_name`` places under the type, with
         # the competitor row and the analyzer's narrowing -- the rule the
         # pass applies to a construction it binds across files.
-        placed = initializers_by_name(constructed, world)
+        placed = initializers_by_name(constructed, world, caller.path)
         if placed is None:
             return None
         args = _swift_call_arguments(call, source)

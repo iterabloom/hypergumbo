@@ -185,7 +185,11 @@ class ConstructionWorld(NamedTuple):
     * ``chain``: the chain of types a symbol's source writes, outermost
       first, without the module its file's declarations are named under
       (``Holder.Result`` of ``App.Holder.Result``; ``Holder.Result.init`` of
-      an init).
+      an init);
+    * ``sees``: whether the file at the first path can name what the file at
+      the second declares (one module, or the first imports the second's);
+      ``None`` where the builder cannot tell, and then
+      :func:`initializers_by_name` asks no file what it sees.
 
     The inherited-calls pass and the Swift analyzer each build one from
     their own tables, the same facts from each."""
@@ -193,6 +197,7 @@ class ConstructionWorld(NamedTuple):
     types_named: Callable[[str], Sequence["Symbol"]]
     initializers_named: Callable[[str], Sequence["Symbol"]]
     chain: Callable[["Symbol"], str]
+    sees: Optional[Callable[[str, str], bool]] = None
 
 
 #: A language's row: whether an initializer the source does not declare
@@ -552,7 +557,7 @@ def undeclared_initializer_competes(
 
 
 def initializers_by_name(
-    constructed: "Symbol", world: ConstructionWorld,
+    constructed: "Symbol", world: ConstructionWorld, caller_path: Optional[str] = None,
 ) -> Optional[list["Symbol"]]:
     """The initializers of ``constructed`` in a language whose initializers
     are named after their type and may be declared in an ``extension`` in
@@ -568,8 +573,15 @@ def initializers_by_name(
     library type a repository type of the same last name shadows: Swift's
     ``Result`` beside ``PathMonitor.Result``), and its initializers are no
     candidate. Two types of one chain (one declared twice under ``#if``, or
-    in two modules) cannot be told apart by an extension, so where an
-    extension declares one for that chain, ``None``.
+    in two modules: swift-nio's ``NIOFS`` and ``_NIOFileSystem``, two apps of
+    one repository) are told apart by the CALL: where an extension declares
+    an init for that chain, the holder is the one type of the chain the
+    call's file (``caller_path``) sees (``world.sees``: its own module, or a
+    module it imports), and its extension inits are those of extensions that
+    see it and no other type of the chain, in files the call sees. None or
+    several seen (both modules imported; one module, as a tree with no
+    manifest is, whose every file sees each), or no call or ``sees`` to ask:
+    ``None``.
 
     The containment linker's ``contains`` edges are not read: it roots an
     extension's member at the FIRST type of the owner's last name, which is
@@ -584,8 +596,18 @@ def initializers_by_name(
                 own.append(init)
         elif world.chain(init).rsplit(".", 1)[0] == world.chain(constructed):
             extension.append(init)
-    if extension and sum(world.chain(h) == world.chain(constructed) for h in holders) != 1:
-        return None
+    namesakes = [h for h in holders if world.chain(h) == world.chain(constructed)]
+    if extension and len(namesakes) != 1:
+        sees = world.sees
+        if sees is None or caller_path is None or [
+            h for h in namesakes if sees(caller_path, h.path)
+        ] != [constructed]:
+            return None
+        extension = [
+            init for init in extension
+            if sees(caller_path, init.path)
+            and [h for h in namesakes if sees(init.path, h.path)] == [constructed]
+        ]
     return own + extension
 
 
