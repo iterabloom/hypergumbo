@@ -876,7 +876,9 @@ def names_a_key_path(written: str) -> bool:
     (``overload_arity.best_by_arguments`` chooses on ``EXACT`` alone), and
     :func:`shown` reads it as not known, so the count's preference
     (``overload_arity.best_by_arity_shown``, which the pass and
-    ``swift.py``'s in-file constructions both ask) and a favoured overload setting a disfavoured
+    ``swift.py``'s in-file constructions both ask, and whose rule
+    ``swift.py``'s ``_swift_not_outranked`` repeats for a delegation, reading
+    :func:`shown` too) and a favoured overload setting a disfavoured
     one aside (``overload_arity.without_disfavoured``) never rest on it.
     Its one effect: a disfavoured overload taking a key path is not set
     aside by a favoured one whose fit for the literal is unknown, and the
