@@ -890,7 +890,8 @@ def test_check_package_coverage_serial_ends_its_pytest_when_it_dies(bed) -> None
     stubs = b.tmp / "stub-bin"
     _executable(stubs / "pytest", f'#!/bin/bash\necho $$ > {b.file("pytest-pid")}\nsleep 300\n')
     run = b._start(["bash", str(b.wt / "scripts" / "check-package-coverage"), "--serial", "core"],
-                   b.wt, "pkgcov.log", b.env(PATH=f"{stubs}:{b.env()['PATH']}"))
+                   b.wt, "pkgcov.log", b.env(PATH=f"{stubs}:{b.env()['PATH']}",
+                                             PKGCOV_DIR=str(b.tmp / "pkgcov")))
     assert _until(lambda: b.read("pytest-pid").strip(), 60), b.read("pkgcov.log")
     pytest_pid = int(b.read("pytest-pid"))
     b.sleepers.append(pytest_pid)
