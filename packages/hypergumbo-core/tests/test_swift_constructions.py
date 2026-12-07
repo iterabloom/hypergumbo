@@ -465,3 +465,53 @@ class TestThePassDrawsTheConstruction:
         # Control: labelled, with a trailing closure: the memberwise one may run.
         assert [d[1] for d in _drawn(symbols, edges, 3)] == ["M"]
 
+    def test_the_shapes_the_review_found_untested(self, tmp_path: Path) -> None:
+        """An actor, an ``OptionSet``, a function reference, a local function
+        named as a type, a closure no init takes: what each draws in one
+        file and across files."""
+        types = ("actor Z1 { var v = 0\n    init(v: Int) { self.v = v } }\n"
+                 "actor Z2 { var v = 0 }\n"
+                 "struct M1: OptionSet { let rawValue: Int\n"
+                 "    init(rawValue: Int) { self.rawValue = rawValue } }\n"
+                 "struct S1 { init(x: Int) {} }\n"
+                 "struct R1 { init(a: Int) {} }\n"
+                 "struct Cfg {}\n"
+                 "struct W2 { init(_ c: Cfg) {} }\n")
+        use = ("func use() {\n    _ = Z1(v: 1)\n    _ = Z2()\n    _ = M1(rawValue: 1)\n"
+               "    _ = M1()\n    let f = S1.init(x:)\n    _ = S1.init(x: 2)\n"
+               "    func R1(a: Int) -> Int { a }\n    _ = R1(a: 1)\n    _ = W2({ })\n}\n")
+        shift = types.count("\n")
+        across = _linked(tmp_path / "across", {"T.swift": types, "U.swift": use})
+        in_file = _linked(tmp_path / "in", {"T.swift": types + use})
+        for linked, at in ((across, 0), (in_file, shift)):
+            def drawn(line: int, linked=linked, at=at) -> list[tuple[str, str]]:
+                return [d[:2] for d in _drawn(*linked, line + at)]
+            # An actor is constructed as a class is; one with no init has ``init()``.
+            assert drawn(2) == [("instantiates", "Z1"), ("instantiates", "Z1.init")]
+            assert drawn(3) == [("instantiates", "Z2")]
+            # ``OptionSet`` supplies ``init()``: only the labels of a declared init choose.
+            assert drawn(4) == [("instantiates", "M1"), ("instantiates", "M1.init")]
+            assert drawn(5) == [("instantiates", "M1")]
+        # A function reference names an init without running it: no
+        # construction. Across files ``S1.init(..)`` is reported unbound.
+        assert [d[:2] for d in _drawn(*in_file, 6 + shift)] == [("calls", "S1.init")]
+        assert [d[:2] for d in _drawn(*in_file, 7 + shift)] == [
+            ("instantiates", "S1"), ("instantiates", "S1.init"),
+        ]
+        assert _drawn(*across, 6) == [] and _drawn(*across, 7) == []
+        # A local function named as a type: Swift calls the function. In one
+        # file the analyzer's declared-name rule answers the file's type
+        # (a pin of that rule's answer, not of the construction's); across
+        # files the local function is called.
+        assert [d[:2] for d in _drawn(*in_file, 9 + shift)] == [
+            ("instantiates", "R1"), ("instantiates", "R1.init"),
+        ]
+        assert [d[:2] for d in _drawn(*across, 9)] == [("calls", "R1")]
+        # A closure, which ``init(_ c: Cfg)`` cannot take (the input does not
+        # compile): in one file the analyzer knows ``Cfg`` is a struct and
+        # chooses no init; across files the pass does not, and chooses it.
+        assert [d[:2] for d in _drawn(*in_file, 10 + shift)] == [("instantiates", "W2")]
+        assert [d[:2] for d in _drawn(*across, 10)] == [
+            ("instantiates", "W2"), ("instantiates", "W2.init"),
+        ]
+
