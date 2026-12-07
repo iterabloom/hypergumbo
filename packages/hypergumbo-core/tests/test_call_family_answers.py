@@ -87,6 +87,21 @@ class TestWhatTheCallMade:
         drawn = [_edge(MAIN.id, A_RUN.id, "calls", 21, is_resolved=True)]
         assert _what_the_call_made(drawn, self.TYPES) == {A_RUN.id}
 
+    def test_a_construction_of_an_interface_made_the_interface(self) -> None:
+        """Java ``new Runnable() { .. }``, Scala ``new Trait { .. }``: the
+        edge lands on an interface or a trait. The run's type index
+        (``class_symbols``: every type-like kind, ``symbol_kinds.
+        type_like_kind_names``) holds it, so it is what the construction
+        made: a value of an anonymous subtype, whose members a call names
+        are looked up on the interface. The pass draws no such edge for a
+        producing call today (it mints the producing stub as ``calls``)."""
+        runnable = _symbol("interface", "Runnable", (1, 3), language="java",
+                           path="src/Runnable.java")
+        drawn = [_edge(MAIN.id, runnable.id, "instantiates", 21, is_resolved=True)]
+        assert _what_the_call_made(drawn, {runnable.id: runnable}) == {runnable.id}
+        # Control: outside the type index, the same edge made nothing here.
+        assert _what_the_call_made(drawn, self.TYPES) == set()
+
     def test_an_initializer_edge_alone_made_nothing_here(self) -> None:
         """The type edge stands for what was made; an initializer edge with
         no type edge beside it names code that ran, not a type."""
@@ -169,6 +184,31 @@ class TestAStubAnsweredByAConstruction:
         (bound,) = link([stub])
         assert bound.dst == holder.id
         assert link([stub, self._answer(stub, built)]) == []
+
+    def test_a_held_construction_pair_does_not_hold_the_call_pair(self) -> None:
+        """The name step holds a (caller, callee) pair only by a ``calls``
+        edge: an ``instantiates`` edge from the caller to the one holder, not
+        naming the stub, leaves the stub to be bound. The fixture is built by
+        hand; whether a producer draws this pair today was not checked."""
+        holder = _symbol("method", "Queue.drain", (1, 5), language="typescript",
+                         path="src/queue.ts")
+        caller = _symbol("function", "run", (10, 20), language="typescript", path="src/main.ts")
+        stub = make_unresolved_edge("typescript", caller.id, "drain", 12, "test-pass",
+                                    "test-run", call_construct="method")
+
+        def link(held: str) -> list[Edge]:
+            return link_single_holder_name(LinkerContext(
+                repo_root=Path("/"), symbols=[holder, caller],
+                edges=[stub, _edge(caller.id, holder.id, held, 11, is_resolved=True)],
+                import_scopes={"src/main.ts": ImportScope(
+                    module_kind=MODULES_ARE_FILES, library_names_screened=True,
+                )},
+            )).edges
+
+        (bound,) = link("instantiates")
+        assert (bound.dst, bound.edge_type) == (holder.id, "calls")
+        # Control: a ``calls`` edge of the same pair holds it.
+        assert link("calls") == []
 
     def test_the_recovery_does_not_bind_it_again(self) -> None:
         main = _symbol("function", "main", (5, 9), language="kotlin", path=KOTLIN_FILE)
