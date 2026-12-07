@@ -104,6 +104,14 @@ class TestAnExtensionsConformanceIsTheTypes:
         # A protocol's extension writes no conformance it could carry.
         assert "base_classes" not in types["Shape"]
 
+    def test_an_extension_of_a_typealias_states_nothing(self, tmp_path: Path) -> None:
+        # The type a typealias stands for is not read.
+        types = _types(tmp_path, {"A.swift": (
+            "struct Bag {}\ntypealias Sack = Bag\nextension Sack: Hashable {}\n"
+            "extension Bag: Equatable {}\n"
+        )})
+        assert types["Bag"]["base_classes"] == ["Equatable"]
+
     def test_a_leading_module_name_is_the_module(self, tmp_path: Path) -> None:
         (tmp_path / "Package.swift").write_text("// swift-tools-version:5.9\n")
         lib = tmp_path / "Sources" / "Lib"
