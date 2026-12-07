@@ -460,6 +460,30 @@ def _swift_supertypes(
     return names, protocols, classes
 
 
+def _swift_library_name(name: str, world: Optional[ConstructionWorld]) -> bool:
+    """Whether a supertype name a Swift clause writes may be a library CLASS:
+    neither a type of the run nor a known library protocol
+    (``_SWIFT_KNOWN_PROTOCOLS``; ``NSObject``, ``UIViewController``)."""
+    return _last(name) not in _SWIFT_KNOWN_PROTOCOLS and not (
+        world is not None and bool(world.types_named(_last(name)))
+    )
+
+
+def swift_superclass_chain_leaves_the_repository(
+    cls: "Symbol", world: Optional[ConstructionWorld],
+) -> bool:
+    """Whether the superclass chain of the Swift class ``cls`` may reach a
+    library class: the first name of its own clause, or of the clause of a
+    repository ancestor class (``_swift_supertypes``), may be one
+    (:func:`_swift_library_name`). A library class's initializers are not
+    seen, so an initializer it gives may be what runs."""
+    _, _, ancestors = _swift_supertypes(cls, world)
+    return any(
+        bool(bases) and _swift_library_name(bases[0], world)
+        for bases in ((c.meta or {}).get("base_classes") or [] for c in (cls, *ancestors))
+    )
+
+
 def _swift_undeclared_may_run(
     constructed: "Symbol", initializers: Sequence["Symbol"], stated: _Stated,
     world: Optional[ConstructionWorld] = None,
@@ -530,11 +554,8 @@ def _swift_undeclared_may_run(
         return True
     bases = list((constructed.meta or {}).get("base_classes") or [])
 
-    def in_repository(name: str) -> bool:
-        return world is not None and bool(world.types_named(_last(name)))
-
     def unknown(name: str) -> bool:
-        return _last(name) not in _SWIFT_KNOWN_PROTOCOLS and not in_repository(name)
+        return _swift_library_name(name, world)
 
     if constructed.kind == "class" and (
         all("convenience" in (i.modifiers or []) for i in own)
@@ -780,6 +801,26 @@ def initializers_left(
     type (:func:`initializer_hops`)."""
     if undeclared_initializer_competes(constructed, initializers, stated, world):
         return []
+    return initializers_taking(initializers, stated, screen=screen, prefer=prefer, after=after)
+
+
+def initializers_taking(
+    initializers: Sequence["Symbol"],
+    stated: _Stated,
+    *,
+    screen: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+    prefer: Optional[Callable[[list["Symbol"], Optional[int]], list["Symbol"]]] = None,
+    after: Optional[Callable[[list["Symbol"]], list["Symbol"]]] = None,
+) -> list["Symbol"]:
+    """Of ``initializers``, the ones a call stating ``stated`` takes, by
+    steps 2 to 4 of :func:`initializers_left` (the screen, the count, the
+    stated types), with no competitor row: one is the choice, several a tie.
+
+    Asked alone for a call that runs an initializer without constructing,
+    a Swift delegation (``self.init(..)`` / ``super.init(..)``), whose
+    candidates are the initializers of one known type and which no
+    memberwise or library initializer is weighed against (the
+    inherited-calls pass, ``delegation_edges``)."""
     # Imported here, not at the top: ``slice`` imports this module, the schema
     # generator imports ``slice`` with no site-packages on the path, and
     # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.
