@@ -10271,9 +10271,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     from .symbol_kinds import type_like_kind_names
 
     class_meta_by_id: dict[str, dict] = {}
+    class_language_by_id: dict[str, Any] = {}
     for node in nodes:
         if node.get("kind") in type_like_kind_names():
             class_meta_by_id[node["id"]] = node.get("meta") or {}
+            class_language_by_id[node["id"]] = node.get("language")
     method_to_class: dict[str, str] = {}
     for edge in edges:
         if edge.get("type") == "contains":
@@ -10282,9 +10284,13 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             if src in class_meta_by_id and dst:
                 method_to_class[dst] = src
 
-    def _has_annotation_signal(meta: dict) -> bool:
-        return bool(meta.get("decorators") or meta.get("annotations")
-                    or meta.get("concepts"))
+    from .language_attributes import signalling_decorators
+
+    def _has_annotation_signal(meta: dict, language: Any) -> bool:
+        # A language's own attribute (Swift's ``@available``,
+        # ``@usableFromInline``) registers nothing: not a signal.
+        return bool(signalling_decorators(language, meta.get("decorators") or [])
+                    or meta.get("annotations") or meta.get("concepts"))
 
     for sym_id, node in production_symbols.items():
         if sym_id not in reachable:
@@ -10303,13 +10309,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             # framework-registered callbacks, not linker gaps).
             if exclude_annotated:
                 meta = node.get("meta") or {}
-                if _has_annotation_signal(meta):
+                if _has_annotation_signal(meta, node.get("language")):
                     continue
                 # Check containing class's annotations too (WI-rumij)
                 parent_class_id = method_to_class.get(sym_id)
                 if parent_class_id is not None:
                     parent_meta = class_meta_by_id.get(parent_class_id, {})
-                    if _has_annotation_signal(parent_meta):
+                    if _has_annotation_signal(
+                        parent_meta, class_language_by_id.get(parent_class_id),
+                    ):
                         continue
             # Skip candidates that are part of the repo's public API
             # (WI-zafab filter 3) (Symbol.is_exported=True). Exported
