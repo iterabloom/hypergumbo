@@ -2080,7 +2080,19 @@ FAKE_SURVEY = (
 @pytest.fixture
 def survey_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """A stand-in checkout, a trees file and a survey command that writes an empty map."""
-    root = _scratch_repo(_standin_checkout(tmp_path / "co"))
+    root = _standin_checkout(tmp_path / "co")
+    # A grammar of the checkout's own, on the pinned path: what the manifest records must not
+    # depend on which grammars the machine running the test has installed (the scheduled
+    # suite's top-level step installs none).
+    site = root / "packages" / "x" / "src"
+    (site / "tree_sitter_standin").mkdir()
+    (site / "tree_sitter_standin" / "__init__.py").write_text("LANGUAGE = 1\n")
+    info = site / "tree_sitter_standin-0.3.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: tree-sitter-standin\nVersion: 0.3.0\n")
+    (info / "RECORD").write_text(
+        "tree_sitter_standin/__init__.py,,\ntree_sitter_standin-0.3.0.dist-info/METADATA,,\n")
+    _scratch_repo(root)
     tree = tmp_path / "tree"
     tree.mkdir()
     trees = tmp_path / "trees.txt"
@@ -2117,7 +2129,7 @@ def test_survey_writes_the_manifest_and_skips_a_done_tree(
     assert entry["python_version"] == ".".join(map(str, sys.version_info[:3]))
     assert isinstance(entry["grammars"], dict)
     assert all(g.lower().replace("_", "-").startswith("tree-sitter") for g in entry["grammars"])
-    assert "tree-sitter" in {g.lower().replace("_", "-") for g in entry["grammars"]}  # a core dependency
+    assert entry["grammars"]["tree-sitter-standin"] == "0.3.0"  # the fixture's own, not the machine's
     assert entry["grammar_digests"].keys() == entry["grammars"].keys()
     assert all(re.fullmatch(r"[0-9a-f]{16}", d) for d in entry["grammar_digests"].values())
     assert "survey: not checked: git-ignored compiled files under packages/*/src" in \
