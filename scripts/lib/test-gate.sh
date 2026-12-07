@@ -256,7 +256,10 @@ test_gate_pass() {
             chunk=60
             [ "$note" -lt "$chunk" ] && chunk=$note
             [ "$left" -lt "$chunk" ] && chunk=$left
-            flock -s -w "$chunk" "$g" && break
+            # The helper that waits is started without fd 9 (smart-test's checkout lock) and
+            # under WITH_PARENT: a waiting run killed or cut leaves no helper holding its
+            # checkout locked, so the next run there starts at once.
+            ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} flock -s -w "$chunk" "$g" 9>&- && break
         done
         if [ -n "$said" ]; then
             now=$(date +%s)
