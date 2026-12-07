@@ -12,8 +12,12 @@ that live beside the code they test and are found at run time, the
 Template-Haskell / QuickCheck ``prop_*`` shape (WI-dulav). A test is never a
 target: a function cannot be both the test and the thing under test.
 
-A target is reached by every test from which it can be reached over
-``calls`` edges plus the walk-only anchor edges (module-level code and class
+A target is reached by every test from which it can be reached over the
+edges :func:`walked_by_tests` names, the ONE definition this walk and the
+sketch's coverage line read: every edge of the call family
+(``axis_meta_keys.call_family_edge_types``: ``calls`` and ``instantiates``;
+a test that constructs a class reaches it, and from it the code anchored on
+the class) plus the walk-only anchor edges (module-level code and class
 bodies run with their container, so a test reaches its own module's and
 class's: WI-fakuh). This is reachability, not execution: a test that reaches
 code through reflection or a dispatch table the graph does not see leaves it
@@ -24,6 +28,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from .anchor_execution import anchor_execution_edges
+from .axis_meta_keys import call_family_edge_types
 from .paths import is_test_node
 from .ranking import compute_transitive_test_coverage
 
@@ -45,6 +50,23 @@ def is_test_symbol(node: Mapping[str, Any]) -> bool:
     return is_test_node(node.get("path", ""), node.get("meta")) or has_test_concept(node)
 
 
+def _field(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key, None)
+
+
+def walked_by_tests(nodes: Sequence[Any], edges: Sequence[Any]) -> list[tuple[str, str]]:
+    """``(src, dst)`` of every edge a test's reach follows: each edge of the
+    call family and the anchor edges (``anchor_execution_edges``). Nodes and
+    edges as behavior-map dicts or as ``Symbol`` / ``Edge`` objects."""
+    family = call_family_edge_types()
+    return [
+        (_field(edge, "src") or "", _field(edge, "dst") or "")
+        for edge in edges
+        if (_field(edge, "type") if isinstance(edge, Mapping) else _field(edge, "edge_type"))
+        in family
+    ] + anchor_execution_edges(list(nodes), list(edges))
+
+
 def tests_reaching(
     nodes: Sequence[dict[str, Any]], edges: Sequence[Mapping[str, Any]],
 ) -> tuple[set[str], dict[str, dict[str, Any]], dict[str, set[str]]]:
@@ -58,11 +80,7 @@ def tests_reaching(
             test_ids.add(node["id"])
         else:
             targets[node["id"]] = node
-    call_edges = [
-        (edge.get("src", ""), edge.get("dst", ""))
-        for edge in edges
-        if edge.get("type") == "calls"
-    ] + anchor_execution_edges(list(nodes), list(edges))
+    call_edges = walked_by_tests(nodes, edges)
     reached = compute_transitive_test_coverage(
         test_ids=test_ids, target_ids=set(targets), call_edges=call_edges,
     )
