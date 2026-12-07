@@ -207,6 +207,11 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``T.init(x:)`` runs nothing and is no construction; a top-level
      statement the grammar could not read (a multi-line ``where`` clause
      recovered as ``Content == WithViewStore<..> { body }``) draws none.
+     A ``T`` that is a generic parameter where the call is written (of an
+     enclosing function or type, or of the type an enclosing extension
+     extends: ``_a_type_parameter``) names no repository type, whatever
+     the run declares under that name: ``T(..)``, ``T.init(..)`` and
+     ``let x: T = .init(..)`` draw nothing and report nothing.
    - ``self.init`` in an initializer and ``super.init`` run an init without
      constructing (a delegation), where the call's POSITION gives the type (the enclosing
      type's declaration -- in an extension, the extended type where this file
@@ -4635,7 +4640,11 @@ def _extract_edges_from_file(
         # a spelling that names no type (a ``U`` a local ``T`` does not
         # declare) draws nothing; any other is reported as an
         # ``instantiates`` stub of that name, which the pass binds as a
-        # bare ``T(..)`` (a library type's stays on the stand-in).
+        # bare ``T(..)`` (a library type's stays on the stand-in). A ``T``
+        # that is a generic parameter in scope constructs no type the run
+        # can name, and nothing is reported (``_a_type_parameter``).
+        if _a_type_parameter(spelled, call):
+            return
         segments = spelled.split(".")
         if all(_swift_is_type_spelling(seg) for seg in segments) and segments[0] not in declared_names:
             built, final_miss = _lexical_walk(spelled, call)
@@ -4653,6 +4662,29 @@ def _extract_edges_from_file(
     def _undeclared(owner: str) -> bool:
         # A type the run declares no symbol for: a library's.
         return owner.rsplit(".", 1)[-1] not in type_decls
+
+    def _a_type_parameter(spelled: str, at: "tree_sitter.Node") -> bool:
+        # The first name of ``spelled`` is a generic parameter where ``at``
+        # is written: of an enclosing declaration (a function, a type,
+        # ``_swift_type_parameter_names``), or of the type an enclosing
+        # ``extension`` extends, as the run declares it. Such a name is
+        # whatever type the use binds, never the repository type it shares
+        # a name with.
+        head = without_type_arguments(spelled).split(".", 1)[0]
+        if head in _swift_type_parameter_names(at, source):
+            return True
+        cur = at.parent
+        while cur is not None:
+            kind = cur.child_by_field_name("declaration_kind") if cur.type == "class_declaration" else None
+            named = cur.child_by_field_name("name") if kind is not None else None
+            if kind is not None and kind.type == "extension" and named is not None and named.type == "user_type":
+                extended = _swift_user_type_name(named, source).rsplit(".", 1)[-1]
+                return any(
+                    head in type_parameters.get(decl.id, frozenset())
+                    for decl in type_decls.get(extended, [])
+                )
+            cur = cur.parent
+        return False
 
     def _own_type_at(at: "tree_sitter.Node") -> tuple[str | None, Symbol | None]:
         # The type ``self`` / ``Self`` is at ``at``: the enclosing type's
@@ -4934,6 +4966,14 @@ def _extract_edges_from_file(
                     # an init without constructing (``_choose_init``). Any
                     # other ``.init`` is reported below.
                     _is_init_call = has_receiver and callee_name == "init" and _implicit is None
+                    if (
+                        _is_init_call and _receiver is not None
+                        and _receiver.type in ("simple_identifier", "navigation_expression", "user_type")
+                        and _a_type_parameter(_swift_name(_receiver, source), node)
+                    ):
+                        # ``T.init(..)`` of a generic parameter ``T``: no
+                        # type the run can name, nothing reported.
+                        _is_init_call, resolved = False, True
                     _init_choice = None
                     _init_by = resolved_by.QUALIFIED  # ``T.init``: the type named
                     if _is_init_call:
@@ -5155,6 +5195,10 @@ def _extract_edges_from_file(
                     # sees -- the innermost block, type body or file of this
                     # file declaring ``T`` -- and constructs it
                     # (``_draw_construction``).
+                    # A bare ``T(..)`` of a generic parameter ``T``: nothing
+                    # the run can name, nothing reported.
+                    if not resolved and _a_type_parameter(callee_name, node):
+                        resolved = True
                     if not resolved:
                         _lexical = _lexical_type(callee_name, node)
                         if _lexical is not None:
