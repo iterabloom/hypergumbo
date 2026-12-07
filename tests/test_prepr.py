@@ -341,7 +341,7 @@ def test_a_run_in_a_worktree_whose_scripts_predate_the_gate_holds_the_start(
         running.kill()
         running.wait()
     assert rc == 2
-    assert summary[0].startswith("waiting up to 1 s for test runs"), summary
+    assert len(summary) == 1, "the waiting line goes to stderr, not the summary"
     assert summary[-1].startswith("REFUSED: after 1 s these runs are still going: "), summary
     assert str(other) in summary[-1] and f"pid {running.pid}" in summary[-1]
     assert not calls, "a step ran beside another worktree's test run"

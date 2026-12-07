@@ -211,7 +211,7 @@ test_gate_in_a_run() {
 # so that a second run in the same checkout is told the first is queued, not stuck.
 test_gate_pass() {
     local who=$1 root=$2 pidfile=${3:-} dir g give_up note began now left chunk holders
-    local said="" step said_step="" last_note
+    local said="" seen="" ended h step said_step="" last_note
     if ! dir=$(test_gate_dir "$root"); then
         echo "$who: $root is in no git repository: this run waits for no pre-PR run" >&2
         return 0
@@ -240,7 +240,13 @@ test_gate_pass() {
             fi
             now=$(date +%s)
             step=$(test_gate_state "$dir" "$holders" step) || step=""
+            # The pre-PR run waited behind, verified: what it wrote last says how it ended.
+            if h=$(test_gate_state "$dir" "$holders" pid); then seen=$h; fi
             if [ -z "$said" ]; then
+                # The pid file first: a second run started on seeing the line below must
+                # already be told this one is queued.
+                [ -z "$pidfile" ] || printf '%s\nwaiting %s\n' $$ \
+                    "$(test_gate_state "$dir" "$holders" checkout || echo "this repository")" > "$pidfile"
                 echo "$who: WAITING: $(test_gate_describe_holder "$dir" "$holders") has the machine." \
                     "This run starts by itself when it ends; it gives up at" \
                     "$(test_gate_clock $((began + give_up))) (exit 75). Run this command in the" \
@@ -248,8 +254,6 @@ test_gate_pass() {
                     "do not kill either run, and do not run pytest directly." >&2
                 said=1
                 said_step=$step
-                [ -z "$pidfile" ] || printf '%s\nwaiting %s\n' $$ \
-                    "$(test_gate_state "$dir" "$holders" checkout || echo "this repository")" > "$pidfile"
             elif [ "$step" != "$said_step" ] && [ $((now - last_note)) -ge "$note" ]; then
                 echo "$who: still waiting: the pre-PR run is at \"$step\" since" \
                     "$(test_gate_clock "$(test_gate_state "$dir" "$holders" step_since || echo "$now")")" >&2
@@ -277,7 +281,12 @@ test_gate_pass() {
         done
         if [ -n "$said" ]; then
             now=$(date +%s)
-            echo "$who: the pre-PR run ended at $(test_gate_clock "$now"); waited" \
+            ended="ended at $(test_gate_clock "$now")"
+            if [ -n "$seen" ] && [ "$(sed -n 's/^pid=//p' "$dir/state" 2>/dev/null)" = "$seen" ] \
+                    && [ "$(sed -n 's/^step=//p' "$dir/state" 2>/dev/null)" = "gave way" ]; then
+                ended="gave way at $(test_gate_clock "$now") (REFUSED at its start: the runs it waited for were still going)"
+            fi
+            echo "$who: the pre-PR run $ended; waited" \
                 "$(test_gate_span $((now - began))); starting" >&2
             [ -z "$pidfile" ] || echo $$ > "$pidfile"
         fi

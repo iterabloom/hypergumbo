@@ -212,6 +212,36 @@ def test_the_holder_is_found_where_stat_and_the_lock_table_disagree_on_the_devic
         f'the pre-PR run of {tmp_path / "repo"} (pid {holder.pid}, at "final checks")')
 
 
+def test_a_survey_behind_a_refused_pre_pr_run_says_it_gave_way(
+        tmp_path: Path, no_seams: None) -> None:
+    repo = _repo(tmp_path)
+    directory = _gate(repo)
+    go, ready = tmp_path / "go", tmp_path / "ready"
+    state = 'printf "pid=%s\\ncheckout=%s\\nsince=1\\nstep={}\\nstep_since=1\\n" $$ "$PWD" > "{}"'
+    script = (f'exec 7<>"{directory}/gate"; flock -x 7; '
+              + state.format("waiting", directory / "state") + f'; touch "{ready}"; '
+              + f'until [ -e "{go}" ]; do sleep 0.05; done; '
+              + state.format("gave way", directory / "state"))
+    proc = subprocess.Popen(["bash", "-c", script], cwd=repo)
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        said: list[str] = []
+
+        def sleep(_s: float) -> None:
+            go.touch()
+            proc.wait(timeout=30)
+
+        runs = prepr_gate.pass_gate(repo, "survey", say=said.append, sleep=sleep)
+        assert runs is not None
+        os.close(runs)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert said[-1].startswith("survey: the pre-PR run gave way (REFUSED at its start"), said
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "2.5", "soon"])
 def test_a_bound_is_a_positive_whole_number_of_seconds(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
