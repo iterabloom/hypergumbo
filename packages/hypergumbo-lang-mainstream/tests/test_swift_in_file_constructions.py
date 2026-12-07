@@ -257,6 +257,31 @@ def test_a_construction_the_syntax_shows(tmp_path: Path) -> None:
     assert _stubs(tmp_path, files, "A.swift", 5) == [("calls", "Self")]
 
 
+def test_a_member_a_local_type_does_not_declare_constructs_nothing(tmp_path: Path) -> None:
+    """``let m: Outer.Missing = .init(x: 2)`` where ``Outer`` is a type local
+    to the function: no extension can add a member to a local type, so the
+    spelling names no type, and nothing is drawn or reported -- not the
+    top-level ``Missing``, and no stub."""
+    files = {"A.swift": (
+        "struct Missing { init(x: Int) {} }\n"
+        "func f() {\n"
+        "    struct Outer {\n"
+        "        init(x: Int) {}\n"
+        "    }\n"
+        "    let m: Outer.Missing = .init(x: 2)\n"
+        "    _ = m\n"
+        "    let o: Missing = .init(x: 3)\n"
+        "    _ = o\n"
+        "}\n"
+    )}
+    assert _at(tmp_path, files, "A.swift", 6) == []
+    assert _stubs(tmp_path, files, "A.swift", 6) == []
+    # Control: a written type the file declares is constructed.
+    assert _at(tmp_path, files, "A.swift", 8) == [
+        ("instantiates", "Missing", 1), ("instantiates", "Missing.init", 1),
+    ]
+
+
 _UNREAD_WHERE = (
     "public struct Each<S, A, Data: Collection, ID: Hashable, Content: View>: View {\n"
     "  let content: Content\n"
