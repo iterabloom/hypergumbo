@@ -309,6 +309,34 @@ until [ -e {b.file('release')} ]; do sleep 0.1; done
     assert b.read("run.log").count("still waiting") == 1, b.read("run.log")
 
 
+def _lock_holders(lock: Path) -> list[str]:
+    """The pids with a descriptor on ``lock`` (the link under /proc/<pid>/fd)."""
+    found = subprocess.run(["find", "/proc", "-maxdepth", "3", "-path", "/proc/[0-9]*/fd/*",
+                            "-lname", str(lock)], capture_output=True, text=True).stdout
+    return sorted({line.split("/")[2] for line in found.split()})
+
+
+@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL], ids=["SIGTERM", "SIGKILL"])
+def test_a_killed_waiting_run_leaves_its_checkout_free_for_the_next_run(bed, how: int) -> None:
+    """The first thing a worker meets after its foreground call is cut: the next run in that
+    worktree queues at once, and is not refused naming processes to kill."""
+    b = bed()
+    _held_by_a_pre_pr_run(b)
+    first = b.smart_test(b.wt, "tests/test_mark.py")
+    assert _until(lambda: _waiting_line(b.read("run.log")))
+    os.kill(first.pid, how)  # the run's own shell, as a cut would
+    first.wait(timeout=30)
+    lock = (b.wt / ".ci" / ".smart-test.lock").resolve()
+    assert _until(lambda: not _lock_holders(lock), 5), (
+        f"after the run's shell died, {_lock_holders(lock)} still hold its checkout lock")
+    second = b.smart_test(b.wt, "tests/test_mark.py", log="second.log")
+    assert _until(lambda: _waiting_line(b.read("second.log")) or second.poll() is not None)
+    assert "Another smart-test" not in b.read("second.log"), b.read("second.log")
+    assert _waiting_line(b.read("second.log")), b.read("second.log")
+    b.file("release").touch()
+    assert second.wait(timeout=120) == 0, b.read("second.log")
+
+
 @pytest.mark.parametrize("value", ["0", "-5", "1.5", "never", " 60"])
 def test_a_bound_takes_a_positive_whole_number_of_seconds_and_nothing_else(bed, value: str) -> None:
     b = bed()
