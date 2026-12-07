@@ -19,6 +19,14 @@ How It Works
    fixed low score for test-file overrides) so wide interfaces and test
    doubles don't dominate centrality. `derived_from` names the inheritance
    edges along the path, not just the two endpoints
+4. A protocol requirement also dispatches to each DEFAULT IMPLEMENTATION an
+   extension of the protocol writes (Swift's `extension P { func f() {..} }`
+   for `protocol P { func f() }`; `protocol_defaults` says which pairs),
+   whether or not a type conforms, with the same confidence, evidence and
+   rank; `derived_from` names the two ends, since no inheritance edge leads
+   from a protocol to its extension. A call on a value of the protocol binds
+   the requirement (the inherited-calls pass), and this edge reaches the
+   default it may run
 
 Use Case
 --------
@@ -65,8 +73,10 @@ from ..edge_types import (
     inheritance_dispatch_role,
     is_inheritance_edge_record,
 )
+from ..construction import world_of
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
 from ..paths import is_test_node
+from ..protocol_defaults import default_implementations, is_protocol, is_requirement
 from ..member_names import member_owner, member_short_name
 from ..symbol_kinds import is_abstract_type, type_like_kind_names
 from ..type_visibility import dotted, module_keys
@@ -749,9 +759,13 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         one_hop_parents_to_children,
     )
 
+    # A protocol requirement dispatches to its default implementations
+    # whether or not anything conforms (WI-volul).
+    default_edges = _requirement_default_edges(ctx, run)
+
     if not all_parents_to_children:
-        # No inheritance relationships, nothing to do
-        return LinkerResult(run=run)
+        # No inheritance relationships, nothing more to do
+        return LinkerResult(edges=default_edges, run=run)
 
     # Build index of class/interface/struct/trait symbols by ID and
     # multi-valued by name.  Name collisions are common in Go (multiple
@@ -858,7 +872,6 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
             # ``confidence`` derives the flat in-band 0.85 base. Matches the
             # precedent in symbol_resolution.py for ambiguous lookups.
             num_overrides = len(overrides)
-            dampened_rank = 0.85 / math.sqrt(max(1, num_overrides))
 
             for override in overrides:
                 # Skip self-dispatch: a method cannot dispatch to itself.
@@ -887,9 +900,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 # inflate centrality and pollute reverse slices, so the penalty
                 # relocates to ``rank_score`` alongside the fan-out dampener,
                 # leaving detection confidence at the derived in-band base.
-                rank = dampened_rank
-                if override.path and is_test_node(override.path, override.meta):
-                    rank = 0.30
+                rank = _dispatch_rank(override, num_overrides)
 
                 edge = Edge.create(
                     src=parent_method.id,
@@ -913,7 +924,68 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 )
                 new_edges.append(edge)
 
-    return LinkerResult(edges=new_edges, run=run)
+    return LinkerResult(edges=default_edges + new_edges, run=run)
+
+
+def _dispatch_rank(target: Symbol, fan_out: int) -> float:
+    """A ``dispatches_to`` edge's ``rank_score`` (ADR-0039 ruling 3): the
+    1/sqrt(N) fan-out dampener over a method's N targets, and a fixed low
+    score for a target in a test file."""
+    if target.path and is_test_node(target.path, target.meta):
+        return 0.30
+    return 0.85 / math.sqrt(max(1, fan_out))
+
+
+def _requirement_default_edges(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
+    """A ``dispatches_to`` edge from each protocol requirement to each of
+    its default implementations (``protocol_defaults``; Swift's
+    ``extension P { func f() { .. } }`` for ``protocol P { func f() }``),
+    with the conventions of the edges to a conforming type's
+    implementations: confidence derived (0.85), evidence ``type_hierarchy``,
+    the dampened rank. A requirement with several defaults (two
+    conditional extensions) gets one edge to each. ``derived_from`` names
+    the two ends: no inheritance edge leads from a protocol to its
+    extension.
+
+    A call on a value of the protocol binds the requirement (the
+    inherited-calls pass); this edge is how a reader walking calls reaches
+    the default it may run."""
+    protocols: dict[tuple[str, str], list[Symbol]] = defaultdict(list)
+    for symbol in ctx.symbols:
+        if is_protocol(symbol):
+            protocols[(symbol.language or "", symbol.name)].append(symbol)
+    if not protocols:
+        return []
+    methods: dict[tuple[str, str], list[Symbol]] = defaultdict(list)
+    for symbol in ctx.symbols:
+        if symbol.kind == "method":
+            methods[(symbol.language or "", symbol.name)].append(symbol)
+    worlds = {
+        language: world_of(ctx.symbols, ctx.import_scopes, language, type_like_kind_names())
+        for language in sorted({language for language, _ in protocols})
+    }
+    edges: list[Edge] = []
+    for (language, name), members in sorted(methods.items()):
+        for protocol in protocols.get((language, name.rpartition(".")[0]), ()):
+            for requirement in members:
+                if not is_requirement(requirement, protocol):
+                    continue
+                defaults = default_implementations(
+                    requirement, protocol, members, worlds[language],
+                )
+                for default in defaults:
+                    edges.append(Edge.create(
+                        src=requirement.id,
+                        dst=default.id,
+                        edge_type="dispatches_to",
+                        line=requirement.span.start_line if requirement.span else 0,
+                        rank_score=_dispatch_rank(default, len(defaults)),
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        evidence_type="type_hierarchy",
+                        derived_from=[requirement.id, default.id],
+                    ))
+    return edges
 
 
 # Register the linker
