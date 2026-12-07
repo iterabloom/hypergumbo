@@ -27,7 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 #### Versions and exit codes
 
-- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.26.6**:
+- **Behavior map `SCHEMA_VERSION` 0.21.0 → 0.27.0**:
   - 0.22.0: entry `kind` loses 23 values nothing produced (`cli_main`, `electron_renderer`, 21 framework-named kinds).
   - 0.22.1–0.22.3 (additions): `resolved_by` on resolved calls, naming what scoped the target; call facts `qualifier`, `super_receiver`, `stdlib_member_name`, `argument_count` on unresolved calls; `type_arity` on type nodes.
   - 0.23.0: seven call evidence types fold into `ast_call`.
@@ -45,6 +45,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - 0.26.4 (addition): `runs_with_type` on a method the language runs by itself on values of its owner type (a C++ destructor, operator or conversion function; a Rust method of a trait declared outside the tree).
   - 0.26.5 (additions): `return_type` on C# and Rust functions, as the source writes it; `static` on a Rust function of an `impl` or a trait that takes no `self`; `receiver_origin` from the C# and Rust analyzers. A C# null-conditional call (`a?.M()`) is a call edge, where it was none.
   - 0.26.6 (additions): `anonymous` on the class node of a Scala anonymous class; Swift writes `static` on type members, its attributes in `decorators`, and `arguments` on call edges (labels; a closure's `arity` and whether it is the `trailing` one; the `shape` value `key_path`).
+  - 0.27.0: a Kotlin construction of a repository class (`Request(url)`) is an `instantiates` edge to the class, where it was a `calls` edge; a consumer that counts Kotlin constructions among `calls` edges reads fewer. A second `instantiates` edge lands on the constructor the call selects, when exactly one does. A Kotlin primary constructor written in the source is a `constructor` node.
 - **`stable_id_scheme` v15 → v21** (`hgstableid21:`): many digests change, most in C++, Python, Swift, Rust, Scala, Kotlin, D, Solidity, C and JS/TS (spec: "`stable_id_scheme` version history").
 - **`verify-claims --json` 3.1 → 3.2** adds `withheld_flows`.
 - **`validation_report` 0.5 → 0.6** adds `name_slot_stats.column_suffixed`, the count of node ids carrying `@<column>`.
@@ -147,6 +148,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Rows gain `adopts:`** for modules a type takes in with `use` or `include`.
 
 ### Changed
+
+- **Kotlin constructions are `instantiates`, and reach the constructor they select.** `Request(url)` was a `calls` edge to the class. It is now an `instantiates` edge to the class and, when exactly one declared constructor takes the call (by argument count, then by the types and names the call states), a second one to that constructor. A written primary constructor is a `constructor` symbol with its parameters. On okhttp 3,328 constructions gained their constructor, on detekt 2,248; of 96 read blind, 96 were right. A call tied among constructors, or one an `operator fun invoke` of the class could take, keeps the edge to the class alone.
+- **`test-coverage`, jank's untested column and the sketch's coverage line follow constructions.** A test reaches what `instantiates` edges lead to as well as `calls` edges: where the map draws an edge to the constructor a construction selects (C++, Kotlin), the constructor and what it calls count as tested. Seven of 18 measured repositories gain tested functions (libzmq 226 → 280), none loses any.
 
 - **The SCIP backends (scip-python, scip-typescript, scip-java) make one edge of one implementation relationship**: a method implementing or overriding another is `overrides` (it was `implements` plus a `references` for the same relationship), and a type extending a type of its own kind is `extends`. With scip-python and scip-typescript, a type's heritage token (`extends B`, `implements I`) is part of that `implements` or `extends` edge, not a second `references` edge.
 - **Kotlin functions carry `return_type`, and Java's is the type as written** (`List<Owner>`, where Java had `List`). The Kotlin and Java analyzers no longer type a variable from a repository callee's return type themselves; they still type a library's.
