@@ -42,9 +42,38 @@ narrow the test. It is process state, read from every thread of the run
 restored by the caller (``previous = set_analysis_root(root)`` ...
 ``set_analysis_root(previous)``), so two ``main()`` calls in one process,
 or one inside another, each see their own root; the test suite restores it
-after every test. The declared root is the directory the command names: a
-command naming ``R/sub`` declares ``R/sub``, and an entry at ``R/bin`` is
-then outside it (NOT CLOSED; it would take the enclosing work tree's top).
+after every test.
+
+THE DECLARED ROOT is the repository that holds the directory the command
+names (:func:`enclosing_repository`): the nearest of that directory and its
+ancestors that holds a ``.git`` entry, a directory or a file. A command
+naming ``R/sub`` in a clone ``R`` declares ``R``, so an entry at ``R/bin``
+is inside. With no ``.git`` entry at or above it, the named directory
+itself. The home directory and every directory above it are never taken
+from below: when the nearest ``.git`` holder is the home directory or one of
+its ancestors, the root is the named directory, so a user whose home
+directory is a repository (a dotfiles checkout) keeps ``~/.cargo/bin`` and
+``~/.local/bin`` while analysing a tree under home with no ``.git`` of its
+own; a command naming the home directory declares the home directory. The
+file system is read and nothing is started: ``git`` is not asked where the
+work tree's top is, because starting a program to decide which programs may
+start is the wrong order. The named directory is resolved through its
+symlinks first, and the ancestors tested are those of the resolved path;
+the home directory is ``Path.home()`` resolved, and with none resolvable no
+directory is excepted. The rule is applied by :func:`set_analysis_root`
+itself, not by its caller, so a second place that declares a root cannot
+declare the bare directory by forgetting it. A caller restoring the value
+the function returned passes a directory the rule maps to itself (it holds
+the ``.git`` entry, or the rule gave it back unchanged), so the restore
+declares that same directory while the file system and home stay as they
+were.
+
+LIMITS of the rule. The NEAREST holder wins: a submodule or a linked work
+tree has a ``.git`` file of its own, so analysing a submodule (or a
+directory inside one) declares the submodule, and the superproject's
+``bin/`` is outside it. A repository at or above the home directory is
+never the root of a tree below it: a ``PATH`` entry elsewhere in that
+repository is outside when a subdirectory with no ``.git`` is analysed.
 
 The working directory is the caller's to choose: the scratch directory a
 launch already writes into, or :func:`neutral_directory` (the filesystem
@@ -81,22 +110,51 @@ Which = Callable[..., Optional[str]]
 _ANALYSIS_ROOT: Optional[Path] = None
 
 
+def _home() -> Optional[Path]:
+    """The user's home directory with its symlinks resolved, or None when unknown."""
+    try:
+        return Path.home().resolve()
+    except (RuntimeError, KeyError):
+        return None
+
+
+def enclosing_repository(named: Path) -> Path:
+    """The repository holding ``named``: the directory a run declares as its root.
+
+    ``named`` resolved, then the nearest of it and its ancestors holding a
+    ``.git`` entry (``os.path.lexists``: a directory, a file, or a link); the
+    resolved ``named`` when none does, or when the nearest is the home
+    directory or one of its ancestors. The module docstring, "THE DECLARED
+    ROOT", says why each clause.
+    """
+    resolved = named.resolve()
+    home = _home()
+    for candidate in (resolved, *resolved.parents):
+        if os.path.lexists(candidate / ".git"):
+            if home is not None and (candidate == home or candidate in home.parents):
+                return resolved
+            return candidate
+    return resolved
+
+
 def set_analysis_root(root: Optional[Path]) -> Optional[Path]:
     """Declare the repository this run analyses; return the one declared before.
 
-    Every ``PATH`` filtered here, for every launch of the run, then leaves
-    out the entries inside ``root`` as well as those inside the directory the
-    caller asks about. The caller restores what this returns when its run
-    ends, on every exit path.
+    ``root`` is the directory the command names; the repository declared is
+    :func:`enclosing_repository` of it. Every ``PATH`` filtered here, for
+    every launch of the run, then leaves out the entries inside that
+    repository as well as those inside the directory the caller asks about.
+    The caller restores what this returns when its run ends, on every exit
+    path.
     """
     global _ANALYSIS_ROOT
     previous = _ANALYSIS_ROOT
-    _ANALYSIS_ROOT = None if root is None else root.resolve()
+    _ANALYSIS_ROOT = None if root is None else enclosing_repository(root)
     return previous
 
 
 def analysis_root() -> Optional[Path]:
-    """The repository the running command declared, or None."""
+    """The repository the running command declared (resolved), or None."""
     return _ANALYSIS_ROOT
 
 

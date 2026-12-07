@@ -3,7 +3,8 @@
 
 The functions take ``environ`` and ``which`` so no test reads the real
 ``PATH``; the one that resolves symlinks works on real files under
-``tmp_path``.
+``tmp_path``. The declared root's rule (``enclosing_repository``) is tested
+on real ``.git`` entries under ``tmp_path``, with ``HOME`` pointed there too.
 """
 # covers: packages/hypergumbo-core/src/hypergumbo_core/tool_path.py
 from __future__ import annotations
@@ -12,7 +13,16 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from hypergumbo_core.tool_path import outside_environment, outside_path, resolve_outside
+import pytest
+
+from hypergumbo_core.tool_path import (
+    analysis_root,
+    enclosing_repository,
+    outside_environment,
+    outside_path,
+    resolve_outside,
+    set_analysis_root,
+)
 
 
 def _path(*entries: str) -> dict[str, str]:
@@ -83,3 +93,140 @@ class TestResolveOutside:
         tool.chmod(0o755)
         assert resolve_outside("tool", repo, _path(str(outside))) == (str(tool), None)
         assert resolve_outside("tool", None, _path(str(outside))) == (str(tool), None)
+
+
+class TestTheDeclaredRootIsTheEnclosingRepository:
+    """``set_analysis_root`` declares the repository holding the named
+    directory (``enclosing_repository``): the nearest ``.git`` holder at or
+    above it, never the home directory or above from below. ``HOME`` is a
+    directory under ``tmp_path`` in every test, so the real one plays no part."""
+
+    @pytest.fixture(autouse=True)
+    def _home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        assert not any(os.path.lexists(p / ".git") for p in tmp_path.resolve().parents), \
+            "a .git above the test's temporary directory would decide these tests"
+        return home
+
+    def test_a_subdirectory_of_a_repository_declares_the_repository(self, tmp_path: Path) -> None:
+        repo = tmp_path / "R"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sub" / "deep").mkdir(parents=True)
+        assert enclosing_repository(repo / "sub" / "deep") == repo.resolve()
+        assert enclosing_repository(repo / "nope") == repo.resolve()  # not there: same rule
+        previous = set_analysis_root(repo / "sub")
+        try:
+            assert analysis_root() == repo.resolve()
+        finally:
+            set_analysis_root(previous)
+
+    def test_the_named_directory_holding_git_is_the_root_even_inside_another(
+        self, tmp_path: Path,
+    ) -> None:
+        outer = tmp_path / "R"
+        (outer / ".git").mkdir(parents=True)
+        (outer / "inner" / ".git").mkdir(parents=True)
+        assert enclosing_repository(outer / "inner") == (outer / "inner").resolve()
+        assert enclosing_repository(outer) == outer.resolve()
+
+    def test_no_git_anywhere_declares_the_named_directory(self, tmp_path: Path) -> None:
+        tree = tmp_path / "plain" / "sub"
+        tree.mkdir(parents=True)
+        assert enclosing_repository(tree) == tree.resolve()
+
+    def test_a_home_repository_is_not_the_root_of_a_tree_below_it(
+        self, tmp_path: Path, _home: Path,
+    ) -> None:
+        """The dotfiles checkout: ``~/.git`` and a tree under home with no
+        ``.git`` of its own. The tree is the root, and ``~/.cargo/bin`` stays."""
+        (_home / ".git").mkdir()
+        tree = _home / "proj" / "sub"
+        tree.mkdir(parents=True)
+        (_home / ".cargo" / "bin").mkdir(parents=True)
+        assert enclosing_repository(tree) == tree.resolve()
+        previous = set_analysis_root(tree)
+        try:
+            env = _path(str(_home / ".cargo" / "bin"), "/opt/a")
+            assert outside_path(tree, env) == env["PATH"]
+        finally:
+            set_analysis_root(previous)
+
+    def test_a_tree_under_a_home_repository_with_its_own_git_is_its_own_root(
+        self, _home: Path,
+    ) -> None:
+        (_home / ".git").mkdir()
+        (_home / "proj" / ".git").mkdir(parents=True)
+        (_home / "proj" / "sub").mkdir()
+        assert enclosing_repository(_home / "proj" / "sub") == (_home / "proj").resolve()
+
+    def test_naming_the_home_directory_declares_it(self, tmp_path: Path, _home: Path) -> None:
+        """A ``.git`` above home is never taken; one in home is home itself."""
+        (tmp_path / ".git").mkdir()
+        assert enclosing_repository(_home) == _home.resolve()
+        (_home / ".git").mkdir()
+        assert enclosing_repository(_home) == _home.resolve()
+
+    def test_a_git_file_counts(self, tmp_path: Path) -> None:
+        """A linked work tree or a submodule has a ``.git`` FILE; the nearest
+        holder wins, so the submodule is the root, not its superproject."""
+        superproject = tmp_path / "S"
+        module = superproject / "mod"
+        (module / "sub").mkdir(parents=True)
+        (module / ".git").write_text("gitdir: ../.git/modules/mod\n")
+        assert enclosing_repository(module / "sub") == module.resolve()
+        (superproject / ".git").mkdir()
+        assert enclosing_repository(module / "sub") == module.resolve()
+        assert enclosing_repository(superproject / "bin") == superproject.resolve()
+
+    def test_symlinked_spellings_are_resolved_first(
+        self, tmp_path: Path, _home: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A link to ``R/sub`` from outside R has no ``.git`` above its own
+        spelling: the rule reads the resolved path. A home spelled through a
+        link is the same home."""
+        repo = tmp_path / "R"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sub").mkdir()
+        (tmp_path / "links").mkdir()
+        (tmp_path / "links" / "sub").symlink_to(repo / "sub")
+        assert enclosing_repository(tmp_path / "links" / "sub") == repo.resolve()
+        (_home / ".git").mkdir()
+        (_home / "tree").mkdir()
+        (tmp_path / "homelink").symlink_to(_home)
+        monkeypatch.setenv("HOME", str(tmp_path / "homelink"))
+        assert enclosing_repository(_home / "tree") == (_home / "tree").resolve()
+
+    def test_with_no_home_no_directory_is_excepted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def no_home(cls: type) -> Path:
+            raise RuntimeError("Could not determine home directory.")
+
+        repo = tmp_path / "R"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sub").mkdir()
+        monkeypatch.setattr(Path, "home", classmethod(no_home))
+        assert enclosing_repository(repo / "sub") == repo.resolve()
+
+    def test_a_path_entry_elsewhere_in_the_repository_is_kept_out(self, tmp_path: Path) -> None:
+        """The review's trap at unit scale: ``R/sub`` named, ``R/bin`` first on
+        ``PATH``. Neither ``outside_path`` nor ``resolve_outside`` uses it,
+        whatever directory the caller asks about."""
+        repo, userbin = tmp_path / "R", tmp_path / "userbin"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "sub").mkdir()
+        for where in (repo / "bin", userbin):
+            where.mkdir()
+            (where / "tool").write_text("#!/bin/sh\n")
+            (where / "tool").chmod(0o755)
+        env = _path(str(repo / "bin"), str(userbin))
+        previous = set_analysis_root(repo / "sub")
+        try:
+            for asked in (None, repo / "sub"):
+                assert outside_path(asked, env) == str(userbin)
+                assert resolve_outside("tool", asked, env) == (str(userbin / "tool"), None)
+        finally:
+            set_analysis_root(previous)
+        assert resolve_outside("tool", repo / "sub", env) == (str(repo / "bin" / "tool"), None)

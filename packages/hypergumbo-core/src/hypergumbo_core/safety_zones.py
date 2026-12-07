@@ -1023,8 +1023,11 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     answer, it starts nothing. A ``PATH`` entry that is absolute and inside
     the repository the run analyses is left out whatever directory git is
     asked about (``tool_path.set_analysis_root``: discovery asks about
-    ``web`` when it checks ``web/dist``); that root is the directory the
-    command names, so an entry in the same work tree above it is kept. Every
+    ``web`` when it checks ``web/dist``); that root is the repository holding
+    the directory the command names (``tool_path.enclosing_repository``), so
+    an entry elsewhere in the same work tree is left out too, except in a
+    superproject above a named submodule or in a repository at or above the
+    home directory. Every
     other key in the shipped config reaches none of the listed commands on
     the sweep's reading of git's documentation; a new git that wires a new
     program-starting key into one of them would need a new row.
@@ -1078,10 +1081,13 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     ``version_answer``. Every caller that analyses a repository passes its
     root; the ones that name none (``install-* --check``, ``add-extras``'
     status table) have no repository to keep out; the run's declared root
-    (``tool_path.set_analysis_root``) is kept out as well. NOT CLOSED: the root is
-    the directory the command names, so analysing a subdirectory leaves a
-    ``PATH`` entry elsewhere in the same repository "outside"; a shim still
-    reads a version file at ``/`` and the user's own global one.
+    (``tool_path.set_analysis_root``) is kept out as well: the repository
+    holding the directory the command names (``tool_path.enclosing_repository``),
+    so analysing a subdirectory keeps out a ``PATH`` entry elsewhere in the
+    same repository. NOT CLOSED: a superproject's entries when a submodule is
+    named, and a repository at or above the home directory when a tree under
+    it with no ``.git`` of its own is named, are outside; a shim still reads a
+    version file at ``/`` and the user's own global one.
 
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
