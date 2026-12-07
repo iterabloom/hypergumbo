@@ -1,0 +1,52 @@
+Original commit body from 1bbd3e6b865530299c43db12362565d00ef90656:
+
+## What this does
+
+A Swift construction now reaches what it runs. `Session(configuration: c)` was a `calls` edge to the type, and reached an initializer only when the type was declared in the calling file. It is now an `instantiates` edge to the type and, when exactly one initializer takes the call, a second `instantiates` edge to that `init`, in file and across files. This is the shape C++ and Kotlin already have, chosen by the same function. `SCHEMA_VERSION` 0.28.0 (an edge changes type).
+
+- **What is a construction:** `T(..)` bound to a repository type, and the shapes the syntax shows: `T<X>(..)`, `T.init(..)`, `Self(..)`, `let x: T = .init(..)`. `self.init(..)` inside an initializer and `super.init(..)` delegate and stay `calls`. A generic parameter in scope constructs nothing.
+- **Candidates:** the initializers in the type's body and in the extensions the calling file can see. Of two repository types of one name, a file means its own module's first, else the one it imports.
+- **Never a guess:** no second edge when an initializer the source does not show could run instead: the memberwise initializer for a fully labelled call, one inherited from a class outside the repository (asked of every ancestor), one an ancestor declares, one a library protocol supplies (a table), one a macro attribute could add. `@_disfavoredOverload` never decides.
+- **The recovery linker no longer binds a call to an initializer by name.** It did so from the nearest construction; all 17 such edges on the three trees were read: 11 wrong, 6 right and now drawn properly.
+
+Decisions, the rules as built and the measurement are in ADR-0064, section "Swift constructions".
+
+## Measured
+
+Base 398ee8c31 against the branch, three trees, `scripts/measure-arms`. Resolved call sites:
+
+| Tree | Before | After | Newly resolved | Gained the initializer | Lost | Re-pointed | `instantiates` sites |
+|---|---|---|---|---|---|---|---|
+| Alamofire | 3,047 | 4,082 | 100 | 935 | 0 | 10 | 2,231 |
+| swift-composable-architecture | 5,419 | 6,479 | 275 | 791 | 6 | 10 | 4,637 |
+| swift-nio | 27,182 | 33,126 | 735 | 5,219 | 10 | 61 | 12,286 |
+
+- **Read blind** against the source, wrong targets planted, 230 items: 183 of 183 gained or re-pointed targets right; 45 of 46 plants rejected, and the 46th was in fact right (a dotted `Counter.State()` the analyzer does not draw, so the instrument could plant it).
+- **The 16 lost sites:** 11 are the recovery edges above, each wrong before; 5 on swift-nio are refusals with no other answer.
+- **15 trees of other languages** (surveyed before the last two rounds of fixes, which touch Swift's rows only): no node and no edge differs. Kotlin and C++ answers were re-checked on fixtures after those fixes.
+- `dead-code-maybe` candidates only leave (2 / 8 / 85); untested functions fall by 1 / 2 / 14; entrypoints unchanged.
+
+## What gets worse or stays wrong
+
+- **81 constructions that the in-file reading had bound to an initializer now reach the type alone** (the re-pointed sites). Each is a refusal of the rule above. 57 on swift-nio are a defect of the reading, not of the rule: `ChannelDuplexHandler`, a repository typealias of two protocols, is taken for a possible library superclass, and the analyzer makes no symbol for a typealias to follow. 5 on Alamofire are a class whose first `base_classes` entry is a conformance written on an extension. The other 19 sit under a library superclass, a macro or an ancestor's initializer.
+- **8 wrong edges on swift-nio:** a repository `timespec` declared under `#if os(Windows)` answers a construction of the C struct in a non-Windows branch. Conditional compilation is not read; the type edge was drawn before as well.
+- **3 of the 5 new recovery-linker binds on swift-nio are wrong:** that linker types a receiver from the nearest construction, and now sees every construction.
+- Ranking: an `instantiates` edge weighs half a `calls` edge in centrality, so constructed Swift types move in the sketch's top 30 (20 / 26 / 23 of 30 kept), as Kotlin's did.
+- A construction's confidence differs by spelling across files (0.95 for the shapes read from the syntax, 0.85 for `T(..)`): two mechanisms, not aligned here.
+
+## Not built
+
+A typealias followed to what it names; which `base_classes` entries the declaration itself wrote; what a repository macro adds; a dotted construction `A.B(..)` (1,122 sites draw no type edge, as before); `.init(..)` whose type comes from a `return`, a parameter default or a static `let`; the memberwise initializer matched on property names; access control among initializers.
+
+## Checks
+
+Built in a worktree in four rounds. Two independent reviews and two narrow re-checks of the fixes ran before integration; they found, and the rounds fixed: a library superclass two levels up not being read; a generic parameter read as a repository type of its name; a library type's extension initializer bound on an unlabelled call; and, in a fix of the third round, a wrong initializer where an extension's file sees two types of one name. The integrated branch's code equals the measured tip. The pre-PR run with the final checks: passed, in two passes on the same head. The first pass ran the typed self-map (self-tree validation, and no new test-only callable among functions or methods) and then stopped on one test unrelated to this change, a jank-history test of a partial git clone that failed once under load; it passed three times alone and is filed. The second pass, with no commit in between and so without rebuilding the map: 28,843 tests in the self-selected run, every package alone at 100% coverage, the tests no package owns (3,401), claims coverage and the I/O allowlist.
+
+## Not asserted
+
+- Any Swift tree other than these three. No Swift compiler was available: "what Swift runs" is from the language rules and from reading the source.
+- That the table of library protocols that supply initializers is complete.
+- That the recovery linker's rule, which has no language condition, changes nothing for PHP, TypeScript, Groovy, Objective-C or Go: no tree of those was surveyed.
+
+Addresses WI-bajik-dupif-radas-zufof-kizup-sifug-vulig-rohil
+Addresses WI-jubag-nopor-dojar-ludah-rorim-nuguv-vosoj-finuk
