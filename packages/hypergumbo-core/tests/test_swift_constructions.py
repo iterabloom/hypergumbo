@@ -165,6 +165,30 @@ class TestTheCompetitorRow:
         assert not _competes(c, [designated], _call("x"), base, _init("Base", 2, ["y"], path="B.swift"))
         assert not _competes(c, [designated], _call("x"), base)
 
+    def test_an_ancestors_library_superclass_competes(self) -> None:
+        """``class Mid: LibBase {}`` / ``class Leaf: Mid { override init(_ a:
+        Int) }``: Leaf inherits LibBase's convenience inits, which the run
+        does not see, as ``class Leaf0: LibBase`` would. The question the
+        constructed type's first base is asked, each repository ancestor's is
+        asked too."""
+        own = _init("Leaf", 3, [None])
+        leaf = _type("Leaf", "class", bases=["Mid"])
+        mid = _type("Mid", "class", path="M.swift", bases=["LibBase"])
+        assert _competes(leaf, [own], _call(None), mid)
+        # Two levels up.
+        upper = _type("Mid", "class", path="M.swift", bases=["Top"])
+        top = _type("Top", "class", path="P.swift", bases=["UIButton"])
+        assert _competes(leaf, [own], _call(None), upper, top)
+        # Controls: the ancestor's first base a repository class with no init
+        # the call takes; a known protocol; no base at all.
+        a2 = _type("A2", "class", path="A.swift")
+        assert not _competes(leaf, [own], _call(None),
+                             _type("Mid", "class", path="M.swift", bases=["A2"]), a2,
+                             _init("A2", 2, ["k"], path="A.swift"))
+        assert not _competes(leaf, [own], _call(None),
+                             _type("Mid", "class", path="M.swift", bases=["Equatable"]))
+        assert not _competes(leaf, [own], _call(None), _type("Mid", "class", path="M.swift"))
+
     def test_an_ancestors_conformance_is_the_subclasss(self) -> None:
         """A protocol extension's init reaches a subclass through its
         superclass's conformance, as through its own."""
@@ -568,6 +592,27 @@ class TestThePassDrawsTheConstruction:
             assert [d[1] for d in _drawn(symbols, edges, 3 + shift)] == ["D5"]
             # Control: no ancestor init the labels bind.
             assert [d[1] for d in _drawn(symbols, edges, 4 + shift)] == ["D6", "D6.init"]
+
+    def test_an_ancestors_library_superclass_refuses_in_file_and_across(
+        self, tmp_path: Path,
+    ) -> None:
+        """The review's shape: ``Leaf: Mid: LibBase`` (a library class).
+        Leaf, overriding the designated init it inherits, inherits
+        LibBase's convenience inits, so ``Leaf(1)`` chooses no init (the declared one takes the
+        argument too); with a
+        repository grandparent (``Leaf2: Mid2: A2``) whose inits the labels
+        do not take, the declared one is chosen."""
+        types = ("class Mid: LibBase {}\n"
+                 "class Leaf: Mid {\n    override init(_ a: Int) { super.init(a) }\n}\n"
+                 "class A2 { init(k: Int) {} }\n"
+                 "class Mid2: A2 {}\n"
+                 "class Leaf2: Mid2 {\n    init(_ a: Int) { super.init(k: a) }\n}\n")
+        use = "func use() {\n    _ = Leaf(1)\n    _ = Leaf2(1)\n}\n"
+        for files, shift in (({"T.swift": types, "U.swift": use}, 0),
+                             ({"T.swift": types + use}, types.count("\n"))):
+            symbols, edges = _linked(tmp_path / str(shift), files)
+            assert [d[1] for d in _drawn(symbols, edges, 2 + shift)] == ["Leaf"]
+            assert [d[1] for d in _drawn(symbols, edges, 3 + shift)] == ["Leaf2", "Leaf2.init"]
 
     def test_an_unlabelled_call_is_no_memberwise_one(self, tmp_path: Path) -> None:
         types = ("struct M { let a: Int; let f: () -> Void }\n"

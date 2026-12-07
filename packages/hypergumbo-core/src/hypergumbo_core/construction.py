@@ -413,7 +413,8 @@ def _swift_undeclared_may_run(
       ``convenience`` ones) inherits its superclass's designated inits, or
       has ``init()``. One whose clause names first a library type that is no
       known protocol (``NSObject``) may inherit that superclass's
-      convenience inits, which the run does not see.
+      convenience inits, which the run does not see; so may one any of whose
+      repository ancestor classes does (``Leaf: Mid``, ``Mid: LibBase``).
     * A conformance, written on the type or on any extension of it
       (``base_classes``), directly or through a repository protocol that
       refines it, to a library protocol that supplies initializers
@@ -471,6 +472,15 @@ def _swift_undeclared_may_run(
         return True
     names, protocols, ancestors = _swift_supertypes(constructed, world)
     if any(_last(name) in _SWIFT_INITIALIZER_FAMILIES for name in names):
+        return True
+    # A repository ancestor whose clause names first a library type that is
+    # no known protocol: the constructed class may inherit that class's
+    # convenience inits through it, as through its own first base.
+    if any(
+        (first := ((ancestor.meta or {}).get("base_classes") or [None])[0]) is not None
+        and unknown(first)
+        for ancestor in ancestors
+    ):
         return True
     shapes = [shape for name in names for shape in _SWIFT_SUPPLIED_INITIALIZERS.get(_last(name), ())]
     if constructed.kind == "enum" and any(unknown(base) for base in bases):
