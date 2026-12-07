@@ -370,9 +370,9 @@ from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
 from ..candidates import tied_callables
 from ..construction import (
-    ConstructionWorld, _inside, _last, _named_in, _start, chooses_initializer,
-    chosen_initializer, constructed_by_a_call, initializers_by_name, initializers_taking,
-    rules_out_by_stated_types, undeclared_initializer_competes, world_of,
+    ConstructionWorld, _inside, _last, _named_in, _start, attribute_may_add_initializers,
+    chooses_initializer, chosen_initializer, constructed_by_a_call, initializers_by_name,
+    initializers_taking, rules_out_by_stated_types, undeclared_initializer_competes, world_of,
 )
 from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..fallback_coherence import FALLBACK_META_KEY
@@ -1853,7 +1853,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         (:func:`_designated_initializers`): the ones its body declares that
         are not ``convenience`` (Symbol ``modifiers``), all of them when it
         declares one; else, inherited, the next class's up, and nothing at a
-        class the run does not declare or cannot name.
+        class the run does not declare or cannot name, or one an attribute
+        may give initializers (a macro).
 
         A delegated-to type declared in the caller's own file was the
         analyzer's to answer (``_choose_init``, its own rule): ``[]``."""
@@ -2448,9 +2449,11 @@ def _designated_initializers(cls: Symbol, world: ConstructionWorld) -> list[Symb
     class adds convenience inits only), all of them when it declares one,
     whatever its own superclass is; when it declares none, it inherits its
     superclass's designated inits, asked the same way one class up.
-    ``None`` when they cannot be told: its inits cannot be placed
-    (``construction.initializers_by_name``), or the walk reaches a class
-    with no superclass the run declares and names (a library class
+    ``None`` when they cannot be told: the walk reaches a class an attribute
+    may give initializers (``construction.attribute_may_add_initializers``,
+    the competitor row's first rule: a macro's designated init would be the
+    one that runs, and the class would then inherit none), or a class with
+    no superclass the run declares and names (a library class
     (``NSObject``), whose inits are not seen; a root class, whose one is the
     implicit ``init()``). Only the body is read: what an extension of a
     class adds is a convenience init."""
@@ -2458,6 +2461,8 @@ def _designated_initializers(cls: Symbol, world: ConstructionWorld) -> list[Symb
     current: Symbol | None = cls
     while current is not None and current.id not in seen:
         seen.add(current.id)
+        if attribute_may_add_initializers(current):
+            return None
         chain = world.chain(current)
         designated = [
             init for init in world.initializers_named(_last(current.name))
