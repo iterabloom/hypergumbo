@@ -97,7 +97,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from .argument_fit import cannot_bind
 from .arguments import stated as stated_arguments
-from .overload_arity import PARAMETERS_KEY, narrow_by_arity
+from .overload_arity import PARAMETERS_KEY
 from .symbol_kinds import is_initializer
 
 if TYPE_CHECKING:
@@ -640,6 +640,11 @@ def initializers_taking(
     stated types, with no question of an undeclared one. Asked alone where
     the call runs an initializer of a type it does not construct (a Swift
     ``self.init(..)`` delegating, ``super.init(..)``)."""
+    # Imported here, not at the top: ``slice`` imports this module, the schema
+    # generator imports ``slice`` with no site-packages on the path, and
+    # ``overload_arity`` reaches ``yaml`` through the analyzers' base module.
+    from .overload_arity import narrow_by_arity
+
     count = (stated or {}).get("argument_count")
     candidates = list(initializers)
     if screen is not None:
