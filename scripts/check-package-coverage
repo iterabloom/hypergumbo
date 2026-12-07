@@ -96,6 +96,8 @@ run_package() {
 
     # Each parallel run needs its own .coverage file to avoid collisions
     local cov_file="/tmp/pkg-cov-$pkg.coverage"
+    # In the parallel mode this runs in a subshell: WITH_PARENT is made for it.
+    if declare -F test_gate_with_parent >/dev/null; then test_gate_with_parent; fi
 
     SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} pytest "$test_dir" \
         -n auto \

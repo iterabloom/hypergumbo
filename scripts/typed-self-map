@@ -149,7 +149,7 @@ if [ -f "$ROOT/scripts/lib/test-gate.sh" ]; then
   source "$ROOT/scripts/lib/test-gate.sh"
   test_gate_pass typed-self-map "$ROOT"; rc=$?
   [ $rc = 75 ] && { verdict "GAVE UP: a pre-PR run of another checkout was still going (its line above); nothing was built"; rmdir "$WORK" 2>/dev/null; exit 75; }
-  [ $rc = 0 ] || not_run "a test seam has a value it does not take (the line above)"
+  [ $rc = 0 ] || not_run "the test gate could not be passed (the line above says why)"
 fi
 
 # 2. No test run and no graph rebuild beside the map: the smart-test lock, as smart-test takes it.

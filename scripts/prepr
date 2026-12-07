@@ -17,13 +17,15 @@
 # start: no step ran, exit 2). Read prepr.txt before stopping a run
 # by hand: its finished steps need not be repeated.
 #
-# IT REFUSES TO START, before any step, in three cases (a refusal leaves an
+# IT REFUSES TO START, before any step, in four cases (a refusal leaves an
 # earlier summary in the same log directory in place and adds its line):
 #   - A PREPR_* variable it does not know, or a value a switch does not take.
 #     A mistyped switch is otherwise ignored without a word, and a switch set
 #     for a change it is not for costs its whole run time.
 #   - Another pre-PR run of this repository is going (in any of its
 #     worktrees): the line names its checkout, pid, start and step.
+#   - A checkout whose path holds a tab or a newline: the test gate could not
+#     find its own holder there, and its steps would wait for it.
 #   - A log directory inside the repository that git does not ignore: its
 #     files (step 10 writes modules named numpy and torch there) would be
 #     part of the tree the checks analyse.
@@ -45,17 +47,23 @@
 # behind changes (at most one in ten minutes), and a line when it starts; it
 # gives up after 3 hours with exit 75, having run nothing. A run passes
 # without waiting in three cases only: it starts no pytest (`smart-test
-# --manifest` alone, auto-pr's run); its checkout is this run's (its own
-# steps: the lock's holder is read from the kernel and compared with the
-# run's checkout); or a run above it, of which it is part, already holds its
-# place. All three are read from the kernel or from what the run will do, so
-# no variable opens it (CI, SMART_TEST_ACTIVE, SMART_TEST_TARGET_ROOT,
-# GIT_DIR: each waits). The tracker's sync runs no tests and is not held.
+# --manifest` with no test file and no --background, auto-pr's run); its
+# checkout is this run's (its own steps: the lock's holder is read from the
+# kernel and compared with the run's checkout); or a process above it holds
+# the lock that runs hold (a run started by a test inside a run that already
+# passed: it takes no lock of its own, the run above it holds its place).
+# All three are read from the kernel or from what the run will do, so no
+# variable opens it (CI, SMART_TEST_ACTIVE, SMART_TEST_TARGET_ROOT, GIT_DIR
+# and every other GIT_* variable: each waits; a git that fails for another
+# reason than "not a git repository" stops the run with git's message).
+# The tracker's sync runs no tests and is not held.
 #
 # ITS START WAITS for the runs that are already going (the lock admits no new
 # one meanwhile): up to 20 minutes (PREPR_START_WAIT), saying so at once on
-# stderr; once it starts, the head line of its summary says how long it
-# waited and for what. If they are still going then, it is REFUSED (exit 2),
+# stderr and in a line it adds to the summary (WAITING to start since ...),
+# so the summary never ends in an earlier run's verdict while this one
+# waits; once it starts, the summary is begun anew and its head line says
+# how long it waited and for what. If they are still going then, it is REFUSED (exit 2),
 # naming them; like every refusal, that adds its line to the summary and
 # leaves an earlier run's lines in place, and the runs queued behind it start
 # saying that the pre-PR run gave way. A worktree whose
@@ -69,7 +77,10 @@
 # pytest`); `hypergumbo run` or any other analysis started by hand; removing,
 # moving or changing the mode of the files under <git dir>/hypergumbo-test-gate/
 # while a run holds them (a new run then locks a fresh file, or, when it
-# cannot open the gate, says so and does not wait); the pytests of a
+# cannot open the gate, says so and does not wait); a lock on the gate's files
+# taken by hand (`flock -s .../runs scripts/smart-test ...` runs beside this
+# run: like removing the files, a deliberate act, not defended against); the
+# pytests of a
 # check-package-coverage killed in its default parallel mode (they run on); a worktree
 # whose scripts predate the lock, when its run starts after this one; a file
 # system on which flock is not local (not checked). check-package-coverage
@@ -196,9 +207,17 @@ done
 # step when this process dies.
 [ -f "$ROOT/scripts/lib/test-gate.sh" ] || refuse "scripts/lib/test-gate.sh is missing: without it nothing waits for this run"
 source "$ROOT/scripts/lib/test-gate.sh"
+# The holder lookup reads paths from /proc line by line and tab-separated: in a path that holds
+# a tab or a newline it would not find this run, and its own steps would wait for it.
+case $ROOT in *$'\t'*|*$'\n'*)
+  refuse "the checkout's path holds a tab or a newline: the test gate could not find this run's own holder there, and its steps would wait for it; move the checkout to a plain path" ;;
+esac
 test_gate_take "$ROOT"; rc=$?
 [ $rc = 3 ] && refuse "$TEST_GATE_WHY; start this one after it ends"
 [ $rc = 0 ] || refuse "the test gate: $TEST_GATE_WHY"
+case $TEST_GATE_DIR in *$'\t'*|*$'\n'*)
+  refuse "the repository's git directory $TEST_GATE_DIR holds a tab or a newline: the test gate could not find this run's own holder there; move the repository to a plain path" ;;
+esac
 step() { ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$@" {TEST_GATE_FD}>&-; }
 phase() { test_gate_step "$1"; }
 phase "waiting for the runs that are going"
@@ -240,9 +259,12 @@ while :; do
   if [ -z "$WAITED_FOR" ]; then
     WAITED_FOR=${LIVE:-runs that have just ended}
     WAITED_FOR=${WAITED_FOR%; }
-    # On stderr only: the summary is truncated when the steps start, so a refusal at the bound
-    # leaves an earlier run's summary in place, as every refusal does.
+    # The summary is truncated only when the steps start, so a refusal at the bound leaves an
+    # earlier run's summary in place, as every refusal does.
     echo "prepr: waiting up to $(test_gate_span "$WAIT_S") for test runs of this repository to end (none starts meanwhile): $WAITED_FOR" >&2
+    # Added, not written over: an earlier summary stays (a refusal at the bound appends after
+    # it), and its old verdict is no longer the file's last line while this run waits.
+    say "WAITING to start since $(date -u +%H:%M:%SZ) for: $WAITED_FOR"
   fi
   LEFT=$((BEGAN + WAIT_S - $(date +%s)))
   # "gave way": the runs queued behind this one say so, not that it ended.

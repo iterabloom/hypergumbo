@@ -341,7 +341,7 @@ def test_a_run_in_a_worktree_whose_scripts_predate_the_gate_holds_the_start(
         running.kill()
         running.wait()
     assert rc == 2
-    assert len(summary) == 1, "the waiting line goes to stderr, not the summary"
+    assert len(summary) == 2 and summary[0].startswith("WAITING to start since "), summary
     assert summary[-1].startswith("REFUSED: after 1 s these runs are still going: "), summary
     assert str(other) in summary[-1] and f"pid {running.pid}" in summary[-1]
     assert not calls, "a step ran beside another worktree's test run"
@@ -509,9 +509,25 @@ def test_help_states_the_verdicts_and_the_final_check_rule(flag: str) -> None:
                    "PREPR_FINAL=1", "typed self-map", "WHAT WAITS FOR A PRE-PR RUN",
                    "ITS START WAITS", "NOT COVERED", "Another pre-PR run of this repository",
                    "PREPR_START_WAIT", "exit 75", "in the background", "hypergumbo-test-gate/",
-                   "no variable opens it", "--manifest with test files or --background"):
+                   "no variable opens it", "--manifest with test files or --background",
+                   "a lock on the gate's files taken by hand",
+                   "--manifest` with no test file and no --background",
+                   "it takes no lock of its own", "every other GIT_* variable",
+                   "WAITING to start since", "holds a tab or a newline"):
         assert phrase in " ".join(proc.stdout.split()), phrase
     assert "set -u" not in proc.stdout
+
+
+@pytest.mark.parametrize("char", ["\t", "\n"], ids=["tab", "newline"])
+def test_a_checkout_whose_path_holds_a_tab_or_newline_is_refused(tmp_path: Path, char: str) -> None:
+    """The gate's holder lookup reads /proc line by line and tab-separated: in such a path the
+    run's own steps would wait for it."""
+    where = tmp_path / f"a{char}b"
+    where.mkdir()
+    repo = _repo(where)
+    rc, summary, calls = _run(repo, where, "logs", "w")
+    assert rc == 2 and not calls, summary
+    assert summary[-1].startswith("REFUSED: the checkout's path holds a tab or a newline"), summary
 
 
 def test_missing_arguments_print_usage_and_exit_2() -> None:

@@ -101,6 +101,22 @@ def test_the_gate_is_the_checkouts_whatever_git_dir_says(
     assert prepr_gate.gate_dir(repo) == (repo / ".git" / "hypergumbo-test-gate").resolve()
 
 
+@pytest.mark.parametrize("name, value", [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_PARAMETERS", "'x")])
+def test_a_variable_that_breaks_git_does_not_hide_the_gate(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+    repo = _repo(tmp_path)
+    monkeypatch.setenv(name, value)
+    assert prepr_gate.gate_dir(repo) == (repo / ".git" / "hypergumbo-test-gate").resolve()
+
+
+def test_a_git_that_fails_otherwise_refuses_with_its_message(tmp_path: Path, no_seams: None) -> None:
+    repo = _repo(tmp_path)
+    (repo / ".git" / "config").write_text("[core\ngarbage\n")
+    with pytest.raises(prepr_gate.GitFailed, match="bad config line 1"):
+        prepr_gate.pass_gate(repo, "survey")
+    assert prepr_gate.pre_pr_run(repo) is None, "a rebuild's own git calls fail and say so"
+
+
 # A process that holds `runs` and starts this file's probe through subprocess (which closes
 # descriptors): the probe asks in_a_run, as a survey started inside an admitted run would.
 IN_A_RUN = """exec 7>>"$1"; flock -s 7; shift

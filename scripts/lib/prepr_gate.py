@@ -55,18 +55,30 @@ class GaveUp(Exception):
     """The bound passed with a pre-PR run still going; nothing ran."""
 
 
+class GitFailed(ValueError):
+    """git failed in the checkout for another reason than "not a git repository": a broken
+    environment, neither waited for nor run through."""
+
+
 def gate_dir(checkout: Path) -> Optional[Path]:
-    """``<git common dir>/hypergumbo-test-gate`` of the repository ``checkout`` is in;
-    None when it is in none. Asked with ``GIT_DIR``, ``GIT_COMMON_DIR`` and ``GIT_WORK_TREE``
-    unset: a git hook sets them, and the gate belongs to the checkout, not to the caller."""
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")}
+    """``<git common dir>/hypergumbo-test-gate`` of the repository ``checkout`` is in; None
+    only when git says it is not a git repository. Asked with EVERY ``GIT_*`` variable
+    removed (a git hook sets ``GIT_DIR`` and its kin; ``GIT_CONFIG_COUNT`` or
+    ``GIT_CONFIG_PARAMETERS`` can break the command): the gate belongs to the checkout.
+    Raises :class:`GitFailed` with git's message on any other failure."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     proc = subprocess.run(  # noqa: S603 - fixed argv
         ["git", "-C", str(checkout), "rev-parse",  # noqa: S607 - git from PATH, as every script here
          "--path-format=absolute", "--git-common-dir"],
         capture_output=True, text=True, env=env)
     common = proc.stdout.strip()
-    return Path(common) / "hypergumbo-test-gate" if proc.returncode == 0 and common else None
+    if proc.returncode == 0 and common:
+        return Path(common) / "hypergumbo-test-gate"
+    if "not a git repository" in proc.stderr:
+        return None
+    message = (proc.stderr.strip().splitlines() or ["no message"])[0]
+    raise GitFailed(f"git fails in {checkout}, so the test gate cannot be found: {message}; "
+                    "fix the environment (nothing ran)")
 
 
 def seconds(name: str, default: int) -> int:
@@ -165,7 +177,10 @@ def _held(gate: int) -> bool:
 
 def pre_pr_run(checkout: Path) -> Optional[str]:
     """What has the machine when a pre-PR run of the repository holds the gate, else None."""
-    directory = gate_dir(checkout)
+    try:
+        directory = gate_dir(checkout)
+    except GitFailed:  # the rebuild's own git calls fail the same way and say so
+        return None
     if directory is None or not (directory / "gate").exists():
         return None
     gate = os.open(directory / "gate", os.O_RDWR)

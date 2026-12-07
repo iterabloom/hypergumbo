@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -367,6 +368,8 @@ def test_the_two_long_scripts_wait_too(bed, script: str) -> None:
 
 def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed) -> None:
     b = bed(worktrees=2)
+    b.logs.mkdir()
+    (b.logs / "prepr.txt").write_text("branch x head y started 01:00:00Z\nDONE 01:30:00Z\n")
     hold = b.smart_test(b.wt, "tests/test_hold.py", log="hold.log")
     assert _until(b.file("held").exists), b.read("hold.log")
     prepr = b.prepr(PREPR_START_WAIT="90")
@@ -375,6 +378,9 @@ def test_a_pre_pr_run_waits_for_a_live_run_and_not_for_one_queued_behind_it(bed)
     assert first.startswith("prepr: waiting up to 1 min for test runs of this repository to end "
                             "(none starts meanwhile): "), first
     assert str(b.wt) in first and "smart-test since" in first, first
+    waiting = b.summary()[-1]
+    assert waiting.startswith("WAITING to start since ") and str(b.wt) in waiting, (
+        "while it waits, the summary's last line is an earlier run's verdict", b.summary())
     assert not b.steps(), "a step ran beside the live run"
     queued = b.smart_test(b.worktrees[1], "tests/test_mark.py", log="queued.log")
     assert _until(lambda: _waiting_line(b.read("queued.log")))
@@ -399,7 +405,7 @@ def test_at_its_bound_the_start_is_refused_naming_the_run_and_nothing_ran(bed) -
     assert prepr.wait(timeout=120) == 2
     summary = b.summary()
     assert summary[:2] == ["branch x head y started 01:00:00Z", "DONE 01:30:00Z"], summary
-    assert len(summary) == 3, summary
+    assert len(summary) == 4 and summary[2].startswith("WAITING to start since "), summary
     assert "prepr: waiting up to 2 s" in b.read("prepr.out"), b.read("prepr.out")
     assert summary[-1].startswith("REFUSED: after 2 s these runs are still going: "), summary
     assert str(b.wt) in summary[-1] and "the runs queued behind this one now start" in summary[-1]
@@ -489,6 +495,8 @@ DOORS = {
     "SMART_TEST_ACTIVE=1": ({"SMART_TEST_ACTIVE": "1"}, []),
     "GIT_DIR elsewhere": ({"GIT_DIR": "ELSEWHERE/.git"}, []),
     "GIT_COMMON_DIR elsewhere": ({"GIT_COMMON_DIR": "ELSEWHERE/.git"}, []),
+    "GIT_CONFIG_COUNT=1 with no key": ({"GIT_CONFIG_COUNT": "1"}, []),
+    "GIT_CONFIG_PARAMETERS garbage": ({"GIT_CONFIG_PARAMETERS": "'x"}, []),
     "--manifest with a test file": ({}, ["--manifest"]),
     "target mode on the worktree": ({"SMART_TEST_TARGET_ROOT": "WT"}, []),
 }
@@ -590,6 +598,19 @@ def test_a_checkout_in_no_repository_does_not_wait_and_says_so(tmp_path: Path) -
     assert done.stderr == f"a-run: {tmp_path} is in no git repository: this run waits for no pre-PR run\n"
 
 
+def test_a_git_that_fails_otherwise_stops_the_run_with_its_message(tmp_path: Path) -> None:
+    """A broken environment is neither waited for nor run through: one line, git's words."""
+    repo = _scratch_repo(tmp_path / "repo")
+    (repo / ".git" / "config").write_text("[core\ngarbage\n")
+    done = subprocess.run(["bash", "-c", f'source "{SCRIPTS}/lib/test-gate.sh"; '
+                           'test_gate_pass a-run "$1"', "x", str(repo)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2, done.stderr
+    lines = done.stderr.splitlines()
+    assert len(lines) == 1 and lines[0].startswith(f"a-run: git fails in {repo}, so the test gate "
+                                                   "cannot be found: fatal: bad config line 1"), lines
+
+
 def test_every_run_prepr_starts_goes_through_step() -> None:
     """`step` closes the gate's descriptor and starts the command under WITH_PARENT: a test run
     started otherwise would hold the gate after prepr had ended."""
@@ -655,6 +676,38 @@ def _path_without_setpriv(where: Path, path: str) -> str:
                 (where / name).symlink_to(Path(directory) / name)
     assert shutil.which("setpriv", path=str(where)) is None  # reach
     return str(where)
+
+
+def _under_with_parent(tmp_path: Path, script: str) -> subprocess.CompletedProcess[str]:
+    """``script`` run by a shell that took WITH_PARENT from the helper, with no setpriv on PATH."""
+    path = _path_without_setpriv(tmp_path / "bin", os.environ["PATH"])
+    return subprocess.run(["bash", "-c", f'source "{SCRIPTS}/lib/test-gate.sh"\n{script}\n:'],
+                          env={**os.environ, "PATH": path}, capture_output=True, text=True,
+                          timeout=60)
+
+
+def test_without_setpriv_a_command_dies_of_sigpipe_as_under_setpriv(tmp_path: Path) -> None:
+    done = _under_with_parent(tmp_path, '[ "${WITH_PARENT[0]}" = python3 ] || exit 9\n'
+                              '"${WITH_PARENT[@]}" bash -c \'yes | head -1 > /dev/null; '
+                              'echo "${PIPESTATUS[0]}"; :\'')
+    assert done.returncode == 0 and done.stdout == "141\n", (done.stdout, done.stderr)
+
+
+def test_without_setpriv_a_command_whose_shell_died_before_it_started_ends(tmp_path: Path) -> None:
+    """The shell starts the command and exits at once, before Python has set the signal."""
+    pid_file = tmp_path / "pid"
+    done = _under_with_parent(tmp_path, f'"${{WITH_PARENT[@]}}" sleep 60 &\necho $! > {pid_file}')
+    assert done.returncode == 0, done.stderr
+    pid = int(pid_file.read_text())
+    try:
+        assert _until(lambda: not Path(f"/proc/{pid}").exists()
+                      or Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z",
+                      10), "the command outlived the shell that started it"
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 @pytest.mark.parametrize("setpriv", ["setpriv", "no setpriv"])
@@ -771,7 +824,8 @@ def test_the_default_bounds_are_the_ones_the_help_states(bed, tmp_path: Path) ->
     try:
         began = time.time()
         proc = _turnstile(repo, tmp_path / "flock.log")
-        line = proc.stderr.readline()
+        ready, _, _ = select.select([proc.stderr], [], [], 60)
+        line = proc.stderr.readline() if ready else "no line within 60 s"
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(timeout=30)
     finally:
@@ -847,6 +901,21 @@ def test_check_package_coverage_serial_ends_its_pytest_when_it_dies(bed) -> None
                   20), "the package's pytest outlived check-package-coverage --serial"
 
 
+def _flock_children(pid: int) -> set[int]:
+    """The `flock` processes whose parent is ``pid``."""
+    found = set()
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                stat = Path(f"/proc/{entry}/stat").read_text()
+            except OSError:
+                continue
+            name, rest = stat[stat.index("(") + 1:stat.rindex(")")], stat[stat.rindex(")") + 2:]
+            if name == "flock" and rest.split()[1] == str(pid):
+                found.add(int(entry))
+    return found
+
+
 def test_the_gate_take_waits_out_a_run_in_its_turnstile(bed) -> None:
     """A run holds the gate shared for the moment of its turnstile: prepr retries the take."""
     b = bed()
@@ -856,7 +925,10 @@ def test_the_gate_take_waits_out_a_run_in_its_turnstile(bed) -> None:
     fcntl.flock(fd, fcntl.LOCK_SH)
     try:
         prepr = b.prepr()
-        time.sleep(3)
+        # Held until prepr's take has failed once: a second `flock` child of prepr, or prepr gone.
+        takes: set[int] = set()
+        assert _until(lambda: takes.update(_flock_children(prepr.pid)) or len(takes) >= 2
+                      or prepr.poll() is not None, 60), takes
     finally:
         os.close(fd)
     assert prepr.wait(timeout=120) == 0, b.summary()
