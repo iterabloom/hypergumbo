@@ -120,8 +120,8 @@ is the cheapest of the three.
 4. Run `PREPR_FINAL=1 scripts/prepr` on the integrated tip, in the background. No message to the workers:
    its start waits (up to 20 minutes) for the runs already going in their worktrees, and from then until it
    ends their new runs wait for it. In order, it runs the typed self-map gates (`scripts/typed-self-map`:
-   test-only reachability and self-tree validation, which no pull-request CI runs; first, because a red
-   there invalidates every step after it), the self-selected run, and the final checks:
+   test-only reachability and self-tree validation, which no pull-request CI runs; before the self-selected
+   run, because a red there invalidates every step after it), the self-selected run, and the final checks:
    `scripts/check-package-coverage --serial` (a line covered only through another package's analyzer loses
    its coverage with no diff) and the tests no package owns. Between them these run every test file, each
    package's in a process of its own: that finds what a worker's own runs cannot (a stale pin in another
