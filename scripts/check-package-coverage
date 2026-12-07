@@ -129,14 +129,17 @@ if [[ "$QUICK" == "true" ]]; then
 fi
 
 # This run's directory (see the header). The pid file is written before
-# anything else goes in, and a directory without one is never removed.
+# anything else goes in. A directory whose pid file cannot be read is passed
+# over, in one place: one without a pid file (nothing says its run is gone:
+# never removed), and one another start of this checkout removed while this
+# loop got to it (under `set -e` a failed read would end this run).
 PKGCOV_PARENT="${PKGCOV_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hypergumbo-pkgcov}"
 KEY=$(printf '%s' "$(pwd -P)" | sha256sum | cut -c1-12)
 mkdir -p "$PKGCOV_PARENT"
 for old in "$PKGCOV_PARENT/$KEY".*; do
-    [[ -d "$old" && -f "$old/pid" ]] || continue
-    pid=$(head -1 "$old/pid")
-    [[ "$pid" =~ ^[0-9]+$ ]] && [[ ! -d "/proc/$pid" ]] && rm -rf -- "$old"
+    [[ -d "$old" ]] || continue
+    pid=$(head -1 "$old/pid" 2>/dev/null) || continue
+    if [[ "$pid" =~ ^[0-9]+$ ]] && [[ ! -d "/proc/$pid" ]]; then rm -rf -- "$old" || true; fi
 done
 RUN_DIR=$(mktemp -d "$PKGCOV_PARENT/$KEY.XXXXXX")
 echo "$$" > "$RUN_DIR/pid"
