@@ -68,8 +68,8 @@ This analyzer uses tree-sitter to parse Swift files and extract:
 - A type's supertypes (``meta["base_classes"]``): its declaration's clause,
   each name read whole (``Swift.Decodable``), then the conformances each
   ``extension`` of it writes in any file, where exactly one type the
-  extension's file can see (its module, or one it imports:
-  ``_swift_extension_sees``) answers the name it writes
+  extension's file can see (its module, or one it imports: ``_swift_sees``)
+  answers the name it writes
   (``_swift_extended_type``);
   joined once Pass 1 has read every file and before Pass 2 reads a call, so
   the analyzer's own ancestor walk and the linkers see the same supertypes;
@@ -199,8 +199,8 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      (``_choose_init``: the labels, an exact binding before a defaulted one
      where the facts show it, never ``@_disfavoredOverload``; an init in the
      body of another same-named type is not a candidate, one in an
-     extension is when the extension's module can see the type,
-     ``_swift_extension_reaches``), else a reported call. A delegation is
+     extension is when the extension sees the type and the call's file sees
+     the extension, ``_swift_sees``), else a reported call. A delegation is
      no construction: the core's chooser and its competitor row are not
      asked. A delegating ``self.init`` never runs its own init. ``T.init`` of a type the run does
      not declare (an extension of ``OperationQueue``) takes only an exact
@@ -956,9 +956,8 @@ def _swift_extended_type(
     (:func:`_swift_type_chain`, no module) is that name, or, the name's first
     segment being a module of the tree (``extension Alamofire.HTTPHeaders``),
     the rest of the name in that module; and the extension can see it
-    (:func:`_swift_extension_sees`: the extension's own module, or a module
-    its file imports; never because the TYPE's file imports the extension's
-    module). A top-level ``extension Result`` is therefore not answered by a
+    (:func:`_swift_sees`: the extension's own module, or a module its file
+    imports; never because the TYPE's file imports the extension's module). A top-level ``extension Result`` is therefore not answered by a
     nested ``PathMonitor.Result``: Swift resolves the name at file scope. A
     local type is answered by nothing (no extension reaches into a body).
     None when no type answers (an extension of a library type, which no
@@ -981,7 +980,7 @@ def _swift_extended_type(
             and (module is None or module_of(decl.path) == module)
             for module, chain in spellings
         )
-        and _swift_extension_sees(extension.path, decl.path, module_of, file_imports)
+        and _swift_sees(extension.path, decl.path, module_of, file_imports)
     ]
     if len(answers) != 1 or answers[0].kind == "protocol":
         return None
@@ -2374,36 +2373,26 @@ def _swift_owner_matches(init: Symbol, owner: str, module_of: Callable[[str], st
     )
 
 
-def _swift_extension_sees(
-    extension_path: str, path: str, module_of: Callable[[str], str],
+def _swift_sees(
+    path: str, declared_path: str, module_of: Callable[[str], str],
     file_imports: dict[str, set[str]],
 ) -> bool:
-    """Whether the EXTENSION written in the file at ``extension_path`` can
-    name a type declared in the file at ``path``: the two are in one module,
-    or the extension's file imports the type's module. This is what ties a
-    conformance to a type (:func:`_swift_extended_type`): an extension
-    resolves its written name from its own file, so a type it cannot see is
-    not the one it extends, whatever imports the type's file makes."""
-    module, own = module_of(path), module_of(extension_path)
-    return own == module or module in file_imports.get(extension_path, ())
+    """Whether the file at ``path`` can name what the file at
+    ``declared_path`` declares: the two are in one module, or ``path``
+    imports ``declared_path``'s module.
 
-
-def _swift_extension_reaches(
-    extension_path: str, path: str, module_of: Callable[[str], str],
-    file_imports: dict[str, set[str]],
-) -> bool:
-    """Whether an ``init`` an EXTENSION in the file at ``extension_path``
-    declares is a candidate seen from the file at ``path`` (the constructed
-    type's own declaration, or, for a library type, the call): the extension
-    sees that file's module (:func:`_swift_extension_sees`), or that file
-    imports the extension's module. The last clause is the CALLER's side of
-    an init (a call that imports the module declaring ``extension URL { init
-    ... }`` can run that init), and is what the init chooser needs; it is
-    not a reason to tie a conformance, which :func:`_swift_extension_sees`
-    decides. An extension elsewhere names some other type of that name."""
+    Asked from the side that resolves the name. An extension resolves the
+    type it writes from its own file, so a conformance is tied to a type
+    only when the extension's file sees the type's
+    (:func:`_swift_extended_type`). An ``init`` declared in an extension is
+    a candidate for a call when the extension sees the type it extends AND
+    the CALL's file sees the extension (``_choose_init``): a call cannot run
+    an init of a module it does not import, and an extension elsewhere names
+    some other type of that name. That the type's file imports the
+    extension's module is neither."""
     return (
-        _swift_extension_sees(extension_path, path, module_of, file_imports)
-        or module_of(extension_path) in file_imports.get(path, ())
+        module_of(path) == module_of(declared_path)
+        or module_of(declared_path) in file_imports.get(path, ())
     )
 
 
@@ -4174,8 +4163,9 @@ def _extract_edges_from_file(
     file's lexical lookup reaches it. ``module_of``: the module of a file by
     its path (:class:`_SwiftModules`; ``""`` for every file when not given),
     and ``file_imports`` the modules each file imports: an ``init`` declared
-    in an extension is a candidate for a type of its own module or of a module
-    its file imports (:func:`_swift_extension_reaches`). ``type_parameters``:
+    in an extension is a delegation's candidate when the extension sees the
+    type and the call's file sees the extension (:func:`_swift_sees`).
+    ``type_parameters``:
     the generic parameter names in scope at each init and type of the run,
     by symbol id, and ``typealiases`` every typealias name the run declares:
     what an init's parameter type may be, for a closure argument
@@ -4468,12 +4458,12 @@ def _extract_edges_from_file(
         #   not its: a project may declare many same-named types (vapor nests
         #   a ``Storage`` class in each extension of ``Application``; a test
         #   target may declare a ``Foo`` per file). An init in an extension
-        #   is a candidate when the extension can reach the type
-        #   (``_swift_extension_reaches``: its module, or a module it imports).
+        #   is a candidate when the extension sees the type AND the caller's
+        #   file sees the extension (``_swift_sees``).
         # * ``built`` is ``None`` for a type the run does not DECLARE (Alamofire's
         #   ``extension OperationQueue``): its candidates are the inits of the
-        #   extensions of it that the CALLER's module declares or imports, and
-        #   only an exact binding is evidence, since its own inits are unseen.
+        #   extensions of it that the CALLER's file sees, and only an exact
+        #   binding is evidence, since its own inits are unseen.
         # * A delegating ``self.init`` never runs the init it is in.
         # * An exact binding outranks one that needs defaults, as in Swift
         #   (``_swift_init_binding``), only where the facts show it takes the
@@ -4499,9 +4489,9 @@ def _extract_edges_from_file(
             declared_in = _swift_declaring_type(init, type_decls)
             if declared_in is not None and (built is None or declared_in.id != built.id):
                 continue
-            if declared_in is None and not _swift_extension_reaches(
-                init.path, built.path if built is not None else _caller_path,
-                module_of, file_imports,
+            if declared_in is None and not (
+                (built is None or _swift_sees(init.path, built.path, module_of, file_imports))
+                and _swift_sees(_caller_path, init.path, module_of, file_imports)
             ):
                 continue
             binding = _swift_init_binding(init, args, named_of(init))
