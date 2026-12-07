@@ -145,8 +145,15 @@ Three subcommands (run with the venv's interpreter, which the analysis reuses):
     overload and a newly found one, read as a re-point), or else when exactly
     one node holds its (path, line span, kind, short name) in each arm (a
     declaration whose qualified name changed: Scala's anonymous members are
-    named under their instance); the base's edges are matched through it.
-    A kind that changed is not a rename.
+    named under their instance). A kind that changed is not a rename.
+    RENAMES MATCH CALLERS ONLY. A site's caller is matched through a rename
+    (both arms analyse the same file, so the call at that line is the same
+    call whichever declaration the analyzer says contains it), but a
+    destination never is: a call resolved to ``T.f`` at 30-50 in the base
+    and to a nested ``T.f`` at 40-44 in the after arm is a re-point, not a
+    site that moved nothing, however the two ids were matched. Such a
+    re-point, whose two destinations the rename rules match, is counted
+    again in ``repointed_renamed``, a flag beside the count.
     Every run checks, per tree, and writes no row when any check fails:
     two BOOKKEEPING checks, which hold for any definition of a site and catch
     only a broken split of the two site sets (the accounting identity, after
@@ -281,6 +288,7 @@ COLUMNS: tuple[str, ...] = (
     "base_analyzer_identity", "tree_commit", "tree", "language",
     "before", "after", "gained", "gained_new_site", "gained_extra_dst",
     "lost", "lost_site", "lost_one_dst", "repointed", "repointed_retyped", "repointed_other_name",
+    "repointed_renamed",
     "retyped", "lost_dst_gained_elsewhere", "gained_dst_lost_elsewhere",
     "pairs_before", "pairs_after", "lost_pair_kept", "gained_pair_existed",
     *(f"{t}_{c}" for t in EDGE_TYPES for c in (
@@ -859,6 +867,11 @@ class TreeDiff:
                 "lost_site": self.lost_site, "lost_one_dst": self.lost_one_dst}
 
     @property
+    def repointed_renamed(self) -> list[Repoint]:
+        """Re-points whose two destinations the rename rules match: flagged, not undone."""
+        return [r for r in self.repointed if self.renamed.get(r[2]) == r[3]]
+
+    @property
     def repointed_retyped(self) -> list[Repoint]:
         return [r for r in self.repointed
                 if self.base_types[(r[0], r[1], r[2])] != self.new_types[(r[0], r[1], r[3])]]
@@ -944,7 +957,7 @@ def resolved_units(arm: Arm, language: str, rename: Optional[dict[str, str]] = N
         if (len(meta.get("call_lines") or ()) >= CALL_LINES_CAP
                 or e.get("id") in capped_stub_targets):
             capped += 1
-        src, dst = rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])
+        src, dst = rename.get(e["src"], e["src"]), e["dst"]  # callers only
         lines = edge_lines(e)
         if None in lines:  # neither ``line`` nor ``call_lines``: counted apart, never a site
             no_line += 1
@@ -1046,10 +1059,8 @@ def compare_arms(base: Arm, new: Arm, language: str) -> TreeDiff:
     gained, lost, repointed = diff_sites(bu, nu)
     only_base, only_new = bu.keys() - nu.keys(), nu.keys() - bu.keys()
     retyped = sorted((u for u in bu.keys() & nu.keys() if btypes[u] != ntypes[u]), key=repr)
-    inverse = {v: k for k, v in rename.items()}
     other_name = [r for r in repointed
-                  if call_name(base.nodes.get(inverse.get(r[2], r[2])) or new.nodes.get(r[2]) or {})
-                  != call_name(new.nodes.get(r[3]) or {})]
+                  if call_name(base.nodes.get(r[2]) or {}) != call_name(new.nodes.get(r[3]) or {})]
     per_type = {}
     for etype in EDGE_TYPES:
         b = [u for u, ts in btypes.items() if etype in ts]
@@ -1119,7 +1130,7 @@ def raw_pairs(data: dict[str, Any], language: str, etype: Optional[str] = None,
             continue
         if (langs.get(e["src"]) or e["src"].split(":", 1)[0]) != language:
             continue
-        out.add((rename.get(e["src"], e["src"]), rename.get(e["dst"], e["dst"])))
+        out.add((rename.get(e["src"], e["src"]), e["dst"]))
     return out
 
 
@@ -1187,7 +1198,7 @@ def sample_lines(diff: TreeDiff, base: Arm, new: Arm, how: str, items: list[Any]
         types = []
         if old is not None:
             e = diff.base_edges[(src, line, old)]
-            old_txt = f"{_where(base, inverse.get(old, old))} [{resolved_by(e)}]"
+            old_txt = f"{_where(base, old)} [{resolved_by(e)}]"
             types.append(_types_txt(diff.base_types[(src, line, old)]))
         if dst is not None:
             e = diff.new_edges[(src, line, dst)]
@@ -1345,6 +1356,7 @@ def _row(t: dict[str, Any], d: TreeDiff, now: str) -> dict[str, Any]:
                 "lost": len(d.lost), "lost_site": len(d.lost_site), "lost_one_dst": len(d.lost_one_dst),
                 "repointed": len(d.repointed), "repointed_retyped": len(d.repointed_retyped),
                 "repointed_other_name": len(d.repointed_other_name),
+                "repointed_renamed": len(d.repointed_renamed),
                 "retyped": len(d.retyped),
                 "lost_dst_gained_elsewhere": len(d.lost_dst_gained_elsewhere),
                 "gained_dst_lost_elsewhere": len(d.gained_dst_lost_elsewhere),
@@ -1540,7 +1552,7 @@ def collect_packet(diff: TreeDiff, base: Arm, new: Arm, t: dict[str, Any], how: 
         dst = it[2] if which == "old" else it[3] if how == "repointed" else it[2]
         arm, arm_name = (base, "base") if which == "old" else (new, "after")
         caller = arm.nodes.get(inverse.get(src, src) if which == "old" else src) or {}
-        target_id = inverse.get(dst, dst) if which == "old" else dst
+        target_id = dst
         types = (diff.base_types if which == "old" else diff.new_types)[(src, line, dst)]
         reached = {d for (s, ln, d) in diff.base_units | diff.new_units if s == src and ln == line}
         reached |= {diff.renamed.get(d, d) for d in reached} | diff.tie_candidates.get((src, line), set())
