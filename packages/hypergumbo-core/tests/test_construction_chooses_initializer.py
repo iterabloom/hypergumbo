@@ -272,3 +272,42 @@ def test_a_pair_another_producer_holds_is_answered_and_stated() -> None:
     result = link_inherited_calls(context)
     assert _targets(result.edges) == [(NO_ARGUMENTS.id, 21)]
     assert result.consumed == [(stub.id, A.id)]
+
+
+_CPP5 = {
+    "w.hpp": (
+        "#pragma once\nstruct W {\n    W();\n    W(int a, int b);\n    W(int a, int b, int c);\n"
+        "    int get() const;\n};\n"
+    ),
+    "w.cpp": (
+        '#include "w.hpp"\nW::W() {}\nW::W(int a, int b) {}\nW::W(int a, int b, int c) {}\n'
+        "int W::get() const { return 0; }\n"
+    ),
+    "use.cpp": (
+        '#include "w.hpp"\nint use1() {\n    W a(1, 2);\n    W b(1, 2, 3);\n    W c(3, 4);\n'
+        "    W* d = new W(5, 6);\n    W e;\n    W f = W(7, 8);\n    return a.get();\n}\n"
+    ),
+}
+
+
+def test_every_later_site_of_a_bound_pair_is_stated_consumed(tmp_path: Path) -> None:
+    """Through the C++ analyzer and the pass: each site after the first of a
+    (caller, type) pair the pass binds is drawn its own edge AND its stub is
+    stated as consumed against the type, so a stub record that no drawn edge
+    names (the analyzer emits two for one pair here) is still demoted by
+    finalize. The first site's stub is named by its edge's ``derived_from``."""
+    from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+    for name, text in _CPP5.items():
+        (tmp_path / name).write_text(text)
+    result = analyze_cpp(tmp_path)
+    linked = link_inherited_calls(LinkerContext(
+        repo_root=tmp_path, symbols=result.symbols, edges=list(result.edges),
+        import_scopes=result.import_scopes,
+    ))
+    (w_type,) = [s for s in result.symbols if s.name == "W" and s.kind in ("struct", "class")]
+    stubs = {e.id: e.line for e in result.edges if e.edge_type == "instantiates"}
+    to_type = sorted(e.line for e in linked.edges if e.dst == w_type.id)
+    assert to_type == [3, 4, 5, 6, 7, 8]
+    stated = sorted(stubs[stub] for stub, target in linked.consumed if target == w_type.id)
+    assert stated == [4, 5, 6, 7, 8]
