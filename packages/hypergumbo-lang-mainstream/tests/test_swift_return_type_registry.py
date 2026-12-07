@@ -421,6 +421,32 @@ class TestATypeNameOnlyValidInsideTheDeclaration:
         )})
         assert "receiver_type_hint" not in (_call(edges, "nosuchmethod").meta or {})
 
+    def test_a_requirements_generic_parameter_registers_nothing(
+        self, tmp_path: Path,
+    ) -> None:
+        """A requirement's own ``<T>`` is in scope as a method's is: neither
+        a receiver type nor a module. swift-nio's ``Selectable`` shape, its
+        requirement reached through the conformance an extension writes."""
+        edges = _edges(tmp_path / "req", {"a.swift": (
+            "protocol Selectable {\n"
+            "    func withHandle<T>(_ body: (Int) throws -> T) throws -> T\n"
+            "}\n"
+            "class BaseSocket {}\n"
+            "extension BaseSocket: Selectable {\n"
+            "    func withHandle<T>(_ body: (Int) throws -> T) throws -> T { try body(0) }\n"
+            "}\n"
+            "class Socket: BaseSocket {}\n"
+            "func go(s: Socket, p: Selectable) throws {\n"
+            "    let fut = try s.withHandle { _ in 1 }\n"
+            "    _ = fut.nosuchmethod()\n"
+            "    try p.withHandle { _ in 1 }.othermethod()\n"
+            "}\n"
+        )})
+        for name in ("nosuchmethod", "othermethod"):
+            edge = _call(edges, name)
+            assert edge.dst == f"swift:external:0-0:{name}:unresolved"
+            assert "receiver_type_hint" not in (edge.meta or {})
+
     def test_a_constrained_parameters_BOUND_is_still_a_real_type(
         self, tmp_path: Path,
     ) -> None:
