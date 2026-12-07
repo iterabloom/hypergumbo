@@ -896,8 +896,10 @@ def test_a_same_site_supersession_is_counted_and_warned_about(
                 id="s1")
     row = _compare(tmp_path, [edge(S, D1, 20)], [stub, dict(edge(S, D1, 20), id="e1")])
     assert (row["gained"], row["same_site_sup_before"], row["same_site_sup_after"]) == ("2", "0", "1")
-    assert ("t: warning: 0 (base) / 1 (after) superseding edges share one line of a stub of "
-            "several lines and do not name it") in capsys.readouterr().out
+    assert ("t: warning: 0 (base) / 1 (after) stubs of several lines are superseded by an edge "
+            "that shares one of their lines and does not name them (no derived_from, no "
+            "consumed_by): the expansion credits that edge the stub's other lines, so sites may "
+            "be over-counted") in capsys.readouterr().out
     arm = ma.Arm.of({"nodes": [node(i) for i in NODES], "edges": []})
     for linked in (dict(edge(S, D1, 10), id="e1", derived_from=["s1"]),  # a linker names its stub
                    dict(edge(S, D1, 10, derived_from=["s1"]), id="e1")):
@@ -1010,11 +1012,64 @@ def test_ties_count_the_language_s_callers_only(tmp_path: Path) -> None:
     assert row["calls_ties_after"] == "1"  # the swift stub, not the kotlin one
 
 
+STORE_SEND = nid("Store.send", path="Sources/Core/Store.swift", span="10-12")
+STORE_SEND2 = nid("Store.send", path="Sources/Core/Store.swift", span="20-24")
+SEND_STUB = nid("send", kind="external_symbol", path="<ext>", span="0-0")
+
+
+@pytest.mark.parametrize("stub_in", ["both", "base", "after", "none"])
+def test_a_repoint_beside_an_open_stub_of_its_name_is_marked(tmp_path: Path, stub_in: str) -> None:
+    """Review 3 L1 (`a1_two_overload_calls_one_line`): call A resolved in the base, call B
+    in the after arm, each unresolved in the other: one re-point and no flag, while the
+    loss of A shows nowhere."""
+    stub = edge(S, SEND_STUB, 10, resolved=False)
+    base = [edge(S, STORE_SEND, 10)] + ([stub] if stub_in in ("both", "base") else [])
+    new = [edge(S, STORE_SEND2, 10)] + ([stub] if stub_in in ("both", "after") else [])
+    nodes = NODES + [STORE_SEND, STORE_SEND2, SEND_STUB]
+    row = _compare(tmp_path, base, new, nodes, nodes)
+    marked = stub_in != "none"
+    assert (row["repointed"], row["repointed_open_stub"]) == ("1", "1" if marked else "0")
+    out = tmp_path / "new" / "compare_base" / "t"
+    (entry,) = [json.loads(x) for x in (out / "repointed.jsonl").read_text().splitlines()]
+    assert (entry[-1] == "open_stub") is marked
+    assert ("[open stub of this name here]" in (out / "samples.txt").read_text()) is marked
+
+
+def test_no_manifest_is_refused_when_both_arms_have_manifests(tmp_path: Path) -> None:
+    """Review 3 L6 (`legacy_mix`): manifests that exist and disagree were ignored unsaid."""
+    b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
+    n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10)])}, python="3.13.1")
+    with pytest.raises(ma.Refusal, match="--no-manifest with two arms that have manifests"):
+        ma.run_compare(b, n, no_manifest=True, language="swift")
+    (b / ma.MANIFEST).unlink()
+    assert ma.run_compare(b, n, no_manifest=True, language="swift") == 0
+    assert rows(n)[-1]["state"] == "legacy"
+
+
+def test_every_column_of_the_table_is_defined_in_help_docstring_and_output(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 3 L7: g.new, g.xtra, l.site, l.one, repnt, other, retyp, kept/had, calls,
+    inst, ties and ids -/+/r were defined nowhere."""
+    _compare(tmp_path, [edge(S, D1, 10)], [edge(S, D2, 10)])
+    out = capsys.readouterr().out
+    head = next(x for x in out.splitlines() if x.startswith("tree "))
+    defined = {a for k, _ in ma.TABLE_KEY for a in k.split(", ")}
+    columns = head.replace("ids -/+/r", "ids_-/+/r").replace("no line", "no_line").split()[3:]
+    assert {c.replace("_", " ") for c in columns} <= defined
+    key = ma.table_key()
+    assert key in out
+    assert " ".join(key.split()) in " ".join((ma.__doc__ or "").split())
+    with pytest.raises(SystemExit):
+        ma.main(["compare", "--help"])
+    assert key in capsys.readouterr().out
+
+
 def test_a_manifest_is_not_a_tree_in_legacy_mode(tmp_path: Path) -> None:
     """Review L4 (`legacy_manifest`): MANIFEST.json became a tree named MANIFEST."""
     b = make_arm(tmp_path / "base", {"t": (NODES, [edge(S, D1, 10)])})
     n = make_arm(tmp_path / "new", {"t": (NODES, [edge(S, D1, 10)])})
     (n / "progress.txt").write_text("x")
+    (b / ma.MANIFEST).unlink()  # a legacy base arm beside an after arm that has a manifest
     assert ma.run_compare(b, n, no_manifest=True, language="swift") == 0
     assert [r["tree"] for r in rows(n)] == ["t"]
 
@@ -1633,7 +1688,6 @@ def test_covered_merges_the_rows_of_every_source(repo: Path, tmp_path: Path,
     ("self", "  t: rows exist, none counts: a self-comparison (one commit against itself)\n"),
     ("other_base", "  t: rows exist, none counts: against another base, "),
     ("dirty_base", "  t: rows exist, none counts: dirty:base (an arm surveyed with uncommitted source)\n"),
-    ("legacy", "  t: rows exist, none counts: a legacy row (--no-manifest)\n"),
     ("rebased", "  2 rows are for commits not in this range: a rebase gives the same patches new ids"),
 ])
 def test_covered_says_why_a_commit_is_not_covered(repo: Path, tmp_path: Path, rows_for: str, says: str,
@@ -1646,7 +1700,6 @@ def test_covered_says_why_a_commit_is_not_covered(repo: Path, tmp_path: Path, ro
     made = {"none": [], "self": [_row(c1, "t", sha, base=c1, comparison="self")],
             "other_base": [_row(c1, "t", sha, base="f" * 40)],
             "dirty_base": [_row(c1, "t", sha, base=b0, state="dirty:base")],
-            "legacy": [_row(c1, "t", "-", base="-", state="legacy", comparison="-")],
             "rebased": [_row("e" * 40, "t", sha, base=b0), _row("d" * 40, "t", sha, base=b0)]}
     ma.append_rows(arm / ma.MEASURED, made[rows_for])
     assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1
@@ -1709,6 +1762,38 @@ def test_covered_needs_rows_for_a_quoted_path(repo: Path, tmp_path: Path, rel: s
     ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
     assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 0  # control
     assert ma.changed_paths(repo, c1) == [rel]
+
+
+def test_covered_reads_a_path_that_is_not_utf8(repo: Path, tmp_path: Path,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    """Review 3 L5 (`cov/nonutf8.out`): a commit adding `l\\xe9gacy.py` gave a
+    UnicodeDecodeError traceback and exit 1, the "not covered" code."""
+    trees, sha, b0 = _cov_setup(repo, tmp_path)
+    name = os.fsdecode(b"packages/p/src/p/l\xe9gacy.py")
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_text("x\n")
+    _git(repo, "add", "packages")
+    _git(repo, "commit", "-q", "-m", "a latin-1 name")
+    c1 = _git(repo, "rev-parse", "HEAD")
+    arm = tmp_path / "arm"
+    arm.mkdir()
+    capsys.readouterr()
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 1  # not skipped: needs rows
+    assert "  t: no row" in capsys.readouterr().out
+    assert ma.changed_paths(repo, c1) == [name]
+    ma.append_rows(arm / ma.MEASURED, [_row(c1, "t", sha, base=b0)])
+    assert ma.run_covered(f"{b0}..{c1}", [arm], trees, repo=repo) == 0
+    (repo / name).write_text("y\n")
+    assert ma.dirty_paths(repo) == [name]
+
+
+def test_an_internal_error_exits_2(monkeypatch: pytest.MonkeyPatch,
+                                   capsys: pytest.CaptureFixture[str]) -> None:
+    def broken(*a: Any, **k: Any) -> int:
+        raise KeyError("x")
+    monkeypatch.setattr(ma, "run_covered", broken)
+    assert ma.main(["covered", "a..b", "."]) == 2
+    assert "internal error (exit 2)" in capsys.readouterr().err
 
 
 def test_covered_names_its_repository(repo: Path, tmp_path: Path,
