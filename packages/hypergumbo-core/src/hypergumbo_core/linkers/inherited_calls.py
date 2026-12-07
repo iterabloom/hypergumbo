@@ -255,9 +255,10 @@ table unless said otherwise:
   each line. One chooser selects it (``construction.chosen_initializer``):
   of the initializers the method index puts under the type and the ones
   declared under its qualified name (in Kotlin, which writes every
-  constructor in the type's body: the constructors and the companion's
-  ``operator fun invoke`` the type contains within its own span, an
-  ``invoke`` chosen drawing nothing), none when an initializer the source
+  constructor in the type's body: the constructors and every ``operator
+  fun invoke`` the type contains within its own span, a companion's or an
+  instance's, which the map does not tell apart, an ``invoke`` chosen
+  drawing nothing), none when an initializer the source
   does not declare competes (``construction.undeclared_initializer_competes``:
   C++'s implicit copy constructor for one argument; Kotlin's synthesized
   constructor of a class that writes none), else the call's screen
@@ -1737,9 +1738,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         language that writes every one in the type's body
         (``_INITIALIZERS_WRITTEN_IN_THE_TYPE``): the ``constructor`` members
         the type ``contains`` whose span lies inside its own, and an
-        ``operator fun invoke`` so contained (a companion's, which a call of
-        the type's name runs instead of a constructor when it takes the
-        arguments). A ``contains`` edge to a member outside the type's span
+        ``operator fun invoke`` so contained. A companion's ``invoke`` runs
+        for a call of the type's name instead of a constructor when it takes
+        the arguments; an instance's never does; but both are contained by
+        the class with one name, kind and modifiers (the companion object has
+        no symbol, and its label is only hashed into the stable id), so the
+        map does not tell them apart, and every one competes: a tie with a
+        constructor, the safe direction. A ``contains`` edge to a member outside the type's span
         (the containment linker roots a member of another file at the first
         namesake of its owner) is not read. Built at the first construction
         that asks."""
@@ -1783,8 +1788,9 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         namesake's constructor would be a candidate, and drawn when it alone
         takes the count. In a language that writes every initializer in the
         type's body (Kotlin) the candidates are the ones written there
-        instead (:func:`written_in_the_type`), and a companion's ``invoke``
-        among them, chosen, draws nothing: no constructor runs.
+        instead (:func:`written_in_the_type`), and an ``invoke`` among them
+        (a companion's or an instance's, which the map does not tell apart),
+        chosen, draws nothing.
 
         In a language that writes a construction as a call, a (caller,
         initializer) pair the run already holds, as ``calls`` or as
@@ -2256,8 +2262,9 @@ def _within(inner: Span | None, outer: Span | None) -> bool:
 
 
 def _is_invoke_operator(symbol: Symbol) -> bool:
-    """A Kotlin ``operator fun invoke``, which a call of its owner's name runs
-    (``V(x)`` where ``V``'s companion declares it)."""
+    """A Kotlin ``operator fun invoke``: a call of its owner's name runs it
+    when the owner's companion declares it (``V(x)``), never when the class
+    itself does; the symbol does not say which."""
     return short_name(symbol.name) == "invoke" and "operator" in (symbol.modifiers or [])
 
 

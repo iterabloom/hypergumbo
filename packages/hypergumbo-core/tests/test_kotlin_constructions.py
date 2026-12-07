@@ -10,9 +10,10 @@ inherited-calls pass binds such a call to a ``class`` of the repository it is
 a construction: an ``instantiates`` edge to the class, at every site, and a
 second ``instantiates`` edge, same caller and line, to the ONE constructor
 the call selects (``construction.chosen_initializer``). The candidates are
-the constructors the class contains within its own span, and an ``operator
-fun invoke`` it contains (a companion's), which a call ``V(..)`` can run
-instead; a class that writes no constructor has the one Kotlin synthesizes,
+the constructors the class contains within its own span, and every
+``operator fun invoke`` it contains: a companion's runs for ``V(..)`` instead
+of a constructor, an instance's never does, and the map does not tell them
+apart, so each competes; a class that writes no constructor has the one Kotlin synthesizes,
 which no symbol stands for, so nothing is chosen
 (``undeclared_initializer_competes``). The count takes no preference for
 fewer defaults; the stated argument types decide among the ones it leaves;
@@ -176,6 +177,37 @@ def test_a_companion_invoke_is_a_candidate_beside_the_constructors(tmp_path: Pat
     assert _drawn(symbols, edges, "use", _LINE['V("s")']) == [("instantiates", "V", "")]
     assert _drawn(symbols, edges, "use", _LINE["V(1)"]) == [
         ("instantiates", "V", ""), ("instantiates", "V.constructor", "(a: Int)"),
+    ]
+
+
+def test_an_instance_invoke_competes_too_for_the_map_does_not_tell_it_apart(
+    tmp_path: Path,
+) -> None:
+    """The use-case idiom ``class GetUser2(repo: Any) { operator fun
+    invoke(id: String) }``: Kotlin never runs an instance ``invoke`` for
+    ``GetUser2(..)``, but its symbol is the companion one's twin (same name,
+    kind, modifiers and ``contains`` parent), so it competes: with the
+    argument's type unknown the call ties and draws the type edge alone (the
+    review's k6), a constructor edge lost, never a wrong one drawn."""
+    source = (
+        "package p\n\nclass Repo2 { val r: Any = 1 }\n\n"
+        "class GetUser2(private val repo: Any) {\n    operator fun invoke(id: String): String = id\n}\n\n"
+        "class Plain2(private val repo: Any)\n\n"
+        "fun useCase2(h: Repo2) {\n    GetUser2(h.r)\n    Plain2(h.r)\n}\n"
+    )
+    symbols, edges = _linked(tmp_path, source)
+    assert _drawn(symbols, edges, "useCase2", 12) == [("instantiates", "GetUser2", "")]
+    invoke, = [s for s in symbols.values() if s.name == "GetUser2.invoke"]
+    companion_twin = _linked(tmp_path / "twin", source.replace(
+        "    operator fun invoke", "    companion object {\n        operator fun invoke",
+    ).replace("= id\n}", "= id\n    }\n}"))[0]
+    twin, = [s for s in companion_twin.values() if s.name == "GetUser2.invoke"]
+    assert (invoke.kind, invoke.qualified_name, invoke.modifiers) == (
+        twin.kind, twin.qualified_name, twin.modifiers,
+    )
+    # Control: the same class without the invoke reaches its constructor.
+    assert _drawn(symbols, edges, "useCase2", 13) == [
+        ("instantiates", "Plain2", ""), ("instantiates", "Plain2.constructor", "(repo: Any)"),
     ]
 
 
