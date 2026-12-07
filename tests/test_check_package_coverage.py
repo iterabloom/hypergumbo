@@ -172,17 +172,21 @@ def test_two_runs_at_once_never_see_each_others_coverage_data(
         assert listed == {mine}, (out, listed)
 
 
-def test_a_worker_file_left_at_the_old_fixed_path_is_not_combined(tmp_path: Path) -> None:
-    """A killed earlier run left its worker files beside the fixed data file, from any
-    checkout: the next run combined them, which can turn a gap into a pass."""
-    left = Path(f"/tmp/pkg-cov-core.coverage.{uuid.uuid4().hex[:8]}")
-    left.write_text("")
-    try:
-        place = _checkout(tmp_path / "checkout")
-        run = _start(place, _env(tmp_path, runs=1, STUB_RC="1"), "core")
-        out = run.communicate(timeout=120)[0]
-    finally:
-        left.unlink()
+def test_the_script_names_no_path_under_tmp() -> None:
+    """/tmp can be held in memory, and a fixed file there is shared by every run on the
+    machine (WI-muman). Only the header's history names the old fixed file."""
+    code = [line for line in _text().splitlines() if not line.lstrip().startswith("#")]
+    assert not [line for line in code if "/tmp" in line], code
+
+
+def test_a_worker_file_left_beside_the_run_directories_is_not_combined(tmp_path: Path) -> None:
+    """A worker file left where a data file of the same name could sit, here in the parent of
+    the run directories, as an old run's in /tmp was: never combined (no test writes under the
+    real /tmp, where an old script's run elsewhere would combine it)."""
+    (tmp_path / "pkgcov").mkdir()
+    (tmp_path / "pkgcov" / f"core.coverage.{uuid.uuid4().hex[:8]}").write_text("")
+    place = _checkout(tmp_path / "checkout")
+    out = _start(place, _env(tmp_path, runs=1, STUB_RC="1"), "core").communicate(timeout=120)[0]
     mine, listed = _worker_files((_run_dir(out) / "core.log").read_text())
     assert listed == {mine}, listed
 
@@ -213,6 +217,32 @@ def test_a_run_removes_only_this_checkouts_directories_whose_run_is_gone(
     assert not stale.exists(), "a dead run's directory of this checkout was kept"
     assert live.exists(), "a live run's directory was removed"
     assert other.exists(), "another checkout's directory was removed"
+
+
+def test_a_directory_without_a_readable_pid_file_is_kept_and_does_not_end_the_run(
+        tmp_path: Path) -> None:
+    """A directory with no pid file (a run killed between mktemp and the pid's write) is never
+    removed: nothing says its run is gone. One whose pid file cannot be read when the loop gets
+    to it (another start of this checkout removed the directory first; an unreadable file
+    stands in for that here) is passed over: under `set -e` a failed read ended the run."""
+    place = _checkout(tmp_path / "checkout")
+    parent = tmp_path / "pkgcov"
+    no_pid, unreadable = parent / f"{_key(place)}.nopid1", parent / f"{_key(place)}.noread"
+    no_pid.mkdir(parents=True)
+    (no_pid / "core.coverage.1").write_text("")
+    unreadable.mkdir()
+    (unreadable / "pid").write_text(f"{_dead_pid()}\n")
+    (unreadable / "pid").chmod(0)
+    try:
+        run = _start(place, _env(tmp_path, runs=1), "core")
+        out = run.communicate(timeout=120)[0]
+    finally:
+        if (unreadable / "pid").exists():
+            (unreadable / "pid").chmod(0o644)
+    assert run.returncode == 0, out
+    assert no_pid.exists(), "a directory without a pid file was removed"
+    if os.geteuid() != 0:  # root reads it anyway: its run is gone, and it goes
+        assert unreadable.exists(), out
 
 
 def test_a_passed_run_removes_its_directory_and_a_failed_one_keeps_it(tmp_path: Path) -> None:
